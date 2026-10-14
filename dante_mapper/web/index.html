@@ -1,0 +1,781 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dante Network Map</title>
+<style>
+:root {
+  --bg: #f4f5f7; --panel: #ffffff; --ink: #1d2330; --muted: #677085; --line: #d6dae2;
+  --card: #ffffff; --card-edge: #c9ced8; --switch: #e8ecf3; --switch-edge: #8c96aa;
+  --ok: #1f9d55; --warn: #d98a00; --err: #d23b3b; --info: #3a74d9;
+  --unicast: #2f7de1; --multicast: #9b4fd6; --amp: #e2541b; --leader: #c99400;
+  --port: #ffffff; --port-used: #1f9d55; --port-slow: #d98a00; --port-down: #b9bfcc;
+  --shadow: 0 1px 2px rgba(20,30,50,.08), 0 2px 8px rgba(20,30,50,.06);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #12151b; --panel: #1a1e26; --ink: #e5e8ee; --muted: #9aa3b5; --line: #2c3240;
+    --card: #20252f; --card-edge: #343b4a; --switch: #262c38; --switch-edge: #586174;
+    --port: #12151b; --port-down: #4a5162; --shadow: 0 1px 2px rgba(0,0,0,.4);
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #12151b; --panel: #1a1e26; --ink: #e5e8ee; --muted: #9aa3b5; --line: #2c3240;
+  --card: #20252f; --card-edge: #343b4a; --switch: #262c38; --switch-edge: #586174;
+  --port: #12151b; --port-down: #4a5162; --shadow: 0 1px 2px rgba(0,0,0,.4);
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; }
+body {
+  background: var(--bg); color: var(--ink);
+  font: 13px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  display: grid; grid-template-rows: auto 1fr; overflow: hidden;
+}
+header {
+  display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+  padding: 8px 16px; background: var(--panel); border-bottom: 1px solid var(--line);
+}
+header h1 { font-size: 15px; margin: 0 8px 0 0; font-weight: 650; }
+.status { color: var(--muted); font-variant-numeric: tabular-nums; }
+.status .spin { display: inline-block; width: 8px; height: 8px; border-radius: 50%;
+  background: var(--info); margin-right: 6px; animation: pulse 1s infinite; }
+@keyframes pulse { 50% { opacity: .2; } }
+.spacer { flex: 1; }
+button, .btn {
+  font: inherit; color: var(--ink); background: var(--bg); border: 1px solid var(--line);
+  border-radius: 6px; padding: 4px 10px; cursor: pointer;
+}
+button:hover, .btn:hover { border-color: var(--muted); }
+button.primary { background: var(--info); border-color: var(--info); color: #fff; }
+label.toggle { display: inline-flex; align-items: center; gap: 5px; color: var(--muted);
+  cursor: pointer; user-select: none; }
+.tabs { display: inline-flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+.tabs button { border: 0; border-radius: 0; background: transparent; }
+.tabs button.on { background: var(--info); color: #fff; }
+main { display: grid; grid-template-columns: 1fr 340px; min-height: 0; }
+#stage { position: relative; overflow: hidden; min-height: 0; cursor: grab; }
+#stage.drag { cursor: grabbing; }
+#stage svg { width: 100%; height: 100%; display: block; }
+#table { overflow: auto; padding: 12px 16px; display: none; }
+aside {
+  background: var(--panel); border-left: 1px solid var(--line); overflow: auto;
+  display: flex; flex-direction: column; min-height: 0;
+}
+aside section { padding: 12px 14px; border-bottom: 1px solid var(--line); }
+aside h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted);
+  margin: 0 0 8px; font-weight: 600; }
+.issue { display: grid; grid-template-columns: 10px 1fr; gap: 8px; padding: 5px 0;
+  cursor: default; }
+.issue[data-device] { cursor: pointer; }
+.issue .dot { width: 8px; height: 8px; border-radius: 50%; margin-top: 5px; }
+.sev-error { background: var(--err); } .sev-warning { background: var(--warn); }
+.sev-info { background: var(--info); } .sev-ok { background: var(--ok); }
+circle.sev-error { fill: var(--err); } circle.sev-warning { fill: var(--warn); }
+dl.kv { display: grid; grid-template-columns: auto 1fr; gap: 3px 10px; margin: 0; }
+dl.kv dt { color: var(--muted); } dl.kv dd { margin: 0; word-break: break-word; }
+.chips { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
+.chip { font-size: 11px; padding: 1px 7px; border-radius: 10px; border: 1px solid var(--line);
+  color: var(--muted); }
+.chip.leader { border-color: var(--leader); color: var(--leader); }
+.chip.amp { border-color: var(--amp); color: var(--amp); }
+.chip.on { border-color: var(--ok); color: var(--ok); }
+.chip.standby { border-color: var(--warn); color: var(--warn); }
+table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
+th, td { text-align: left; padding: 5px 8px; border-bottom: 1px solid var(--line);
+  vertical-align: top; }
+th { color: var(--muted); font-weight: 600; font-size: 12px; position: sticky; top: 0;
+  background: var(--bg); }
+tr.sel td { background: color-mix(in srgb, var(--info) 12%, transparent); }
+tbody tr { cursor: pointer; }
+.legend { display: flex; flex-wrap: wrap; gap: 10px 14px; color: var(--muted); font-size: 12px; }
+.legend i { display: inline-block; width: 18px; height: 3px; vertical-align: middle;
+  margin-right: 5px; border-radius: 2px; }
+.zoom { position: absolute; right: 12px; bottom: 12px; display: flex; gap: 4px; }
+.zoom button { background: var(--panel); box-shadow: var(--shadow); min-width: 30px; }
+.empty { position: absolute; inset: 0; display: grid; place-items: center; color: var(--muted);
+  text-align: center; padding: 16px; pointer-events: none; }
+.channels { max-height: 260px; overflow: auto; font-size: 12px; }
+.channels td, .channels th { padding: 2px 6px; }
+/* SVG */
+.sw-body { fill: var(--switch); stroke: var(--switch-edge); stroke-width: 1.2; }
+.sw-title { font-weight: 650; font-size: 13px; fill: var(--ink); }
+.sw-sub { font-size: 11px; fill: var(--muted); }
+.port { fill: var(--port); stroke: var(--switch-edge); stroke-width: 1; }
+.port.used { fill: var(--port-used); stroke: var(--port-used); }
+.port.slow { fill: var(--port-slow); stroke: var(--port-slow); }
+.port.down { fill: var(--port-down); }
+.port.uplink { fill: var(--info); stroke: var(--info); }
+.port-label { font-size: 9px; fill: var(--muted); }
+.card { fill: var(--card); stroke: var(--card-edge); stroke-width: 1.2; }
+.node.sel .card, .node.sel .sw-body { stroke: var(--info); stroke-width: 2.5; }
+.node.dim { opacity: .28; }
+.node { cursor: pointer; }
+.dev-name { font-weight: 650; font-size: 12.5px; fill: var(--ink); }
+.dev-sub { font-size: 11px; fill: var(--muted); }
+.wire { fill: none; stroke: var(--muted); stroke-width: 1.6; }
+.wire.g1 { stroke: var(--ok); } .wire.slow { stroke: var(--warn); stroke-width: 2.2; }
+.wire.err { stroke: var(--err); stroke-dasharray: 5 3; }
+.wire.secondary { stroke-dasharray: 2 3; }
+.wire.trunk { stroke: var(--info); stroke-width: 3.5; }
+.wire-label { font-size: 10px; fill: var(--muted); paint-order: stroke;
+  stroke: var(--bg); stroke-width: 3px; }
+.flow { fill: none; opacity: .3; }
+#flows.focus .flow { opacity: .9; }
+.flow-label { display: none; }
+#flow-labels.focus .flow-label { display: block; }
+.flow.unicast { stroke: var(--unicast); } .flow.multicast { stroke: var(--multicast); }
+.flow.error { stroke: var(--err); stroke-dasharray: 6 4; }
+#flows.focus .dim { opacity: .05; }
+#flow-labels.focus .flow-label.dim { display: none; }
+.flow-label { font-size: 11px; font-weight: 600; paint-order: stroke; stroke: var(--bg);
+  stroke-width: 3px; }
+.cloud { fill: none; stroke: var(--switch-edge); stroke-dasharray: 4 4; }
+@media (max-width: 760px) {
+  main { grid-template-columns: 1fr; grid-template-rows: 1fr 42vh; }
+  aside { border-left: 0; border-top: 1px solid var(--line); }
+  header h1 { font-size: 14px; }
+}
+</style>
+</head>
+<body>
+<header>
+  <h1>Dante Network Map</h1>
+  <span class="status" id="status">Loading…</span>
+  <span class="spacer"></span>
+  <div class="tabs" role="tablist">
+    <button id="tab-map" class="on">Topology</button>
+    <button id="tab-table">Devices</button>
+  </div>
+  <label class="toggle"><input type="checkbox" id="show-flows" checked> Audio flows</label>
+  <label class="toggle"><input type="checkbox" id="show-ports" checked> Port names</label>
+  <label class="btn" title="Open a map saved with --json">Open…<input type="file" id="file"
+    accept=".json,application/json" hidden></label>
+  <button id="save">Save</button>
+  <button id="rescan" class="primary">Rescan</button>
+</header>
+<main>
+  <div id="stage">
+    <svg id="svg" aria-label="Network topology"><defs>
+      <marker id="arrow-unicast" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7"
+        markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z"
+        fill="var(--unicast)"/></marker>
+      <marker id="arrow-multicast" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7"
+        markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z"
+        fill="var(--multicast)"/></marker>
+      <marker id="arrow-error" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7"
+        markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z"
+        fill="var(--err)"/></marker>
+    </defs><g id="view"></g></svg>
+    <div class="empty" id="empty" hidden></div>
+    <div class="zoom">
+      <button id="zoom-in" title="Zoom in">+</button>
+      <button id="zoom-out" title="Zoom out">−</button>
+      <button id="zoom-fit" title="Fit to window">Fit</button>
+    </div>
+  </div>
+  <div id="table"></div>
+  <aside>
+    <section id="details"><h2>Details</h2><div class="status">Click a switch, device or
+      flow.</div></section>
+    <section><h2>Health</h2><div id="issues"></div></section>
+    <section><h2>Legend</h2><div class="legend">
+      <span><i style="background:var(--ok)"></i>1 Gb/s+ link</span>
+      <span><i style="background:var(--warn)"></i>100 Mb/s link</span>
+      <span><i style="background:var(--info);height:4px"></i>Switch to switch</span>
+      <span><i style="background:var(--err)"></i>Errors / failed</span>
+      <span><i style="background:var(--unicast)"></i>Unicast flow</span>
+      <span><i style="background:var(--multicast)"></i>Multicast flow</span>
+      <span>★ Clock leader</span><span>◷ Clock follower</span>
+    </div></section>
+  </aside>
+</main>
+<script>
+"use strict";
+const SVGNS = "http://www.w3.org/2000/svg";
+const CARD_W = 178, CARD_H = 86, CARD_GAP = 22, PORT_W = 15, PORT_GAP = 4;
+const SW_H = 74, TIER_GAP = 120, DEV_DROP = 86, SUBTREE_GAP = 60, TRUNK_GAP = 56;
+
+let model = null, selected = null, view = {x: 0, y: 0, k: 1}, layout = null, polling = null;
+const $ = (id) => document.getElementById(id);
+const el = (tag, attrs = {}, parent) => {
+  const node = document.createElementNS(SVGNS, tag);
+  for (const [k, v] of Object.entries(attrs)) if (v !== undefined && v !== null) node.setAttribute(k, v);
+  if (parent) parent.appendChild(node);
+  return node;
+};
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}[c]));
+const speedText = (mbps) => !mbps ? "" : mbps >= 1000 ? (mbps / 1000) + " Gb/s" : mbps + " Mb/s";
+const trunc = (s, n) => (s && s.length > n ? s.slice(0, n - 1) + "…" : s || "");
+
+// ---------------------------------------------------------------- data
+async function poll() {
+  try {
+    const r = await fetch("api/topology", {cache: "no-store"});
+    const data = await r.json();
+    const statusLine = data.scanning
+      ? `<span class="spin"></span>Scanning… ${esc(data.log[data.log.length - 1] || "")}`
+      : statusFor(data.model);
+    $("status").innerHTML = statusLine;
+    if (data.model && (!model || data.model.generated !== model.generated)) setModel(data.model);
+    else if (!data.model && !data.scanning) showEmpty("No scan yet.");
+    else if (!data.model) showEmpty("Scanning the network…");
+    clearTimeout(polling);
+    polling = setTimeout(poll, data.scanning ? 800 : 5000);
+  } catch (err) {
+    $("status").textContent = "Not connected to the mapper. Open a saved map with Open…";
+    if (!model) showEmpty("Start it with: python -m dante_mapper\nor open a map saved with --json.");
+  }
+}
+function statusFor(m) {
+  if (!m) return "";
+  const t = new Date(m.generated * 1000).toLocaleTimeString();
+  return `${m.devices.length} devices · ${m.switches.length} switches · ${m.flows.length} flows · scanned ${t}` +
+    (m.interface ? ` from ${esc(m.interface)}` : "");
+}
+function showEmpty(text) {
+  $("empty").hidden = false;
+  $("empty").innerHTML = esc(text).replace(/\n/g, "<br>");
+}
+function setModel(m) {
+  model = m;
+  $("empty").hidden = !!m.devices.length || !!m.switches.length;
+  if ($("empty").hidden === false) showEmpty("No Dante devices found.\nCheck this computer is on the Dante network (--interface).");
+  render(true);
+  renderIssues();
+  renderTable();
+  if (selected) select(selected.kind, selected.id, true); else showDetails(null);
+}
+
+// ---------------------------------------------------------------- layout
+function buildLayout(m) {
+  const switches = m.switches.map((s) => ({...s, kind: "switch", children: [], devices: [], parent: null}));
+  const byId = Object.fromEntries(switches.map((s) => [s.id, s]));
+  const unmanaged = {id: "__net", kind: "cloud", name: m.switches.length ? "Unmanaged / unknown" : "Network",
+    ports: {}, children: [], devices: [], parent: null};
+  // Devices hang off their first attachment's switch.
+  const placed = new Map();
+  for (const d of m.devices) {
+    const a = d.attachments.find((x) => byId[x.switch]);
+    const host = a ? byId[a.switch] : unmanaged;
+    host.devices.push({device: d, port: a ? String(a.if) : null});
+    placed.set(d.id, host);
+  }
+  // Switch tree: BFS from the clock leader's switch, else the one with the most devices.
+  const adj = Object.fromEntries(switches.map((s) => [s.id, []]));
+  for (const l of m.links) {
+    if (adj[l.a.switch] && adj[l.b.switch]) {
+      adj[l.a.switch].push({to: l.b.switch, link: l, mine: l.a, theirs: l.b});
+      adj[l.b.switch].push({to: l.a.switch, link: l, mine: l.b, theirs: l.a});
+    }
+  }
+  const leader = m.devices.find((d) => d.clock && d.clock.role === "leader");
+  const leaderHost = leader && placed.get(leader.id);
+  const roots = [];
+  const seen = new Set();
+  const order = [...switches].sort((a, b) =>
+    (b === leaderHost) - (a === leaderHost) || b.devices.length - a.devices.length);
+  for (const start of order) {
+    if (seen.has(start.id)) continue;
+    roots.push(start); seen.add(start.id);
+    const queue = [start];
+    while (queue.length) {
+      const s = queue.shift();
+      for (const e of adj[s.id]) {
+        if (seen.has(e.to)) continue;
+        seen.add(e.to);
+        const child = byId[e.to];
+        child.parent = s; child.uplink = e.theirs; child.downlinkOnParent = e.mine;
+        s.children.push(child);
+        queue.push(child);
+      }
+    }
+  }
+  if (unmanaged.devices.length) roots.push(unmanaged);
+
+  // Visible ports: anything with a device, a link, or that's up (capped for huge switches).
+  for (const s of [...switches, unmanaged]) {
+    const used = new Set(s.devices.map((x) => x.port).filter(Boolean));
+    for (const l of m.links) for (const end of [l.a, l.b]) if (end.switch === s.id && end.if != null) used.add(String(end.if));
+    for (const d of m.devices) for (const a of d.attachments) if (a.switch === s.id) used.add(String(a.if));
+    const all = Object.keys(s.ports || {}).sort((a, b) => +a - +b);
+    let shown = all.filter((p) => used.has(p) || (s.ports[p].up && all.length <= 52));
+    if (shown.length > 52) shown = shown.filter((p) => used.has(p));
+    for (const p of used) if (!shown.includes(p)) shown.push(p);
+    shown.sort((a, b) => +a - +b);
+    s.shownPorts = shown;
+    s.usedPorts = used;
+    s.devices.sort((a, b) => (+a.port || 1e9) - (+b.port || 1e9) || a.device.name.localeCompare(b.device.name));
+    const portsW = shown.length * (PORT_W + PORT_GAP) + 24;
+    s.boxW = Math.max(230, portsW);
+    // Leave a lane in the device row for each cable down to another switch.
+    s.devRowW = s.devices.length ? s.devices.length * (CARD_W + CARD_GAP) - CARD_GAP + s.children.length * TRUNK_GAP : 0;
+  }
+  // Subtree widths.
+  const width = (s) => {
+    const kids = s.children.reduce((t, c) => t + width(c), 0) + Math.max(0, s.children.length - 1) * SUBTREE_GAP;
+    s.ownW = Math.max(s.boxW, s.devRowW);
+    s.treeW = Math.max(s.ownW, kids);
+    return s.treeW;
+  };
+  const place = (s, x0, y) => {
+    s.cx = x0 + s.treeW / 2;
+    s.x = s.cx - s.boxW / 2; s.y = y;
+    const devY = y + SW_H + DEV_DROP;
+    let dx = s.cx - s.devRowW / 2;
+    const lanes = [...s.children].sort((a, b) => (+a.downlinkOnParent.if || 0) - (+b.downlinkOnParent.if || 0));
+    const lane = () => { lanes.shift().laneX = dx + (TRUNK_GAP - CARD_GAP) / 2; dx += TRUNK_GAP; };
+    for (const item of s.devices) {
+      while (lanes.length && (+lanes[0].downlinkOnParent.if || 0) < (+item.port || 1e9)) lane();
+      item.x = dx; item.y = devY; dx += CARD_W + CARD_GAP;
+    }
+    if (s.devices.length) while (lanes.length) lane();
+    for (const c of s.children) c.laneY = s.devices.length ? devY : null;
+    const childY = y + SW_H + (s.devices.length ? DEV_DROP + CARD_H + TIER_GAP : TIER_GAP);
+    const kidsW = s.children.reduce((t, c) => t + c.treeW, 0) + Math.max(0, s.children.length - 1) * SUBTREE_GAP;
+    let cx = s.cx - kidsW / 2;
+    for (const c of s.children) { place(c, cx, childY); cx += c.treeW + SUBTREE_GAP; }
+  };
+  let x = 0;
+  for (const r of roots) { width(r); place(r, x, 0); x += r.treeW + SUBTREE_GAP * 2; }
+  const nodes = {};
+  for (const s of [...switches, unmanaged]) {
+    nodes[s.id] = s;
+    for (const item of s.devices) nodes[item.device.id] = item;
+  }
+  return {switches, unmanaged, roots, byId, nodes};
+}
+
+function portX(s, port) {
+  const i = s.shownPorts.indexOf(String(port));
+  if (i < 0) return s.cx;
+  const total = s.shownPorts.length * (PORT_W + PORT_GAP) - PORT_GAP;
+  return s.cx - total / 2 + i * (PORT_W + PORT_GAP) + PORT_W / 2;
+}
+function portClass(s, p) {
+  const info = (s.ports || {})[p] || {};
+  const uplink = model.links.some((l) => [l.a, l.b].some((e) => e.switch === s.id && String(e.if) === p));
+  if (uplink) return "port uplink";
+  if (!s.usedPorts.has(p)) return info.up === false ? "port down" : "port";
+  if (info.speed && info.speed < 1000) return "port used slow";
+  return "port used";
+}
+
+// ---------------------------------------------------------------- render
+function render(fit) {
+  const g = $("view");
+  g.replaceChildren();
+  if (!model) return;
+  layout = buildLayout(model);
+  const showPorts = $("show-ports").checked;
+  const wires = el("g", {}, g), flowsG = el("g", {id: "flows"}, g), boxes = el("g", {}, g);
+  const labelsG = el("g", {id: "flow-labels"}, g);
+
+  // Switch-to-switch links.
+  for (const s of layout.switches) {
+    if (!s.parent) continue;
+    const p = s.parent;
+    const x1 = s.downlinkOnParent.if != null ? portX(p, s.downlinkOnParent.if) : p.cx;
+    const y1 = p.y + SW_H;
+    const x2 = s.uplink.if != null ? portX(s, s.uplink.if) : s.cx;
+    const y2 = s.y;
+    const link = model.links.find((l) => [l.a.switch, l.b.switch].includes(s.id) && [l.a.switch, l.b.switch].includes(p.id));
+    const cls = "wire trunk" + (link && link.speed && link.speed < 1000 ? " slow" : "");
+    let d, lx, ly;
+    if (s.laneY != null) {
+      // Down through the lane left between the parent's devices, then on to the child.
+      const top = s.laneY - 14, bottom = s.laneY + CARD_H + 14, lane = s.laneX;
+      d = `M${x1} ${y1} C${x1} ${(y1 + top) / 2} ${lane} ${(y1 + top) / 2} ${lane} ${top} L${lane} ${bottom} ` +
+          `C${lane} ${(bottom + y2) / 2} ${x2} ${(bottom + y2) / 2} ${x2} ${y2}`;
+      lx = lane + 6; ly = s.laneY + CARD_H + 30;
+    } else {
+      const midY = (y1 + y2) / 2;
+      d = `M${x1} ${y1} C${x1} ${midY} ${x2} ${midY} ${x2} ${y2}`;
+      lx = (x1 + x2) / 2 + 8; ly = midY - 4;
+    }
+    el("path", {d, class: cls}, wires);
+    const lbl = [s.downlinkOnParent.port, speedText(link && link.speed), s.uplink.port].filter(Boolean).join(" ⇄ ");
+    if (showPorts && lbl) el("text", {x: lx, y: ly, class: "wire-label"}, wires).textContent = lbl;
+  }
+
+  // Switch boxes and device cards.
+  for (const s of [...layout.switches, layout.unmanaged]) {
+    if (s.kind === "cloud" && !s.devices.length) continue;
+    const node = el("g", {class: "node", "data-kind": "switch", "data-id": s.id}, boxes);
+    if (s.kind === "cloud") {
+      el("rect", {x: s.x, y: s.y, width: s.boxW, height: SW_H, rx: 30, class: "sw-body cloud"}, node);
+      el("text", {x: s.cx, y: s.y + 32, "text-anchor": "middle", class: "sw-title"}, node).textContent = s.name;
+      el("text", {x: s.cx, y: s.y + 50, "text-anchor": "middle", class: "sw-sub"}, node).textContent =
+        model.switches.length ? "Not seen on a managed switch port" : "Add --switch IP to map switch ports";
+    } else {
+      el("rect", {x: s.x, y: s.y, width: s.boxW, height: SW_H, rx: 6, class: "sw-body"}, node);
+      el("text", {x: s.x + 12, y: s.y + 20, class: "sw-title"}, node).textContent = trunc(s.name, 34);
+      el("text", {x: s.x + s.boxW - 12, y: s.y + 20, "text-anchor": "end", class: "sw-sub"}, node).textContent = s.ip;
+      const total = s.shownPorts.length * (PORT_W + PORT_GAP) - PORT_GAP;
+      s.shownPorts.forEach((p, i) => {
+        const px = s.cx - total / 2 + i * (PORT_W + PORT_GAP);
+        const r = el("rect", {x: px, y: s.y + SW_H - 26, width: PORT_W, height: 13, rx: 2, class: portClass(s, p)}, node);
+        const info = s.ports[p] || {};
+        const t = el("title", {}, r);
+        t.textContent = `${info.name || p}${info.speed ? " · " + speedText(info.speed) : ""}${info.up === false ? " · down" : ""}${info.in_errors ? " · " + info.in_errors + " errors" : ""}`;
+        if (showPorts && s.shownPorts.length <= 28) {
+          el("text", {x: px + PORT_W / 2, y: s.y + SW_H - 5, "text-anchor": "middle", class: "port-label"}, node).textContent = shortPort(info.name || p);
+        }
+      });
+    }
+    for (const item of s.devices) {
+      const d = item.device;
+      const a = d.attachments.find((x) => x.switch === s.id);
+      const x1 = item.port ? portX(s, item.port) : s.cx, y1 = s.y + SW_H;
+      const x2 = item.x + CARD_W / 2, y2 = item.y;
+      let cls = "wire";
+      if (a) cls += a.in_errors ? " err" : a.speed && a.speed < 1000 ? " slow" : a.speed ? " g1" : "";
+      if (s.kind === "cloud") cls += " secondary";
+      const midY = y1 + (y2 - y1) * 0.55;
+      el("path", {d: `M${x1} ${y1} C${x1} ${midY} ${x2} ${midY - 10} ${x2} ${y2}`, class: cls}, wires);
+      if (showPorts && a) {
+        el("text", {x: x2, y: y2 - 6, "text-anchor": "middle", class: "wire-label"}, wires).textContent =
+          [shortPort(a.port), speedText(a.speed)].filter(Boolean).join(" · ");
+      }
+      drawDevice(boxes, item);
+    }
+  }
+  // Extra (secondary / redundant) attachments.
+  for (const item of Object.values(layout.nodes)) {
+    if (!item.device) continue;
+    for (const a of item.device.attachments.slice(1)) {
+      const s = layout.byId[a.switch];
+      if (!s) continue;
+      const x1 = portX(s, a.if), y1 = s.y + SW_H, x2 = item.x + CARD_W - 14, y2 = item.y;
+      el("path", {d: `M${x1} ${y1} C${x1} ${y1 + 80} ${x2} ${y2 - 80} ${x2} ${y2}`, class: "wire secondary" + (a.speed && a.speed < 1000 ? " slow" : " g1")}, wires);
+    }
+  }
+  drawFlows(flowsG, labelsG);
+  if (fit) fitView(); else applyView();
+}
+
+function shortPort(name) {
+  if (!name) return "";
+  const m = String(name).match(/(\d+)$/);
+  return m && String(name).length > 4 ? m[1] : String(name);
+}
+
+function drawDevice(parent, item) {
+  const d = item.device;
+  const node = el("g", {class: "node", "data-kind": "device", "data-id": d.id}, parent);
+  el("rect", {x: item.x, y: item.y, width: CARD_W, height: CARD_H, rx: 7, class: "card"}, node);
+  const stripe = d.kind === "amplifier" ? "var(--amp)" : "var(--info)";
+  el("rect", {x: item.x, y: item.y, width: 5, height: CARD_H, rx: 2, fill: stripe}, node);
+  el("text", {x: item.x + 14, y: item.y + 20, class: "dev-name"}, node).textContent = trunc(d.name, 20);
+  const model1 = [d.manufacturer, d.model].filter(Boolean).join(" ");
+  el("text", {x: item.x + 14, y: item.y + 36, class: "dev-sub"}, node).textContent = trunc(model1 || d.host || "", 26);
+  el("text", {x: item.x + 14, y: item.y + 52, class: "dev-sub"}, node).textContent = trunc((d.ips || []).join(", "), 26);
+  const io = d.tx_count != null ? `${d.tx_count}×${d.rx_count} ch` : "";
+  const rate = d.sample_rate ? (d.sample_rate / 1000) + " kHz" : "";
+  el("text", {x: item.x + 14, y: item.y + 70, class: "dev-sub"}, node).textContent = [io, rate].filter(Boolean).join(" · ");
+  // Badges, top right.
+  let bx = item.x + CARD_W - 10;
+  const badge = (text, color, title) => {
+    const t = el("text", {x: bx, y: item.y + 20, "text-anchor": "end", "font-size": 13, fill: color, "font-weight": 700}, node);
+    t.textContent = text;
+    el("title", {}, t).textContent = title;
+    bx -= 16;
+  };
+  if (d.clock && d.clock.role === "leader") badge("★", "var(--leader)", "PTP clock leader");
+  else if (d.clock) badge("◷", "var(--muted)", "Clock follower");
+  if (d.unica) {
+    const u = d.unica;
+    if (u.standby === true) badge("●", "var(--warn)", "Unica: standby");
+    else if (u.standby === false) badge("●", "var(--ok)", "Unica: on");
+    else badge("●", "var(--port-down)", u.dmd ? "Unica: controlled by ArmoniaPlus DMD" : "Unica: state unknown");
+  }
+  const sev = deviceSeverity(d.id);
+  if (sev) {
+    el("circle", {cx: item.x + CARD_W - 12, cy: item.y + CARD_H - 12, r: 5, class: "sev-" + sev}, node);
+  }
+}
+
+function deviceSeverity(id) {
+  const list = model.issues.filter((i) => i.device === id).map((i) => i.severity);
+  return list.includes("error") ? "error" : list.includes("warning") ? "warning" : null;
+}
+
+function cardCenter(id) {
+  const item = layout.nodes[id];
+  return item && item.device ? {x: item.x + CARD_W / 2, y: item.y + CARD_H / 2, item} : null;
+}
+
+function drawFlows(g, labels) {
+  if (!$("show-flows").checked) return;
+  const maxCh = Math.max(1, ...model.flows.map((f) => f.channels.length));
+  model.flows.forEach((f, idx) => {
+    const a = cardCenter(f.tx), b = cardCenter(f.rx);
+    if (!a || !b) return;
+    // Leave from the bottom of the transmitter and land on the bottom of the receiver,
+    // arcing below the cards so the flows don't hide the cabling above.
+    const x1 = a.x + ((idx % 5) - 2) * 7, y1 = a.y + CARD_H / 2;
+    const x2 = b.x + ((idx % 3) - 1) * 9, y2 = b.y + CARD_H / 2 + 2;
+    const dist = Math.hypot(x2 - x1, y2 - y1);
+    const sag = Math.min(260, 40 + dist * 0.25);
+    const cls = "flow " + (f.severity === "error" ? "error" : f.transport || "unicast");
+    const marker = f.severity === "error" ? "error" : f.transport === "multicast" ? "multicast" : "unicast";
+    const w = 1.5 + 3.5 * Math.sqrt(f.channels.length / maxCh);
+    const p = el("path", {d: `M${x1} ${y1} C${x1} ${y1 + sag} ${x2} ${y2 + sag} ${x2} ${y2}`, class: cls,
+      "stroke-width": w, "marker-end": `url(#arrow-${marker})`, "data-kind": "flow", "data-id": idx}, g);
+    p.style.cursor = "pointer";
+    el("title", {}, p).textContent = `${f.tx_name} → ${f.rx_name}: ${f.channels.length} ch, ${f.transport || f.severity}`;
+    const lx = (x1 + x2) / 2, ly = (y1 + y2) / 2 + sag * 0.75;
+    const t = el("text", {x: lx, y: ly, "text-anchor": "middle", class: "flow-label",
+      fill: f.severity === "error" ? "var(--err)" : f.transport === "multicast" ? "var(--multicast)" : "var(--unicast)",
+      "data-kind": "flow", "data-id": idx}, labels);
+    t.textContent = f.channels.length + " ch";
+    t.style.cursor = "pointer";
+  });
+}
+
+// ---------------------------------------------------------------- pan / zoom
+function applyView() {
+  $("view").setAttribute("transform", `translate(${view.x} ${view.y}) scale(${view.k})`);
+}
+function fitView() {
+  const box = $("view").getBBox();
+  const r = $("stage").getBoundingClientRect();
+  if (!box.width || !r.width) return;
+  const k = Math.min(1.4, (r.width - 40) / box.width, (r.height - 40) / box.height);
+  view.k = Math.max(0.15, k);
+  view.x = (r.width - box.width * view.k) / 2 - box.x * view.k;
+  view.y = (r.height - box.height * view.k) / 2 - box.y * view.k;
+  applyView();
+}
+function zoomAt(factor, cx, cy) {
+  const k = Math.min(4, Math.max(0.1, view.k * factor));
+  view.x = cx - (cx - view.x) * (k / view.k);
+  view.y = cy - (cy - view.y) * (k / view.k);
+  view.k = k;
+  applyView();
+}
+(() => {
+  const stage = $("stage");
+  let drag = null;
+  stage.addEventListener("wheel", (e) => {
+    e.preventDefault();
+    const r = stage.getBoundingClientRect();
+    zoomAt(Math.exp(-e.deltaY * 0.0015), e.clientX - r.left, e.clientY - r.top);
+  }, {passive: false});
+  stage.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0) return;
+    drag = {x: e.clientX, y: e.clientY, vx: view.x, vy: view.y, moved: false};
+  });
+  window.addEventListener("pointermove", (e) => {
+    if (!drag) return;
+    const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+    if (!drag.moved && Math.hypot(dx, dy) < 4) return;
+    drag.moved = true;
+    stage.classList.add("drag");
+    view.x = drag.vx + dx; view.y = drag.vy + dy;
+    applyView();
+  });
+  window.addEventListener("pointerup", (e) => {
+    if (drag && !drag.moved) {
+      const hit = e.target.closest && e.target.closest("[data-kind]");
+      if (hit && stage.contains(hit)) select(hit.dataset.kind, hit.dataset.id);
+      else if (stage.contains(e.target)) select(null);
+    }
+    drag = null;
+    stage.classList.remove("drag");
+  });
+  $("zoom-in").onclick = () => { const r = stage.getBoundingClientRect(); zoomAt(1.25, r.width / 2, r.height / 2); };
+  $("zoom-out").onclick = () => { const r = stage.getBoundingClientRect(); zoomAt(0.8, r.width / 2, r.height / 2); };
+  $("zoom-fit").onclick = fitView;
+  ["zoom-in", "zoom-out", "zoom-fit"].forEach((id) => $(id).addEventListener("pointerdown", (e) => e.stopPropagation()));
+})();
+
+// ---------------------------------------------------------------- selection and details
+function select(kind, id, quiet) {
+  selected = kind ? {kind, id} : null;
+  document.querySelectorAll("#view .node").forEach((n) => {
+    n.classList.toggle("sel", !!selected && n.dataset.kind === kind && n.dataset.id === id);
+    n.classList.remove("dim");
+  });
+  // Highlight a device's flows, and dim the devices it doesn't talk to.
+  const flows = document.querySelectorAll("#flows [data-kind=flow], #flow-labels [data-kind=flow]");
+  flows.forEach((f) => f.classList.remove("dim"));
+  if (kind === "device") {
+    const related = new Set([id]);
+    model.flows.forEach((f, i) => {
+      const mine = f.tx === id || f.rx === id;
+      if (mine) { related.add(f.tx); related.add(f.rx); }
+      document.querySelectorAll(`#flows [data-id="${i}"], #flow-labels [data-id="${i}"]`).forEach((n) => n.classList.toggle("dim", !mine));
+    });
+    if (related.size > 1) {
+      document.querySelectorAll("#view .node[data-kind=device]").forEach((n) => n.classList.toggle("dim", !related.has(n.dataset.id)));
+    }
+  } else if (kind === "flow") {
+    flows.forEach((n) => n.classList.toggle("dim", n.dataset.id !== String(id)));
+  }
+  const fg = $("flows");
+  const focus = kind === "device" || kind === "flow";
+  if (fg) fg.classList.toggle("focus", focus);
+  if ($("flow-labels")) $("flow-labels").classList.toggle("focus", focus);
+  document.querySelectorAll("#table tbody tr").forEach((tr) => tr.classList.toggle("sel", kind === "device" && tr.dataset.id === id));
+  showDetails(selected);
+}
+
+function showDetails(sel) {
+  const box = $("details");
+  if (!sel || !model) {
+    box.innerHTML = `<h2>Details</h2><div class="status">Click a switch, device or flow.</div>`;
+    return;
+  }
+  if (sel.kind === "device") return box.innerHTML = deviceDetails(model.devices.find((d) => d.id === sel.id));
+  if (sel.kind === "switch") return box.innerHTML = switchDetails(sel.id);
+  if (sel.kind === "flow") return box.innerHTML = flowDetails(model.flows[+sel.id]);
+}
+
+function kv(rows) {
+  return `<dl class="kv">${rows.filter((r) => r[1] !== undefined && r[1] !== null && r[1] !== "").map(([k, v]) => `<dt>${esc(k)}</dt><dd>${v}</dd>`).join("")}</dl>`;
+}
+
+function deviceDetails(d) {
+  if (!d) return "";
+  const chips = [];
+  if (d.clock && d.clock.role === "leader") chips.push(`<span class="chip leader">★ Clock leader (PTPv${d.clock.version} ${esc(d.clock.domain)})</span>`);
+  else if (d.clock) chips.push(`<span class="chip">Clock follower</span>`);
+  if (d.kind === "amplifier") chips.push(`<span class="chip amp">Amplifier</span>`);
+  if (d.unica) {
+    const u = d.unica;
+    chips.push(u.standby === true ? `<span class="chip standby">Standby</span>` : u.standby === false ? `<span class="chip on">On</span>` : `<span class="chip">${u.dmd ? "ArmoniaPlus DMD" : "State unknown"}</span>`);
+  }
+  const att = d.attachments.map((a) => {
+    const s = model.switches.find((x) => x.id === a.switch);
+    return `${esc(s ? s.name : a.switch)} ${esc(a.port)}${a.speed ? " · " + speedText(a.speed) : ""}${a.in_errors ? ` · <span style="color:var(--err)">${a.in_errors} errors</span>` : ""}`;
+  }).join("<br>") || (model.switches.length ? "Not found on a switch port" : "No switches read");
+  const rows = [
+    ["Model", esc([d.manufacturer, d.model].filter(Boolean).join(" "))],
+    ["Host", esc(d.host)],
+    ["IP", esc((d.ips || []).join(", "))],
+    ["MAC", esc((d.macs || []).join(", "))],
+    ["Switch port", att],
+    ["Channels", d.tx_count != null ? `${d.tx_count} transmit · ${d.rx_count} receive` : ""],
+    ["Sample rate", d.sample_rate ? d.sample_rate + " Hz" : ""],
+    ["Latency", d.latency_ms ? d.latency_ms + " ms" : ""],
+  ];
+  if (d.unica) rows.push(["Unica", esc(`${d.unica.model || ""} · fw ${d.unica.firmware || "?"} · s/n ${d.unica.serial || "?"}`)]);
+  if (d.unica && d.unica.state_error) rows.push(["Unica API", esc(d.unica.state_error)]);
+  const subs = d.rx_channels.filter((c) => c.tx_device);
+  const chTable = subs.length ? `<h2 style="margin-top:12px">Receives (${subs.length}/${d.rx_channels.length})</h2>
+    <div class="channels"><table><thead><tr><th>Rx</th><th>From</th><th>Status</th></tr></thead><tbody>${
+      subs.map((c) => `<tr><td>${esc(c.name)}</td><td>${esc(c.tx_channel)}@${esc(c.tx_device)}</td><td><span class="dot sev-${c.severity === "ok" ? "ok" : c.severity}" style="display:inline-block;width:7px;height:7px;border-radius:50%;margin-right:4px"></span>${esc(c.status_text)}</td></tr>`).join("")
+    }</tbody></table></div>` : "";
+  const sends = model.flows.filter((f) => f.tx === d.id);
+  const sendList = sends.length ? `<h2 style="margin-top:12px">Sends to</h2>${sends.map((f) => `<div>${esc(f.rx_name)} · ${f.channels.length} ch · ${esc(f.transport || f.severity)}</div>`).join("")}` : "";
+  return `<h2>Device</h2><div style="font-weight:650;font-size:15px">${esc(d.name)}</div>
+    <div class="chips">${chips.join("")}</div><div style="height:8px"></div>${kv(rows)}${sendList}${chTable}`;
+}
+
+function switchDetails(id) {
+  if (id === "__net") {
+    const count = layout.unmanaged.devices.length;
+    return `<h2>Network</h2><div>${count} device${count === 1 ? "" : "s"} not placed on a managed switch port.</div>
+      <p class="status">Run with <code>--switch &lt;IP&gt;</code> for each managed switch (SNMP v2c, LLDP and the MAC table) to place devices on ports, like the Milan Manager network view.</p>`;
+  }
+  const s = model.switches.find((x) => x.id === id);
+  const ports = Object.entries(s.ports).filter(([p]) => layout.byId[id].usedPorts.has(p) || model.links.some((l) => [l.a, l.b].some((e) => e.switch === id && String(e.if) === p)));
+  const who = (p) => {
+    const devs = model.devices.filter((d) => d.attachments.some((a) => a.switch === id && String(a.if) === p)).map((d) => esc(d.name));
+    const sw = model.links.filter((l) => [l.a, l.b].some((e) => e.switch === id && String(e.if) === p)).map((l) => {
+      const other = l.a.switch === id ? l.b : l.a;
+      const o = model.switches.find((x) => x.id === other.switch);
+      return "⇄ " + esc(o ? o.name : other.switch);
+    });
+    return [...sw, ...devs].join(", ");
+  };
+  return `<h2>Switch</h2><div style="font-weight:650;font-size:15px">${esc(s.name)}</div>${kv([
+    ["IP", esc(s.ip)], ["MAC", esc(s.mac)], ["About", esc(trunc(s.descr, 140))]])}
+    <h2 style="margin-top:12px">Ports in use</h2><div class="channels"><table><thead><tr><th>Port</th><th>Speed</th><th>Connected</th></tr></thead><tbody>${
+      ports.map(([p, info]) => `<tr><td>${esc(info.name || p)}</td><td>${info.up === false ? "down" : speedText(info.speed)}${info.in_errors ? ` <span style="color:var(--err)">${info.in_errors} err</span>` : ""}</td><td>${who(p)}</td></tr>`).join("")
+    }</tbody></table></div>`;
+}
+
+function flowDetails(f) {
+  if (!f) return "";
+  return `<h2>Audio flow</h2><div style="font-weight:650;font-size:15px">${esc(f.tx_name)} → ${esc(f.rx_name)}</div>
+    ${kv([["Transport", esc(f.transport || "—")], ["Channels", f.channels.length], ["Status", esc(f.severity)]])}
+    <div class="channels" style="margin-top:8px"><table><thead><tr><th>From</th><th>To</th><th>Status</th></tr></thead><tbody>${
+      f.channels.map((c) => `<tr><td>${esc(c.tx)}</td><td>${esc(c.rx)}</td><td>${esc(c.status)}</td></tr>`).join("")
+    }</tbody></table></div>`;
+}
+
+function renderIssues() {
+  const box = $("issues");
+  if (!model.issues.length) {
+    box.innerHTML = `<div class="issue"><span class="dot sev-ok"></span><span>No problems found.</span></div>`;
+    return;
+  }
+  box.innerHTML = model.issues.map((i) => `<div class="issue"${i.device ? ` data-device="${esc(i.device)}"` : ""}><span class="dot sev-${esc(i.severity)}"></span><span>${esc(i.text)}</span></div>`).join("");
+  box.querySelectorAll("[data-device]").forEach((n) => n.onclick = () => { select("device", n.dataset.device); focusNode(n.dataset.device); });
+}
+
+function focusNode(id) {
+  const c = cardCenter(id);
+  if (!c || $("table").style.display === "block") return;
+  const r = $("stage").getBoundingClientRect();
+  view.x = r.width / 2 - c.x * view.k;
+  view.y = r.height / 2 - c.y * view.k;
+  applyView();
+}
+
+function renderTable() {
+  const rows = model.devices.map((d) => {
+    const att = d.attachments.map((a) => {
+      const s = model.switches.find((x) => x.id === a.switch);
+      return `${esc(s ? s.name : "")} ${esc(a.port)} ${speedText(a.speed)}`;
+    }).join("<br>");
+    const subs = d.rx_channels.filter((c) => c.tx_device).length;
+    const clock = d.clock ? (d.clock.role === "leader" ? "★ leader" : "follower") : "";
+    const unica = d.unica ? (d.unica.standby === true ? "standby" : d.unica.standby === false ? "on" : d.unica.dmd ? "DMD" : "?") : "";
+    const sev = deviceSeverity(d.id);
+    return `<tr data-id="${esc(d.id)}"><td>${sev ? `<span class="dot sev-${sev}" style="display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px"></span>` : ""}${esc(d.name)}</td>
+      <td>${esc([d.manufacturer, d.model].filter(Boolean).join(" "))}</td><td>${esc((d.ips || []).join(", "))}</td>
+      <td>${att}</td><td>${d.tx_count ?? ""}×${d.rx_count ?? ""}</td><td>${subs}</td>
+      <td>${d.sample_rate || ""}</td><td>${clock}</td><td>${unica}</td></tr>`;
+  }).join("");
+  $("table").innerHTML = `<table><thead><tr><th>Name</th><th>Model</th><th>IP</th><th>Switch port</th><th>Tx×Rx</th><th>Subscribed</th><th>Rate</th><th>Clock</th><th>Unica</th></tr></thead><tbody>${rows}</tbody></table>`;
+  $("table").querySelectorAll("tbody tr").forEach((tr) => tr.onclick = () => select("device", tr.dataset.id));
+}
+
+// ---------------------------------------------------------------- controls
+$("tab-map").onclick = () => { $("tab-map").classList.add("on"); $("tab-table").classList.remove("on"); $("stage").style.display = ""; $("table").style.display = "none"; fitView(); };
+$("tab-table").onclick = () => { $("tab-table").classList.add("on"); $("tab-map").classList.remove("on"); $("stage").style.display = "none"; $("table").style.display = "block"; };
+$("show-flows").onchange = () => { render(false); if (selected) select(selected.kind, selected.id, true); };
+$("show-ports").onchange = () => { render(false); if (selected) select(selected.kind, selected.id, true); };
+$("rescan").onclick = async () => {
+  try { await fetch("api/rescan", {method: "POST"}); } catch (e) { $("status").textContent = "Rescan needs the mapper running."; return; }
+  clearTimeout(polling); setTimeout(poll, 300);
+};
+$("save").onclick = () => {
+  if (!model) return;
+  const blob = new Blob([JSON.stringify(model, null, 1)], {type: "application/json"});
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = "dante-map-" + new Date(model.generated * 1000).toISOString().slice(0, 16).replace(/[:T]/g, "-") + ".json";
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+};
+$("file").onchange = async (e) => {
+  const file = e.target.files[0];
+  if (!file) return;
+  try {
+    const m = JSON.parse(await file.text());
+    if (!m.devices || !m.issues) throw new Error("not a dante_mapper map");
+    clearTimeout(polling);
+    $("status").textContent = `${file.name} · ` + statusFor(m).replace(/<[^>]+>/g, "");
+    selected = null;
+    setModel(m);
+  } catch (err) { alert("Couldn't open that file: " + err.message); }
+};
+window.addEventListener("resize", () => { if (model) applyView(); });
+poll();
+</script>
+</body>
+</html>

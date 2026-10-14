@@ -1,0 +1,281 @@
+"""A small mDNS / DNS-SD browser, enough to find Dante devices.
+
+Dante devices announce themselves with these DNS-SD service types:
+
+    _netaudio-arc._udp   the control protocol (ARC), usually port 4440
+    _netaudio-cmc._udp   connection management; TXT "id" is the device's MAC as an EUI-64
+    _netaudio-dbc._udp   device browsing
+    _netaudio-chan._udp  one record per transmit channel; TXT "rate", "latency_ns"
+
+The queries go out from an ordinary UDP port, so they are "legacy unicast" queries (RFC 6762
+section 6.7): every responder answers straight back to that port. No need to bind port 5353,
+which another mDNS daemon usually holds.
+"""
+
+import select
+import socket
+import struct
+import time
+
+MDNS_GROUP = "224.0.0.251"
+MDNS_PORT = 5353
+
+SERVICE_ARC = "_netaudio-arc._udp.local"
+SERVICE_CMC = "_netaudio-cmc._udp.local"
+SERVICE_DBC = "_netaudio-dbc._udp.local"
+SERVICE_CHAN = "_netaudio-chan._udp.local"
+DANTE_SERVICES = (SERVICE_ARC, SERVICE_CMC, SERVICE_DBC, SERVICE_CHAN)
+
+TYPE_A = 1
+TYPE_PTR = 12
+TYPE_TXT = 16
+TYPE_AAAA = 28
+TYPE_SRV = 33
+TYPE_ANY = 255
+CLASS_IN = 1
+
+
+def encode_name(name):
+    out = b""
+    for label in name.rstrip(".").split("."):
+        raw = label.encode()
+        if len(raw) > 63:
+            raise ValueError("DNS label too long: %r" % label)
+        out += bytes([len(raw)]) + raw
+    return out + b"\x00"
+
+
+def build_query(names, qtype=TYPE_PTR, query_id=0):
+    """A DNS query packet asking for every name in `names`."""
+    header = struct.pack(">HHHHHH", query_id, 0, len(names), 0, 0, 0)
+    questions = b"".join(encode_name(n) + struct.pack(">HH", qtype, CLASS_IN) for n in names)
+    return header + questions
+
+
+def read_name(packet, offset):
+    """Return (name, offset after the name), following compression pointers."""
+    labels = []
+    end = None
+    jumps = 0
+    while True:
+        if offset >= len(packet):
+            raise ValueError("name runs past the packet")
+        length = packet[offset]
+        if length & 0xC0 == 0xC0:
+            if offset + 1 >= len(packet):
+                raise ValueError("truncated compression pointer")
+            if end is None:
+                end = offset + 2
+            offset = ((length & 0x3F) << 8) | packet[offset + 1]
+            jumps += 1
+            if jumps > 64:
+                raise ValueError("compression loop")
+            continue
+        if length == 0:
+            offset += 1
+            break
+        offset += 1
+        labels.append(packet[offset:offset + length].decode("utf-8", "replace"))
+        offset += length
+    return ".".join(labels), (end if end is not None else offset)
+
+
+def parse_txt(rdata):
+    """TXT record data as a dict. Keys are lower case; a key with no '=' maps to ''."""
+    props = {}
+    i = 0
+    while i < len(rdata):
+        length = rdata[i]
+        entry = rdata[i + 1:i + 1 + length].decode("utf-8", "replace")
+        i += 1 + length
+        if not entry:
+            continue
+        key, _, value = entry.partition("=")
+        props.setdefault(key.lower(), value)
+    return props
+
+
+def parse_packet(packet):
+    """Every resource record in a DNS packet as dicts: name, type, ttl, data."""
+    if len(packet) < 12:
+        raise ValueError("short DNS packet")
+    _, flags, qd, an, ns, ar = struct.unpack(">HHHHHH", packet[:12])
+    offset = 12
+    for _ in range(qd):
+        _, offset = read_name(packet, offset)
+        offset += 4
+    records = []
+    for _ in range(an + ns + ar):
+        name, offset = read_name(packet, offset)
+        if offset + 10 > len(packet):
+            raise ValueError("truncated record")
+        rtype, _, ttl, rdlength = struct.unpack(">HHIH", packet[offset:offset + 10])
+        offset += 10
+        rdata_start = offset
+        rdata = packet[offset:offset + rdlength]
+        offset += rdlength
+        data = None
+        if rtype == TYPE_PTR:
+            data, _ = read_name(packet, rdata_start)
+        elif rtype == TYPE_SRV and rdlength >= 7:
+            priority, weight, port = struct.unpack(">HHH", rdata[:6])
+            target, _ = read_name(packet, rdata_start + 6)
+            data = {"priority": priority, "weight": weight, "port": port, "target": target}
+        elif rtype == TYPE_TXT:
+            data = parse_txt(rdata)
+        elif rtype == TYPE_A and rdlength == 4:
+            data = socket.inet_ntoa(rdata)
+        elif rtype == TYPE_AAAA and rdlength == 16:
+            data = socket.inet_ntop(socket.AF_INET6, rdata)
+        records.append({"name": name, "type": rtype, "ttl": ttl, "data": data})
+    return records
+
+
+class RecordCache:
+    """Collects records from many replies and turns them into Dante devices."""
+
+    def __init__(self):
+        self.ptr = {}  # service type -> set of instance names
+        self.srv = {}  # instance -> srv dict
+        self.txt = {}  # instance -> props
+        self.addr = {}  # host name -> set of IPv4 addresses
+        self.sources = {}  # host name -> set of IPs the replies came from
+
+    def add(self, records, source_ip=None):
+        for r in records:
+            name = r["name"].lower()
+            if r["data"] is None:
+                continue
+            if r["type"] == TYPE_PTR:
+                self.ptr.setdefault(name, set()).add(r["data"])
+            elif r["type"] == TYPE_SRV:
+                self.srv[name] = r["data"]
+                if source_ip:
+                    self.sources.setdefault(r["data"]["target"].lower(), set()).add(source_ip)
+            elif r["type"] == TYPE_TXT:
+                self.txt[name] = r["data"]
+            elif r["type"] == TYPE_A:
+                self.addr.setdefault(name, set()).add(r["data"])
+
+    def missing(self):
+        """Instance names lacking SRV/TXT, and host names lacking an address."""
+        instances = [i for s in self.ptr.values() for i in s]
+        need = [i for i in instances if i.lower() not in self.srv or i.lower() not in self.txt]
+        hosts = [s["target"] for s in self.srv.values() if s["target"].lower() not in self.addr]
+        return need, hosts
+
+    def devices(self):
+        """Dante devices keyed by mDNS host name.
+
+        Each has: name (the Dante name), host, ips, services {type: {port, txt}}, and the
+        transmit channel names from _netaudio-chan.
+        """
+        devices = {}
+        for service in DANTE_SERVICES:
+            for instance in self.ptr.get(service.lower(), ()):
+                key = instance.lower()
+                srv = self.srv.get(key)
+                if not srv:
+                    continue
+                host = srv["target"].lower()
+                txt = self.txt.get(key, {})
+                label = instance[:-(len(service) + 1)] if instance.lower().endswith(
+                    "." + service.lower()) else instance
+                device = devices.setdefault(host, {
+                    "host": srv["target"].rstrip("."),
+                    "name": None,
+                    "ips": sorted(self.addr.get(host, ())),
+                    "services": {},
+                    "tx_channels": [],
+                })
+                short = service.split(".")[0].replace("_netaudio-", "")
+                if service == SERVICE_CHAN:
+                    # Instance name is "<channel>@<device>".
+                    channel, _, dev = label.rpartition("@")
+                    if channel:
+                        device["tx_channels"].append(channel)
+                    if dev and not device["name"]:
+                        device["name"] = dev
+                    device["services"].setdefault(short, {"port": srv["port"], "txt": txt})
+                else:
+                    device["services"][short] = {"port": srv["port"], "txt": txt}
+                    if not device["name"] or service == SERVICE_ARC:
+                        device["name"] = label
+        for device in devices.values():
+            device["tx_channels"].sort()
+        return devices
+
+
+def _socket(interface_ip=None):
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_UDP)
+    sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_TTL, 255)
+    if interface_ip:
+        sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_IF, socket.inet_aton(interface_ip))
+        sock.bind((interface_ip, 0))
+    else:
+        sock.bind(("", 0))
+    return sock
+
+
+def _listener(interface_ip=None):
+    """A socket on port 5353 in the mDNS group, for devices that answer by multicast only.
+    Best effort: None if the port can't be shared (another mDNS daemon without SO_REUSEPORT)."""
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_UDP)
+    try:
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        if hasattr(socket, "SO_REUSEPORT"):
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEPORT, 1)
+        sock.bind(("", MDNS_PORT))
+        mreq = socket.inet_aton(MDNS_GROUP) + socket.inet_aton(interface_ip or "0.0.0.0")
+        sock.setsockopt(socket.IPPROTO_IP, socket.IP_ADD_MEMBERSHIP, mreq)
+        return sock
+    except OSError:
+        sock.close()
+        return None
+
+
+def browse(duration=3.0, interface_ip=None, services=DANTE_SERVICES, log=None):
+    """Ask for Dante services for `duration` seconds; return RecordCache.devices()."""
+    cache = RecordCache()
+    sock = _socket(interface_ip)
+    listener = _listener(interface_ip)
+    socks = [s for s in (sock, listener) if s]
+    try:
+        deadline = time.monotonic() + duration
+        next_send = 0.0
+        rounds = 0
+        while True:
+            now = time.monotonic()
+            if now >= deadline:
+                break
+            if now >= next_send:
+                packets = [build_query(list(services), TYPE_PTR, query_id=rounds + 1)]
+                need, hosts = cache.missing()
+                if need:
+                    packets.append(build_query(need[:20], TYPE_ANY, query_id=0x100 + rounds))
+                if hosts:
+                    packets.append(build_query(hosts[:20], TYPE_A, query_id=0x200 + rounds))
+                for p in packets:
+                    try:
+                        sock.sendto(p, (MDNS_GROUP, MDNS_PORT))
+                    except OSError as err:
+                        if log:
+                            log("mDNS send failed: %s" % err)
+                rounds += 1
+                next_send = now + (0.5 if rounds < 3 else 1.0)
+            wait = max(0.05, min(next_send, deadline) - time.monotonic())
+            ready, _, _ = select.select(socks, [], [], wait)
+            for s in ready:
+                try:
+                    data, (source, _) = s.recvfrom(9000)
+                    cache.add(parse_packet(data), source)
+                except (OSError, ValueError, IndexError, struct.error):
+                    continue
+    finally:
+        for s in socks:
+            s.close()
+    devices = cache.devices()
+    for host, device in devices.items():
+        if not device["ips"]:
+            device["ips"] = sorted(cache.sources.get(host, ()))
+    return devices

@@ -1,0 +1,345 @@
+"""A minimal SNMPv2c client (GET and GETBULK walks), and the switch tables the mapper reads.
+
+From a managed switch it reads:
+
+    SNMPv2-MIB   sysName, sysDescr
+    IF-MIB       ifName, ifDescr, ifHighSpeed, ifOperStatus, ifInErrors
+    BRIDGE-MIB   dot1dBaseBridgeAddress, dot1dBasePortIfIndex, dot1dTpFdbPort
+    Q-BRIDGE-MIB dot1qTpFdbPort (MAC table per VLAN)
+    LLDP-MIB     lldpLocPortId/Desc, lldpRemChassisId, lldpRemPortId, lldpRemSysName
+
+The MAC tables say which port each Dante device sits behind; LLDP says which ports join the
+switches to each other. That's what builds the physical tree.
+"""
+
+import socket
+
+# Tags
+INTEGER = 0x02
+OCTET_STRING = 0x04
+NULL = 0x05
+OID = 0x06
+SEQUENCE = 0x30
+IP_ADDRESS = 0x40
+COUNTER32 = 0x41
+GAUGE32 = 0x42
+TIMETICKS = 0x43
+COUNTER64 = 0x46
+NO_SUCH_OBJECT = 0x80
+NO_SUCH_INSTANCE = 0x81
+END_OF_MIB_VIEW = 0x82
+
+GET = 0xA0
+GETNEXT = 0xA1
+RESPONSE = 0xA2
+GETBULK = 0xA5
+
+SYS_DESCR = "1.3.6.1.2.1.1.1.0"
+SYS_NAME = "1.3.6.1.2.1.1.5.0"
+IF_DESCR = "1.3.6.1.2.1.2.2.1.2"
+IF_OPER_STATUS = "1.3.6.1.2.1.2.2.1.8"
+IF_IN_ERRORS = "1.3.6.1.2.1.2.2.1.14"
+IF_NAME = "1.3.6.1.2.1.31.1.1.1.1"
+IF_HIGH_SPEED = "1.3.6.1.2.1.31.1.1.1.15"
+BRIDGE_ADDRESS = "1.3.6.1.2.1.17.1.1.0"
+BASE_PORT_IFINDEX = "1.3.6.1.2.1.17.1.4.1.2"
+DOT1D_FDB_PORT = "1.3.6.1.2.1.17.4.3.1.2"
+DOT1Q_FDB_PORT = "1.3.6.1.2.1.17.7.1.2.2.1.2"
+LLDP_LOC_CHASSIS_ID = "1.0.8802.1.1.2.1.3.2.0"
+LLDP_LOC_PORT_ID = "1.0.8802.1.1.2.1.3.7.1.3"
+LLDP_LOC_PORT_DESC = "1.0.8802.1.1.2.1.3.7.1.4"
+LLDP_REM_CHASSIS_ID = "1.0.8802.1.1.2.1.4.1.1.5"
+LLDP_REM_PORT_ID = "1.0.8802.1.1.2.1.4.1.1.7"
+LLDP_REM_PORT_DESC = "1.0.8802.1.1.2.1.4.1.1.8"
+LLDP_REM_SYS_NAME = "1.0.8802.1.1.2.1.4.1.1.9"
+LLDP_REM_MAN_ADDR = "1.0.8802.1.1.2.1.4.2.1.3"
+
+
+class SnmpError(Exception):
+    pass
+
+
+# --- BER ---------------------------------------------------------------------------------
+
+def _length(n):
+    if n < 0x80:
+        return bytes([n])
+    raw = n.to_bytes((n.bit_length() + 7) // 8, "big")
+    return bytes([0x80 | len(raw)]) + raw
+
+
+def tlv(tag, value):
+    return bytes([tag]) + _length(len(value)) + value
+
+
+def encode_int(value, tag=INTEGER):
+    length = max(1, (value.bit_length() + 8) // 8)
+    return tlv(tag, value.to_bytes(length, "big", signed=True))
+
+
+def encode_oid(oid):
+    parts = [int(p) for p in oid.strip(".").split(".")]
+    out = bytes([parts[0] * 40 + parts[1]])
+    for p in parts[2:]:
+        chunk = [p & 0x7F]
+        p >>= 7
+        while p:
+            chunk.append(0x80 | (p & 0x7F))
+            p >>= 7
+        out += bytes(reversed(chunk))
+    return tlv(OID, out)
+
+
+def decode_tlv(data, offset=0):
+    """(tag, value bytes, offset after) for the TLV at `offset`."""
+    if offset + 2 > len(data):
+        raise SnmpError("truncated BER")
+    tag = data[offset]
+    length = data[offset + 1]
+    offset += 2
+    if length & 0x80:
+        n = length & 0x7F
+        if n == 0 or n > 4 or offset + n > len(data):
+            raise SnmpError("bad BER length")
+        length = int.from_bytes(data[offset:offset + n], "big")
+        offset += n
+    end = offset + length
+    if end > len(data):
+        raise SnmpError("BER value runs past the packet")
+    return tag, data[offset:end], end
+
+
+def decode_oid(raw):
+    if not raw:
+        return ""
+    parts = [raw[0] // 40, raw[0] % 40]
+    value = 0
+    for b in raw[1:]:
+        value = (value << 7) | (b & 0x7F)
+        if not b & 0x80:
+            parts.append(value)
+            value = 0
+    return ".".join(str(p) for p in parts)
+
+
+def decode_value(tag, raw):
+    if tag == INTEGER:
+        return int.from_bytes(raw, "big", signed=True)
+    if tag in (COUNTER32, GAUGE32, TIMETICKS, COUNTER64):
+        return int.from_bytes(raw, "big")
+    if tag == OCTET_STRING:
+        return bytes(raw)
+    if tag == OID:
+        return decode_oid(raw)
+    if tag == IP_ADDRESS:
+        return socket.inet_ntoa(raw) if len(raw) == 4 else raw
+    if tag in (NULL, NO_SUCH_OBJECT, NO_SUCH_INSTANCE, END_OF_MIB_VIEW):
+        return None
+    return bytes(raw)
+
+
+def build_request(community, pdu_type, request_id, oids, non_repeaters=0, max_repetitions=0):
+    varbinds = b"".join(tlv(SEQUENCE, encode_oid(o) + tlv(NULL, b"")) for o in oids)
+    if pdu_type == GETBULK:
+        fields = encode_int(non_repeaters) + encode_int(max_repetitions)
+    else:
+        fields = encode_int(0) + encode_int(0)
+    pdu = tlv(pdu_type, encode_int(request_id) + fields + tlv(SEQUENCE, varbinds))
+    return tlv(SEQUENCE, encode_int(1) + tlv(OCTET_STRING, community.encode()) + pdu)
+
+
+def parse_response(packet):
+    """(request_id, error_status, [(oid, tag, value)])."""
+    tag, message, _ = decode_tlv(packet)
+    if tag != SEQUENCE:
+        raise SnmpError("not an SNMP message")
+    _, _, offset = decode_tlv(message, 0)  # version
+    _, _, offset = decode_tlv(message, offset)  # community
+    pdu_tag, pdu, _ = decode_tlv(message, offset)
+    if pdu_tag != RESPONSE:
+        raise SnmpError("not a response PDU")
+    _, rid, o = decode_tlv(pdu, 0)
+    _, err, o = decode_tlv(pdu, o)
+    _, _, o = decode_tlv(pdu, o)
+    _, varbinds, _ = decode_tlv(pdu, o)
+    out = []
+    o = 0
+    while o < len(varbinds):
+        _, vb, o = decode_tlv(varbinds, o)
+        _, oid_raw, vo = decode_tlv(vb, 0)
+        vtag, vraw, _ = decode_tlv(vb, vo)
+        out.append((decode_oid(oid_raw), vtag, decode_value(vtag, vraw)))
+    return (int.from_bytes(rid, "big", signed=True), int.from_bytes(err, "big", signed=True),
+            out)
+
+
+class SnmpClient:
+    def __init__(self, host, community="public", port=161, timeout=1.5, retries=1):
+        self.host = host
+        self.community = community
+        self.port = port
+        self.timeout = timeout
+        self.retries = retries
+        self._request_id = 0x1A00
+
+    def _send(self, pdu_type, oids, **kw):
+        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        sock.settimeout(self.timeout)
+        try:
+            for _ in range(self.retries + 1):
+                self._request_id = (self._request_id + 1) & 0x7FFFFFFF
+                rid = self._request_id
+                sock.sendto(build_request(self.community, pdu_type, rid, oids, **kw),
+                            (self.host, self.port))
+                try:
+                    while True:
+                        data, _ = sock.recvfrom(65535)
+                        got_id, error, varbinds = parse_response(data)
+                        if got_id == rid:
+                            if error:
+                                raise SnmpError("%s: SNMP error %d" % (self.host, error))
+                            return varbinds
+                except socket.timeout:
+                    continue
+        finally:
+            sock.close()
+        raise SnmpError("%s: no SNMP answer (community %r?)" % (self.host, self.community))
+
+    def get(self, oid):
+        varbinds = self._send(GET, [oid])
+        return varbinds[0][2] if varbinds else None
+
+    def walk(self, base, max_rows=5000):
+        """{suffix oid: value} for everything under `base`."""
+        base = base.strip(".")
+        prefix = base + "."
+        rows = {}
+        current = base
+        while len(rows) < max_rows:
+            varbinds = self._send(GETBULK, [current], non_repeaters=0, max_repetitions=25)
+            if not varbinds:
+                break
+            done = False
+            for oid, tag, value in varbinds:
+                if tag == END_OF_MIB_VIEW or not oid.startswith(prefix):
+                    done = True
+                    break
+                rows[oid[len(prefix):]] = value
+                current = oid
+            if done:
+                break
+        return rows
+
+
+# --- Switch tables ---------------------------------------------------------------------
+
+def _text(value):
+    if isinstance(value, bytes):
+        try:
+            text = value.decode("utf-8")
+            if text.isprintable():
+                return text.rstrip("\x00")
+        except UnicodeDecodeError:
+            pass
+        return ":".join("%02x" % b for b in value)
+    return "" if value is None else str(value)
+
+
+def _mac(value):
+    if isinstance(value, bytes) and len(value) == 6:
+        return ":".join("%02x" % b for b in value)
+    return None
+
+
+def _mac_from_suffix(suffix):
+    parts = suffix.split(".")[-6:]
+    if len(parts) != 6:
+        return None
+    return ":".join("%02x" % int(p) for p in parts)
+
+
+def read_switch(client, log=None):
+    """Read one switch.
+
+    Returns a dict: name, descr, mac, ports {ifIndex: {...}}, fdb {mac: ifIndex}, and
+    lldp [{local_if, chassis, port, sys_name, addresses}].
+    """
+
+    def safe_walk(oid):
+        try:
+            return client.walk(oid)
+        except SnmpError as err:
+            if log:
+                log(str(err))
+            return {}
+
+    name = _text(client.get(SYS_NAME))  # raises if the switch doesn't answer at all
+    switch = {"ip": client.host, "name": name or client.host, "descr": "", "mac": None,
+              "ports": {}, "fdb": {}, "lldp": []}
+    try:
+        switch["descr"] = _text(client.get(SYS_DESCR))
+        switch["mac"] = _mac(client.get(BRIDGE_ADDRESS))
+    except SnmpError:
+        pass
+    if not switch["mac"]:
+        try:
+            switch["mac"] = _mac(client.get(LLDP_LOC_CHASSIS_ID))
+        except SnmpError:
+            pass
+
+    names = safe_walk(IF_NAME) or safe_walk(IF_DESCR)
+    speeds = safe_walk(IF_HIGH_SPEED)
+    status = safe_walk(IF_OPER_STATUS)
+    errors = safe_walk(IF_IN_ERRORS)
+    for index, value in names.items():
+        if not index.isdigit():
+            continue
+        switch["ports"][int(index)] = {
+            "name": _text(value),
+            "speed": speeds.get(index),  # Mbit/s
+            "up": status.get(index) == 1,
+            "in_errors": errors.get(index),
+        }
+
+    bridge_to_if = {int(k): v for k, v in safe_walk(BASE_PORT_IFINDEX).items() if k.isdigit()}
+    fdb = safe_walk(DOT1Q_FDB_PORT) or safe_walk(DOT1D_FDB_PORT)
+    for suffix, bridge_port in fdb.items():
+        mac = _mac_from_suffix(suffix)
+        if mac and bridge_port:
+            switch["fdb"][mac] = bridge_to_if.get(bridge_port, bridge_port)
+
+    # LLDP local port numbers are often the ifIndex; when not, match by the port's name.
+    loc_ports = safe_walk(LLDP_LOC_PORT_ID)
+    loc_desc = safe_walk(LLDP_LOC_PORT_DESC)
+    by_name = {p["name"]: i for i, p in switch["ports"].items()}
+
+    def local_if(port_num):
+        for table in (loc_ports, loc_desc):
+            label = _text(table.get(str(port_num)))
+            if label in by_name:
+                return by_name[label]
+        return port_num
+
+    chassis = safe_walk(LLDP_REM_CHASSIS_ID)
+    rem_port = safe_walk(LLDP_REM_PORT_ID)
+    rem_desc = safe_walk(LLDP_REM_PORT_DESC)
+    rem_name = safe_walk(LLDP_REM_SYS_NAME)
+    man_addr = safe_walk(LLDP_REM_MAN_ADDR)
+    for suffix, value in chassis.items():
+        parts = suffix.split(".")  # timeMark.localPortNum.index
+        if len(parts) != 3:
+            continue
+        addresses = []
+        for key in man_addr:
+            # index: timeMark.localPortNum.index.addrSubtype.addrLen.addr...
+            kp = key.split(".")
+            if kp[:3] == parts and len(kp) >= 9 and kp[3] == "1":
+                addresses.append(".".join(kp[-4:]))
+        switch["lldp"].append({
+            "local_if": local_if(int(parts[1])),
+            "chassis": _mac(value) or _text(value),
+            "port": _text(rem_port.get(suffix)) or _text(rem_desc.get(suffix)),
+            "sys_name": _text(rem_name.get(suffix)),
+            "addresses": addresses,
+        })
+    return switch

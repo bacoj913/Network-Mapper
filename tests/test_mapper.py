@@ -1,0 +1,480 @@
+"""Tests for the Dante mapper: cd dante-mapper && python3 -m unittest discover tests"""
+
+import os
+import socket
+import struct
+import sys
+import threading
+import unittest
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+
+from dante_mapper import arc, demo, mdns, ptp, snmp, topology, unica  # noqa: E402
+
+
+# --- mDNS ------------------------------------------------------------------------------
+
+def _rr(name_bytes, rtype, rdata, ttl=120):
+    return name_bytes + struct.pack(">HHIH", rtype, 0x8001, ttl, len(rdata)) + rdata
+
+
+def dante_reply():
+    """A reply like a Dante device sends: PTR, SRV, TXT and A, using name compression."""
+    header = struct.pack(">HHHHHH", 0, 0x8400, 0, 1, 0, 3)
+    packet = bytearray(header)
+    service_at = len(packet)  # the PTR record's own name, which the instance name points back to
+    instance = bytes([8]) + b"AMP-MAIN" + struct.pack(">H", 0xC000 | service_at)
+    packet += _rr(mdns.encode_name(mdns.SERVICE_ARC), mdns.TYPE_PTR, instance)
+    ptr_rdata_at = len(packet) - len(instance)
+    host = mdns.encode_name("AMP-MAIN.local")
+    srv = struct.pack(">HHH", 0, 0, 4440) + host
+    packet += _rr(struct.pack(">H", 0xC000 | ptr_rdata_at), mdns.TYPE_SRV, srv)
+    host_at = len(packet) - len(host)
+    txt = b"".join(bytes([len(e)]) + e for e in (b"mf=Powersoft", b"model=X8", b"arcp_vers=2.7"))
+    packet += _rr(struct.pack(">H", 0xC000 | ptr_rdata_at), mdns.TYPE_TXT, txt)
+    packet += _rr(struct.pack(">H", 0xC000 | host_at), mdns.TYPE_A, bytes([192, 168, 10, 31]))
+    return bytes(packet)
+
+
+class MdnsTest(unittest.TestCase):
+    def test_query_names(self):
+        query = mdns.build_query([mdns.SERVICE_ARC])
+        self.assertEqual(struct.unpack(">H", query[4:6])[0], 1)
+        self.assertIn(b"\x0d_netaudio-arc\x04_udp\x05local\x00", query)
+        self.assertEqual(query[-4:], struct.pack(">HH", mdns.TYPE_PTR, mdns.CLASS_IN))
+
+    def test_parse_reply_with_compression(self):
+        records = mdns.parse_packet(dante_reply())
+        types = [r["type"] for r in records]
+        self.assertEqual(types, [mdns.TYPE_PTR, mdns.TYPE_SRV, mdns.TYPE_TXT, mdns.TYPE_A])
+        self.assertEqual(records[0]["data"], "AMP-MAIN._netaudio-arc._udp.local")
+        self.assertEqual(records[1]["data"]["port"], 4440)
+        self.assertEqual(records[1]["data"]["target"], "AMP-MAIN.local")
+        self.assertEqual(records[2]["data"]["model"], "X8")
+        self.assertEqual(records[3]["data"], "192.168.10.31")
+
+    def test_cache_builds_device(self):
+        cache = mdns.RecordCache()
+        cache.add(mdns.parse_packet(dante_reply()), "192.168.10.31")
+        devices = cache.devices()
+        self.assertEqual(list(devices), ["amp-main.local"])
+        device = devices["amp-main.local"]
+        self.assertEqual(device["name"], "AMP-MAIN")
+        self.assertEqual(device["ips"], ["192.168.10.31"])
+        self.assertEqual(device["services"]["arc"]["txt"]["mf"], "Powersoft")
+
+    def test_channel_records_name_the_device(self):
+        cache = mdns.RecordCache()
+        cache.ptr[mdns.SERVICE_CHAN.lower()] = {"01@STAGEBOX._netaudio-chan._udp.local",
+                                                "02@STAGEBOX._netaudio-chan._udp.local"}
+        for ch in ("01", "02"):
+            key = ("%s@STAGEBOX._netaudio-chan._udp.local" % ch).lower()
+            cache.srv[key] = {"port": 4455, "target": "stagebox.local"}
+            cache.txt[key] = {"rate": "48000"}
+        device = cache.devices()["stagebox.local"]
+        self.assertEqual(device["name"], "STAGEBOX")
+        self.assertEqual(device["tx_channels"], ["01", "02"])
+
+    def test_compression_loop_is_an_error(self):
+        packet = struct.pack(">HHHHHH", 0, 0, 0, 1, 0, 0) + b"\xc0\x0c"
+        with self.assertRaises(ValueError):
+            mdns.parse_packet(packet)
+
+
+# --- ARC -------------------------------------------------------------------------------
+
+def rx_page(message_id, channels, more=False):
+    """A 0x3000 response. channels: (number, rx name, tx channel, tx device, status)."""
+    body = bytearray([16, len(channels)])
+    strings = bytearray()
+    table_end = arc.HEADER_SIZE + 2 + 16 * arc.RX_RECORD_SIZE
+    records = []
+    for number, rx_name, tx_ch, tx_dev, status in channels:
+        def put(text):
+            if text is None:
+                return 0
+            offset = table_end + len(strings)
+            strings.extend(text.encode() + b"\x00")
+            return offset
+        records.append(struct.pack(">HHHHHHHHHH", number, 0, 0, put(tx_ch), put(tx_dev),
+                                   put(rx_name), 0, status, 0, 0))
+    body += b"".join(records) + bytes(arc.RX_RECORD_SIZE * (16 - len(channels))) + strings
+    result = arc.RESULT_MORE_PAGES if more else arc.RESULT_SUCCESS
+    header = struct.pack(">HHHHH", arc.PROTOCOL_ID, 10 + len(body), message_id,
+                         arc.OPCODE_RX_CHANNELS, result)
+    return header + bytes(body)
+
+
+class FakeDanteDevice:
+    """Answers ARC requests on a localhost UDP port."""
+
+    def __init__(self, name="AMP-MAIN", tx=8, rx=20, subscribed=None):
+        self.name = name
+        self.tx, self.rx = tx, rx
+        self.subscribed = subscribed or {}
+        self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self.sock.bind(("127.0.0.1", 0))
+        self.port = self.sock.getsockname()[1]
+        self.requests = []
+        self.thread = threading.Thread(target=self._run, daemon=True)
+        self.thread.start()
+
+    def _run(self):
+        while True:
+            try:
+                data, addr = self.sock.recvfrom(2048)
+            except OSError:
+                return
+            _, _, message_id, opcode = struct.unpack(">HHHH", data[:8])
+            self.requests.append((opcode, data[8:]))
+            if opcode == arc.OPCODE_DEVICE_NAME:
+                body = self.name.encode() + b"\x00"
+            elif opcode == arc.OPCODE_CHANNEL_COUNT:
+                body = struct.pack(">HHH", 0x0102, self.tx, self.rx) + bytes(10)
+            elif opcode == arc.OPCODE_RX_CHANNELS:
+                first = struct.unpack(">H", data[12:14])[0]
+                last = min(self.rx, first + 15)
+                chans = []
+                for n in range(first, last + 1):
+                    tx_ch, tx_dev, status = self.subscribed.get(n, (None, None, 0))
+                    chans.append((n, "In %d" % n, tx_ch, tx_dev, status))
+                self.sock.sendto(rx_page(message_id, chans, more=last < self.rx), addr)
+                continue
+            else:
+                continue
+            self.sock.sendto(struct.pack(">HHHHH", arc.PROTOCOL_ID, 10 + len(body), message_id,
+                                         opcode, arc.RESULT_SUCCESS) + body, addr)
+
+    def close(self):
+        self.sock.close()
+
+
+class ArcTest(unittest.TestCase):
+    def test_request_layout(self):
+        self.assertEqual(arc.device_name_request(0x0102).hex(), "27ff000a010210020000")
+        self.assertEqual(arc.rx_channels_request(17, 5).hex(),
+                         "27ff00100005300000000001" "00110000")
+
+    def test_parse_rx_page(self):
+        page = rx_page(1, [(1, "In 1", "L", "FOH", 0x0009), (2, "In 2", "02", ".", 0x0004),
+                           (3, "In 3", None, None, 0), (4, "In 4", "X", "GONE", 0x0001)])
+        channels, more = arc.parse_rx_page(page)
+        self.assertFalse(more)
+        self.assertEqual(channels[0]["tx_device"], "FOH")
+        self.assertEqual(channels[0]["transport"], "unicast")
+        self.assertTrue(channels[1]["self"])
+        self.assertIsNone(channels[2]["tx_channel"])
+        self.assertEqual(channels[3]["severity"], "error")
+
+    def test_wrong_opcode_is_rejected(self):
+        page = bytearray(rx_page(1, []))
+        page[6:8] = b"\x10\x00"
+        with self.assertRaises(arc.ArcError):
+            arc.parse_rx_page(bytes(page))
+
+    def test_client_reads_a_device(self):
+        device = FakeDanteDevice(subscribed={1: ("L", "FOH", 0x0009), 18: ("SUB", "FOH", 0x000A)})
+        try:
+            info = arc.ArcClient("127.0.0.1", device.port, timeout=0.5).read_all()
+        finally:
+            device.close()
+        self.assertEqual(info["arc_name"], "AMP-MAIN")
+        self.assertEqual((info["tx_count"], info["rx_count"]), (8, 20))
+        self.assertEqual(len(info["rx_channels"]), 20)  # two pages
+        self.assertEqual(info["rx_channels"][17]["transport"], "multicast")
+        self.assertEqual(info["errors"], [])
+
+    def test_client_reports_silence(self):
+        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        sock.bind(("127.0.0.1", 0))
+        try:
+            info = arc.ArcClient("127.0.0.1", sock.getsockname()[1], timeout=0.05,
+                                 retries=0).read_all()
+        finally:
+            sock.close()
+        self.assertNotIn("arc_name", info)
+        self.assertEqual(len(info["errors"]), 2)
+
+
+# --- PTP -------------------------------------------------------------------------------
+
+def v1_sync(source, grandmaster, boundary=False):
+    p = bytearray(124)
+    p[0:2] = b"\x00\x01"
+    p[2:4] = b"\x00\x01"
+    p[4:9] = b"_DFLT"
+    p[20] = 1
+    p[22:28] = source
+    p[32] = ptp.V1_SYNC
+    p[54:60] = grandmaster
+    p[67] = 2
+    p[77] = 1
+    p[79] = 1 if boundary else 0
+    return bytes(p)
+
+
+def v1_delay_req(source):
+    p = bytearray(124)
+    p[0:2] = b"\x00\x01"
+    p[4:9] = b"_DFLT"
+    p[22:28] = source
+    p[32] = ptp.V1_DELAY_REQ
+    return bytes(p)
+
+
+class PtpTest(unittest.TestCase):
+    LEADER = bytes.fromhex("001dc1100010")
+    FOLLOWER = bytes.fromhex("001dc1310001")
+
+    def test_v1_sync(self):
+        msg = ptp.parse(v1_sync(self.LEADER, self.LEADER))
+        self.assertEqual(msg["subdomain"], "_DFLT")
+        self.assertEqual(msg["source"], "00:1d:c1:10:00:10")
+        self.assertEqual(msg["grandmaster"], "00:1d:c1:10:00:10")
+        self.assertTrue(msg["preferred"])
+
+    def test_clock_map(self):
+        clocks = ptp.ClockMap()
+        clocks.add(ptp.parse(v1_sync(self.LEADER, self.LEADER)), "192.168.10.10")
+        clocks.add(ptp.parse(v1_sync(self.LEADER, self.LEADER)), "192.168.10.10")
+        clocks.add(ptp.parse(v1_delay_req(self.FOLLOWER)), "192.168.10.31")
+        summary = clocks.summary()
+        self.assertEqual(len(summary["leaders"]), 1)
+        self.assertEqual(summary["leaders"][0]["ip"], "192.168.10.10")
+        self.assertIn("00:1d:c1:31:00:01", summary["followers"])
+
+    def test_v2_announce(self):
+        p = bytearray(64)
+        p[0] = 0x0B
+        p[1] = 0x02
+        p[4] = 0
+        p[20:28] = bytes.fromhex("001dc1fffe100010")
+        p[47] = 128
+        p[53:61] = bytes.fromhex("001dc1fffe100010")
+        msg = ptp.parse(bytes(p))
+        self.assertEqual(msg["grandmaster"], "00:1d:c1:10:00:10")
+        self.assertEqual(msg["priority1"], 128)
+
+    def test_garbage(self):
+        self.assertIsNone(ptp.parse(b"\x00" * 10))
+
+
+# --- SNMP ------------------------------------------------------------------------------
+
+class FakeAgent:
+    """An SNMP agent on localhost serving a sorted table of OIDs."""
+
+    def __init__(self, table):
+        def key(oid):
+            return [int(p) for p in oid.split(".")]
+        self.table = sorted(table.items(), key=lambda kv: key(kv[0]))
+        self.key = key
+        self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self.sock.bind(("127.0.0.1", 0))
+        self.port = self.sock.getsockname()[1]
+        threading.Thread(target=self._run, daemon=True).start()
+
+    def _encode(self, oid, value):
+        if isinstance(value, bytes):
+            v = snmp.tlv(snmp.OCTET_STRING, value)
+        elif isinstance(value, tuple):  # (tag, int)
+            v = snmp.encode_int(value[1], value[0])
+        elif value is None:
+            v = snmp.tlv(snmp.END_OF_MIB_VIEW, b"")
+        else:
+            v = snmp.encode_int(value)
+        return snmp.tlv(snmp.SEQUENCE, snmp.encode_oid(oid) + v)
+
+    def _run(self):
+        while True:
+            try:
+                data, addr = self.sock.recvfrom(4096)
+            except OSError:
+                return
+            _, message, _ = snmp.decode_tlv(data)
+            _, _, o = snmp.decode_tlv(message, 0)
+            _, community, o = snmp.decode_tlv(message, o)
+            pdu_type, pdu, _ = snmp.decode_tlv(message, o)
+            _, rid, p = snmp.decode_tlv(pdu, 0)
+            _, _, p = snmp.decode_tlv(pdu, p)
+            _, reps, p = snmp.decode_tlv(pdu, p)
+            _, vbs, _ = snmp.decode_tlv(pdu, p)
+            _, vb, _ = snmp.decode_tlv(vbs, 0)
+            _, oid_raw, _ = snmp.decode_tlv(vb, 0)
+            oid = snmp.decode_oid(oid_raw)
+            if community != b"public":
+                continue
+            out = []
+            if pdu_type == snmp.GET:
+                value = dict(self.table).get(oid)
+                out.append(self._encode(oid, value) if value is not None else
+                           snmp.tlv(snmp.SEQUENCE, snmp.encode_oid(oid) +
+                                    snmp.tlv(snmp.NO_SUCH_OBJECT, b"")))
+            else:
+                after = [kv for kv in self.table if self.key(kv[0]) > self.key(oid)]
+                count = int.from_bytes(reps, "big")
+                for k, v in after[:count]:
+                    out.append(self._encode(k, v))
+                if len(after) < count:
+                    out.append(self._encode(oid, None))
+            reply_pdu = snmp.tlv(snmp.RESPONSE, snmp.tlv(snmp.INTEGER, rid) + snmp.encode_int(0)
+                                 + snmp.encode_int(0) + snmp.tlv(snmp.SEQUENCE, b"".join(out)))
+            self.sock.sendto(snmp.tlv(snmp.SEQUENCE, snmp.encode_int(1) +
+                                      snmp.tlv(snmp.OCTET_STRING, community) + reply_pdu), addr)
+
+    def close(self):
+        self.sock.close()
+
+
+def switch_table():
+    mac = bytes.fromhex("001dc1310001")
+    other = bytes.fromhex("001122000003")
+    t = {
+        snmp.SYS_NAME: b"SW-FOH",
+        snmp.SYS_DESCR: b"Test switch",
+        snmp.BRIDGE_ADDRESS: bytes.fromhex("001122000002"),
+        # Something after our tables, so walks end on a different prefix.
+        "1.3.6.1.2.1.99.1": 1,
+    }
+    for i in (1, 2, 9):
+        t["%s.%d" % (snmp.IF_NAME, i)] = b"ge-0/0/%d" % i
+        t["%s.%d" % (snmp.IF_HIGH_SPEED, i)] = (snmp.GAUGE32, 100 if i == 2 else 1000)
+        t["%s.%d" % (snmp.IF_OPER_STATUS, i)] = 1
+        t["%s.%d" % (snmp.IF_IN_ERRORS, i)] = (snmp.COUNTER32, 7 if i == 2 else 0)
+        t["%s.%d" % (snmp.BASE_PORT_IFINDEX, i)] = i
+    t["%s.10.%s" % (snmp.DOT1Q_FDB_PORT, ".".join(str(b) for b in mac))] = 2
+    t["%s.10.%s" % (snmp.DOT1Q_FDB_PORT, ".".join(str(b) for b in other))] = 9
+    t["%s.9" % snmp.LLDP_LOC_PORT_ID] = b"ge-0/0/9"
+    t["%s.0.9.1" % snmp.LLDP_REM_CHASSIS_ID] = other
+    t["%s.0.9.1" % snmp.LLDP_REM_PORT_ID] = b"ge-0/0/1"
+    t["%s.0.9.1" % snmp.LLDP_REM_SYS_NAME] = b"SW-STAGE"
+    t["%s.0.9.1.1.4.192.168.10.3" % snmp.LLDP_REM_MAN_ADDR] = 2
+    return t
+
+
+class SnmpTest(unittest.TestCase):
+    def test_oid_round_trip(self):
+        for oid in ("1.3.6.1.2.1.1.5.0", "1.0.8802.1.1.2.1.4.1.1.9", "1.3.6.1.4.1.99999.300"):
+            _, raw, _ = snmp.decode_tlv(snmp.encode_oid(oid))
+            self.assertEqual(snmp.decode_oid(raw), oid)
+
+    def test_integers(self):
+        for n in (0, 1, 127, 128, 255, 65535, 2 ** 31 - 1, -1):
+            _, raw, _ = snmp.decode_tlv(snmp.encode_int(n))
+            self.assertEqual(snmp.decode_value(snmp.INTEGER, raw), n)
+
+    def test_long_length(self):
+        value = b"x" * 300
+        tag, raw, end = snmp.decode_tlv(snmp.tlv(snmp.OCTET_STRING, value))
+        self.assertEqual((tag, raw, end), (snmp.OCTET_STRING, value, 304))
+
+    def test_read_switch(self):
+        agent = FakeAgent(switch_table())
+        try:
+            switch = snmp.read_switch(snmp.SnmpClient("127.0.0.1", port=agent.port, timeout=0.5))
+        finally:
+            agent.close()
+        self.assertEqual(switch["name"], "SW-FOH")
+        self.assertEqual(switch["mac"], "00:11:22:00:00:02")
+        self.assertEqual(switch["ports"][2], {"name": "ge-0/0/2", "speed": 100, "up": True,
+                                              "in_errors": 7})
+        self.assertEqual(switch["fdb"]["00:1d:c1:31:00:01"], 2)
+        self.assertEqual(switch["lldp"], [{"local_if": 9, "chassis": "00:11:22:00:00:03",
+                                           "port": "ge-0/0/1", "sys_name": "SW-STAGE",
+                                           "addresses": ["192.168.10.3"]}])
+
+    def test_wrong_community_times_out(self):
+        agent = FakeAgent(switch_table())
+        try:
+            with self.assertRaises(snmp.SnmpError):
+                snmp.SnmpClient("127.0.0.1", "secret", port=agent.port, timeout=0.1,
+                                retries=0).get(snmp.SYS_NAME)
+        finally:
+            agent.close()
+
+
+# --- Unica -----------------------------------------------------------------------------
+
+class UnicaTest(unittest.TestCase):
+    def test_discovery_reply(self):
+        self.assertEqual(unica.parse_discovery_reply(b"@?DX8\x1c1.6.2\x1cX8A001\x1cmore!"),
+                         ("X8", "1.6.2", "X8A001"))
+        self.assertIsNone(unica.parse_discovery_reply(b"hello"))
+
+    def test_request_matches_the_button(self):
+        request = unica.discovery_request("armonia-button")
+        self.assertTrue(request.startswith(b"@?\x1c\x1c-----BEGIN PUBLIC KEY-----\n"))
+        self.assertTrue(request.endswith(b"\x1carmonia-button!"))
+
+
+# --- Building the map ------------------------------------------------------------------
+
+class TopologyTest(unittest.TestCase):
+    def setUp(self):
+        self.model = topology.build(demo.raw())
+        self.devices = {d["name"]: d for d in self.model["devices"]}
+
+    def test_mac_from_dante_id(self):
+        self.assertEqual(topology.mac_from_dante_id("001dc1fffe500ab0"), "00:1d:c1:50:0a:b0")
+        self.assertEqual(topology.mac_from_dante_id("001DC1500AB00000"), "00:1d:c1:50:0a:b0")
+        self.assertIsNone(topology.mac_from_dante_id("0000000000000000"))
+        self.assertIsNone(topology.mac_from_dante_id(None))
+
+    def test_devices_on_edge_ports_not_uplinks(self):
+        amp = self.devices["AMP-MAIN-L"]["attachments"]
+        self.assertEqual([(a["switch"], a["if"]) for a in amp], [("sw-192-168-10-3", 3)])
+        console = self.devices["FOH-CONSOLE"]["attachments"]
+        self.assertEqual([(a["switch"], a["if"]) for a in console], [("sw-192-168-10-2", 1)])
+
+    def test_one_switch_link_from_lldp(self):
+        self.assertEqual(len(self.model["links"]), 1)
+        link = self.model["links"][0]
+        self.assertEqual(link["source"], "lldp")
+        self.assertEqual((link["a"]["if"], link["b"]["if"]), (9, 9))
+
+    def test_clock_and_unica(self):
+        self.assertEqual(self.devices["FOH-CONSOLE"]["clock"]["role"], "leader")
+        self.assertEqual(self.devices["AMP-SUB"]["clock"]["role"], "follower")
+        self.assertTrue(self.devices["AMP-SUB"]["unica"]["standby"])
+        self.assertTrue(self.devices["AMP-FILL"]["unica"]["dmd"])
+        self.assertEqual(self.devices["AMP-FILL"]["kind"], "amplifier")
+
+    def test_flows(self):
+        flows = {(f["tx_name"], f["rx_name"]): f for f in self.model["flows"]}
+        self.assertEqual(len(flows[("STAGEBOX-1", "FOH-CONSOLE")]["channels"]), 16)
+        self.assertEqual(flows[("STAGEBOX-1", "RECORD-PC")]["transport"], "multicast")
+        self.assertEqual(flows[("FOH-CONSOLE", "AMP-FILL")]["severity"], "error")
+
+    def test_issues(self):
+        text = " | ".join(i["text"] for i in self.model["issues"])
+        self.assertIn("RECORD-PC is on a 100 Mb/s port", text)
+        self.assertIn("1342 input errors", text)
+        self.assertIn("44100 Hz", text)
+        self.assertEqual(self.model["issues"][0]["severity"], "error")
+
+    def test_two_leaders_is_an_error(self):
+        raw = demo.raw()
+        raw["clock"]["leaders"].append(dict(raw["clock"]["leaders"][0], mac="00:1d:c1:20:00:20",
+                                            ip="192.168.10.20"))
+        model = topology.build(raw)
+        self.assertTrue(any("2 clock leaders" in i["text"] for i in model["issues"]))
+
+    def test_without_switches_everything_is_unplaced(self):
+        raw = demo.raw()
+        raw["switches"] = []
+        model = topology.build(raw)
+        self.assertTrue(all(not d["attachments"] for d in model["devices"]))
+        self.assertEqual(model["links"], [])
+
+    def test_link_from_mac_tables_without_lldp(self):
+        raw = demo.raw()
+        for s in raw["switches"]:
+            s["lldp"] = []
+        model = topology.build(raw)
+        self.assertEqual([link["source"] for link in model["links"]], ["fdb"])
+        console = {d["name"]: d for d in model["devices"]}["FOH-CONSOLE"]
+        self.assertEqual([a["if"] for a in console["attachments"]], [1])
+
+
+if __name__ == "__main__":
+    unittest.main()
