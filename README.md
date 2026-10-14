@@ -8,7 +8,7 @@ It runs on a laptop on the Dante network and shows the map in your browser. Pyth
 nothing to install.
 
 ```
-cd dante-mapper
+cd dante-network-map
 python3 -m dante_mapper --demo                  # try it with a made-up network
 sudo python3 -m dante_mapper --switch 192.168.10.2 --switch 192.168.10.3
 ```
@@ -29,7 +29,7 @@ The map opens at <http://localhost:8470/>.
 | **Dante devices**: name, model, IP, channel counts, sample rate | mDNS (`_netaudio-arc`, `-cmc`, `-chan`), then Dante's control protocol on UDP 4440 |
 | **Audio flows** (arrows; unicast blue, multicast purple, failed red dashed) | Each device's receive channel subscriptions, grouped transmitter → receiver |
 | **★ Clock leader**, ◷ followers | PTP v1 Sync and Delay_Req on 224.0.1.129 (and PTP v2 Announce, for AES67 and DDM) |
-| **Powersoft amplifiers** (orange edge), with a dot for on / standby | Unica discovery on UDP 8004 and the HTTPS API on 4843, the same as the power button |
+| **Powersoft amplifiers** (orange edge), with a dot for on / standby | Unica discovery on UDP 8004 and Powersoft's third-party HTTPS API on 4843 |
 
 Click a device to highlight its flows and see every subscription. Click a switch for its ports.
 **Devices** shows everything as a table.
@@ -104,6 +104,6 @@ The mapper only **reads**: it never changes a subscription, a device setting or 
 Tests (no hardware needed; they use fake devices and a fake SNMP agent on localhost):
 
 ```
-cd dante-mapper
+cd dante-network-map
 python3 -m unittest discover tests
 ```

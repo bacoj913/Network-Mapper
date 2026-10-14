@@ -1,8 +1,8 @@
 """Find Powersoft Unica amplifiers and read whether they're in standby.
 
-The same protocol the power button uses (circuitpy/unica.py in this repository): a UDP broadcast
-to port 8004 that every Unica answers with "@?D" model FS firmware FS serial ... "!", and the
-third-party HTTPS API on port 4843 for the standby state.
+The same protocol as the Armonia PoE power button (Powersoft-Armonia-System-powerup-switch):
+a UDP broadcast to port 8004 that every Unica answers with "@?D" model FS firmware FS serial
+... "!", and the third-party HTTPS API on port 4843 for the standby state.
 """
 
 import base64
