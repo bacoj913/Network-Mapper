@@ -1,8 +1,10 @@
-"""Find Powersoft Unica amplifiers and read whether they're in standby.
+"""Find Powersoft Unica amplifiers, read whether they're in standby, and make them blink.
 
 The same protocol as the Armonia PoE power button (Powersoft-Armonia-System-powerup-switch):
 a UDP broadcast to port 8004 that every Unica answers with "@?D" model FS firmware FS serial
-... "!", and the third-party HTTPS API on port 4843 for the standby state.
+... "!", and the third-party HTTPS API on port 4843 for the standby state. Blinking is the
+API's DEVICE_MANAGEMENT special action (BLINK / BLINK_OFF), as listed in the Bitfocus Companion
+module's notes on the Unica protocol.
 """
 
 import base64
@@ -41,8 +43,9 @@ def parse_discovery_reply(packet):
     return tuple(field.decode("utf-8", "replace") for field in fields[:3])
 
 
-def discover(duration=2.0, interface_ip=None, broadcast="255.255.255.255"):
-    """{ip: {"model", "firmware", "serial"}} for every Unica that answers."""
+def discover(duration=2.0, interface_ip=None, broadcast=None):
+    """{ip: {"model", "firmware", "serial"}} for every Unica that answers. `broadcast` is the
+    subnet's broadcast address, sent to as well as 255.255.255.255."""
     found = {}
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
@@ -52,7 +55,11 @@ def discover(duration=2.0, interface_ip=None, broadcast="255.255.255.255"):
         sends = 0
         while time.monotonic() < deadline:
             if sends < 3:
-                sock.sendto(discovery_request(), (broadcast, DISCOVERY_PORT))
+                for target in {"255.255.255.255", broadcast or "255.255.255.255"}:
+                    try:
+                        sock.sendto(discovery_request(), (target, DISCOVERY_PORT))
+                    except OSError:
+                        pass
                 sends += 1
             sock.settimeout(max(0.05, min(0.5, deadline - time.monotonic())))
             try:
@@ -69,10 +76,8 @@ def discover(duration=2.0, interface_ip=None, broadcast="255.255.255.255"):
     return found
 
 
-def read_standby(ip, user="powersoft", password="powersoft", timeout=3.0):
-    """True if in standby, False if on. Raises on any failure (409 = DMD-controlled)."""
-    body = json.dumps({"clientId": "dante-mapper", "payload": {"type": "ACTION", "action": {
-        "type": "READ", "values": [{"id": STANDBY_ID, "single": True}]}}}).encode()
+def _post(ip, payload, user, password, timeout):
+    body = json.dumps({"clientId": "dante-mapper", "payload": payload}).encode()
     login = base64.b64encode(("%s:%s" % (user, password)).encode()).decode()
     request = urllib.request.Request(
         "https://%s:%d/am" % (ip, PORT), data=body, method="POST",
@@ -82,7 +87,13 @@ def read_standby(ip, user="powersoft", password="powersoft", timeout=3.0):
     context.check_hostname = False
     context.verify_mode = ssl.CERT_NONE
     with urllib.request.urlopen(request, timeout=timeout, context=context) as response:
-        reply = json.loads(response.read())
+        return json.loads(response.read())
+
+
+def read_standby(ip, user="powersoft", password="powersoft", timeout=3.0):
+    """True if in standby, False if on. Raises on any failure (409 = DMD-controlled)."""
+    reply = _post(ip, {"type": "ACTION", "action": {
+        "type": "READ", "values": [{"id": STANDBY_ID, "single": True}]}}, user, password, timeout)
     data = reply["payload"]["action"]["values"][0].get("data") or {}
     standby = data.get("boolValue")
     if standby is None and data.get("intValue") in (0, 1):
@@ -90,3 +101,10 @@ def read_standby(ip, user="powersoft", password="powersoft", timeout=3.0):
     if not isinstance(standby, bool):
         raise ValueError("unexpected standby value %r" % data)
     return standby
+
+
+def blink(ip, on=True, user="powersoft", password="powersoft", timeout=3.0):
+    """Start (or stop) the amplifier's identify blink: DEVICE_MANAGEMENT BLINK / BLINK_OFF."""
+    _post(ip, {"type": "SPECIALACTION", "specialAction": {
+        "type": "DEVICE_MANAGEMENT",
+        "deviceManagement": {"type": "BLINK" if on else "BLINK_OFF"}}}, user, password, timeout)

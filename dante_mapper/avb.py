@@ -1,0 +1,500 @@
+"""Find AVB and Milan devices (IEEE 1722.1 / ATDECC), read what they are, and flash them.
+
+AVB devices aren't on IP: they talk in raw Ethernet frames, EtherType 0x22F0.
+
+    ADP   ENTITY_DISCOVER to 91:e0:f0:01:00:00; every entity answers ENTITY_AVAILABLE with its
+          entity ID, stream counts, gPTP grandmaster and identify control index
+    AECP  commands to one entity's MAC: READ_DESCRIPTOR (name, firmware, serial), SET_CONTROL
+          on the IDENTIFY control (flash the front panel), and Milan's vendor-unique
+          GET_MILAN_INFO (protocol 00:1b:c5:0a:c1:00), which only Milan devices answer
+    ACMP  GET_RX_STATE for each listener stream: which talker stream it's bound to
+
+Sending raw frames needs root on Linux and macOS. Linux uses an AF_PACKET socket. macOS and
+Windows use libpcap through ctypes (built into macOS; Npcap on Windows).
+"""
+
+import ctypes
+import ctypes.util
+import os
+import random
+import socket
+import struct
+import sys
+import time
+
+ETHERTYPE = 0x22F0
+ADP_ACMP_MULTICAST = bytes.fromhex("91e0f0010000")
+
+SUBTYPE_ADP = 0xFA
+SUBTYPE_AECP = 0xFB
+SUBTYPE_ACMP = 0xFC
+
+ADP_AVAILABLE, ADP_DEPARTING, ADP_DISCOVER = 0, 1, 2
+AECP_AEM_COMMAND, AECP_AEM_RESPONSE = 0, 1
+AECP_VU_COMMAND, AECP_VU_RESPONSE = 6, 7
+ACMP_GET_RX_STATE_COMMAND, ACMP_GET_RX_STATE_RESPONSE = 14, 15
+
+CMD_READ_DESCRIPTOR = 0x0004
+CMD_SET_CONTROL = 0x0018
+DESCRIPTOR_ENTITY = 0x0000
+DESCRIPTOR_CONTROL = 0x001A
+
+STATUS_SUCCESS = 0
+STATUS_IN_PROGRESS = 9
+AECP_STATUS = {0: "success", 1: "not implemented", 2: "no such descriptor", 3: "entity locked",
+               4: "entity acquired", 5: "not authenticated", 6: "authentication disabled",
+               7: "bad arguments", 8: "no resources", 9: "in progress", 10: "misbehaving",
+               11: "not supported", 12: "stream is running"}
+
+CAP_AEM_SUPPORTED = 0x00000008
+CAP_VENDOR_UNIQUE = 0x00000080
+CAP_GPTP_SUPPORTED = 0x00000400
+CAP_IDENTIFY_CONTROL_INDEX_VALID = 0x00004000
+
+MILAN_PROTOCOL = bytes.fromhex("001bc50ac100")
+MILAN_GET_MILAN_INFO = 0x0000
+MILAN_FEATURE_REDUNDANCY = 0x00000001
+
+IDENTIFY_ON = 0xFF
+IDENTIFY_OFF = 0x00
+
+
+class AvbError(Exception):
+    pass
+
+
+def mac_str(raw):
+    return ":".join("%02x" % b for b in raw)
+
+
+def mac_bytes(text):
+    return bytes(int(p, 16) for p in text.split(":"))
+
+
+def eui64_to_mac(eid):
+    """MAC from an EUI-64 made from one (ff:fe in the middle), else None."""
+    if len(eid) == 8 and eid[3:5] == b"\xff\xfe":
+        return mac_str(eid[:3] + eid[5:])
+    return None
+
+
+def _text(raw):
+    return raw.split(b"\x00", 1)[0].decode("utf-8", "replace").strip()
+
+
+# --- Frames ----------------------------------------------------------------------------
+
+def ethernet(dst, src, payload):
+    frame = dst + src + struct.pack(">H", ETHERTYPE) + payload
+    return frame + bytes(max(0, 60 - len(frame)))
+
+
+def control_header(subtype, message_type, status, cdl, stream_id):
+    return struct.pack(">BBH", subtype, message_type & 0x0F, (status << 11) | cdl) + stream_id
+
+
+def adp_discover():
+    return control_header(SUBTYPE_ADP, ADP_DISCOVER, 0, 56, bytes(8)) + bytes(56)
+
+
+def parse_adp(pdu):
+    """An ADP message as a dict, or None."""
+    if len(pdu) < 68 or pdu[0] != SUBTYPE_ADP:
+        return None
+    caps = struct.unpack(">I", pdu[20:24])[0]
+    entity = {
+        "message_type": pdu[1] & 0x0F,
+        "valid_time": (pdu[2] >> 3) * 2,
+        "entity_id": pdu[4:12].hex(),
+        "entity_model_id": pdu[12:20].hex(),
+        "capabilities": caps,
+        "talker_streams": struct.unpack(">H", pdu[24:26])[0],
+        "listener_streams": struct.unpack(">H", pdu[28:30])[0],
+        "controller": struct.unpack(">I", pdu[32:36])[0] != 0,
+        "available_index": struct.unpack(">I", pdu[36:40])[0],
+        "gptp_grandmaster": pdu[40:48].hex(),
+        "gptp_grandmaster_mac": eui64_to_mac(pdu[40:48]),
+        "gptp_domain": pdu[48],
+        "identify_control_index": (struct.unpack(">H", pdu[52:54])[0]
+                                   if caps & CAP_IDENTIFY_CONTROL_INDEX_VALID else None),
+        "association_id": pdu[56:64].hex(),
+    }
+    return entity
+
+
+def aem_command(target, controller, sequence, command_type, payload):
+    cdl = 12 + len(payload)
+    return (control_header(SUBTYPE_AECP, AECP_AEM_COMMAND, 0, cdl, target) + controller +
+            struct.pack(">HH", sequence, command_type & 0x7FFF) + payload)
+
+
+def read_descriptor_command(target, controller, sequence, descriptor_type, index=0,
+                            configuration=0):
+    payload = struct.pack(">HHHH", configuration, 0, descriptor_type, index)
+    return aem_command(target, controller, sequence, CMD_READ_DESCRIPTOR, payload)
+
+
+def set_control_command(target, controller, sequence, index, value):
+    payload = struct.pack(">HHB", DESCRIPTOR_CONTROL, index, value)
+    return aem_command(target, controller, sequence, CMD_SET_CONTROL, payload)
+
+
+def milan_info_command(target, controller, sequence):
+    payload = MILAN_PROTOCOL + struct.pack(">HH", MILAN_GET_MILAN_INFO, 0)
+    cdl = 10 + len(payload)
+    return (control_header(SUBTYPE_AECP, AECP_VU_COMMAND, 0, cdl, target) + controller +
+            struct.pack(">H", sequence) + payload)
+
+
+def parse_aecp(pdu):
+    """(message_type, status, target, controller, sequence, body after the sequence id)."""
+    if len(pdu) < 22 or pdu[0] != SUBTYPE_AECP:
+        return None
+    return (pdu[1] & 0x0F, pdu[2] >> 3, pdu[4:12], pdu[12:20],
+            struct.unpack(">H", pdu[20:22])[0], pdu[22:])
+
+
+def parse_entity_descriptor(descriptor):
+    """The useful parts of an ENTITY descriptor (as returned after the 4-byte read header)."""
+    if len(descriptor) < 312:
+        raise AvbError("short ENTITY descriptor")
+    return {
+        "entity_name": _text(descriptor[48:112]),
+        "firmware_version": _text(descriptor[116:180]),
+        "group_name": _text(descriptor[180:244]),
+        "serial_number": _text(descriptor[244:308]),
+        "configurations": struct.unpack(">H", descriptor[308:310])[0],
+        "current_configuration": struct.unpack(">H", descriptor[310:312])[0],
+    }
+
+
+def parse_milan_info(body):
+    """(protocol_version, features, certification "a.b.c.d") from a GET_MILAN_INFO response
+    body (what follows the sequence id)."""
+    if len(body) < 22 or body[:6] != MILAN_PROTOCOL:
+        return None
+    command = struct.unpack(">H", body[6:8])[0] & 0x7FFF
+    if command != MILAN_GET_MILAN_INFO:
+        return None
+    version, features, cert = struct.unpack(">III", body[10:22])
+    return {
+        "protocol_version": version,
+        "features": features,
+        "redundancy": bool(features & MILAN_FEATURE_REDUNDANCY),
+        "certification": ".".join(str((cert >> s) & 0xFF) for s in (24, 16, 8, 0)),
+    }
+
+
+def acmp_get_rx_state(controller, listener, listener_uid, sequence):
+    body = (controller + bytes(8) + listener + struct.pack(">HH", 0, listener_uid) + bytes(6) +
+            struct.pack(">HHHHH", 0, sequence, 0, 0, 0))
+    return control_header(SUBTYPE_ACMP, ACMP_GET_RX_STATE_COMMAND, 0, 44, bytes(8)) + body
+
+
+def parse_acmp(pdu):
+    if len(pdu) < 56 or pdu[0] != SUBTYPE_ACMP:
+        return None
+    talker_uid, listener_uid = struct.unpack(">HH", pdu[36:40])
+    count, sequence, flags = struct.unpack(">HHH", pdu[46:52])
+    return {
+        "message_type": pdu[1] & 0x0F,
+        "status": pdu[2] >> 3,
+        "stream_id": pdu[4:12].hex(),
+        "controller": pdu[12:20],
+        "talker": pdu[20:28].hex(),
+        "listener": pdu[28:36].hex(),
+        "talker_unique_id": talker_uid,
+        "listener_unique_id": listener_uid,
+        "dest_mac": mac_str(pdu[40:46]),
+        "connection_count": count,
+        "sequence": sequence,
+        "flags": flags,
+    }
+
+
+# --- Transports ------------------------------------------------------------------------
+
+class LinuxTransport:
+    """AF_PACKET socket on one interface."""
+
+    def __init__(self, ifname, mac):
+        self.mac = mac_bytes(mac)
+        self.sock = socket.socket(socket.AF_PACKET, socket.SOCK_RAW, socket.htons(ETHERTYPE))
+        self.sock.bind((ifname, ETHERTYPE))
+        ifindex = socket.if_nametoindex(ifname)
+        mreq = struct.pack("iHH8s", ifindex, 0, 6, ADP_ACMP_MULTICAST)  # PACKET_MR_MULTICAST
+        try:
+            self.sock.setsockopt(263, 1, mreq)  # SOL_PACKET, PACKET_ADD_MEMBERSHIP
+        except OSError:
+            pass
+
+    def send(self, frame):
+        self.sock.send(frame)
+
+    def recv(self, timeout):
+        self.sock.settimeout(max(0.001, timeout))
+        try:
+            frame = self.sock.recv(2048)
+        except (socket.timeout, BlockingIOError):
+            return None
+        return frame
+
+    def close(self):
+        self.sock.close()
+
+
+class _PcapPkthdr(ctypes.Structure):
+    _fields_ = [("tv_sec", ctypes.c_long), ("tv_usec", ctypes.c_long),
+                ("caplen", ctypes.c_uint32), ("len", ctypes.c_uint32)]
+
+
+class _BpfProgram(ctypes.Structure):
+    _fields_ = [("bf_len", ctypes.c_uint), ("bf_insns", ctypes.c_void_p)]
+
+
+def _load_pcap():
+    if sys.platform == "win32":
+        npcap = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "Npcap")
+        if os.path.isdir(npcap) and hasattr(os, "add_dll_directory"):
+            os.add_dll_directory(npcap)
+        name = "wpcap"
+    else:
+        name = "pcap"
+    path = ctypes.util.find_library(name)
+    if not path:
+        raise AvbError("libpcap not found (Windows: install Npcap)")
+    lib = ctypes.CDLL(path)
+    lib.pcap_open_live.restype = ctypes.c_void_p
+    lib.pcap_open_live.argtypes = [ctypes.c_char_p, ctypes.c_int, ctypes.c_int, ctypes.c_int,
+                                   ctypes.c_char_p]
+    lib.pcap_compile.argtypes = [ctypes.c_void_p, ctypes.POINTER(_BpfProgram), ctypes.c_char_p,
+                                 ctypes.c_int, ctypes.c_uint32]
+    lib.pcap_setfilter.argtypes = [ctypes.c_void_p, ctypes.POINTER(_BpfProgram)]
+    lib.pcap_sendpacket.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_int]
+    lib.pcap_next_ex.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.POINTER(_PcapPkthdr)),
+                                 ctypes.POINTER(ctypes.POINTER(ctypes.c_ubyte))]
+    lib.pcap_close.argtypes = [ctypes.c_void_p]
+    return lib
+
+
+class PcapTransport:
+    """libpcap on one device (macOS: en0; Windows: \\Device\\NPF_{GUID})."""
+
+    def __init__(self, device, mac):
+        self.mac = mac_bytes(mac)
+        self.lib = _load_pcap()
+        errbuf = ctypes.create_string_buffer(256)
+        self.handle = self.lib.pcap_open_live(device.encode(), 2048, 1, 20, errbuf)
+        if not self.handle:
+            raise AvbError("pcap: %s" % errbuf.value.decode(errors="replace"))
+        program = _BpfProgram()
+        if self.lib.pcap_compile(self.handle, ctypes.byref(program), b"ether proto 0x22f0", 1,
+                                 0) == 0:
+            self.lib.pcap_setfilter(self.handle, ctypes.byref(program))
+
+    def send(self, frame):
+        if self.lib.pcap_sendpacket(self.handle, frame, len(frame)) != 0:
+            raise AvbError("pcap: send failed")
+
+    def recv(self, timeout):
+        deadline = time.monotonic() + timeout
+        header = ctypes.POINTER(_PcapPkthdr)()
+        data = ctypes.POINTER(ctypes.c_ubyte)()
+        while True:
+            result = self.lib.pcap_next_ex(self.handle, ctypes.byref(header), ctypes.byref(data))
+            if result == 1:
+                return ctypes.string_at(data, header.contents.caplen)
+            if result < 0 or time.monotonic() >= deadline:
+                return None
+
+    def close(self):
+        self.lib.pcap_close(self.handle)
+
+
+def open_transport(interface):
+    """A raw transport on a netif.Interface."""
+    if not interface.mac:
+        raise AvbError("%s has no MAC address" % interface.name)
+    if hasattr(socket, "AF_PACKET"):
+        try:
+            return LinuxTransport(interface.name, interface.mac)
+        except PermissionError:
+            raise AvbError("raw Ethernet needs root (run with sudo)") from None
+    try:
+        return PcapTransport(interface.name, interface.mac)
+    except OSError as err:
+        raise AvbError("pcap: %s (run as administrator / with sudo)" % err) from None
+
+
+# --- Controller ------------------------------------------------------------------------
+
+class Controller:
+    """An ATDECC controller over one transport."""
+
+    def __init__(self, transport, timeout=0.4):
+        self.transport = transport
+        mac = transport.mac
+        # A controller entity ID from our MAC, marked so it can't clash with a real entity.
+        self.entity_id = mac[:3] + b"\xfe\x4d" + mac[3:6]
+        self.timeout = timeout
+        self._sequence = random.randrange(0x10000)
+
+    def _next(self):
+        self._sequence = (self._sequence + 1) & 0xFFFF
+        return self._sequence
+
+    def _frames(self, deadline):
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return
+            frame = self.transport.recv(remaining)
+            if frame is None:
+                continue
+            if len(frame) < 14:
+                continue
+            offset = 12
+            ethertype = struct.unpack(">H", frame[12:14])[0]
+            if ethertype == 0x8100:  # VLAN tag
+                offset = 16
+                ethertype = struct.unpack(">H", frame[16:18])[0]
+            if ethertype != ETHERTYPE:
+                continue
+            yield frame[6:12], frame[offset + 2:]
+
+    def discover(self, duration=3.0):
+        """{entity_id: ADP info + "mac"} for every entity that answers or announces itself."""
+        entities = {}
+        self.transport.send(ethernet(ADP_ACMP_MULTICAST, self.transport.mac, adp_discover()))
+        deadline = time.monotonic() + duration
+        resent = False
+        for src, pdu in self._frames(deadline):
+            adp = parse_adp(pdu)
+            # Leave out pure controllers (Milan Manager, Hive, ...): only devices with streams.
+            if adp and adp["message_type"] == ADP_AVAILABLE and (
+                    adp["talker_streams"] or adp["listener_streams"] or not adp["controller"]):
+                adp["mac"] = mac_str(src)
+                entities[adp["entity_id"]] = adp
+            if not resent and time.monotonic() > deadline - duration / 2:
+                self.transport.send(ethernet(ADP_ACMP_MULTICAST, self.transport.mac,
+                                             adp_discover()))
+                resent = True
+        return entities
+
+    def _aecp(self, entity, frame_for, response_type, sequence):
+        dst = mac_bytes(entity["mac"])
+        self.transport.send(ethernet(dst, self.transport.mac, frame_for))
+        deadline = time.monotonic() + self.timeout
+        for _, pdu in self._frames(deadline):
+            parsed = parse_aecp(pdu)
+            if not parsed:
+                continue
+            mtype, status, target, controller, seq, body = parsed
+            if (mtype == response_type and controller == self.entity_id and seq == sequence
+                    and target.hex() == entity["entity_id"]):
+                if status == STATUS_IN_PROGRESS:
+                    deadline = time.monotonic() + 1.0
+                    continue
+                return status, body
+        raise AvbError("%s: no answer" % (entity.get("name") or entity["entity_id"]))
+
+    def read_entity(self, entity):
+        seq = self._next()
+        status, body = self._aecp(entity, read_descriptor_command(
+            bytes.fromhex(entity["entity_id"]), self.entity_id, seq, DESCRIPTOR_ENTITY),
+            AECP_AEM_RESPONSE, seq)
+        if status != STATUS_SUCCESS:
+            raise AvbError("READ_DESCRIPTOR: %s" % AECP_STATUS.get(status, status))
+        # body: command_type(2) configuration(2) reserved(2) descriptor...
+        return parse_entity_descriptor(body[6:])
+
+    def milan_info(self, entity):
+        seq = self._next()
+        status, body = self._aecp(entity, milan_info_command(
+            bytes.fromhex(entity["entity_id"]), self.entity_id, seq), AECP_VU_RESPONSE, seq)
+        if status != STATUS_SUCCESS:
+            return None
+        return parse_milan_info(body)
+
+    def identify(self, entity, on=True):
+        index = entity.get("identify_control_index")
+        if index is None:
+            index = 0
+        seq = self._next()
+        status, _ = self._aecp(entity, set_control_command(
+            bytes.fromhex(entity["entity_id"]), self.entity_id, seq, index,
+            IDENTIFY_ON if on else IDENTIFY_OFF), AECP_AEM_RESPONSE, seq)
+        if status != STATUS_SUCCESS:
+            raise AvbError("identify: %s" % AECP_STATUS.get(status, status))
+
+    def rx_state(self, entity, listener_uid):
+        seq = self._next()
+        frame = acmp_get_rx_state(self.entity_id, bytes.fromhex(entity["entity_id"]),
+                                  listener_uid, seq)
+        self.transport.send(ethernet(ADP_ACMP_MULTICAST, self.transport.mac, frame))
+        deadline = time.monotonic() + self.timeout
+        for _, pdu in self._frames(deadline):
+            acmp = parse_acmp(pdu)
+            if (acmp and acmp["message_type"] == ACMP_GET_RX_STATE_RESPONSE
+                    and acmp["controller"] == self.entity_id and acmp["sequence"] == seq):
+                return acmp
+        return None
+
+
+def scan(interface, duration=3.0, log=None):
+    """Discover AVB entities on a netif.Interface and read each one. Returns
+    {"entities": [...], "error": str or None}."""
+    try:
+        transport = open_transport(interface)
+    except (AvbError, OSError) as err:
+        return {"entities": [], "error": str(err)}
+    try:
+        controller = Controller(transport)
+        found = controller.discover(duration)
+        entities = []
+        for entity in found.values():
+            entity["errors"] = []
+            if entity["capabilities"] & CAP_AEM_SUPPORTED:
+                try:
+                    entity.update(controller.read_entity(entity))
+                except AvbError as err:
+                    entity["errors"].append(str(err))
+            try:
+                entity["milan"] = controller.milan_info(entity)
+            except AvbError:
+                entity["milan"] = None
+            entity["rx_streams"] = []
+            for uid in range(min(entity["listener_streams"], 64)):
+                state = controller.rx_state(entity, uid)
+                if state is None:
+                    continue
+                entity["rx_streams"].append({
+                    "listener_unique_id": uid,
+                    "talker": state["talker"] if int(state["talker"], 16) else None,
+                    "talker_unique_id": state["talker_unique_id"],
+                    "connected": state["connection_count"] > 0,
+                    "status": state["status"],
+                })
+            entities.append(entity)
+        if log:
+            log("  AVB entities: %d (%d Milan)" % (
+                len(entities), sum(1 for e in entities if e.get("milan"))))
+        return {"entities": entities, "error": None}
+    finally:
+        transport.close()
+
+
+def identify(interface, entity, seconds=10.0):
+    """Flash an entity's identify light for `seconds`, then turn it off."""
+    transport = open_transport(interface)
+    try:
+        controller = Controller(transport, timeout=1.0)
+        controller.identify(entity, True)
+    finally:
+        transport.close()
+    time.sleep(seconds)
+    transport = open_transport(interface)
+    try:
+        Controller(transport, timeout=1.0).identify(entity, False)
+    finally:
+        transport.close()

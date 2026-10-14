@@ -16,12 +16,16 @@ are NUL terminated and referenced by 16-bit offsets from the start of the respon
 A receive channel record is 20 bytes: channel number, flags, -, tx channel name pointer,
 tx device name pointer, rx channel name pointer, rx status, subscription status, ...
 A tx device name of "." means the channel is subscribed to the device itself.
+
+Identify (flash the device's panel LEDs) is a fixed "settings" packet to UDP 8700: protocol 0xFFFF,
+then the vendor string "Audinate" and command 0x0731 with value 0x64. The device doesn't reply.
 """
 
 import socket
 import struct
 
 ARC_PORT = 4440
+SETTINGS_PORT = 8700
 PROTOCOL_ID = 0x27FF
 
 OPCODE_CHANNEL_COUNT = 0x1000
@@ -170,6 +174,21 @@ def parse_rx_page(response):
                           "multicast" if status == STATUS_MULTICAST else None),
         })
     return channels, result == RESULT_MORE_PAGES
+
+
+def identify_request(message_id):
+    body = (b"\x00\x00" + bytes(8) + b"Audinate" + b"\x07\x31" +
+            b"\x00\x63\x00\x00\x00\x64")
+    return struct.pack(">HHH", 0xFFFF, 6 + len(body), message_id) + body
+
+
+def identify(ip, message_id=0x4D49):
+    """Make a Dante device flash its identify LEDs (a few seconds, set by the device)."""
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        sock.sendto(identify_request(message_id), (ip, SETTINGS_PORT))
+    finally:
+        sock.close()
 
 
 class ArcClient:

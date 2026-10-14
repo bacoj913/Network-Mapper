@@ -1,0 +1,97 @@
+"""A fake Milan entity on a raw socket, for the tests (Linux, root, loopback interface)."""
+
+import socket
+import struct
+import threading
+
+from dante_mapper import avb
+
+
+class FakeEntity:
+    """Answers ADP discover, READ_DESCRIPTOR(ENTITY), GET_MILAN_INFO, SET_CONTROL and
+    ACMP GET_RX_STATE like a Milan amplifier with 1 talker and 2 listener streams."""
+
+    def __init__(self, ifname="lo", entity_id="001b92fffe010203", mac="00:1b:92:01:02:03",
+                 name="AMP-AVB", bound_to=None, milan=True, grandmaster="001b92fffe0000aa"):
+        self.entity_id = bytes.fromhex(entity_id)
+        self.mac = avb.mac_bytes(mac)
+        self.name = name
+        self.bound_to = bound_to  # (talker entity id hex, talker uid) for listener 0
+        self.milan = milan
+        self.grandmaster = bytes.fromhex(grandmaster)
+        self.identify_values = []
+        self.sock = socket.socket(socket.AF_PACKET, socket.SOCK_RAW, socket.htons(avb.ETHERTYPE))
+        self.sock.bind((ifname, avb.ETHERTYPE))
+        self.sock.settimeout(0.2)
+        self.running = True
+        self.thread = threading.Thread(target=self._run, daemon=True)
+        self.thread.start()
+
+    def _send(self, dst, pdu):
+        self.sock.send(avb.ethernet(dst, self.mac, pdu))
+
+    def adp_available(self):
+        body = (b"\x00\x1b\x92\x00\x00\x00\x00\x01" + struct.pack(">I", 0x0000C588 | 0x4000) +
+                struct.pack(">HHHH", 1, 0x4001, 2, 0x4001) + struct.pack(">II", 0, 7) +
+                self.grandmaster + bytes([0, 0]) + struct.pack(">HHH", 0, 3, 0) + bytes(8) +
+                bytes(4))
+        return avb.control_header(avb.SUBTYPE_ADP, avb.ADP_AVAILABLE, 5, 56,
+                                  self.entity_id) + body
+
+    def entity_descriptor(self):
+        d = bytearray(312)
+        d[4:12] = self.entity_id
+        d[48:48 + len(self.name)] = self.name.encode()
+        d[116:121] = b"2.1.0"
+        d[244:250] = b"SN1234"
+        d[308:310] = b"\x00\x01"
+        return bytes(d)
+
+    def _run(self):
+        while self.running:
+            try:
+                frame = self.sock.recv(2048)
+            except (socket.timeout, OSError):
+                continue
+            src, pdu = frame[6:12], frame[14:]
+            if not pdu:
+                continue
+            if pdu[0] == avb.SUBTYPE_ADP and pdu[1] & 0x0F == avb.ADP_DISCOVER:
+                self._send(avb.ADP_ACMP_MULTICAST, self.adp_available())
+            elif pdu[0] == avb.SUBTYPE_AECP and pdu[4:12] == self.entity_id:
+                mtype = pdu[1] & 0x0F
+                controller, seq = pdu[12:20], pdu[20:22]
+                if mtype == avb.AECP_AEM_COMMAND:
+                    command = struct.unpack(">H", pdu[22:24])[0]
+                    if command == avb.CMD_READ_DESCRIPTOR:
+                        body = pdu[22:28] + self.entity_descriptor()
+                    elif command == avb.CMD_SET_CONTROL:
+                        self.identify_values.append(pdu[28])
+                        body = pdu[22:29]
+                    else:
+                        continue
+                    reply = avb.control_header(avb.SUBTYPE_AECP, avb.AECP_AEM_RESPONSE, 0,
+                                               10 + len(body), self.entity_id) + controller + \
+                        seq + body
+                    self._send(src, reply)
+                elif mtype == avb.AECP_VU_COMMAND and self.milan:
+                    body = avb.MILAN_PROTOCOL + struct.pack(">HHIII", 0, 0, 1, 1, 0x01020000)
+                    reply = avb.control_header(avb.SUBTYPE_AECP, avb.AECP_VU_RESPONSE, 0,
+                                               10 + len(body), self.entity_id) + controller + \
+                        seq + body
+                    self._send(src, reply)
+            elif pdu[0] == avb.SUBTYPE_ACMP and pdu[1] & 0x0F == avb.ACMP_GET_RX_STATE_COMMAND \
+                    and pdu[28:36] == self.entity_id:
+                reply = bytearray(pdu[:56])
+                reply[1] = avb.ACMP_GET_RX_STATE_RESPONSE
+                uid = struct.unpack(">H", pdu[38:40])[0]
+                if uid == 0 and self.bound_to:
+                    reply[20:28] = bytes.fromhex(self.bound_to[0])
+                    reply[36:38] = struct.pack(">H", self.bound_to[1])
+                    reply[46:48] = b"\x00\x01"
+                self._send(avb.ADP_ACMP_MULTICAST, bytes(reply))
+
+    def close(self):
+        self.running = False
+        self.thread.join(1)
+        self.sock.close()

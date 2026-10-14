@@ -1,0 +1,171 @@
+"""This computer's network interfaces: name, IPv4 address, netmask and MAC.
+
+Linux reads them straight from the kernel. macOS parses `ifconfig`. Windows parses
+`getmac` and `ipconfig`, which is enough to pick an interface and sweep its subnet.
+"""
+
+import ipaddress
+import re
+import socket
+import struct
+import subprocess
+import sys
+
+SIOCGIFADDR = 0x8915
+SIOCGIFNETMASK = 0x891B
+SIOCGIFHWADDR = 0x8927
+
+
+class Interface:
+    def __init__(self, name, ip, netmask="255.255.255.0", mac=None):
+        self.name = name
+        self.ip = ip
+        self.netmask = netmask
+        self.mac = mac
+
+    @property
+    def network(self):
+        return ipaddress.IPv4Network("%s/%s" % (self.ip, self.netmask), strict=False)
+
+    def to_dict(self):
+        return {"name": self.name, "ip": self.ip, "netmask": self.netmask, "mac": self.mac}
+
+    def __repr__(self):
+        return "Interface(%r, %r, %r, %r)" % (self.name, self.ip, self.netmask, self.mac)
+
+
+def _linux():
+    import fcntl
+
+    found = []
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        for _, name in socket.if_nameindex():
+            packed = struct.pack("256s", name.encode()[:15])
+            try:
+                ip = socket.inet_ntoa(fcntl.ioctl(sock.fileno(), SIOCGIFADDR, packed)[20:24])
+                mask = socket.inet_ntoa(fcntl.ioctl(sock.fileno(), SIOCGIFNETMASK, packed)[20:24])
+            except OSError:
+                continue  # no IPv4 address
+            mac = None
+            try:
+                raw = fcntl.ioctl(sock.fileno(), SIOCGIFHWADDR, packed)[18:24]
+                if any(raw):
+                    mac = ":".join("%02x" % b for b in raw)
+            except OSError:
+                pass
+            found.append(Interface(name, ip, mask, mac))
+    finally:
+        sock.close()
+    return found
+
+
+def parse_ifconfig(text):
+    """Interfaces from BSD/macOS `ifconfig` output."""
+    found = []
+    name = mac = None
+    pending = []
+    for line in text.splitlines():
+        header = (re.match(r"^([A-Za-z0-9_.-]+):? ?flags", line) or
+                  re.match(r"^([A-Za-z0-9]+): ", line))
+        if header and not line.startswith(("\t", " ")):
+            found.extend(Interface(name, ip, mask, mac) for ip, mask in pending)
+            name, mac, pending = header.group(1), None, []
+            continue
+        m = re.search(r"\bether ([0-9a-fA-F:]{17})", line)
+        if m:
+            mac = m.group(1).lower()
+        m = re.search(r"\binet (\d+\.\d+\.\d+\.\d+)\s+netmask (0x[0-9a-fA-F]+|\d+\.\d+\.\d+\.\d+)",
+                      line)
+        if m:
+            mask = m.group(2)
+            if mask.startswith("0x"):
+                mask = socket.inet_ntoa(struct.pack(">I", int(mask, 16)))
+            pending.append((m.group(1), mask))
+    found.extend(Interface(name, ip, mask, mac) for ip, mask in pending)
+    return found
+
+
+def parse_windows(getmac_csv, ipconfig_text):
+    """Interfaces from `getmac /v /fo csv` and `ipconfig`.
+
+    ipconfig is localised, so it's read by shape: an adapter heading, then IPv4 addresses and
+    masks in order. The adapter's MAC and NPF device name come from getmac, matched by name.
+    """
+    adapters = {}
+    for line in getmac_csv.splitlines()[1:]:
+        cells = [c.strip('"') for c in re.findall(r'"[^"]*"', line)]
+        if len(cells) >= 4:
+            guid = re.search(r"\{[0-9A-Fa-f-]+\}", cells[3])
+            adapters[cells[0]] = {
+                "mac": cells[2].replace("-", ":").lower() if re.match(r"[0-9A-F-]{17}", cells[2],
+                                                                      re.I) else None,
+                "device": "\\Device\\NPF_" + guid.group(0) if guid else cells[0],
+            }
+    found = []
+    current = None
+    ip = None
+    for line in ipconfig_text.splitlines():
+        if line and not line.startswith(" "):
+            heading = line.strip().rstrip(":")
+            current = next((n for n in adapters if heading.endswith(n)), heading)
+            ip = None
+            continue
+        m = re.search(r"(\d+\.\d+\.\d+\.\d+)", line)
+        if not m:
+            continue
+        value = m.group(1)
+        if ip is None and ("IPv4" in line or re.search(r"IP.*Address", line)):
+            ip = value
+        elif ip and value.startswith("255."):
+            info = adapters.get(current, {})
+            found.append(Interface(info.get("device", current), ip, value, info.get("mac")))
+            ip = None
+    return found
+
+
+def _run(cmd):
+    try:
+        return subprocess.run(cmd, capture_output=True, text=True, timeout=5).stdout
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
+def interfaces():
+    """Every interface with an IPv4 address, loopback left out."""
+    if sys.platform.startswith("linux"):
+        try:
+            found = _linux()
+        except (ImportError, OSError):
+            found = []
+    elif sys.platform == "win32":
+        found = parse_windows(_run(["getmac", "/v", "/fo", "csv"]), _run(["ipconfig"]))
+    else:
+        found = parse_ifconfig(_run(["ifconfig"]))
+    return [i for i in found if not ipaddress.ip_address(i.ip).is_loopback]
+
+
+def find(ip_or_name):
+    """The interface with this IP or name, or None."""
+    for i in interfaces():
+        if ip_or_name in (i.ip, i.name):
+            return i
+    return None
+
+
+def join_group(sock, group, interface_ips=None):
+    """Join a multicast group on each interface address given (a string, a list, or None for
+    the system's default). Raises OSError only if no join worked."""
+    if isinstance(interface_ips, str) or interface_ips is None:
+        interface_ips = [interface_ips or "0.0.0.0"]
+    error = None
+    joined = 0
+    for ip in interface_ips:
+        try:
+            sock.setsockopt(socket.IPPROTO_IP, socket.IP_ADD_MEMBERSHIP,
+                            socket.inet_aton(group) + socket.inet_aton(ip))
+            joined += 1
+        except OSError as err:
+            error = err
+    if not joined:
+        raise error or OSError("no interface to join %s on" % group)

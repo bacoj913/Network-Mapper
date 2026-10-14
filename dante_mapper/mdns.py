@@ -17,6 +17,8 @@ import socket
 import struct
 import time
 
+from . import netif
+
 MDNS_GROUP = "224.0.0.251"
 MDNS_PORT = 5353
 
@@ -25,6 +27,7 @@ SERVICE_CMC = "_netaudio-cmc._udp.local"
 SERVICE_DBC = "_netaudio-dbc._udp.local"
 SERVICE_CHAN = "_netaudio-chan._udp.local"
 DANTE_SERVICES = (SERVICE_ARC, SERVICE_CMC, SERVICE_DBC, SERVICE_CHAN)
+SERVICE_TYPES = "_services._dns-sd._udp.local"  # asking for this lists every service type
 
 TYPE_A = 1
 TYPE_PTR = 12
@@ -159,7 +162,8 @@ class RecordCache:
 
     def missing(self):
         """Instance names lacking SRV/TXT, and host names lacking an address."""
-        instances = [i for s in self.ptr.values() for i in s]
+        instances = [i for key, found in self.ptr.items()
+                     if key != SERVICE_TYPES and not key.endswith(".arpa") for i in found]
         need = [i for i in instances if i.lower() not in self.srv or i.lower() not in self.txt]
         hosts = [s["target"] for s in self.srv.values() if s["target"].lower() not in self.addr]
         return need, hosts
@@ -203,7 +207,51 @@ class RecordCache:
                         device["name"] = label
         for device in devices.values():
             device["tx_channels"].sort()
+            if not device["ips"]:
+                device["ips"] = sorted(self.sources.get(device["host"].lower(), ()))
         return devices
+
+    def service_types(self):
+        return sorted(t for t in self.ptr.get(SERVICE_TYPES, ()) if t.lower().endswith(".local"))
+
+    def hosts(self):
+        """Every host that advertised any service: {host: {"ips", "services", "names"}}."""
+        hosts = {}
+        for service, instances in self.ptr.items():
+            if service == SERVICE_TYPES or service.endswith(".arpa"):
+                continue
+            short = service.split(".")[0]
+            for instance in instances:
+                srv = self.srv.get(instance.lower())
+                if not srv:
+                    continue
+                host = srv["target"].lower().rstrip(".")
+                entry = hosts.setdefault(host, {
+                    "host": srv["target"].rstrip("."),
+                    "ips": sorted(self.addr.get(host, ()) or self.sources.get(host, ())),
+                    "services": set(), "names": set()})
+                entry["services"].add(short)
+                label = instance[:-(len(service) + 1)] if instance.lower().endswith(
+                    "." + service) else instance
+                if service != SERVICE_CHAN.lower():
+                    entry["names"].add(label)
+        for entry in hosts.values():
+            entry["services"] = sorted(entry["services"])
+            entry["names"] = sorted(entry["names"])
+        return hosts
+
+    def reverse_names(self):
+        """{ip: name} from answered reverse (in-addr.arpa) queries."""
+        names = {}
+        for key, found in self.ptr.items():
+            if key.endswith(".in-addr.arpa") and found:
+                parts = key.split(".")[:4]
+                names[".".join(reversed(parts))] = sorted(found)[0].rstrip(".")
+        return names
+
+
+def reverse_name(ip):
+    return ".".join(reversed(ip.split("."))) + ".in-addr.arpa"
 
 
 def _socket(interface_ip=None):
@@ -226,8 +274,7 @@ def _listener(interface_ip=None):
         if hasattr(socket, "SO_REUSEPORT"):
             sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEPORT, 1)
         sock.bind(("", MDNS_PORT))
-        mreq = socket.inet_aton(MDNS_GROUP) + socket.inet_aton(interface_ip or "0.0.0.0")
-        sock.setsockopt(socket.IPPROTO_IP, socket.IP_ADD_MEMBERSHIP, mreq)
+        netif.join_group(sock, MDNS_GROUP, interface_ip)
         return sock
     except OSError:
         sock.close()
@@ -236,7 +283,16 @@ def _listener(interface_ip=None):
 
 def browse(duration=3.0, interface_ip=None, services=DANTE_SERVICES, log=None):
     """Ask for Dante services for `duration` seconds; return RecordCache.devices()."""
-    cache = RecordCache()
+    return browse_cache(duration, interface_ip, services, log).devices()
+
+
+def browse_cache(duration=3.0, interface_ip=None, services=DANTE_SERVICES, log=None,
+                 reverse_ips=(), cache=None):
+    """Ask for `services` (and reverse names of `reverse_ips`) for `duration` seconds.
+    Returns the RecordCache."""
+    cache = cache or RecordCache()
+    services = list(services)
+    reverse = [reverse_name(ip) for ip in reverse_ips]
     sock = _socket(interface_ip)
     listener = _listener(interface_ip)
     socks = [s for s in (sock, listener) if s]
@@ -249,7 +305,11 @@ def browse(duration=3.0, interface_ip=None, services=DANTE_SERVICES, log=None):
             if now >= deadline:
                 break
             if now >= next_send:
-                packets = [build_query(list(services), TYPE_PTR, query_id=rounds + 1)]
+                packets = [build_query(services[i:i + 15], TYPE_PTR, query_id=rounds + 1)
+                           for i in range(0, len(services), 15)]
+                if rounds < 2:
+                    packets += [build_query(reverse[i:i + 20], TYPE_PTR, query_id=0x300 + i)
+                                for i in range(0, len(reverse), 20)]
                 need, hosts = cache.missing()
                 if need:
                     packets.append(build_query(need[:20], TYPE_ANY, query_id=0x100 + rounds))
@@ -274,8 +334,4 @@ def browse(duration=3.0, interface_ip=None, services=DANTE_SERVICES, log=None):
     finally:
         for s in socks:
             s.close()
-    devices = cache.devices()
-    for host, device in devices.items():
-        if not device["ips"]:
-            device["ips"] = sorted(cache.sources.get(host, ()))
-    return devices
+    return cache

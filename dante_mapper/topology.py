@@ -11,15 +11,15 @@ The model is plain JSON, read by the web view (web/index.html):
 """
 
 import concurrent.futures
-import ipaddress
 import re
 import socket
 import subprocess
 import time
 
-from . import arc, mdns, ptp, snmp, unica
+from . import arc, avb, hosts, mdns, netif, ptp, snmp, unica
 
 GIGABIT = 1000
+GROUP_AT = 4  # more "other" devices than this behind one switch port become one card
 UNICAST_FANOUT_WARNING = 4
 
 
@@ -83,24 +83,74 @@ def local_ip(target="224.0.0.251"):
 
 # --- Scanning --------------------------------------------------------------------------
 
+def pick_interfaces(interface=None):
+    """The interfaces to scan: the one asked for (by IP or name), else every one with IPv4."""
+    found = netif.interfaces()
+    if interface:
+        chosen = [i for i in found if interface in (i.ip, i.name)]
+        return chosen or [netif.Interface(interface, interface)]
+    if found:
+        return found
+    ip = local_ip()
+    return [netif.Interface("default", ip)] if ip else []
+
+
+def _browse_all(interface, duration, log):
+    """mDNS on one interface: list every service type, then ask for all of them."""
+    ip = interface.ip if interface.name != "default" else None
+    cache = mdns.browse_cache(1.5, ip, [mdns.SERVICE_TYPES], log)
+    services = list(mdns.DANTE_SERVICES) + [
+        t for t in cache.service_types()[:60] if t.lower() not in
+        [d.lower() for d in mdns.DANTE_SERVICES]]
+    return mdns.browse_cache(duration, ip, services, log, cache=cache)
+
+
 def scan(interface_ip=None, switches=(), duration=4.0, unica_user="powersoft",
-         unica_password="powersoft", read_unica_state=True, log=print):
+         unica_password="powersoft", read_unica_state=True, find_avb=True, sweep=True,
+         log=print):
     """Discover everything and return the raw results for build()."""
     started = time.time()
-    raw = {"interface": interface_ip or local_ip(), "started": started}
-    with concurrent.futures.ThreadPoolExecutor(max_workers=16) as pool:
-        log("Searching for Dante devices (mDNS), PTP clocks and Unica amplifiers")
-        f_mdns = pool.submit(mdns.browse, duration, interface_ip, log=log)
-        f_ptp = pool.submit(ptp.listen, duration + 1.0, interface_ip, log=log)
-        f_unica = pool.submit(unica.discover, min(duration, 3.0), interface_ip)
+    ifaces = pick_interfaces(interface_ip)
+    ips = [i.ip for i in ifaces if i.name != "default"] or None
+    raw = {"interface": ", ".join(i.ip for i in ifaces),
+           "interfaces": [i.to_dict() for i in ifaces], "started": started}
+    log("Scanning on %s" % (", ".join("%s (%s)" % (i.name, i.ip) for i in ifaces) or "the "
+                            "default interface"))
+    with concurrent.futures.ThreadPoolExecutor(max_workers=24) as pool:
+        log("Searching: mDNS, Dante heartbeats, PTP clocks, Unica amplifiers%s%s" % (
+            ", AVB/Milan" if find_avb else "", ", every address" if sweep else ""))
+        f_mdns = [pool.submit(_browse_all, i, duration, log) for i in ifaces]
+        f_ptp = pool.submit(ptp.listen, duration + 1.5, ips, log=log)
+        f_beat = pool.submit(hosts.heartbeat, duration + 1.5, ips)
+        f_unica = [pool.submit(unica.discover, min(duration, 3.0),
+                               i.ip if i.name != "default" else None,
+                               str(i.network.broadcast_address)) for i in ifaces]
+        f_avb = [(i, pool.submit(avb.scan, i, min(duration, 3.0), log))
+                 for i in ifaces if find_avb and i.mac]
+        f_sweep = pool.submit(hosts.sweep, ifaces) if sweep else None
         f_switches = {}
         for entry in switches:
             host, _, community = entry.partition("@")
             client = snmp.SnmpClient(host, community or "public")
             f_switches[host] = pool.submit(snmp.read_switch, client, log)
 
-        devices = f_mdns.result()
-        log("  Dante devices: %d" % len(devices))
+        caches = [f.result() for f in f_mdns]
+        devices = {}
+        mdns_hosts = {}
+        names = {}
+        for cache in caches:
+            devices.update(cache.devices())
+            mdns_hosts.update(cache.hosts())
+            names.update(cache.reverse_names())
+
+        # Dante devices heard by heartbeat but not by mDNS: ask them directly.
+        heard = f_beat.result()
+        known_ips = {ip for d in devices.values() for ip in d["ips"]}
+        for ip in sorted(heard - known_ips):
+            devices["heartbeat-" + ip] = {"host": ip, "name": None, "ips": [ip],
+                                          "services": {}, "tx_channels": [], "heartbeat": True}
+        log("  Dante devices: %d%s" % (len(devices), " (%d by heartbeat only)" % len(
+            heard - known_ips) if heard - known_ips else ""))
         f_arc = {}
         for key, device in devices.items():
             if device["ips"]:
@@ -108,9 +158,17 @@ def scan(interface_ip=None, switches=(), duration=4.0, unica_user="powersoft",
                 f_arc[key] = pool.submit(arc.ArcClient(device["ips"][0], port).read_all)
         for key, future in f_arc.items():
             devices[key]["arc"] = future.result()
+        # A heartbeat-only address that doesn't answer Dante control isn't a Dante device.
+        for key in [k for k, d in devices.items()
+                    if d.get("heartbeat") and "arc_name" not in d.get("arc", {})]:
+            del devices[key]
         raw["devices"] = devices
+        raw["mdns_hosts"] = mdns_hosts
+        raw["heartbeat"] = sorted(heard)
 
-        raw["unica"] = f_unica.result()
+        raw["unica"] = {}
+        for f in f_unica:
+            raw["unica"].update(f.result())
         log("  Unica amplifiers: %d" % len(raw["unica"]))
         if read_unica_state:
             f_state = {ip: pool.submit(unica.read_standby, ip, unica_user, unica_password)
@@ -121,6 +179,17 @@ def scan(interface_ip=None, switches=(), duration=4.0, unica_user="powersoft",
                 except Exception as err:  # HTTP, TLS and JSON errors all just mean "unknown"
                     raw["unica"][ip]["state_error"] = str(err)
 
+        raw["avb"] = {"entities": [], "errors": []}
+        for interface, future in f_avb:
+            result = future.result()
+            for entity in result["entities"]:
+                entity["interface"] = interface.name
+            raw["avb"]["entities"].extend(result["entities"])
+            if result["error"]:
+                raw["avb"]["errors"].append("%s: %s" % (interface.name, result["error"]))
+        if raw["avb"]["errors"] and log:
+            log("  AVB: " + "; ".join(raw["avb"]["errors"]))
+
         raw["switches"] = []
         raw["switch_errors"] = {}
         for host, future in f_switches.items():
@@ -129,8 +198,21 @@ def scan(interface_ip=None, switches=(), duration=4.0, unica_user="powersoft",
             except (snmp.SnmpError, OSError) as err:
                 raw["switch_errors"][host] = str(err)
                 log("  Switch %s: %s" % (host, err))
+        if f_sweep:
+            f_sweep.result()
         raw["clock"] = f_ptp.result()
     raw["arp"] = arp_table()
+    named = {ip for h in mdns_hosts.values() for ip in h["ips"]} | set(names)
+    unnamed = sorted(set(raw["arp"]) - named)
+    if unnamed:
+        for i in ifaces:
+            if i.name != "default":
+                names.update(mdns.browse_cache(1.0, i.ip, [], reverse_ips=unnamed)
+                             .reverse_names())
+        names.update(hosts.dns_names([ip for ip in unnamed if ip not in names]))
+    raw["names"] = names
+    log("  Other devices answering: %d" % len(set(raw["arp"]) | {
+        ip for h in mdns_hosts.values() for ip in h["ips"]}))
     raw["finished"] = time.time()
     return raw
 
@@ -145,6 +227,18 @@ def _issue(issues, severity, text, **refs):
 
 def _slug(text):
     return re.sub(r"[^a-z0-9]+", "-", (text or "").lower()).strip("-") or "x"
+
+
+def _blank(device_id, name, kind, **fields):
+    device = {
+        "id": device_id, "name": name, "kind": kind, "host": None, "ips": [], "macs": [],
+        "manufacturer": None, "model": None, "sample_rate": None, "latency_ms": None,
+        "tx_count": None, "rx_count": None, "tx_channels": [], "rx_channels": [],
+        "attachments": [], "clock": None, "unica": None, "avb": None, "errors": [],
+        "protocols": [], "services": [], "dante": False,
+    }
+    device.update(fields)
+    return device
 
 
 def build(raw):
@@ -192,7 +286,11 @@ def build(raw):
             "attachments": [],
             "clock": None,
             "unica": None,
+            "avb": None,
             "errors": arc_info.get("errors", []),
+            "protocols": ["Dante"],
+            "services": [],
+            "dante": True,
         }
         for ip in d["ips"]:
             if ip in unica_found:
@@ -200,7 +298,9 @@ def build(raw):
         if device["unica"] or (device["manufacturer"] or "").lower().startswith("powersoft"):
             device["kind"] = "amplifier"
         else:
-            device["kind"] = "device"
+            device["kind"] = "dante"
+        if device["unica"]:
+            device["protocols"].append("Unica")
         devices.append(device)
         by_name[name.lower()] = device
         if d["name"]:
@@ -214,29 +314,132 @@ def build(raw):
     for ip, info in sorted(unica_found.items()):
         device_id = "amp-" + _slug(info.get("serial") or ip)
         mac = arp.get(ip)
-        devices.append({
-            "id": device_id, "name": "%s %s" % (info.get("model", "Unica"), ip), "host": None,
-            "ips": [ip], "macs": [mac] if mac else [], "manufacturer": "Powersoft",
-            "model": info.get("model"), "sample_rate": None, "latency_ms": None,
-            "tx_count": None, "rx_count": None, "tx_channels": [], "rx_channels": [],
-            "attachments": [], "clock": None, "unica": info, "errors": [],
-            "kind": "amplifier", "dante": False,
-        })
+        devices.append(_blank(device_id, "%s %s" % (info.get("model", "Unica"), ip),
+                              "amplifier", ips=[ip], macs=[mac] if mac else [],
+                              manufacturer="Powersoft", model=info.get("model"), unica=info,
+                              protocols=["Unica"]))
         _issue(issues, "info", "Unica at %s answered, but no Dante device has that address "
                "(its Dante port may be on another network)" % ip, device=device_id)
     for device in devices:
-        device.setdefault("dante", True)
         u = device["unica"]
         if u and u.get("state_error") and "409" in u["state_error"]:
             u["dmd"] = True
 
     by_mac = {}
     by_ip = {}
-    for device in devices:
+
+    def index(device):
         for mac in device["macs"]:
-            by_mac[mac] = device
+            by_mac.setdefault(mac, device)
         for ip in device["ips"]:
-            by_ip[ip] = device
+            by_ip.setdefault(ip, device)
+
+    for device in devices:
+        index(device)
+    ip_of_mac = {}
+    for ip, mac in arp.items():
+        ip_of_mac.setdefault(mac, ip)
+
+    # AVB / Milan entities ----------------------------------------------------------------
+    by_entity = {}
+    for e in raw.get("avb", {}).get("entities", []):
+        mac = e.get("mac")
+        info = {
+            "entity_id": e["entity_id"], "entity_model_id": e.get("entity_model_id"),
+            "interface": e.get("interface"), "mac": mac,
+            "firmware": e.get("firmware_version"), "serial": e.get("serial_number"),
+            "group": e.get("group_name"), "milan": e.get("milan"),
+            "talker_streams": e.get("talker_streams", 0),
+            "listener_streams": e.get("listener_streams", 0),
+            "gptp_grandmaster": e.get("gptp_grandmaster"),
+            "gptp_grandmaster_mac": e.get("gptp_grandmaster_mac"),
+            "gptp_domain": e.get("gptp_domain"),
+            "identify_control_index": e.get("identify_control_index"),
+        }
+        protocol = "Milan" if e.get("milan") else "AVB"
+        device = by_mac.get(mac)
+        if device:
+            device["avb"] = info
+            device["protocols"].append(protocol)
+        else:
+            name = e.get("entity_name") or "AVB %s" % e["entity_id"]
+            device_id = "avb-" + _slug(e.get("entity_name") or e["entity_id"])
+            while device_id in used_ids:
+                device_id += "-2"
+            used_ids.add(device_id)
+            ip = ip_of_mac.get(mac)
+            device = _blank(device_id, name, "avb", macs=[mac] if mac else [],
+                            ips=[ip] if ip else [], manufacturer=hosts.vendor(mac), avb=info,
+                            protocols=[protocol], tx_count=info["talker_streams"],
+                            rx_count=info["listener_streams"], errors=e.get("errors", []))
+            devices.append(device)
+            index(device)
+        device["avb_rx"] = e.get("rx_streams", [])
+        by_entity[e["entity_id"]] = device
+    for err in raw.get("avb", {}).get("errors", []):
+        _issue(issues, "info", "AVB/Milan devices not searched: %s" % err)
+
+    # gPTP: which grandmaster each AVB entity follows.
+    gm_groups = {}
+    for device in by_entity.values():
+        info = device["avb"]
+        if info["gptp_grandmaster"] and int(info["gptp_grandmaster"], 16):
+            gm_groups.setdefault((info["gptp_domain"], info["gptp_grandmaster"]), []).append(
+                device)
+    switch_macs = {s.get("mac") for s in raw.get("switches", []) if s.get("mac")}
+    gptp = []
+    for (domain, gm), members in sorted(gm_groups.items(), key=lambda kv: -len(kv[1])):
+        gm_mac = members[0]["avb"]["gptp_grandmaster_mac"]
+        gm_device = by_mac.get(gm_mac)
+        gptp.append({"domain": domain, "grandmaster": gm, "mac": gm_mac,
+                     "device": gm_device["id"] if gm_device else None,
+                     "is_switch": gm_mac in switch_macs,
+                     "followers": [m["id"] for m in members]})
+        for m in members:
+            if not m["clock"]:
+                m["clock"] = {"role": "leader" if m is gm_device else "follower",
+                              "version": "gPTP", "domain": domain}
+        if gm_device:
+            gm_device["clock"] = {"role": "leader", "version": "gPTP", "domain": domain}
+    domains_seen = {}
+    for g in gptp:
+        domains_seen.setdefault(g["domain"], []).append(g)
+    for domain, groups in domains_seen.items():
+        if len(groups) > 1:
+            _issue(issues, "error", "AVB devices follow %d different gPTP grandmasters in "
+                   "domain %d: %s. A gPTP island is cut off (non-AVB switch or link?)" % (
+                       len(groups), domain, "; ".join(
+                           "%s (%d devices)" % (g["mac"] or g["grandmaster"], len(g["followers"]))
+                           for g in groups)))
+
+    # Every other device: anything in the ARP table or advertising over mDNS --------------
+    own = {i["ip"]: i for i in raw.get("interfaces", [])}
+    switch_ips = {s["ip"] for s in raw.get("switches", [])}
+    dns = raw.get("names", {})  # reverse names by IP
+    mdns_by_ip = {}
+    for h in raw.get("mdns_hosts", {}).values():
+        for ip in h["ips"]:
+            mdns_by_ip.setdefault(ip, h)
+    candidates = set(arp) | set(mdns_by_ip) | set(own)
+    for ip in sorted(candidates, key=lambda a: tuple(int(p) for p in a.split("."))):
+        if ip in by_ip or ip in switch_ips:
+            if ip in by_ip and ip in mdns_by_ip:
+                by_ip[ip]["services"] = mdns_by_ip[ip]["services"]
+            continue
+        mac = arp.get(ip) or (own[ip]["mac"] if ip in own else None)
+        if mac and mac in by_mac:
+            continue
+        h = mdns_by_ip.get(ip)
+        if ip in own:
+            name, kind = "This computer", "self"
+        else:
+            name = (h and (h["names"][0] if h["names"] else h["host"])) or dns.get(ip) or ip
+            kind = "other"
+        device = _blank("host-" + _slug(ip), name, kind, ips=[ip], macs=[mac] if mac else [],
+                        host=(h["host"] if h else dns.get(ip)), manufacturer=hosts.vendor(mac),
+                        services=h["services"] if h else [])
+        devices.append(device)
+        index(device)
 
     # Clock -------------------------------------------------------------------------------
     clock = raw.get("clock", {}) or {}
@@ -266,7 +469,7 @@ def build(raw):
     if clock.get("error"):
         _issue(issues, "info", "Clock leader not detected: %s. Run as root/administrator to "
                "listen to PTP" % clock["error"])
-    elif not leaders and devices:
+    elif not leaders and any(d["dante"] for d in devices):
         _issue(issues, "warning", "No PTP clock leader heard")
 
     rates = {}
@@ -357,6 +560,21 @@ def build(raw):
                 back = other["_raw"]["fdb"].get(sw["mac"]) if sw["mac"] else None
                 add_link(sw, port, other, back, "fdb")
 
+    # MACs the switches learned on edge ports that nothing else accounts for.
+    known_macs = set(by_mac) | {sw["mac"] for sw in switches if sw["mac"]}
+    for sw in switches:
+        for mac, port in sorted(sw["_raw"]["fdb"].items()):
+            if port in uplinks[sw["id"]] or mac in known_macs or int(mac[:2], 16) & 1:
+                continue
+            known_macs.add(mac)
+            ip = ip_of_mac.get(mac)
+            label = hosts.vendor(mac)
+            device = _blank("mac-" + mac.replace(":", ""), dns.get(ip) or ip or (
+                "%s device" % label if label and "random" not in label else mac), "other",
+                macs=[mac], ips=[ip] if ip else [], manufacturer=label)
+            devices.append(device)
+            index(device)
+
     # Devices onto switch ports ------------------------------------------------------------
     for device in devices:
         spots = list(direct.get(device["id"], []))
@@ -377,6 +595,8 @@ def build(raw):
                 "speed": info.get("speed"), "up": info.get("up"),
                 "in_errors": info.get("in_errors"),
             })
+            if device["kind"] in ("other", "self"):
+                continue
             if info.get("speed") and info["speed"] < GIGABIT:
                 _issue(issues, "warning", "%s is on a %d Mb/s port (%s %s). Dante wants "
                        "gigabit, especially for the clock leader"
@@ -392,7 +612,8 @@ def build(raw):
                    % (by_id_name(switches, link["a"]["switch"]),
                       by_id_name(switches, link["b"]["switch"]), link["speed"]))
     if switches:
-        unplaced = [d["name"] for d in devices if not d["attachments"]]
+        unplaced = [d["name"] for d in devices
+                    if not d["attachments"] and d["kind"] not in ("other", "self")]
         if unplaced:
             _issue(issues, "info", "Not found on any switch port: %s (unmanaged switch, or "
                    "its MAC unknown)" % ", ".join(unplaced))
@@ -433,8 +654,67 @@ def build(raw):
                                                        len(receivers), ", ".join(receivers)),
                    device=tx_id)
 
+    # AVB stream connections ---------------------------------------------------------------
+    for device in by_entity.values():
+        for rx in device.get("avb_rx", []):
+            if not rx["talker"]:
+                continue
+            tx = by_entity.get(rx["talker"])
+            tx_id = tx["id"] if tx else "missing-" + rx["talker"]
+            flow = flows.setdefault((tx_id, device["id"]), {
+                "tx": tx_id, "tx_name": tx["name"] if tx else "AVB " + rx["talker"],
+                "rx": device["id"], "rx_name": device["name"],
+                "channels": [], "transport": "avb", "severity": "ok",
+            })
+            status = "Connected" if rx["connected"] else "Bound, not connected"
+            flow["channels"].append({"rx": "Stream in %d" % rx["listener_unique_id"],
+                                     "rx_number": rx["listener_unique_id"],
+                                     "tx": "Stream out %d" % rx["talker_unique_id"],
+                                     "status": status,
+                                     "severity": "ok" if rx["connected"] else "warning"})
+            if not rx["connected"]:
+                flow["severity"] = "warning"
+            if not tx:
+                _issue(issues, "warning", "%s stream in %d is bound to an AVB talker that "
+                       "isn't on the network (%s)" % (device["name"], rx["listener_unique_id"],
+                                                     rx["talker"]), device=device["id"])
+        device.pop("avb_rx", None)
+
+    # Many unknown devices behind one port (an office network, an unmanaged switch): one card.
+    by_port = {}
+    for device in devices:
+        if device["kind"] == "other" and device["attachments"]:
+            a = device["attachments"][0]
+            by_port.setdefault((a["switch"], a["if"]), []).append(device)
+    loose = [d for d in devices if d["kind"] == "other" and not d["attachments"]]
+    groups = [(key, members) for key, members in by_port.items() if len(members) > GROUP_AT]
+    if len(loose) > GROUP_AT * 2:
+        groups.append((None, loose))
+    for key, members in groups:
+        ids = {m["id"] for m in members}
+        devices = [d for d in devices if d["id"] not in ids]
+        group_id = "grp-" + (_slug("%s-%s" % key) if key else "network")
+        devices.append(_blank(
+            group_id, "%d other devices" % len(members), "group",
+            attachments=members[0]["attachments"][:1] if key else [],
+            members=[{"name": m["name"], "ips": m["ips"], "macs": m["macs"],
+                      "manufacturer": m["manufacturer"], "services": m["services"]}
+                     for m in members]))
+
+    # How each device can be made to flash its lights.
+    for device in devices:
+        ways = []
+        if device["dante"] and device["ips"]:
+            ways.append("dante")
+        if device["unica"] and device["ips"]:
+            ways.append("unica")
+        if device["avb"] and device["avb"].get("interface"):
+            ways.append("avb")
+        device["identify"] = ways
+
     for sw in switches:
         del sw["_raw"]
+        sw["gptp_grandmaster"] = any(g["is_switch"] and g["mac"] == sw["mac"] for g in gptp)
     order = {"error": 0, "warning": 1, "info": 2}
     issues.sort(key=lambda i: order.get(i["severity"], 3))
     return {
@@ -444,7 +724,7 @@ def build(raw):
         "switches": switches,
         "links": list(links.values()),
         "flows": list(flows.values()),
-        "clock": {"leaders": leaders, "error": clock.get("error")},
+        "clock": {"leaders": leaders, "error": clock.get("error"), "gptp": gptp},
         "issues": issues,
     }
 
@@ -454,18 +734,4 @@ def by_id_name(items, item_id):
         if item["id"] == item_id:
             return item["name"]
     return None
-
-
-def interfaces():
-    """IPv4 addresses on this computer, for the --interface hint."""
-    found = set()
-    try:
-        for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
-            found.add(info[4][0])
-    except OSError:
-        pass
-    ip = local_ip()
-    if ip:
-        found.add(ip)
-    return sorted(a for a in found if not ipaddress.ip_address(a).is_loopback)
 

@@ -1,0 +1,340 @@
+"""Tests for AVB/Milan, finding every device, and identify: python3 -m unittest discover tests"""
+
+import argparse
+import json
+import os
+import socket
+import struct
+import sys
+import threading
+import unittest
+import urllib.error
+import urllib.request
+from http.server import ThreadingHTTPServer
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+sys.path.insert(0, os.path.dirname(__file__))
+
+from dante_mapper import __main__ as app  # noqa: E402
+from dante_mapper import arc, avb, demo, hosts, mdns, netif, topology, unica  # noqa: E402
+
+CAN_RAW = sys.platform.startswith("linux") and hasattr(os, "geteuid") and os.geteuid() == 0
+
+
+# --- AVB / Milan frames ----------------------------------------------------------------
+
+class AvbFrameTest(unittest.TestCase):
+    CONTROLLER = bytes.fromhex("0200fe4d00000001")
+    TARGET = bytes.fromhex("001b92fffe010203")
+
+    def test_discover(self):
+        pdu = avb.adp_discover()
+        self.assertEqual(len(pdu), 68)
+        self.assertEqual(pdu[:4].hex(), "fa020038")  # ADP, ENTITY_DISCOVER, cdl 56
+
+    def test_read_descriptor_layout(self):
+        pdu = avb.read_descriptor_command(self.TARGET, self.CONTROLLER, 7, avb.DESCRIPTOR_ENTITY)
+        self.assertEqual(pdu[:4].hex(), "fb000014")  # AECP AEM command, cdl 20
+        self.assertEqual(pdu[4:12], self.TARGET)
+        self.assertEqual(pdu[12:20], self.CONTROLLER)
+        self.assertEqual(pdu[20:24].hex(), "00070004")
+        self.assertEqual(len(pdu), 12 + 20)
+
+    def test_identify_layout(self):
+        pdu = avb.set_control_command(self.TARGET, self.CONTROLLER, 1, 3, avb.IDENTIFY_ON)
+        self.assertEqual(pdu[22:24].hex(), "0018")  # SET_CONTROL
+        self.assertEqual(pdu[24:29].hex(), "001a0003ff")  # CONTROL 3 = 255
+
+    def test_milan_info_layout(self):
+        pdu = avb.milan_info_command(self.TARGET, self.CONTROLLER, 9)
+        self.assertEqual(pdu[1], avb.AECP_VU_COMMAND)
+        self.assertEqual(pdu[22:28], avb.MILAN_PROTOCOL)
+        self.assertEqual(struct.unpack(">H", pdu[2:4])[0] & 0x7FF, len(pdu) - 12)
+
+    def test_parse_milan_info(self):
+        body = avb.MILAN_PROTOCOL + struct.pack(">HHIII", 0, 0, 1, 1, 0x01020000)
+        info = avb.parse_milan_info(body)
+        self.assertEqual(info["certification"], "1.2.0.0")
+        self.assertTrue(info["redundancy"])
+        self.assertIsNone(avb.parse_milan_info(b"\x00" * 22))
+
+    def test_parse_adp(self):
+        from fake_avb import FakeEntity
+        pdu = FakeEntity.adp_available(FakeEntityStub())
+        adp = avb.parse_adp(pdu)
+        self.assertEqual(adp["entity_id"], "001b92fffe010203")
+        self.assertEqual((adp["talker_streams"], adp["listener_streams"]), (1, 2))
+        self.assertEqual(adp["identify_control_index"], 3)
+        self.assertEqual(adp["gptp_grandmaster_mac"], "00:1b:92:00:00:aa")
+        self.assertEqual(adp["valid_time"], 10)
+
+    def test_get_rx_state_layout(self):
+        pdu = avb.acmp_get_rx_state(self.CONTROLLER, self.TARGET, 1, 5)
+        self.assertEqual(len(pdu), 56)
+        parsed = avb.parse_acmp(pdu)
+        self.assertEqual(parsed["listener"], self.TARGET.hex())
+        self.assertEqual((parsed["listener_unique_id"], parsed["sequence"]), (1, 5))
+
+
+class FakeEntityStub:
+    entity_id = bytes.fromhex("001b92fffe010203")
+    grandmaster = bytes.fromhex("001b92fffe0000aa")
+
+
+@unittest.skipUnless(CAN_RAW, "needs Linux and root for raw sockets on the loopback interface")
+class AvbLoopbackTest(unittest.TestCase):
+    """The real controller against fake entities, over raw frames on 'lo'."""
+
+    LO = netif.Interface("lo", "127.0.0.1", "255.0.0.0", "02:00:00:00:00:99")
+
+    def setUp(self):
+        from fake_avb import FakeEntity
+        self.talker = FakeEntity(entity_id="001b92fffe0a0b0c", mac="00:1b:92:0a:0b:0c",
+                                 name="STAGEBOX-AVB", milan=False)
+        self.listener = FakeEntity(bound_to=("001b92fffe0a0b0c", 0))
+
+    def tearDown(self):
+        self.talker.close()
+        self.listener.close()
+
+    def test_scan(self):
+        result = avb.scan(self.LO, duration=0.6)
+        self.assertIsNone(result["error"])
+        entities = {e["entity_name"]: e for e in result["entities"]}
+        self.assertEqual(set(entities), {"AMP-AVB", "STAGEBOX-AVB"})
+        amp = entities["AMP-AVB"]
+        self.assertEqual(amp["milan"]["certification"], "1.2.0.0")
+        self.assertIsNone(entities["STAGEBOX-AVB"]["milan"])
+        self.assertEqual((amp["firmware_version"], amp["serial_number"]), ("2.1.0", "SN1234"))
+        self.assertEqual(amp["rx_streams"][0]["talker"], "001b92fffe0a0b0c")
+        self.assertTrue(amp["rx_streams"][0]["connected"])
+        self.assertIsNone(amp["rx_streams"][1]["talker"])
+
+    def test_identify_on_then_off(self):
+        entity = {"entity_id": "001b92fffe010203", "mac": "00:1b:92:01:02:03",
+                  "identify_control_index": 3}
+        avb.identify(self.LO, entity, seconds=0.05)
+        self.assertEqual(self.listener.identify_values, [avb.IDENTIFY_ON, avb.IDENTIFY_OFF])
+
+
+# --- Every device ----------------------------------------------------------------------
+
+class HostsTest(unittest.TestCase):
+    def test_vendor(self):
+        self.assertEqual(hosts.vendor("00:1D:C1:12:34:56"), "Audinate")
+        self.assertEqual(hosts.vendor("02:00:00:00:00:01"), "Private (random) address")
+        self.assertIsNone(hosts.vendor(None))
+
+    def test_sweep_targets(self):
+        small = netif.Interface("en0", "192.168.10.99", "255.255.255.0")
+        targets = hosts.sweep_targets([small])
+        self.assertEqual(len(targets), 253)
+        self.assertNotIn(("192.168.10.99", "192.168.10.99"), targets)
+        link_local = netif.Interface("en1", "169.254.7.8", "255.255.0.0")
+        self.assertEqual(len(hosts.sweep_targets([link_local])), 253)  # own /24 only
+
+    def test_heartbeat_on_loopback(self):
+        def send():
+            sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_LOOP, 1)
+            for _ in range(5):
+                try:
+                    sock.sendto(b"heartbeat", (hosts.HEARTBEAT_GROUP, hosts.HEARTBEAT_PORT))
+                except OSError:
+                    pass
+                threading.Event().wait(0.05)
+            sock.close()
+        threading.Timer(0.1, send).start()
+        found = hosts.heartbeat(0.6)
+        # Multicast loopback depends on the machine's routes; only check what came back is sane.
+        for ip in found:
+            socket.inet_aton(ip)
+
+
+class NetifTest(unittest.TestCase):
+    def test_ifconfig(self):
+        text = (
+            "lo0: flags=8049<UP,LOOPBACK,RUNNING,MULTICAST> mtu 16384\n"
+            "\tinet 127.0.0.1 netmask 0xff000000\n"
+            "en0: flags=8863<UP,BROADCAST,SMART,RUNNING,SIMPLEX,MULTICAST> mtu 1500\n"
+            "\tether a4:83:e7:00:00:99\n"
+            "\tinet 192.168.10.99 netmask 0xffffff00 broadcast 192.168.10.255\n"
+        )
+        found = netif.parse_ifconfig(text)
+        en0 = [i for i in found if i.name == "en0"][0]
+        self.assertEqual((en0.ip, en0.netmask, en0.mac),
+                         ("192.168.10.99", "255.255.255.0", "a4:83:e7:00:00:99"))
+
+    def test_windows(self):
+        getmac = ('"Connection Name","Network Adapter","Physical Address","Transport Name"\n'
+                  '"Ethernet","Intel(R) Ethernet","A4-83-E7-00-00-99",'
+                  '"\\Device\\Tcpip_{1234ABCD-0000-0000-0000-000000000000}"\n')
+        ipconfig = ("Ethernet adapter Ethernet:\n\n"
+                    "   IPv4 Address. . . . . . . . . . . : 192.168.10.99\n"
+                    "   Subnet Mask . . . . . . . . . . . : 255.255.255.0\n"
+                    "   Default Gateway . . . . . . . . . : 192.168.10.1\n")
+        found = netif.parse_windows(getmac, ipconfig)
+        self.assertEqual(len(found), 1)
+        self.assertEqual(found[0].name, "\\Device\\NPF_{1234ABCD-0000-0000-0000-000000000000}")
+        self.assertEqual(found[0].mac, "a4:83:e7:00:00:99")
+        self.assertEqual(found[0].network.prefixlen, 24)
+
+
+class MdnsHostsTest(unittest.TestCase):
+    def test_hosts_and_types(self):
+        cache = mdns.RecordCache()
+        cache.add([
+            {"name": mdns.SERVICE_TYPES, "type": mdns.TYPE_PTR, "ttl": 1,
+             "data": "_http._tcp.local"},
+            {"name": "_http._tcp.local", "type": mdns.TYPE_PTR, "ttl": 1,
+             "data": "LIGHTING-DESK._http._tcp.local"},
+            {"name": "LIGHTING-DESK._http._tcp.local", "type": mdns.TYPE_SRV, "ttl": 1,
+             "data": {"priority": 0, "weight": 0, "port": 80, "target": "desk.local"}},
+            {"name": "desk.local", "type": mdns.TYPE_A, "ttl": 1, "data": "192.168.10.70"},
+            {"name": "70.10.168.192.in-addr.arpa", "type": mdns.TYPE_PTR, "ttl": 1,
+             "data": "desk.local"},
+        ])
+        self.assertEqual(cache.service_types(), ["_http._tcp.local"])
+        self.assertEqual(cache.hosts()["desk.local"]["names"], ["LIGHTING-DESK"])
+        self.assertEqual(cache.hosts()["desk.local"]["services"], ["_http"])
+        self.assertEqual(cache.reverse_names(), {"192.168.10.70": "desk.local"})
+        self.assertEqual(mdns.reverse_name("192.168.10.70"), "70.10.168.192.in-addr.arpa")
+
+
+# --- Identify --------------------------------------------------------------------------
+
+class IdentifyTest(unittest.TestCase):
+    def test_dante_packet_matches_capture(self):
+        # The identify packet as captured by network-audio-controller.
+        self.assertEqual(arc.identify_request(0x0BC9).hex(),
+                         "ffff00200bc900000000000000000000417564696e6174650731006300000064")
+
+    def test_dante_identify_sends_to_8700(self):
+        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        sock.bind(("127.0.0.1", 0))
+        sock.settimeout(1)
+        original = arc.SETTINGS_PORT
+        arc.SETTINGS_PORT = sock.getsockname()[1]
+        try:
+            arc.identify("127.0.0.1")
+            data, _ = sock.recvfrom(100)
+        finally:
+            arc.SETTINGS_PORT = original
+            sock.close()
+        self.assertEqual(data[:2], b"\xff\xff")
+        self.assertIn(b"Audinate\x07\x31", data)
+
+    def test_unica_blink_payload(self):
+        sent = []
+        original = unica._post
+        unica._post = lambda ip, payload, *rest: sent.append((ip, payload))
+        try:
+            unica.blink("10.0.0.5", True)
+            unica.blink("10.0.0.5", False)
+        finally:
+            unica._post = original
+        kinds = [p["specialAction"]["deviceManagement"]["type"] for _, p in sent]
+        self.assertEqual(kinds, ["BLINK", "BLINK_OFF"])
+        self.assertEqual(sent[0][1]["specialAction"]["type"], "DEVICE_MANAGEMENT")
+
+
+class ServerTest(unittest.TestCase):
+    def setUp(self):
+        args = argparse.Namespace(demo=True, load=None, interface=None, switch=[], duration=1,
+                                  unica_user="powersoft", unica_password="powersoft",
+                                  no_unica_state=True, no_avb=True, no_sweep=True)
+        self.state = app.State(args)
+        self.state.say = lambda line: None
+        self.state.scan()
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), app.make_handler(self.state))
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.url = "http://127.0.0.1:%d" % self.server.server_address[1]
+
+    def tearDown(self):
+        self.server.shutdown()
+        self.server.server_close()
+
+    def post(self, path, body, content_type="application/json"):
+        request = urllib.request.Request(self.url + path, data=json.dumps(body).encode(),
+                                         headers={"Content-Type": content_type}, method="POST")
+        try:
+            with urllib.request.urlopen(request, timeout=3) as response:
+                return response.status, json.loads(response.read() or b"{}")
+        except urllib.error.HTTPError as err:
+            raw = err.read()
+            try:
+                return err.code, json.loads(raw)
+            except ValueError:
+                return err.code, raw
+
+    def test_identify(self):
+        status, reply = self.post("/api/identify", {"device": "avb-milan-amp-1"})
+        self.assertEqual(status, 200)
+        self.assertIn("MILAN-AMP-1", reply["message"])
+
+    def test_identify_unknown_or_unflashable(self):
+        self.assertEqual(self.post("/api/identify", {"device": "nope"})[0], 400)
+        self.assertEqual(self.post("/api/identify", {"device": "host-192-168-10-70"})[0], 400)
+
+    def test_other_sites_cant_post(self):
+        status, _ = self.post("/api/identify", {"device": "dev-foh-console"}, "text/plain")
+        self.assertEqual(status, 415)
+
+
+# --- The map ---------------------------------------------------------------------------
+
+class TopologyAvbTest(unittest.TestCase):
+    def setUp(self):
+        self.model = topology.build(demo.raw())
+        self.devices = {d["id"]: d for d in self.model["devices"]}
+
+    def test_avb_devices_and_stream(self):
+        amp = self.devices["avb-milan-amp-1"]
+        self.assertEqual(amp["protocols"], ["Milan"])
+        self.assertEqual(amp["identify"], ["avb"])
+        self.assertEqual([(a["switch"], a["if"]) for a in amp["attachments"]],
+                         [("sw-192-168-10-3", 7)])
+        flow = [f for f in self.model["flows"] if f["transport"] == "avb"][0]
+        self.assertEqual((flow["tx_name"], flow["rx_name"], len(flow["channels"])),
+                         ("AVB-STAGEBOX", "MILAN-AMP-1", 2))
+
+    def test_gptp_grandmaster_is_the_avb_switch(self):
+        gm = self.model["clock"]["gptp"][0]
+        self.assertTrue(gm["is_switch"])
+        stage = [s for s in self.model["switches"] if s["name"] == "SW-STAGE"][0]
+        self.assertTrue(stage["gptp_grandmaster"])
+
+    def test_two_gptp_islands_is_an_error(self):
+        raw = demo.raw()
+        raw["avb"]["entities"][1]["gptp_grandmaster"] = "001b92fffe0000ff"
+        model = topology.build(raw)
+        self.assertTrue(any("different gPTP grandmasters" in i["text"] for i in model["issues"]))
+
+    def test_other_devices_and_this_computer(self):
+        desk = self.devices["host-192-168-10-70"]
+        self.assertEqual((desk["kind"], desk["name"]), ("other", "LIGHTING-DESK"))
+        self.assertEqual(desk["services"], ["_http", "_osc"])
+        me = self.devices["host-192-168-10-99"]
+        self.assertEqual(me["kind"], "self")
+        self.assertEqual([a["if"] for a in me["attachments"]], [2])
+
+    def test_busy_port_becomes_one_group(self):
+        group = self.devices["grp-sw-192-168-10-2-8"]
+        self.assertEqual(len(group["members"]), 7)
+        self.assertIn("office-printer.venue.lan", [m["name"] for m in group["members"]])
+
+    def test_dante_and_unica_identify(self):
+        self.assertEqual(self.devices["dev-amp-main-l"]["identify"], ["dante", "unica"])
+        self.assertEqual(self.devices["dev-foh-console"]["identify"], ["dante"])
+
+    def test_avb_entity_with_same_mac_joins_the_dante_device(self):
+        raw = demo.raw()
+        raw["avb"]["entities"][0]["mac"] = "00:1d:c1:10:00:10"  # FOH-CONSOLE's MAC
+        model = topology.build(raw)
+        console = [d for d in model["devices"] if d["name"] == "FOH-CONSOLE"][0]
+        self.assertEqual(console["protocols"], ["Dante", "Milan"])
+        self.assertEqual(console["identify"], ["dante", "avb"])
+
+
+if __name__ == "__main__":
+    unittest.main()

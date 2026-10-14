@@ -14,6 +14,8 @@ import socket
 import struct
 import time
 
+from . import netif
+
 PTP_GROUP = "224.0.1.129"
 PTP_PORTS = (319, 320)
 
@@ -134,8 +136,8 @@ class ClockMap:
 
 
 def listen(duration=3.0, interface_ip=None, log=None):
-    """Listen to PTP for `duration` seconds. Returns ClockMap.summary(), plus "error" if the
-    ports couldn't be opened."""
+    """Listen to PTP for `duration` seconds (interface_ip: one address or a list). Returns
+    ClockMap.summary(), plus "error" if the ports couldn't be opened."""
     clocks = ClockMap()
     socks = []
     errors = []
@@ -149,8 +151,7 @@ def listen(duration=3.0, interface_ip=None, log=None):
                 pass
         try:
             sock.bind(("", port))
-            mreq = socket.inet_aton(PTP_GROUP) + socket.inet_aton(interface_ip or "0.0.0.0")
-            sock.setsockopt(socket.IPPROTO_IP, socket.IP_ADD_MEMBERSHIP, mreq)
+            netif.join_group(sock, PTP_GROUP, interface_ip)
         except OSError as err:
             errors.append("PTP port %d: %s" % (port, err))
             sock.close()

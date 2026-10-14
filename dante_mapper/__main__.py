@@ -8,7 +8,8 @@
     python -m dante_mapper --load map.json       show a saved scan
     python -m dante_mapper --demo                show a made-up network
 
-Run as root / administrator to also find the clock leader (PTP uses ports 319 and 320).
+Run as root / administrator to also find the clock leader (PTP uses ports 319 and 320) and
+AVB / Milan devices (raw Ethernet).
 """
 
 import argparse
@@ -19,7 +20,9 @@ import threading
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from . import demo, topology
+from . import arc, avb, demo, netif, topology, unica
+
+IDENTIFY_SECONDS = 10
 
 WEB_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web")
 
@@ -35,6 +38,57 @@ class State:
     def say(self, line):
         print(line, flush=True)
         self.log = (self.log + [line])[-50:]
+
+    def identify(self, device_id):
+        """Flash a device's lights by every way it supports. Returns what was done."""
+        model = self.model or {}
+        device = next((d for d in model.get("devices", []) if d["id"] == device_id), None)
+        if not device:
+            raise ValueError("no such device")
+        if not device.get("identify"):
+            raise ValueError("%s can't be flashed from here" % device["name"])
+        if self.args.demo:
+            return "Demo network: %s would flash (%s)" % (device["name"],
+                                                           ", ".join(device["identify"]))
+        done, errors = [], []
+        if "dante" in device["identify"]:
+            try:
+                arc.identify(device["ips"][0])
+                done.append("Dante")
+            except OSError as err:
+                errors.append("Dante: %s" % err)
+        if "unica" in device["identify"]:
+            try:
+                unica.blink(device["ips"][0], True, self.args.unica_user,
+                            self.args.unica_password)
+                done.append("Unica")
+                threading.Timer(IDENTIFY_SECONDS, self._quietly, (
+                    unica.blink, device["ips"][0], False, self.args.unica_user,
+                    self.args.unica_password)).start()
+            except Exception as err:  # HTTP, TLS and JSON errors
+                errors.append("Unica: %s" % err)
+        if "avb" in device["identify"]:
+            info = device["avb"]
+            interface = netif.find(info["interface"])
+            if interface:
+                entity = {"entity_id": info["entity_id"], "mac": info["mac"],
+                          "identify_control_index": info.get("identify_control_index")}
+                threading.Thread(target=self._quietly, args=(
+                    avb.identify, interface, entity, IDENTIFY_SECONDS), daemon=True).start()
+                done.append("AVB")
+            else:
+                errors.append("AVB: interface %s is gone" % info["interface"])
+        if not done:
+            raise ValueError("; ".join(errors))
+        self.say("Identify %s (%s)" % (device["name"], ", ".join(done)))
+        return "%s is flashing (%s)%s" % (device["name"], ", ".join(done),
+                                         "; " + "; ".join(errors) if errors else "")
+
+    def _quietly(self, call, *args):
+        try:
+            call(*args)
+        except Exception as err:  # a background identify must not kill the server
+            self.say("Identify: %s" % err)
 
     def scan(self):
         with self.lock:
@@ -55,7 +109,8 @@ class State:
                     interface_ip=self.args.interface, switches=self.args.switch,
                     duration=self.args.duration, unica_user=self.args.unica_user,
                     unica_password=self.args.unica_password,
-                    read_unica_state=not self.args.no_unica_state, log=self.say)
+                    read_unica_state=not self.args.no_unica_state,
+                    find_avb=not self.args.no_avb, sweep=not self.args.no_sweep, log=self.say)
             self.model = topology.build(raw)
             self.say("Map ready: %d devices, %d switches, %d flows, %d issues" % (
                 len(self.model["devices"]), len(self.model["switches"]),
@@ -92,9 +147,21 @@ def make_handler(state):
                 self._send(404, b"not found", "text/plain")
 
         def do_POST(self):
+            # Only this page's own requests: a JSON body is something another web site can't
+            # make a browser send here without asking first (CORS preflight).
+            if not (self.headers.get("Content-Type") or "").startswith("application/json"):
+                self._send(415, b"JSON only", "text/plain")
+                return
             if self.path == "/api/rescan":
                 threading.Thread(target=state.scan, daemon=True).start()
                 self._json({"started": True}, 202)
+            elif self.path == "/api/identify":
+                try:
+                    length = int(self.headers.get("Content-Length") or 0)
+                    request = json.loads(self.rfile.read(min(length, 4096)) or b"{}")
+                    self._json({"ok": True, "message": state.identify(str(request.get("device")))})
+                except (ValueError, avb.AvbError, OSError) as err:
+                    self._json({"ok": False, "message": str(err)}, 400)
             else:
                 self._send(404, b"not found", "text/plain")
 
@@ -103,8 +170,8 @@ def make_handler(state):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="dante_mapper", description=__doc__.split("\n")[0])
-    parser.add_argument("--interface", help="IPv4 address of the network card on the Dante "
-                        "network (default: the system's choice)")
+    parser.add_argument("--interface", help="IPv4 address or name of the network card to "
+                        "scan (default: every network card)")
     parser.add_argument("--switch", action="append", default=[],
                         help="managed switch to read over SNMP v2c: IP or IP@community. "
                         "Repeat for each switch")
@@ -114,6 +181,10 @@ def main(argv=None):
     parser.add_argument("--unica-password", default="powersoft")
     parser.add_argument("--no-unica-state", action="store_true",
                         help="don't ask Unica amplifiers whether they're in standby")
+    parser.add_argument("--no-avb", action="store_true",
+                        help="don't search for AVB / Milan devices")
+    parser.add_argument("--no-sweep", action="store_true",
+                        help="don't probe every address on the subnet for other devices")
     parser.add_argument("--json", metavar="FILE", help="scan once, write the map as JSON, exit")
     parser.add_argument("--load", metavar="FILE", help="show a map saved with --json")
     parser.add_argument("--demo", action="store_true", help="show a made-up network")

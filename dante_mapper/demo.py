@@ -7,6 +7,8 @@ import time
 
 from .arc import SUBSCRIPTION_STATUS
 
+SELF_MAC = "a4:83:e7:00:00:99"
+
 
 def _rx(names_and_sources, status=0x0009):
     channels = []
@@ -84,6 +86,10 @@ def raw():
             "00:1d:c1:10:00:10": 1, "00:1d:c1:50:00:50": 5, "00:1d:c1:60:00:60": 10,
             "00:1d:c1:20:00:20": 9, "00:1d:c1:31:00:01": 9, "00:1d:c1:31:00:02": 9,
             "00:1d:c1:31:00:03": 9, "00:1d:c1:31:00:04": 9, "00:11:22:00:00:03": 9,
+            "00:1b:92:00:00:71": 9, "00:1b:92:00:00:72": 9,
+            SELF_MAC: 2, "00:50:c2:70:00:70": 3,
+            # The venue's office network behind port 8.
+            **{"00:0c:29:00:00:%02x" % n: 8 for n in range(1, 8)},
         },
         "lldp": [{"local_if": 9, "chassis": "00:11:22:00:00:03", "port": "Gi1/0/9",
                   "sys_name": "SW-STAGE", "addresses": ["192.168.10.3"]}],
@@ -94,6 +100,7 @@ def raw():
             "00:1d:c1:20:00:20": 1, "00:1d:c1:31:00:01": 3, "00:1d:c1:31:00:02": 4,
             "00:1d:c1:31:00:03": 5, "00:1d:c1:31:00:04": 6, "00:1d:c1:10:00:10": 9,
             "00:1d:c1:50:00:50": 9, "00:11:22:00:00:02": 9,
+            "00:1b:92:00:00:71": 7, "00:1b:92:00:00:72": 8, SELF_MAC: 9,
         },
         "lldp": [{"local_if": 9, "chassis": "00:11:22:00:00:02", "port": "Gi1/0/9",
                   "sys_name": "SW-FOH", "addresses": ["192.168.10.2"]}],
@@ -118,7 +125,38 @@ def raw():
             "00:1d:c1:20:00:20", "00:1d:c1:31:00:01", "00:1d:c1:31:00:02", "00:1d:c1:31:00:03",
             "00:1d:c1:31:00:04", "00:1d:c1:50:00:50", "00:1d:c1:60:00:60")},
     }
+    gm = "001122fffe000003"  # SW-STAGE is an AVB switch and the gPTP grandmaster
+
+    def entity(entity_id, mac, name, talkers, listeners, milan, rx=()):
+        return {
+            "entity_id": entity_id, "entity_model_id": "001b920000000001", "mac": mac,
+            "capabilities": 0xC588, "talker_streams": talkers, "listener_streams": listeners,
+            "controller": False, "gptp_grandmaster": gm,
+            "gptp_grandmaster_mac": "00:11:22:00:00:03", "gptp_domain": 0,
+            "identify_control_index": 0, "entity_name": name, "firmware_version": "3.1.4",
+            "group_name": "STAGE", "serial_number": "SN" + entity_id[-4:],
+            "milan": {"protocol_version": 1, "features": 1, "redundancy": True,
+                      "certification": "1.2.0.0"} if milan else None,
+            "rx_streams": list(rx), "errors": [], "interface": "en0",
+        }
+
+    avb = {"entities": [
+        entity("001b92fffe000071", "00:1b:92:00:00:71", "MILAN-AMP-1", 1, 2, True, [
+            {"listener_unique_id": 0, "talker": "001b92fffe000072", "talker_unique_id": 0,
+             "connected": True, "status": 0},
+            {"listener_unique_id": 1, "talker": "001b92fffe000072", "talker_unique_id": 1,
+             "connected": True, "status": 0}]),
+        entity("001b92fffe000072", "00:1b:92:00:00:72", "AVB-STAGEBOX", 2, 1, False),
+    ], "errors": []}
+    arp = {"192.168.10.70": "00:50:c2:70:00:70"}
+    arp.update({"192.168.1.%d" % (20 + n): "00:0c:29:00:00:%02x" % n for n in range(1, 8)})
     now = time.time()
     return {"interface": "192.168.10.99", "started": now, "finished": now, "devices": devices,
             "unica": unica, "switches": [foh, stage], "switch_errors": {}, "clock": clock,
-            "arp": {}}
+            "arp": arp, "avb": avb,
+            "interfaces": [{"name": "en0", "ip": "192.168.10.99", "netmask": "255.255.255.0",
+                            "mac": SELF_MAC}],
+            "mdns_hosts": {"lighting-desk.local": {
+                "host": "lighting-desk.local", "ips": ["192.168.10.70"],
+                "services": ["_http", "_osc"], "names": ["LIGHTING-DESK"]}},
+            "names": {"192.168.1.21": "office-printer.venue.lan"}, "heartbeat": []}

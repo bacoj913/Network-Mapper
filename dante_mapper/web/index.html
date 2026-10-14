@@ -10,6 +10,7 @@
   --card: #ffffff; --card-edge: #c9ced8; --switch: #e8ecf3; --switch-edge: #8c96aa;
   --ok: #1f9d55; --warn: #d98a00; --err: #d23b3b; --info: #3a74d9;
   --unicast: #2f7de1; --multicast: #9b4fd6; --amp: #e2541b; --leader: #c99400;
+  --avb: #0f9d8f; --other: #9aa3b5; --self: #1f9d55;
   --port: #ffffff; --port-used: #1f9d55; --port-slow: #d98a00; --port-down: #b9bfcc;
   --shadow: 0 1px 2px rgba(20,30,50,.08), 0 2px 8px rgba(20,30,50,.06);
 }
@@ -79,6 +80,11 @@ dl.kv dt { color: var(--muted); } dl.kv dd { margin: 0; word-break: break-word; 
   color: var(--muted); }
 .chip.leader { border-color: var(--leader); color: var(--leader); }
 .chip.amp { border-color: var(--amp); color: var(--amp); }
+.chip.avb { border-color: var(--avb); color: var(--avb); }
+.chip.dante { border-color: var(--info); color: var(--info); }
+button.flash { margin-top: 10px; width: 100%; }
+button.flash.small { margin: 0; width: auto; padding: 1px 8px; font-size: 12px; }
+.flash-note { color: var(--muted); font-size: 12px; margin-top: 4px; min-height: 1em; }
 .chip.on { border-color: var(--ok); color: var(--ok); }
 .chip.standby { border-color: var(--warn); color: var(--warn); }
 table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
@@ -125,6 +131,7 @@ tbody tr { cursor: pointer; }
 .flow-label { display: none; }
 #flow-labels.focus .flow-label { display: block; }
 .flow.unicast { stroke: var(--unicast); } .flow.multicast { stroke: var(--multicast); }
+.flow.avb { stroke: var(--avb); }
 .flow.error { stroke: var(--err); stroke-dasharray: 6 4; }
 #flows.focus .dim { opacity: .05; }
 #flow-labels.focus .flow-label.dim { display: none; }
@@ -149,6 +156,7 @@ tbody tr { cursor: pointer; }
   </div>
   <label class="toggle"><input type="checkbox" id="show-flows" checked> Audio flows</label>
   <label class="toggle"><input type="checkbox" id="show-ports" checked> Port names</label>
+  <label class="toggle"><input type="checkbox" id="show-other" checked> Other devices</label>
   <label class="btn" title="Open a map saved with --json">Open…<input type="file" id="file"
     accept=".json,application/json" hidden></label>
   <button id="save">Save</button>
@@ -163,6 +171,9 @@ tbody tr { cursor: pointer; }
       <marker id="arrow-multicast" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7"
         markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z"
         fill="var(--multicast)"/></marker>
+      <marker id="arrow-avb" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7"
+        markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z"
+        fill="var(--avb)"/></marker>
       <marker id="arrow-error" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7"
         markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z"
         fill="var(--err)"/></marker>
@@ -186,6 +197,11 @@ tbody tr { cursor: pointer; }
       <span><i style="background:var(--err)"></i>Errors / failed</span>
       <span><i style="background:var(--unicast)"></i>Unicast flow</span>
       <span><i style="background:var(--multicast)"></i>Multicast flow</span>
+      <span><i style="background:var(--avb)"></i>AVB / Milan stream</span>
+      <span><i style="background:var(--info);width:5px;height:12px"></i>Dante</span>
+      <span><i style="background:var(--amp);width:5px;height:12px"></i>Amplifier</span>
+      <span><i style="background:var(--avb);width:5px;height:12px"></i>AVB / Milan</span>
+      <span><i style="background:var(--other);width:5px;height:12px"></i>Other device</span>
       <span>★ Clock leader</span><span>◷ Clock follower</span>
     </div></section>
   </aside>
@@ -255,7 +271,7 @@ function buildLayout(m) {
     ports: {}, children: [], devices: [], parent: null};
   // Devices hang off their first attachment's switch.
   const placed = new Map();
-  for (const d of m.devices) {
+  for (const d of m.devices.filter(visible)) {
     const a = d.attachments.find((x) => byId[x.switch]);
     const host = a ? byId[a.switch] : unmanaged;
     host.devices.push({device: d, port: a ? String(a.if) : null});
@@ -346,6 +362,11 @@ function buildLayout(m) {
   return {switches, unmanaged, roots, byId, nodes};
 }
 
+function visible(d) {
+  return $("show-other").checked || !["other", "group", "self"].includes(d.kind);
+}
+const STRIPES = {amplifier: "var(--amp)", avb: "var(--avb)", other: "var(--other)", group: "var(--other)", self: "var(--self)"};
+
 function portX(s, port) {
   const i = s.shownPorts.indexOf(String(port));
   if (i < 0) return s.cx;
@@ -409,7 +430,7 @@ function render(fit) {
         model.switches.length ? "Not seen on a managed switch port" : "Add --switch IP to map switch ports";
     } else {
       el("rect", {x: s.x, y: s.y, width: s.boxW, height: SW_H, rx: 6, class: "sw-body"}, node);
-      el("text", {x: s.x + 12, y: s.y + 20, class: "sw-title"}, node).textContent = trunc(s.name, 34);
+      el("text", {x: s.x + 12, y: s.y + 20, class: "sw-title"}, node).textContent = (s.gptp_grandmaster ? "★ " : "") + trunc(s.name, 34);
       el("text", {x: s.x + s.boxW - 12, y: s.y + 20, "text-anchor": "end", class: "sw-sub"}, node).textContent = s.ip;
       const total = s.shownPorts.length * (PORT_W + PORT_GAP) - PORT_GAP;
       s.shownPorts.forEach((p, i) => {
@@ -463,16 +484,31 @@ function shortPort(name) {
 function drawDevice(parent, item) {
   const d = item.device;
   const node = el("g", {class: "node", "data-kind": "device", "data-id": d.id}, parent);
+  if (d.kind === "group") {  // a stack of cards
+    el("rect", {x: item.x + 6, y: item.y - 6, width: CARD_W, height: CARD_H, rx: 7, class: "card"}, node);
+    el("rect", {x: item.x + 3, y: item.y - 3, width: CARD_W, height: CARD_H, rx: 7, class: "card"}, node);
+  }
   el("rect", {x: item.x, y: item.y, width: CARD_W, height: CARD_H, rx: 7, class: "card"}, node);
-  const stripe = d.kind === "amplifier" ? "var(--amp)" : "var(--info)";
+  const stripe = STRIPES[d.kind] || "var(--info)";
   el("rect", {x: item.x, y: item.y, width: 5, height: CARD_H, rx: 2, fill: stripe}, node);
   el("text", {x: item.x + 14, y: item.y + 20, class: "dev-name"}, node).textContent = trunc(d.name, 20);
-  const model1 = [d.manufacturer, d.model].filter(Boolean).join(" ");
-  el("text", {x: item.x + 14, y: item.y + 36, class: "dev-sub"}, node).textContent = trunc(model1 || d.host || "", 26);
-  el("text", {x: item.x + 14, y: item.y + 52, class: "dev-sub"}, node).textContent = trunc((d.ips || []).join(", "), 26);
-  const io = d.tx_count != null ? `${d.tx_count}×${d.rx_count} ch` : "";
+  const model1 = d.kind === "group" ? "Behind one port: click to list"
+    : [d.manufacturer, d.model].filter(Boolean).join(" ") || d.host
+      || (d.kind === "self" ? "Running this map" : d.avb ? (d.avb.milan ? "Milan" : "AVB") + " entity" : "");
+  el("text", {x: item.x + 14, y: item.y + 36, class: "dev-sub"}, node).textContent = trunc(model1 || "", 26);
+  const addr = (d.ips || []).join(", ") || (d.macs || []).join(", ");
+  el("text", {x: item.x + 14, y: item.y + 52, class: "dev-sub"}, node).textContent = trunc(addr, 26);
+  const isAvb = d.kind === "avb";
+  const io = d.tx_count != null ? (isAvb ? `${d.tx_count} out · ${d.rx_count} in streams` : `${d.tx_count}×${d.rx_count} ch`) : "";
   const rate = d.sample_rate ? (d.sample_rate / 1000) + " kHz" : "";
-  el("text", {x: item.x + 14, y: item.y + 70, class: "dev-sub"}, node).textContent = [io, rate].filter(Boolean).join(" · ");
+  const extra = ["other", "self"].includes(d.kind) ? (d.services || []).slice(0, 3).map((x) => x.replace(/^_/, "")).join(" ") : "";
+  el("text", {x: item.x + 14, y: item.y + 70, class: "dev-sub"}, node).textContent = trunc([io, rate, extra].filter(Boolean).join(" · "), 22);
+  const protocols = d.protocols || [];
+  if (protocols.length) {
+    const tag = el("text", {x: item.x + CARD_W - 10, y: item.y + CARD_H - 9, "text-anchor": "end", "font-size": 10, "font-weight": 700,
+      fill: protocols.some((p) => p === "Milan" || p === "AVB") ? "var(--avb)" : "var(--info)"}, node);
+    tag.textContent = protocols.filter((p) => p !== "Unica").join(" · ");
+  }
   // Badges, top right.
   let bx = item.x + CARD_W - 10;
   const badge = (text, color, title) => {
@@ -481,7 +517,7 @@ function drawDevice(parent, item) {
     el("title", {}, t).textContent = title;
     bx -= 16;
   };
-  if (d.clock && d.clock.role === "leader") badge("★", "var(--leader)", "PTP clock leader");
+  if (d.clock && d.clock.role === "leader") badge("★", "var(--leader)", d.clock.version === "gPTP" ? "gPTP grandmaster" : "PTP clock leader");
   else if (d.clock) badge("◷", "var(--muted)", "Clock follower");
   if (d.unica) {
     const u = d.unica;
@@ -491,7 +527,7 @@ function drawDevice(parent, item) {
   }
   const sev = deviceSeverity(d.id);
   if (sev) {
-    el("circle", {cx: item.x + CARD_W - 12, cy: item.y + CARD_H - 12, r: 5, class: "sev-" + sev}, node);
+    el("circle", {cx: item.x + CARD_W - 12, cy: item.y + CARD_H - 28, r: 5, class: "sev-" + sev}, node);
   }
 }
 
@@ -518,17 +554,17 @@ function drawFlows(g, labels) {
     const dist = Math.hypot(x2 - x1, y2 - y1);
     const sag = Math.min(260, 40 + dist * 0.25);
     const cls = "flow " + (f.severity === "error" ? "error" : f.transport || "unicast");
-    const marker = f.severity === "error" ? "error" : f.transport === "multicast" ? "multicast" : "unicast";
+    const marker = f.severity === "error" ? "error" : ["multicast", "avb"].includes(f.transport) ? f.transport : "unicast";
     const w = 1.5 + 3.5 * Math.sqrt(f.channels.length / maxCh);
     const p = el("path", {d: `M${x1} ${y1} C${x1} ${y1 + sag} ${x2} ${y2 + sag} ${x2} ${y2}`, class: cls,
       "stroke-width": w, "marker-end": `url(#arrow-${marker})`, "data-kind": "flow", "data-id": idx}, g);
     p.style.cursor = "pointer";
-    el("title", {}, p).textContent = `${f.tx_name} → ${f.rx_name}: ${f.channels.length} ch, ${f.transport || f.severity}`;
+    el("title", {}, p).textContent = `${f.tx_name} → ${f.rx_name}: ${f.channels.length} ${f.transport === "avb" ? "streams" : "ch"}, ${f.transport || f.severity}`;
     const lx = (x1 + x2) / 2, ly = (y1 + y2) / 2 + sag * 0.75;
     const t = el("text", {x: lx, y: ly, "text-anchor": "middle", class: "flow-label",
-      fill: f.severity === "error" ? "var(--err)" : f.transport === "multicast" ? "var(--multicast)" : "var(--unicast)",
+      fill: f.severity === "error" ? "var(--err)" : `var(--${["multicast", "avb"].includes(f.transport) ? f.transport : "unicast"})`,
       "data-kind": "flow", "data-id": idx}, labels);
-    t.textContent = f.channels.length + " ch";
+    t.textContent = f.channels.length + (f.transport === "avb" ? " stream" + (f.channels.length > 1 ? "s" : "") : " ch");
     t.style.cursor = "pointer";
   });
 }
@@ -627,7 +663,7 @@ function showDetails(sel) {
     box.innerHTML = `<h2>Details</h2><div class="status">Click a switch, device or flow.</div>`;
     return;
   }
-  if (sel.kind === "device") return box.innerHTML = deviceDetails(model.devices.find((d) => d.id === sel.id));
+  if (sel.kind === "device") { box.innerHTML = deviceDetails(model.devices.find((d) => d.id === sel.id)); wireFlash(box); return; }
   if (sel.kind === "switch") return box.innerHTML = switchDetails(sel.id);
   if (sel.kind === "flow") return box.innerHTML = flowDetails(model.flows[+sel.id]);
 }
@@ -636,11 +672,55 @@ function kv(rows) {
   return `<dl class="kv">${rows.filter((r) => r[1] !== undefined && r[1] !== null && r[1] !== "").map(([k, v]) => `<dt>${esc(k)}</dt><dd>${v}</dd>`).join("")}</dl>`;
 }
 
+function clockName(c) {
+  return c.version === "gPTP" ? `gPTP domain ${c.domain}` : `PTPv${c.version} ${c.domain || ""}`;
+}
+
+const IDENTIFY_NAMES = {dante: "Dante", unica: "Powersoft", avb: "AVB"};
+function flashButton(d, small) {
+  const ways = d.identify || [];
+  if (!ways.length) return "";
+  return `<button class="flash${small ? " small" : ""}" data-flash="${esc(d.id)}" title="Flash the front panel (${ways.map((w) => IDENTIFY_NAMES[w]).join(", ")})">${small ? "Flash" : "⚡ Flash front panel"}</button>`;
+}
+async function flash(id, note) {
+  if (note) note.textContent = "Sending…";
+  try {
+    const r = await fetch("api/identify", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({device: id})});
+    const data = await r.json();
+    if (note) note.textContent = data.message;
+  } catch (e) {
+    if (note) note.textContent = "Flashing needs the mapper running (not a saved map).";
+  }
+}
+function wireFlash(root) {
+  root.querySelectorAll("[data-flash]").forEach((b) => b.onclick = (e) => {
+    e.stopPropagation();
+    flash(b.dataset.flash, root.querySelector(".flash-note") || $("status"));
+  });
+}
+
+function groupDetails(d) {
+  const rows = (d.members || []).map((m) => `<tr><td>${esc(m.name)}</td><td>${esc((m.ips || []).join(", "))}</td><td>${esc(m.manufacturer || (m.macs || []).join(", "))}</td></tr>`).join("");
+  const att = d.attachments.map((a) => {
+    const s = model.switches.find((x) => x.id === a.switch);
+    return `${esc(s ? s.name : a.switch)} ${esc(a.port)}`;
+  }).join("");
+  return `<h2>Devices</h2><div style="font-weight:650;font-size:15px">${esc(d.name)}</div>
+    <p class="status">${att ? `All behind ${att}: probably another switch or network there.` : "Not on a managed switch port."}</p>
+    <div class="channels"><table><thead><tr><th>Name</th><th>IP</th><th>Maker / MAC</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+}
+
 function deviceDetails(d) {
   if (!d) return "";
+  if (d.kind === "group") return groupDetails(d);
   const chips = [];
-  if (d.clock && d.clock.role === "leader") chips.push(`<span class="chip leader">★ Clock leader (PTPv${d.clock.version} ${esc(d.clock.domain)})</span>`);
-  else if (d.clock) chips.push(`<span class="chip">Clock follower</span>`);
+  if (d.clock && d.clock.role === "leader") chips.push(`<span class="chip leader">★ ${d.clock.version === "gPTP" ? "gPTP grandmaster" : "Clock leader"} (${esc(clockName(d.clock))})</span>`);
+  else if (d.clock) chips.push(`<span class="chip">Clock follower (${esc(clockName(d.clock))})</span>`);
+  for (const p of d.protocols || []) {
+    if (p === "Dante") chips.push(`<span class="chip dante">Dante</span>`);
+    if (p === "Milan" || p === "AVB") chips.push(`<span class="chip avb">${p}${p === "Milan" && d.avb && d.avb.milan ? " " + esc(d.avb.milan.certification.replace(/(\.0)+$/, "")) : ""}</span>`);
+  }
+  if (d.kind === "self") chips.push(`<span class="chip on">The computer running this map</span>`);
   if (d.kind === "amplifier") chips.push(`<span class="chip amp">Amplifier</span>`);
   if (d.unica) {
     const u = d.unica;
@@ -656,21 +736,36 @@ function deviceDetails(d) {
     ["IP", esc((d.ips || []).join(", "))],
     ["MAC", esc((d.macs || []).join(", "))],
     ["Switch port", att],
-    ["Channels", d.tx_count != null ? `${d.tx_count} transmit · ${d.rx_count} receive` : ""],
+    ["Channels", d.tx_count != null && d.kind !== "avb" ? `${d.tx_count} transmit · ${d.rx_count} receive` : ""],
     ["Sample rate", d.sample_rate ? d.sample_rate + " Hz" : ""],
     ["Latency", d.latency_ms ? d.latency_ms + " ms" : ""],
   ];
   if (d.unica) rows.push(["Unica", esc(`${d.unica.model || ""} · fw ${d.unica.firmware || "?"} · s/n ${d.unica.serial || "?"}`)]);
   if (d.unica && d.unica.state_error) rows.push(["Unica API", esc(d.unica.state_error)]);
+  if (d.avb) {
+    const a = d.avb;
+    rows.push(["Entity ID", esc(a.entity_id)]);
+    rows.push(["Streams", `${a.talker_streams} out · ${a.listener_streams} in`]);
+    if (a.firmware) rows.push(["Firmware", esc(a.firmware)]);
+    if (a.serial) rows.push(["Serial", esc(a.serial)]);
+    if (a.group) rows.push(["Group", esc(a.group)]);
+    if (a.milan) rows.push(["Milan", `${esc(a.milan.certification)}${a.milan.redundancy ? " · redundancy" : ""}`]);
+    if (a.gptp_grandmaster) rows.push(["gPTP grandmaster", esc(a.gptp_grandmaster_mac || a.gptp_grandmaster) + ` (domain ${a.gptp_domain})`]);
+  }
+  if ((d.services || []).length) rows.push(["Services", esc(d.services.map((x) => x.replace(/^_/, "")).join(", "))]);
+  if ((d.errors || []).length) rows.push(["Errors", `<span style="color:var(--err)">${esc(d.errors.join("; "))}</span>`]);
   const subs = d.rx_channels.filter((c) => c.tx_device);
   const chTable = subs.length ? `<h2 style="margin-top:12px">Receives (${subs.length}/${d.rx_channels.length})</h2>
     <div class="channels"><table><thead><tr><th>Rx</th><th>From</th><th>Status</th></tr></thead><tbody>${
       subs.map((c) => `<tr><td>${esc(c.name)}</td><td>${esc(c.tx_channel)}@${esc(c.tx_device)}</td><td><span class="dot sev-${c.severity === "ok" ? "ok" : c.severity}" style="display:inline-block;width:7px;height:7px;border-radius:50%;margin-right:4px"></span>${esc(c.status_text)}</td></tr>`).join("")
     }</tbody></table></div>` : "";
   const sends = model.flows.filter((f) => f.tx === d.id);
-  const sendList = sends.length ? `<h2 style="margin-top:12px">Sends to</h2>${sends.map((f) => `<div>${esc(f.rx_name)} · ${f.channels.length} ch · ${esc(f.transport || f.severity)}</div>`).join("")}` : "";
+  const unit = (f) => f.transport === "avb" ? (f.channels.length > 1 ? "streams" : "stream") : "ch";
+  const sendList = sends.length ? `<h2 style="margin-top:12px">Sends to</h2>${sends.map((f) => `<div>${esc(f.rx_name)} · ${f.channels.length} ${unit(f)} · ${esc(f.transport || f.severity)}</div>`).join("")}` : "";
+  const avbIn = model.flows.filter((f) => f.rx === d.id && f.transport === "avb");
+  const avbList = avbIn.length ? `<h2 style="margin-top:12px">AVB streams in</h2>${avbIn.map((f) => f.channels.map((c) => `<div>${esc(c.rx)} ← ${esc(f.tx_name)} ${esc(c.tx)} · ${esc(c.status)}</div>`).join("")).join("")}` : "";
   return `<h2>Device</h2><div style="font-weight:650;font-size:15px">${esc(d.name)}</div>
-    <div class="chips">${chips.join("")}</div><div style="height:8px"></div>${kv(rows)}${sendList}${chTable}`;
+    <div class="chips">${chips.join("")}</div>${flashButton(d)}<div class="flash-note"></div><div style="height:4px"></div>${kv(rows)}${sendList}${avbList}${chTable}`;
 }
 
 function switchDetails(id) {
@@ -690,7 +785,7 @@ function switchDetails(id) {
     });
     return [...sw, ...devs].join(", ");
   };
-  return `<h2>Switch</h2><div style="font-weight:650;font-size:15px">${esc(s.name)}</div>${kv([
+  return `<h2>Switch</h2><div style="font-weight:650;font-size:15px">${esc(s.name)}</div>${s.gptp_grandmaster ? `<div class="chips"><span class="chip leader">★ gPTP grandmaster</span></div>` : ""}${kv([
     ["IP", esc(s.ip)], ["MAC", esc(s.mac)], ["About", esc(trunc(s.descr, 140))]])}
     <h2 style="margin-top:12px">Ports in use</h2><div class="channels"><table><thead><tr><th>Port</th><th>Speed</th><th>Connected</th></tr></thead><tbody>${
       ports.map(([p, info]) => `<tr><td>${esc(info.name || p)}</td><td>${info.up === false ? "down" : speedText(info.speed)}${info.in_errors ? ` <span style="color:var(--err)">${info.in_errors} err</span>` : ""}</td><td>${who(p)}</td></tr>`).join("")
@@ -726,7 +821,8 @@ function focusNode(id) {
 }
 
 function renderTable() {
-  const rows = model.devices.map((d) => {
+  const KIND = {dante: "Dante", amplifier: "Amplifier", avb: "AVB", other: "Other", group: "Group", self: "This computer"};
+  const rows = model.devices.filter(visible).map((d) => {
     const att = d.attachments.map((a) => {
       const s = model.switches.find((x) => x.id === a.switch);
       return `${esc(s ? s.name : "")} ${esc(a.port)} ${speedText(a.speed)}`;
@@ -735,13 +831,16 @@ function renderTable() {
     const clock = d.clock ? (d.clock.role === "leader" ? "★ leader" : "follower") : "";
     const unica = d.unica ? (d.unica.standby === true ? "standby" : d.unica.standby === false ? "on" : d.unica.dmd ? "DMD" : "?") : "";
     const sev = deviceSeverity(d.id);
+    const protocols = (d.protocols || []).join(", ") || KIND[d.kind] || "";
+    const io = d.tx_count != null ? `${d.tx_count}×${d.rx_count}` : "";
     return `<tr data-id="${esc(d.id)}"><td>${sev ? `<span class="dot sev-${sev}" style="display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px"></span>` : ""}${esc(d.name)}</td>
-      <td>${esc([d.manufacturer, d.model].filter(Boolean).join(" "))}</td><td>${esc((d.ips || []).join(", "))}</td>
-      <td>${att}</td><td>${d.tx_count ?? ""}×${d.rx_count ?? ""}</td><td>${subs}</td>
-      <td>${d.sample_rate || ""}</td><td>${clock}</td><td>${unica}</td></tr>`;
+      <td>${esc(protocols)}</td><td>${esc([d.manufacturer, d.model].filter(Boolean).join(" "))}</td><td>${esc((d.ips || []).join(", "))}</td>
+      <td>${esc((d.macs || []).join(", "))}</td><td>${att}</td><td>${io}</td><td>${subs || ""}</td>
+      <td>${d.sample_rate || ""}</td><td>${clock}</td><td>${unica}</td><td>${flashButton(d, true)}</td></tr>`;
   }).join("");
-  $("table").innerHTML = `<table><thead><tr><th>Name</th><th>Model</th><th>IP</th><th>Switch port</th><th>Tx×Rx</th><th>Subscribed</th><th>Rate</th><th>Clock</th><th>Unica</th></tr></thead><tbody>${rows}</tbody></table>`;
+  $("table").innerHTML = `<table><thead><tr><th>Name</th><th>Type</th><th>Model</th><th>IP</th><th>MAC</th><th>Switch port</th><th>Tx×Rx</th><th>Subscribed</th><th>Rate</th><th>Clock</th><th>Unica</th><th></th></tr></thead><tbody>${rows}</tbody></table>`;
   $("table").querySelectorAll("tbody tr").forEach((tr) => tr.onclick = () => select("device", tr.dataset.id));
+  wireFlash($("table"));
 }
 
 // ---------------------------------------------------------------- controls
@@ -749,8 +848,9 @@ $("tab-map").onclick = () => { $("tab-map").classList.add("on"); $("tab-table").
 $("tab-table").onclick = () => { $("tab-table").classList.add("on"); $("tab-map").classList.remove("on"); $("stage").style.display = "none"; $("table").style.display = "block"; };
 $("show-flows").onchange = () => { render(false); if (selected) select(selected.kind, selected.id, true); };
 $("show-ports").onchange = () => { render(false); if (selected) select(selected.kind, selected.id, true); };
+$("show-other").onchange = () => { render(true); renderTable(); if (selected) select(selected.kind, selected.id, true); };
 $("rescan").onclick = async () => {
-  try { await fetch("api/rescan", {method: "POST"}); } catch (e) { $("status").textContent = "Rescan needs the mapper running."; return; }
+  try { await fetch("api/rescan", {method: "POST", headers: {"Content-Type": "application/json"}, body: "{}"}); } catch (e) { $("status").textContent = "Rescan needs the mapper running."; return; }
   clearTimeout(polling); setTimeout(poll, 300);
 };
 $("save").onclick = () => {
