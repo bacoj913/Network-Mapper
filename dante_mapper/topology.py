@@ -13,7 +13,7 @@ The model is plain JSON, read by the web view (web/index.html):
 import concurrent.futures
 import re
 import socket
-import subprocess
+import sys
 import time
 
 from . import arc, avb, hosts, mdns, netif, ptp, snmp, unica
@@ -57,16 +57,20 @@ def arp_table():
         return table
     except OSError:
         pass
-    try:
-        out = subprocess.run(["arp", "-an"], capture_output=True, text=True, timeout=5).stdout
-    except (OSError, subprocess.SubprocessError):
-        return table
-    for match in re.finditer(r"\((\d+\.\d+\.\d+\.\d+)\) at ([0-9a-fA-F:.-]+)", out):
-        parts = re.split(r"[:.-]", match.group(2))
-        if len(parts) == 6:
-            mac = normalise_mac("".join(p.zfill(2) for p in parts))
-            if mac:
-                table[match.group(1)] = mac
+    command = ["arp", "-a"] if sys.platform == "win32" else ["arp", "-an"]
+    table.update(parse_arp(netif.run_command(command)))
+    return table
+
+
+def parse_arp(out):
+    """{ip: mac} from `arp -an` (macOS, BSD) or `arp -a` (Windows) output."""
+    table = {}
+    for match in re.finditer(r"\(?(\d+\.\d+\.\d+\.\d+)\)?\s+(?:at\s+)?"
+                             r"([0-9a-fA-F]{1,2}(?:[:-][0-9a-fA-F]{1,2}){5})\b", out):
+        parts = re.split(r"[:-]", match.group(2))
+        mac = normalise_mac("".join(p.zfill(2) for p in parts))
+        if mac and mac != "ff:ff:ff:ff:ff:ff" and not int(mac[:2], 16) & 1:
+            table[match.group(1)] = mac
     return table
 
 

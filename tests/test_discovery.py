@@ -1,12 +1,14 @@
 """Tests for AVB/Milan, finding every device, and identify: python3 -m unittest discover tests"""
 
 import argparse
+import ctypes.util
 import json
 import os
 import socket
 import struct
 import sys
 import threading
+import time
 import unittest
 import urllib.error
 import urllib.request
@@ -110,6 +112,27 @@ class AvbLoopbackTest(unittest.TestCase):
         self.assertTrue(amp["rx_streams"][0]["connected"])
         self.assertIsNone(amp["rx_streams"][1]["talker"])
 
+    @unittest.skipUnless(ctypes.util.find_library("pcap"), "no libpcap")
+    def test_scan_through_libpcap(self):
+        """The macOS / Windows path: the same controller over libpcap instead of AF_PACKET."""
+        transport = avb.PcapTransport("lo", self.LO.mac)
+        try:
+            controller = avb.Controller(transport)
+            found = controller.discover(0.6)
+            self.assertEqual(set(found), {"001b92fffe010203", "001b92fffe0a0b0c"})
+            amp = found["001b92fffe010203"]
+            self.assertEqual(controller.read_entity(amp)["entity_name"], "AMP-AVB")
+            self.assertEqual(controller.milan_info(amp)["certification"], "1.2.0.0")
+            controller.identify(amp, True)
+            self.assertEqual(self.listener.identify_values, [avb.IDENTIFY_ON])
+            # Nothing to read: returns promptly instead of blocking.
+            started = time.monotonic()
+            while transport.recv(0.2) is not None:
+                pass
+            self.assertLess(time.monotonic() - started, 2)
+        finally:
+            transport.close()
+
     def test_identify_on_then_off(self):
         entity = {"entity_id": "001b92fffe010203", "mac": "00:1b:92:01:02:03",
                   "identify_control_index": 3}
@@ -178,6 +201,62 @@ class NetifTest(unittest.TestCase):
         self.assertEqual(found[0].name, "\\Device\\NPF_{1234ABCD-0000-0000-0000-000000000000}")
         self.assertEqual(found[0].mac, "a4:83:e7:00:00:99")
         self.assertEqual(found[0].network.prefixlen, 24)
+
+
+class MacTest(unittest.TestCase):
+    """Output from a real macOS, as the mapper reads it there."""
+
+    IFCONFIG = (
+        "lo0: flags=8049<UP,LOOPBACK,RUNNING,MULTICAST> mtu 16384\n"
+        "\toptions=1203<RXCSUM,TXCSUM,TXSTATUS,SW_TIMESTAMP>\n"
+        "\tinet 127.0.0.1 netmask 0xff000000\n"
+        "\tinet6 ::1 prefixlen 128 \n"
+        "en0: flags=8863<UP,BROADCAST,SMART,RUNNING,SIMPLEX,MULTICAST> mtu 1500\n"
+        "\toptions=6460<TSO4,TSO6,CHANNEL_IO,PARTIAL_CSUM,ZEROINVERT_CSUM>\n"
+        "\tether 3c:22:fb:12:34:56\n"
+        "\tinet6 fe80::1c2b:3d4e:5f60:7182%en0 prefixlen 64 secured scopeid 0xb \n"
+        "\tinet 192.168.1.40 netmask 0xffffff00 broadcast 192.168.1.255\n"
+        "\tnd6 options=201<PERFORMNUD,DAD>\n"
+        "\tmedia: autoselect\n"
+        "\tstatus: active\n"
+        "en7: flags=8863<UP,BROADCAST,SMART,RUNNING,SIMPLEX,MULTICAST> mtu 1500\n"
+        "\tether 00:e0:4c:68:00:01\n"
+        "\tinet 169.254.20.30 netmask 0xffff0000 broadcast 169.254.255.255\n"
+        "\tmedia: autoselect (1000baseT <full-duplex>)\n"
+        "awdl0: flags=8863<UP,BROADCAST,SMART,RUNNING,PROMISC,SIMPLEX,MULTICAST> mtu 1500\n"
+        "\tether 9e:4f:00:00:00:01\n"
+        "\tinet6 fe80::9c4f:ff:fe00:1%awdl0 prefixlen 64 scopeid 0xc \n"
+        "utun0: flags=8051<UP,POINTOPOINT,RUNNING,MULTICAST> mtu 1380\n"
+        "\tinet6 fe80::ce81:b1c:bd2c:69e%utun0 prefixlen 64 scopeid 0xd \n"
+    )
+    ARP = (
+        "? (192.168.1.1) at 0:11:22:33:44:55 on en0 ifscope [ethernet]\n"
+        "? (192.168.1.12) at (incomplete) on en0 ifscope [ethernet]\n"
+        "? (192.168.1.255) at ff:ff:ff:ff:ff:ff on en0 ifscope [ethernet]\n"
+        "? (169.254.20.31) at 0:1d:c1:a:b:c on en7 [ethernet]\n"
+        "? (224.0.0.251) at 1:0:5e:0:0:fb on en0 ifscope permanent [ethernet]\n"
+    )
+
+    def test_ifconfig(self):
+        found = {i.name: i for i in netif.parse_ifconfig(self.IFCONFIG)}
+        self.assertEqual(set(found), {"lo0", "en0", "en7"})  # only cards with IPv4
+        self.assertEqual((found["en0"].ip, found["en0"].netmask, found["en0"].mac),
+                         ("192.168.1.40", "255.255.255.0", "3c:22:fb:12:34:56"))
+        self.assertEqual((found["en7"].ip, found["en7"].network.prefixlen, found["en7"].mac),
+                         ("169.254.20.30", 16, "00:e0:4c:68:00:01"))
+
+    def test_arp(self):
+        self.assertEqual(topology.parse_arp(self.ARP), {
+            "192.168.1.1": "00:11:22:33:44:55",
+            "169.254.20.31": "00:1d:c1:0a:0b:0c",
+        })
+
+    def test_windows_arp(self):
+        out = ("Interface: 192.168.1.40 --- 0x7\n"
+               "  Internet Address      Physical Address      Type\n"
+               "  192.168.1.1           00-11-22-33-44-55     dynamic\n"
+               "  192.168.1.255         ff-ff-ff-ff-ff-ff     static\n")
+        self.assertEqual(topology.parse_arp(out), {"192.168.1.1": "00:11:22:33:44:55"})
 
 
 class MdnsHostsTest(unittest.TestCase):

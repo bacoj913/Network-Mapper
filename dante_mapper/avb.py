@@ -261,12 +261,25 @@ def _load_pcap():
     else:
         name = "pcap"
     path = ctypes.util.find_library(name)
+    if not path and sys.platform == "darwin":
+        # Older Pythons can't see libraries in macOS's shared cache, but dlopen can.
+        path = "/usr/lib/libpcap.A.dylib"
     if not path:
         raise AvbError("libpcap not found (Windows: install Npcap)")
-    lib = ctypes.CDLL(path)
-    lib.pcap_open_live.restype = ctypes.c_void_p
-    lib.pcap_open_live.argtypes = [ctypes.c_char_p, ctypes.c_int, ctypes.c_int, ctypes.c_int,
-                                   ctypes.c_char_p]
+    try:
+        lib = ctypes.CDLL(path)
+    except OSError as err:
+        raise AvbError("libpcap: %s" % err) from None
+    lib.pcap_create.restype = ctypes.c_void_p
+    lib.pcap_create.argtypes = [ctypes.c_char_p, ctypes.c_char_p]
+    for name in ("pcap_set_snaplen", "pcap_set_promisc", "pcap_set_timeout",
+                 "pcap_set_immediate_mode"):
+        if hasattr(lib, name):
+            getattr(lib, name).argtypes = [ctypes.c_void_p, ctypes.c_int]
+    lib.pcap_activate.argtypes = [ctypes.c_void_p]
+    lib.pcap_geterr.restype = ctypes.c_char_p
+    lib.pcap_geterr.argtypes = [ctypes.c_void_p]
+    lib.pcap_setnonblock.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_char_p]
     lib.pcap_compile.argtypes = [ctypes.c_void_p, ctypes.POINTER(_BpfProgram), ctypes.c_char_p,
                                  ctypes.c_int, ctypes.c_uint32]
     lib.pcap_setfilter.argtypes = [ctypes.c_void_p, ctypes.POINTER(_BpfProgram)]
@@ -283,10 +296,26 @@ class PcapTransport:
     def __init__(self, device, mac):
         self.mac = mac_bytes(mac)
         self.lib = _load_pcap()
+        lib = self.lib
         errbuf = ctypes.create_string_buffer(256)
-        self.handle = self.lib.pcap_open_live(device.encode(), 2048, 1, 20, errbuf)
+        self.handle = lib.pcap_create(device.encode(), errbuf)
         if not self.handle:
             raise AvbError("pcap: %s" % errbuf.value.decode(errors="replace"))
+        lib.pcap_set_snaplen(self.handle, 2048)
+        lib.pcap_set_promisc(self.handle, 1)
+        lib.pcap_set_timeout(self.handle, 10)
+        # Deliver each frame as it arrives (macOS's BPF otherwise holds them in its buffer).
+        if hasattr(lib, "pcap_set_immediate_mode"):
+            lib.pcap_set_immediate_mode(self.handle, 1)
+        status = lib.pcap_activate(self.handle)
+        if status < 0:
+            message = (lib.pcap_geterr(self.handle) or b"").decode(errors="replace")
+            lib.pcap_close(self.handle)
+            raise AvbError("pcap: %s (run with sudo / as administrator)" % (
+                message or "can't open %s" % device))
+        # Never block in pcap_next_ex: on some systems its timeout only starts once a frame
+        # arrives, so a quiet network would hang the scan. recv() polls instead.
+        lib.pcap_setnonblock(self.handle, 1, errbuf)
         program = _BpfProgram()
         if self.lib.pcap_compile(self.handle, ctypes.byref(program), b"ether proto 0x22f0", 1,
                                  0) == 0:
@@ -306,6 +335,7 @@ class PcapTransport:
                 return ctypes.string_at(data, header.contents.caplen)
             if result < 0 or time.monotonic() >= deadline:
                 return None
+            time.sleep(0.002)
 
     def close(self):
         self.lib.pcap_close(self.handle)

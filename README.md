@@ -17,6 +17,21 @@ sudo python3 -m dante_mapper --switch 192.168.10.2 --switch 192.168.10.3
 
 The map opens at <http://localhost:8470/>.
 
+### On a Mac
+
+macOS has everything it needs; nothing to install. If `python3` isn't there yet, macOS offers to
+install it the first time you type it (or run `xcode-select --install`).
+
+```
+cd Network-Mapper
+sudo python3 -m dante_mapper
+```
+
+`sudo` asks for your Mac password. It's what lets the mapper find AVB / Milan devices, which use
+raw Ethernet (through macOS's built-in libpcap). Without it, everything else works. Every network
+card is scanned, Wi-Fi included; to use only the wired one, add `--interface en7` (the name
+`ifconfig` shows for your USB or Thunderbolt Ethernet adapter).
+
 ![The map of the demo network, with the console selected](docs/screenshot.png)
 
 ---

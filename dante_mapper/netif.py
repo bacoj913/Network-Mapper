@@ -124,11 +124,17 @@ def parse_windows(getmac_csv, ipconfig_text):
     return found
 
 
-def _run(cmd):
-    try:
-        return subprocess.run(cmd, capture_output=True, text=True, timeout=5).stdout
-    except (OSError, subprocess.SubprocessError):
-        return ""
+def run_command(cmd):
+    """A command's output, or "". Tries /sbin and /usr/sbin too: sudo can leave them off PATH."""
+    for program in (cmd[0], "/sbin/" + cmd[0], "/usr/sbin/" + cmd[0]):
+        try:
+            return subprocess.run([program] + cmd[1:], capture_output=True, text=True,
+                                  timeout=5).stdout
+        except FileNotFoundError:
+            continue
+        except (OSError, subprocess.SubprocessError):
+            return ""
+    return ""
 
 
 def interfaces():
@@ -139,9 +145,10 @@ def interfaces():
         except (ImportError, OSError):
             found = []
     elif sys.platform == "win32":
-        found = parse_windows(_run(["getmac", "/v", "/fo", "csv"]), _run(["ipconfig"]))
+        found = parse_windows(run_command(["getmac", "/v", "/fo", "csv"]),
+                              run_command(["ipconfig"]))
     else:
-        found = parse_ifconfig(_run(["ifconfig"]))
+        found = parse_ifconfig(run_command(["ifconfig"]))
     return [i for i in found if not ipaddress.ip_address(i.ip).is_loopback]
 
 
