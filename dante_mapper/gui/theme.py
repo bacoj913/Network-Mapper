@@ -25,7 +25,7 @@ LIGHT = {
 STATUS = {
     "ok": "#22a861", "warning": "#e09a1a", "error": "#e24b4b", "info": "#4c8dff",
     "dante": "#4c8dff", "amplifier": "#f06a2c", "avb": "#18b0a0", "other": "#8892a2",
-    "group": "#8892a2", "self": "#22a861", "leader": "#e8b923", "unicast": "#4c8dff",
+    "group": "#8892a2", "network": "#e0709a", "self": "#22a861", "leader": "#e8b923", "unicast": "#4c8dff",
     "multicast": "#a368e8",
 }
 

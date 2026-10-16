@@ -15,10 +15,14 @@ ZOOMED_OUT = 0.5  # below this scale, text is too small to read: draw the overvi
 MIN_ZOOM, MAX_ZOOM = 0.03, 4.0
 MAX_FIT = 1.6  # fitting a small map to the window grows it up to this scale
 FIT_MARGIN = 24  # pixels round the map when it is fitted
+ROLE_TAGS = {"Router": "Router", "Wi-Fi access point": "Wi-Fi AP", "Switch": "Switch",
+             "Firewall": "Firewall"}  # the tag on a network device's row
 
 
 def device_tooltip(d, port_text):
     lines = ["<b>%s</b>" % _esc(d["name"])]
+    if d.get("role"):
+        lines.append(_esc(d["role"]))
     model = " ".join(x for x in (d.get("manufacturer"), d.get("model")) if x)
     if model:
         lines.append(_esc(model))
@@ -71,12 +75,14 @@ class HubItem(QGraphicsItem):
         path = QPainterPath()
         path.addRoundedRect(self.rect, 6, 6)
         p.fillPath(path, c["node_body"])
-        head = QPainterPath()
+        # The header: a rounded box, its bottom corners squared off over the list. (Two
+        # separate fills: a path of the two overlapping shapes can leave the overlap unfilled.)
         hr = QRectF(self.rect.x(), self.rect.y(), self.rect.width(), L.HEAD_H)
+        head = QPainterPath()
         head.addRoundedRect(hr, 6, 6)
-        if self.hub.devices:  # square off the header's bottom corners over the list
-            head.addRect(QRectF(hr.x(), hr.bottom() - 8, hr.width(), 8))
-        p.fillPath(head.simplified(), c["node_head"])
+        p.fillPath(head, c["node_head"])
+        if self.hub.devices:
+            p.fillRect(QRectF(hr.x(), hr.bottom() - 8, hr.width(), 8), c["node_head"])
         pen = QPen(c["accent"] if self.selected else c["node_border"], 2 if self.selected else 1)
         p.setPen(pen)
         p.setBrush(Qt.NoBrush)
@@ -98,20 +104,24 @@ class HubItem(QGraphicsItem):
             p.setPen(c["leader"])
             p.drawText(QRectF(hr.right() - 26, hr.y() + 4, 18, 18), Qt.AlignCenter, "★")
             width -= 18
+        # Two lines, spaced by the fonts' real heights (fonts differ between systems) and
+        # centred in the header.
         f = QFont()
         f.setPixelSize(13)
         f.setBold(True)
+        f2 = QFont()
+        f2.setPixelSize(11)
+        h1, h2 = QFontMetrics(f).height(), QFontMetrics(f2).height()
+        top = hr.y() + max(2, (hr.height() - h1 - h2) / 2)
         p.setFont(f)
         p.setPen(c["text"])
         name = QFontMetrics(f).elidedText(("☁  " if self.hub.cloud else "") + self.title,
                                           Qt.ElideRight, int(width))
-        p.drawText(QRectF(x, hr.y() + 5, width, 18), Qt.AlignLeft | Qt.AlignVCenter, name)
-        f.setBold(False)
-        f.setPixelSize(11)
-        p.setFont(f)
+        p.drawText(QRectF(x, top, width, h1), Qt.AlignLeft | Qt.AlignVCenter, name)
+        p.setFont(f2)
         p.setPen(c["muted"])
-        sub = QFontMetrics(f).elidedText(self.subtitle, Qt.ElideRight, int(width))
-        p.drawText(QRectF(x, hr.y() + 22, width, 15), Qt.AlignLeft | Qt.AlignVCenter, sub)
+        sub = QFontMetrics(f2).elidedText(self.subtitle, Qt.ElideRight, int(width))
+        p.drawText(QRectF(x, top + h1, width, h2), Qt.AlignLeft | Qt.AlignVCenter, sub)
 
 
     def _paint_overview_title(self, p, hr, lod):
@@ -226,18 +236,22 @@ class RowItem(QGraphicsItem):
             p.setPen(c["leader"])
             p.drawText(QRectF(right - 12, r.y(), 12, r.height()), Qt.AlignCenter, "★")
             right -= 14
+        tag = None
         if any(x in ("Milan", "AVB") for x in d.get("protocols") or []):
-            tag = "M" if "Milan" in d["protocols"] else "AVB"
+            tag, color = ("M" if "Milan" in d["protocols"] else "AVB"), c["avb"]
+        elif d["kind"] == "network":
+            tag, color = ROLE_TAGS.get(d.get("role"), "Net"), c["network"]
+        if tag:
             f2 = QFont(f)
             f2.setPixelSize(9)
             f2.setBold(True)
             p.setFont(f2)
             w = QFontMetrics(f2).horizontalAdvance(tag) + 6
             box = QRectF(right - w, r.center().y() - 7, w, 14)
-            p.setPen(QPen(c["avb"], 1))
+            p.setPen(QPen(color, 1))
             p.setBrush(Qt.NoBrush)
             p.drawRoundedRect(box, 3, 3)
-            p.setPen(c["avb"])
+            p.setPen(color)
             p.drawText(box, Qt.AlignCenter, tag)
             p.setFont(f)
             right -= w + 6

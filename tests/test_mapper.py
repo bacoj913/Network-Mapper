@@ -590,3 +590,51 @@ class TopologyTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RolesTest(unittest.TestCase):
+    def test_classify(self):
+        from dante_mapper import roles
+        cases = [
+            ({"name": "docsis-gateway", "ips": ["10.0.0.1"]}, "Router"),
+            ({"name": "anything", "ips": ["10.0.0.1"]}, "Router"),  # the default gateway
+            ({"name": "gs308ep", "ips": ["10.0.0.179"]}, "Switch"),
+            ({"name": "U6-Lite", "ips": ["10.0.0.6"]}, "Wi-Fi access point"),
+            ({"name": "x", "ips": ["10.0.0.8"], "manufacturer": "Ruckus Wireless"},
+             "Wi-Fi access point"),
+            ({"name": "Pegher Printer", "services": ["_ipp._tcp"]}, "Printer"),
+            ({"name": "Hue Bridge - 878F9C", "services": ["_hue._tcp"]}, "Smart home"),
+            ({"name": "shelly1-ACF034"}, "Smart home"),
+            ({"name": "Living room", "services": ["_googlecast._tcp"]}, "TV / streaming"),
+            ({"name": "0e6d66388e380bae"}, None),
+        ]
+        for device, role in cases:
+            with self.subTest(device["name"]):
+                self.assertEqual(roles.classify(device, ["10.0.0.1"]), role)
+
+    def test_network_gear_is_shown_with_others_hidden(self):
+        from dante_mapper import layout
+        model = topology.build(demo.raw())
+        kinds = {d["name"]: (d["kind"], d.get("role")) for d in model["devices"]}
+        self.assertEqual(kinds["venue-gateway.venue.lan"], ("network", "Router"))
+        self.assertEqual(kinds["u6-lite-foh.venue.lan"], ("network", "Wi-Fi access point"))
+        self.assertEqual(kinds["office-printer.venue.lan"], ("other", "Printer"))
+        lay = layout.build(model, show_other=False)
+        names = {d["name"] for hub in lay.hubs for d, _ in hub.devices}
+        self.assertIn("venue-gateway.venue.lan", names)
+        self.assertNotIn("office-printer.venue.lan", names)
+
+    def test_default_gateways(self):
+        from dante_mapper import netif
+        linux = ("Iface\tDestination\tGateway \tFlags\n"
+                 "eth0\t00000000\t0100000A\t0003\n"
+                 "eth0\t0000000A\t00000000\t0001\n")
+        self.assertEqual(netif.parse_proc_route(linux), ["10.0.0.1"])
+        mac = ("Routing tables\n\nInternet:\nDestination        Gateway            Flags\n"
+               "default            10.0.0.1           UGScg          en0\n"
+               "10.0.0/24          link#11            UCS            en0\n")
+        self.assertEqual(netif.parse_route_table(mac), ["10.0.0.1"])
+        windows = ("Network Destination        Netmask          Gateway       Interface  Metric\n"
+                   "          0.0.0.0          0.0.0.0      192.168.1.1    192.168.1.50     25\n"
+                   "        127.0.0.0        255.0.0.0         On-link         127.0.0.1    331\n")
+        self.assertEqual(netif.parse_route_table(windows), ["192.168.1.1"])

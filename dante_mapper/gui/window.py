@@ -32,6 +32,7 @@ from . import mapview, switches, theme
 
 APP_NAME = "Network Mapper"
 KIND_NAMES = {"dante": "Dante", "amplifier": "Amplifier", "avb": "AVB", "other": "Other",
+              "network": "Network gear",
               "group": "Group", "self": "This computer"}
 
 
@@ -223,7 +224,7 @@ class FindBar(QFrame):
 
 def device_text(device, switch_names):
     """Everything a device can be found by, lower case."""
-    parts = [device["name"], device.get("manufacturer"), device.get("model")]
+    parts = [device["name"], device.get("manufacturer"), device.get("model"), device.get("role")]
     parts += device.get("ips") or []
     parts += device.get("macs") or []
     for a in device.get("attachments") or []:
@@ -355,8 +356,34 @@ class MainWindow(QMainWindow):
         self.busy.setMaximumWidth(120)
         self.busy.setMaximumHeight(12)
         self.busy.hide()
+        # Bottom left: the connection, and the network card the scan uses (pick another to
+        # scan that one; … opens Scan Settings).
+        self.conn_dot = QLabel()
+        self.conn_label = QLabel()
+        self.iface_box = QComboBox()
+        self.iface_box.setToolTip("The network card to scan. Pick another to scan it.")
+        self.iface_box.setSizeAdjustPolicy(QComboBox.AdjustToContents)
+        self.iface_box.activated.connect(self._interface_picked)
+        more = QToolButton()
+        more.setText("…")
+        more.setToolTip("Scan Settings")
+        more.setAutoRaise(True)
+        more.clicked.connect(self.edit_settings)
+        self.statusBar().addWidget(self.conn_dot)
+        self.statusBar().addWidget(self.conn_label)
+        self.statusBar().addWidget(QLabel("   Network card:"))
+        self.statusBar().addWidget(self.iface_box)
+        self.statusBar().addWidget(more)
         self.statusBar().addWidget(self.mode_label)
+        self.mode_label.setStyleSheet("color: gray; padding-left: 8px")
         self.statusBar().addPermanentWidget(self.scan_label)
+        self.interfaces = []
+        self.scanning = False
+        self.engine_error = None
+        self._refresh_interfaces()
+        self.iface_timer = QTimer(self)  # notice a cable pulled out, Wi-Fi joined, …
+        self.iface_timer.timeout.connect(self._refresh_interfaces)
+        self.iface_timer.start(10000)
         self.statusBar().addPermanentWidget(self.busy)
         self.apply_theme()
 
@@ -450,6 +477,10 @@ class MainWindow(QMainWindow):
         tb.setMovable(False)
         tb.setIconSize(QSize(16, 16))
         tb.setToolButtonStyle(Qt.ToolButtonTextOnly)
+        f = QApplication.font()
+        f.setPointSizeF(max(f.pointSizeF() * 1.25, 12))  # big enough to read at a glance
+        tb.setFont(f)
+        tb.layout().setSpacing(6)
         for act in (self.act_rescan, self.act_settings):
             tb.addAction(act)
         tb.addSeparator()
@@ -482,6 +513,7 @@ class MainWindow(QMainWindow):
     def _engine_ready(self, eng, mode):
         self.engine = eng
         self.mode_label.setText(mode)
+        self._show_connection()
         if self.options.get("load"):
             self.show_file(self.options["load"])
         else:
@@ -506,9 +538,15 @@ class MainWindow(QMainWindow):
         except (OSError, ValueError) as err:
             self.scan_label.setText("Scanner not answering: %s" % err)
             self.busy.hide()
+            self.engine_error = str(err)
+            self._show_connection()
             return
+        self.engine_error = None
         self.log = status.get("log", [])
         scanning = status.get("scanning")
+        if bool(scanning) != self.scanning:
+            self.scanning = bool(scanning)
+            self._show_connection()
         self.busy.setVisible(bool(scanning))
         self.act_rescan.setEnabled(not scanning)
         if scanning:
@@ -518,6 +556,70 @@ class MainWindow(QMainWindow):
         if status.get("generation") != self.generation and status.get("model"):
             self.generation = status["generation"]
             self.set_model(status["model"])
+
+    # --- network card and connection (bottom left) ------------------------------------------
+
+    def _refresh_interfaces(self):
+        try:
+            found = netif.interfaces()
+        except Exception:  # never let a system tool's odd output break the window
+            found = []
+        if [(i.name, i.ip) for i in found] != [(i.name, i.ip) for i in self.interfaces] or \
+                not self.iface_box.count():
+            self.interfaces = found
+            chosen = self.options.get("interface") or ""
+            self.iface_box.blockSignals(True)
+            self.iface_box.clear()
+            self.iface_box.addItem("Every network card", "")
+            for i in found:
+                self.iface_box.addItem("%s  ·  %s" % (i.name, i.ip), i.name)
+            if chosen and self.iface_box.findData(chosen) < 0 and \
+                    not any(chosen == i.ip for i in found):
+                self.iface_box.addItem("%s  (not connected)" % chosen, chosen)
+            index = self.iface_box.findData(chosen)
+            if index < 0:
+                index = next((n + 1 for n, i in enumerate(found) if i.ip == chosen), 0)
+            self.iface_box.setCurrentIndex(index)
+            self.iface_box.blockSignals(False)
+        self._show_connection()
+
+    def _interface_picked(self, index):
+        chosen = self.iface_box.itemData(index) or ""
+        if chosen == (self.options.get("interface") or "") and not self.options.get("demo"):
+            return
+        self.options["interface"] = chosen
+        self.options["demo"] = False
+        self.options["load"] = None
+        saved = {k: v for k, v in self.options.items() if k not in ("demo", "load")}
+        self.settings.setValue("options", json.dumps(saved))
+        self._show_connection()
+        self.rescan()
+
+    def connection(self):
+        """(state, text) for the bottom left: "ok", "busy" or "error"."""
+        if self.engine_error:
+            return "error", "Scanner not answering"
+        if self.options.get("demo"):
+            return "ok", "Demo network"
+        chosen = self.options.get("interface") or ""
+        up = [i for i in self.interfaces if not chosen or chosen in (i.name, i.ip)]
+        if not up:
+            return "error", "Not connected" + (" (%s)" % chosen if chosen else "")
+        if self.scanning:
+            return "busy", "Scanning…"
+        if self.engine is None:
+            return "busy", "Starting…"
+        if len(up) == 1:
+            net = up[0].network
+            return "ok", "Connected  ·  %s/%d" % (up[0].ip, net.prefixlen)
+        return "ok", "Connected  ·  %d network cards" % len(up)
+
+    def _show_connection(self):
+        state, text = self.connection()
+        color = {"ok": theme.STATUS["ok"], "busy": theme.STATUS["warning"],
+                 "error": theme.STATUS["error"]}[state]
+        self.conn_dot.setPixmap(dot_icon(color, 12).pixmap(12, 12))
+        self.conn_label.setText(text)
 
     def _summary(self, m):
         when = time.strftime("%H:%M", time.localtime(m.get("generated") or time.time()))
@@ -567,7 +669,8 @@ class MainWindow(QMainWindow):
             power = "Standby" if u.get("standby") is True else "On" if u.get("standby") is \
                 False else ("DMD" if u.get("dmd") else "") if u else ""
             values = [
-                d["name"], ", ".join(d.get("protocols") or []) or KIND_NAMES.get(d["kind"], ""),
+                d["name"], ", ".join(d.get("protocols") or []) or d.get("role") or
+                KIND_NAMES.get(d["kind"], ""),
                 " ".join(x for x in (d.get("manufacturer"), d.get("model")) if x),
                 ", ".join(d.get("ips") or []), ", ".join(d.get("macs") or []),
                 switches.get(a.get("switch"), ""), a.get("port") or "",
@@ -807,6 +910,7 @@ class MainWindow(QMainWindow):
             " · <span style='color:%s'>%d errors</span>" % (S["error"], a["in_errors"])
             if a.get("in_errors") else "") for a in d["attachments"])
         rows = [
+            ("Type", esc(d.get("role") or "")),
             ("Model", esc(" ".join(x for x in (d.get("manufacturer"), d.get("model")) if x))),
             ("Host", esc(d.get("host") or "")),
             ("IP", esc(", ".join(d.get("ips") or []))),
@@ -948,6 +1052,8 @@ class MainWindow(QMainWindow):
             self.options["load"] = None
             saved = {k: v for k, v in self.options.items() if k not in ("demo", "load")}
             self.settings.setValue("options", json.dumps(saved))
+            self.iface_box.clear()  # show the card chosen there
+            self._refresh_interfaces()
             self.rescan()
 
     def open_map(self):

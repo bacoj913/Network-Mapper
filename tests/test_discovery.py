@@ -371,7 +371,7 @@ class HelperTest(unittest.TestCase):
     def test_scan_and_status(self):
         self.assertTrue(self.helper.alive())
         status = self.scanned()
-        self.assertEqual(len(status["model"]["devices"]), 13)
+        self.assertEqual(len(status["model"]["devices"]), 19)
         self.assertEqual(status["generation"], 1)
 
     def test_settings_reach_the_scanner(self):
@@ -471,10 +471,14 @@ class TopologyAvbTest(unittest.TestCase):
         self.assertEqual(me["kind"], "self")
         self.assertEqual([a["if"] for a in me["attachments"]], [2])
 
-    def test_busy_port_becomes_one_group(self):
-        group = self.devices["grp-sw-192-168-10-2-8"]
-        self.assertEqual(len(group["members"]), 7)
-        self.assertIn("office-printer.venue.lan", [m["name"] for m in group["members"]])
+    def test_every_device_is_shown_on_its_own(self):
+        # The venue's office network behind port 8: seven devices, each with its own row.
+        behind = [d for d in self.devices.values()
+                  if any(a["switch"] == "sw-192-168-10-2" and a["if"] == 8
+                         for a in d["attachments"])]
+        self.assertEqual(len(behind), 7)
+        self.assertIn("office-printer.venue.lan", [d["name"] for d in behind])
+        self.assertFalse([d for d in self.devices.values() if d["kind"] == "group"])
 
     def test_dante_and_unica_identify(self):
         self.assertEqual(self.devices["dev-amp-main-l"]["identify"], ["dante", "unica"])
