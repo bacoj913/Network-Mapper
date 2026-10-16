@@ -14,8 +14,8 @@ From the [Releases](../../releases) page (or the latest run under **Actions → 
 
 | Computer | File |
 |---|---|
-| Mac with Apple Silicon (M1 and later), macOS 12 or newer | `NetworkMapper-macOS-AppleSilicon.dmg` |
-| Mac with an Intel processor, macOS 12 or newer | `NetworkMapper-macOS-Intel.dmg` |
+| Mac with Apple Silicon (M1 and later), macOS 14 or newer | `NetworkMapper-macOS-AppleSilicon.dmg` |
+| Mac with an Intel processor, macOS 14 or newer | `NetworkMapper-macOS-Intel.dmg` |
 | Windows 10 / 11 (Windows 11 on ARM runs it too, through its x64 emulation) | `NetworkMapper-Windows.exe` |
 
 Not sure which Mac? Apple menu → About This Mac: "Chip: Apple M…" is Apple Silicon.
@@ -172,13 +172,14 @@ setting, an amplifier or a switch's configuration.
 
 ## From the source code
 
-Python 3.9 or newer, and Qt for Python:
+Python 3.10 or newer, and Qt for Python:
 
 ```
 cd Network-Mapper
-python3 -m pip install PySide6-Essentials
+python3 -m pip install -r requirements.txt
 python3 -m dante_mapper --demo              # the app, on a made-up network
-sudo python3 -m dante_mapper                # the app, scanning (sudo for AVB / Milan)
+python3 -m dante_mapper                     # the app, scanning (on a Mac it asks for your
+                                            # password, for AVB / Milan and the clock)
 python3 -m dante_mapper --json map.json     # scan once and save the map, no window
 ```
 
@@ -195,8 +196,9 @@ python3 -m dante_mapper --json map.json     # scan once and save the map, no win
 
 ### Run it in VS Code
 
-1. Install [VS Code](https://code.visualstudio.com) and [Python 3.9 or newer](https://www.python.org/downloads/)
-   (on a Mac, `python3` from Xcode's command line tools works too).
+1. Install [VS Code](https://code.visualstudio.com) and [Python 3.10 or newer](https://www.python.org/downloads/)
+   (the `python3` that comes with Xcode is 3.9: too old). On a Mac, also run
+   `xcode-select --install` once, for git.
 2. Get the code: **File → Open Folder…** on a copy (`git clone https://github.com/bacoj913/Network-Mapper.git`),
    or **Clone Git Repository…** on VS Code's start page. Install the Python extension when it
    offers.
@@ -270,6 +272,6 @@ Run workflow**, pick the branch, and type a version to publish a release (or lea
 only build). To build one yourself:
 
 ```
-python3 -m pip install pyinstaller pillow PySide6-Essentials==6.8.3
+python3 -m pip install pyinstaller==6.22.3 pillow -r requirements.txt
 pyinstaller --noconfirm packaging/network_mapper.spec
 ```
