@@ -78,6 +78,27 @@ class LayoutTest(unittest.TestCase):
         self.assertFalse([h for h in lay.hubs if h.cloud])
         self.assertEqual(layout.check(lay), [])
 
+    def test_audio_only_keeps_the_router_on_top(self):
+        # A home network: one switch read over SNMP, the router on one of its ports with most
+        # of the devices behind it, no clock leader on the switch. Hiding the devices that
+        # aren't audio mustn't make the switch the top.
+        model = topology.build(demo.raw())
+        foh = next(s for s in model["switches"] if s["name"] == "SW-FOH")
+        model["switches"] = [foh]
+        model["links"] = []
+        model["devices"] = [d for d in model["devices"]
+                            if d["attachments"] and d["attachments"][0]["switch"] == foh["id"]
+                            and d["role"] != "Wi-Fi access point"]
+        for d in model["devices"]:
+            d["attachments"] = d["attachments"][:1]
+            if d.get("clock"):
+                d["clock"] = dict(d["clock"], role="follower")
+        for show in (True, False):
+            lay = layout.build(model, show_other=show)
+            roots = [h for h in lay.hubs if h.parent is None]
+            self.assertEqual([h.data["name"] for h in roots], ["venue-gateway.venue.lan"], show)
+            self.assertEqual(layout.check(lay), [])
+
     def test_gear_on_a_switch_port_has_its_devices(self):
         # The router and access point are on SW-FOH port 8 with the office: the office is
         # behind the router, the access point too.
