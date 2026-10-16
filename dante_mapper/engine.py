@@ -148,6 +148,15 @@ def free_port():
     return port
 
 
+def scanner_command():
+    """The command that runs this program: the app itself, or (run from the source code, e.g.
+    in VS Code) Python with the package, from the folder it's in."""
+    if getattr(sys, "frozen", False):
+        return shlex.quote(sys.executable)
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    return "cd %s && %s -m dante_mapper" % (shlex.quote(root), shlex.quote(sys.executable))
+
+
 def start_mac_helper(timeout=30):
     """Ask for the administrator password (the standard macOS dialog) and start the scanner as
     root. Returns a HelperEngine, or None if the dialog was cancelled or the helper didn't
@@ -162,7 +171,7 @@ def start_mac_helper(timeout=30):
         pass
     # The key goes in the environment: another user's process can't read a root process's.
     command = "NM_TOKEN=%s %s --helper --port %d --idle-quit 20 >> %s 2>&1 &" % (
-        token, shlex.quote(sys.executable), port, shlex.quote(LOG))
+        token, scanner_command(), port, shlex.quote(LOG))
     script = "do shell script %s with prompt %s with administrator privileges" % (
         applescript_string(command), applescript_string(PROMPT))
     asked = subprocess.run(["/usr/bin/osascript", "-e", script], stdout=subprocess.DEVNULL,

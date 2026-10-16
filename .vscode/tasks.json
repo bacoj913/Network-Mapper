@@ -1,0 +1,42 @@
+{
+  // Terminal > Run Task.
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "Set up: Python environment",
+      "detail": "Makes .venv and installs what the app needs (once)",
+      "type": "shell",
+      "command": "python3 -m venv .venv && .venv/bin/python -m pip install --upgrade pip && .venv/bin/python -m pip install -r requirements.txt",
+      "windows": {
+        "command": "py -3 -m venv .venv; .venv\\Scripts\\python -m pip install --upgrade pip; .venv\\Scripts\\python -m pip install -r requirements.txt"
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "Run tests",
+      "type": "shell",
+      "command": ".venv/bin/python -m unittest discover -s tests",
+      "windows": {"command": ".venv\\Scripts\\python -m unittest discover -s tests"},
+      "group": {"kind": "test", "isDefault": true},
+      "problemMatcher": []
+    },
+    {
+      "label": "Build the app",
+      "detail": "The Mac .app or Windows .exe, in dist/",
+      "type": "shell",
+      "command": ".venv/bin/python -m pip install pyinstaller==6.11.1 pillow && .venv/bin/python -m PyInstaller --noconfirm packaging/network_mapper.spec",
+      "windows": {
+        "command": ".venv\\Scripts\\python -m pip install pyinstaller==6.11.1 pillow; .venv\\Scripts\\python -m PyInstaller --noconfirm packaging/network_mapper.spec"
+      },
+      "group": {"kind": "build", "isDefault": true},
+      "problemMatcher": []
+    },
+    {
+      "label": "Open the built app",
+      "type": "shell",
+      "command": "open \"dist/Network Mapper.app\"",
+      "windows": {"command": "dist\\NetworkMapper.exe"},
+      "problemMatcher": []
+    }
+  ]
+}

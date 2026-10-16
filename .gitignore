@@ -2,5 +2,7 @@ __pycache__/
 *.pyc
 .ruff_cache/
 *.json
+!.vscode/*.json
 build/
 dist/
+.venv/

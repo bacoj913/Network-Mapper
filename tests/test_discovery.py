@@ -423,6 +423,8 @@ class MacHelperStartTest(unittest.TestCase):
                       script)
         self.assertIn("NM_TOKEN=%s" % helper.token, script)
         self.assertIn("2>&1 &", script)  # in the background, so the dialog returns at once
+        # Run from the source code: Python with the package, from the project folder.
+        self.assertIn("-m dante_mapper --helper", script)
 
     def test_cancelled(self):
         self.assertIsNone(self.run_with(1)[0])

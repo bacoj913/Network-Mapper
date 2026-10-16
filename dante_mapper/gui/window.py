@@ -1530,12 +1530,13 @@ def render_scene(scene, scale=1.0):
 
 
 def _start_engine(window, options):
-    """Pick the scanner: on a Mac app, ask for the administrator password first."""
+    """Pick the scanner: on a Mac (the app, or run from the source), ask for the administrator
+    password first."""
     if options.get("demo") or options.get("load"):
         window.set_engine(engine.LocalEngine(), "Demo network" if options.get("demo")
                           else "Saved map")
         return
-    if getattr(sys, "frozen", False) and sys.platform == "darwin" and os.geteuid() != 0:
+    if sys.platform == "darwin" and os.geteuid() != 0:
         window.mode_label.setText("Waiting for the administrator password…")
 
         def ask():
