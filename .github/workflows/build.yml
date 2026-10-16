@@ -22,8 +22,6 @@ jobs:
   build:
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
-    permissions:
-      contents: write  # only for "Share the pictures for review"
     strategy:
       fail-fast: false
       matrix:
@@ -97,21 +95,6 @@ jobs:
           name: screenshots-${{ runner.os }}-${{ runner.arch }}
           path: shots
           if-no-files-found: error
-      # Temporary, for reviewing the window on each system: push the pictures to a scratch
-      # branch (ci-screenshots/<system>), from branches being worked on only.
-      - name: Share the pictures for review
-        if: startsWith(github.ref, 'refs/heads/claude/')
-        shell: bash
-        env:
-          SHOTS: ci-screenshots/${{ runner.os }}-${{ runner.arch }}
-        run: |
-          cd shots
-          rm -f *-report.txt
-          git init -q -b shots .
-          git -c user.name=ci -c user.email=ci@localhost add -A
-          git -c user.name=ci -c user.email=ci@localhost commit -qm "Pictures from $GITHUB_SHA"
-          git push -qf "https://x-access-token:${{ github.token }}@github.com/$GITHUB_REPOSITORY" "shots:refs/heads/$SHOTS"
-
       - name: Package (macOS)
         if: runner.os == 'macOS'
         run: |
