@@ -5,13 +5,14 @@ QT_QPA_PLATFORM=offscreen on a machine without a screen."""
 
 import copy
 import json
+import os
 import tempfile
 import time
 
 from PySide6.QtCore import QCoreApplication, QPointF, QSettings, Qt
 from PySide6.QtGui import QColor, QFontDatabase, QMouseEvent
 
-from .. import demo, engine, layout, topology
+from .. import demo, engine, layout, routes, topology
 from . import logpage, mapview, routing, theme, window as W
 
 
@@ -419,6 +420,41 @@ def _try_connections(app, win, report, png):
     return problems
 
 
+def _try_routing_file(app, win, report):
+    """Save Routing, change a connection, Load Routing: back as it was."""
+    problems = []
+    handle, path = tempfile.mkstemp(suffix=".json")
+    os.close(handle)
+    with open(path, "w") as f:
+        json.dump(routes.snapshot(win.model), f)
+    fill = next(d for d in win.model["devices"] if d["name"] == "AMP-MAIN-L")
+
+    def routed():
+        return any(f["rx"] == fill["id"] and any(c["rx"] == "In 1" for c in f["channels"])
+                   for f in win.model["flows"])
+
+    def wait(want):
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            app.processEvents()
+            if routed() == want:
+                return True
+            time.sleep(0.05)
+        return False
+
+    was = routed()
+    win.route(fill["id"], "In 1", None, None, False)
+    cleared = wait(False)
+    win.load_routing(path, ask=False)
+    back = wait(was)
+    report["routing_file"] = [was, cleared, back]
+    if not (was and cleared and back):
+        problems.append("Save / Load Routing: AMP-MAIN-L In 1 routed %s, cleared %s, back %s"
+                        % (was, cleared, back))
+    os.remove(path)
+    return problems
+
+
 def _try_placing(app, win, report):
     """A device dragged onto an access point lands under it, and goes back again."""
     problems = []
@@ -596,6 +632,7 @@ def run(app, options, png):
         problems += _try_placing(app, win, report)
         problems += _try_routing(app, win, report, png)
         problems += _try_connections(app, win, report, png)
+        problems += _try_routing_file(app, win, report)
         problems += _try_workspaces(app, win, report)
         win.grab().save(png.replace(".png", "-find.png"))
         win.search_field.clear()

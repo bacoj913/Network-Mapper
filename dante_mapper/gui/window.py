@@ -535,6 +535,8 @@ class MainWindow(QMainWindow):
         self.act_open = a("Open Map…", self.open_map, QKeySequence.Open)
         self.act_save = a("Save Map…", self.save_map, QKeySequence.Save)
         self.act_export = a("Export Picture…", self.export_picture, "Ctrl+E")
+        self.act_save_routing = a("Save Routing…", self.save_routing, "Ctrl+Shift+R")
+        self.act_load_routing = a("Load Routing…", self.load_routing, "Ctrl+Shift+L")
         self.act_quit = a("Quit", self.close, QKeySequence.Quit)
         self.act_quit.setMenuRole(QAction.QuitRole)
         self.act_fit = a("Zoom to Fit", self.view.fit, "Ctrl+0",
@@ -600,6 +602,9 @@ class MainWindow(QMainWindow):
         m.addAction(self.act_close)
         m.addAction(self.act_save)
         m.addAction(self.act_save_as)
+        m.addSeparator()
+        m.addAction(self.act_save_routing)
+        m.addAction(self.act_load_routing)
         m.addSeparator()
         m.addAction(self.act_export)
         m.addSeparator()
@@ -1171,6 +1176,78 @@ class MainWindow(QMainWindow):
                 self.routeDone.emit(True, self.engine.route(request))
             except Exception as err:  # network errors, a helper that has gone
                 self.routeDone.emit(False, "%s: %s" % (action["text"], err))
+
+        threading.Thread(target=work, daemon=True).start()
+
+    # --- saving and loading the routing -------------------------------------------------
+
+    def save_routing(self):
+        """Every connection, to a file: load it back on another day (Milan Manager's network
+        state)."""
+        if not self.model:
+            return
+        path, _ = QFileDialog.getSaveFileName(self, "Save Routing", "routing.json",
+                                              "Routing files (*.json)")
+        if not path:
+            return
+        state = routes.snapshot(self.model)
+        try:
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump(state, f, indent=1)
+        except OSError as err:
+            QMessageBox.warning(self, APP_NAME, "Couldn't save %s:\n%s" % (path, err))
+            return
+        self._route_done(True, "saved %d connections to %s" % (len(state["routes"]),
+                                                               os.path.basename(path)))
+
+    def load_routing(self, path=None, ask=True):
+        """A saved routing, onto the network (or onto a saved map, offline): connects what
+        differs and clears what the file's receivers shouldn't have."""
+        if not self.model:
+            return
+        if not path:
+            path, _ = QFileDialog.getOpenFileName(self, "Load Routing", "",
+                                                  "Routing files (*.json)")
+        if not path:
+            return
+        try:
+            with open(path, encoding="utf-8") as f:
+                todo, missing = routes.changes_to_load(self.model, json.load(f))
+        except (OSError, ValueError) as err:
+            QMessageBox.warning(self, APP_NAME, "Couldn't load %s:\n%s" % (path, err))
+            return
+        connect = sum(1 for change in todo if change[4])
+        text = "%d to connect, %d to clear" % (connect, len(todo) - connect)
+        if missing:
+            text += ".\n%d not on this network: %s" % (len(missing), "; ".join(missing[:5]) +
+                                                       ("…" if len(missing) > 5 else ""))
+        if not todo:
+            if ask:
+                QMessageBox.information(self, APP_NAME, "The routing already matches %s.%s"
+                                        % (os.path.basename(path), "\n" + text if missing
+                                           else ""))
+            return
+        if ask and QMessageBox.question(self, "Load Routing", "Load %s?\n%s." % (
+                os.path.basename(path), text), QMessageBox.Apply | QMessageBox.Cancel,
+                QMessageBox.Apply) != QMessageBox.Apply:
+            return
+        self.route_batch(todo)
+
+    def route_batch(self, todo):
+        """Several changes one after another (a loaded routing)."""
+        if self.source or not self.engine:
+            for change in todo:
+                self.route(*change)
+            return
+
+        def work():
+            for rx, rx_channel, tx, tx_channel, on in todo:
+                request = {"rx": rx, "rx_channel": rx_channel, "tx": tx,
+                           "tx_channel": tx_channel, "on": on}
+                try:
+                    self.routeDone.emit(True, self.engine.route(request))
+                except Exception as err:  # one failing mustn't stop the rest
+                    self.routeDone.emit(False, "%s %s: %s" % (rx, rx_channel, err))
 
         threading.Thread(target=work, daemon=True).start()
 

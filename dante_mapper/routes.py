@@ -154,3 +154,70 @@ def connected(model, rx_id, rx_channel, tx_id, tx_channel):
             if any(c["rx"] == rx_channel and c["tx"] == tx_channel for c in flow["channels"]):
                 return True
     return False
+
+
+# --- saving and loading the routing (a network state, as Milan Manager calls it) ----------
+
+STATE_VERSION = 1
+
+
+def snapshot(model, when=None):
+    """Every connection on the map, by device and channel name (and an AVB device's entity
+    ID), to save as JSON and load again later or on another day's network."""
+    import time
+    names = {d["id"]: d for d in model["devices"]}
+    found = []
+    for flow in model["flows"]:
+        rx, tx = names.get(flow["rx"]), names.get(flow["tx"])
+        if not rx or not tx:
+            continue
+        for ch in flow["channels"]:
+            found.append({"rx": dante_name(rx), "rx_entity": (rx.get("avb") or {}).get(
+                "entity_id"), "rx_channel": ch["rx"], "tx": dante_name(tx),
+                "tx_entity": (tx.get("avb") or {}).get("entity_id"), "tx_channel": ch["tx"]})
+    receivers = sorted({r["rx"] for r in found} | {
+        dante_name(d) for d in model["devices"] if d.get("rx_channels") or
+        (d.get("avb") or {}).get("listener_streams")})
+    return {"app": "network-mapper-routing", "version": STATE_VERSION,
+            "saved": when if when is not None else time.time(),
+            "receivers": receivers, "routes": sorted(
+                found, key=lambda r: (r["rx"].lower(), r["rx_channel"]))}
+
+
+def _find(model, name, entity):
+    for d in model["devices"]:
+        if entity and (d.get("avb") or {}).get("entity_id") == entity:
+            return d
+    for d in model["devices"]:
+        if name and dante_name(d).lower() == name.lower():
+            return d
+    return None
+
+
+def changes_to_load(model, state):
+    """What it takes to make the network's routing match a saved one: ([(rx id, rx channel,
+    tx id, tx channel, on)], [what can't be found]). Receivers the file covers end up with
+    exactly its routes: their other channels are cleared. Receivers it doesn't name are left
+    alone."""
+    if state.get("app") != "network-mapper-routing":
+        raise RouteError("that isn't a routing file saved by this app")
+    todo, missing, wanted = [], [], set()
+    for r in state.get("routes") or []:
+        rx = _find(model, r.get("rx"), r.get("rx_entity"))
+        tx = _find(model, r.get("tx"), r.get("tx_entity"))
+        if not rx or not tx:
+            missing.append("%s %s ← %s %s" % (r.get("rx"), r.get("rx_channel"), r.get("tx"),
+                                              r.get("tx_channel")))
+            continue
+        wanted.add((rx["id"], r["rx_channel"]))
+        if not connected(model, rx["id"], r["rx_channel"], tx["id"], r["tx_channel"]):
+            todo.append((rx["id"], r["rx_channel"], tx["id"], r["tx_channel"], True))
+    covered = {d["id"] for d in (_find(model, name, None) for name in
+                                 state.get("receivers") or []) if d}
+    for flow in model["flows"]:
+        if flow["rx"] not in covered:
+            continue
+        for ch in flow["channels"]:
+            if (flow["rx"], ch["rx"]) not in wanted:
+                todo.append((flow["rx"], ch["rx"], None, None, False))
+    return todo, missing

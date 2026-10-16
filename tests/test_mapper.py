@@ -1030,3 +1030,20 @@ class RoutesTest(unittest.TestCase):
         with self.assertRaises(routes.RouteError):
             routes.plan(self.model, self.ids["AMP-FILL"], "In 1", self.ids["AVB-STAGEBOX"],
                         "Stream out 0")
+
+    def test_save_and_load_routing(self):
+        state = routes.snapshot(self.model, when=0)
+        self.assertEqual(state["version"], 1)
+        self.assertTrue(any(r["rx"] == "MILAN-AMP-1" and r["rx_entity"] == "001b92fffe000071"
+                            for r in state["routes"]))
+        self.assertEqual(routes.changes_to_load(self.model, state), ([], []))
+        # The network changed since: loading puts it back.
+        amp, foh = self.ids["AMP-FILL"], self.ids["FOH-CONSOLE"]
+        routes.apply(self.model, routes.plan(self.model, amp, "In 2", foh, "L"))
+        routes.apply(self.model, routes.plan(self.model, amp, "In 1", None, None, on=False))
+        todo, missing = routes.changes_to_load(self.model, state)
+        self.assertEqual(sorted(todo, key=str), sorted([
+            (amp, "In 1", foh, "FILL", True), (amp, "In 2", None, None, False)], key=str))
+        self.assertEqual(missing, [])
+        with self.assertRaises(routes.RouteError):
+            routes.changes_to_load(self.model, {"routes": []})

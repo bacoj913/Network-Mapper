@@ -77,6 +77,13 @@ On the right, **Details** shows whatever you select: a device (with every subscr
 tab) or a flow. Selecting a device also tints the devices it sends to and receives from; a click
 on the map's background puts Details away again.
 
+**Save Routing** and **Load Routing** (File menu) keep every connection in a file, like
+Milan Manager's network state: load it on another day, or after someone has changed things,
+and the app connects what differs and clears the channels the file's receivers shouldn't have
+(receivers the file doesn't name are left alone). It says first how many changes that is and
+which devices aren't on this network. On a saved map it edits the map: plan a show's routing
+offline, Save Map, and load it onto the real network later.
+
 On the map:
 
 | | |
