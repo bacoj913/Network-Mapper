@@ -28,7 +28,7 @@ def _drawing_problems(win):
     problems = layout.check(win.view.map.layout)
     rows = win.view.map.rows
     shown = {d["id"] for d in topology.network_model(win.model, win.network_view)["devices"]
-             if win.act_other.isChecked() or d["kind"] not in layout.HIDDEN_KINDS}
+             if not win.act_audio.isChecked() or d["kind"] not in layout.HIDDEN_KINDS}
     missing = shown - set(rows)
     if missing:
         problems.append("devices not drawn: %s" % sorted(missing)[:5])
@@ -111,6 +111,25 @@ def _try_rename(app, win, report):
     win.set_label(renamed, "")  # back to its own name
     if win._device(d["id"])["name"] != "AMP-SUB":
         problems.append("rename couldn't be undone")
+    return problems
+
+
+def _try_audio_only(app, win, report):
+    """Audio Only: no computer, router or printer left on the map or in Devices."""
+    problems = []
+    win.act_audio.setChecked(True)
+    win._audio_only()
+    app.processEvents()
+    kinds = {d["id"]: d["kind"] for d in win.model["devices"]}
+    on_map = [i for i in win.view.map.rows if kinds.get(i) in layout.HIDDEN_KINDS]
+    in_table = [win.devices_model.item(r, 0).text() for r in range(win.devices_model.rowCount())
+                if kinds.get(win.devices_model.item(r, 0).data(Qt.UserRole))
+                in layout.HIDDEN_KINDS]
+    report["audio_only"] = [len(win.view.map.rows), win.devices_model.rowCount()]
+    if on_map or in_table or not win.view.map.rows:
+        problems.append("Audio Only still shows %s" % (on_map + in_table)[:5])
+    win.act_audio.setChecked(False)
+    win._audio_only()
     return problems
 
 
@@ -214,6 +233,7 @@ def run(app, options, png):
         problems += _try_navigation(app, win, report)
         problems += _try_rename(app, win, report)
         problems += _try_menus(win, report)
+        problems += _try_audio_only(app, win, report)
         win.grab().save(png.replace(".png", "-find.png"))
         win.find_bar.close_bar()
         win.view.fit()
