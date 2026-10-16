@@ -16,7 +16,7 @@ From the [Releases](../../releases) page (or the latest run under **Actions → 
 |---|---|
 | Mac with Apple Silicon (M1 and later) | `NetworkMapper-macOS-AppleSilicon.dmg` |
 | Mac with an Intel processor | `NetworkMapper-macOS-Intel.dmg` |
-| Windows 10 / 11 (also runs on Windows on ARM) | `NetworkMapper-Windows.exe` |
+| Windows 10 / 11 (Windows 11 on ARM runs it too, through its x64 emulation) | `NetworkMapper-Windows.exe` |
 
 Not sure which Mac? Apple menu → About This Mac: "Chip: Apple M…" is Apple Silicon.
 
