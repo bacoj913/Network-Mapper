@@ -66,7 +66,7 @@ On the map:
 | ● red / amber | Something wrong with that device (see Status) |
 | ○ green / amber | Powersoft amplifier on / in standby |
 | **M** / **AVB** | A Milan / AVB device |
-| **Router** / **Wi-Fi AP** / **Switch** (pink) | The network's own gear: the router (this computer's default gateway), access points, unmanaged switches. Shown even with Other Devices off |
+| **Router** / **Wi-Fi AP** / **Switch** (pink) | The network's own gear: the router (this computer's default gateway), access points, unmanaged switches. Kept by Audio Only |
 
 Getting around the map:
 
@@ -86,7 +86,9 @@ connected (red).
 **Scan → Scan Settings** chooses the network card, the managed switches to read, and what to
 look for; the app remembers them. **Rescan** scans again (F5; ⌘R on a Mac). **Flash** flashes
 the selected device (Ctrl+I; ⌘I on a Mac). **File** saves a map, opens a saved one, or exports a picture of the network.
-**View → Other Devices** hides computers and other non-audio devices; **Dark Theme** switches
+**Audio Only** (toolbar, View menu, Ctrl/⌘+Shift+A) shows the audio devices and the network's
+own gear (routers, access points, switches), hiding computers, printers, phones and the rest,
+on the map, in Devices and in Find; **Dark Theme** switches
 between dark and light.
 
 ### Flash a device's front panel

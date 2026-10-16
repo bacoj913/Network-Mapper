@@ -476,9 +476,11 @@ class MainWindow(QMainWindow):
                           tip="Find a device on the map (Ctrl/⌘+F)")
         self.act_zoom_in = a("Zoom In", lambda: self.view.zoom(1.25), QKeySequence.ZoomIn)
         self.act_zoom_out = a("Zoom Out", lambda: self.view.zoom(0.8), QKeySequence.ZoomOut)
-        self.act_other = a("Other Devices", self._redraw, checkable=True,
-                           checked=self.settings.value("show_other", True, type=bool),
-                           tip="Show computers and other non-audio devices too")
+        self.act_audio = a("Audio Only", self._audio_only, "Ctrl+Shift+A", checkable=True,
+                           checked=self.settings.value("audio_only", False, type=bool),
+                           tip="Show only audio devices and the network's own gear (routers, "
+                               "access points, switches): hide computers, printers, phones and "
+                               "the rest")
         self.act_flows = a("Audio Flows", self._redraw, checkable=True,
                            checked=self.settings.value("show_flows", True, type=bool),
                            tip="Show the audio flows as arrows between devices")
@@ -574,7 +576,7 @@ class MainWindow(QMainWindow):
         for act in (self.act_fit, self.act_zoom_in, self.act_zoom_out):
             m.addAction(act)
         m.addSeparator()
-        for act in (self.act_other, self.act_flows, self.act_labels, self.act_dark):
+        for act in (self.act_audio, self.act_flows, self.act_labels, self.act_dark):
             m.addAction(act)
         m.addSeparator()
         self.panels_menu = m
@@ -608,7 +610,7 @@ class MainWindow(QMainWindow):
         tb.addSeparator()
         tb.addAction(self.act_find)  # zoom: the buttons at the map's top right, and View
         tb.addSeparator()
-        for act in (self.act_other, self.act_flows, self.act_labels):
+        for act in (self.act_audio, self.act_flows, self.act_labels):
             tb.addAction(act)
         tb.addSeparator()
         tb.addAction(self.act_flash)
@@ -768,13 +770,13 @@ class MainWindow(QMainWindow):
             self.select(None, None)
 
     def _redraw(self, *_args, fit=False):
-        self.settings.setValue("show_other", self.act_other.isChecked())
+        self.settings.setValue("audio_only", self.act_audio.isChecked())
         self.settings.setValue("show_labels", self.act_labels.isChecked())
         self.settings.setValue("show_flows", self.act_flows.isChecked())
         aspect = self.view.aspect()
         self.net_switch.setVisible(topology.has_secondary(self.model))
         self.view.map.show_model(topology.network_model(self.model, self.network_view),
-                                 self.colors, show_other=self.act_other.isChecked(),
+                                 self.colors, show_other=not self.act_audio.isChecked(),
                                  show_labels=self.act_labels.isChecked(),
                                  show_flows=self.act_flows.isChecked(), aspect=aspect)
         self.view.laid_out_for = aspect
@@ -794,6 +796,8 @@ class MainWindow(QMainWindow):
         switches = {s["id"]: s["name"] for s in self.model["switches"]}
         severity = self._severity()
         for d in self.model["devices"]:
+            if self.audio_only(d):
+                continue
             a = topology.primary_attachment(d)
             second = next((x for x in d["attachments"] if x.get("network") == "secondary"), None)
             clock = d.get("clock") or {}
@@ -1109,6 +1113,16 @@ class MainWindow(QMainWindow):
         elif link.startswith("switch:"):
             self.show_switch(link[len("switch:"):])
 
+    def _audio_only(self, *_args):
+        """Audio Only: the map, the Devices table and Find show audio devices alone."""
+        self._redraw()
+        if self.model:
+            self._fill_devices()
+
+    def audio_only(self, device):
+        """True if Audio Only hides this device."""
+        return self.act_audio.isChecked() and device["kind"] in L.HIDDEN_KINDS
+
     def show_network(self, network):
         """Show the primary or the secondary network on the map, or both."""
         self.network_view = network
@@ -1155,7 +1169,7 @@ class MainWindow(QMainWindow):
             self._find_step(1)
         else:
             self.find_bar.count.setText("No match" if not hidden else
-                                        "%d hidden: View → Other Devices" % hidden)
+                                        "%d hidden by Audio Only" % hidden)
             self._highlight()
 
     def _find_step(self, delta):

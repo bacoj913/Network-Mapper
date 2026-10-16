@@ -35,6 +35,8 @@ ROOT_COLS = 24  # most separate trees side by side
 TARGET_ASPECT = 1.5  # width : height the map aims for, unless told the window's shape
 ROOT_GAP_Y = 110
 
+# Hidden by Audio Only: devices that are neither audio gear nor the network's own gear
+# (routers, access points and switches, kind "network", stay).
 HIDDEN_KINDS = ("other", "group", "self")
 
 
