@@ -81,6 +81,19 @@ class LayoutTest(unittest.TestCase):
         self.assertTrue(any("overlaps" in p for p in layout.check(lay)))
 
 
+class ClassicLayoutTest(unittest.TestCase):
+    """The original style: faceplates, cards, cables."""
+
+    def test_every_scenario_draws_cleanly(self):
+        from dante_mapper import classic
+        for name, raw in scenarios().items():
+            model = topology.build(raw)
+            with self.subTest(name):
+                lay = classic.build(model)
+                self.assertEqual(classic.check(lay), [])
+                self.assertEqual(sorted(lay.rows), sorted(d["id"] for d in model["devices"]))
+
+
 @unittest.skipUnless(HAVE_QT, "PySide6 not installed")
 class AppWindowTest(unittest.TestCase):
     """The real window, drawn off screen: the demo, then 270 devices on 20 switches."""

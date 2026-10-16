@@ -15,6 +15,7 @@ ZOOMED_OUT = 0.5  # below this scale, text is too small to read: draw the overvi
 MIN_ZOOM, MAX_ZOOM = 0.03, 4.0
 MAX_FIT = 1.6  # fitting a small map to the window grows it up to this scale
 FIT_MARGIN = 24  # pixels round the map when it is fitted
+START_READABLE = 0.55  # a map that only fits smaller than this opens at readable size
 ROLE_TAGS = {"Router": "Router", "Wi-Fi access point": "Wi-Fi AP", "Switch": "Switch",
              "Firewall": "Firewall"}  # the tag on a network device's row
 
@@ -277,8 +278,11 @@ class MapScene(QGraphicsScene):
         self.hubs = {}
         self.layout = None
 
-    def show_model(self, model, colors, show_other=True, show_labels=True,
+    def show_model(self, model, colors, show_other=True, show_labels=True, show_flows=True,
                    aspect=L.TARGET_ASPECT):
+        """Draw the map, in the original style (classicview.py): switch faceplates with their
+        ports, a card for each device cabled to its port, and the audio flows."""
+        from . import classicview
         self.clear()
         self.rows, self.hubs = {}, {}
         self.colors = colors
@@ -286,51 +290,8 @@ class MapScene(QGraphicsScene):
         if not model:
             self.layout = None
             return
-        self.layout = lay = L.build(model, show_other=show_other, aspect=aspect)
-        severity = {}
-        for issue in model["issues"]:
-            if issue.get("device") and issue["severity"] in ("error", "warning"):
-                if severity.get(issue["device"]) != "error":
-                    severity[issue["device"]] = issue["severity"]
-        # Lines first (under everything), then nodes, rows, labels.
-        for line in lay.lines:
-            path = QPainterPath()
-            pts = line["points"]
-            path.moveTo(*pts[0])
-            for x, y in pts[1:]:
-                path.lineTo(x, y)
-            color, width = colors["line"], 1.5
-            if line["kind"] == "link":
-                link = line.get("link") or {}
-                color, width = colors["link"], 2.2
-                if link.get("speed") and link["speed"] < GIGABIT:
-                    color = colors["warning"]
-            item = self.addPath(path, QPen(color, width, Qt.SolidLine, Qt.FlatCap, Qt.MiterJoin))
-            item.setZValue(0)
-        for hub in lay.hubs:
-            item = HubItem(hub, colors, model["issues"])
-            self.addItem(item)
-            self.hubs[hub.id] = item
-            for d, port in hub.devices:
-                attachment = next((a for a in d["attachments"] if a["switch"] == hub.id), None)
-                row = RowItem(d, lay.rows[d["id"]], port, attachment, colors,
-                              severity.get(d["id"]))
-                self.addItem(row)
-                self.rows[d["id"]] = row
-        if show_labels:
-            f = QFont()
-            f.setPixelSize(11)
-            fm = QFontMetrics(f)
-            for label in lay.labels:
-                text = fm.elidedText(label["text"], Qt.ElideRight, int(label["max_width"]))
-                item = LabelItem(text)
-                item.setFont(f)
-                self.addItem(item)
-                item.setBrush(colors["label"])
-                item.setPos(label["x"], label["y"] - fm.ascent())
-                item.setZValue(1)
-        b = lay.bounds
-        self.setSceneRect(QRectF(b.x, b.y, b.w, b.h))
+        classicview.draw(self, model, colors, show_other=show_other, show_labels=show_labels,
+                         show_flows=show_flows)
 
     def highlight(self, device_id=None, related=(), hub_id=None):
         for i, row in self.rows.items():
@@ -468,8 +429,19 @@ class MapView(QGraphicsView):
         self.centerOn(rect.center())
 
     def show_start(self):
-        """The first view of a map: all of it, fitted to the window."""
+        """The first view of a map: all of it if it's readable that way; otherwise readable
+        size, from the top of the tree (this style's cards are wide: a big network is a
+        long strip)."""
         self.fit()
+        lay = self.map.layout
+        if lay is None or not lay.hubs or self.transform().m11() >= START_READABLE:
+            return
+        self.resetTransform()
+        self.scale(0.85, 0.85)
+        self.make_room()
+        top = lay.hubs[0].rect
+        view = self.viewport().rect()
+        self.centerOn(top.x + top.w / 2, top.y + view.height() / (2 * 0.85) - 40)
 
     def aspect(self):
         """The window's shape (width : height), for laying the map out to fill it."""

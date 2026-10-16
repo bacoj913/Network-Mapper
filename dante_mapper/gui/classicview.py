@@ -12,6 +12,13 @@ from .. import classic as C
 from . import mapview as MV
 
 GIGABIT = 1000
+ZOOMED_OUT = 0.3  # the cards are big: keep their text down to this scale
+
+
+class Label(MV.LabelItem):
+    def paint(self, p, option, widget=None):
+        if option.levelOfDetailFromTransform(p.worldTransform()) >= ZOOMED_OUT:
+            super(MV.LabelItem, self).paint(p, option, widget)
 
 
 def _path(commands):
@@ -66,7 +73,7 @@ class SwitchItem(MV.HubItem):
                        self.hub.data["name"] != "Network" else
                        "Add your switches in Scan Settings to see ports")
             return
-        if lod < MV.ZOOMED_OUT:
+        if lod < ZOOMED_OUT:
             self._paint_overview_title(p, QRectF(r.x(), r.y(), r.width(), 40), lod)
         else:
             p.setFont(f)
@@ -88,7 +95,7 @@ class SwitchItem(MV.HubItem):
         x = self.hub.cx - total / 2
         small = QFont()
         small.setPixelSize(9)
-        label_ports = self.show_labels and len(self.hub.ports) <= 28 and lod >= MV.ZOOMED_OUT
+        label_ports = self.show_labels and len(self.hub.ports) <= 28 and lod >= ZOOMED_OUT
         for key in self.hub.ports:
             info = ports.get(key, {})
             box = QRectF(x, r.bottom() - 26, C.PORT_W, 13)
@@ -141,7 +148,7 @@ class CardItem(MV.RowItem):
         stripe = QPainterPath()
         stripe.addRoundedRect(QRectF(r.x(), r.y(), 5, r.height()), 2, 2)
         p.fillPath(stripe, c.get(d["kind"], c["dante"]))
-        if lod < MV.ZOOMED_OUT:
+        if lod < ZOOMED_OUT:
             bar = c["faint"] if d["kind"] in ("other", "group") else c["muted"]
             p.fillRect(QRectF(r.x() + 14, r.y() + 16, r.width() * 0.6, 8), bar)
             if self.severity in ("error", "warning"):
@@ -212,10 +219,6 @@ class CardItem(MV.RowItem):
             p.setPen(Qt.NoPen)
             p.setBrush(c[self.severity])
             p.drawEllipse(QPointF(r.right() - 12, r.bottom() - 30), 5, 5)
-
-
-class Label(MV.LabelItem):
-    pass
 
 
 def draw(scene, model, colors, show_other=True, show_labels=True, show_flows=True):

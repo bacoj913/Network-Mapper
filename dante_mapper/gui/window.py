@@ -435,6 +435,9 @@ class MainWindow(QMainWindow):
         self.act_other = a("Other Devices", self._redraw, checkable=True,
                            checked=self.settings.value("show_other", True, type=bool),
                            tip="Show computers and other non-audio devices too")
+        self.act_flows = a("Audio Flows", self._redraw, checkable=True,
+                           checked=self.settings.value("show_flows", True, type=bool),
+                           tip="Show the audio flows as arrows between devices")
         self.act_labels = a("Link Labels", self._redraw, checkable=True,
                             checked=self.settings.value("show_labels", True, type=bool),
                             tip="Show the ports and speed of the links between switches")
@@ -464,7 +467,7 @@ class MainWindow(QMainWindow):
         for act in (self.act_fit, self.act_zoom_in, self.act_zoom_out):
             m.addAction(act)
         m.addSeparator()
-        for act in (self.act_other, self.act_labels, self.act_dark):
+        for act in (self.act_other, self.act_flows, self.act_labels, self.act_dark):
             m.addAction(act)
         m.addSeparator()
         m.addAction(self.status_dock.toggleViewAction())
@@ -487,7 +490,7 @@ class MainWindow(QMainWindow):
         for act in (self.act_fit, self.act_zoom_in, self.act_zoom_out, self.act_find):
             tb.addAction(act)
         tb.addSeparator()
-        for act in (self.act_other, self.act_labels):
+        for act in (self.act_other, self.act_flows, self.act_labels):
             tb.addAction(act)
         tb.addSeparator()
         tb.addAction(self.act_flash)
@@ -645,9 +648,11 @@ class MainWindow(QMainWindow):
     def _redraw(self, *_args, fit=False):
         self.settings.setValue("show_other", self.act_other.isChecked())
         self.settings.setValue("show_labels", self.act_labels.isChecked())
+        self.settings.setValue("show_flows", self.act_flows.isChecked())
         aspect = self.view.aspect()
         self.view.map.show_model(self.model, self.colors, show_other=self.act_other.isChecked(),
-                                 show_labels=self.act_labels.isChecked(), aspect=aspect)
+                                 show_labels=self.act_labels.isChecked(),
+                                 show_flows=self.act_flows.isChecked(), aspect=aspect)
         self.view.laid_out_for = aspect
         self.view.make_room()  # the map may have changed size
         if fit or self.view.auto_fit:  # a new map, or one kept fitted: fit it again

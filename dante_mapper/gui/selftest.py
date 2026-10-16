@@ -10,7 +10,7 @@ import time
 from PySide6.QtCore import QCoreApplication, QSettings, Qt
 from PySide6.QtGui import QFontDatabase
 
-from .. import demo, engine, layout, topology
+from .. import classic, demo, engine, layout, topology
 from . import mapview, window as W
 
 
@@ -25,7 +25,8 @@ def _wait(app, condition, seconds):
 
 
 def _drawing_problems(win):
-    problems = layout.check(win.view.map.layout)
+    lay = win.view.map.layout
+    problems = (classic.check if isinstance(lay, classic.ClassicLayout) else layout.check)(lay)
     rows = win.view.map.rows
     shown = {d["id"] for d in win.model["devices"]
              if win.act_other.isChecked() or d["kind"] not in layout.HIDDEN_KINDS}
