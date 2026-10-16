@@ -33,10 +33,13 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QButtonGroup, QC
                                QWidget)
 
 from .. import __version__, engine, eventlog, layout as L, netif, routes, topology
-from . import icons, logpage, mapview, routing, sidebar, switches, theme
+from . import connections, icons, logpage, mapview, routing, sidebar, switches, theme
 
 APP_NAME = "Network Mapper"
-PAGES = ("Network", "Devices", "Flows", "Switches", "Log")
+PAGES = ("Network", "Devices", "Flows", "Connections", "Switches", "Log")
+PLACEHOLDERS = {"Network": "Find a device", "Devices": "Filter devices", "Flows": "Filter flows",
+                "Connections": "Filter devices", "Switches": "Find a device",
+                "Log": "Filter the log"}
 HELP_URL = "https://github.com/bacoj913/Network-Mapper"
 KIND_NAMES = {"dante": "Dante", "amplifier": "Amplifier", "avb": "AVB", "other": "Other",
               "network": "Network gear",
@@ -250,9 +253,9 @@ SORT_ROLE = Qt.UserRole + 5
 STATE_VERSION = 2  # of the saved window layout
 # Built-in workspaces: which panels, and which page.
 WORKSPACES = {
-    "Default": {"status": True, "details": True, "page": 0},
-    "Map Only": {"status": False, "details": False, "page": 0},
-    "Troubleshooting": {"status": True, "details": True, "page": 1},
+    "Default": {"status": True, "details": True, "page": "Network"},
+    "Map Only": {"status": False, "details": False, "page": "Network"},
+    "Troubleshooting": {"status": True, "details": True, "page": "Devices"},
 }
 
 
@@ -380,6 +383,13 @@ class MainWindow(QMainWindow):
         self.routing_view = routing.RoutingView()
         self.routing_view.clicked.connect(self._routing_clicked)
 
+        # Connections: talkers left, listeners right, a line for each connection.
+        self.connections_page = connections.ConnectionsPage()
+        canvas = self.connections_page.canvas
+        canvas.deviceClicked.connect(lambda i: self.select("device", i))
+        canvas.flowClicked.connect(self._connection_clicked)
+        canvas.routeRequested.connect(self.route)
+
         self.switches_page = switches.SwitchesPage(self._table)
         self.switches_page.deviceMenu.connect(self._device_menu)
         self.switches_page.deviceActivated.connect(
@@ -404,6 +414,7 @@ class MainWindow(QMainWindow):
         self.tabs.addTab(self.view, "Network")
         self.tabs.addTab(self.devices_table, "Devices")
         self.tabs.addTab(routing.RoutingPage(self.routing_view), "Flows")
+        self.tabs.addTab(self.connections_page, "Connections")
         self.tabs.addTab(self.switches_page, "Switches")
         self.tabs.addTab(self.log_page, "Log")
         self.setCentralWidget(self.tabs)
@@ -778,6 +789,10 @@ class MainWindow(QMainWindow):
             " border-color: %(accent)s; }" % c)
         self.pages.setStyleSheet(segmented)
         self.net_switch.setStyleSheet(segmented.replace("padding: 4px 16px", "padding: 2px 10px"))
+        for button in self.connections_page.mode_buttons:
+            button.setStyleSheet(segmented.replace("padding: 4px 16px", "padding: 2px 12px"))
+        self.connections_page.canvas.colors = self.colors
+        self.connections_page.canvas.update()
         self.search_field.setStyleSheet(
             "QLineEdit#search { border: 1px solid %(border)s; border-radius: 6px;"
             " padding: 3px 6px; background: %(base)s; color: %(text)s; }"
@@ -1022,6 +1037,14 @@ class MainWindow(QMainWindow):
 
     def _fill_flows(self):
         self.routing_view.show_model(self._grouped(self.model))
+        self.connections_page.canvas.show_model(self._grouped(self.model), self.colors)
+
+    def _connection_clicked(self, index):
+        """A line on the Connections page: that flow's details."""
+        flow = self.connections_page.canvas.model["flows"][index]
+        for i, f in enumerate(self.model["flows"]):
+            if f is flow:
+                return self.select("flow", i)
 
     def _fill_issues(self):
         """The sidebar: problems, groups, devices by type, switches."""
@@ -1562,23 +1585,25 @@ class MainWindow(QMainWindow):
         """A page shown: the segmented control follows, and the search field searches it."""
         if hasattr(self, "page_buttons"):
             self.page_buttons[index].setChecked(True)
-            self.search_field.setPlaceholderText(
-                ("Find a device", "Filter devices", "Filter flows", "Find a device",
-                 "Filter the log")[index])
+            self.search_field.setPlaceholderText(PLACEHOLDERS[PAGES[index]])
             self._search_changed(self.search_field.text())
 
     def _search_changed(self, text):
         """The search field: on the map (and Switches), finds devices; in a table, filters it."""
-        page = self.tabs.currentIndex()
-        self.devices_proxy.setFilterFixedString(text if page == 1 else "")
-        self.routing_view.set_filter(text if page == 2 else "")
-        self.log_page.set_filter(text if page == 4 else "")
-        if page == 4:
+        page = PAGES[self.tabs.currentIndex()]
+        self.devices_proxy.setFilterFixedString(text if page == "Devices" else "")
+        self.routing_view.set_filter(text if page == "Flows" else "")
+        self.connections_page.canvas.set_filter(text if page == "Connections" else "")
+        self.log_page.set_filter(text if page == "Log" else "")
+        if page == "Log":
             self.search_count.setText("")
             return
-        if page in (1, 2):
-            shown = self.devices_proxy.rowCount() if page == 1 else \
-                sum(1 for _, ch in self.routing_view.routing.rows if ch is None)
+        if page in ("Devices", "Flows", "Connections"):
+            canvas = self.connections_page.canvas
+            shown = self.devices_proxy.rowCount() if page == "Devices" else \
+                sum(1 for _, ch in self.routing_view.routing.rows if ch is None) \
+                if page == "Flows" else len({c.device["id"] for c in canvas.talkers +
+                                             canvas.listeners})
             self.search_count.setText("%d shown" % shown if text else "")
             if self.find_matches:
                 self.find_matches, self.find_at = [], -1
@@ -1918,7 +1943,7 @@ class MainWindow(QMainWindow):
         return {"state": base64.b64encode(bytes(self.saveState(STATE_VERSION))).decode(),
                 "status": self.status_dock.isVisible(),
                 "details": self.details_dock.isVisible(),
-                "page": self.tabs.currentIndex(), "network": self.network_view,
+                "page": PAGES[self.tabs.currentIndex()], "network": self.network_view,
                 "audio_only": self.act_audio.isChecked(),
                 "labels": self.act_labels.isChecked()}
 
@@ -1958,7 +1983,11 @@ class MainWindow(QMainWindow):
         self.details_dock.setVisible(space.get("details", True))
         for dock in (self.status_dock, self.details_dock):
             dock.setFloating(False)
-        self.tabs.setCurrentIndex(space.get("page", 0))
+        page = space.get("page", 0)  # a page's name (older workspaces: its number)
+        old_pages = ("Network", "Devices", "Flows", "Switches", "Log")
+        if isinstance(page, int):
+            page = old_pages[page] if 0 <= page < len(old_pages) else "Network"
+        self.tabs.setCurrentIndex(PAGES.index(page) if page in PAGES else 0)
         if "network" in space and space["network"] != self.network_view:
             self.show_network(space["network"])
         if "audio_only" in space and space["audio_only"] != self.act_audio.isChecked():

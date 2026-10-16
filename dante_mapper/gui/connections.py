@@ -1,0 +1,396 @@
+"""The Connections page: who sends to whom, like Milan Manager's overview.
+
+Talkers (devices that transmit) down the left, listeners (devices that receive) down the
+right, and a line for each connection between them, in its status colour: green when the
+audio flows, amber for a warning, red when it fails. Two dots on each device say whether it's
+on the primary and the secondary network.
+
+    Streams     one line per pair of devices (a Dante flow, an AVB stream connection)
+    Channels    each device opened into its channels, one line per channel. Drag a talker's
+                channel onto a listener's channel to connect them; right-click a line to
+                disconnect it.
+
+Hover a device to pick out its connections; click it for its details, click a line for the
+flow's.
+"""
+
+import math
+
+from PySide6.QtCore import QEvent, QPointF, QRectF, QSize, Qt, Signal
+from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPainterPath, QPen
+from PySide6.QtWidgets import (QButtonGroup, QHBoxLayout, QLabel, QMenu, QScrollArea,
+                               QToolButton, QVBoxLayout, QWidget)
+
+from . import theme
+
+CARD_W = 270
+HEAD_H = 46
+CHANNEL_H = 22
+GAP = 10
+MARGIN = 24
+TITLE_H = 34
+MIN_MIDDLE = 220
+
+
+class Card:
+    def __init__(self, device, side, channels):
+        self.device = device
+        self.side = side  # "tx" or "rx"
+        self.channels = channels
+        self.rect = QRectF()
+
+    def channel_y(self, name, opened):
+        if opened and name in self.channels:
+            i = self.channels.index(name)
+            return self.rect.y() + HEAD_H + i * CHANNEL_H + CHANNEL_H / 2
+        return self.rect.y() + HEAD_H / 2
+
+
+class ConnectionsCanvas(QWidget):
+    deviceClicked = Signal(str)
+    flowClicked = Signal(int)
+    routeRequested = Signal(str, str, str, str, bool)  # rx, rx channel, tx, tx channel, on
+
+    def __init__(self):
+        super().__init__()
+        self.setMouseTracking(True)
+        self.model = None
+        self.channels_mode = False
+        self.filter = ""
+        self.colors = theme.colors(True)
+        self.talkers, self.listeners = [], []
+        self.lines = []  # (path, flow index, channel or None, severity, tx id, rx id)
+        self.hover = None  # device id under the mouse
+        self.drag = None  # (talker card, channel name) being dragged
+        self.drag_to = None
+
+    # --- data -----------------------------------------------------------------------------
+
+    def show_model(self, model, colors=None):
+        self.model = model
+        if colors:
+            self.colors = colors
+        self._build()
+
+    def set_filter(self, text):
+        self.filter = text
+        self._build()
+
+    def set_channels_mode(self, on):
+        self.channels_mode = on
+        self._build()
+
+    def _build(self):
+        self.talkers, self.listeners = [], []
+        if not self.model:
+            self.update()
+            return
+        tx_channels, rx_channels = {}, {}
+        for d in self.model["devices"]:
+            avb = d.get("avb") or {}
+            if d.get("dante") and d.get("tx_channels"):
+                tx_channels[d["id"]] = list(d["tx_channels"])
+            if d.get("dante") and d.get("rx_channels"):
+                rx_channels[d["id"]] = [c["name"] for c in d["rx_channels"]]
+            if avb.get("talker_streams"):
+                tx_channels.setdefault(d["id"], []).extend(
+                    "Stream out %d" % i for i in range(avb["talker_streams"]))
+            if avb.get("listener_streams"):
+                rx_channels.setdefault(d["id"], []).extend(
+                    "Stream in %d" % i for i in range(avb["listener_streams"]))
+        for flow in self.model["flows"]:  # channels a flow names that a list left out
+            for ch in flow["channels"]:
+                if ch["tx"] not in tx_channels.setdefault(flow["tx"], []):
+                    tx_channels[flow["tx"]].append(ch["tx"])
+                if ch["rx"] not in rx_channels.setdefault(flow["rx"], []):
+                    rx_channels[flow["rx"]].append(ch["rx"])
+        by_id = {d["id"]: d for d in self.model["devices"]}
+        words = self.filter.lower().split()
+
+        def shown(d):
+            text = " ".join(str(x) for x in (d["name"], d.get("manufacturer"), d.get("model"),
+                                             d.get("role")) if x).lower()
+            return all(w in text for w in words)
+
+        sending = {f["tx"] for f in self.model["flows"]}
+        receiving = {f["rx"] for f in self.model["flows"]}
+
+        def order(ids, connected):  # devices with connections first, then by name
+            return sorted((i for i in ids if i in by_id and shown(by_id[i])),
+                          key=lambda i: (i not in connected, by_id[i]["name"].lower()))
+        self.talkers = [Card(by_id[i], "tx", tx_channels[i])
+                        for i in order(tx_channels, sending)]
+        self.listeners = [Card(by_id[i], "rx", rx_channels[i])
+                          for i in order(rx_channels, receiving)]
+        self._place()
+
+    def _card_h(self, card):
+        return HEAD_H + (len(card.channels) * CHANNEL_H if self.channels_mode else 0)
+
+    def _place(self):
+        width = max(self.parent().width() if self.parent() else 0,
+                    2 * CARD_W + 2 * MARGIN + MIN_MIDDLE)
+        y_end = TITLE_H + MARGIN
+        for cards, x in ((self.talkers, MARGIN), (self.listeners, width - MARGIN - CARD_W)):
+            y = TITLE_H + MARGIN / 2
+            for card in cards:
+                card.rect = QRectF(x, y, CARD_W, self._card_h(card))
+                y += card.rect.height() + GAP
+            y_end = max(y_end, y + MARGIN)
+        self.setMinimumSize(width, int(y_end))
+        self.resize(width, int(y_end))
+        self._lines()
+        self.update()
+
+    def _lines(self):
+        self.lines = []
+        tx_cards = {c.device["id"]: c for c in self.talkers}
+        rx_cards = {c.device["id"]: c for c in self.listeners}
+        for index, flow in enumerate(self.model["flows"]):
+            tx, rx = tx_cards.get(flow["tx"]), rx_cards.get(flow["rx"])
+            if not tx or not rx:
+                continue
+            if self.channels_mode:
+                for ch in flow["channels"]:
+                    self.lines.append((self._curve(tx, ch["tx"], rx, ch["rx"]), index, ch,
+                                       ch["severity"], flow["tx"], flow["rx"]))
+            else:
+                self.lines.append((self._curve(tx, None, rx, None), index, None,
+                                   flow["severity"], flow["tx"], flow["rx"]))
+
+    def _curve(self, tx, tx_channel, rx, rx_channel):
+        start = QPointF(tx.rect.right(), tx.channel_y(tx_channel, self.channels_mode))
+        end = QPointF(rx.rect.left(), rx.channel_y(rx_channel, self.channels_mode))
+        bend = max(60.0, (end.x() - start.x()) / 2)
+        path = QPainterPath(start)
+        path.cubicTo(QPointF(start.x() + bend, start.y()), QPointF(end.x() - bend, end.y()), end)
+        return path
+
+    # --- drawing --------------------------------------------------------------------------
+
+    def paintEvent(self, _event):
+        c = self.colors
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.fillRect(self.rect(), c["map_bg"])
+        title = QFont()
+        title.setPixelSize(11)
+        title.setBold(True)
+        p.setFont(title)
+        p.setPen(c["muted"])
+        right_x = self.width() - MARGIN - CARD_W
+        p.drawText(QRectF(MARGIN, 8, CARD_W, 20), Qt.AlignLeft | Qt.AlignVCenter,
+                   "TALKERS (%d)" % len(self.talkers))
+        p.drawText(QRectF(right_x, 8, CARD_W, 20), Qt.AlignLeft | Qt.AlignVCenter,
+                   "LISTENERS (%d)" % len(self.listeners))
+        if not self.model or (not self.talkers and not self.listeners):
+            p.drawText(self.rect(), Qt.AlignCenter, "No audio devices to show")
+            return
+        # Lines under the cards; the hovered device's on top, the rest faded.
+        for path, _, _, severity, tx, rx in sorted(
+                self.lines, key=lambda line: self.hover in (line[4], line[5])):
+            color = QColor(theme.STATUS.get({"none": "ok", "progress": "warning"}.get(
+                severity, severity), theme.STATUS["warning"]))
+            if self.hover and self.hover not in (tx, rx):
+                color.setAlpha(50)
+            p.setPen(QPen(color, 2.2 if self.hover in (tx, rx) else 1.6))
+            p.setBrush(Qt.NoBrush)
+            p.drawPath(path)
+        for card in self.talkers + self.listeners:
+            self._paint_card(p, card)
+        if self.drag and self.drag_to:
+            card, channel = self.drag
+            start = QPointF(card.rect.right(), card.channel_y(channel, True))
+            p.setPen(QPen(c["accent"], 2, Qt.DashLine))
+            p.drawLine(start, self.drag_to)
+
+    def _paint_card(self, p, card):
+        c = self.colors
+        d = card.device
+        hovered = self.hover == d["id"]
+        path = QPainterPath()
+        path.addRoundedRect(card.rect, 6, 6)
+        p.fillPath(path, c["node_body"])
+        p.setPen(QPen(c["accent"] if hovered else c["node_border"], 1.5 if hovered else 1))
+        p.setBrush(Qt.NoBrush)
+        p.drawPath(path)
+        head = QRectF(card.rect.x(), card.rect.y(), card.rect.width(), HEAD_H)
+        name_font = QFont()
+        name_font.setPixelSize(13)
+        name_font.setBold(True)
+        small = QFont()
+        small.setPixelSize(11)
+        x = head.x() + 12
+        width = head.width() - 52
+        p.setFont(name_font)
+        p.setPen(c["text"])
+        p.drawText(QRectF(x, head.y() + 6, width, 18), Qt.AlignLeft | Qt.AlignVCenter,
+                   QFontMetrics(name_font).elidedText(d["name"], Qt.ElideRight, int(width)))
+        p.setFont(small)
+        p.setPen(c["muted"])
+        sub = " · ".join(x for x in (d.get("manufacturer"), d.get("model") or d.get("role"))
+                         if x)
+        p.drawText(QRectF(x, head.y() + 24, width, 16), Qt.AlignLeft | Qt.AlignVCenter,
+                   QFontMetrics(small).elidedText(sub, Qt.ElideRight, int(width)))
+        # Primary and secondary network: two dots, like Milan Manager's.
+        networks = d.get("networks") or ["primary"]
+        for i, net in enumerate(("primary", "secondary")):
+            on = net in networks
+            p.setPen(Qt.NoPen)
+            p.setBrush(c["ok"] if on else c["faint"])
+            p.drawEllipse(QPointF(head.right() - 26 + i * 12, head.center().y()), 4, 4)
+        if self.channels_mode and card.channels:
+            p.setPen(QPen(c["node_border"], 1))
+            p.drawLine(QPointF(head.x(), head.bottom()), QPointF(head.right(), head.bottom()))
+            p.setFont(small)
+            for i, name in enumerate(card.channels):
+                row = QRectF(head.x() + 12, head.bottom() + i * CHANNEL_H, head.width() - 24,
+                             CHANNEL_H)
+                if self.drag and self.drag[0] is card and self.drag[1] == name:
+                    p.fillRect(row.adjusted(-12, 0, 12, 0), c["row_selected"])
+                p.setPen(c["text"])
+                p.drawText(row, (Qt.AlignRight if card.side == "tx" else Qt.AlignLeft) |
+                           Qt.AlignVCenter, name)
+
+    # --- mouse ----------------------------------------------------------------------------
+
+    def _card_at(self, pos):
+        for card in self.talkers + self.listeners:
+            if card.rect.contains(pos):
+                return card
+        return None
+
+    def _channel_at(self, card, pos):
+        if not self.channels_mode or pos.y() < card.rect.y() + HEAD_H:
+            return None
+        i = int((pos.y() - card.rect.y() - HEAD_H) // CHANNEL_H)
+        return card.channels[i] if 0 <= i < len(card.channels) else None
+
+    def _line_at(self, pos):
+        best, best_d = None, 6.0
+        for line in self.lines:
+            path = line[0]
+            for step in range(41):
+                point = path.pointAtPercent(step / 40)
+                dist = math.hypot(point.x() - pos.x(), point.y() - pos.y())
+                if dist < best_d:
+                    best, best_d = line, dist
+        return best
+
+    def mouseMoveEvent(self, event):
+        pos = event.position()
+        if self.drag:
+            self.drag_to = pos
+            self.update()
+            return
+        card = self._card_at(pos)
+        hover = card.device["id"] if card else None
+        if hover != self.hover:
+            self.hover = hover
+            self.update()
+        line = None if card else self._line_at(pos)
+        if line:
+            flow = self.model["flows"][line[1]]
+            ch = line[2]
+            self.setToolTip("%s → %s%s" % (flow["tx_name"], flow["rx_name"], (
+                "\n%s ← %s: %s" % (ch["rx"], ch["tx"], ch["status"])) if ch else
+                "\n%d channel%s" % (len(flow["channels"]), "" if len(flow["channels"]) == 1
+                                    else "s")))
+        else:
+            self.setToolTip("")
+
+    def leaveEvent(self, _event):
+        if self.hover:
+            self.hover = None
+            self.update()
+
+    def mousePressEvent(self, event):
+        pos = event.position()
+        card = self._card_at(pos)
+        if event.button() == Qt.LeftButton and card and card.side == "tx":
+            channel = self._channel_at(card, pos)
+            if channel:
+                self.drag, self.drag_to = (card, channel), pos
+                return
+        if event.button() == Qt.RightButton:
+            line = None if card else self._line_at(pos)
+            if line and line[2]:
+                flow = self.model["flows"][line[1]]
+                ch = line[2]
+                menu = QMenu(self)
+                menu.addAction("Disconnect %s %s ← %s %s" % (
+                    flow["rx_name"], ch["rx"], flow["tx_name"], ch["tx"]),
+                    lambda: self.routeRequested.emit(flow["rx"], ch["rx"], flow["tx"],
+                                                     ch["tx"], False))
+                menu.exec(event.globalPosition().toPoint())
+            return
+        if card:
+            self.deviceClicked.emit(card.device["id"])
+            return
+        line = self._line_at(pos)
+        if line:
+            self.flowClicked.emit(line[1])
+
+    def mouseReleaseEvent(self, event):
+        if not self.drag:
+            return
+        (tx_card, tx_channel), self.drag, self.drag_to = self.drag, None, None
+        card = self._card_at(event.position())
+        if card and card.side == "rx":
+            rx_channel = self._channel_at(card, event.position())
+            if rx_channel:
+                self.routeRequested.emit(card.device["id"], rx_channel, tx_card.device["id"],
+                                         tx_channel, True)
+        self.update()
+
+
+class ConnectionsPage(QWidget):
+    """The canvas in a scroll area, under a bar: Streams / Channels."""
+
+    def __init__(self):
+        super().__init__()
+        self.canvas = ConnectionsCanvas()
+        bar = QHBoxLayout()
+        bar.setContentsMargins(10, 6, 10, 6)
+        bar.setSpacing(0)
+        self.mode_buttons = []
+        group = QButtonGroup(self)
+        for i, (text, tip) in enumerate((
+                ("Streams", "One line for each pair of devices"),
+                ("Channels", "Every channel; drag a talker's channel onto a listener's to "
+                             "connect them"))):
+            button = QToolButton()
+            button.setText(text)
+            button.setToolTip(tip)
+            button.setCheckable(True)
+            button.setChecked(i == 0)
+            button.setObjectName("first" if i == 0 else "last")
+            button.setFocusPolicy(Qt.NoFocus)
+            group.addButton(button, i)
+            bar.addWidget(button)
+            self.mode_buttons.append(button)
+        group.idClicked.connect(lambda i: self.canvas.set_channels_mode(i == 1))
+        bar.addSpacing(12)
+        hint = QLabel("Hover a device to pick out its connections; click for details")
+        hint.setEnabled(False)
+        bar.addWidget(hint)
+        bar.addStretch(1)
+        self.scroll = QScrollArea()
+        self.scroll.setWidget(self.canvas)
+        self.scroll.setWidgetResizable(False)
+        self.scroll.setFrameShape(QScrollArea.NoFrame)
+        self.scroll.setAlignment(Qt.AlignHCenter | Qt.AlignTop)
+        self.scroll.viewport().installEventFilter(self)  # fit its width as it changes
+        box = QVBoxLayout(self)
+        box.setContentsMargins(0, 0, 0, 0)
+        box.setSpacing(0)
+        box.addLayout(bar)
+        box.addWidget(self.scroll, 1)
+
+    def eventFilter(self, watched, event):
+        if watched is self.scroll.viewport() and event.type() == QEvent.Resize:
+            self.canvas._place()
+        return super().eventFilter(watched, event)
+
+    def sizeHint(self):
+        return QSize(900, 600)

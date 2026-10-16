@@ -8,8 +8,8 @@ import json
 import tempfile
 import time
 
-from PySide6.QtCore import QCoreApplication, QSettings, Qt
-from PySide6.QtGui import QColor, QFontDatabase
+from PySide6.QtCore import QCoreApplication, QPointF, QSettings, Qt
+from PySide6.QtGui import QColor, QFontDatabase, QMouseEvent
 
 from .. import demo, engine, layout, topology
 from . import logpage, mapview, routing, theme, window as W
@@ -143,14 +143,14 @@ def _try_workspaces(app, win, report):
         problems.append("clicking off the device left Details showing")
     win.select("device", device["id"])
     app.processEvents()
-    saved = dict(win.workspace_now(), page=3)
+    saved = dict(win.workspace_now(), page="Switches")
     win.settings.setValue("workspaces", json.dumps({"Mine": saved}))
     win.use_workspace("Default")
     win.use_workspace("Mine")
     app.processEvents()
-    report["workspace"] = [win.tabs.currentIndex(), win.status_dock.isVisible(),
+    report["workspace"] = [W.PAGES[win.tabs.currentIndex()], win.status_dock.isVisible(),
                            win.details_dock.isVisible()]
-    if report["workspace"] != [3, False, True]:
+    if report["workspace"] != ["Switches", False, True]:
         problems.append("saved workspace came back as %s" % report["workspace"])
     win.use_workspace("Default")
     app.processEvents()
@@ -378,6 +378,47 @@ def _try_route_click(app, win, report):
     return problems
 
 
+def _try_connections(app, win, report, png):
+    """The Connections page: talkers left, listeners right, a line per flow; in Channels
+    mode a line per channel, and a drag from a talker's channel to a listener's connects."""
+    problems = []
+    page = win.connections_page
+    canvas = page.canvas
+    win.tabs.setCurrentWidget(page)
+    app.processEvents()
+    page.mode_buttons[0].click()
+    app.processEvents()
+    flows = sum(1 for f in win.model["flows"]
+                if any(c.device["id"] == f["tx"] for c in canvas.talkers) and
+                any(c.device["id"] == f["rx"] for c in canvas.listeners))
+    report["connections"] = [len(canvas.talkers), len(canvas.listeners), len(canvas.lines)]
+    if not canvas.talkers or not canvas.listeners or len(canvas.lines) != flows:
+        problems.append("Connections: %s for %d flows" % (report["connections"], flows))
+    win.grab().save(png.replace(".png", "-connections.png"))
+    page.mode_buttons[1].click()
+    app.processEvents()
+    if len(canvas.lines) <= flows:  # some flows carry several channels
+        problems.append("Connections, Channels mode: only %d lines" % len(canvas.lines))
+    asked = []
+    canvas.routeRequested.disconnect()
+    canvas.routeRequested.connect(lambda *a: asked.append(a))
+    foh = next(c for c in canvas.talkers if c.device["name"] == "FOH-CONSOLE")
+    fill = next(c for c in canvas.listeners if c.device["name"] == "AMP-FILL")
+    canvas.drag = (foh, "L")
+    target = QPointF(fill.rect.center().x(), fill.channel_y("In 3", True))
+    canvas.mouseReleaseEvent(QMouseEvent(QMouseEvent.MouseButtonRelease, target, target,
+                                         Qt.LeftButton, Qt.NoButton, Qt.NoModifier))
+    canvas.routeRequested.disconnect()
+    canvas.routeRequested.connect(win.route)
+    if asked != [(fill.device["id"], "In 3", foh.device["id"], "L", True)]:
+        problems.append("Connections: dragging FOH-CONSOLE L onto AMP-FILL In 3 asked %s"
+                        % asked)
+    win.grab().save(png.replace(".png", "-connections-channels.png"))
+    page.mode_buttons[0].click()
+    win.tabs.setCurrentIndex(0)
+    return problems
+
+
 def _try_placing(app, win, report):
     """A device dragged onto an access point lands under it, and goes back again."""
     problems = []
@@ -554,6 +595,7 @@ def run(app, options, png):
         problems += _try_log(app, win, report, png)
         problems += _try_placing(app, win, report)
         problems += _try_routing(app, win, report, png)
+        problems += _try_connections(app, win, report, png)
         problems += _try_workspaces(app, win, report)
         win.grab().save(png.replace(".png", "-find.png"))
         win.search_field.clear()
