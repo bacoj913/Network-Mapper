@@ -5,17 +5,20 @@ Read-only, like the rest of the app: it shows what the switch reported over SNMP
 
 import re
 
-from PySide6.QtCore import QSortFilterProxyModel, Qt, Signal
+from PySide6.QtCore import QEvent, QSortFilterProxyModel, Qt, Signal
 from PySide6.QtGui import QColor, QStandardItem, QStandardItemModel
-from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QHBoxLayout, QLabel, QSplitter,
-                               QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QAbstractItemView, QAbstractScrollArea, QComboBox, QFrame,
+                               QHBoxLayout, QLabel, QScrollArea, QVBoxLayout, QWidget)
 
 from .. import layout as L, topology
 from . import theme
 
-PORT_COLUMNS = ["Port", "Description", "Connected to", "Status", "Speed", "Duplex", "Mode",
-                "Native VLAN", "Tagged VLANs", "LAG", "PoE", "Flow control", "Errors in",
-                "Drops out"]
+PORT_COLUMNS = ["Port", "Description", "Connected to", "Link", "Mode", "Native", "Tagged",
+                "LAG", "PoE", "Flow ctl", "Errors", "Drops"]
+# Columns: what's not worth a column of its own shows only when it's unusual (half duplex,
+# flow control on), and a column nothing on this switch fills is hidden.
+POE_TEXT = {"delivering power": "On", "searching": "Searching", "disabled": "Off",
+            "fault": "Fault", "test": "Test"}
 VLAN_COLUMNS = ["VLAN", "Name", "Untagged ports", "Tagged ports", "IGMP snooping", "Querier"]
 
 
@@ -60,6 +63,8 @@ class _Item(QStandardItem):
     def __init__(self, text, key=None):
         super().__init__(text)
         self.setData(key if key is not None else text.lower(), SORT_ROLE)
+        if len(text) > 12:
+            self.setToolTip(text)  # the whole text, for when the column is too narrow
 
 
 class SwitchesPage(QWidget):
@@ -99,18 +104,24 @@ class SwitchesPage(QWidget):
         self.vlans_table.verticalHeader().setSectionResizeMode(
             self.vlans_table.verticalHeader().ResizeMode.ResizeToContents)
 
-        split = QSplitter(Qt.Vertical)
+        # Each table is as big as its rows and columns, no bigger: the page scrolls instead.
+        page = QWidget()
+        lay = QVBoxLayout(page)
+        lay.setContentsMargins(0, 0, 0, 0)
         for title, table in (("Ports", self.ports_table), ("VLANs", self.vlans_table)):
-            page = QWidget()
-            lay = QVBoxLayout(page)
-            lay.setContentsMargins(0, 6, 0, 0)
-            label = QLabel("<b>%s</b>" % title)
-            lay.addWidget(label)
+            lay.addWidget(QLabel("<b>%s</b>" % title))
+            table.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+            table.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+            table.setSizeAdjustPolicy(QAbstractScrollArea.AdjustIgnored)
             lay.addWidget(table)
-            split.addWidget(page)
-        split.setStretchFactor(0, 3)
-        split.setStretchFactor(1, 1)
-        box.addWidget(split, 1)
+            lay.addSpacing(10)
+        lay.addStretch(1)
+        self.scroll = QScrollArea()
+        self.scroll.setWidget(page)
+        self.scroll.setWidgetResizable(True)
+        self.scroll.setFrameShape(QFrame.NoFrame)
+        self.scroll.viewport().installEventFilter(self)
+        box.addWidget(self.scroll, 1)
         self.empty = QLabel("No managed switches. Add your switches in <b>Scan → Scan "
                             "Settings</b> (SNMP v2c) to see their ports and VLANs.")
         self.empty.setWordWrap(True)
@@ -155,6 +166,7 @@ class SwitchesPage(QWidget):
         self.summary.setText(self._summary(sw))
         self._fill_ports(sw)
         self._fill_vlans(sw)
+        self._fit()
 
     def _summary(self, sw):
         info = sw.get("info") or {}
@@ -217,9 +229,14 @@ class SwitchesPage(QWidget):
             native = topology.native_vlan(port)
             status = "Disabled" if port.get("admin_up") is False else \
                 "Up" if port.get("up") else "Down"
+            link = status
+            if status == "Up" and port.get("speed"):
+                link = L.speed_text(port["speed"])
+                if port.get("duplex") == "half":
+                    link += " half"
             poe = port.get("poe") or {}
             poe_text = "" if not poe else ("Off" if not poe.get("enabled") else
-                                           (poe.get("status") or "On").capitalize())
+                                           POE_TEXT.get(poe.get("status"), "On"))
             lag = ports.get(str(port["lag"]), {}).get("name", str(port["lag"])) \
                 if port.get("lag") else ("members " + port_list(sw, lags[index])
                                          if index in lags else "")
@@ -227,16 +244,14 @@ class SwitchesPage(QWidget):
                 _Item(port.get("name") or index, int(index)),
                 _Item(port.get("alias") or ""),
                 _Item(", ".join(name for name, _ in on)),
-                _Item(status),
-                _Item(L.speed_text(port.get("speed")) if port.get("up") else "",
-                      port.get("speed") or 0),
-                _Item((port.get("duplex") or "").capitalize()),
+                _Item(link, (port.get("speed") or 0) if status == "Up" else -1),
                 _Item((mode or "").capitalize() if mode != "LAG" else "LAG"),
                 _Item(str(native) if native else "", native or 0),
                 _Item(vlan_list(port.get("tagged") or [])),
                 _Item(lag),
                 _Item(poe_text),
-                _Item(port.get("flow_control") or ""),
+                _Item(port["flow_control"] if (port.get("flow_control") or "off") != "off"
+                      else ""),
                 _Item(str(port["in_errors"]) if port.get("in_errors") else "",
                       port.get("in_errors") or 0),
                 _Item(str(port["out_discards"]) if port.get("out_discards") else "",
@@ -249,18 +264,18 @@ class SwitchesPage(QWidget):
                 for item in values[3:]:
                     item.setForeground(self.colors["muted"] if self.colors else Qt.gray)
             if mode == "trunk":
-                values[6].setForeground(QColor(theme.STATUS["info"]))
+                values[4].setForeground(QColor(theme.STATUS["info"]))
             sev = problems.get(index)
             if sev:
                 values[0].setIcon(_dot(theme.STATUS[sev]))
             if port.get("in_errors"):
-                values[12].setForeground(QColor(theme.STATUS["error"]))
+                values[10].setForeground(QColor(theme.STATUS["error"]))
             if port.get("out_discards"):
-                values[13].setForeground(QColor(theme.STATUS["warning"]))
-            if port.get("duplex") == "half":
-                values[5].setForeground(QColor(theme.STATUS["warning"]))
+                values[11].setForeground(QColor(theme.STATUS["warning"]))
+            if status == "Up" and (port.get("duplex") == "half" or
+                                   (port.get("speed") or 1000) < 1000):
+                values[3].setForeground(QColor(theme.STATUS["warning"]))
             self.ports_model.appendRow(values)
-        self.ports_table.resizeColumnsToContents()
 
     def _fill_vlans(self, sw):
         for vid, vlan in sorted(sw.get("vlans", {}).items(), key=lambda kv: int(kv[0])):
@@ -290,12 +305,56 @@ class SwitchesPage(QWidget):
             if igmp.get("snooping") and querier == "None":
                 values[5].setForeground(QColor(theme.STATUS["error"]))
             self.vlans_model.appendRow(values)
-        self.vlans_table.resizeColumnsToContents()
+
+    def _fit(self):
+        width = self.scroll.viewport().width()
+        _fit(self.ports_table, width, elastic=(1, 2))
+        _fit(self.vlans_table, width, elastic=(2, 3, 5))
+
+    def eventFilter(self, watched, event):
+        # Fit to the space really there: the scroll area's viewport, once it has its size.
+        if watched is self.scroll.viewport() and event.type() == QEvent.Resize and self.model \
+                and event.size().width() != event.oldSize().width():
+            self._fit()
+        return False
 
     def _port_double_clicked(self, index):
         device = index.data(Qt.UserRole)
         if device:
             self.deviceActivated.emit(device)
+
+
+ELASTIC = 90  # the narrowest a shrinkable column gets, in pixels
+
+
+def _fit(table, width, elastic=()):
+    """Size a table to its contents: every row shown, columns with nothing in them hidden, and
+    the `elastic` columns (long text, elided with a tooltip) narrowed to fit `width` if they
+    can. Only if they can't does the page scroll sideways."""
+    model = table.model()
+    header = table.horizontalHeader()
+    header.setStretchLastSection(False)
+    for c in range(header.count()):
+        empty = c > 0 and not any(model.index(r, c).data() for r in range(model.rowCount()))
+        table.setColumnHidden(c, empty and model.rowCount() > 0)
+    table.resizeColumnsToContents()
+    shown = [c for c in range(header.count()) if not table.isColumnHidden(c)]
+    frame = 2 * table.frameWidth()
+    total = sum(header.sectionSize(c) for c in shown)
+    over = total + frame - width
+    for c in sorted((c for c in elastic if c in shown), key=header.sectionSize, reverse=True):
+        if over <= 0:
+            break
+        cut = min(over, max(0, header.sectionSize(c) - ELASTIC))
+        header.resizeSection(c, header.sectionSize(c) - cut)
+        over -= cut
+    if over < 0 and shown:  # room to spare: give it to the last column
+        header.resizeSection(shown[-1], header.sectionSize(shown[-1]) - over)
+    table.resizeRowsToContents()
+    height = header.sizeHint().height()
+    height += sum(table.rowHeight(r) for r in range(model.rowCount()))
+    table.setFixedHeight(height + frame)
+    table.setMinimumWidth(sum(header.sectionSize(c) for c in shown) + frame)
 
 
 def _dot(color):

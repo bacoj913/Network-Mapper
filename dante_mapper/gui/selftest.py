@@ -138,6 +138,18 @@ def run(app, options, png):
     win.grab().save(png.replace(".png", "-large.png"))
     _preview(win, "large")
     W.render_scene(win.view.map, 0.5).save(png.replace(".png", "-large-map.png"))
+    edge = next(s for s in large["switches"] if s["name"] == "SW-EDGE-01")
+    win.show_switch(edge["id"])
+    _wait(app, lambda: False, 0.3)
+    table = win.switches_page.ports_table
+    rows = table.model().rowCount()
+    report["large_switch_ports"] = rows
+    shown = table.viewport().height() >= sum(table.rowHeight(r) for r in range(rows))
+    if rows != len(edge["ports"]) or not shown:
+        problems.append("switch tab: %d of %d ports, all shown: %s" % (rows, len(edge["ports"]),
+                                                                     shown))
+    win.grab().save(png.replace(".png", "-large-switch.png"))
+    win.tabs.setCurrentWidget(win.view)
     for dark in (False,):
         win._toggle_theme(dark)
         app.processEvents()
