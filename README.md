@@ -43,9 +43,9 @@ Not sure which Mac? Apple menu → About This Mac: "Chip: Apple M…" is Apple S
 ## Using it
 
 At the top left, icon buttons (hover for their names): **Rescan**, **Scan Settings**,
-**Audio Only**, **Flash**. In the middle, the four pages (Network, Devices, Flows, Switches;
-Ctrl/⌘ 1-4). At the right, the search field (Ctrl/⌘+F): on the map it finds a device, in
-Devices and Flows it filters the table. Link Labels and zoom are under View. Tables sort
+**Audio Only**, **Flash**. In the middle, the five pages (Network, Devices, Flows, Switches, Log;
+Ctrl/⌘ 1-5). At the right, the search field (Ctrl/⌘+F): on the map it finds a device, in
+Devices, Flows and Log it filters the table. Link Labels and zoom are under View. Tables sort
 numbers as numbers (IP addresses, ports).
 
 The pages:
@@ -54,7 +54,8 @@ The pages:
 |---|---|
 | **Network** | Each switch is a node with its devices listed under it: name, port, status. Switches hang under the switch they connect to, as a tree with the top switch at the top in the middle: each link leaves the side of a switch and goes into the top of the switch under it, labelled with the ports and speed. The map is laid out in the shape of the window and scaled to fill it, and keeps fitting as you resize the window or rescan; once you zoom or move it, it stays where you put it until you press **Zoom to Fit** |
 | **Devices** | Every device in one table: type, model, IP, MAC, switch and port, speed, channels, sample rate, clock, power. Search box at the top; click a column to sort |
-| **Flows** | Every audio flow: Dante subscriptions and AVB stream bindings, with their status |
+| **Flows** | The routing grid, as in Dante Controller and Milan Manager: transmitters across the top, receivers down the side, each device opened into its channels (or AVB streams). A tick where a receive channel is subscribed to a transmit channel, green when the audio flows, amber or red when not; a dot where two devices' own rows meet says something is routed between them. Devices with routing come first. Click a device's name to close it to one row (or **Devices Only** for all of them); click a crosspoint for the details |
+| **Log** | Every error and event, scan to scan: problems appearing and clearing (including what the devices report themselves), devices and switches going offline and coming back, the clock leader changing, and switch ports' input errors and output discards going up. Each severity has its colour, on the row and on the event itself: red errors, amber warnings, blue information, green when a problem clears. Show all events, errors and warnings, or errors only; the search field filters it; click an entry to go to its device or switch. Export CSV saves what's shown. The last 1000 entries are kept between runs |
 | **Switches** | One switch at a time, sized to fit the window (a column nothing fills is hidden; long names shorten, with the full text on hover): every port with its description, what's plugged in, link and speed (half duplex flagged), **access or trunk**, **native (untagged) VLAN and tagged VLANs**, LAG, PoE, flow control, errors and drops; below, every VLAN with its untagged and tagged ports, IGMP snooping and querier |
 
 On the left, **Status** lists what's worth a look; click one to jump to the device or switch. On the right,
@@ -83,6 +84,7 @@ Getting around the map:
 | **Move around** | Drag the map, scroll (two fingers on a trackpad; Shift + scroll for sideways), or the arrow keys |
 | **Right-click** | A device: rename, flash, copy its name / IP / MAC, open its web page, show it on the map, in Devices or on its switch's ports. A switch: its ports and VLANs, copy its address, open its web page. The map: zoom, find, rescan, export. Status: copy |
 | **Put a device under a switch** | Drag it onto an unmanaged switch, access point or router on the map, or right-click → **Move Under**. For switches the app can't read (no SNMP), so it can't know their ports. Kept by MAC; **Back to Where It Was Found** undoes it. Devices whose port nobody knows are listed in the router |
+| **Workspaces** | Window → Workspace: **Default** (both side panels), **Map Only** (no side panels), **Troubleshooting** (both, on Devices), and your own: **Save Workspace…** keeps which panels show and their sizes, the page, Primary / Secondary / Both and the filters. Details opens by itself when you select something |
 | **Rename a device** | Right-click it on the map or in Devices, **Rename…** in Details, or F2: your own label, kept by the device's MAC address so it survives rescans and new IPs. Its own name stays in Details and Find; an empty label goes back to it |
 | **Find a device** | Ctrl+F (⌘F on a Mac): type part of a name, IP, MAC, model, maker or port; it jumps to the first match and tints the others. Enter for the next, Shift+Enter for the one before, Esc to close |
 
@@ -144,6 +146,7 @@ device.
 | **AVB and Milan devices**: name, firmware, serial, streams, Milan version | IEEE 1722.1 over raw Ethernet: ADP discovery, AECP descriptors, Milan's `GET_MILAN_INFO` |
 | **Powersoft amplifiers** and their on / standby state | Unica discovery on UDP 8004 and Powersoft's third-party HTTPS API on 4843 |
 | **What each other device is**: router, Wi-Fi access point, switch, printer, NAS, smart home, TV, phone, computer | The default gateway; the services it advertises over mDNS; its host name; the maker in its MAC address |
+| **What each audio device is**: console, stagebox / I/O, amplifier, wireless receiver, microphone, DSP, intercom, loudspeaker, adapter, computer | Its maker and model as it reports them, matched against a list of common Dante and Milan gear (Yamaha, Allen & Heath, DiGiCo, Midas, Avid, Shure, Sennheiser, Focusrite, QSC, Biamp, d&b, L-Acoustics, Powersoft, Lab.gruppen, Riedel, Clear-Com, …); Audinate's AVIO adapters and Dante Virtual Soundcard get their product names. Otherwise its name ("STAGEBOX-2", "FOH-CONSOLE") |
 | **Names of other devices** | The best of: the friendly name in its mDNS record (a Chromecast's "Living Room TV"), its UPnP / SSDP description (TVs, speakers, routers, Amazon and Sonos devices; also maker and model), its service names, its NetBIOS name (Windows PCs, NAS), its host name and reverse DNS. Names that are only an ID are used last |
 | **Every other device**: computers, desks, printers, … | Every mDNS service on the network, a sweep of each subnet, the switches' MAC tables, reverse DNS |
 | **Audio flows** | Dante receive subscriptions, and AVB listener stream bindings (ACMP `GET_RX_STATE`) |

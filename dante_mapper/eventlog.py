@@ -1,0 +1,160 @@
+"""The event log: what changed from one scan to the next.
+
+Each scan's map is compared with the one before it, and what's different becomes an entry:
+
+    problems    an issue appearing (as an error, warning or note) and clearing again; these
+                include what devices report themselves (Dante subscription failures, AVB and
+                Powersoft errors) and the switch checks
+    devices     a device or switch going offline, and coming back or turning up
+    clock       the clock leader changing, or no leader at all
+    ports       a switch port's input errors or output discards going up
+
+Entries are plain dicts, so they can be saved as JSON:
+
+    {"time": seconds since 1970, "severity": "error" | "warning" | "info" | "ok",
+     "source": "AMP-FILL" or "SW-STAGE Gi1/0/6", "text": "...",
+     "device": device id or None, "switch": switch id or None}
+"""
+
+import csv
+import io
+import re
+import time
+
+SEVERITIES = ("error", "warning", "info", "ok")
+LABELS = {"error": "Error", "warning": "Warning", "info": "Info", "ok": "Cleared"}
+LIMIT = 1000  # entries kept
+
+
+def entry(severity, source, text, device=None, switch=None, when=None):
+    return {"time": when if when is not None else time.time(), "severity": severity,
+            "source": source or "", "text": text, "device": device, "switch": switch}
+
+
+def _issue_key(issue):
+    # Counts in an issue's text change from scan to scan ("1342 input errors"): the same
+    # problem all the same. The port counters are logged on their own.
+    return (issue.get("device"), issue.get("switch"), re.sub(r"\d+", "#", issue["text"]))
+
+
+def _names(model):
+    devices = {d["id"]: d["name"] for d in model["devices"]}
+    switches = {s["id"]: s["name"] for s in model["switches"]}
+    return devices, switches
+
+
+def _source(issue, devices, switches):
+    return devices.get(issue.get("device")) or switches.get(issue.get("switch")) or "Network"
+
+
+def _leaders(model):
+    leaders = (model.get("clock") or {}).get("leaders") or []
+    return {(l.get("device") or l.get("mac") or l.get("ip")): l for l in leaders}
+
+
+def _leader_name(leader, devices):
+    return devices.get(leader.get("device")) or leader.get("ip") or leader.get("mac") or "?"
+
+
+def _on_port(model):
+    """{(switch id, port key): [device names]}"""
+    out = {}
+    for d in model["devices"]:
+        for a in d.get("attachments") or []:
+            out.setdefault((a["switch"], str(a["if"])), []).append(d["name"])
+    return out
+
+
+def changes(old, new, when=None):
+    """The entries for going from map `old` (None for the first scan) to map `new`."""
+    when = when if when is not None else (new.get("generated") or time.time())
+    devices, switches = _names(new)
+    out = []
+
+    def add(*args, **kwargs):
+        out.append(entry(*args, when=when, **kwargs))
+
+    if old is None:
+        add("info", "Scan", "First scan: %d devices, %d switches, %d flows"
+            % (len(new["devices"]), len(new["switches"]), len(new["flows"])))
+        for issue in new["issues"]:
+            add(issue["severity"], _source(issue, devices, switches), issue["text"],
+                device=issue.get("device"), switch=issue.get("switch"))
+        return out
+
+    old_devices, old_switches = _names(old)
+
+    # Devices and switches gone, and back
+    for dev_id, name in old_devices.items():
+        if dev_id not in devices:
+            add("warning", name, "Went offline", device=dev_id)
+    for dev_id, name in devices.items():
+        if dev_id not in old_devices:
+            add("info", name, "Online", device=dev_id)
+    for sw_id, name in old_switches.items():
+        if sw_id not in switches:
+            add("error", name, "Switch stopped answering", switch=sw_id)
+    for sw_id, name in switches.items():
+        if sw_id not in old_switches:
+            add("info", name, "Switch answering", switch=sw_id)
+
+    # The clock leader
+    before, after = _leaders(old), _leaders(new)
+    if set(before) != set(after):
+        if not after:
+            add("error", "Clock", "No clock leader (was %s)" % ", ".join(
+                _leader_name(l, old_devices) for l in before.values()))
+        else:
+            was = ", ".join(_leader_name(l, old_devices) for l in before.values()) or "none"
+            add("warning", "Clock", "Clock leader is now %s (was %s)" % (", ".join(
+                _leader_name(l, devices) for l in after.values()), was))
+
+    # Problems appearing and clearing
+    old_issues = {_issue_key(i): i for i in old["issues"]}
+    new_issues = {_issue_key(i): i for i in new["issues"]}
+    for key, issue in new_issues.items():
+        if key not in old_issues:
+            add(issue["severity"], _source(issue, devices, switches), issue["text"],
+                device=issue.get("device"), switch=issue.get("switch"))
+    for key, issue in old_issues.items():
+        if key not in new_issues and issue["severity"] in ("error", "warning"):
+            add("ok", _source(issue, old_devices, old_switches), "Cleared: " + issue["text"],
+                device=issue.get("device"), switch=issue.get("switch"))
+
+    # Switch port counters going up (a drop is the counter starting again: nothing to say)
+    old_ports = {s["id"]: s.get("ports") or {} for s in old["switches"]}
+    on_port = _on_port(new)
+    for sw in new["switches"]:
+        before_ports = old_ports.get(sw["id"])
+        if before_ports is None:
+            continue
+        for key, port in (sw.get("ports") or {}).items():
+            was = before_ports.get(key) or {}
+            for counter, what, severity in (("in_errors", "input errors", "error"),
+                                            ("out_discards", "output discards", "warning")):
+                now, then = port.get(counter), was.get(counter)
+                if now is None or then is None or now <= then:
+                    continue
+                where = port.get("name") or str(key)
+                attached = on_port.get((sw["id"], str(key)))
+                add(severity, "%s %s" % (sw["name"], where),
+                    "%d new %s (%d in all)%s" % (now - then, what, now,
+                                                 " · " + ", ".join(attached) if attached else ""),
+                    switch=sw["id"])
+    return out
+
+
+def keep(entries, limit=LIMIT):
+    """The newest `limit` entries, oldest first."""
+    return entries[-limit:]
+
+
+def to_csv(entries):
+    """The log as CSV text: time, severity, source, event."""
+    out = io.StringIO()
+    writer = csv.writer(out)
+    writer.writerow(["Time", "Severity", "Source", "Event"])
+    for e in entries:
+        writer.writerow([time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(e["time"])),
+                         LABELS.get(e["severity"], e["severity"]), e["source"], e["text"]])
+    return out.getvalue()

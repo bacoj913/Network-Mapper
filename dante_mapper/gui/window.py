@@ -18,7 +18,7 @@ import time
 
 from PySide6.QtCore import (QEvent, QSettings, QSize, QSortFilterProxyModel, Qt, QTimer, QUrl,
                             Signal)
-from PySide6.QtGui import (QAction, QColor, QDesktopServices, QIcon, QImage, QKeySequence,
+from PySide6.QtGui import (QAction, QActionGroup, QColor, QDesktopServices, QIcon, QImage, QKeySequence,
                            QPainter, QPixmap, QStandardItem, QStandardItemModel)
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QButtonGroup, QCheckBox,
                                QDialog,
@@ -32,10 +32,11 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QButtonGroup, QC
                                QTableView, QTextBrowser, QToolBar, QToolButton, QVBoxLayout,
                                QWidget)
 
-from .. import __version__, engine, layout as L, netif, topology
-from . import icons, mapview, switches, theme
+from .. import __version__, engine, eventlog, layout as L, netif, topology
+from . import icons, logpage, mapview, routing, switches, theme
 
 APP_NAME = "Network Mapper"
+PAGES = ("Network", "Devices", "Flows", "Switches", "Log")
 HELP_URL = "https://github.com/bacoj913/Network-Mapper"
 KIND_NAMES = {"dante": "Dante", "amplifier": "Amplifier", "avb": "AVB", "other": "Other",
               "network": "Network gear",
@@ -213,6 +214,13 @@ class DockTitle(QLabel):
 
 
 SORT_ROLE = Qt.UserRole + 5
+STATE_VERSION = 2  # of the saved window layout
+# Built-in workspaces: which panels, and which page.
+WORKSPACES = {
+    "Default": {"status": True, "details": True, "page": 0},
+    "Map Only": {"status": False, "details": False, "page": 0},
+    "Troubleshooting": {"status": True, "details": True, "page": 1},
+}
 
 
 def natural_key(text):
@@ -272,8 +280,12 @@ class MainWindow(QMainWindow):
         if geometry is not None:
             self.restoreGeometry(geometry)
         state = self.settings.value("windowState")
-        if state is not None:
-            self.restoreState(state)
+        # Saved by this version (a panel closed in an older one stays shown), else the default.
+        if state is None or not self.restoreState(state, STATE_VERSION):
+            for dock in (self.status_dock, self.details_dock):
+                dock.show()
+        for dock in (self.status_dock, self.details_dock):
+            dock.setFloating(False)
 
     # --- building the window ------------------------------------------------------------
 
@@ -329,19 +341,25 @@ class MainWindow(QMainWindow):
                 self.devices_table.indexAt(pos).data(Qt.UserRole),
                 self.devices_table.viewport().mapToGlobal(pos)))
 
-        self.flows_model = QStandardItemModel()
-        self.flows_proxy = QSortFilterProxyModel()
-        self.flows_proxy.setSourceModel(self.flows_model)
-        self.flows_proxy.setSortRole(SORT_ROLE)
-        self.flows_proxy.setFilterCaseSensitivity(Qt.CaseInsensitive)
-        self.flows_proxy.setFilterKeyColumn(-1)
-        self.flows_table = self._table(self.flows_proxy)
-        self.flows_table.clicked.connect(self._flow_row_clicked)
+        # Flows: the routing grid (transmitters across the top, receivers down the side).
+        self.routing_view = routing.RoutingView()
+        self.routing_view.clicked.connect(self._routing_clicked)
 
         self.switches_page = switches.SwitchesPage(self._table)
         self.switches_page.deviceMenu.connect(self._device_menu)
         self.switches_page.deviceActivated.connect(
             lambda i: (self.tabs.setCurrentWidget(self.view), self.select("device", i, True)))
+
+        # Log: errors and events, scan to scan.
+        self.log_page = logpage.LogPage(self._save_log_csv)
+        self.log_page.activated.connect(self._log_clicked)
+        self.log_page.cleared.connect(self._save_event_log)
+        try:
+            saved = json.loads(self.settings.value("event_log", "[]") or "[]")
+        except ValueError:
+            saved = []
+        self.log_page.set_entries(saved if isinstance(saved, list) else [])
+        self.log_last = None  # the map the log last compared with
 
         # The pages; the toolbar's segmented control switches between them (no tab bar).
         self.tabs = QTabWidget()
@@ -350,8 +368,9 @@ class MainWindow(QMainWindow):
         self.tabs.currentChanged.connect(self._page_changed)
         self.tabs.addTab(self.view, "Network")
         self.tabs.addTab(self.devices_table, "Devices")
-        self.tabs.addTab(self.flows_table, "Flows")
+        self.tabs.addTab(routing.RoutingPage(self.routing_view), "Flows")
         self.tabs.addTab(self.switches_page, "Switches")
+        self.tabs.addTab(self.log_page, "Log")
         self.setCentralWidget(self.tabs)
 
         self.issues = QListWidget()
@@ -364,7 +383,7 @@ class MainWindow(QMainWindow):
         dock.setObjectName("status")
         dock.setTitleBarWidget(DockTitle(dock))
         dock.setWidget(self.issues)
-        dock.setFeatures(QDockWidget.DockWidgetMovable | QDockWidget.DockWidgetClosable)
+        dock.setFeatures(QDockWidget.DockWidgetClosable)  # no floating off where it's lost
         self.addDockWidget(Qt.LeftDockWidgetArea, dock)
         self.status_dock = dock
 
@@ -375,7 +394,7 @@ class MainWindow(QMainWindow):
         dock.setObjectName("details")
         dock.setTitleBarWidget(DockTitle(dock))
         dock.setWidget(self.details)
-        dock.setFeatures(QDockWidget.DockWidgetMovable | QDockWidget.DockWidgetClosable)
+        dock.setFeatures(QDockWidget.DockWidgetClosable)  # no floating off where it's lost
         self.addDockWidget(Qt.RightDockWidgetArea, dock)
         self.details_dock = dock
         self.resizeDocks([self.status_dock, self.details_dock], [300, 340], Qt.Horizontal)
@@ -550,16 +569,19 @@ class MainWindow(QMainWindow):
         m.addAction(self.act_log)
         m = bar.addMenu("&View")
         self.tab_actions = []
-        for i, name in enumerate(("Network", "Devices", "Flows", "Switches")):
+        for i, name in enumerate(PAGES):
             act = a(name, lambda _=False, i=i: self.tabs.setCurrentIndex(i), "Ctrl+%d" % (i + 1))
             m.addAction(act)
             self.tab_actions.append(act)
         m.addSeparator()
         self.net_actions = {}
+        networks = QActionGroup(self)  # one at a time, like radio buttons
         for key, text in (("primary", "Primary Network"), ("secondary", "Secondary Network"),
                           ("both", "Both Networks")):
-            act = a(text, lambda _=False, k=key: self.show_network(k), checkable=True,
+            # Only the one turned on: the others turning off mustn't call back in.
+            act = a(text, lambda on, k=key: on and self.show_network(k), checkable=True,
                     checked=key == self.settings.value("network_view", "primary"))
+            networks.addAction(act)
             m.addAction(act)
             self.net_actions[key] = act
         m.addSeparator()
@@ -577,6 +599,9 @@ class MainWindow(QMainWindow):
         m = bar.addMenu("&Window")
         for act in (self.act_minimize, self.act_zoom_window):
             m.addAction(act)
+        m.addSeparator()
+        self.workspace_menu = m.addMenu("Workspace")
+        self.workspace_menu.aboutToShow.connect(self._fill_workspaces)
         m.addSeparator()
         m.addAction(self.act_front)
         m = bar.addMenu("&Help")
@@ -629,7 +654,7 @@ class MainWindow(QMainWindow):
         row.setSpacing(0)
         self.page_group = QButtonGroup(self.pages)
         self.page_buttons = []
-        for i, name in enumerate(("Network", "Devices", "Flows", "Switches")):
+        for i, name in enumerate(PAGES):
             button = QToolButton()
             button.setText(name)
             button.setFont(big)
@@ -638,7 +663,8 @@ class MainWindow(QMainWindow):
             button.setFocusPolicy(Qt.NoFocus)
             button.setToolTip("%s (%s+%d)" % (name, "⌘" if sys.platform == "darwin" else
                                               "Ctrl", i + 1))
-            button.setObjectName(("first" if i == 0 else "last" if i == 3 else "middle"))
+            button.setObjectName(("first" if i == 0 else "last" if i == len(PAGES) - 1
+                                  else "middle"))
             self.page_group.addButton(button, i)
             row.addWidget(button)
             self.page_buttons.append(button)
@@ -775,6 +801,7 @@ class MainWindow(QMainWindow):
             self.scan_label.setText(self._summary(status["model"]))
         if status.get("generation") != self.generation and status.get("model"):
             self.generation = status["generation"]
+            self.log_scan(status["model"])
             self.set_model(status["model"])
 
     # --- network card and connection (bottom left) ------------------------------------------
@@ -899,8 +926,8 @@ class MainWindow(QMainWindow):
             power = "Standby" if u.get("standby") is True else "On" if u.get("standby") is \
                 False else ("DMD" if u.get("dmd") else "") if u else ""
             values = [
-                d["name"], ", ".join(d.get("protocols") or []) or d.get("role") or
-                KIND_NAMES.get(d["kind"], ""),
+                d["name"], "  ·  ".join(x for x in (d.get("role"), ", ".join(
+                    d.get("protocols") or [])) if x) or KIND_NAMES.get(d["kind"], ""),
                 " ".join(x for x in (d.get("manufacturer"), d.get("model")) if x),
                 ", ".join(d.get("ips") or []), ", ".join(d.get("macs") or []),
                 switches.get(a.get("switch"), ""), a.get("port") or "",
@@ -927,25 +954,7 @@ class MainWindow(QMainWindow):
         self.devices_table.resizeColumnsToContents()
 
     def _fill_flows(self):
-        m = self.flows_model
-        m.clear()
-        m.setHorizontalHeaderLabels(["Transmitter", "Receiver", "Channels", "Transport",
-                                     "Status"])
-        for i, f in enumerate(self.model["flows"]):
-            count = len(f["channels"])
-            unit = ("stream" if count == 1 else "streams") if f["transport"] == "avb" else "ch"
-            status = {"ok": "OK", "error": "Failed", "warning": "Warning"}.get(
-                f["severity"], f["severity"])
-            row = [QStandardItem(x) for x in (f["tx_name"], f["rx_name"], "%d %s" % (count, unit),
-                                              (f["transport"] or "").replace("avb", "AVB"),
-                                              status)]
-            for item in row:
-                item.setData(i, Qt.UserRole)
-                item.setData(natural_key(item.text()), SORT_ROLE)
-            if f["severity"] in ("error", "warning"):
-                row[4].setIcon(dot_icon(theme.STATUS[f["severity"]]))
-            m.appendRow(row)
-        self.flows_table.resizeColumnsToContents()
+        self.routing_view.show_model(self.model)
 
     def _fill_issues(self):
         self.issues.clear()
@@ -954,8 +963,9 @@ class MainWindow(QMainWindow):
             item = QListWidgetItem(dot_icon(theme.STATUS["ok"]), "No problems found")
             self.issues.addItem(item)
         for issue in issues:
-            item = QListWidgetItem(dot_icon(theme.STATUS.get(issue["severity"], "#888")),
-                                   issue["text"])
+            color = theme.STATUS.get(issue["severity"], "#888")
+            item = QListWidgetItem(dot_icon(color), issue["text"])
+            item.setForeground(QColor(color))  # the problem itself in its severity's colour
             item.setData(Qt.UserRole, issue.get("device"))
             item.setData(Qt.UserRole + 1, issue.get("switch"))
             item.setToolTip(issue["text"])
@@ -979,6 +989,8 @@ class MainWindow(QMainWindow):
                 self._device(item_id):
             kind = "device"  # a router / access point / switch drawn as a node of its own
         self.selected = (kind, item_id) if kind else None
+        if kind and not self.details_dock.isVisible():
+            self.details_dock.show()  # something selected: show its details
         self.act_flash.setEnabled(False)
         self.act_rename.setEnabled(False)
         if not self.model or not kind:
@@ -1035,6 +1047,16 @@ class MainWindow(QMainWindow):
         self.tabs.setCurrentWidget(self.view)
         self.select("device", index.data(Qt.UserRole), center=True)
 
+    def _routing_clicked(self, index):
+        """A crosspoint in the routing grid: the flow between those two devices, in Details."""
+        rx = self.routing_view.routing.rows[index.row()][0]
+        tx = self.routing_view.routing.cols[index.column()][0]
+        for i, f in enumerate(self.model["flows"]):
+            if f["rx"] == rx and f["tx"] == tx:
+                return self.select("flow", i)
+        if self._device(rx):
+            self.select("device", rx)
+
     def _flow_row_clicked(self, index):
         self.select("flow", index.data(Qt.UserRole))
 
@@ -1046,6 +1068,39 @@ class MainWindow(QMainWindow):
             self.select("device", device_id, center=True)
         elif switch_id:
             self.show_switch(switch_id)
+
+    def _log_clicked(self, device_id, switch_id):
+        if device_id and self._device(device_id):
+            self.tabs.setCurrentWidget(self.view)
+            self.select("device", device_id, center=True)
+        elif switch_id and any(s["id"] == switch_id for s in self.model["switches"]):
+            self.show_switch(switch_id)
+
+    # --- the event log -----------------------------------------------------------------------
+
+    def log_scan(self, model):
+        """A new scan: what changed since the last one, into the Log."""
+        if self.log_last is not None and \
+                self.log_last.get("generated") == model.get("generated"):
+            return
+        new = eventlog.changes(self.log_last, model)
+        self.log_last = model
+        if new:
+            self.log_page.add(new)
+            self._save_event_log()
+
+    def _save_event_log(self):
+        self.settings.setValue("event_log", json.dumps(eventlog.keep(self.log_page.entries)))
+
+    def _save_log_csv(self, text):
+        path, _ = QFileDialog.getSaveFileName(self, "Export Log", "network-log.csv",
+                                              "CSV files (*.csv)")
+        if path:
+            try:
+                with open(path, "w", newline="", encoding="utf-8") as f:
+                    f.write(text)
+            except OSError as err:
+                QMessageBox.warning(self, APP_NAME, "Couldn't save %s:\n%s" % (path, err))
 
     def show_switch(self, switch_id):
         """The Switches tab, on this switch's ports and VLANs."""
@@ -1286,7 +1341,9 @@ class MainWindow(QMainWindow):
         for key, button in self.net_buttons.items():
             button.setChecked(key == network)
         for key, act in self.net_actions.items():
+            act.blockSignals(True)
             act.setChecked(key == network)
+            act.blockSignals(False)
         self._redraw(fit=True)
 
     # --- find (Ctrl/Cmd+F) -----------------------------------------------------------------
@@ -1301,16 +1358,22 @@ class MainWindow(QMainWindow):
         if hasattr(self, "page_buttons"):
             self.page_buttons[index].setChecked(True)
             self.search_field.setPlaceholderText(
-                ("Find a device", "Filter devices", "Filter flows", "Find a device")[index])
+                ("Find a device", "Filter devices", "Filter flows", "Find a device",
+                 "Filter the log")[index])
             self._search_changed(self.search_field.text())
 
     def _search_changed(self, text):
         """The search field: on the map (and Switches), finds devices; in a table, filters it."""
         page = self.tabs.currentIndex()
         self.devices_proxy.setFilterFixedString(text if page == 1 else "")
-        self.flows_proxy.setFilterFixedString(text if page == 2 else "")
+        self.routing_view.set_filter(text if page == 2 else "")
+        self.log_page.set_filter(text if page == 4 else "")
+        if page == 4:
+            self.search_count.setText("")
+            return
         if page in (1, 2):
-            shown = (self.devices_proxy if page == 1 else self.flows_proxy).rowCount()
+            shown = self.devices_proxy.rowCount() if page == 1 else \
+                sum(1 for _, ch in self.routing_view.routing.rows if ch is None)
             self.search_count.setText("%d shown" % shown if text else "")
             if self.find_matches:
                 self.find_matches, self.find_at = [], -1
@@ -1586,6 +1649,7 @@ class MainWindow(QMainWindow):
         self.saved_path = path
         self._add_recent(path)
         self.first_fit = True
+        self.log_last = None  # a saved map: the next scan's log starts afresh
         self.set_model(model)
         self.scan_label.setText("%s  ·  %s" % (os.path.basename(path), self._summary(model)))
         self.busy.hide()
@@ -1608,6 +1672,92 @@ class MainWindow(QMainWindow):
             self._add_recent(path)
 
     # --- recent maps, edit commands, window ----------------------------------------------
+
+    # --- workspaces (Window > Workspace) -----------------------------------------------------
+
+    def saved_workspaces(self):
+        try:
+            return json.loads(self.settings.value("workspaces") or "{}")
+        except (TypeError, ValueError):
+            return {}
+
+    def _fill_workspaces(self):
+        menu = self.workspace_menu
+        menu.clear()
+        current = self.settings.value("workspace", "Default")
+        saved = self.saved_workspaces()
+        for name in list(WORKSPACES) + ([None] if saved else []) + sorted(saved):
+            if name is None:
+                menu.addSeparator()
+                continue
+            act = menu.addAction(name, lambda n=name: self.use_workspace(n))
+            act.setCheckable(True)
+            act.setChecked(name == current)
+        menu.addSeparator()
+        menu.addAction("Save Workspace…", self.save_workspace)
+        if saved:
+            delete = menu.addMenu("Delete Workspace")
+            for name in sorted(saved):
+                delete.addAction(name, lambda n=name: self.delete_workspace(n))
+        menu.addAction("Reset to Default", lambda: self.use_workspace("Default"))
+
+    def workspace_now(self):
+        """What a saved workspace keeps: the panels and their sizes, the page, the network
+        shown and the filters."""
+        import base64
+        return {"state": base64.b64encode(bytes(self.saveState(STATE_VERSION))).decode(),
+                "status": self.status_dock.isVisible(),
+                "details": self.details_dock.isVisible(),
+                "page": self.tabs.currentIndex(), "network": self.network_view,
+                "audio_only": self.act_audio.isChecked(),
+                "labels": self.act_labels.isChecked()}
+
+    def save_workspace(self):
+        name, ok = QInputDialog.getText(self, "Save Workspace", "Name this workspace:",
+                                        QLineEdit.Normal, "")
+        name = name.strip()
+        if not ok or not name:
+            return
+        if name in WORKSPACES:
+            QMessageBox.information(self, APP_NAME, "“%s” is a built-in workspace: choose "
+                                    "another name." % name)
+            return
+        saved = self.saved_workspaces()
+        saved[name] = self.workspace_now()
+        self.settings.setValue("workspaces", json.dumps(saved))
+        self.settings.setValue("workspace", name)
+
+    def delete_workspace(self, name):
+        saved = self.saved_workspaces()
+        saved.pop(name, None)
+        self.settings.setValue("workspaces", json.dumps(saved))
+        if self.settings.value("workspace") == name:
+            self.settings.setValue("workspace", "Default")
+
+    def use_workspace(self, name):
+        import base64
+        space = WORKSPACES.get(name) or self.saved_workspaces().get(name)
+        if not space:
+            return
+        if space.get("state"):
+            try:
+                self.restoreState(base64.b64decode(space["state"]), STATE_VERSION)
+            except (ValueError, TypeError):
+                pass
+        self.status_dock.setVisible(space.get("status", True))
+        self.details_dock.setVisible(space.get("details", True))
+        for dock in (self.status_dock, self.details_dock):
+            dock.setFloating(False)
+        self.tabs.setCurrentIndex(space.get("page", 0))
+        if "network" in space and space["network"] != self.network_view:
+            self.show_network(space["network"])
+        if "audio_only" in space and space["audio_only"] != self.act_audio.isChecked():
+            self.act_audio.setChecked(space["audio_only"])
+            self._audio_only()
+        if "labels" in space and space["labels"] != self.act_labels.isChecked():
+            self.act_labels.setChecked(space["labels"])
+            self._redraw()
+        self.settings.setValue("workspace", name)
 
     def _add_recent(self, path):
         recent = [p for p in self._recent() if p != path]
@@ -1713,7 +1863,7 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, event):
         self.settings.setValue("geometry", self.saveGeometry())
-        self.settings.setValue("windowState", self.saveState())
+        self.settings.setValue("windowState", self.saveState(STATE_VERSION))
         if self.engine:
             self.engine.close()
         super().closeEvent(event)

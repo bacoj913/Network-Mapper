@@ -3,15 +3,16 @@ its Switches tab), then on a 270-device, 20-switch network (and a 48-port switch
 drawing, and save a picture of each. Exits 1 if anything is wrong. Run with
 QT_QPA_PLATFORM=offscreen on a machine without a screen."""
 
+import copy
 import json
 import tempfile
 import time
 
 from PySide6.QtCore import QCoreApplication, QSettings, Qt
-from PySide6.QtGui import QFontDatabase
+from PySide6.QtGui import QColor, QFontDatabase
 
 from .. import classic, demo, engine, layout, topology
-from . import mapview, window as W
+from . import logpage, mapview, routing, theme, window as W
 
 
 def _wait(app, condition, seconds):
@@ -121,6 +122,134 @@ def _try_rename(app, win, report):
     win.set_label(renamed, "")  # back to its own name
     if win._device(d["id"])["name"] != "AMP-SUB":
         problems.append("rename couldn't be undone")
+    return problems
+
+
+def _try_workspaces(app, win, report):
+    """Map Only hides the panels; selecting a device brings Details back; a saved workspace
+    comes back as it was."""
+    problems = []
+    win.use_workspace("Map Only")
+    app.processEvents()
+    if win.status_dock.isVisible() or win.details_dock.isVisible():
+        problems.append("Map Only left a panel showing")
+    device = next(d for d in win.model["devices"] if d["name"] == "AMP-SUB")
+    win.select("device", device["id"])
+    app.processEvents()
+    if not win.details_dock.isVisible():
+        problems.append("selecting a device didn't show Details")
+    saved = dict(win.workspace_now(), page=3)
+    win.settings.setValue("workspaces", json.dumps({"Mine": saved}))
+    win.use_workspace("Default")
+    win.use_workspace("Mine")
+    app.processEvents()
+    report["workspace"] = [win.tabs.currentIndex(), win.status_dock.isVisible(),
+                           win.details_dock.isVisible()]
+    if report["workspace"] != [3, False, True]:
+        problems.append("saved workspace came back as %s" % report["workspace"])
+    win.use_workspace("Default")
+    app.processEvents()
+    return problems
+
+
+def _try_routing(app, win, report, png):
+    """The Flows page: a routing grid; opening a device shows its channels."""
+    problems = []
+    grid = win.routing_view.routing
+    win.tabs.setCurrentIndex(2)
+    app.processEvents()
+    rows = {grid.names[d]: i for i, (d, ch) in enumerate(grid.rows) if ch is None}
+    cols = {grid.names[d]: i for i, (d, ch) in enumerate(grid.cols) if ch is None}
+    report["routing"] = [len(grid.rows), len(grid.cols)]
+    count, worst, _ = grid.cell(rows["FOH-CONSOLE"], cols["STAGEBOX-1"])
+    if count != 16 or worst != "ok":
+        problems.append("routing grid: FOH-CONSOLE from STAGEBOX-1 shows %s %s" % (count, worst))
+    if grid.data(grid.index(rows["FOH-CONSOLE"], cols["STAGEBOX-1"]), Qt.DisplayRole):
+        problems.append("routing grid: a crosspoint shows text (a count) instead of a mark")
+    opened = [ch for d, ch in grid.rows if grid.names[d] == "AMP-FILL" and ch]
+    if not opened:
+        problems.append("routing grid: AMP-FILL isn't open into its channels")
+    else:
+        row = next(i for i, (d, ch) in enumerate(grid.rows)
+                   if grid.names[d] == "AMP-FILL" and ch == "In 1")
+        col = next(i for i, (d, ch) in enumerate(grid.cols)
+                   if grid.names[d] == "FOH-CONSOLE" and ch)
+        marks = [grid.data(grid.index(row, c), routing.MARK_ROLE)
+                 for c in range(len(grid.cols)) if grid.cols[c][0] == grid.cols[col][0]]
+        if ("error", False) not in marks:
+            problems.append("routing grid: AMP-FILL In 1 isn't shown failing")
+    grid.toggle(Qt.Vertical, rows["AMP-FILL"])
+    if [ch for d, ch in grid.rows if grid.names[d] == "AMP-FILL" and ch]:
+        problems.append("routing grid: AMP-FILL didn't close to one row")
+    grid.set_all(True)
+    win.grab().save(png.replace(".png", "-flows.png"))
+    win.tabs.setCurrentIndex(0)
+    return problems
+
+
+def _try_log(app, win, report, png):
+    """The Log page: the first scan's problems, then what a changed scan adds, each
+    severity in its own colour."""
+    problems = []
+    page = win.log_page
+    if win.log_last is None:  # the demo came from a file, not a scan: log it as one
+        win.log_scan(win.raw_model)
+    first = len(page.entries)
+    if not any(e["text"].startswith("First scan") for e in page.entries):
+        problems.append("log: no first scan entry")
+    later = copy.deepcopy(win.raw_model)
+    later["generated"] = (later.get("generated") or 0) + 60
+    gone = next(d for d in later["devices"] if d["name"] == "RECORD-PC")
+    later["devices"].remove(gone)
+    stage = next(s for s in later["switches"] if s["name"] == "SW-STAGE")
+    port = next(p for p in stage["ports"].values() if p.get("in_errors"))
+    port["in_errors"] += 25
+    fixed = next(i for i in later["issues"] if i["severity"] == "error")
+    later["issues"].remove(fixed)
+    win.log_scan(later)
+    texts = [e["text"] for e in page.entries[first:]]
+    report["log"] = [first, len(page.entries)]
+    for want in ("Went offline", "25 new input errors", "Cleared: "):
+        if not any(want in t for t in texts):
+            problems.append("log: nothing says %r after a changed scan (%s)" % (want, texts))
+    win.log_last = win.raw_model  # back to the map on screen
+    win.tabs.setCurrentWidget(page)
+    app.processEvents()
+    model = page.model
+    for row in range(model.rowCount()):
+        severity = model.index(row, 0).data(logpage.SEVERITY_ROLE)
+        event = model.index(row, 3)
+        if event.data(Qt.ForegroundRole).color() != QColor(theme.STATUS[severity]):
+            problems.append("log: a %s isn't in its colour" % severity)
+            break
+    page.show_box.setCurrentIndex(2)  # errors only
+    shown = {page.proxy.index(r, 0).data(logpage.SEVERITY_ROLE)
+             for r in range(page.proxy.rowCount())}
+    if shown - {"error"}:
+        problems.append("log: Errors Only shows %s" % sorted(shown))
+    page.show_box.setCurrentIndex(0)
+    win.grab().save(png.replace(".png", "-log.png"))
+    win.tabs.setCurrentIndex(0)
+    return problems
+
+
+def _try_networks(app, win, report):
+    """The View menu's networks: choosing one shows it once, and only it is ticked."""
+    problems = []
+    calls = []
+    show = win.show_network
+    win.show_network = lambda k: (calls.append(k), show(k))
+    try:
+        for key in ("both", "secondary", "primary"):
+            calls.clear()
+            win.net_actions[key].trigger()
+            app.processEvents()
+            ticked = [k for k, act in win.net_actions.items() if act.isChecked()]
+            if calls != [key] or ticked != [key] or win.network_view != key:
+                problems.append("View > %s network: shown %s, ticked %s" % (key, calls, ticked))
+    finally:
+        del win.show_network
+    report["networks_menu"] = not problems
     return problems
 
 
@@ -287,7 +416,11 @@ def run(app, options, png):
         problems += _try_menus(win, report)
         problems += _try_audio_only(app, win, report)
         problems += _try_toolbar_and_sorting(app, win, report)
+        problems += _try_networks(app, win, report)
+        problems += _try_log(app, win, report, png)
         problems += _try_placing(app, win, report)
+        problems += _try_routing(app, win, report, png)
+        problems += _try_workspaces(app, win, report)
         win.grab().save(png.replace(".png", "-find.png"))
         win.search_field.clear()
         win.view.fit()

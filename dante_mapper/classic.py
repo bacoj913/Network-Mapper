@@ -66,7 +66,13 @@ def build(model, show_other=True):
             adj[b["switch"]].append((a["switch"], link, b, a))
     leader = next((d for d in devices if (d.get("clock") or {}).get("role") == "leader"), None)
     leader_host = placed.get(leader["id"]) if leader else None
-    order = sorted(switches, key=lambda h: (h is not leader_host, -len(h.devices)))
+    # Every device counts, shown or not, so Audio Only doesn't move the top.
+    on_switch = {}
+    for d in model["devices"]:
+        a = next((a for a in d["attachments"] if a["switch"] in by_id), None)
+        if a:
+            on_switch[a["switch"]] = on_switch.get(a["switch"], 0) + 1
+    order = sorted(switches, key=lambda h: (h is not leader_host, -on_switch.get(h.id, 0)))
     roots, seen = [], set()
     for start in order:
         if start.id in seen:

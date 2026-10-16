@@ -1,5 +1,6 @@
 """Tests for the Dante mapper: cd dante-mapper && python3 -m unittest discover tests"""
 
+import copy
 import os
 import socket
 import struct
@@ -9,7 +10,7 @@ import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from dante_mapper import arc, demo, mdns, ptp, snmp, topology, unica  # noqa: E402
+from dante_mapper import arc, demo, eventlog, mdns, ptp, snmp, topology, unica  # noqa: E402
 
 
 # --- mDNS ------------------------------------------------------------------------------
@@ -867,3 +868,81 @@ class CableTest(unittest.TestCase):
     def test_demo_cable_warning(self):
         texts = [i["text"] for i in topology.build(demo.raw())["issues"]]
         self.assertIn("SW-STAGE Gi1/0/6: cable test found a short 23 m along", texts)
+
+
+class CatalogueTest(unittest.TestCase):
+    """What a Dante / Milan device is, from its maker, model and name."""
+
+    def test_common_gear(self):
+        from dante_mapper import catalogue
+        cases = [
+            (("Yamaha", "CL5", "FOH"), ("Console", None)),
+            (("Yamaha", "Rio3224-D2", "SB"), ("Stagebox / I/O", None)),
+            (("Allen & Heath", "dLive S7000", "x"), ("Console", None)),
+            (("DiGiCo", "SD12", "x"), ("Console", None)),
+            (("Audinate", "DVS", "PC"), ("Computer", "Dante Virtual Soundcard")),
+            (("Audinate", "AVIO USB", "x"), ("Adapter", "AVIO USB")),
+            (("Powersoft", "X8", "x"), ("Amplifier", None)),
+            (("L-Acoustics", "LA12X", "x"), ("Amplifier", None)),
+            (("Shure", "ULXD4Q", "x"), ("Wireless receiver", None)),
+            (("Shure", "MXA910", "x"), ("Microphone", None)),
+            (("QSC", "Core 110f", "x"), ("DSP / processor", None)),
+            (("Focusrite", "RedNet A16R", "x"), ("Stagebox / I/O", None)),
+            (("Riedel", "Bolero", "x"), ("Intercom", None)),
+            ((None, None, "MILAN-AMP-1"), ("Amplifier", None)),  # by its name
+            (("Acme", "Widget", "THING"), (None, None)),
+        ]
+        for (maker, model, name), want in cases:
+            with self.subTest(model or name):
+                self.assertEqual(catalogue.identify({"manufacturer": maker, "model": model,
+                                                     "name": name}), want)
+
+    def test_in_the_model(self):
+        devices = {d["name"]: d for d in topology.build(demo.raw())["devices"]}
+        self.assertEqual(devices["FOH-CONSOLE"]["role"], "Console")
+        self.assertEqual((devices["RECORD-PC"]["role"], devices["RECORD-PC"]["model"],
+                          devices["RECORD-PC"]["model_code"]),
+                         ("Computer", "Dante Virtual Soundcard", "DVS"))
+
+
+class EventLogTest(unittest.TestCase):
+    def setUp(self):
+        self.copy = copy.deepcopy
+        self.before = topology.build(demo.raw())
+
+    def test_first_scan_lists_the_problems(self):
+        entries = eventlog.changes(None, self.before)
+        self.assertTrue(entries[0]["text"].startswith("First scan: 19 devices"))
+        self.assertEqual(len(entries), 1 + len(self.before["issues"]))
+        self.assertIn("error", [e["severity"] for e in entries])
+
+    def test_nothing_changed_nothing_logged(self):
+        self.assertEqual(eventlog.changes(self.before, self.copy(self.before)), [])
+
+    def test_changes(self):
+        after = self.copy(self.before)
+        after["devices"] = [d for d in after["devices"] if d["name"] != "RECORD-PC"]
+        stage = next(s for s in after["switches"] if s["name"] == "SW-STAGE")
+        stage["ports"]["6"]["in_errors"] += 10
+        fixed = after["issues"].pop(0)
+        after["clock"]["leaders"] = [dict(after["clock"]["leaders"][0], device="dev-stagebox-1")]
+        by_text = {e["text"]: e for e in eventlog.changes(self.before, after)}
+        self.assertEqual(by_text["Went offline"]["source"], "RECORD-PC")
+        self.assertEqual(by_text["Cleared: " + fixed["text"]]["severity"], "ok")
+        port = next(t for t in by_text if "new input errors" in t)
+        self.assertEqual(port, "10 new input errors (1352 in all) · AMP-FILL")
+        self.assertEqual(by_text[port]["source"], "SW-STAGE Gi1/0/6")
+        clock = next(t for t in by_text if t.startswith("Clock leader is now"))
+        self.assertIn("STAGEBOX-1", clock)
+        self.assertIn("was FOH-CONSOLE", clock)
+
+    def test_counts_in_an_issue_dont_make_it_new(self):
+        after = self.copy(self.before)
+        for issue in after["issues"]:
+            issue["text"] = issue["text"].replace("1342", "1400")
+        self.assertEqual(eventlog.changes(self.before, after), [])
+
+    def test_csv(self):
+        text = eventlog.to_csv(eventlog.changes(None, self.before))
+        self.assertTrue(text.startswith("Time,Severity,Source,Event"))
+        self.assertIn(",Error,", text)

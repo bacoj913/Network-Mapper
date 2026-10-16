@@ -109,6 +109,11 @@ def speed_text(mbps):
     return "%g Gb/s" % (mbps / 1000) if mbps >= 1000 else "%d Mb/s" % mbps
 
 
+def _is_router(hub):
+    """A router that is a node of its own: the top of its tree, whatever else is shown."""
+    return hub.gear is not None and (hub.data.get("role") or "").lower() == "router"
+
+
 def build(model, show_other=True, aspect=TARGET_ASPECT):
     """Lay out a map model (topology.build output), in a shape near `aspect` (width : height:
     the window's, so the map fills it)."""
@@ -202,8 +207,11 @@ def build(model, show_other=True, aspect=TARGET_ASPECT):
             continue
         group = distances(hub.id)
         seen.update(group)
+        # The shape of the network decides first, then the clock leader, then the router
+        # (ahead of how full a hub is, so hiding devices with Audio Only doesn't move the top).
         center = min(group, key=lambda i: (max(distances(i).values()), -len(adj[i]),
-                                           i not in leader_hubs, -len(by_id[i].devices),
+                                           i not in leader_hubs, not _is_router(by_id[i]),
+                                           -len(by_id[i].devices),
                                            by_id[i].data["name"]))
         roots.append(by_id[center])
     roots.sort(key=lambda h: (-len(distances(h.id)), -len(h.devices), h.data["name"]))
