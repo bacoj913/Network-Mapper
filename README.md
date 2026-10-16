@@ -239,8 +239,9 @@ QT_QPA_PLATFORM=offscreen python3 -m unittest discover tests
 GitHub Actions builds them (`.github/workflows/build.yml`) on Windows, an Apple Silicon Mac and an
 Intel Mac, runs the tests there, runs each app's self-test (its window on the demo and on a
 270-device network, with pictures uploaded as `screenshots-…`), a real scan, and on macOS the
-root helper. To publish a release, push a tag like `v1.0.1`, or on the **Actions** page choose
-**Build apps → Run workflow** and type the version. To build one yourself:
+root helper. It runs only when started by hand: on the **Actions** page choose **Build apps →
+Run workflow**, pick the branch, and type a version to publish a release (or leave it empty to
+only build). To build one yourself:
 
 ```
 python3 -m pip install pyinstaller pillow PySide6-Essentials==6.8.3
