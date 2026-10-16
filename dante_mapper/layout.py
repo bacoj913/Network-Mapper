@@ -3,18 +3,19 @@
 Each switch is a node: a header (name, address) with its devices listed under it, one compact
 row each (name, port, status). Switches hang under the switch they connect to, as a tree:
 
-        [SW-CORE      ]
-        | FOH-CONSOLE  1|
-        | RECORDER     5|
-          |
-          +------------+-------------+        a rail under the parent
-          | 45 ↔ 24    | 46 ↔ 24     |        each link labelled with its ports and speed
-        [SW-STAGE-L ]  [SW-STAGE-R ]
+                  [SW-CORE      ]--+     the link leaves the side of the switch
+                  | FOH-CONSOLE  1|  |
+                  | RECORDER     5|  |
+                                     |
+          +------------+-------------+       a rail over the switches under it
+          | 45 ↔ 24    | 46 ↔ 24             each link labelled with its ports and speed
+        [SW-STAGE-L ]  [SW-STAGE-R ]         and going into the top of the switch
         | AMP-1      3|| AMP-5      3|
 
-All lines are right angles in the gaps between nodes, so none crosses a node or a label. A
-switch with many switches under it lays them out in rows (CHILD_COLS per row), joined by a lane
-down the left. Devices on no known switch sit under a "Network" node the same way, and switches
+Each switch sits centred over the switches under it, so the top of the tree is at the top in
+the middle. All lines are right angles in the gaps between nodes, so none crosses a node or a
+label. A switch with many switches under it lays them out in rows (CHILD_COLS per row), joined
+by a lane down the left that the link leaves the switch's left side for. Devices on no known switch sit under a "Network" node the same way, and switches
 with no known link to the others start new trees, also in rows.
 """
 
@@ -27,7 +28,8 @@ LIST_PAD = 4  # under the last row
 H_GAP = 34  # between neighbouring subtrees
 V_GAP = 76  # from the bottom of a node to the nodes under it
 LANE = 26  # left of a block of child rows, for the line joining them
-DROP_X = 20  # where lines meet a node: this far in from its left edge
+DROP_X = 20  # where a link goes into the top of a switch: this far in from its left edge
+SIDE = 16  # how far a link runs out of the side of a switch before turning down
 CHILD_COLS = 24  # most switches side by side under one switch
 ROOT_COLS = 24  # most separate trees side by side
 TARGET_ASPECT = 1.5  # width : height the map aims for, unless told the window's shape
@@ -181,29 +183,42 @@ def build(model, show_other=True, aspect=TARGET_ASPECT):
         hub.child_rows = _rows_of(hub.children, cols[1] if branch else cols[0])
         widths = [sum(c.tree_w for c in r) + H_GAP * (len(r) - 1) for r in hub.child_rows]
         lane = LANE if len(hub.child_rows) > 1 else 0
-        hub.tree_w = max([NODE_W] + [w + lane for w in widths])
+        hub.rows_w = max(widths) if widths else 0
+        # Room beside the node for the line out of its side, when it has switches under it.
+        own = NODE_W + (2 * SIDE if hub.children else 0)
+        hub.tree_w = max(own, hub.rows_w + lane)
         hub.tree_h = node_h(hub) + sum(V_GAP + max(c.tree_h for c in r) for r in hub.child_rows)
 
     def place(hub, x0, y, out):
-        # The node sits over the left of its children, so the line down from it is straight.
+        # The node sits centred over the switches under it (a tree, top in the middle). Its
+        # link down leaves from the side of its header and drops into the top of each switch
+        # under it: with one row of them, from the right side down to a rail over the row;
+        # with several rows, from the left side to a lane down the left joining their rails.
+        hub.tree_x = x0
         many = len(hub.child_rows) > 1
-        block_x = x0 + (LANE if many else 0)
-        hub.rect = Rect(block_x, y, NODE_W, node_h(hub))
-        hub.head = Rect(block_x, y, NODE_W, HEAD_H)
+        lane = LANE if many else 0
+        rows_x = x0 + lane + (hub.tree_w - lane - hub.rows_w) / 2
+        if hub.children:
+            node_x = rows_x + hub.rows_w / 2 - NODE_W / 2
+            node_x = min(max(node_x, x0 + (LANE if many else SIDE)),
+                         x0 + hub.tree_w - NODE_W - SIDE)
+        else:
+            node_x = x0 + (hub.tree_w - NODE_W) / 2
+        hub.rect = Rect(node_x, y, NODE_W, node_h(hub))
+        hub.head = Rect(node_x, y, NODE_W, HEAD_H)
         out.hubs.append(hub)
         for i, (d, port) in enumerate(hub.devices):
-            out.rows[d["id"]] = Rect(block_x, y + HEAD_H + i * ROW_H, NODE_W, ROW_H)
+            out.rows[d["id"]] = Rect(node_x, y + HEAD_H + i * ROW_H, NODE_W, ROW_H)
             out.row_hub[d["id"]] = hub
             out.row_port[d["id"]] = port
         if not hub.children:
             return
         top = hub.rect.bottom
-        stem_x = hub.rect.x + DROP_X
-        lane_x = x0 + LANE / 2
+        head_y = y + HEAD_H / 2
         rails = []
         for row in hub.child_rows:
             rail_y = top + V_GAP / 2
-            x = block_x
+            x = rows_x
             drops = []
             for child in row:
                 place(child, x, top + V_GAP, out)
@@ -219,22 +234,25 @@ def build(model, show_other=True, aspect=TARGET_ASPECT):
                     text = (text + "  ·  " if text else "") + speed_text(speed)
                 if text:
                     out.labels.append({"text": text, "x": drop + 7, "y": child.rect.y - 9,
-                                       "max_width": child.tree_w - DROP_X - 12, "kind": "link",
-                                       "child": child.id, "link": child.link})
+                                       "max_width": child.tree_x + child.tree_w - drop - 13,
+                                       "kind": "link", "child": child.id, "link": child.link})
                 x += child.tree_w + H_GAP
             rails.append((rail_y, drops))
             top += V_GAP + max(c.tree_h for c in row)
-        # From the parent down to the first rail; later rails hang off the lane on the left.
-        out.lines.append({"kind": "rail", "points": [(stem_x, hub.rect.bottom),
-                                                     (stem_x, rails[0][0])], "hub": hub.id})
-        for i, (rail_y, drops) in enumerate(rails):
-            xs = drops + ([stem_x] if i == 0 else []) + ([lane_x] if many else [])
+        if many:
+            trunk_x = x0 + LANE / 2
+            out.lines.append({"kind": "rail", "points": [(hub.rect.x, head_y), (trunk_x, head_y),
+                                                         (trunk_x, rails[-1][0])], "hub": hub.id})
+        else:
+            trunk_x = hub.rect.right + SIDE
+            out.lines.append({"kind": "rail", "points": [(hub.rect.right, head_y),
+                                                         (trunk_x, head_y),
+                                                         (trunk_x, rails[0][0])], "hub": hub.id})
+        for rail_y, drops in rails:
+            xs = drops + [trunk_x]
             if max(xs) > min(xs):
                 out.lines.append({"kind": "rail", "points": [(min(xs), rail_y),
                                                              (max(xs), rail_y)], "hub": hub.id})
-        if many:
-            out.lines.append({"kind": "rail", "points": [(lane_x, rails[0][0]),
-                                                         (lane_x, rails[-1][0])], "hub": hub.id})
 
     def arrange(cols, root_cols):
         result = Layout()
