@@ -135,8 +135,11 @@ class SwitchesPage(QWidget):
         current = self.picker.currentData()
         self.picker.blockSignals(True)
         self.picker.clear()
-        for sw in sorted(model["switches"], key=lambda s: s["name"].lower()):
-            self.picker.addItem(sw["name"], sw["id"])
+        redundant = any(s.get("network") == "secondary" for s in model["switches"])
+        for sw in sorted(model["switches"], key=lambda s: (s.get("network") == "secondary",
+                                                           s["name"].lower())):
+            self.picker.addItem(sw["name"] + ("  (%s)" % sw["network"] if redundant and
+                                              sw.get("network") else ""), sw["id"])
         index = self.picker.findData(current)
         self.picker.setCurrentIndex(index if index >= 0 else 0)
         self.picker.blockSignals(False)

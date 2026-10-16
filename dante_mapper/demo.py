@@ -8,6 +8,7 @@ import time
 from .arc import SUBSCRIPTION_STATUS
 
 SELF_MAC = "a4:83:e7:00:00:99"
+SELF_MAC_2 = "a4:83:e7:00:01:99"  # this computer's second network card, on the secondary
 
 
 def _rx(names_and_sources, status=0x0009):
@@ -205,7 +206,7 @@ def raw():
     arp = {"192.168.10.70": "00:50:c2:70:00:70"}
     arp.update({"192.168.1.%d" % (20 + n): "00:0c:29:00:00:%02x" % n for n in range(1, 8)})
     now = time.time()
-    return {"interface": "192.168.10.99", "started": now, "finished": now, "devices": devices,
+    raw = {"interface": "192.168.10.99", "started": now, "finished": now, "devices": devices,
             "unica": unica, "switches": [foh, stage], "switch_errors": {}, "clock": clock,
             "arp": arp, "avb": avb,
             "interfaces": [{"name": "en0", "ip": "192.168.10.99", "netmask": "255.255.255.0",
@@ -217,6 +218,54 @@ def raw():
                       "192.168.1.22": "u6-lite-foh.venue.lan",
                       "192.168.1.27": "venue-gateway.venue.lan"},
             "gateways": ["192.168.1.27"], "heartbeat": []}
+    _add_secondary(raw)
+    return raw
+
+
+def _add_secondary(raw):
+    """The secondary (redundant) network: its own two switches, SW-FOH-B and SW-STAGE-B on
+    172.31.x (Dante's default secondary range), with the redundant devices' second ports.
+    AMP-FILL's secondary isn't plugged in; MILAN-AMP-1 is a Milan device with redundancy."""
+    secondary = {  # device: (secondary IP, secondary MAC, switch, port)
+        "FOH-CONSOLE": ("172.31.10.10", "00:1d:c1:10:00:11", "SW-FOH-B", 1),
+        "STAGEBOX-1": ("172.31.10.20", "00:1d:c1:20:00:21", "SW-STAGE-B", 1),
+        "AMP-MAIN-L": ("172.31.10.31", "00:1d:c1:31:01:01", "SW-STAGE-B", 3),
+        "AMP-MAIN-R": ("172.31.10.32", "00:1d:c1:31:01:02", "SW-STAGE-B", 4),
+        "AMP-SUB": ("172.31.10.33", "00:1d:c1:31:01:03", "SW-STAGE-B", 5),
+    }
+
+    def ports(n):
+        return {i: {"name": "Gi1/0/%d" % i, "speed": 1000, "up": True, "in_errors": 0}
+                for i in range(1, n + 1)}
+
+    foh_b = {"ip": "172.31.10.2", "name": "SW-FOH-B", "descr": "Managed gigabit switch",
+             "mac": "00:11:22:00:01:02", "ports": ports(10), "fdb": {}, "lldp": [
+                 {"local_if": 9, "chassis": "00:11:22:00:01:03", "port": "Gi1/0/9",
+                  "sys_name": "SW-STAGE-B", "addresses": ["172.31.10.3"]}]}
+    stage_b = {"ip": "172.31.10.3", "name": "SW-STAGE-B", "descr": "Managed gigabit switch",
+               "mac": "00:11:22:00:01:03", "ports": ports(10), "fdb": {}, "lldp": [
+                   {"local_if": 9, "chassis": "00:11:22:00:01:02", "port": "Gi1/0/9",
+                    "sys_name": "SW-FOH-B", "addresses": ["172.31.10.2"]}]}
+    by_name = {"SW-FOH-B": foh_b, "SW-STAGE-B": stage_b}
+    for d in raw["devices"].values():
+        if d["name"] in secondary:
+            ip, mac, switch, port = secondary[d["name"]]
+            d["ips"].append(ip)
+            raw["arp"][ip] = mac
+            by_name[switch]["fdb"][mac] = port
+    # The Milan amp's second AVB interface: the same entity, its own MAC, on the other card.
+    milan = next(e for e in raw["avb"]["entities"] if e["entity_name"] == "MILAN-AMP-1")
+    raw["avb"]["entities"].append(dict(milan, mac="00:1b:92:00:01:71", interface="en1"))
+    stage_b["fdb"]["00:1b:92:00:01:71"] = 7
+    foh_b["fdb"][SELF_MAC_2] = 2
+    for switch in (foh_b, stage_b):
+        switch["fdb"].update({m: 9 for m in ("00:11:22:00:01:02", "00:11:22:00:01:03")
+                              if m != switch["mac"]})
+        _config(switch, "M4250-10G2F-PoE+", access={1: (1, 2, 3, 4, 5, 6, 7, 8, 10)},
+                trunk={9: ()}, querier=(), poe=(125, 30))
+    raw["switches"] += [foh_b, stage_b]
+    raw["interfaces"].append({"name": "en1", "ip": "172.31.10.99", "netmask": "255.255.0.0",
+                              "mac": SELF_MAC_2})
 
 
 def large(switches=20, devices=270, shape="tree", seed=1):

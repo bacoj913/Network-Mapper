@@ -27,7 +27,7 @@ def _wait(app, condition, seconds):
 def _drawing_problems(win):
     problems = layout.check(win.view.map.layout)
     rows = win.view.map.rows
-    shown = {d["id"] for d in win.model["devices"]
+    shown = {d["id"] for d in topology.network_model(win.model, win.network_view)["devices"]
              if win.act_other.isChecked() or d["kind"] not in layout.HIDDEN_KINDS}
     missing = shown - set(rows)
     if missing:

@@ -19,7 +19,8 @@ import time
 from PySide6.QtCore import QEvent, QSettings, QSize, QSortFilterProxyModel, Qt, QTimer, Signal
 from PySide6.QtGui import (QAction, QColor, QIcon, QImage, QKeySequence, QPainter, QPixmap,
                            QStandardItem, QStandardItemModel)
-from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QDialog,
+from PySide6.QtWidgets import (QAbstractItemView, QApplication, QButtonGroup, QCheckBox,
+                               QDialog,
                                QDialogButtonBox, QDockWidget, QDoubleSpinBox, QFileDialog,
                                QFormLayout, QFrame, QHBoxLayout, QInputDialog, QLabel,
                                QLineEdit, QMenu,
@@ -291,6 +292,32 @@ class MainWindow(QMainWindow):
         self.find_bar.step.connect(self._find_step)
         self.find_bar.closed.connect(self._find_closed)
         self.view.set_overlay(self.find_bar)
+        # Primary | Secondary | Both: which network the map shows, when there's a secondary.
+        self.net_switch = QFrame(self.view)
+        self.net_switch.setFrameShape(QFrame.StyledPanel)
+        self.net_switch.setAutoFillBackground(True)
+        row = QHBoxLayout(self.net_switch)
+        row.setContentsMargins(3, 3, 3, 3)
+        row.setSpacing(2)
+        self.net_buttons = {}
+        group = QButtonGroup(self.net_switch)
+        self.network_view = self.settings.value("network_view", "primary")
+        for key, text, tip in (("primary", "Primary", "The primary network"),
+                               ("secondary", "Secondary", "The secondary (redundant) network"),
+                               ("both", "Both", "Both networks, each device once")):
+            button = QToolButton()
+            button.setText(text)
+            button.setToolTip(tip)
+            button.setCheckable(True)
+            button.setAutoRaise(True)
+            button.setFocusPolicy(Qt.NoFocus)
+            button.setChecked(key == self.network_view)
+            button.clicked.connect(lambda _=False, k=key: self.show_network(k))
+            group.addButton(button)
+            row.addWidget(button)
+            self.net_buttons[key] = button
+        self.net_switch.hide()
+        self.view.set_overlay_left(self.net_switch)
         self.find_matches, self.find_at = [], -1
 
         self.devices_model = QStandardItemModel()
@@ -497,8 +524,7 @@ class MainWindow(QMainWindow):
         for act in (self.act_rescan, self.act_settings):
             tb.addAction(act)
         tb.addSeparator()
-        for act in (self.act_fit, self.act_zoom_in, self.act_zoom_out, self.act_find):
-            tb.addAction(act)
+        tb.addAction(self.act_find)  # zoom: the buttons at the map's top right, and View
         tb.addSeparator()
         for act in (self.act_other, self.act_labels):
             tb.addAction(act)
@@ -660,7 +686,9 @@ class MainWindow(QMainWindow):
         self.settings.setValue("show_other", self.act_other.isChecked())
         self.settings.setValue("show_labels", self.act_labels.isChecked())
         aspect = self.view.aspect()
-        self.view.map.show_model(self.model, self.colors, show_other=self.act_other.isChecked(),
+        self.net_switch.setVisible(topology.has_secondary(self.model))
+        self.view.map.show_model(topology.network_model(self.model, self.network_view),
+                                 self.colors, show_other=self.act_other.isChecked(),
                                  show_labels=self.act_labels.isChecked(), aspect=aspect)
         self.view.laid_out_for = aspect
         self.view.make_room()  # the map may have changed size
@@ -672,12 +700,15 @@ class MainWindow(QMainWindow):
     def _fill_devices(self):
         m = self.devices_model
         m.clear()
+        redundant = topology.has_secondary(self.model)
         m.setHorizontalHeaderLabels(["Name", "Type", "Model", "IP", "MAC", "Switch", "Port",
-                                     "VLAN", "Speed", "Channels", "Rate", "Clock", "Power"])
+                                     "VLAN", "Speed"] + (["Secondary"] if redundant else []) +
+                                    ["Channels", "Rate", "Clock", "Power"])
         switches = {s["id"]: s["name"] for s in self.model["switches"]}
         severity = self._severity()
         for d in self.model["devices"]:
-            a = d["attachments"][0] if d["attachments"] else {}
+            a = topology.primary_attachment(d)
+            second = next((x for x in d["attachments"] if x.get("network") == "secondary"), None)
             clock = d.get("clock") or {}
             u = d.get("unica") or {}
             power = "Standby" if u.get("standby") is True else "On" if u.get("standby") is \
@@ -689,6 +720,9 @@ class MainWindow(QMainWindow):
                 ", ".join(d.get("ips") or []), ", ".join(d.get("macs") or []),
                 switches.get(a.get("switch"), ""), a.get("port") or "",
                 _vlan_text(a), L.speed_text(a.get("speed")),
+            ] + ([("%s %s" % (switches.get(second["switch"], ""), second["port"])) if second
+                  else ("seen" if "secondary" in (d.get("networks") or []) else "")]
+                 if redundant else []) + [
                 "%s × %s" % (d["tx_count"], d["rx_count"]) if d.get("tx_count") is not None
                 else "",
                 str(d["sample_rate"]) if d.get("sample_rate") else "",
@@ -909,6 +943,14 @@ class MainWindow(QMainWindow):
         elif link.startswith("switch:"):
             self.show_switch(link[len("switch:"):])
 
+    def show_network(self, network):
+        """Show the primary or the secondary network on the map, or both."""
+        self.network_view = network
+        self.settings.setValue("network_view", network)
+        for key, button in self.net_buttons.items():
+            button.setChecked(key == network)
+        self._redraw(fit=True)
+
     # --- find (Ctrl/Cmd+F) -----------------------------------------------------------------
 
     def find(self):
@@ -999,7 +1041,9 @@ class MainWindow(QMainWindow):
         if d["kind"] == "self":
             chips.append(self._chip("The computer running this map", S["self"]))
         switches = {s["id"]: s["name"] for s in self.model["switches"]}
-        ports = "<br>".join("%s %s%s%s" % (
+        redundant = topology.has_secondary(self.model)
+        ports = "<br>".join("%s%s %s%s%s" % (
+            ("%s: " % (a.get("network") or "?").capitalize()) if redundant else "",
             esc(switches.get(a["switch"], a["switch"])), esc(a["port"]),
             " · " + L.speed_text(a["speed"]) if a.get("speed") else "",
             " · <span style='color:%s'>%d errors</span>" % (S["error"], a["in_errors"])

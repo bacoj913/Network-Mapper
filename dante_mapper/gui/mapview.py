@@ -366,7 +366,8 @@ class MapView(QGraphicsView):
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self._press = None
-        self.overlay = None  # a widget kept at the top right (the window's find box)
+        self.overlay = None  # a widget kept at the top right, under the zoom buttons (find)
+        self.overlay_left = None  # one kept at the top left (the network switch)
         self.buttons = QFrame(self)
         self.buttons.setObjectName("zoomButtons")
         self.buttons.setFrameShape(QFrame.StyledPanel)
@@ -490,15 +491,24 @@ class MapView(QGraphicsView):
         self.overlay = widget
         self._place_overlays()
 
+    def set_overlay_left(self, widget):
+        self.overlay_left = widget
+        self._place_overlays()
+
     def _place_overlays(self):
+        # Zoom buttons at the top right, the find box under them, the network switch top left.
         self.buttons.adjustSize()
-        self.buttons.move(self.width() - self.buttons.width() - 12,
-                          self.height() - self.buttons.height() - 12)
+        self.buttons.move(self.width() - self.buttons.width() - 12, 12)
         self.buttons.raise_()
         if self.overlay is not None:
             self.overlay.adjustSize()
-            self.overlay.move(self.width() - self.overlay.width() - 12, 12)
+            self.overlay.move(self.width() - self.overlay.width() - 12,
+                              12 + self.buttons.height() + 8)
             self.overlay.raise_()
+        if self.overlay_left is not None:
+            self.overlay_left.adjustSize()
+            self.overlay_left.move(12, 12)
+            self.overlay_left.raise_()
 
     def _check_shape(self):
         if self.auto_fit and self.laid_out_for and \

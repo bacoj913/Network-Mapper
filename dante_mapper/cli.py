@@ -134,7 +134,8 @@ class State:
                     duration=self.args.duration, unica_user=self.args.unica_user,
                     unica_password=self.args.unica_password,
                     read_unica_state=not self.args.no_unica_state,
-                    find_avb=not self.args.no_avb, sweep=not self.args.no_sweep, log=self.say)
+                    find_avb=not self.args.no_avb, sweep=not self.args.no_sweep, log=self.say,
+                    secondary=getattr(self.args, "secondary", None))
             self.model = topology.build(raw)
             self.say("Map ready: %d devices, %d switches, %d flows, %d issues" % (
                 len(self.model["devices"]), len(self.model["switches"]),
@@ -219,7 +220,8 @@ def make_handler(state, token=None):
 
 def options_from(args):
     """The app's scan settings from the command line (see engine.DEFAULTS)."""
-    return {"interface": args.interface or "", "switches": list(args.switch),
+    return {"interface": args.interface or "", "secondary": args.secondary or "",
+            "switches": list(args.switch),
             "duration": args.duration, "unica_user": args.unica_user,
             "unica_password": args.unica_password, "unica_state": not args.no_unica_state,
             "avb": not args.no_avb, "sweep": not args.no_sweep, "demo": args.demo,
@@ -230,6 +232,8 @@ def main(argv=None):
     parser = argparse.ArgumentParser(prog="dante_mapper", description="Network Mapper")
     parser.add_argument("--interface", help="IPv4 address or name of the network card to "
                         "scan (default: every network card)")
+    parser.add_argument("--secondary", help="the network card (name or IPv4 address) on the "
+                        "secondary (redundant) network, if it isn't found by itself")
     parser.add_argument("--switch", action="append", default=[],
                         help="managed switch to read over SNMP v2c: IP or IP@community. "
                         "Repeat for each switch")

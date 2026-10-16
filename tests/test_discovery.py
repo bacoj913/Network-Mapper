@@ -445,8 +445,9 @@ class TopologyAvbTest(unittest.TestCase):
         amp = self.devices["avb-milan-amp-1"]
         self.assertEqual(amp["protocols"], ["Milan"])
         self.assertEqual(amp["identify"], ["avb"])
-        self.assertEqual([(a["switch"], a["if"]) for a in amp["attachments"]],
-                         [("sw-192-168-10-3", 7)])
+        # Milan redundancy: one device, on each network's switch.
+        self.assertEqual([(a["switch"], a["if"], a["network"]) for a in amp["attachments"]],
+                         [("sw-192-168-10-3", 7, "primary"), ("sw-172-31-10-3", 7, "secondary")])
         flow = [f for f in self.model["flows"] if f["transport"] == "avb"][0]
         self.assertEqual((flow["tx_name"], flow["rx_name"], len(flow["channels"])),
                          ("AVB-STAGEBOX", "MILAN-AMP-1", 2))
@@ -467,9 +468,10 @@ class TopologyAvbTest(unittest.TestCase):
         desk = self.devices["host-192-168-10-70"]
         self.assertEqual((desk["kind"], desk["name"]), ("other", "LIGHTING-DESK"))
         self.assertEqual(desk["services"], ["_http", "_osc"])
-        me = self.devices["host-192-168-10-99"]
+        me = self.devices["self"]  # one computer, with a card on each network
         self.assertEqual(me["kind"], "self")
-        self.assertEqual([a["if"] for a in me["attachments"]], [2])
+        self.assertEqual(sorted(me["ips"]), ["172.31.10.99", "192.168.10.99"])
+        self.assertEqual([a["if"] for a in me["attachments"]], [2, 2])
 
     def test_every_device_is_shown_on_its_own(self):
         # The venue's office network behind port 8: seven devices, each with its own row.
