@@ -4,11 +4,12 @@ links. Positions come from layout.py; this only draws them and handles the mouse
 import math
 
 from PySide6.QtCore import QEvent, QPoint, QPointF, QRectF, Qt, QTimer, Signal
-from PySide6.QtGui import QBrush, QFont, QFontMetrics, QPainter, QPainterPath, QPen
+from PySide6.QtGui import QBrush, QColor, QFont, QFontMetrics, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import (QFrame, QGraphicsItem, QGraphicsScene, QGraphicsSimpleTextItem,
                                QGraphicsView, QHBoxLayout, QToolButton)
 
 from .. import layout as L
+from . import theme
 
 GIGABIT = 1000
 ZOOMED_OUT = 0.5  # below this scale, text is too small to read: draw the overview instead
@@ -73,6 +74,15 @@ class HubItem(QGraphicsItem):
     def boundingRect(self):
         return self.rect.adjusted(-2, -2, 2, 2)
 
+    def _gear_color(self):
+        """The colour key of this node's kind: a router, access point or switch (managed or
+        not); None for the "Network" catch-all."""
+        if self.hub.cloud:
+            return None
+        if self.hub.gear is not None:
+            return theme.gear_color_key(self.hub.data.get("role"))
+        return "switch"
+
     def paint(self, p, option, widget=None):
         c = self.c
         lod = option.levelOfDetailFromTransform(p.worldTransform())
@@ -85,9 +95,16 @@ class HubItem(QGraphicsItem):
         hr = QRectF(self.rect.x(), self.rect.y(), self.rect.width(), L.HEAD_H)
         head = QPainterPath()
         head.addRoundedRect(hr, 6, 6)
-        p.fillPath(head, c["node_head"])
+        kind = self._gear_color()
+        fill = c["node_head"]
+        if kind:  # routers, switches and access points each tinted their own colour
+            tint = c[kind]
+            fill = QColor(*(round(a * 0.8 + b * 0.2) for a, b in (
+                (fill.red(), tint.red()), (fill.green(), tint.green()),
+                (fill.blue(), tint.blue()))))
+        p.fillPath(head, fill)
         if self.hub.devices:
-            p.fillRect(QRectF(hr.x(), hr.bottom() - 8, hr.width(), 8), c["node_head"])
+            p.fillRect(QRectF(hr.x(), hr.bottom() - 8, hr.width(), 8), fill)
         pen = QPen(c["accent"] if self.selected else c["node_border"], 2 if self.selected else 1)
         p.setPen(pen)
         p.setBrush(Qt.NoBrush)
@@ -101,8 +118,8 @@ class HubItem(QGraphicsItem):
         # Title and subtitle.
         x = hr.x() + 12
         width = hr.width() - 24
-        if self.hub.gear is not None:  # its kind's colour, like a device row's stripe
-            p.fillRect(QRectF(hr.x() + 1, hr.y() + 6, 3, hr.height() - 12), c["network"])
+        if kind:  # its kind's colour, like a device row's stripe
+            p.fillRect(QRectF(hr.x() + 1, hr.y() + 6, 3, hr.height() - 12), c[kind])
         if self.gm:
             f = QFont()
             f.setPixelSize(13)
@@ -247,7 +264,8 @@ class RowItem(QGraphicsItem):
         if any(x in ("Milan", "AVB") for x in d.get("protocols") or []):
             tag, color = ("M" if "Milan" in d["protocols"] else "AVB"), c["avb"]
         elif d["kind"] == "network":
-            tag, color = ROLE_TAGS.get(d.get("role"), "Net"), c["network"]
+            tag, color = ROLE_TAGS.get(d.get("role"), "Net"), c[theme.gear_color_key(
+                d.get("role"))]
         if tag:
             f2 = QFont(f)
             f2.setPixelSize(9)

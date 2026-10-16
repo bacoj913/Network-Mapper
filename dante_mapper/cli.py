@@ -24,7 +24,7 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from . import arc, avb, demo, netif, topology, unica
+from . import arc, avb, demo, netif, routes, topology, unica
 
 IDENTIFY_SECONDS = 10
 
@@ -107,6 +107,22 @@ class State:
         self.say("Identify %s (%s)" % (device["name"], ", ".join(done)))
         return "%s is flashing (%s)%s" % (device["name"], ", ".join(done),
                                          "; " + "; ".join(errors) if errors else "")
+
+    def route(self, request):
+        """Connect or clear one receive channel or stream, as the routing grid asks:
+        {"rx", "rx_channel", "tx", "tx_channel", "on"}. Returns what was done."""
+        if not self.model:
+            raise ValueError("no map yet")
+        action = routes.plan(self.model, str(request.get("rx")), str(request.get("rx_channel")),
+                             request.get("tx") and str(request["tx"]),
+                             request.get("tx_channel") and str(request["tx_channel"]),
+                             bool(request.get("on", True)))
+        if not self.args.demo:
+            routes.send(action, netif.find)
+        routes.apply(self.model, action)
+        self.model["generated"] = time.time()  # a changed map: the window takes it again
+        self.say("Routing: %s" % action["text"])
+        return action["text"]
 
     def _quietly(self, call, *args):
         try:
@@ -209,6 +225,11 @@ def make_handler(state, token=None):
             elif self.path == "/api/quit":
                 self._json({"ok": True})
                 state.quit()
+            elif self.path == "/api/route":
+                try:
+                    self._json({"ok": True, "message": state.route(request)})
+                except (ValueError, avb.AvbError, arc.ArcError, OSError) as err:
+                    self._json({"ok": False, "message": str(err)}, 400)
             elif self.path == "/api/identify":
                 try:
                     self._json({"ok": True, "message": state.identify(str(request.get("device")))})

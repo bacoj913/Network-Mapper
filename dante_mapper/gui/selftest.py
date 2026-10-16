@@ -5,13 +5,14 @@ QT_QPA_PLATFORM=offscreen on a machine without a screen."""
 
 import copy
 import json
+import os
 import tempfile
 import time
 
-from PySide6.QtCore import QCoreApplication, QSettings, Qt
-from PySide6.QtGui import QColor, QFontDatabase
+from PySide6.QtCore import QCoreApplication, QPointF, QSettings, Qt
+from PySide6.QtGui import QColor, QFontDatabase, QMouseEvent
 
-from .. import classic, demo, engine, layout, topology
+from .. import classic, demo, engine, layout, routes, topology
 from . import logpage, mapview, routing, theme, window as W
 
 
@@ -138,14 +139,20 @@ def _try_workspaces(app, win, report):
     app.processEvents()
     if not win.details_dock.isVisible():
         problems.append("selecting a device didn't show Details")
-    saved = dict(win.workspace_now(), page=3)
+    win.view.backgroundClicked.emit()  # a click off it
+    app.processEvents()
+    if win.details_dock.isVisible() or win.selected:
+        problems.append("clicking off the device left Details showing")
+    win.select("device", device["id"])
+    app.processEvents()
+    saved = dict(win.workspace_now(), page="Switches")
     win.settings.setValue("workspaces", json.dumps({"Mine": saved}))
     win.use_workspace("Default")
     win.use_workspace("Mine")
     app.processEvents()
-    report["workspace"] = [win.tabs.currentIndex(), win.status_dock.isVisible(),
+    report["workspace"] = [W.PAGES[win.tabs.currentIndex()], win.status_dock.isVisible(),
                            win.details_dock.isVisible()]
-    if report["workspace"] != [3, False, True]:
+    if report["workspace"] != ["Switches", False, True]:
         problems.append("saved workspace came back as %s" % report["workspace"])
     win.use_workspace("Default")
     app.processEvents()
@@ -182,6 +189,7 @@ def _try_routing(app, win, report, png):
     if [ch for d, ch in grid.rows if grid.names[d] == "AMP-FILL" and ch]:
         problems.append("routing grid: AMP-FILL didn't close to one row")
     grid.set_all(True)
+    problems += _try_route_click(app, win, report)
     win.grab().save(png.replace(".png", "-flows.png"))
     win.tabs.setCurrentIndex(0)
     return problems
@@ -240,6 +248,82 @@ def _try_log(app, win, report, png):
     return problems
 
 
+def _try_gear_colors(win, report):
+    """Routers, switches and access points each in their own colour on the map."""
+    kinds = {}
+    for item in win.view.map.items():
+        if isinstance(item, mapview.HubItem):
+            kinds[item.hub.data["name"]] = item._gear_color()
+    if isinstance(win.view.map.layout, classic.ClassicLayout):
+        # The classic style draws routers and access points as rows, tagged in their colour.
+        for d in win.model["devices"]:
+            if d["kind"] == "network":
+                kinds[d["name"]] = theme.gear_color_key(d.get("role"))
+    report["gear_colors"] = {k: kinds.get(k) for k in (
+        "venue-gateway.venue.lan", "SW-FOH", "u6-lite-foh.venue.lan")}
+    if list(report["gear_colors"].values()) != ["router", "switch", "access_point"]:
+        return ["map: router / switch / access point colours are %s" % report["gear_colors"]]
+    return []
+
+
+def _try_sidebar(app, win, report):
+    """The sidebar: its sections, a device in it goes to the map, a group shows only its
+    devices on every page, and it hides with View → Sidebar."""
+    problems = []
+    bar = win.sidebar
+    titles = [bar.topLevelItem(i).text(0).split("  ")[0] for i in range(bar.topLevelItemCount())]
+    if titles != ["PROBLEMS", "GROUPS", "DEVICES", "SWITCHES AND ROUTERS"]:
+        problems.append("sidebar sections: %s" % titles)
+    devices = bar.sections["devices"]
+    items = [devices.child(i).child(j) for i in range(devices.childCount())
+             for j in range(devices.child(i).childCount())]
+    amp = next((i for i in items if i.text(0) == "AMP-MAIN-L"), None)
+    if amp is None:
+        problems.append("sidebar: AMP-MAIN-L isn't under Devices")
+    else:
+        bar.itemClicked.emit(amp, 0)
+        app.processEvents()
+        if not win.selected or win._device(win.selected[1])["name"] != "AMP-MAIN-L":
+            problems.append("sidebar: clicking AMP-MAIN-L didn't select it")
+    # A group of two amplifiers: every page shows only them (and the network's own gear).
+    ids = [d["id"] for d in win.model["devices"] if d["name"] in ("AMP-MAIN-L", "AMP-MAIN-R")]
+    win._save_groups({"Mains": sorted(win.label_key(d) for d in win.model["devices"]
+                                      if d["id"] in ids)})
+    win._fill_issues()
+    group = next((bar.sections["groups"].child(i) for i in range(
+        bar.sections["groups"].childCount()) if bar.sections["groups"].child(i).text(0)
+        .startswith("Mains")), None)
+    if group is None:
+        problems.append("sidebar: the new group isn't listed")
+    else:
+        bar.itemClicked.emit(group, 0)
+        app.processEvents()
+        shown = sorted(win.devices_proxy.index(r, 0).data()
+                       for r in range(win.devices_proxy.rowCount()))
+        report["group_devices"] = shown
+        if shown != ["AMP-MAIN-L", "AMP-MAIN-R"]:
+            problems.append("group Mains: the Devices page shows %s" % shown)
+        rows = {win.routing_view.routing.names.get(d) for d, _ in win.routing_view.routing.rows}
+        if rows - {"AMP-MAIN-L", "AMP-MAIN-R"}:
+            problems.append("group Mains: Flows shows %s" % sorted(rows))
+        all_item = bar.sections["groups"].child(0)
+        bar.itemClicked.emit(all_item, 0)
+        app.processEvents()
+        if win.group is not None or win.devices_proxy.rowCount() < 10:
+            problems.append("All Devices didn't bring every device back")
+    win._save_groups({})
+    win._fill_issues()
+    win.act_sidebar.trigger()
+    app.processEvents()
+    hidden = not win.status_dock.isVisible()
+    win.act_sidebar.trigger()
+    app.processEvents()
+    report["sidebar_toggle"] = [hidden, win.status_dock.isVisible()]
+    if report["sidebar_toggle"] != [True, True]:
+        problems.append("View → Sidebar: %s" % report["sidebar_toggle"])
+    return problems
+
+
 def _try_networks(app, win, report):
     """The View menu's networks: choosing one shows it once, and only it is ticked."""
     problems = []
@@ -257,6 +341,123 @@ def _try_networks(app, win, report):
     finally:
         del win.show_network
     report["networks_menu"] = not problems
+    return problems
+
+
+def _try_route_click(app, win, report):
+    """A click between two channels in the routing grid subscribes one to the other (on the
+    demo network, through the engine like a real one); a second click clears it."""
+    problems = []
+    grid = win.routing_view.routing
+
+    def find():
+        row = next((i for i, (d, ch) in enumerate(grid.rows)
+                    if grid.names.get(d) == "AMP-FILL" and ch == "In 2"), None)
+        col = next((i for i, (d, ch) in enumerate(grid.cols)
+                    if grid.names.get(d) == "FOH-CONSOLE" and ch == "L"), None)
+        return row, col
+
+    def wait(want):
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            app.processEvents()
+            row, col = find()
+            if row is not None and col is not None and \
+                    bool(grid.data(grid.index(row, col), routing.MARK_ROLE)) == want:
+                return True
+            time.sleep(0.05)
+        return False
+
+    results = []
+    for want in (True, False):
+        row, col = find()
+        if row is None or col is None:
+            problems.append("routing grid: no AMP-FILL In 2 / FOH-CONSOLE L to click")
+            break
+        win.routing_view.clicked.emit(grid.index(row, col))
+        results.append(wait(want))
+    report["route_click"] = results
+    if results != [True, True]:
+        problems.append("routing grid: clicking AMP-FILL In 2 × FOH-CONSOLE L gave %s"
+                        % results)
+    if not any("AMP-FILL In 2 ← FOH-CONSOLE L" in e["text"] for e in win.log_page.entries):
+        problems.append("routing change isn't in the Log")
+    return problems
+
+
+def _try_connections(app, win, report, png):
+    """The Connections page: talkers left, listeners right, a line per flow; in Channels
+    mode a line per channel, and a drag from a talker's channel to a listener's connects."""
+    problems = []
+    page = win.connections_page
+    canvas = page.canvas
+    win.tabs.setCurrentWidget(page)
+    app.processEvents()
+    page.mode_buttons[0].click()
+    app.processEvents()
+    flows = sum(1 for f in win.model["flows"]
+                if any(c.device["id"] == f["tx"] for c in canvas.talkers) and
+                any(c.device["id"] == f["rx"] for c in canvas.listeners))
+    report["connections"] = [len(canvas.talkers), len(canvas.listeners), len(canvas.lines)]
+    if not canvas.talkers or not canvas.listeners or len(canvas.lines) != flows:
+        problems.append("Connections: %s for %d flows" % (report["connections"], flows))
+    win.grab().save(png.replace(".png", "-connections.png"))
+    page.mode_buttons[1].click()
+    app.processEvents()
+    if len(canvas.lines) <= flows:  # some flows carry several channels
+        problems.append("Connections, Channels mode: only %d lines" % len(canvas.lines))
+    asked = []
+    canvas.routeRequested.disconnect()
+    canvas.routeRequested.connect(lambda *a: asked.append(a))
+    foh = next(c for c in canvas.talkers if c.device["name"] == "FOH-CONSOLE")
+    fill = next(c for c in canvas.listeners if c.device["name"] == "AMP-FILL")
+    canvas.drag = (foh, "L")
+    target = QPointF(fill.rect.center().x(), fill.channel_y("In 3", True))
+    canvas.mouseReleaseEvent(QMouseEvent(QMouseEvent.MouseButtonRelease, target, target,
+                                         Qt.LeftButton, Qt.NoButton, Qt.NoModifier))
+    canvas.routeRequested.disconnect()
+    canvas.routeRequested.connect(win.route)
+    if asked != [(fill.device["id"], "In 3", foh.device["id"], "L", True)]:
+        problems.append("Connections: dragging FOH-CONSOLE L onto AMP-FILL In 3 asked %s"
+                        % asked)
+    win.grab().save(png.replace(".png", "-connections-channels.png"))
+    page.mode_buttons[0].click()
+    win.tabs.setCurrentIndex(0)
+    return problems
+
+
+def _try_routing_file(app, win, report):
+    """Save Routing, change a connection, Load Routing: back as it was."""
+    problems = []
+    handle, path = tempfile.mkstemp(suffix=".json")
+    os.close(handle)
+    with open(path, "w") as f:
+        json.dump(routes.snapshot(win.model), f)
+    fill = next(d for d in win.model["devices"] if d["name"] == "AMP-MAIN-L")
+
+    def routed():
+        return any(f["rx"] == fill["id"] and any(c["rx"] == "In 1" for c in f["channels"])
+                   for f in win.model["flows"])
+
+    def wait(want):
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            app.processEvents()
+            if routed() == want:
+                return True
+            time.sleep(0.05)
+        return False
+
+    was = routed()
+    win.route(fill["id"], "In 1", None, None, False)
+    cleared = wait(False)
+    win.load_routing(path, ask=False)
+    back = wait(was)
+    report["routing_file"] = [was, cleared, back]
+    if not (was and cleared and back):
+        problems.append("Save / Load Routing: AMP-MAIN-L In 1 routed %s, cleared %s, back %s"
+                        % (was, cleared, back))
+    os.remove(path)
     return problems
 
 
@@ -291,13 +492,22 @@ def _try_toolbar_and_sorting(app, win, report):
     report["pages_off_centre"] = centre - win.width() // 2
     if abs(report["pages_off_centre"]) > 4:
         problems.append("page switcher %d px off centre" % report["pages_off_centre"])
-    ip_column = 3
+    model = win.devices_model
+    ip_column = next(c for c in range(model.columnCount())
+                     if model.horizontalHeaderItem(c).text() == "IP")
     win.devices_table.sortByColumn(ip_column, Qt.AscendingOrder)
     proxy = win.devices_proxy
     ips = [proxy.index(r, ip_column).data() for r in range(proxy.rowCount())]
     ips = [ip.split(",")[0] for ip in ips if ip]
     if ips != sorted(ips, key=lambda ip: ipaddress.ip_address(ip)):
         problems.append("IPs not in number order: %s" % ips[:6])
+    win.devices_table.sortByColumn(1, Qt.AscendingOrder)  # Status: errors first
+    first = proxy.index(0, 1).data() or ""
+    fill = next((proxy.index(r, 1).data() for r in range(proxy.rowCount())
+                 if proxy.index(r, 0).data() == "AMP-FILL"), "")
+    report["status_column"] = [first, fill]
+    if "error" not in first or "error" not in fill:
+        problems.append("Devices Status column: first %r, AMP-FILL %r" % (first, fill))
     win.devices_table.sortByColumn(0, Qt.AscendingOrder)
     return problems
 
@@ -423,10 +633,14 @@ def run(app, options, png):
         problems += _try_menus(win, report)
         problems += _try_audio_only(app, win, report)
         problems += _try_toolbar_and_sorting(app, win, report)
+        problems += _try_gear_colors(win, report)
+        problems += _try_sidebar(app, win, report)
         problems += _try_networks(app, win, report)
         problems += _try_log(app, win, report, png)
         problems += _try_placing(app, win, report)
         problems += _try_routing(app, win, report, png)
+        problems += _try_connections(app, win, report, png)
+        problems += _try_routing_file(app, win, report)
         problems += _try_workspaces(app, win, report)
         win.grab().save(png.replace(".png", "-find.png"))
         win.search_field.clear()

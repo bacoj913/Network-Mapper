@@ -22,6 +22,7 @@ class FakeEntity:
         self.milan = milan
         self.grandmaster = bytes.fromhex(grandmaster)
         self.identify_values = []
+        self.connects = []  # (connect?, listener uid) as asked
         self.counters = counters if counters is not None else {}
         self.sock = socket.socket(socket.AF_PACKET, socket.SOCK_RAW, socket.htons(avb.ETHERTYPE))
         self.sock.bind((ifname, avb.ETHERTYPE))
@@ -101,6 +102,22 @@ class FakeEntity:
                                                10 + len(body), self.entity_id) + controller + \
                         seq + body
                     self._send(src, reply)
+            elif pdu[0] == avb.SUBTYPE_ACMP and pdu[1] & 0x0F in (
+                    avb.ACMP_CONNECT_RX_COMMAND, avb.ACMP_DISCONNECT_RX_COMMAND) \
+                    and pdu[28:36] == self.entity_id:
+                # A controller binding (or unbinding) one of our stream inputs.
+                connect = pdu[1] & 0x0F == avb.ACMP_CONNECT_RX_COMMAND
+                uid = struct.unpack(">H", pdu[38:40])[0]
+                reply = bytearray(pdu[:56])
+                reply[1] = avb.ACMP_CONNECT_RX_RESPONSE if connect else \
+                    avb.ACMP_DISCONNECT_RX_RESPONSE
+                if uid > 1:
+                    reply[2] = (11 << 3) | (reply[2] & 0x07)  # no such stream input
+                elif uid == 0:
+                    self.bound_to = (pdu[20:28].hex(), struct.unpack(">H", pdu[36:38])[0]) \
+                        if connect else None
+                self.connects.append((connect, uid))
+                self._send(avb.ADP_ACMP_MULTICAST, bytes(reply))
             elif pdu[0] == avb.SUBTYPE_ACMP and pdu[1] & 0x0F == avb.ACMP_GET_RX_STATE_COMMAND \
                     and pdu[28:36] == self.entity_id:
                 reply = bytearray(pdu[:56])

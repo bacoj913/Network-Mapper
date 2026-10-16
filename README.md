@@ -43,9 +43,9 @@ Not sure which Mac? Apple menu → About This Mac: "Chip: Apple M…" is Apple S
 ## Using it
 
 At the top left, icon buttons (hover for their names): **Scan Settings**, **Rescan**,
-**Audio Only**, **Flash**. In the middle, the five pages (Network, Devices, Flows, Switches, Log;
-Ctrl/⌘ 1-5). At the right, the search field (Ctrl/⌘+F): on the map it finds a device, in
-Devices, Flows and Log it filters the table. Link Labels and zoom are under View. Tables sort
+**Audio Only**, **Flash**. In the middle, the six pages (Network, Devices, Flows, Connections, Switches,
+Log; Ctrl/⌘ 1-6). At the right, the search field (Ctrl/⌘+F): on the map it finds a device, in
+Devices, Flows, Connections and Log it filters what's shown. Link Labels and zoom are under View. Tables sort
 numbers as numbers (IP addresses, ports).
 
 The pages:
@@ -53,15 +53,36 @@ The pages:
 | Tab | |
 |---|---|
 | **Network** | Each switch is a node with its devices listed under it: name, port, status. Switches hang under the switch they connect to, as a tree with the top switch at the top in the middle: each link leaves the side of a switch and goes into the top of the switch under it, labelled with the ports and speed. The map is laid out in the shape of the window and scaled to fill it, and keeps fitting as you resize the window or rescan; once you zoom or move it, it stays where you put it until you press **Zoom to Fit** |
-| **Devices** | Every device in one table: type, model, IP, MAC, switch and port, speed, channels, sample rate, clock, power. Search box at the top; click a column to sort |
-| **Flows** | The routing grid, as in Dante Controller and Milan Manager: transmitters across the top, receivers down the side, each device opened into its channels (or AVB streams). A tick where a receive channel is subscribed to a transmit channel, green when the audio flows, amber or red when not; a dot where two devices' own rows meet says something is routed between them. Devices with routing come first. Click a device's name to close it to one row (or **Devices Only** for all of them); click a crosspoint for the details |
+| **Devices** | Every device in one table: **status** (its errors and warnings, coloured, each one on hover; sort by it to see the worst first), type, model, IP, MAC, switch and port, speed, channels, sample rate, clock (leader or follower, and an AVB / Milan device's media clock locked or unlocked, as Hive shows it), power. The search field filters it; click a column to sort |
+| **Flows** | The routing grid, as in Dante Controller and Milan Manager: transmitters across the top, receivers down the side, each device opened into its channels (or AVB streams). A tick where a receive channel is subscribed to a transmit channel, green when the audio flows, amber or red when not; a dot where two devices' own rows meet says something is routed between them. Devices with routing come first. Click where a receive channel meets a transmit channel to connect them, and again to disconnect, like Dante Controller and Milan Manager: a Dante subscription (ARC, to the receiver) or an AVB / Milan stream connection (ACMP `CONNECT_RX` / `DISCONNECT_RX`, to the listener). Each change goes in the Log. On a saved map it edits the map (offline editing; Save Map keeps it). Click a device's name to close it to one row (or **Devices Only** for all of them); click where two devices meet for the details |
+| **Connections** | Who sends to whom, like Milan Manager's overview: talkers down the left, listeners down the right, a line for each connection in its status colour, and two dots on each device for the primary and secondary network. **Streams** draws one line per pair of devices; **Channels** opens every device into its channels, one line each. In Channels, drag a talker's channel onto a listener's channel to connect them, and right-click a line to disconnect it. Hover a device to pick out its connections; click it, or a line, for the details |
 | **Log** | Every error and event, scan to scan: problems appearing and clearing (including what the devices report themselves), devices and switches going offline and coming back, the clock leader changing, switch ports' input errors and output discards going up, and Milan / AVB devices' own error counters going up (lost media lock, lost packets, late timestamps, link down, …). Each severity has its colour, on the row and on the event itself: red errors, amber warnings, blue information, green when a problem clears. Show all events, errors and warnings, or errors only; the search field filters it; click an entry to go to its device or switch. Export CSV saves what's shown. The last 1000 entries are kept between runs |
 | **Switches** | One switch at a time, sized to fit the window (a column nothing fills is hidden; long names shorten, with the full text on hover): every port with its description, what's plugged in, link and speed (half duplex flagged), **access or trunk**, **native (untagged) VLAN and tagged VLANs**, LAG, PoE, flow control, errors and drops; below, every VLAN with its untagged and tagged ports, IGMP snooping and querier |
 
-On the left, **Status** lists what's worth a look; click one to jump to the device or switch. On the right,
-**Details** shows whatever you select: a device (with every subscription), a switch (model,
-firmware, VLANs, trunks, every port in use with its VLANs, and a link to its Switches tab) or a
-flow. Selecting a device also tints the devices it sends to and receives from.
+On the left, the **sidebar**, for getting around (like Finder's or Mail's). Each section folds
+away with a click on its heading, and the whole sidebar hides with the toolbar's sidebar button
+or View → Sidebar (⌃⌘S on a Mac, Ctrl+Alt+S on Windows):
+
+- **Problems**: what's worth a look, each in its severity's colour; click one to go to it.
+- **Groups**: your quick-select groups. Pick one and every page (the map, Devices, Flows) shows
+  only its devices; **All Devices** shows everything again. Make a group with a right-click here
+  (**New Group…**) or on a device (**Groups → New Group with This Device…**), and add or take
+  devices out from a device's **Groups** menu. Groups are kept by MAC, like labels.
+- **Devices**: every device, by type; click one to find it on the map.
+- **Switches and Routers**: a switch opens its ports and VLANs; a router or access point is
+  selected on the map.
+
+On the right, **Details** shows whatever you select: a device (with every subscription), a switch
+(model, firmware, VLANs, trunks, every port in use with its VLANs, and a link to its Switches
+tab) or a flow. Selecting a device also tints the devices it sends to and receives from; a click
+on the map's background puts Details away again.
+
+**Save Routing** and **Load Routing** (File menu) keep every connection in a file, like
+Milan Manager's network state: load it on another day, or after someone has changed things,
+and the app connects what differs and clears the channels the file's receivers shouldn't have
+(receivers the file doesn't name are left alone). It says first how many changes that is and
+which devices aren't on this network. On a saved map it edits the map: plan a show's routing
+offline, Save Map, and load it onto the real network later.
 
 On the map:
 
@@ -73,7 +94,7 @@ On the map:
 | ● red / amber | Something wrong with that device (see Status) |
 | ○ green / amber | Powersoft amplifier on / in standby |
 | **M** / **AVB** | A Milan / AVB device |
-| **Router** / **Wi-Fi AP** / **Switch** (pink) | The network's own gear: the router (this computer's default gateway), access points, unmanaged switches. Kept by Audio Only |
+| **Router** (pink) / **Switch** (steel blue) / **Wi-Fi AP** (terracotta) | The network's own gear: the router (this computer's default gateway), switches (managed or not) and access points, each in its own colour on its node and its tag. Kept by Audio Only |
 
 Getting around the map:
 

@@ -32,11 +32,14 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QButtonGroup, QC
                                QTableView, QTextBrowser, QToolBar, QToolButton, QVBoxLayout,
                                QWidget)
 
-from .. import __version__, engine, eventlog, layout as L, netif, topology
-from . import icons, logpage, mapview, routing, switches, theme
+from .. import __version__, engine, eventlog, layout as L, netif, routes, topology
+from . import connections, icons, logpage, mapview, routing, sidebar, switches, theme
 
 APP_NAME = "Network Mapper"
-PAGES = ("Network", "Devices", "Flows", "Switches", "Log")
+PAGES = ("Network", "Devices", "Flows", "Connections", "Switches", "Log")
+PLACEHOLDERS = {"Network": "Find a device", "Devices": "Filter devices", "Flows": "Filter flows",
+                "Connections": "Filter devices", "Switches": "Find a device",
+                "Log": "Filter the log"}
 HELP_URL = "https://github.com/bacoj913/Network-Mapper"
 KIND_NAMES = {"dante": "Dante", "amplifier": "Amplifier", "avb": "AVB", "other": "Other",
               "network": "Network gear",
@@ -70,6 +73,15 @@ def dot_icon(color, size=10):
     p.drawEllipse(1, 1, size - 2, size - 2)
     p.end()
     return QIcon(pix)
+
+
+def _media_clock(device):
+    """An AVB / Milan device's media clock: "Locked" or "Unlocked", from its clock domain's
+    counters (locked more often than unlocked: locked now), as Hive shows it; "" if unknown."""
+    clock = ((device.get("avb") or {}).get("counters") or {}).get("clock") or {}
+    if "locked" not in clock or "unlocked" not in clock:
+        return ""
+    return "Locked" if clock["locked"] > clock["unlocked"] else "Unlocked"
 
 
 def _avb_error_counts(counters):
@@ -241,9 +253,9 @@ SORT_ROLE = Qt.UserRole + 5
 STATE_VERSION = 2  # of the saved window layout
 # Built-in workspaces: which panels, and which page.
 WORKSPACES = {
-    "Default": {"status": True, "details": True, "page": 0},
-    "Map Only": {"status": False, "details": False, "page": 0},
-    "Troubleshooting": {"status": True, "details": True, "page": 1},
+    "Default": {"status": True, "details": True, "page": "Network"},
+    "Map Only": {"status": False, "details": False, "page": "Network"},
+    "Troubleshooting": {"status": True, "details": True, "page": "Devices"},
 }
 
 
@@ -270,6 +282,7 @@ def device_text(device, switch_names):
 class MainWindow(QMainWindow):
     engineReady = Signal(object, str)
     flashDone = Signal(str)  # from the thread that sent the identify
+    routeDone = Signal(bool, str)  # from the thread that sent a routing change
 
     def __init__(self, options):
         super().__init__()
@@ -297,6 +310,7 @@ class MainWindow(QMainWindow):
         self._build()
         self.engineReady.connect(self._engine_ready)
         self.flashDone.connect(lambda message: self.details.show_note(message))
+        self.routeDone.connect(self._route_done)
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.poll)
         self.timer.start(700)
@@ -318,7 +332,7 @@ class MainWindow(QMainWindow):
         self.view = mapview.MapView()
         self.view.deviceClicked.connect(lambda i: self.select("device", i))
         self.view.hubClicked.connect(lambda i: self.select("hub", i))
-        self.view.backgroundClicked.connect(lambda: self.select(None, None))
+        self.view.backgroundClicked.connect(self._clicked_off)
         self.view.deviceMenu.connect(self._device_menu)
         self.view.hubMenu.connect(self._hub_menu)
         self.view.backgroundMenu.connect(self._background_menu)
@@ -369,6 +383,13 @@ class MainWindow(QMainWindow):
         self.routing_view = routing.RoutingView()
         self.routing_view.clicked.connect(self._routing_clicked)
 
+        # Connections: talkers left, listeners right, a line for each connection.
+        self.connections_page = connections.ConnectionsPage()
+        canvas = self.connections_page.canvas
+        canvas.deviceClicked.connect(lambda i: self.select("device", i))
+        canvas.flowClicked.connect(self._connection_clicked)
+        canvas.routeRequested.connect(self.route)
+
         self.switches_page = switches.SwitchesPage(self._table)
         self.switches_page.deviceMenu.connect(self._device_menu)
         self.switches_page.deviceActivated.connect(
@@ -393,20 +414,26 @@ class MainWindow(QMainWindow):
         self.tabs.addTab(self.view, "Network")
         self.tabs.addTab(self.devices_table, "Devices")
         self.tabs.addTab(routing.RoutingPage(self.routing_view), "Flows")
+        self.tabs.addTab(self.connections_page, "Connections")
         self.tabs.addTab(self.switches_page, "Switches")
         self.tabs.addTab(self.log_page, "Log")
         self.setCentralWidget(self.tabs)
 
-        self.issues = QListWidget()
-        self.issues.setWordWrap(True)
-        self.issues.setAlternatingRowColors(True)
-        self.issues.itemClicked.connect(self._issue_clicked)
-        self.issues.setContextMenuPolicy(Qt.CustomContextMenu)
-        self.issues.customContextMenuRequested.connect(self._issues_menu)
-        dock = QDockWidget("Status", self)
-        dock.setObjectName("status")
-        dock.setTitleBarWidget(DockTitle(dock))
-        dock.setWidget(self.issues)
+        # The sidebar (left): problems, groups, devices and switches, to get around.
+        self.sidebar = sidebar.Sidebar(dot_icon)
+        self.sidebar.issueActivated.connect(self._issue_clicked)
+        self.sidebar.deviceActivated.connect(
+            lambda i: (self.tabs.setCurrentWidget(self.view), self.select("device", i, True)))
+        self.sidebar.switchActivated.connect(self.show_switch)
+        self.sidebar.groupChosen.connect(self.use_group)
+        self.sidebar.groupMenu.connect(self._group_menu)
+        self.sidebar.deviceMenu.connect(self._device_menu)
+        self.group = None  # the quick-select group shown, or None for every device
+        self._group_now = set()  # its devices' ids on this map
+        dock = QDockWidget("Sidebar", self)
+        dock.setObjectName("status")  # its name in saved layouts and workspaces
+        dock.setTitleBarWidget(QWidget())  # a source list needs no heading
+        dock.setWidget(self.sidebar)
         dock.setFeatures(QDockWidget.DockWidgetClosable)  # no floating off where it's lost
         self.addDockWidget(Qt.LeftDockWidgetArea, dock)
         self.status_dock = dock
@@ -421,7 +448,7 @@ class MainWindow(QMainWindow):
         dock.setFeatures(QDockWidget.DockWidgetClosable)  # no floating off where it's lost
         self.addDockWidget(Qt.RightDockWidgetArea, dock)
         self.details_dock = dock
-        self.resizeDocks([self.status_dock, self.details_dock], [300, 340], Qt.Horizontal)
+        self.resizeDocks([self.status_dock, self.details_dock], [260, 340], Qt.Horizontal)
 
         self._actions()
         self.mode_label = QLabel()
@@ -496,11 +523,20 @@ class MainWindow(QMainWindow):
     def _actions(self):
         a = self._action
         self.act_rescan = a("Rescan", self.rescan, QKeySequence.Refresh, tip="Scan again (F5)")
+        # The sidebar, shown and hidden like Finder's and Mail's (⌃⌘S on a Mac).
+        self.act_sidebar = self.status_dock.toggleViewAction()
+        self.act_sidebar.setText("Sidebar")
+        self.act_sidebar.setShortcut(QKeySequence("Meta+Ctrl+S" if sys.platform == "darwin"
+                                                  else "Ctrl+Alt+S"))
+        self.act_sidebar.setToolTip("Show or hide the sidebar (%s)" % (
+            "⌃⌘S" if sys.platform == "darwin" else "Ctrl+Alt+S"))
         self.act_settings = a("Scan Settings…", self.edit_settings, "Ctrl+,",
                               tip="Scan Settings: network cards, switches, what to look for")
         self.act_open = a("Open Map…", self.open_map, QKeySequence.Open)
         self.act_save = a("Save Map…", self.save_map, QKeySequence.Save)
         self.act_export = a("Export Picture…", self.export_picture, "Ctrl+E")
+        self.act_save_routing = a("Save Routing…", self.save_routing, "Ctrl+Shift+R")
+        self.act_load_routing = a("Load Routing…", self.load_routing, "Ctrl+Shift+L")
         self.act_quit = a("Quit", self.close, QKeySequence.Quit)
         self.act_quit.setMenuRole(QAction.QuitRole)
         self.act_fit = a("Zoom to Fit", self.view.fit, "Ctrl+0",
@@ -570,6 +606,9 @@ class MainWindow(QMainWindow):
         m.addAction(self.act_save)
         m.addAction(self.act_save_as)
         m.addSeparator()
+        m.addAction(self.act_save_routing)
+        m.addAction(self.act_load_routing)
+        m.addSeparator()
         m.addAction(self.act_export)
         m.addSeparator()
         m.addAction(self.act_quit)
@@ -616,7 +655,7 @@ class MainWindow(QMainWindow):
             m.addAction(act)
         m.addSeparator()
         self.panels_menu = m
-        m.addAction(self.status_dock.toggleViewAction())
+        m.addAction(self.act_sidebar)
         m.addAction(self.details_dock.toggleViewAction())
         self.toolbar_slot = m.addSeparator()
         m.addAction(self.act_full)
@@ -657,7 +696,8 @@ class MainWindow(QMainWindow):
         row.setContentsMargins(0, 0, 0, 0)
         row.setSpacing(4)
         self.tool_buttons = []
-        for act in (self.act_settings, self.act_rescan, None, self.act_audio, self.act_flash):
+        for act in (self.act_sidebar, None, self.act_settings, self.act_rescan, None,
+                    self.act_audio, self.act_flash):
             if act is None:
                 row.addSpacing(10)
                 continue
@@ -733,11 +773,13 @@ class MainWindow(QMainWindow):
         self.colors = theme.colors(self.dark)
         self.view.setBackgroundBrush(self.colors["map_bg"])
         c = {k: v.name() for k, v in self.colors.items()}
+        app.setStyleSheet(theme.stylesheet(c))  # one look for every standard widget
         text = c["text"]
         self.act_rescan.setIcon(icons.icon("refresh", text))
         self.act_settings.setIcon(icons.icon("settings", text))
         self.act_flash.setIcon(icons.icon("flash", text))
         self.act_audio.setIcon(icons.icon("audio", text))
+        self.act_sidebar.setIcon(icons.icon("sidebar", text))
         for button in self.tool_buttons:
             button.setStyleSheet(
                 "QToolButton#tool { border: none; border-radius: 6px; }"
@@ -755,6 +797,10 @@ class MainWindow(QMainWindow):
             " border-color: %(accent)s; }" % c)
         self.pages.setStyleSheet(segmented)
         self.net_switch.setStyleSheet(segmented.replace("padding: 4px 16px", "padding: 2px 10px"))
+        for button in self.connections_page.mode_buttons:
+            button.setStyleSheet(segmented.replace("padding: 4px 16px", "padding: 2px 12px"))
+        self.connections_page.canvas.colors = self.colors
+        self.connections_page.canvas.update()
         self.search_field.setStyleSheet(
             "QLineEdit#search { border: 1px solid %(border)s; border-radius: 6px;"
             " padding: 3px 6px; background: %(base)s; color: %(text)s; }"
@@ -903,6 +949,8 @@ class MainWindow(QMainWindow):
     def set_model(self, model):
         self.raw_model = model  # as scanned; self.model has your own labels on it
         self.model = self._labelled(model)
+        if self.group:
+            self._group_now = self.group_ids(self.group)
         self._redraw(fit=self.first_fit)
         self.first_fit = False
         self._fill_devices()
@@ -920,7 +968,8 @@ class MainWindow(QMainWindow):
         self.settings.setValue("show_flows", self.act_flows.isChecked())
         aspect = self.view.aspect()
         self.net_switch.setVisible(topology.has_secondary(self.model))
-        self.view.map.show_model(topology.network_model(self.model, self.network_view),
+        self.view.map.show_model(self._grouped(topology.network_model(self.model,
+                                                                       self.network_view)),
                                  self.colors, show_other=not self.act_audio.isChecked(),
                                  show_labels=self.act_labels.isChecked(),
                                  show_flows=self.act_flows.isChecked(), aspect=aspect)
@@ -935,13 +984,18 @@ class MainWindow(QMainWindow):
         m = self.devices_model
         m.clear()
         redundant = topology.has_secondary(self.model)
-        m.setHorizontalHeaderLabels(["Name", "Type", "Model", "IP", "MAC", "Switch", "Port",
+        m.setHorizontalHeaderLabels(["Name", "Status", "Type", "Model", "IP", "MAC", "Switch",
+                                     "Port",
                                      "VLAN", "Speed"] + (["Secondary"] if redundant else []) +
                                     ["Channels", "Rate", "Clock", "Power"])
         switches = {s["id"]: s["name"] for s in self.model["switches"]}
         severity = self._severity()
+        problems = {}
+        for issue in self.model["issues"]:
+            if issue.get("device") and issue["severity"] in ("error", "warning"):
+                problems.setdefault(issue["device"], []).append(issue)
         for d in self.model["devices"]:
-            if self.audio_only(d):
+            if self.audio_only(d) or (self.group is not None and d["id"] not in self._group_now):
                 continue
             a = topology.primary_attachment(d)
             second = next((x for x in d["attachments"] if x.get("network") == "secondary"), None)
@@ -949,8 +1003,15 @@ class MainWindow(QMainWindow):
             u = d.get("unica") or {}
             power = "Standby" if u.get("standby") is True else "On" if u.get("standby") is \
                 False else ("DMD" if u.get("dmd") else "") if u else ""
+            mine = problems.get(d["id"], [])
+            errors = sum(1 for i in mine if i["severity"] == "error")
+            warnings = len(mine) - errors
+            status = ", ".join(x for x in (
+                "%d error%s" % (errors, "" if errors == 1 else "s") if errors else "",
+                "%d warning%s" % (warnings, "" if warnings == 1 else "s") if warnings else "")
+                if x) or "OK"
             values = [
-                d["name"], "  ·  ".join(x for x in (d.get("role"), ", ".join(
+                d["name"], status, "  ·  ".join(x for x in (d.get("role"), ", ".join(
                     d.get("protocols") or [])) if x) or KIND_NAMES.get(d["kind"], ""),
                 " ".join(x for x in (d.get("manufacturer"), d.get("model")) if x),
                 ", ".join(d.get("ips") or []), ", ".join(d.get("macs") or []),
@@ -962,7 +1023,9 @@ class MainWindow(QMainWindow):
                 "%s × %s" % (d["tx_count"], d["rx_count"]) if d.get("tx_count") is not None
                 else "",
                 str(d["sample_rate"]) if d.get("sample_rate") else "",
-                ("★ Leader" if clock.get("role") == "leader" else "Follower") if clock else "",
+                " · ".join(x for x in (
+                    ("★ Leader" if clock.get("role") == "leader" else "Follower") if clock
+                    else "", _media_clock(d)) if x),
                 power,
             ]
             row = []
@@ -974,28 +1037,32 @@ class MainWindow(QMainWindow):
             sev = severity.get(d["id"])
             if sev:
                 row[0].setIcon(dot_icon(theme.STATUS[sev]))
+            row[1].setIcon(dot_icon(theme.STATUS[sev or "ok"]))
+            row[1].setForeground(QColor(theme.STATUS[sev or "ok"]))
+            row[1].setData("%d %s" % ({"error": 0, "warning": 1}.get(sev, 2), status), SORT_ROLE)
+            if mine:
+                row[1].setToolTip("\n".join(i["text"] for i in mine))
             m.appendRow(row)
         self.devices_table.resizeColumnsToContents()
 
     def _fill_flows(self):
-        self.routing_view.show_model(self.model)
+        self.routing_view.show_model(self._grouped(self.model))
+        self.connections_page.canvas.show_model(self._grouped(self.model), self.colors)
+
+    def _connection_clicked(self, index):
+        """A line on the Connections page: that flow's details."""
+        flow = self.connections_page.canvas.model["flows"][index]
+        for i, f in enumerate(self.model["flows"]):
+            if f is flow:
+                return self.select("flow", i)
 
     def _fill_issues(self):
-        self.issues.clear()
-        issues = self.model["issues"]
-        if not issues:
-            item = QListWidgetItem(dot_icon(theme.STATUS["ok"]), "No problems found")
-            self.issues.addItem(item)
-        for issue in issues:
-            color = theme.STATUS.get(issue["severity"], "#888")
-            item = QListWidgetItem(dot_icon(color), issue["text"])
-            item.setForeground(QColor(color))  # the problem itself in its severity's colour
-            item.setData(Qt.UserRole, issue.get("device"))
-            item.setData(Qt.UserRole + 1, issue.get("switch"))
-            item.setToolTip(issue["text"])
-            self.issues.addItem(item)
-        count = sum(1 for i in issues if i["severity"] in ("error", "warning"))
-        self.status_dock.setWindowTitle("Status  (%d)" % count if count else "Status")
+        """The sidebar: problems, groups, devices by type, switches."""
+        self.sidebar.show_model(
+            self.model, self._severity(),
+            lambda d: d.get("role") or KIND_NAMES.get(d["kind"], "Other"),
+            lambda d: not self.audio_only(d) and d["kind"] != "self",
+            {name: sorted(self.group_ids(name)) for name in self.groups()})
 
     def _severity(self):
         out = {}
@@ -1042,6 +1109,12 @@ class MainWindow(QMainWindow):
             self.details.show_html("%s → %s" % (f["tx_name"], f["rx_name"]), self._flow_html(f))
         self._highlight()
 
+    def _clicked_off(self):
+        """A click on the map's background: nothing selected, and Details put away (it comes
+        back with the next thing you select)."""
+        self.select(None, None)
+        self.details_dock.hide()
+
     def _highlight(self):
         if not self.selected or not self.model:
             self.view.map.highlight()
@@ -1072,21 +1145,126 @@ class MainWindow(QMainWindow):
         self.select("device", index.data(Qt.UserRole), center=True)
 
     def _routing_clicked(self, index):
-        """A crosspoint in the routing grid: the flow between those two devices, in Details."""
-        rx = self.routing_view.routing.rows[index.row()][0]
-        tx = self.routing_view.routing.cols[index.column()][0]
+        """A crosspoint in the routing grid. Between two channels (or streams): connect them,
+        or disconnect them if they're connected, like Dante Controller and Milan Manager.
+        Between devices: that flow's details."""
+        grid = self.routing_view.routing
+        rx, rx_channel = grid.rows[index.row()]
+        tx, tx_channel = grid.cols[index.column()]
+        if rx_channel is not None and tx_channel is not None:
+            on = not routes.connected(self.model, rx, rx_channel, tx, tx_channel)
+            self.route(rx, rx_channel, tx, tx_channel, on)
+            return
         for i, f in enumerate(self.model["flows"]):
             if f["rx"] == rx and f["tx"] == tx:
                 return self.select("flow", i)
         if self._device(rx):
             self.select("device", rx)
 
+    def route(self, rx, rx_channel, tx, tx_channel, on=True):
+        """Connect a receive channel (or stream in) to a transmit channel, or clear it. On a
+        saved map, this edits the map (offline editing); otherwise it goes to the device."""
+        try:
+            action = routes.plan(self.model, rx, rx_channel, tx, tx_channel, on)
+        except routes.RouteError as err:
+            return self._route_done(False, str(err))
+        if self.source or not self.engine:
+            routes.apply(self.raw_model, action)
+            self.set_model(self.raw_model)
+            return self._route_done(True, action["text"] + " (offline: Save Map to keep it)")
+        self.mode_label.setText("Routing: %s…" % action["text"])
+        request = {"rx": rx, "rx_channel": rx_channel, "tx": tx, "tx_channel": tx_channel,
+                   "on": on}
+
+        def work():
+            try:
+                self.routeDone.emit(True, self.engine.route(request))
+            except Exception as err:  # network errors, a helper that has gone
+                self.routeDone.emit(False, "%s: %s" % (action["text"], err))
+
+        threading.Thread(target=work, daemon=True).start()
+
+    # --- saving and loading the routing -------------------------------------------------
+
+    def save_routing(self):
+        """Every connection, to a file: load it back on another day (Milan Manager's network
+        state)."""
+        if not self.model:
+            return
+        path, _ = QFileDialog.getSaveFileName(self, "Save Routing", "routing.json",
+                                              "Routing files (*.json)")
+        if not path:
+            return
+        state = routes.snapshot(self.model)
+        try:
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump(state, f, indent=1)
+        except OSError as err:
+            QMessageBox.warning(self, APP_NAME, "Couldn't save %s:\n%s" % (path, err))
+            return
+        self._route_done(True, "saved %d connections to %s" % (len(state["routes"]),
+                                                               os.path.basename(path)))
+
+    def load_routing(self, path=None, ask=True):
+        """A saved routing, onto the network (or onto a saved map, offline): connects what
+        differs and clears what the file's receivers shouldn't have."""
+        if not self.model:
+            return
+        if not path:
+            path, _ = QFileDialog.getOpenFileName(self, "Load Routing", "",
+                                                  "Routing files (*.json)")
+        if not path:
+            return
+        try:
+            with open(path, encoding="utf-8") as f:
+                todo, missing = routes.changes_to_load(self.model, json.load(f))
+        except (OSError, ValueError) as err:
+            QMessageBox.warning(self, APP_NAME, "Couldn't load %s:\n%s" % (path, err))
+            return
+        connect = sum(1 for change in todo if change[4])
+        text = "%d to connect, %d to clear" % (connect, len(todo) - connect)
+        if missing:
+            text += ".\n%d not on this network: %s" % (len(missing), "; ".join(missing[:5]) +
+                                                       ("…" if len(missing) > 5 else ""))
+        if not todo:
+            if ask:
+                QMessageBox.information(self, APP_NAME, "The routing already matches %s.%s"
+                                        % (os.path.basename(path), "\n" + text if missing
+                                           else ""))
+            return
+        if ask and QMessageBox.question(self, "Load Routing", "Load %s?\n%s." % (
+                os.path.basename(path), text), QMessageBox.Apply | QMessageBox.Cancel,
+                QMessageBox.Apply) != QMessageBox.Apply:
+            return
+        self.route_batch(todo)
+
+    def route_batch(self, todo):
+        """Several changes one after another (a loaded routing)."""
+        if self.source or not self.engine:
+            for change in todo:
+                self.route(*change)
+            return
+
+        def work():
+            for rx, rx_channel, tx, tx_channel, on in todo:
+                request = {"rx": rx, "rx_channel": rx_channel, "tx": tx,
+                           "tx_channel": tx_channel, "on": on}
+                try:
+                    self.routeDone.emit(True, self.engine.route(request))
+                except Exception as err:  # one failing mustn't stop the rest
+                    self.routeDone.emit(False, "%s %s: %s" % (rx, rx_channel, err))
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _route_done(self, ok, message):
+        self.mode_label.setText(("Routing: " if ok else "Routing failed: ") + message)
+        self.log_page.add([eventlog.entry("info" if ok else "error", "Routing", message)])
+        self._save_event_log()
+
     def _flow_row_clicked(self, index):
         self.select("flow", index.data(Qt.UserRole))
 
-    def _issue_clicked(self, item):
-        device_id = item.data(Qt.UserRole)
-        switch_id = item.data(Qt.UserRole + 1)
+    def _issue_clicked(self, device_id, switch_id):
         if device_id and self._device(device_id):
             self.tabs.setCurrentWidget(self.view)
             self.select("device", device_id, center=True)
@@ -1258,6 +1436,15 @@ class MainWindow(QMainWindow):
             if d.get("placed_under"):
                 move.addSeparator()
                 move.addAction("Back to Where It Was Found", lambda: self.place(d, None))
+        groups = self.groups()
+        in_groups = menu.addMenu("Groups")
+        for name in sorted(groups, key=str.lower):
+            act = in_groups.addAction(name, lambda on, name=name: self.set_in_group(name, d, on))
+            act.setCheckable(True)
+            act.setChecked(self.label_key(d) in groups[name])
+        if groups:
+            in_groups.addSeparator()
+        in_groups.addAction("New Group with This Device…", lambda: self.new_group([d["id"]]))
         menu.addSeparator()
         menu.addAction("Copy Name", lambda: self._copy(d["name"]))
         ips, macs = d.get("ips") or [], d.get("macs") or []
@@ -1333,15 +1520,6 @@ class MainWindow(QMainWindow):
         menu.addAction(self.act_export)
         return menu.exec(pos) if show else menu
 
-    def _issues_menu(self, pos):
-        item = self.issues.itemAt(pos)
-        menu = QMenu(self)
-        if item:
-            menu.addAction("Copy", lambda: self._copy(item.text()))
-        menu.addAction("Copy All", lambda: self._copy("\n".join(
-            self.issues.item(i).text() for i in range(self.issues.count()))))
-        menu.exec(self.issues.viewport().mapToGlobal(pos))
-
     def _link_clicked(self, link):
         if link.startswith("rename:"):
             self.rename(link[len("rename:"):])
@@ -1353,6 +1531,115 @@ class MainWindow(QMainWindow):
         self._redraw()
         if self.model:
             self._fill_devices()
+            self._fill_issues()
+
+    # --- quick-select groups ---------------------------------------------------------------
+
+    def groups(self):
+        """{name: [label keys]}: your groups of devices, kept by MAC like labels."""
+        try:
+            found = json.loads(self.settings.value("groups", "{}") or "{}")
+        except ValueError:
+            return {}
+        return found if isinstance(found, dict) else {}
+
+    def _save_groups(self, groups):
+        self.settings.setValue("groups", json.dumps(groups))
+
+    def group_ids(self, name):
+        """The ids, on this map, of the devices in group `name`."""
+        keys = set(self.groups().get(name) or [])
+        return {d["id"] for d in (self.model or {}).get("devices", [])
+                if self.label_key(d) in keys}
+
+    def in_group(self, device):
+        """True if the group shown takes in this device (network gear and this computer are
+        always shown: the map needs them)."""
+        if self.group is None:
+            return True
+        return device["kind"] in ("network", "self") or device["id"] in self._group_now
+
+    def _grouped(self, model):
+        """`model` cut down to the group shown (its flows too)."""
+        if self.group is None or not model:
+            return model
+        devices = [d for d in model["devices"] if self.in_group(d)]
+        kept = {d["id"] for d in devices}
+        return dict(model, devices=devices,
+                    flows=[f for f in model["flows"] if f["rx"] in kept and f["tx"] in kept])
+
+    def use_group(self, name):
+        """Show only group `name` on every page (None: every device)."""
+        self.group = name if name in self.groups() else None
+        self._group_now = self.group_ids(self.group) if self.group else set()
+        self.mode_label.setText("  Showing group “%s”" % self.group if self.group else "")
+        if self.model:
+            self._redraw(fit=True)
+            self._fill_devices()
+            self._fill_flows()
+            self._fill_issues()
+
+    def new_group(self, device_ids=()):
+        name, ok = QInputDialog.getText(self, "New Group", "Group name:")
+        name = name.strip()
+        if not ok or not name:
+            return
+        groups = self.groups()
+        keys = set(groups.get(name) or [])
+        keys |= {self.label_key(d) for d in self.model["devices"] if d["id"] in device_ids}
+        groups[name] = sorted(keys)
+        self._save_groups(groups)
+        self._fill_issues()
+
+    def rename_group(self, name):
+        new, ok = QInputDialog.getText(self, "Rename Group", "Group name:", text=name)
+        new = new.strip()
+        groups = self.groups()
+        if not ok or not new or new == name or name not in groups:
+            return
+        groups[new] = sorted(set(groups.pop(name)) | set(groups.get(new) or []))
+        self._save_groups(groups)
+        if self.group == name:
+            self.sidebar.group = new
+            self.use_group(new)
+        else:
+            self._fill_issues()
+
+    def delete_group(self, name):
+        groups = self.groups()
+        groups.pop(name, None)
+        self._save_groups(groups)
+        if self.group == name:
+            self.sidebar.group = None
+            self.use_group(None)
+        else:
+            self._fill_issues()
+
+    def set_in_group(self, name, device, on):
+        groups = self.groups()
+        keys = set(groups.get(name) or [])
+        (keys.add if on else keys.discard)(self.label_key(device))
+        groups[name] = sorted(keys)
+        self._save_groups(groups)
+        if self.group == name:
+            self.use_group(name)
+        else:
+            self._fill_issues()
+
+    def _group_menu(self, name, pos):
+        menu = QMenu(self)
+        menu.addAction("New Group…", self.new_group)
+        if name:
+            menu.addSeparator()
+            menu.addAction("Show “%s”" % name, lambda: (setattr(self.sidebar, "group", name),
+                                                       self.use_group(name)))
+            menu.addAction("Rename…", lambda: self.rename_group(name))
+            menu.addAction("Delete Group", lambda: self.delete_group(name))
+        if self.group:
+            menu.addSeparator()
+            menu.addAction("Show All Devices", lambda: (setattr(self.sidebar, "group", None),
+                                                       self.use_group(None)))
+        menu.exec(pos)
 
     def audio_only(self, device):
         """True if Audio Only hides this device."""
@@ -1381,23 +1668,25 @@ class MainWindow(QMainWindow):
         """A page shown: the segmented control follows, and the search field searches it."""
         if hasattr(self, "page_buttons"):
             self.page_buttons[index].setChecked(True)
-            self.search_field.setPlaceholderText(
-                ("Find a device", "Filter devices", "Filter flows", "Find a device",
-                 "Filter the log")[index])
+            self.search_field.setPlaceholderText(PLACEHOLDERS[PAGES[index]])
             self._search_changed(self.search_field.text())
 
     def _search_changed(self, text):
         """The search field: on the map (and Switches), finds devices; in a table, filters it."""
-        page = self.tabs.currentIndex()
-        self.devices_proxy.setFilterFixedString(text if page == 1 else "")
-        self.routing_view.set_filter(text if page == 2 else "")
-        self.log_page.set_filter(text if page == 4 else "")
-        if page == 4:
+        page = PAGES[self.tabs.currentIndex()]
+        self.devices_proxy.setFilterFixedString(text if page == "Devices" else "")
+        self.routing_view.set_filter(text if page == "Flows" else "")
+        self.connections_page.canvas.set_filter(text if page == "Connections" else "")
+        self.log_page.set_filter(text if page == "Log" else "")
+        if page == "Log":
             self.search_count.setText("")
             return
-        if page in (1, 2):
-            shown = self.devices_proxy.rowCount() if page == 1 else \
-                sum(1 for _, ch in self.routing_view.routing.rows if ch is None)
+        if page in ("Devices", "Flows", "Connections"):
+            canvas = self.connections_page.canvas
+            shown = self.devices_proxy.rowCount() if page == "Devices" else \
+                sum(1 for _, ch in self.routing_view.routing.rows if ch is None) \
+                if page == "Flows" else len({c.device["id"] for c in canvas.talkers +
+                                             canvas.listeners})
             self.search_count.setText("%d shown" % shown if text else "")
             if self.find_matches:
                 self.find_matches, self.find_at = [], -1
@@ -1737,7 +2026,7 @@ class MainWindow(QMainWindow):
         return {"state": base64.b64encode(bytes(self.saveState(STATE_VERSION))).decode(),
                 "status": self.status_dock.isVisible(),
                 "details": self.details_dock.isVisible(),
-                "page": self.tabs.currentIndex(), "network": self.network_view,
+                "page": PAGES[self.tabs.currentIndex()], "network": self.network_view,
                 "audio_only": self.act_audio.isChecked(),
                 "labels": self.act_labels.isChecked()}
 
@@ -1777,7 +2066,11 @@ class MainWindow(QMainWindow):
         self.details_dock.setVisible(space.get("details", True))
         for dock in (self.status_dock, self.details_dock):
             dock.setFloating(False)
-        self.tabs.setCurrentIndex(space.get("page", 0))
+        page = space.get("page", 0)  # a page's name (older workspaces: its number)
+        old_pages = ("Network", "Devices", "Flows", "Switches", "Log")
+        if isinstance(page, int):
+            page = old_pages[page] if 0 <= page < len(old_pages) else "Network"
+        self.tabs.setCurrentIndex(PAGES.index(page) if page in PAGES else 0)
         if "network" in space and space["network"] != self.network_view:
             self.show_network(space["network"])
         if "audio_only" in space and space["audio_only"] != self.act_audio.isChecked():
