@@ -1,0 +1,239 @@
+"""A switch's configuration, read over SNMP: what matters on an audio network.
+
+Standard MIBs, for any managed switch:
+
+    SNMPv2-MIB       sysUpTime, sysContact, sysLocation
+    ENTITY-MIB       firmware version
+    IF-MIB           port descriptions (ifAlias), admin state, MTU, frames dropped going out
+    EtherLike-MIB    duplex
+    Q-BRIDGE-MIB     VLANs: names, member ports tagged and untagged, each port's native VLAN
+    POWER-ETHERNET   PoE: each port's state, and the switch's budget and use
+    IEEE8023-LAG     which ports are aggregated together
+
+Netgear's FASTPATH MIBs (M4250, M4300 and other Netgear managed switches), enterprise
+1.3.6.1.4.1.4526.10.1 (fastPathSwitching in NETGEAR-SWITCHING-MIB):
+
+    model and firmware (agentInventory), per-port flow control and auto-negotiation
+    (agentPortConfigTable), and IGMP snooping and the snooping querier, globally and per VLAN
+    (agentSwitchSnooping*, agentSwitchSnoopingQuerier*): including which switch is the querier
+    on each VLAN and the address of the querier the switch hears.
+
+Everything is read-only. A switch that doesn't have a table simply leaves that part out.
+"""
+
+import socket
+
+SYS_UPTIME = "1.3.6.1.2.1.1.3.0"
+SYS_CONTACT = "1.3.6.1.2.1.1.4.0"
+SYS_LOCATION = "1.3.6.1.2.1.1.6.0"
+SYS_OBJECT_ID = "1.3.6.1.2.1.1.2.0"
+ENT_SOFTWARE_REV = "1.3.6.1.2.1.47.1.1.1.1.10"
+ENT_MODEL_NAME = "1.3.6.1.2.1.47.1.1.1.1.13"
+IF_MTU = "1.3.6.1.2.1.2.2.1.4"
+IF_ADMIN_STATUS = "1.3.6.1.2.1.2.2.1.7"
+IF_OUT_DISCARDS = "1.3.6.1.2.1.2.2.1.19"
+IF_ALIAS = "1.3.6.1.2.1.31.1.1.1.18"
+DOT3_DUPLEX = "1.3.6.1.2.1.10.7.2.1.19"  # unknown(1) halfDuplex(2) fullDuplex(3)
+VLAN_STATIC_NAME = "1.3.6.1.2.1.17.7.1.4.3.1.1"
+VLAN_STATIC_EGRESS = "1.3.6.1.2.1.17.7.1.4.3.1.2"
+VLAN_STATIC_UNTAGGED = "1.3.6.1.2.1.17.7.1.4.3.1.4"
+PORT_PVID = "1.3.6.1.2.1.17.7.1.4.5.1.1"
+PSE_PORT_ADMIN = "1.3.6.1.2.1.105.1.1.1.3"  # true(1) false(2)
+PSE_PORT_STATUS = "1.3.6.1.2.1.105.1.1.1.6"
+PSE_MAIN_POWER = "1.3.6.1.2.1.105.1.3.1.1.2"  # watts
+PSE_MAIN_CONSUMPTION = "1.3.6.1.2.1.105.1.3.1.1.4"  # watts
+LAG_ATTACHED_AGG = "1.2.840.10006.300.43.1.2.1.1.13"
+
+NETGEAR = "1.3.6.1.4.1.4526"
+NG = "1.3.6.1.4.1.4526.10.1"  # fastPathSwitching
+NG_MODEL = NG + ".1.1.3.0"  # agentInventoryMachineModel
+NG_SOFTWARE = NG + ".1.1.13.0"  # agentInventorySoftwareVersion
+NG_PORT_AUTONEG = NG + ".2.13.1.13"  # by bridge port: enable(1) disable(2)
+NG_PORT_FLOW_CONTROL = NG + ".2.13.1.14"  # symmetric(1) asymmetric(2) disable(3)
+IGMP = 1  # the snooping tables' protocol index: 1 = IPv4 (IGMP), 2 = IPv6 (MLD)
+NG_SNOOPING = NG + ".2.8.6.1.1.2.%d" % IGMP  # enable(1) disable(2)
+NG_PROXY_QUERIER = NG + ".2.8.6.1.1.5.%d" % IGMP  # enable(1) disable(2)
+NG_QUERIER = NG + ".2.8.20.1.1.1.%d" % IGMP  # enable(1) disable(2)
+NG_QUERIER_VERSION = NG + ".2.8.20.1.1.2.%d" % IGMP
+NG_QUERIER_ADDRESS = NG + ".2.8.20.1.1.3.%d" % IGMP
+NG_VLAN_SNOOPING = NG + ".2.8.8.1.1.1"  # by vlan.protocol: disable(0) enable(1)
+NG_VLAN_FAST_LEAVE = NG + ".2.8.8.1.1.4"  # disable(0) enable(1)
+NG_VLAN_REPORT_SUPP = NG + ".2.8.8.1.1.6"  # disable(0) enable(1)
+NG_QV_ADMIN = NG + ".2.8.20.2.1.1"  # by vlan.protocol: disable(0) enable(1)
+NG_QV_STATE = NG + ".2.8.20.2.1.2"  # disabled(0) querier(1) non-querier(2)
+NG_QV_ADDRESS = NG + ".2.8.20.2.1.4"
+NG_QV_VERSION = NG + ".2.8.20.2.1.5"
+NG_QV_LAST_ADDRESS = NG + ".2.8.20.2.1.7"
+NG_QV_LAST_VERSION = NG + ".2.8.20.2.1.8"
+
+PSE_STATUS = {1: "disabled", 2: "searching", 3: "delivering power", 4: "fault", 5: "test",
+              6: "fault"}
+QUERIER_STATE = {0: "off", 1: "querier", 2: "non-querier"}
+FLOW_CONTROL = {1: "on", 2: "on (asymmetric)", 3: "off"}
+
+
+def port_list(value, bridge_to_if):
+    """ifIndexes in a Q-BRIDGE PortList: a bitmap of bridge ports, port 1 = first byte's top
+    bit."""
+    if not isinstance(value, (bytes, bytearray)):
+        return []
+    found = []
+    for i, byte in enumerate(value):
+        for bit in range(8):
+            if byte & (0x80 >> bit):
+                bridge_port = i * 8 + bit + 1
+                found.append(bridge_to_if.get(bridge_port, bridge_port))
+    return sorted(found)
+
+
+def address(value):
+    """An InetAddress (4 bytes for IPv4) as text, or None for none / 0.0.0.0."""
+    if isinstance(value, (bytes, bytearray)) and len(value) == 4:
+        text = socket.inet_ntoa(bytes(value))
+        return None if text == "0.0.0.0" else text
+    if isinstance(value, str) and value and value != "0.0.0.0":
+        return value
+    return None
+
+
+def _text(value):
+    if isinstance(value, bytes):
+        return value.decode("utf-8", "replace").strip("\x00 ").strip()
+    return "" if value is None else str(value)
+
+
+def _uptime(ticks):
+    if not isinstance(ticks, int):
+        return None
+    seconds = ticks // 100
+    days, seconds = divmod(seconds, 86400)
+    hours, seconds = divmod(seconds, 3600)
+    return "%dd %dh %dm" % (days, hours, seconds // 60) if days else \
+        "%dh %dm" % (hours, seconds // 60)
+
+
+def read(client, switch, bridge_to_if, safe_walk):
+    """Add the configuration to a switch read by snmp.read_switch: an "info", "igmp", "poe"
+    and "vlans" entry, and per-port settings in switch["ports"]."""
+
+    def get(oid):
+        try:
+            return client.get(oid)
+        except Exception:  # SnmpError, timeouts: a part this switch doesn't have
+            return None
+
+    def by_index(table):
+        return {int(k): v for k, v in table.items() if k.isdigit()}
+
+    info = {"uptime": _uptime(get(SYS_UPTIME)), "location": _text(get(SYS_LOCATION)),
+            "contact": _text(get(SYS_CONTACT)), "vendor": None, "model": "", "firmware": ""}
+    object_id = get(SYS_OBJECT_ID)
+    model = get(NG_MODEL)
+    netgear = (isinstance(object_id, str) and object_id.startswith(NETGEAR)) or bool(model)
+    if netgear:
+        info["vendor"] = "Netgear"
+        info["model"] = _text(model)
+        info["firmware"] = _text(get(NG_SOFTWARE))
+    if not info["firmware"]:
+        revs = [_text(v) for v in safe_walk(ENT_SOFTWARE_REV).values() if _text(v)]
+        info["firmware"] = revs[0] if revs else ""
+    if not info["model"]:
+        models = [_text(v) for v in safe_walk(ENT_MODEL_NAME).values() if _text(v)]
+        info["model"] = models[0] if models else ""
+    switch["info"] = info
+
+    ports = switch["ports"]
+    for field, table, convert in (
+            ("alias", IF_ALIAS, _text), ("mtu", IF_MTU, None),
+            ("admin_up", IF_ADMIN_STATUS, lambda v: v == 1),
+            ("out_discards", IF_OUT_DISCARDS, None),
+            ("duplex", DOT3_DUPLEX, lambda v: {2: "half", 3: "full"}.get(v)),
+            ("lag", LAG_ATTACHED_AGG, lambda v: v or None)):
+        for index, value in by_index(safe_walk(table)).items():
+            if index in ports:
+                ports[index][field] = convert(value) if convert else value
+    for index, port in ports.items():
+        if port.get("lag") == index or port.get("lag") not in ports:
+            port.pop("lag", None)  # not in a LAG (some switches name the port itself)
+    # Port tables indexed by bridge port.
+    for field, table, convert in (
+            ("pvid", PORT_PVID, None),
+            ("flow_control", NG_PORT_FLOW_CONTROL if netgear else None, FLOW_CONTROL.get),
+            ("autoneg", NG_PORT_AUTONEG if netgear else None, lambda v: v == 1)):
+        if not table:
+            continue
+        for bridge_port, value in by_index(safe_walk(table)).items():
+            index = bridge_to_if.get(bridge_port, bridge_port)
+            if index in ports:
+                ports[index][field] = convert(value) if convert else value
+
+    # VLANs.
+    vlans = {}
+    names = by_index(safe_walk(VLAN_STATIC_NAME))
+    egress = by_index(safe_walk(VLAN_STATIC_EGRESS))
+    untagged = by_index(safe_walk(VLAN_STATIC_UNTAGGED))
+    for vid in sorted(set(names) | set(egress)):
+        members = port_list(egress.get(vid), bridge_to_if)
+        plain = port_list(untagged.get(vid), bridge_to_if)
+        vlans[vid] = {"name": _text(names.get(vid)), "untagged": plain,
+                      "tagged": [p for p in members if p not in plain]}
+    if vlans:
+        for index, port in ports.items():
+            port["untagged"] = [v for v, data in sorted(vlans.items())
+                                if index in data["untagged"]]
+            port["tagged"] = [v for v, data in sorted(vlans.items()) if index in data["tagged"]]
+
+    # IGMP snooping and the querier (Netgear).
+    if netgear:
+        snooping = get(NG_SNOOPING)
+        querier = get(NG_QUERIER)
+        if snooping is not None or querier is not None:
+            switch["igmp"] = {
+                "snooping": snooping == 1, "proxy_querier": get(NG_PROXY_QUERIER) == 1,
+                "querier": querier == 1, "querier_version": get(NG_QUERIER_VERSION),
+                "querier_address": address(get(NG_QUERIER_ADDRESS)),
+            }
+
+            def per_vlan(table):
+                out = {}
+                for suffix, value in safe_walk(table).items():
+                    parts = suffix.split(".")
+                    if len(parts) == 2 and parts[1] == str(IGMP) and parts[0].isdigit():
+                        out[int(parts[0])] = value
+                return out
+
+            tables = {key: per_vlan(oid) for key, oid in (
+                ("snooping", NG_VLAN_SNOOPING), ("fast_leave", NG_VLAN_FAST_LEAVE),
+                ("report_suppression", NG_VLAN_REPORT_SUPP), ("querier", NG_QV_ADMIN),
+                ("querier_state", NG_QV_STATE), ("querier_address", NG_QV_ADDRESS),
+                ("querier_version", NG_QV_VERSION), ("last_querier", NG_QV_LAST_ADDRESS),
+                ("last_querier_version", NG_QV_LAST_VERSION))}
+            for vid in set().union(*[set(t) for t in tables.values()]):
+                v = vlans.setdefault(vid, {"name": "", "untagged": [], "tagged": []})
+                v["igmp"] = {
+                    "snooping": tables["snooping"].get(vid) == 1,
+                    "fast_leave": tables["fast_leave"].get(vid) == 1,
+                    "report_suppression": tables["report_suppression"].get(vid) == 1,
+                    "querier": tables["querier"].get(vid) == 1,
+                    "querier_state": QUERIER_STATE.get(tables["querier_state"].get(vid)),
+                    "querier_address": address(tables["querier_address"].get(vid)),
+                    "querier_version": tables["querier_version"].get(vid),
+                    "last_querier": address(tables["last_querier"].get(vid)),
+                    "last_querier_version": tables["last_querier_version"].get(vid),
+                }
+    switch["vlans"] = {str(k): v for k, v in sorted(vlans.items())}
+
+    # PoE.
+    admin = safe_walk(PSE_PORT_ADMIN)
+    status = safe_walk(PSE_PORT_STATUS)
+    for suffix, value in status.items():
+        parts = suffix.split(".")  # group.port
+        if len(parts) == 2 and parts[1].isdigit() and int(parts[1]) in ports:
+            ports[int(parts[1])]["poe"] = {"enabled": admin.get(suffix) == 1,
+                                           "status": PSE_STATUS.get(value, str(value))}
+    power = {k: v for k, v in safe_walk(PSE_MAIN_POWER).items()}
+    used = {k: v for k, v in safe_walk(PSE_MAIN_CONSUMPTION).items()}
+    if power:
+        switch["poe"] = {"power_w": sum(v for v in power.values() if isinstance(v, int)),
+                         "used_w": sum(v for v in used.values() if isinstance(v, int))}
+    return switch

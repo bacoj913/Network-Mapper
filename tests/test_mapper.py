@@ -281,6 +281,8 @@ class FakeAgent:
             v = snmp.encode_int(value[1], value[0])
         elif value is None:
             v = snmp.tlv(snmp.END_OF_MIB_VIEW, b"")
+        elif isinstance(value, str):  # an OBJECT IDENTIFIER
+            v = snmp.encode_oid(value)
         else:
             v = snmp.encode_int(value)
         return snmp.tlv(snmp.SEQUENCE, snmp.encode_oid(oid) + v)
@@ -352,6 +354,52 @@ def switch_table():
     return t
 
 
+def m4250_table():
+    """switch_table() plus what a Netgear M4250 reports about its configuration: VLAN 10 on
+    ports 1-2 untagged, VLANs 10 and 20 tagged on port 9 (in LAG 1), IGMP snooping with this
+    switch as querier on VLAN 10."""
+    from dante_mapper import switchconfig as C
+    t = switch_table()
+    t[C.SYS_OBJECT_ID] = "1.3.6.1.4.1.4526.100.11.70"
+    t[C.NG_MODEL] = b"M4250-10G2F-PoE+"
+    t[C.NG_SOFTWARE] = b"13.0.5.16"
+    t[C.SYS_UPTIME] = (snmp.TIMETICKS, 100 * (2 * 86400 + 3 * 3600 + 4 * 60))
+    t[C.SYS_LOCATION] = b"FOH rack"
+    t["%s.650" % snmp.IF_NAME] = b"lag 1"
+    t["%s.650" % snmp.IF_OPER_STATUS] = 1
+    for i in (1, 2, 9, 650):
+        t["%s.%d" % (C.IF_ALIAS, i)] = b"Uplink" if i == 9 else b""
+        t["%s.%d" % (C.IF_ADMIN_STATUS, i)] = 1
+        t["%s.%d" % (C.DOT3_DUPLEX, i)] = 2 if i == 2 else 3
+        t["%s.%d" % (C.LAG_ATTACHED_AGG, i)] = 650 if i == 9 else 0
+    for bridge_port, pvid in ((1, 10), (2, 10), (9, 1)):
+        t["%s.%d" % (C.PORT_PVID, bridge_port)] = (snmp.GAUGE32, pvid)
+        t["%s.%d" % (C.NG_PORT_FLOW_CONTROL, bridge_port)] = 3
+    t["%s.%d" % (C.IF_OUT_DISCARDS, 2)] = (snmp.COUNTER32, 55)
+    t["%s.1" % C.VLAN_STATIC_NAME] = b"default"
+    t["%s.10" % C.VLAN_STATIC_NAME] = b"DANTE"
+    t["%s.20" % C.VLAN_STATIC_NAME] = b"CONTROL"
+    t["%s.1" % C.VLAN_STATIC_EGRESS] = bytes([0b00000000, 0b10000000])
+    t["%s.1" % C.VLAN_STATIC_UNTAGGED] = bytes([0b00000000, 0b10000000])
+    t["%s.10" % C.VLAN_STATIC_EGRESS] = bytes([0b11000000, 0b10000000])
+    t["%s.10" % C.VLAN_STATIC_UNTAGGED] = bytes([0b11000000, 0])
+    t["%s.20" % C.VLAN_STATIC_EGRESS] = bytes([0, 0b10000000])
+    t["%s.20" % C.VLAN_STATIC_UNTAGGED] = bytes([0, 0])
+    t[C.NG_SNOOPING] = 1
+    t[C.NG_QUERIER] = 1
+    t[C.NG_QUERIER_ADDRESS] = bytes([192, 168, 10, 2])
+    for vid, querier in ((10, 1), (20, 0)):
+        t["%s.%d.1" % (C.NG_VLAN_SNOOPING, vid)] = 1
+        t["%s.%d.1" % (C.NG_QV_ADMIN, vid)] = querier
+        t["%s.%d.1" % (C.NG_QV_STATE, vid)] = 1 if querier else 0
+        t["%s.%d.1" % (C.NG_QV_LAST_ADDRESS, vid)] = bytes([0, 0, 0, 0])
+    t["%s.1.1" % C.PSE_PORT_ADMIN] = 1
+    t["%s.1.1" % C.PSE_PORT_STATUS] = 3
+    t["%s.1" % C.PSE_MAIN_POWER] = (snmp.GAUGE32, 125)
+    t["%s.1" % C.PSE_MAIN_CONSUMPTION] = (snmp.GAUGE32, 12)
+    return t
+
+
 class SnmpTest(unittest.TestCase):
     def test_oid_round_trip(self):
         for oid in ("1.3.6.1.2.1.1.5.0", "1.0.8802.1.1.2.1.4.1.1.9", "1.3.6.1.4.1.99999.300"):
@@ -383,6 +431,50 @@ class SnmpTest(unittest.TestCase):
                                            "port": "ge-0/0/1", "sys_name": "SW-STAGE",
                                            "addresses": ["192.168.10.3"]}])
 
+    def test_port_list(self):
+        from dante_mapper.switchconfig import port_list
+        self.assertEqual(port_list(bytes([0b10000001, 0b01000000]), {}), [1, 8, 10])
+        self.assertEqual(port_list(bytes([0b11000000]), {1: 101, 2: 102}), [101, 102])
+        self.assertEqual(port_list(None, {}), [])
+
+    def test_read_m4250_config(self):
+        agent = FakeAgent(m4250_table())
+        try:
+            switch = snmp.read_switch(snmp.SnmpClient("127.0.0.1", port=agent.port, timeout=0.5))
+        finally:
+            agent.close()
+        self.assertEqual(switch["info"], {
+            "uptime": "2d 3h 4m", "location": "FOH rack", "contact": "", "vendor": "Netgear",
+            "model": "M4250-10G2F-PoE+", "firmware": "13.0.5.16"})
+        ports = switch["ports"]
+        self.assertEqual((ports[1]["pvid"], ports[1]["untagged"], ports[1]["tagged"]),
+                         (10, [10], []))
+        self.assertEqual((ports[9]["pvid"], ports[9]["untagged"], ports[9]["tagged"]),
+                         (1, [1], [10, 20]))
+        self.assertEqual(ports[9]["lag"], 650)
+        self.assertNotIn("lag", ports[1])
+        self.assertEqual(ports[9]["alias"], "Uplink")
+        self.assertEqual((ports[2]["duplex"], ports[2]["out_discards"]), ("half", 55))
+        self.assertEqual(ports[1]["flow_control"], "off")
+        self.assertEqual(ports[1]["poe"], {"enabled": True, "status": "delivering power"})
+        self.assertEqual(switch["poe"], {"power_w": 125, "used_w": 12})
+        vlans = switch["vlans"]
+        self.assertEqual(sorted(vlans), ["1", "10", "20"])
+        self.assertEqual((vlans["10"]["name"], vlans["10"]["untagged"], vlans["10"]["tagged"]),
+                         ("DANTE", [1, 2], [9]))
+        self.assertEqual(vlans["10"]["igmp"]["querier_state"], "querier")
+        self.assertEqual(vlans["20"]["igmp"]["querier_state"], "off")
+        self.assertIsNone(vlans["20"]["igmp"]["last_querier"])
+        self.assertEqual(switch["igmp"]["querier_address"], "192.168.10.2")
+
+        model = topology.build({"devices": {}, "switches": [switch]})
+        texts = [i["text"] for i in model["issues"]]
+        self.assertTrue(any("VLAN 20 (CONTROL) has IGMP snooping on" in t for t in texts))
+        self.assertTrue(any("ge-0/0/2 runs at half duplex" in t for t in texts))
+        sw = model["switches"][0]
+        self.assertEqual((sw["ports"]["9"]["mode"], sw["ports"]["1"]["mode"]),
+                         ("trunk", "access"))
+
     def test_wrong_community_times_out(self):
         agent = FakeAgent(switch_table())
         try:
@@ -413,6 +505,26 @@ class TopologyTest(unittest.TestCase):
     def setUp(self):
         self.model = topology.build(demo.raw())
         self.devices = {d["name"]: d for d in self.model["devices"]}
+
+    def test_switch_config_checks(self):
+        texts = [i["text"] for i in self.model["issues"]]
+        self.assertIn("VLAN 99 (OFFICE) is tagged on SW-FOH Gi1/0/9 but not on SW-STAGE "
+                      "Gi1/0/9: it doesn't cross that link", texts)
+        self.assertTrue(any(t.startswith("VLAN 20 (CONTROL) has IGMP snooping on") for t in texts))
+        self.assertFalse(any(t.startswith("VLAN 10 (DANTE) has IGMP") for t in texts))
+        self.assertTrue(any(t.startswith("Dante devices are on 2 VLANs") and "TALKBACK" in t
+                            for t in texts))
+        talkback = self.devices["TALKBACK"]["attachments"][0]
+        self.assertEqual((talkback["vlan"], talkback["mode"]), (20, "access"))
+        foh = next(s for s in self.model["switches"] if s["name"] == "SW-FOH")
+        self.assertEqual(foh["ports"]["9"]["link_to"], "SW-STAGE")
+        self.assertEqual(foh["ports"]["9"]["mode"], "trunk")
+
+    def test_native_vlan_mismatch(self):
+        raw = demo.raw()
+        raw["switches"][1]["ports"][9]["pvid"] = 10
+        texts = [i["text"] for i in topology.build(raw)["issues"]]
+        self.assertTrue(any(t.startswith("Native VLAN mismatch") for t in texts))
 
     def test_mac_from_dante_id(self):
         self.assertEqual(topology.mac_from_dante_id("001dc1fffe500ab0"), "00:1d:c1:50:0a:b0")

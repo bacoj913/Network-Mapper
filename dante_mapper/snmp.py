@@ -14,6 +14,8 @@ switches to each other. That's what builds the physical tree.
 
 import socket
 
+from . import switchconfig
+
 # Tags
 INTEGER = 0x02
 OCTET_STRING = 0x04
@@ -342,4 +344,5 @@ def read_switch(client, log=None):
             "sys_name": _text(rem_name.get(suffix)),
             "addresses": addresses,
         })
+    switchconfig.read(client, switch, bridge_to_if, safe_walk)
     return switch

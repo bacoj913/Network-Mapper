@@ -3,6 +3,7 @@
     Network  the map: switches with their devices, and the links between them
     Devices  every device in a sortable, searchable table
     Flows    every audio flow (Dante subscriptions and AVB stream bindings)
+    Switches each managed switch's ports (VLANs tagged/untagged, trunks, LAGs, PoE) and VLANs
 
 On the left, Status lists what's worth a look; on the right, Details shows the selected device,
 switch or flow, with Flash front panel. The scanner runs behind it (engine.py).
@@ -25,8 +26,8 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QDial
                                QPlainTextEdit, QProgressBar, QPushButton, QComboBox, QTabWidget,
                                QTableView, QTextBrowser, QToolBar, QVBoxLayout, QWidget)
 
-from .. import __version__, engine, layout as L, netif
-from . import mapview, theme
+from .. import __version__, engine, layout as L, netif, topology
+from . import mapview, switches, theme
 
 APP_NAME = "Network Mapper"
 KIND_NAMES = {"dante": "Dante", "amplifier": "Amplifier", "avb": "AVB", "other": "Other",
@@ -36,6 +37,18 @@ KIND_NAMES = {"dante": "Dante", "amplifier": "Amplifier", "avb": "AVB", "other":
 def esc(text):
     return (str(text if text is not None else "").replace("&", "&amp;").replace("<", "&lt;")
             .replace(">", "&gt;"))
+
+
+def _vlan_text(attachment):
+    """A port's VLANs, short: "10" on an access port, "1 + 10,20 tagged" on a trunk."""
+    if not attachment.get("mode"):
+        return ""
+    tagged = attachment.get("tagged") or []
+    native = attachment.get("vlan")
+    if not tagged:
+        return str(native or "")
+    text = switches.vlan_list(tagged) + " tagged"
+    return "%s + %s" % (native, text) if native else text
 
 
 def dot_icon(color, size=10):
@@ -111,6 +124,7 @@ class SettingsDialog(QDialog):
 
 class DetailsPanel(QWidget):
     flashClicked = Signal()
+    linkClicked = Signal(str)
 
     def __init__(self):
         super().__init__()
@@ -134,6 +148,7 @@ class DetailsPanel(QWidget):
         box.addWidget(self.note)
         self.body = QTextBrowser()
         self.body.setOpenLinks(False)
+        self.body.anchorClicked.connect(lambda url: self.linkClicked.emit(url.toString()))
         self.body.setFrameShape(QTextBrowser.NoFrame)
         box.addWidget(self.body, 1)
 
@@ -220,11 +235,16 @@ class MainWindow(QMainWindow):
         self.flows_table = self._table(self.flows_proxy)
         self.flows_table.clicked.connect(self._flow_row_clicked)
 
+        self.switches_page = switches.SwitchesPage(self._table)
+        self.switches_page.deviceActivated.connect(
+            lambda i: (self.tabs.setCurrentWidget(self.view), self.select("device", i, True)))
+
         self.tabs = QTabWidget()
         self.tabs.setDocumentMode(True)
         self.tabs.addTab(self.view, "Network")
         self.tabs.addTab(devices_page, "Devices")
         self.tabs.addTab(self.flows_table, "Flows")
+        self.tabs.addTab(self.switches_page, "Switches")
         self.setCentralWidget(self.tabs)
 
         self.issues = QListWidget()
@@ -240,6 +260,7 @@ class MainWindow(QMainWindow):
 
         self.details = DetailsPanel()
         self.details.flashClicked.connect(self.flash)
+        self.details.linkClicked.connect(self._link_clicked)
         dock = QDockWidget("Details", self)
         dock.setObjectName("details")
         dock.setWidget(self.details)
@@ -265,6 +286,7 @@ class MainWindow(QMainWindow):
         table = QTableView()
         table.setModel(model)
         table.setSortingEnabled(True)
+        table.sortByColumn(0, Qt.AscendingOrder)
         table.setSelectionBehavior(QAbstractItemView.SelectRows)
         table.setSelectionMode(QAbstractItemView.SingleSelection)
         table.setEditTriggers(QAbstractItemView.NoEditTriggers)
@@ -428,6 +450,7 @@ class MainWindow(QMainWindow):
         self.first_fit = False
         self._fill_devices()
         self._fill_flows()
+        self.switches_page.show_model(self.model, self.colors)
         self._fill_issues()
         if self.selected:
             self.select(*self.selected, center=False)
@@ -448,7 +471,7 @@ class MainWindow(QMainWindow):
         m = self.devices_model
         m.clear()
         m.setHorizontalHeaderLabels(["Name", "Type", "Model", "IP", "MAC", "Switch", "Port",
-                                     "Speed", "Channels", "Rate", "Clock", "Power"])
+                                     "VLAN", "Speed", "Channels", "Rate", "Clock", "Power"])
         switches = {s["id"]: s["name"] for s in self.model["switches"]}
         severity = self._severity()
         for d in self.model["devices"]:
@@ -462,7 +485,7 @@ class MainWindow(QMainWindow):
                 " ".join(x for x in (d.get("manufacturer"), d.get("model")) if x),
                 ", ".join(d.get("ips") or []), ", ".join(d.get("macs") or []),
                 switches.get(a.get("switch"), ""), a.get("port") or "",
-                L.speed_text(a.get("speed")),
+                _vlan_text(a), L.speed_text(a.get("speed")),
                 "%s × %s" % (d["tx_count"], d["rx_count"]) if d.get("tx_count") is not None
                 else "",
                 str(d["sample_rate"]) if d.get("sample_rate") else "",
@@ -510,6 +533,7 @@ class MainWindow(QMainWindow):
             item = QListWidgetItem(dot_icon(theme.STATUS.get(issue["severity"], "#888")),
                                    issue["text"])
             item.setData(Qt.UserRole, issue.get("device"))
+            item.setData(Qt.UserRole + 1, issue.get("switch"))
             item.setToolTip(issue["text"])
             self.issues.addItem(item)
         count = sum(1 for i in issues if i["severity"] in ("error", "warning"))
@@ -543,6 +567,9 @@ class MainWindow(QMainWindow):
             if center:
                 self.view.center_on(item_id)
         elif kind == "hub":
+            if item_id != "__net" and not any(s["id"] == item_id
+                                              for s in self.model["switches"]):
+                return self.select(None, None)  # gone since the last scan
             self.details.show_html(*self._hub_html(item_id))
         elif kind == "flow":
             f = self.model["flows"][int(item_id)]
@@ -579,9 +606,22 @@ class MainWindow(QMainWindow):
 
     def _issue_clicked(self, item):
         device_id = item.data(Qt.UserRole)
+        switch_id = item.data(Qt.UserRole + 1)
         if device_id and self._device(device_id):
             self.tabs.setCurrentWidget(self.view)
             self.select("device", device_id, center=True)
+        elif switch_id:
+            self.show_switch(switch_id)
+
+    def show_switch(self, switch_id):
+        """The Switches tab, on this switch's ports and VLANs."""
+        self.switches_page.show_switch(switch_id)
+        self.tabs.setCurrentWidget(self.switches_page)
+        self.select("hub", switch_id)
+
+    def _link_clicked(self, link):
+        if link.startswith("switch:"):
+            self.show_switch(link[len("switch:"):])
 
     # --- details --------------------------------------------------------------------------
 
@@ -692,10 +732,19 @@ class MainWindow(QMainWindow):
                     "your managed switches in <b>Scan → Scan Settings</b> (SNMP v2c, with LLDP) "
                     "to see which port each device is on.</p>" % n)
         s = next(x for x in self.model["switches"] if x["id"] == hub_id)
-        rows = [("IP", esc(s["ip"])), ("MAC", esc(s.get("mac") or "")),
-                ("About", esc((s.get("descr") or "")[:200])),
+        info = s.get("info") or {}
+        trunks = [p.get("name") or i for i, p in s["ports"].items() if p.get("mode") == "trunk"]
+        rows = [("Model", esc(" ".join(x for x in (info.get("vendor"), info.get("model")) if x))),
+                ("Firmware", esc(info.get("firmware") or "")),
+                ("IP", esc(s["ip"])), ("MAC", esc(s.get("mac") or "")),
+                ("Location", esc(info.get("location") or "")),
+                ("About", esc((s.get("descr") or "")[:200]) if not info.get("model") else ""),
+                ("VLANs", esc(", ".join("%s %s" % (v, x.get("name") or "")
+                                        for v, x in s.get("vlans", {}).items()))),
+                ("Trunks", esc(", ".join(trunks))),
                 ("gPTP", "★ Grandmaster" if s.get("gptp_grandmaster") else "")]
-        html = self._kv(rows) + "<h4>Ports in use</h4><table cellspacing=0>"
+        html = self._kv(rows) + "<p><a href='switch:%s'>All ports and VLANs…</a></p>" % esc(
+            hub_id) + "<h4>Ports in use</h4><table cellspacing=0>"
         on_port = {}
         for d in self.model["devices"]:
             for a in d["attachments"]:
@@ -713,9 +762,12 @@ class MainWindow(QMainWindow):
             if info.get("in_errors"):
                 speed += " <span style='color:%s'>%d err</span>" % (
                     theme.STATUS["error"], info["in_errors"])
+            vlan = _vlan_text({"vlan": topology.native_vlan(info), "mode": info.get("mode"),
+                               "tagged": info.get("tagged") or []})
             html += ("<tr><td style='padding:1px 10px 1px 0'>%s</td><td style='padding-right:"
-                     "10px'>%s</td><td>%s</td></tr>" % (esc(info.get("name") or port), speed,
-                                                         esc(", ".join(on_port[port]))))
+                     "10px'>%s</td><td style='padding-right:10px'>%s</td><td>%s</td></tr>"
+                     % (esc(info.get("name") or port), speed, esc(vlan),
+                        esc(", ".join(on_port[port]))))
         return s["name"], html + "</table>"
 
     def _flow_html(self, f):
@@ -768,7 +820,6 @@ class MainWindow(QMainWindow):
             with open(path) as f:
                 model = json.load(f)
             if "devices" not in model or "issues" not in model:
-                from .. import topology
                 model = topology.build(model)
         except (OSError, ValueError, KeyError) as err:
             QMessageBox.warning(self, APP_NAME, "Couldn't open %s:\n%s" % (path, err))

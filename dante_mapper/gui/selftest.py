@@ -1,5 +1,5 @@
-"""The app's build check (--selftest PICTURE.png): open the window on the demo network, then on
-a 270-device, 20-switch network, check the drawing, and save a picture of each. Exits 1 if
+"""The app's build check (--selftest PICTURE.png): open the window on the demo network (and
+its Switches tab), then on a 270-device, 20-switch network, check the drawing, and save a picture of each. Exits 1 if
 anything is wrong. Run with QT_QPA_PLATFORM=offscreen on a machine without a screen."""
 
 import json
@@ -112,6 +112,18 @@ def run(app, options, png):
         if report["text_pixels"] < 2000:
             problems.append("no text in the window (%d pixels)" % report["text_pixels"])
         _preview(win, "demo")
+        foh = next(s for s in win.model["switches"] if s["name"] == "SW-FOH")
+        win.show_switch(foh["id"])
+        app.processEvents()
+        page = win.switches_page
+        report["switch_ports"] = page.ports_model.rowCount()
+        report["switch_vlans"] = page.vlans_model.rowCount()
+        if report["switch_ports"] != len(foh["ports"]) or report["switch_vlans"] != 4:
+            problems.append("switch tab: %d ports, %d VLANs" % (report["switch_ports"],
+                                                               report["switch_vlans"]))
+        win.grab().save(png.replace(".png", "-switch.png"))
+        _preview(win, "switch")
+        win.tabs.setCurrentWidget(win.view)
     win.engine = None  # no more polling: show our own map from here on
     large = topology.build(demo.large())
     win.set_model(large)

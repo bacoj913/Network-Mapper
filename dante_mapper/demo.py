@@ -49,6 +49,52 @@ def _device(name, ip, mac, mf, model, tx, rx, rx_channels=(), rate=48000):
     }
 
 
+VLAN_NAMES = {1: "default", 10: "DANTE", 20: "CONTROL", 99: "OFFICE"}
+
+
+def _config(switch, model, access, trunk, querier, poe):
+    """Add what switchconfig.read finds on a Netgear M4250: VLANs on access and trunk ports
+    (trunks carry VLAN 1 untagged), IGMP snooping and querier, PoE."""
+    ports = switch["ports"]
+    vlans = {vid: {"name": VLAN_NAMES[vid], "untagged": [], "tagged": []}
+             for vid in sorted({1} | set(access) | {v for vs in trunk.values() for v in vs})}
+    for vid, members in access.items():
+        for p in members:
+            vlans[vid]["untagged"].append(p)
+            ports[p]["pvid"] = vid
+    for p, tagged in trunk.items():
+        vlans[1]["untagged"].append(p)
+        ports[p]["pvid"] = 1
+        for vid in tagged:
+            vlans[vid]["tagged"].append(p)
+    address = switch["ip"]
+    for vid, vlan in vlans.items():
+        vlan["untagged"].sort()
+        if vid in (10, 20):
+            mine = vid in querier
+            vlan["igmp"] = {
+                "snooping": True, "fast_leave": False, "report_suppression": False,
+                "querier": mine, "querier_state": "querier" if mine else "non-querier",
+                "querier_address": address if mine else None, "querier_version": 2,
+                "last_querier": None, "last_querier_version": None}
+    for index, port in ports.items():
+        port.update({"alias": "", "mtu": 9216, "admin_up": True, "out_discards": 0,
+                     "duplex": "full", "flow_control": "off", "autoneg": True,
+                     "untagged": [v for v in vlans if index in vlans[v]["untagged"]],
+                     "tagged": [v for v in vlans if index in vlans[v]["tagged"]]})
+        port.setdefault("pvid", 1)
+        if index <= 8:
+            port["poe"] = {"enabled": True, "status": "delivering power" if index % 3 else
+                           "searching"}
+    switch["vlans"] = {str(k): v for k, v in vlans.items()}
+    switch["igmp"] = {"snooping": True, "proxy_querier": True, "querier": bool(querier),
+                      "querier_version": 2, "querier_address": address}
+    switch["poe"] = {"power_w": poe[0], "used_w": poe[1]}
+    location = {"SW-FOH": "FOH rack", "SW-STAGE": "Stage left rack"}.get(switch["name"], "")
+    switch["info"] = {"uptime": "12d 4h 31m", "location": location, "contact": "",
+                      "vendor": "Netgear", "model": model, "firmware": "13.0.5.16"}
+
+
 def raw():
     amps = []
     for name, ip, mac, left, right in [
@@ -106,6 +152,14 @@ def raw():
                   "sys_name": "SW-FOH", "addresses": ["192.168.10.2"]}],
     }
     stage["ports"][6]["in_errors"] = 1342
+    # Their configuration: Netgear M4250s with Dante on VLAN 10, control on 20, office on 99.
+    _config(foh, "M4250-10G2F-PoE+", access={10: (1, 2, 3, 4, 5, 6, 7), 20: (10,), 99: (8,)},
+            trunk={9: (10, 20, 99)}, querier=(10,), poe=(125, 38))
+    _config(stage, "M4250-10G2XF-PoE+", access={10: (1, 2, 3, 4, 5, 6, 7, 8)},
+            trunk={9: (10, 20)}, querier=(), poe=(240, 61))
+    foh["ports"][10]["alias"] = "Talkback (moved to control VLAN)"
+    foh["ports"][9]["alias"] = stage["ports"][9]["alias"] = "Uplink FOH-STAGE"
+    foh["ports"][5]["out_discards"] = 214
 
     unica = {
         "192.168.10.31": {"model": "X8", "firmware": "1.6.2", "serial": "X8A00131",
@@ -213,6 +267,11 @@ def large(switches=20, devices=270, shape="tree", seed=1):
                                                                   (i // 256) % 256, i % 256 + 1),
                                            mac, mf, model, 8, 8, rx)
         sw[n]["fdb"][mac] = port
+    for n, switch in sw.items():  # Dante on VLAN 10, VLANs 10 and 20 on every uplink
+        trunks = {x["local_if"]: (10, 20) for x in switch["lldp"]}
+        _config(switch, "M4250-40G8XF-PoE+",
+                access={10: [p for p in switch["ports"] if p not in trunks]}, trunk=trunks,
+                querier=(10, 20) if n == names[0] else (), poe=(960, 4 * used[n]))
     base = raw()
     base.update({"devices": found, "switches": list(sw.values()), "unica": {},
                  "avb": {"entities": [], "errors": []}, "mdns_hosts": {}, "arp": {},

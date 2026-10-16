@@ -42,17 +42,19 @@ Not sure which Mac? Apple menu → About This Mac: "Chip: Apple M…" is Apple S
 
 ## Using it
 
-The window has three tabs:
+The window has four tabs:
 
 | Tab | |
 |---|---|
 | **Network** | Each switch is a node with its devices listed under it: name, port, status. Switches hang under the switch they connect to, joined by lines labelled with the ports and speed. Drag to move around; scroll or pinch to zoom; **Fit** shows everything |
 | **Devices** | Every device in one table: type, model, IP, MAC, switch and port, speed, channels, sample rate, clock, power. Search box at the top; click a column to sort |
 | **Flows** | Every audio flow: Dante subscriptions and AVB stream bindings, with their status |
+| **Switches** | One switch at a time: every port with its description, what's plugged in, link and speed, duplex, **access or trunk**, **native (untagged) VLAN and tagged VLANs**, LAG, PoE, flow control, errors and drops; below, every VLAN with its untagged and tagged ports, IGMP snooping and querier |
 
-On the left, **Status** lists what's worth a look; click one to jump to the device. On the right,
-**Details** shows whatever you select: a device (with every subscription), a switch (with every
-port in use) or a flow. Selecting a device also tints the devices it sends to and receives from.
+On the left, **Status** lists what's worth a look; click one to jump to the device or switch. On the right,
+**Details** shows whatever you select: a device (with every subscription), a switch (model,
+firmware, VLANs, trunks, every port in use with its VLANs, and a link to its Switches tab) or a
+flow. Selecting a device also tints the devices it sends to and receives from.
 
 On the map:
 
@@ -94,6 +96,13 @@ device.
 - Devices at a different sample rate from the rest
 - A transmitter sending more than 4 unicast flows (a multicast flow would carry them as one)
 - Devices that don't answer Dante control, and Unica amplifiers with no matching Dante device
+- **Switch configuration:**
+  - a VLAN tagged on one end of a switch-to-switch link but not the other (it doesn't cross)
+  - a different native VLAN at each end of a link; a link in a LAG at one end only
+  - Dante devices on more than one VLAN (they only see each other within one)
+  - a VLAN with IGMP snooping on and no querier anywhere (multicast flows stop after a few
+    minutes)
+  - half-duplex ports, frames dropped going out to a Dante device, a PoE budget over 90 % used
 
 ---
 
@@ -103,6 +112,8 @@ device.
 |---|---|
 | **Switches** and their ports | SNMP v2c: `sysName`, `ifName`, `ifHighSpeed`, `ifOperStatus`, `ifInErrors` |
 | **Links between switches** | LLDP neighbours. Without LLDP, the port where each switch has learned the other's MAC |
+| **Switch configuration**: VLANs, tagged / untagged ports, native VLAN (PVID), LAGs, port descriptions, duplex, PoE, model and firmware | SNMP v2c, standard MIBs: Q-BRIDGE (`dot1qVlanStaticTable`, `dot1qPvid`), IEEE 802.3 LAG, IF-MIB `ifAlias`, EtherLike duplex, POWER-ETHERNET, ENTITY |
+| **Netgear M4250 / M4300 extras**: IGMP snooping and querier per VLAN (which switch is querier, the querier it hears), flow control, model and firmware | Netgear's FASTPATH MIB (`NETGEAR-SWITCHING-MIB`, 1.3.6.1.4.1.4526.10.1) |
 | **Which port each device is on** | The switches' MAC tables (Q-BRIDGE / BRIDGE MIB), matched against each device's MAC |
 | **Dante devices**: name, model, IP, channels, sample rate | mDNS (`_netaudio-arc`, `-cmc`, `-chan`) and Dante's heartbeat multicast, then Dante's control protocol on UDP 4440 |
 | **AVB and Milan devices**: name, firmware, serial, streams, Milan version | IEEE 1722.1 over raw Ethernet: ADP discovery, AECP descriptors, Milan's `GET_MILAN_INFO` |
@@ -112,7 +123,7 @@ device.
 | **Clock** | PTP v1/v2 on 224.0.1.129 for Dante; for AVB, each device's gPTP grandmaster |
 
 Apart from flashing, the app only **reads**: it never changes a subscription, a stream, a device
-setting or an amplifier.
+setting, an amplifier or a switch's configuration.
 
 ## Getting the most out of it
 
@@ -121,6 +132,9 @@ setting or an amplifier.
   ports.
 - **Administrator rights** are what let it find AVB / Milan devices and the Dante clock leader:
   the Mac app asks for your password; on Windows, Npcap is enough for AVB.
+- **Netgear M4250:** in the switch's web UI, add a read-only SNMP v1/v2 community (SNMP →
+  Community Configuration) that allows the laptop's address, and keep LLDP on (the default). The VLANs, trunks and IGMP querier then show up in the Switches tab. Netgear doesn't
+  publish an API for the M4250, so SNMP is how it's read; QoS / DSCP trust and EEE aren't shown.
 - **Redundant networks:** add the secondary network's switches too.
 - **Unmanaged switches** between managed ones: the devices behind one show on the managed port
   it's plugged into. More than 4 unknown devices behind one port are listed as one row.
@@ -159,7 +173,7 @@ python3 -m dante_mapper --json map.json     # scan once and save the map, no win
 
 | File | |
 |---|---|
-| `dante_mapper/gui/` | The app window (Qt): `window.py`, the map drawing in `mapview.py`, `theme.py` |
+| `dante_mapper/gui/` | The app window (Qt): `window.py`, the map drawing in `mapview.py`, the Switches tab in `switches.py`, `theme.py` |
 | `dante_mapper/layout.py` | Where everything goes on the map, and a checker for drawing problems |
 | `dante_mapper/engine.py` | Runs the scanner, in the app or as the macOS root helper |
 | `dante_mapper/topology.py` | Runs the scans and merges them into one map |
@@ -170,6 +184,7 @@ python3 -m dante_mapper --json map.json     # scan once and save the map, no win
 | `dante_mapper/netif.py` | This computer's network cards |
 | `dante_mapper/ptp.py` | Listens to PTP for the clock leader and followers |
 | `dante_mapper/snmp.py` | A small SNMP v2c client, and the switch tables it reads |
+| `dante_mapper/switchconfig.py` | A switch's configuration over SNMP: VLANs, trunks, LAGs, PoE, Netgear IGMP |
 | `dante_mapper/unica.py` | Powersoft Unica discovery, standby state, and blink |
 | `dante_mapper/demo.py` | The made-up networks: the demo, and big ones for testing |
 

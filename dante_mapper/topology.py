@@ -504,7 +504,12 @@ def build(raw):
             "name": s["name"],
             "descr": s["descr"],
             "mac": s.get("mac"),
-            "ports": {str(k): v for k, v in sorted(s["ports"].items())},
+            "ports": {str(k): v for k, v in sorted(s["ports"].items(),
+                                                   key=lambda kv: int(kv[0]))},
+            "info": s.get("info") or {},
+            "vlans": s.get("vlans") or {},
+            "igmp": s.get("igmp"),
+            "poe": s.get("poe"),
             "_raw": s,
         })
     for host, error in raw.get("switch_errors", {}).items():
@@ -618,6 +623,7 @@ def build(raw):
                 _issue(issues, "warning", "%s %s has %d input errors (cable?)"
                        % (sw["name"], info.get("name") or port, info["in_errors"]),
                        device=device["id"])
+    _check_switch_config(switches, links, uplinks, devices, issues)
     for link in links.values():
         if link["speed"] and link["speed"] < GIGABIT:
             _issue(issues, "warning", "Switch link %s - %s runs at %d Mb/s"
@@ -741,9 +747,118 @@ def build(raw):
     }
 
 
+def port_mode(port):
+    """"trunk" (carries tagged VLANs), "access" (one untagged VLAN), or None (not known)."""
+    if "tagged" not in port:
+        return None
+    return "trunk" if port["tagged"] else "access"
+
+
+def native_vlan(port):
+    """The VLAN untagged frames on the port belong to: its PVID, else its one untagged VLAN."""
+    if port.get("pvid"):
+        return port["pvid"]
+    untagged = port.get("untagged") or []
+    return untagged[0] if len(untagged) == 1 else None
+
+
+def _check_switch_config(switches, links, uplinks, devices, issues):
+    """Mark each port's role, give each device attachment its VLAN, and look for the VLAN,
+    trunk and multicast settings that break an audio network."""
+    by_id = {sw["id"]: sw for sw in switches}
+    for sw in switches:
+        for index, other in uplinks[sw["id"]].items():
+            port = sw["ports"].get(str(index))
+            if port is not None:
+                port["link_to"] = by_id[other]["name"]
+        for port in sw["ports"].values():
+            port["mode"] = port_mode(port)
+            if port.get("duplex") == "half" and port.get("up"):
+                _issue(issues, "warning", "%s %s runs at half duplex (auto-negotiation "
+                       "mismatch?)" % (sw["name"], port.get("name")))
+
+    def where(sw, port):
+        return "%s %s" % (sw["name"], port.get("name"))
+
+    def vlan_name(sw, vid):
+        name = sw["vlans"].get(str(vid), {}).get("name")
+        return "VLAN %s%s" % (vid, " (%s)" % name if name else "")
+
+    # Both ends of a switch link must carry the same VLANs, the same way.
+    for link in links.values():
+        a_sw, b_sw = by_id[link["a"]["switch"]], by_id[link["b"]["switch"]]
+        a = a_sw["ports"].get(str(link["a"]["if"]))
+        b = b_sw["ports"].get(str(link["b"]["if"]))
+        if not a or not b or a.get("mode") is None or b.get("mode") is None:
+            continue
+        for vid in sorted(set(a["tagged"]) ^ set(b["tagged"])):
+            has, lacks = ((a_sw, a), (b_sw, b)) if vid in a["tagged"] else ((b_sw, b), (a_sw, a))
+            _issue(issues, "error", "%s is tagged on %s but not on %s: it doesn't cross that "
+                   "link" % (vlan_name(has[0], vid), where(*has), where(*lacks)),
+                   switch=has[0]["id"])
+        if native_vlan(a) and native_vlan(b) and native_vlan(a) != native_vlan(b):
+            _issue(issues, "error", "Native VLAN mismatch on the link %s - %s: %s vs %s"
+                   % (where(a_sw, a), where(b_sw, b), native_vlan(a), native_vlan(b)),
+                   switch=a_sw["id"])
+        if a.get("lag") and not b.get("lag") or b.get("lag") and not a.get("lag"):
+            _issue(issues, "warning", "Link %s - %s is in a LAG on one end only"
+                   % (where(a_sw, a), where(b_sw, b)), switch=a_sw["id"])
+
+    # Each device's VLAN, from the port it's on.
+    dante_vlans = {}
+    for device in devices:
+        for att in device["attachments"]:
+            sw = by_id[att["switch"]]
+            port = sw["ports"].get(str(att["if"]), {})
+            if port.get("mode") is None:
+                continue
+            att["vlan"] = native_vlan(port)
+            att["tagged"] = port["tagged"]
+            att["mode"] = port["mode"]
+            if device["kind"] in ("other", "self", "group") or not device.get("dante"):
+                continue
+            if att["vlan"]:
+                dante_vlans.setdefault(att["vlan"], []).append(device["name"])
+            if port.get("out_discards"):
+                _issue(issues, "warning", "%s drops frames going out to %s (%d discards: "
+                       "QoS, or the port is too busy)"
+                       % (where(sw, port), device["name"], port["out_discards"]),
+                       device=device["id"])
+    if len(dante_vlans) > 1:
+        _issue(issues, "warning", "Dante devices are on %d VLANs: %s. Devices only see each "
+               "other within one VLAN" % (len(dante_vlans), "; ".join(
+                   "VLAN %s: %s" % (vid, few(names, 3))
+                   for vid, names in sorted(dante_vlans.items(),
+                                            key=lambda kv: -len(kv[1])))))
+
+    # IGMP snooping needs one querier per VLAN, or multicast streams stop after a few minutes.
+    snooped = {}
+    for sw in switches:
+        for vid, vlan in sw["vlans"].items():
+            igmp = vlan.get("igmp")
+            if igmp and igmp["snooping"]:
+                entry = snooped.setdefault(vid, {"switches": [], "queriers": set()})
+                entry["switches"].append(sw)
+                if igmp.get("querier_state") == "querier":
+                    entry["queriers"].add(igmp.get("querier_address") or sw["name"])
+                if igmp.get("last_querier"):
+                    entry["queriers"].add(igmp["last_querier"])
+    for vid, entry in sorted(snooped.items(), key=lambda kv: int(kv[0])):
+        if not entry["queriers"]:
+            sw = entry["switches"][0]
+            _issue(issues, "error", "%s has IGMP snooping on (%s) but no querier: multicast "
+                   "flows will stop. Turn on the querier on one switch"
+                   % (vlan_name(sw, vid), few([s["name"] for s in entry["switches"]], 3)),
+                   switch=sw["id"])
+    for sw in switches:
+        poe = sw.get("poe")
+        if poe and poe.get("power_w") and poe.get("used_w", 0) > 0.9 * poe["power_w"]:
+            _issue(issues, "warning", "%s uses %d of its %d W PoE budget"
+                   % (sw["name"], poe["used_w"], poe["power_w"]), switch=sw["id"])
+
+
 def by_id_name(items, item_id):
     for item in items:
         if item["id"] == item_id:
             return item["name"]
     return None
-
