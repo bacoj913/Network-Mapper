@@ -407,13 +407,22 @@ def _try_toolbar_and_sorting(app, win, report):
     report["pages_off_centre"] = centre - win.width() // 2
     if abs(report["pages_off_centre"]) > 4:
         problems.append("page switcher %d px off centre" % report["pages_off_centre"])
-    ip_column = 3
+    model = win.devices_model
+    ip_column = next(c for c in range(model.columnCount())
+                     if model.horizontalHeaderItem(c).text() == "IP")
     win.devices_table.sortByColumn(ip_column, Qt.AscendingOrder)
     proxy = win.devices_proxy
     ips = [proxy.index(r, ip_column).data() for r in range(proxy.rowCount())]
     ips = [ip.split(",")[0] for ip in ips if ip]
     if ips != sorted(ips, key=lambda ip: ipaddress.ip_address(ip)):
         problems.append("IPs not in number order: %s" % ips[:6])
+    win.devices_table.sortByColumn(1, Qt.AscendingOrder)  # Status: errors first
+    first = proxy.index(0, 1).data() or ""
+    fill = next((proxy.index(r, 1).data() for r in range(proxy.rowCount())
+                 if proxy.index(r, 0).data() == "AMP-FILL"), "")
+    report["status_column"] = [first, fill]
+    if "error" not in first or "error" not in fill:
+        problems.append("Devices Status column: first %r, AMP-FILL %r" % (first, fill))
     win.devices_table.sortByColumn(0, Qt.AscendingOrder)
     return problems
 

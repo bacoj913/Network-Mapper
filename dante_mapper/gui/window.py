@@ -72,6 +72,15 @@ def dot_icon(color, size=10):
     return QIcon(pix)
 
 
+def _media_clock(device):
+    """An AVB / Milan device's media clock: "Locked" or "Unlocked", from its clock domain's
+    counters (locked more often than unlocked: locked now), as Hive shows it; "" if unknown."""
+    clock = ((device.get("avb") or {}).get("counters") or {}).get("clock") or {}
+    if "locked" not in clock or "unlocked" not in clock:
+        return ""
+    return "Locked" if clock["locked"] > clock["unlocked"] else "Unlocked"
+
+
 def _avb_error_counts(counters):
     """[(severity, "Stream in 0: 14 packets lost …")] for every error counter above 0 that a
     Milan device reports (its counts since it started)."""
@@ -950,11 +959,16 @@ class MainWindow(QMainWindow):
         m = self.devices_model
         m.clear()
         redundant = topology.has_secondary(self.model)
-        m.setHorizontalHeaderLabels(["Name", "Type", "Model", "IP", "MAC", "Switch", "Port",
+        m.setHorizontalHeaderLabels(["Name", "Status", "Type", "Model", "IP", "MAC", "Switch",
+                                     "Port",
                                      "VLAN", "Speed"] + (["Secondary"] if redundant else []) +
                                     ["Channels", "Rate", "Clock", "Power"])
         switches = {s["id"]: s["name"] for s in self.model["switches"]}
         severity = self._severity()
+        problems = {}
+        for issue in self.model["issues"]:
+            if issue.get("device") and issue["severity"] in ("error", "warning"):
+                problems.setdefault(issue["device"], []).append(issue)
         for d in self.model["devices"]:
             if self.audio_only(d) or (self.group is not None and d["id"] not in self._group_now):
                 continue
@@ -964,8 +978,15 @@ class MainWindow(QMainWindow):
             u = d.get("unica") or {}
             power = "Standby" if u.get("standby") is True else "On" if u.get("standby") is \
                 False else ("DMD" if u.get("dmd") else "") if u else ""
+            mine = problems.get(d["id"], [])
+            errors = sum(1 for i in mine if i["severity"] == "error")
+            warnings = len(mine) - errors
+            status = ", ".join(x for x in (
+                "%d error%s" % (errors, "" if errors == 1 else "s") if errors else "",
+                "%d warning%s" % (warnings, "" if warnings == 1 else "s") if warnings else "")
+                if x) or "OK"
             values = [
-                d["name"], "  ·  ".join(x for x in (d.get("role"), ", ".join(
+                d["name"], status, "  ·  ".join(x for x in (d.get("role"), ", ".join(
                     d.get("protocols") or [])) if x) or KIND_NAMES.get(d["kind"], ""),
                 " ".join(x for x in (d.get("manufacturer"), d.get("model")) if x),
                 ", ".join(d.get("ips") or []), ", ".join(d.get("macs") or []),
@@ -977,7 +998,9 @@ class MainWindow(QMainWindow):
                 "%s × %s" % (d["tx_count"], d["rx_count"]) if d.get("tx_count") is not None
                 else "",
                 str(d["sample_rate"]) if d.get("sample_rate") else "",
-                ("★ Leader" if clock.get("role") == "leader" else "Follower") if clock else "",
+                " · ".join(x for x in (
+                    ("★ Leader" if clock.get("role") == "leader" else "Follower") if clock
+                    else "", _media_clock(d)) if x),
                 power,
             ]
             row = []
@@ -989,6 +1012,11 @@ class MainWindow(QMainWindow):
             sev = severity.get(d["id"])
             if sev:
                 row[0].setIcon(dot_icon(theme.STATUS[sev]))
+            row[1].setIcon(dot_icon(theme.STATUS[sev or "ok"]))
+            row[1].setForeground(QColor(theme.STATUS[sev or "ok"]))
+            row[1].setData("%d %s" % ({"error": 0, "warning": 1}.get(sev, 2), status), SORT_ROLE)
+            if mine:
+                row[1].setToolTip("\n".join(i["text"] for i in mine))
             m.appendRow(row)
         self.devices_table.resizeColumnsToContents()
 
