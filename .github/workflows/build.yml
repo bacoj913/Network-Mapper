@@ -101,7 +101,13 @@ jobs:
           mkdir dmg
           cp -R "dist/Network Mapper.app" dmg/
           ln -s /Applications dmg/Applications
-          hdiutil create -volname "Network Mapper" -srcfolder dmg -ov -format UDZO "${{ matrix.file }}"
+          # hdiutil sometimes fails with "Resource busy" on the hosted Macs: try again.
+          for attempt in 1 2 3 4; do
+            hdiutil create -volname "Network Mapper" -srcfolder dmg -ov -format UDZO \
+              "${{ matrix.file }}" && break
+            [ "$attempt" = 4 ] && exit 1
+            sleep $((attempt * 5))
+          done
       - name: Package (Windows)
         if: runner.os == 'Windows'
         run: copy dist\NetworkMapper.exe ${{ matrix.file }}
