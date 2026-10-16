@@ -1,7 +1,9 @@
 """The network map: switch nodes with their devices listed under them, joined by the tree of
 links. Positions come from layout.py; this only draws them and handles the mouse."""
 
-from PySide6.QtCore import QEvent, QPointF, QRectF, Qt, Signal
+import math
+
+from PySide6.QtCore import QEvent, QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QBrush, QFont, QFontMetrics, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import (QGraphicsItem, QGraphicsScene, QGraphicsSimpleTextItem,
                                QGraphicsView)
@@ -10,7 +12,8 @@ from .. import layout as L
 
 GIGABIT = 1000
 ZOOMED_OUT = 0.5  # below this scale, text is too small to read: draw the overview instead
-READABLE = 0.8  # big networks open at this scale rather than squeezed to fit
+MAX_FIT = 1.6  # fitting a small map to the window grows it up to this scale
+FIT_MARGIN = 24  # pixels round the map when it is fitted
 
 
 def device_tooltip(d, port_text):
@@ -259,7 +262,8 @@ class MapScene(QGraphicsScene):
         self.hubs = {}
         self.layout = None
 
-    def show_model(self, model, colors, show_other=True, show_labels=True):
+    def show_model(self, model, colors, show_other=True, show_labels=True,
+                   aspect=L.TARGET_ASPECT):
         self.clear()
         self.rows, self.hubs = {}, {}
         self.colors = colors
@@ -267,7 +271,7 @@ class MapScene(QGraphicsScene):
         if not model:
             self.layout = None
             return
-        self.layout = lay = L.build(model, show_other=show_other)
+        self.layout = lay = L.build(model, show_other=show_other, aspect=aspect)
         severity = {}
         for issue in model["issues"]:
             if issue.get("device") and issue["severity"] in ("error", "warning"):
@@ -327,6 +331,7 @@ class MapScene(QGraphicsScene):
 
 
 class MapView(QGraphicsView):
+    reshaped = Signal()  # the window's shape changed enough to lay the map out again
     deviceClicked = Signal(str)
     hubClicked = Signal(str)
     backgroundClicked = Signal()
@@ -341,11 +346,20 @@ class MapView(QGraphicsView):
         self.setViewportUpdateMode(QGraphicsView.SmartViewportUpdate)
         self.setFrameShape(QGraphicsView.NoFrame)
         self._press = None
+        # Until you zoom or move the map yourself, it's kept fitted to the window: scaled to
+        # whatever size shows all of it, again whenever the window or the map changes.
+        self.auto_fit = True
+        self.laid_out_for = None  # the window shape (aspect) the map was laid out for
+        self._reshape = QTimer(self)
+        self._reshape.setSingleShot(True)
+        self._reshape.setInterval(150)
+        self._reshape.timeout.connect(self._check_shape)
 
     def wheelEvent(self, event):
         # A mouse wheel zooms. A trackpad scrolls (pans); pinch or Ctrl/Cmd + scroll zooms.
         trackpad = not event.pixelDelta().isNull()
         if trackpad and not event.modifiers() & (Qt.ControlModifier | Qt.MetaModifier):
+            self.auto_fit = False
             super().wheelEvent(event)
             return
         self.zoom(1.0015 ** event.angleDelta().y())
@@ -359,37 +373,52 @@ class MapView(QGraphicsView):
 
     def zoom(self, factor):
         scale = self.transform().m11() * factor
-        if 0.08 < scale < 4:
+        if 0.03 < scale < 4:
+            self.auto_fit = False
             self.scale(factor, factor)
 
     def fit(self):
+        """Scale the map to the window: all of it, as big as fits (a small map grows, up to
+        MAX_FIT; a big one shrinks to its overview). Stays fitted until you zoom or pan."""
+        self.auto_fit = True
         if self.map.layout is None or not self.map.layout.hubs:
             return
+        rect = self.sceneRect()
+        view = self.viewport().rect()
+        if rect.width() <= 0 or rect.height() <= 0 or view.width() < 50 or view.height() < 50:
+            return
+        scale = min((view.width() - 2 * FIT_MARGIN) / rect.width(),
+                    (view.height() - 2 * FIT_MARGIN) / rect.height(), MAX_FIT)
         self.resetTransform()
-        self.fitInView(self.sceneRect(), Qt.KeepAspectRatio)
-        # Don't blow a small map up past life size.
-        if self.transform().m11() > 1.0:
-            self.resetTransform()
-            self.centerOn(self.sceneRect().center())
+        self.scale(scale, scale)
+        self.centerOn(rect.center())
 
     def show_start(self):
-        """The first view of a map: all of it if it's readable that way; otherwise readable
-        size, starting at the top of the tree (the core switch)."""
+        """The first view of a map: all of it, fitted to the window."""
         self.fit()
-        if self.map.layout is None or not self.map.layout.hubs:
-            return
-        if self.transform().m11() < ZOOMED_OUT:
-            self.resetTransform()
-            self.scale(READABLE, READABLE)
-            top = self.map.layout.hubs[0].rect
-            view = self.viewport().rect()
-            # Put the top switch near the top left, with a margin.
-            self.centerOn(top.x + view.width() / (2 * READABLE) - 40,
-                          top.y + view.height() / (2 * READABLE) - 40)
+
+    def aspect(self):
+        """The window's shape (width : height), for laying the map out to fill it."""
+        view = self.viewport().rect()
+        if view.width() < 50 or view.height() < 50:
+            return L.TARGET_ASPECT
+        return min(max(view.width() / view.height(), 0.4), 4.0)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if self.auto_fit:
+            self.fit()
+            self._reshape.start()  # once the resizing stops, see if the map wants a new shape
+
+    def _check_shape(self):
+        if self.auto_fit and self.laid_out_for and \
+                abs(math.log(self.aspect() / self.laid_out_for)) > 0.15:
+            self.reshaped.emit()
 
     def center_on(self, device_id):
         row = self.map.rows.get(device_id)
         if row:
+            self.auto_fit = False
             if self.transform().m11() < 0.6:
                 self.resetTransform()
                 self.scale(0.8, 0.8)
@@ -401,6 +430,8 @@ class MapView(QGraphicsView):
 
     def mouseReleaseEvent(self, event):
         super().mouseReleaseEvent(event)
+        if self._press is not None and (event.position() - self._press).manhattanLength() > 4:
+            self.auto_fit = False  # dragged the map somewhere: leave it there
         if self._press is None or (event.position() - self._press).manhattanLength() > 4:
             return
         self._press = None

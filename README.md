@@ -46,7 +46,7 @@ The window has four tabs:
 
 | Tab | |
 |---|---|
-| **Network** | Each switch is a node with its devices listed under it: name, port, status. Switches hang under the switch they connect to, joined by lines labelled with the ports and speed. Drag to move around; scroll or pinch to zoom; **Fit** shows everything |
+| **Network** | Each switch is a node with its devices listed under it: name, port, status. Switches hang under the switch they connect to, joined by lines labelled with the ports and speed. The map is laid out in the shape of the window and scaled to fill it, and keeps fitting as you resize the window or rescan; once you zoom (scroll or pinch) or drag it, it stays where you put it until you press **Fit** |
 | **Devices** | Every device in one table: type, model, IP, MAC, switch and port, speed, channels, sample rate, clock, power. Search box at the top; click a column to sort |
 | **Flows** | Every audio flow: Dante subscriptions and AVB stream bindings, with their status |
 | **Switches** | One switch at a time, sized to fit the window (a column nothing fills is hidden; long names shorten, with the full text on hover): every port with its description, what's plugged in, link and speed (half duplex flagged), **access or trunk**, **native (untagged) VLAN and tagged VLANs**, LAG, PoE, flow control, errors and drops; below, every VLAN with its untagged and tagged ports, IGMP snooping and querier |

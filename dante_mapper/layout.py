@@ -28,9 +28,9 @@ H_GAP = 34  # between neighbouring subtrees
 V_GAP = 76  # from the bottom of a node to the nodes under it
 LANE = 26  # left of a block of child rows, for the line joining them
 DROP_X = 20  # where lines meet a node: this far in from its left edge
-CHILD_COLS = 10  # most switches side by side under one switch
-ROOT_COLS = 6  # most separate trees side by side
-TARGET_ASPECT = 1.5  # width : height the map aims for
+CHILD_COLS = 24  # most switches side by side under one switch
+ROOT_COLS = 24  # most separate trees side by side
+TARGET_ASPECT = 1.5  # width : height the map aims for, unless told the window's shape
 ROOT_GAP_Y = 110
 
 HIDDEN_KINDS = ("other", "group", "self")
@@ -103,8 +103,9 @@ def speed_text(mbps):
     return "%g Gb/s" % (mbps / 1000) if mbps >= 1000 else "%d Mb/s" % mbps
 
 
-def build(model, show_other=True):
-    """Lay out a map model (topology.build output)."""
+def build(model, show_other=True, aspect=TARGET_ASPECT):
+    """Lay out a map model (topology.build output), in a shape near `aspect` (width : height:
+    the window's, so the map fills it)."""
     devices = [d for d in model["devices"] if show_other or d["kind"] not in HIDDEN_KINDS]
     switches = [Hub(s) for s in model["switches"]]
     by_id = {h.id: h for h in switches}
@@ -172,9 +173,12 @@ def build(model, show_other=True):
         return HEAD_H + len(hub.devices) * ROW_H + (LIST_PAD if hub.devices else 0)
 
     def measure(hub, cols):
+        """cols: (switches per row under a switch whose children are all edge switches,
+        under one whose children have switches of their own)."""
         for c in hub.children:
             measure(c, cols)
-        hub.child_rows = _rows_of(hub.children, cols)
+        branch = any(c.children for c in hub.children)
+        hub.child_rows = _rows_of(hub.children, cols[1] if branch else cols[0])
         widths = [sum(c.tree_w for c in r) + H_GAP * (len(r) - 1) for r in hub.child_rows]
         lane = LANE if len(hub.child_rows) > 1 else 0
         hub.tree_w = max([NODE_W] + [w + lane for w in widths])
@@ -245,20 +249,23 @@ def build(model, show_other=True):
             y += max(r.tree_h for r in row) + ROOT_GAP_Y
         return result
 
-    # Try a few widths and keep the one whose shape best fits a screen (TARGET_ASPECT).
+    # Try a few widths and keep the one whose shape best fits the window (aspect).
     best = None
-    for cols in range(2, CHILD_COLS + 1):
-        for root_cols in sorted({1, 2, 3, 4, ROOT_COLS}):
+    def most(branch):
+        return min(CHILD_COLS, max([len(h.children) for h in switches if h.children and
+                                    any(c.children for c in h.children) == branch] + [1]))
+    choices = [(leaf, branch) for leaf in range(1, most(False) + 1)
+               for branch in range(1, most(True) + 1)]
+    for cols in choices:
+        for root_cols in range(1, min(len(roots), ROOT_COLS) + 1):
             trial = arrange(cols, root_cols)
             xs = [h.rect.x for h in trial.hubs] + [h.rect.right for h in trial.hubs]
             ys = [h.rect.y for h in trial.hubs] + [h.rect.bottom for h in trial.hubs]
             w, h = max(xs) - min(xs), max(ys) - min(ys)
             # How far the shape is from the screen's, and how much space it wastes.
-            score = abs(math.log(max(w, 1) / max(h, 1) / TARGET_ASPECT)) + w * h * 1e-8
+            score = abs(math.log(max(w, 1) / max(h, 1) / aspect)) + w * h * 1e-8
             if best is None or score < best[0] - 1e-9:
                 best = (score, cols, root_cols)
-            if len(roots) <= 1:
-                break
     out = arrange(best[1], best[2])
     out.columns = best[1]
 

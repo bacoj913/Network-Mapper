@@ -210,6 +210,7 @@ class MainWindow(QMainWindow):
         self.view.deviceClicked.connect(lambda i: self.select("device", i))
         self.view.hubClicked.connect(lambda i: self.select("hub", i))
         self.view.backgroundClicked.connect(lambda: self.select(None, None))
+        self.view.reshaped.connect(self._redraw)  # the window changed shape: fill it again
 
         self.devices_model = QStandardItemModel()
         self.devices_proxy = QSortFilterProxyModel()
@@ -460,9 +461,11 @@ class MainWindow(QMainWindow):
     def _redraw(self, *_args, fit=False):
         self.settings.setValue("show_other", self.act_other.isChecked())
         self.settings.setValue("show_labels", self.act_labels.isChecked())
+        aspect = self.view.aspect()
         self.view.map.show_model(self.model, self.colors, show_other=self.act_other.isChecked(),
-                                 show_labels=self.act_labels.isChecked())
-        if fit:
+                                 show_labels=self.act_labels.isChecked(), aspect=aspect)
+        self.view.laid_out_for = aspect
+        if fit or self.view.auto_fit:  # a new map, or one kept fitted: fit it again
             QTimer.singleShot(0, self.view.show_start)
         if self.selected:
             self._highlight()

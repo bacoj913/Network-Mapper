@@ -47,6 +47,14 @@ class LayoutTest(unittest.TestCase):
             aspect = lay.bounds.w / lay.bounds.h
             self.assertTrue(0.8 < aspect < 2.2, "%s: %.2f" % (shape, aspect))
 
+    def test_layout_takes_the_window_shape(self):
+        model = topology.build(demo.large(shape="tree"))
+        for aspect in (0.8, 1.5, 2.5):
+            with self.subTest(aspect=aspect):
+                lay = layout.build(model, aspect=aspect)
+                self.assertEqual(layout.check(lay), [])
+                self.assertLess(abs(lay.bounds.w / lay.bounds.h - aspect) / aspect, 0.5)
+
     def test_tree_hangs_from_the_core(self):
         lay = layout.build(topology.build(demo.large(shape="tree")))
         roots = [h for h in lay.hubs if h.parent is None]
