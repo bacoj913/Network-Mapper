@@ -33,7 +33,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QButtonGroup, QC
                                QWidget)
 
 from .. import __version__, engine, eventlog, layout as L, netif, routes, topology
-from . import icons, logpage, mapview, routing, switches, theme
+from . import icons, logpage, mapview, routing, sidebar, switches, theme
 
 APP_NAME = "Network Mapper"
 PAGES = ("Network", "Devices", "Flows", "Switches", "Log")
@@ -399,16 +399,21 @@ class MainWindow(QMainWindow):
         self.tabs.addTab(self.log_page, "Log")
         self.setCentralWidget(self.tabs)
 
-        self.issues = QListWidget()
-        self.issues.setWordWrap(True)
-        self.issues.setAlternatingRowColors(True)
-        self.issues.itemClicked.connect(self._issue_clicked)
-        self.issues.setContextMenuPolicy(Qt.CustomContextMenu)
-        self.issues.customContextMenuRequested.connect(self._issues_menu)
-        dock = QDockWidget("Status", self)
-        dock.setObjectName("status")
-        dock.setTitleBarWidget(DockTitle(dock))
-        dock.setWidget(self.issues)
+        # The sidebar (left): problems, groups, devices and switches, to get around.
+        self.sidebar = sidebar.Sidebar(dot_icon)
+        self.sidebar.issueActivated.connect(self._issue_clicked)
+        self.sidebar.deviceActivated.connect(
+            lambda i: (self.tabs.setCurrentWidget(self.view), self.select("device", i, True)))
+        self.sidebar.switchActivated.connect(self.show_switch)
+        self.sidebar.groupChosen.connect(self.use_group)
+        self.sidebar.groupMenu.connect(self._group_menu)
+        self.sidebar.deviceMenu.connect(self._device_menu)
+        self.group = None  # the quick-select group shown, or None for every device
+        self._group_now = set()  # its devices' ids on this map
+        dock = QDockWidget("Sidebar", self)
+        dock.setObjectName("status")  # its name in saved layouts and workspaces
+        dock.setTitleBarWidget(QWidget())  # a source list needs no heading
+        dock.setWidget(self.sidebar)
         dock.setFeatures(QDockWidget.DockWidgetClosable)  # no floating off where it's lost
         self.addDockWidget(Qt.LeftDockWidgetArea, dock)
         self.status_dock = dock
@@ -423,7 +428,7 @@ class MainWindow(QMainWindow):
         dock.setFeatures(QDockWidget.DockWidgetClosable)  # no floating off where it's lost
         self.addDockWidget(Qt.RightDockWidgetArea, dock)
         self.details_dock = dock
-        self.resizeDocks([self.status_dock, self.details_dock], [300, 340], Qt.Horizontal)
+        self.resizeDocks([self.status_dock, self.details_dock], [260, 340], Qt.Horizontal)
 
         self._actions()
         self.mode_label = QLabel()
@@ -498,6 +503,13 @@ class MainWindow(QMainWindow):
     def _actions(self):
         a = self._action
         self.act_rescan = a("Rescan", self.rescan, QKeySequence.Refresh, tip="Scan again (F5)")
+        # The sidebar, shown and hidden like Finder's and Mail's (⌃⌘S on a Mac).
+        self.act_sidebar = self.status_dock.toggleViewAction()
+        self.act_sidebar.setText("Sidebar")
+        self.act_sidebar.setShortcut(QKeySequence("Meta+Ctrl+S" if sys.platform == "darwin"
+                                                  else "Ctrl+Alt+S"))
+        self.act_sidebar.setToolTip("Show or hide the sidebar (%s)" % (
+            "⌃⌘S" if sys.platform == "darwin" else "Ctrl+Alt+S"))
         self.act_settings = a("Scan Settings…", self.edit_settings, "Ctrl+,",
                               tip="Scan Settings: network cards, switches, what to look for")
         self.act_open = a("Open Map…", self.open_map, QKeySequence.Open)
@@ -615,7 +627,7 @@ class MainWindow(QMainWindow):
             m.addAction(act)
         m.addSeparator()
         self.panels_menu = m
-        m.addAction(self.status_dock.toggleViewAction())
+        m.addAction(self.act_sidebar)
         m.addAction(self.details_dock.toggleViewAction())
         self.toolbar_slot = m.addSeparator()
         m.addAction(self.act_full)
@@ -656,7 +668,8 @@ class MainWindow(QMainWindow):
         row.setContentsMargins(0, 0, 0, 0)
         row.setSpacing(4)
         self.tool_buttons = []
-        for act in (self.act_settings, self.act_rescan, None, self.act_audio, self.act_flash):
+        for act in (self.act_sidebar, None, self.act_settings, self.act_rescan, None,
+                    self.act_audio, self.act_flash):
             if act is None:
                 row.addSpacing(10)
                 continue
@@ -737,6 +750,7 @@ class MainWindow(QMainWindow):
         self.act_settings.setIcon(icons.icon("settings", text))
         self.act_flash.setIcon(icons.icon("flash", text))
         self.act_audio.setIcon(icons.icon("audio", text))
+        self.act_sidebar.setIcon(icons.icon("sidebar", text))
         for button in self.tool_buttons:
             button.setStyleSheet(
                 "QToolButton#tool { border: none; border-radius: 6px; }"
@@ -902,6 +916,8 @@ class MainWindow(QMainWindow):
     def set_model(self, model):
         self.raw_model = model  # as scanned; self.model has your own labels on it
         self.model = self._labelled(model)
+        if self.group:
+            self._group_now = self.group_ids(self.group)
         self._redraw(fit=self.first_fit)
         self.first_fit = False
         self._fill_devices()
@@ -918,7 +934,8 @@ class MainWindow(QMainWindow):
         self.settings.setValue("show_labels", self.act_labels.isChecked())
         aspect = self.view.aspect()
         self.net_switch.setVisible(topology.has_secondary(self.model))
-        self.view.map.show_model(topology.network_model(self.model, self.network_view),
+        self.view.map.show_model(self._grouped(topology.network_model(self.model,
+                                                                       self.network_view)),
                                  self.colors, show_other=not self.act_audio.isChecked(),
                                  show_labels=self.act_labels.isChecked(), aspect=aspect)
         self.view.laid_out_for = aspect
@@ -938,7 +955,7 @@ class MainWindow(QMainWindow):
         switches = {s["id"]: s["name"] for s in self.model["switches"]}
         severity = self._severity()
         for d in self.model["devices"]:
-            if self.audio_only(d):
+            if self.audio_only(d) or (self.group is not None and d["id"] not in self._group_now):
                 continue
             a = topology.primary_attachment(d)
             second = next((x for x in d["attachments"] if x.get("network") == "secondary"), None)
@@ -975,24 +992,15 @@ class MainWindow(QMainWindow):
         self.devices_table.resizeColumnsToContents()
 
     def _fill_flows(self):
-        self.routing_view.show_model(self.model)
+        self.routing_view.show_model(self._grouped(self.model))
 
     def _fill_issues(self):
-        self.issues.clear()
-        issues = self.model["issues"]
-        if not issues:
-            item = QListWidgetItem(dot_icon(theme.STATUS["ok"]), "No problems found")
-            self.issues.addItem(item)
-        for issue in issues:
-            color = theme.STATUS.get(issue["severity"], "#888")
-            item = QListWidgetItem(dot_icon(color), issue["text"])
-            item.setForeground(QColor(color))  # the problem itself in its severity's colour
-            item.setData(Qt.UserRole, issue.get("device"))
-            item.setData(Qt.UserRole + 1, issue.get("switch"))
-            item.setToolTip(issue["text"])
-            self.issues.addItem(item)
-        count = sum(1 for i in issues if i["severity"] in ("error", "warning"))
-        self.status_dock.setWindowTitle("Status  (%d)" % count if count else "Status")
+        """The sidebar: problems, groups, devices by type, switches."""
+        self.sidebar.show_model(
+            self.model, self._severity(),
+            lambda d: d.get("role") or KIND_NAMES.get(d["kind"], "Other"),
+            lambda d: not self.audio_only(d) and d["kind"] != "self",
+            {name: sorted(self.group_ids(name)) for name in self.groups()})
 
     def _severity(self):
         out = {}
@@ -1122,9 +1130,7 @@ class MainWindow(QMainWindow):
     def _flow_row_clicked(self, index):
         self.select("flow", index.data(Qt.UserRole))
 
-    def _issue_clicked(self, item):
-        device_id = item.data(Qt.UserRole)
-        switch_id = item.data(Qt.UserRole + 1)
+    def _issue_clicked(self, device_id, switch_id):
         if device_id and self._device(device_id):
             self.tabs.setCurrentWidget(self.view)
             self.select("device", device_id, center=True)
@@ -1295,6 +1301,15 @@ class MainWindow(QMainWindow):
             if d.get("placed_under"):
                 move.addSeparator()
                 move.addAction("Back to Where It Was Found", lambda: self.place(d, None))
+        groups = self.groups()
+        in_groups = menu.addMenu("Groups")
+        for name in sorted(groups, key=str.lower):
+            act = in_groups.addAction(name, lambda on, name=name: self.set_in_group(name, d, on))
+            act.setCheckable(True)
+            act.setChecked(self.label_key(d) in groups[name])
+        if groups:
+            in_groups.addSeparator()
+        in_groups.addAction("New Group with This Device…", lambda: self.new_group([d["id"]]))
         menu.addSeparator()
         menu.addAction("Copy Name", lambda: self._copy(d["name"]))
         ips, macs = d.get("ips") or [], d.get("macs") or []
@@ -1370,15 +1385,6 @@ class MainWindow(QMainWindow):
         menu.addAction(self.act_export)
         return menu.exec(pos) if show else menu
 
-    def _issues_menu(self, pos):
-        item = self.issues.itemAt(pos)
-        menu = QMenu(self)
-        if item:
-            menu.addAction("Copy", lambda: self._copy(item.text()))
-        menu.addAction("Copy All", lambda: self._copy("\n".join(
-            self.issues.item(i).text() for i in range(self.issues.count()))))
-        menu.exec(self.issues.viewport().mapToGlobal(pos))
-
     def _link_clicked(self, link):
         if link.startswith("rename:"):
             self.rename(link[len("rename:"):])
@@ -1390,6 +1396,115 @@ class MainWindow(QMainWindow):
         self._redraw()
         if self.model:
             self._fill_devices()
+            self._fill_issues()
+
+    # --- quick-select groups ---------------------------------------------------------------
+
+    def groups(self):
+        """{name: [label keys]}: your groups of devices, kept by MAC like labels."""
+        try:
+            found = json.loads(self.settings.value("groups", "{}") or "{}")
+        except ValueError:
+            return {}
+        return found if isinstance(found, dict) else {}
+
+    def _save_groups(self, groups):
+        self.settings.setValue("groups", json.dumps(groups))
+
+    def group_ids(self, name):
+        """The ids, on this map, of the devices in group `name`."""
+        keys = set(self.groups().get(name) or [])
+        return {d["id"] for d in (self.model or {}).get("devices", [])
+                if self.label_key(d) in keys}
+
+    def in_group(self, device):
+        """True if the group shown takes in this device (network gear and this computer are
+        always shown: the map needs them)."""
+        if self.group is None:
+            return True
+        return device["kind"] in ("network", "self") or device["id"] in self._group_now
+
+    def _grouped(self, model):
+        """`model` cut down to the group shown (its flows too)."""
+        if self.group is None or not model:
+            return model
+        devices = [d for d in model["devices"] if self.in_group(d)]
+        kept = {d["id"] for d in devices}
+        return dict(model, devices=devices,
+                    flows=[f for f in model["flows"] if f["rx"] in kept and f["tx"] in kept])
+
+    def use_group(self, name):
+        """Show only group `name` on every page (None: every device)."""
+        self.group = name if name in self.groups() else None
+        self._group_now = self.group_ids(self.group) if self.group else set()
+        self.mode_label.setText("  Showing group “%s”" % self.group if self.group else "")
+        if self.model:
+            self._redraw(fit=True)
+            self._fill_devices()
+            self._fill_flows()
+            self._fill_issues()
+
+    def new_group(self, device_ids=()):
+        name, ok = QInputDialog.getText(self, "New Group", "Group name:")
+        name = name.strip()
+        if not ok or not name:
+            return
+        groups = self.groups()
+        keys = set(groups.get(name) or [])
+        keys |= {self.label_key(d) for d in self.model["devices"] if d["id"] in device_ids}
+        groups[name] = sorted(keys)
+        self._save_groups(groups)
+        self._fill_issues()
+
+    def rename_group(self, name):
+        new, ok = QInputDialog.getText(self, "Rename Group", "Group name:", text=name)
+        new = new.strip()
+        groups = self.groups()
+        if not ok or not new or new == name or name not in groups:
+            return
+        groups[new] = sorted(set(groups.pop(name)) | set(groups.get(new) or []))
+        self._save_groups(groups)
+        if self.group == name:
+            self.sidebar.group = new
+            self.use_group(new)
+        else:
+            self._fill_issues()
+
+    def delete_group(self, name):
+        groups = self.groups()
+        groups.pop(name, None)
+        self._save_groups(groups)
+        if self.group == name:
+            self.sidebar.group = None
+            self.use_group(None)
+        else:
+            self._fill_issues()
+
+    def set_in_group(self, name, device, on):
+        groups = self.groups()
+        keys = set(groups.get(name) or [])
+        (keys.add if on else keys.discard)(self.label_key(device))
+        groups[name] = sorted(keys)
+        self._save_groups(groups)
+        if self.group == name:
+            self.use_group(name)
+        else:
+            self._fill_issues()
+
+    def _group_menu(self, name, pos):
+        menu = QMenu(self)
+        menu.addAction("New Group…", self.new_group)
+        if name:
+            menu.addSeparator()
+            menu.addAction("Show “%s”" % name, lambda: (setattr(self.sidebar, "group", name),
+                                                       self.use_group(name)))
+            menu.addAction("Rename…", lambda: self.rename_group(name))
+            menu.addAction("Delete Group", lambda: self.delete_group(name))
+        if self.group:
+            menu.addSeparator()
+            menu.addAction("Show All Devices", lambda: (setattr(self.sidebar, "group", None),
+                                                       self.use_group(None)))
+        menu.exec(pos)
 
     def audio_only(self, device):
         """True if Audio Only hides this device."""

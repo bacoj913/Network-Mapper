@@ -58,10 +58,23 @@ The pages:
 | **Log** | Every error and event, scan to scan: problems appearing and clearing (including what the devices report themselves), devices and switches going offline and coming back, the clock leader changing, switch ports' input errors and output discards going up, and Milan / AVB devices' own error counters going up (lost media lock, lost packets, late timestamps, link down, …). Each severity has its colour, on the row and on the event itself: red errors, amber warnings, blue information, green when a problem clears. Show all events, errors and warnings, or errors only; the search field filters it; click an entry to go to its device or switch. Export CSV saves what's shown. The last 1000 entries are kept between runs |
 | **Switches** | One switch at a time, sized to fit the window (a column nothing fills is hidden; long names shorten, with the full text on hover): every port with its description, what's plugged in, link and speed (half duplex flagged), **access or trunk**, **native (untagged) VLAN and tagged VLANs**, LAG, PoE, flow control, errors and drops; below, every VLAN with its untagged and tagged ports, IGMP snooping and querier |
 
-On the left, **Status** lists what's worth a look; click one to jump to the device or switch. On the right,
-**Details** shows whatever you select: a device (with every subscription), a switch (model,
-firmware, VLANs, trunks, every port in use with its VLANs, and a link to its Switches tab) or a
-flow. Selecting a device also tints the devices it sends to and receives from.
+On the left, the **sidebar**, for getting around (like Finder's or Mail's). Each section folds
+away with a click on its heading, and the whole sidebar hides with the toolbar's sidebar button
+or View → Sidebar (⌃⌘S on a Mac, Ctrl+Alt+S on Windows):
+
+- **Problems**: what's worth a look, each in its severity's colour; click one to go to it.
+- **Groups**: your quick-select groups. Pick one and every page (the map, Devices, Flows) shows
+  only its devices; **All Devices** shows everything again. Make a group with a right-click here
+  (**New Group…**) or on a device (**Groups → New Group with This Device…**), and add or take
+  devices out from a device's **Groups** menu. Groups are kept by MAC, like labels.
+- **Devices**: every device, by type; click one to find it on the map.
+- **Switches and Routers**: a switch opens its ports and VLANs; a router or access point is
+  selected on the map.
+
+On the right, **Details** shows whatever you select: a device (with every subscription), a switch
+(model, firmware, VLANs, trunks, every port in use with its VLANs, and a link to its Switches
+tab) or a flow. Selecting a device also tints the devices it sends to and receives from; a click
+on the map's background puts Details away again.
 
 On the map:
 

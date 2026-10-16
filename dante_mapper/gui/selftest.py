@@ -259,6 +259,64 @@ def _try_gear_colors(win, report):
     return []
 
 
+def _try_sidebar(app, win, report):
+    """The sidebar: its sections, a device in it goes to the map, a group shows only its
+    devices on every page, and it hides with View → Sidebar."""
+    problems = []
+    bar = win.sidebar
+    titles = [bar.topLevelItem(i).text(0).split("  ")[0] for i in range(bar.topLevelItemCount())]
+    if titles != ["PROBLEMS", "GROUPS", "DEVICES", "SWITCHES AND ROUTERS"]:
+        problems.append("sidebar sections: %s" % titles)
+    devices = bar.sections["devices"]
+    items = [devices.child(i).child(j) for i in range(devices.childCount())
+             for j in range(devices.child(i).childCount())]
+    amp = next((i for i in items if i.text(0) == "AMP-MAIN-L"), None)
+    if amp is None:
+        problems.append("sidebar: AMP-MAIN-L isn't under Devices")
+    else:
+        bar.itemClicked.emit(amp, 0)
+        app.processEvents()
+        if not win.selected or win._device(win.selected[1])["name"] != "AMP-MAIN-L":
+            problems.append("sidebar: clicking AMP-MAIN-L didn't select it")
+    # A group of two amplifiers: every page shows only them (and the network's own gear).
+    ids = [d["id"] for d in win.model["devices"] if d["name"] in ("AMP-MAIN-L", "AMP-MAIN-R")]
+    win._save_groups({"Mains": sorted(win.label_key(d) for d in win.model["devices"]
+                                      if d["id"] in ids)})
+    win._fill_issues()
+    group = next((bar.sections["groups"].child(i) for i in range(
+        bar.sections["groups"].childCount()) if bar.sections["groups"].child(i).text(0)
+        .startswith("Mains")), None)
+    if group is None:
+        problems.append("sidebar: the new group isn't listed")
+    else:
+        bar.itemClicked.emit(group, 0)
+        app.processEvents()
+        shown = sorted(win.devices_proxy.index(r, 0).data()
+                       for r in range(win.devices_proxy.rowCount()))
+        report["group_devices"] = shown
+        if shown != ["AMP-MAIN-L", "AMP-MAIN-R"]:
+            problems.append("group Mains: the Devices page shows %s" % shown)
+        rows = {win.routing_view.routing.names.get(d) for d, _ in win.routing_view.routing.rows}
+        if rows - {"AMP-MAIN-L", "AMP-MAIN-R"}:
+            problems.append("group Mains: Flows shows %s" % sorted(rows))
+        all_item = bar.sections["groups"].child(0)
+        bar.itemClicked.emit(all_item, 0)
+        app.processEvents()
+        if win.group is not None or win.devices_proxy.rowCount() < 10:
+            problems.append("All Devices didn't bring every device back")
+    win._save_groups({})
+    win._fill_issues()
+    win.act_sidebar.trigger()
+    app.processEvents()
+    hidden = not win.status_dock.isVisible()
+    win.act_sidebar.trigger()
+    app.processEvents()
+    report["sidebar_toggle"] = [hidden, win.status_dock.isVisible()]
+    if report["sidebar_toggle"] != [True, True]:
+        problems.append("View → Sidebar: %s" % report["sidebar_toggle"])
+    return problems
+
+
 def _try_networks(app, win, report):
     """The View menu's networks: choosing one shows it once, and only it is ticked."""
     problems = []
@@ -482,6 +540,7 @@ def run(app, options, png):
         problems += _try_audio_only(app, win, report)
         problems += _try_toolbar_and_sorting(app, win, report)
         problems += _try_gear_colors(win, report)
+        problems += _try_sidebar(app, win, report)
         problems += _try_networks(app, win, report)
         problems += _try_log(app, win, report, png)
         problems += _try_placing(app, win, report)

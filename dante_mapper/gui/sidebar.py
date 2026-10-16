@@ -1,0 +1,222 @@
+"""The sidebar: a source list for getting around, like Finder's or Mail's.
+
+    PROBLEMS    what's wrong now, each in its severity's colour; click one to go to it
+    GROUPS      your quick-select groups: pick one and every page shows only those devices
+    DEVICES     every device, by type; click one to find it on the map
+    SWITCHES    the switches (and routers, access points): a switch opens its ports
+
+Each section folds away with a click on its heading (and stays as you left it), and the
+whole sidebar hides with View → Hide Sidebar or the toolbar's sidebar button.
+"""
+
+import json
+
+from PySide6.QtCore import QSettings, Qt, Signal
+from PySide6.QtGui import QBrush, QColor, QFont
+from PySide6.QtWidgets import QAbstractItemView, QMenu, QTreeWidget, QTreeWidgetItem
+
+from . import theme
+
+KIND_ROLE = Qt.UserRole + 1  # "issue", "group", "device", "switch" or "section"
+ID_ROLE = Qt.UserRole + 2
+SWITCH_ROLE = Qt.UserRole + 3
+SECTIONS = ("problems", "groups", "devices", "switches")
+TITLES = {"problems": "Problems", "groups": "Groups", "devices": "Devices",
+          "switches": "Switches and Routers"}
+ALL = "All Devices"
+
+
+class Sidebar(QTreeWidget):
+    issueActivated = Signal(object, object)  # device id, switch id
+    deviceActivated = Signal(str)
+    switchActivated = Signal(str)
+    groupChosen = Signal(object)  # a group's name, or None for every device
+    groupMenu = Signal(object, object)  # group name or None, global position
+    deviceMenu = Signal(str, object)  # device id, global position
+
+    def __init__(self, dot_icon):
+        super().__init__()
+        self.dot_icon = dot_icon  # colour -> QIcon
+        self.setHeaderHidden(True)
+        self.setRootIsDecorated(False)
+        self.setIndentation(14)
+        self.setAnimated(True)
+        self.setUniformRowHeights(False)
+        self.setWordWrap(True)
+        self.setTextElideMode(Qt.ElideNone)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.header().setStretchLastSection(True)
+        self.setExpandsOnDoubleClick(False)
+        self.setSelectionMode(QAbstractItemView.SingleSelection)
+        self.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.customContextMenuRequested.connect(self._menu)
+        self.itemClicked.connect(self._clicked)
+        self.itemExpanded.connect(self._remember)
+        self.itemCollapsed.connect(self._remember)
+        self.settings = QSettings()
+        try:
+            self.folded = set(json.loads(self.settings.value("sidebar_folded", "[]") or "[]"))
+        except ValueError:
+            self.folded = set()
+        self.group = None  # the group picked, or None
+        self.sections = {}
+        bold = QFont()
+        bold.setBold(True)
+        bold.setPointSizeF(bold.pointSizeF() * 0.85)
+        for key in SECTIONS:
+            item = QTreeWidgetItem([TITLES[key].upper()])
+            item.setData(0, KIND_ROLE, "section")
+            item.setData(0, ID_ROLE, key)
+            item.setFont(0, bold)
+            item.setFlags(Qt.ItemIsEnabled)
+            item.setForeground(0, QBrush(QColor(theme.STATUS["other"])))
+            item.setChildIndicatorPolicy(QTreeWidgetItem.ShowIndicator)
+            self.addTopLevelItem(item)
+            self.sections[key] = item
+        self.setRootIsDecorated(True)
+
+    # --- filling ------------------------------------------------------------------------
+
+    def show_model(self, model, severity, category, shown, groups):
+        """Fill every section from a map. `severity` {device id: "error"/"warning"},
+        `category(device)` its type, `shown(device)` False to leave it out (Audio Only),
+        `groups` {name: [device ids on this map]}."""
+        self.setUpdatesEnabled(False)
+        for item in self.sections.values():
+            item.takeChildren()
+        self._fill_problems(model["issues"])
+        self._fill_groups(groups)
+        self._fill_devices([d for d in model["devices"] if shown(d) and d["kind"] != "network"],
+                           severity, category)
+        self._fill_switches(model)
+        for key, item in self.sections.items():
+            item.setExpanded(key not in self.folded)
+        self.setUpdatesEnabled(True)
+
+    def _fill_problems(self, issues):
+        section = self.sections["problems"]
+        count = sum(1 for i in issues if i["severity"] in ("error", "warning"))
+        section.setText(0, "PROBLEMS" + ("  (%d)" % count if count else ""))
+        if not issues:
+            item = QTreeWidgetItem(["No problems found"])
+            item.setIcon(0, self.dot_icon(theme.STATUS["ok"]))
+            item.setData(0, KIND_ROLE, "issue")
+            section.addChild(item)
+        for issue in issues:
+            color = theme.STATUS.get(issue["severity"], "#888")
+            item = QTreeWidgetItem([issue["text"]])
+            item.setIcon(0, self.dot_icon(color))
+            item.setForeground(0, QBrush(QColor(color)))
+            item.setToolTip(0, issue["text"])
+            item.setData(0, KIND_ROLE, "issue")
+            item.setData(0, ID_ROLE, issue.get("device"))
+            item.setData(0, SWITCH_ROLE, issue.get("switch"))
+            section.addChild(item)
+
+    def _fill_groups(self, groups):
+        section = self.sections["groups"]
+        for name in [ALL] + sorted(groups, key=str.lower):
+            count = "" if name == ALL else "  (%d)" % len(groups[name])
+            item = QTreeWidgetItem([name + count])
+            item.setData(0, KIND_ROLE, "group")
+            item.setData(0, ID_ROLE, None if name == ALL else name)
+            if (name == ALL and self.group is None) or name == self.group:
+                f = item.font(0)
+                f.setBold(True)
+                item.setFont(0, f)
+                item.setIcon(0, self.dot_icon(theme.STATUS["info"]))
+            section.addChild(item)
+        if self.group is not None and self.group not in groups:
+            self.group = None
+
+    def _fill_devices(self, devices, severity, category):
+        section = self.sections["devices"]
+        by_type = {}
+        for d in devices:
+            by_type.setdefault(category(d), []).append(d)
+        section.setText(0, "DEVICES  (%d)" % len(devices))
+        for kind in sorted(by_type, key=str.lower):
+            folder = QTreeWidgetItem(["%s  (%d)" % (kind, len(by_type[kind]))])
+            folder.setData(0, KIND_ROLE, "section")
+            folder.setData(0, ID_ROLE, "devices/" + kind)
+            folder.setFlags(Qt.ItemIsEnabled)
+            section.addChild(folder)
+            for d in sorted(by_type[kind], key=lambda d: d["name"].lower()):
+                item = QTreeWidgetItem([d["name"]])
+                sev = severity.get(d["id"])
+                item.setIcon(0, self.dot_icon(theme.STATUS[sev] if sev else
+                                              theme.STATUS.get(d["kind"], "#888")))
+                item.setToolTip(0, "  ·  ".join(x for x in (
+                    d["name"], d.get("role"), ", ".join(d.get("ips") or [])) if x))
+                item.setData(0, KIND_ROLE, "device")
+                item.setData(0, ID_ROLE, d["id"])
+                folder.addChild(item)
+            folder.setExpanded(("devices/" + kind) not in self.folded)
+
+    def _fill_switches(self, model):
+        section = self.sections["switches"]
+        gear = [d for d in model["devices"] if d["kind"] == "network"]
+        for s in sorted(model["switches"], key=lambda s: s["name"].lower()):
+            item = QTreeWidgetItem([s["name"]])
+            item.setIcon(0, self.dot_icon(theme.STATUS["switch"]))
+            item.setToolTip(0, "%s  ·  %s  ·  ports and VLANs" % (s["name"], s.get("ip") or ""))
+            item.setData(0, KIND_ROLE, "switch")
+            item.setData(0, ID_ROLE, s["id"])
+            section.addChild(item)
+        for d in sorted(gear, key=lambda d: d["name"].lower()):
+            item = QTreeWidgetItem([d["name"]])
+            item.setIcon(0, self.dot_icon(theme.STATUS[theme.gear_color_key(d.get("role"))]))
+            item.setToolTip(0, "%s  ·  %s" % (d["name"], d.get("role") or "Network device"))
+            item.setData(0, KIND_ROLE, "device")
+            item.setData(0, ID_ROLE, d["id"])
+            section.addChild(item)
+
+    # --- using it -----------------------------------------------------------------------
+
+    def _clicked(self, item, _column=0):
+        kind = item.data(0, KIND_ROLE)
+        if kind == "section":
+            item.setExpanded(not item.isExpanded())
+        elif kind == "issue":
+            self.issueActivated.emit(item.data(0, ID_ROLE), item.data(0, SWITCH_ROLE))
+        elif kind == "device":
+            self.deviceActivated.emit(item.data(0, ID_ROLE))
+        elif kind == "switch":
+            self.switchActivated.emit(item.data(0, ID_ROLE))
+        elif kind == "group":
+            self.group = item.data(0, ID_ROLE)
+            self.groupChosen.emit(self.group)
+
+    def _remember(self, item):
+        key = item.data(0, ID_ROLE)
+        if item.data(0, KIND_ROLE) != "section" or not key:
+            return
+        if item.isExpanded():
+            self.folded.discard(key)
+        else:
+            self.folded.add(key)
+        self.settings.setValue("sidebar_folded", json.dumps(sorted(self.folded)))
+
+    def _menu(self, pos):
+        item = self.itemAt(pos)
+        where = self.viewport().mapToGlobal(pos)
+        kind = item.data(0, KIND_ROLE) if item else None
+        if kind == "group" or (kind == "section" and item.data(0, ID_ROLE) == "groups"):
+            self.groupMenu.emit(item.data(0, ID_ROLE) if kind == "group" else None, where)
+        elif kind == "device":
+            self.deviceMenu.emit(item.data(0, ID_ROLE), where)
+        elif kind == "issue":
+            menu = QMenu(self)
+            menu.addAction("Copy", lambda: self._copy(item.text(0)))
+            menu.addAction("Copy All Problems", lambda: self._copy("\n".join(
+                self.sections["problems"].child(i).text(0)
+                for i in range(self.sections["problems"].childCount()))))
+            menu.exec(where)
+
+    def _copy(self, text):
+        from PySide6.QtWidgets import QApplication
+        QApplication.clipboard().setText(text)
+
+    def problem_texts(self):
+        section = self.sections["problems"]
+        return [section.child(i).text(0) for i in range(section.childCount())]

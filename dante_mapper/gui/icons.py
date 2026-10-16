@@ -34,6 +34,13 @@ def _paths(name):
         p.addEllipse(QRectF(4, 4, 11, 11))
         p.moveTo(13.2, 13.2)
         p.lineTo(19.5, 19.5)
+    elif name == "sidebar":  # a window with its sidebar: show or hide the sidebar
+        p.addRoundedRect(QRectF(3, 5, 18, 14), 2.5, 2.5)
+        p.moveTo(9, 5)
+        p.lineTo(9, 19)
+        for y in (8.5, 11, 13.5):
+            p.moveTo(5, y)
+            p.lineTo(7, y)
     elif name == "settings":  # a slider pair
         p.moveTo(4, 8)
         p.lineTo(20, 8)
