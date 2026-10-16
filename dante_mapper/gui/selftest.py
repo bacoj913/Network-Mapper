@@ -79,10 +79,12 @@ def _try_navigation(app, win, report):
     before = view.mapToScene(pos.toPoint())
     view.zoom_at(2.5, pos)
     after = view.mapToScene(pos.toPoint())
-    drift = abs(before.x() - after.x()) + abs(before.y() - after.y())
+    # In screen pixels (a map unit is smaller than a pixel when zoomed out).
+    drift = (abs(before.x() - after.x()) + abs(before.y() - after.y())) * \
+        view.transform().m11()
     report["zoom_drift"] = round(drift, 1)
     if drift > 3 or view.auto_fit:
-        problems.append("zoom around a point drifted %.1f" % drift)
+        problems.append("zoom around a point drifted %.1f pixels" % drift)
     # Pan: there's room to once zoomed in, and scrolling moves the map.
     bar = view.verticalScrollBar()
     start = bar.value()
