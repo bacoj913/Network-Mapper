@@ -17,7 +17,7 @@ import socket
 import sys
 import time
 
-from . import arc, avb, hosts, mdns, netif, ptp, roles, snmp, unica
+from . import arc, avb, hosts, mdns, names as naming, netif, ptp, roles, snmp, unica
 
 GIGABIT = 1000
 UNICAST_FANOUT_WARNING = 4
@@ -133,6 +133,7 @@ def scan(interface_ip=None, switches=(), duration=4.0, unica_user="powersoft",
         f_avb = [(i, pool.submit(avb.scan, i, min(duration, 3.0), log))
                  for i in ifaces if find_avb and i.mac]
         f_sweep = pool.submit(hosts.sweep, ifaces) if sweep else None
+        f_ssdp = pool.submit(naming.ssdp, ips, min(duration, 3.0))
         f_switches = {}
         for entry in switches:
             host, _, community = entry.partition("@")
@@ -206,6 +207,11 @@ def scan(interface_ip=None, switches=(), duration=4.0, unica_user="powersoft",
         if f_sweep:
             f_sweep.result()
         raw["clock"] = f_ptp.result()
+        try:
+            raw["upnp"] = f_ssdp.result()
+        except Exception as err:  # names are a nicety: never fail the scan for them
+            raw["upnp"] = {}
+            log("  UPnP names: %s" % err)
     raw["arp"] = arp_table()
     named = {ip for h in mdns_hosts.values() for ip in h["ips"]} | set(names)
     unnamed = sorted(set(raw["arp"]) - named)
@@ -216,6 +222,10 @@ def scan(interface_ip=None, switches=(), duration=4.0, unica_user="powersoft",
                              .reverse_names())
         names.update(hosts.dns_names([ip for ip in unnamed if ip not in names]))
     raw["names"] = names
+    try:
+        raw["netbios"] = naming.netbios([ip for ip in raw["arp"] if ip not in raw.get("upnp", {})])
+    except Exception:
+        raw["netbios"] = {}
     log("  Other devices answering: %d" % len(set(raw["arp"]) | {
         ip for h in mdns_hosts.values() for ip in h["ips"]}))
     raw["finished"] = time.time()
@@ -485,7 +495,7 @@ def build(raw):
     for h in raw.get("mdns_hosts", {}).values():
         for ip in h["ips"]:
             mdns_by_ip.setdefault(ip, h)
-    candidates = set(arp) | set(mdns_by_ip) | set(own)
+    candidates = set(arp) | set(mdns_by_ip) | set(own) | set(raw.get("upnp", {}))
     for ip in sorted(candidates, key=lambda a: tuple(int(p) for p in a.split("."))):
         if ip in by_ip or ip in switch_ips:
             if ip in by_ip and ip in mdns_by_ip:
@@ -495,6 +505,7 @@ def build(raw):
         if mac and mac in by_mac:
             continue
         h = mdns_by_ip.get(ip)
+        upnp = raw.get("upnp", {}).get(ip, {})
         me = next((d for d in devices if d["kind"] == "self"), None)
         if ip in own and me:  # this computer's other network card: the same computer
             me["ips"].append(ip)
@@ -505,11 +516,23 @@ def build(raw):
         if ip in own:
             name, kind = "This computer", "self"
         else:
-            name = (h and (h["names"][0] if h["names"] else h["host"])) or dns.get(ip) or ip
+            txt = (h or {}).get("txt", {})
+            called = [("friendly", txt.get("fn")), ("friendly", txt.get("n")),
+                      ("upnp", upnp.get("friendly"))]
+            called += [("instance", n) for n in (h["names"] if h else [])]
+            called += [("netbios", raw.get("netbios", {}).get(ip)), ("host", h and h["host"]),
+                       ("dns", dns.get(ip))]
+            name = naming.best(called) or ip
             kind = "other"
+        txt = (h or {}).get("txt", {})
+        maker = upnp.get("manufacturer") or txt.get("usb_mfg") or txt.get("manufacturer") or \
+            hosts.vendor(mac)
+        model = upnp.get("model") or txt.get("md") or txt.get("am") or txt.get("model") or \
+            txt.get("usb_mdl") or txt.get("ty") or txt.get("product")
         device = _blank("self" if kind == "self" else "host-" + _slug(ip), name, kind,
                         ips=[ip], macs=[mac] if mac else [],
-                        host=(h["host"] if h else dns.get(ip)), manufacturer=hosts.vendor(mac),
+                        host=(h["host"] if h else dns.get(ip)), manufacturer=maker,
+                        model=model if kind != "self" else None,
                         services=h["services"] if h else [])
         devices.append(device)
         index(device)

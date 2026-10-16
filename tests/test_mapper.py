@@ -710,3 +710,70 @@ class RedundancyTest(unittest.TestCase):
         first = topology.network_model(model, "primary")
         self.assertEqual(sorted(s["name"] for s in first["switches"]), ["SW-FOH", "SW-STAGE"])
         self.assertIs(topology.network_model(model, "both"), model)
+
+
+class NamesTest(unittest.TestCase):
+    """Names for non-audio devices, from what they call themselves."""
+
+    def test_clean(self):
+        from dante_mapper import names
+        self.assertEqual(names.clean("70-35-60-63.1 Living Room"), "Living Room")
+        self.assertEqual(names.clean("7035606A3B1C@Kitchen"), "Kitchen")
+        self.assertEqual(names.clean("iphone-20.local"), "iphone-20")
+
+    def test_ids_are_not_names(self):
+        from dante_mapper import names
+        for text in ("0e6d66388e380bae", "D24f-F1-f97192b0ea96453e5740e3e1c5199116",
+                     "amzn.dmgr:72D381055F22954CDA5", "10.0.0.22", "a4:83:e7:00:00:99"):
+            self.assertTrue(names.is_id(text), text)
+        for text in ("Living Room", "MyQ-42C", "shelly1-AC5CF9", "Hue Bridge - 878F9C"):
+            self.assertFalse(names.is_id(text), text)
+
+    def test_best_name(self):
+        from dante_mapper import names
+        self.assertEqual(names.best([("instance", "0e6d66388e380bae"), ("host", "Chromecast-1"),
+                                     ("friendly", "Living Room TV")]), "Living Room TV")
+        self.assertEqual(names.best([("instance", "amzn.dmgr:72D381055F22954CDA5"),
+                                     ("upnp", "Kitchen Echo")]), "Kitchen Echo")
+        self.assertEqual(names.best([("instance", "D24f-F1-f97192b0ea96453e5740e3e1c5199116")]),
+                         "D24f-F1-f97192b0ea96453e5740e3e1c5199116")  # nothing better
+        self.assertIsNone(names.best([("dns", None)]))
+
+    def test_upnp_description(self):
+        from dante_mapper import names
+        xml = (b'<?xml version="1.0"?><root xmlns="urn:schemas-upnp-org:device-1-0"><device>'
+               b'<friendlyName>Living Room TV</friendlyName><manufacturer>Samsung Electronics'
+               b'</manufacturer><modelName>QN65Q80</modelName></device></root>')
+        self.assertEqual(names.parse_description(xml), {
+            "friendly": "Living Room TV", "manufacturer": "Samsung Electronics",
+            "model": "QN65Q80"})
+        reply = (b"HTTP/1.1 200 OK\r\nLOCATION: http://10.0.0.5:8080/desc.xml\r\n"
+                 b"ST: upnp:rootdevice\r\n\r\n")
+        self.assertEqual(names.parse_ssdp_reply(reply)["location"],
+                         "http://10.0.0.5:8080/desc.xml")
+
+    def test_netbios_reply(self):
+        from dante_mapper import names
+        query = names.nbstat_query()
+        self.assertEqual(len(query), 50)
+        entries = (b"OFFICE-PC      \x00\x04\x00" + b"WORKGROUP      \x00\x84\x00")
+        reply = query[:12] + query[12:46] + struct.pack(">HHIH", 0x21, 1, 0, 1 + len(entries)) + \
+            b"\x02" + entries
+        self.assertEqual(names.parse_nbstat(reply), "OFFICE-PC")
+
+    def test_scan_picks_the_best_name(self):
+        raw = demo.raw()
+        raw["arp"]["192.168.10.80"] = "00:1a:11:00:00:80"
+        raw["mdns_hosts"]["Chromecast-abc.local"] = {
+            "host": "Chromecast-abc.local", "ips": ["192.168.10.80"],
+            "services": ["_googlecast"], "names": ["0e6d66388e380bae"],
+            "txt": {"fn": "Living Room TV", "md": "Chromecast Ultra"}}
+        raw["upnp"] = {"192.168.10.81": {"friendly": "Kitchen Echo", "manufacturer": "Amazon",
+                                         "model": "Echo Dot"}}
+        raw["arp"]["192.168.10.81"] = "00:1a:11:00:00:81"
+        devices = {d["ips"][0]: d for d in topology.build(raw)["devices"] if d["ips"]}
+        tv, echo = devices["192.168.10.80"], devices["192.168.10.81"]
+        self.assertEqual((tv["name"], tv["model"], tv["role"]),
+                         ("Living Room TV", "Chromecast Ultra", "TV / streaming"))
+        self.assertEqual((echo["name"], echo["manufacturer"], echo["model"]),
+                         ("Kitchen Echo", "Amazon", "Echo Dot"))
