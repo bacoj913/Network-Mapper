@@ -1,12 +1,12 @@
-# Dante Network Map
+# Network Mapper
 
-A topology map of an audio network, in the style of Milan Manager's network view. It shows the
-switches, which port each device is plugged into and at what speed, the clock leader, the audio
-flows between devices, and every other device on the network. It finds **Dante**, **AVB** and
-**Milan** devices, and Powersoft Unica amplifiers with their on/standby state. It can **flash a
-device's front panel** so you can find it in the rack.
+A desktop app that maps an audio network: the switches, which port each device is on and at what
+speed, the links between switches, the clock leader, the audio flows, and every other device on
+the network. It finds **Dante**, **AVB** and **Milan** devices, and Powersoft Unica amplifiers
+with their on/standby state, and it can **flash a device's front panel** so you can find it in
+the rack. It's built for big systems: hundreds of devices on dozens of switches.
 
-It runs on a laptop on the network and shows the map in your browser.
+![Network Mapper](docs/screenshot.png)
 
 ## Download
 
@@ -14,8 +14,8 @@ From the [Releases](../../releases) page (or the latest run under **Actions → 
 
 | Computer | File |
 |---|---|
-| Mac with Apple Silicon (M1 and later) | `NetworkMapper-macOS-AppleSilicon.dmg` |
-| Mac with an Intel processor | `NetworkMapper-macOS-Intel.dmg` |
+| Mac with Apple Silicon (M1 and later), macOS 12 or newer | `NetworkMapper-macOS-AppleSilicon.dmg` |
+| Mac with an Intel processor, macOS 12 or newer | `NetworkMapper-macOS-Intel.dmg` |
 | Windows 10 / 11 (Windows 11 on ARM runs it too, through its x64 emulation) | `NetworkMapper-Windows.exe` |
 
 Not sure which Mac? Apple menu → About This Mac: "Chip: Apple M…" is Apple Silicon.
@@ -29,12 +29,7 @@ Not sure which Mac? Apple menu → About This Mac: "Chip: Apple M…" is Apple S
    "Network Mapper". You only do this once.
 3. It asks for your Mac password. That's what lets it find AVB and Milan devices (they use raw
    Ethernet, which needs administrator rights). **Cancel** maps everything else without them.
-4. The map opens in your browser. The app has no Dock icon: it *is* the page. **Quit** in the
-   page stops it; so does closing the page, after 10 minutes. Opening the app again while it
-   runs just shows the map again.
-
-If macOS asks to let Network Mapper find devices on your local network, click **Allow**.
-What it's doing is logged to `~/Library/Logs/Network Mapper.log`.
+4. If macOS asks to let Network Mapper find devices on your local network, click **Allow**.
 
 ### Windows
 
@@ -44,54 +39,39 @@ What it's doing is logged to `~/Library/Logs/Network Mapper.log`.
    app isn't signed: click **More info → Run anyway**.
 3. If Windows Firewall asks, allow it on **private networks**. It needs to hear the devices'
    announcements.
-4. A console window shows what it's doing, and the map opens in your browser. Close the window,
-   or **Quit** in the page, to stop it.
 
-### From the source code
+## Using it
 
-Python 3.8 or newer; nothing to install.
+The window has three tabs:
 
-```
-cd Network-Mapper
-python3 -m dante_mapper --demo                  # try it with a made-up network
-sudo python3 -m dante_mapper --switch 192.168.10.2 --switch 192.168.10.3
-```
-
-The map opens at <http://localhost:8470/>. `sudo` (administrator on Windows) is what lets it find
-AVB / Milan devices and the Dante clock leader; without it, everything else works. Every network
-card is scanned, Wi-Fi included; to use only the wired one, add `--interface en7` (the name
-`ifconfig` or `ipconfig` shows for your Ethernet adapter). The app takes the same options:
-`"/Applications/Network Mapper.app/Contents/MacOS/Network Mapper" --switch 192.168.10.2`, or
-`NetworkMapper-Windows.exe --switch 192.168.10.2`.
-
-![The map of the demo network, with the console selected](docs/screenshot.png)
-
----
-
-## What it shows
-
-| On the map | Comes from |
+| Tab | |
 |---|---|
-| **Switches**, with their ports | SNMP: `sysName`, `ifName`, `ifHighSpeed`, `ifOperStatus`, `ifInErrors` |
-| **Switch-to-switch links** (thick blue) | LLDP neighbours. Without LLDP, the port where each switch has learned the other's MAC |
-| **Devices under their port**, line coloured by speed | The switch's MAC table (Q-BRIDGE / BRIDGE MIB), matched against each device's MAC |
-| **Dante devices** (blue edge): name, model, IP, channels, sample rate | mDNS (`_netaudio-arc`, `-cmc`, `-chan`) and Dante's heartbeat multicast, then Dante's control protocol on UDP 4440 |
-| **AVB and Milan devices** (green edge): name, firmware, serial, streams, Milan version | IEEE 1722.1 over raw Ethernet: ADP discovery, AECP descriptors, Milan's `GET_MILAN_INFO` |
-| **Powersoft amplifiers** (orange edge), with a dot for on / standby | Unica discovery on UDP 8004 and Powersoft's third-party HTTPS API on 4843 |
-| **Every other device** (grey edge): computers, desks, printers, … | Every mDNS service on the network, a sweep of each subnet, the switches' MAC tables, reverse DNS |
-| **This computer** (green edge) | Where the laptop running the map is plugged in |
-| **Audio flows** (arrows; unicast blue, multicast purple, AVB green, failed red dashed) | Dante receive subscriptions, and AVB listener stream bindings (ACMP `GET_RX_STATE`) |
-| **★ Clock leader**, ◷ followers | PTP v1/v2 on 224.0.1.129 for Dante; for AVB, each device's gPTP grandmaster. ★ on a switch: an AVB switch is the grandmaster |
+| **Network** | Each switch is a node with its devices listed under it: name, port, status. Switches hang under the switch they connect to, joined by lines labelled with the ports and speed. Drag to move around; scroll or pinch to zoom; **Fit** shows everything |
+| **Devices** | Every device in one table: type, model, IP, MAC, switch and port, speed, channels, sample rate, clock, power. Search box at the top; click a column to sort |
+| **Flows** | Every audio flow: Dante subscriptions and AVB stream bindings, with their status |
 
-Click a device to highlight its flows and see its details. Click a switch for its ports.
-**Devices** shows everything as a table. Untick **Other devices** to see only audio gear.
+On the left, **Status** lists what's worth a look; click one to jump to the device. On the right,
+**Details** shows whatever you select: a device (with every subscription), a switch (with every
+port in use) or a flow. Selecting a device also tints the devices it sends to and receives from.
 
-When more than 4 unknown devices sit behind one switch port (an office network, an unmanaged
-switch), they're shown as one stacked card. Click it for the list.
+On the map:
+
+| | |
+|---|---|
+| Coloured bar at the left of a row | Blue: Dante. Orange: amplifier. Green: AVB / Milan. Grey: other device |
+| Port on the right of a row | Amber: a 100 Mb/s port. Red: the port has input errors |
+| ★ | Clock leader (on a switch: the gPTP grandmaster, an AVB switch) |
+| ● red / amber | Something wrong with that device (see Status) |
+| ○ green / amber | Powersoft amplifier on / in standby |
+| **M** / **AVB** | A Milan / AVB device |
+
+**Scan → Scan Settings** chooses the network card, the managed switches to read, and what to
+look for; the app remembers them. **Rescan** scans again (F5; ⌘R on a Mac). **Flash** flashes
+the selected device (Ctrl+I; ⌘I on a Mac). **File** saves a map, opens a saved one, or exports a picture of the network.
+**View → Other Devices** hides computers and other non-audio devices; **Dark Theme** switches
+between dark and light.
 
 ### Flash a device's front panel
-
-Select a device and press **⚡ Flash front panel**, or **Flash** in the Devices table.
 
 | Device | How |
 |---|---|
@@ -99,12 +79,10 @@ Select a device and press **⚡ Flash front panel**, or **Flash** in the Devices
 | Powersoft Unica | The amplifier API's `BLINK`, then `BLINK_OFF` after 10 s |
 | AVB / Milan | `SET_CONTROL` on the entity's IDENTIFY control: on, then off after 10 s |
 
-A Powersoft amplifier with Dante gets both. Flashing is the only thing the mapper changes on a
+A Powersoft amplifier with Dante gets both. Flashing is the only thing the app changes on a
 device.
 
-### Health
-
-The side panel lists what's worth a look:
+### Status
 
 - Subscriptions that failed, with Dante's reason (unresolved, no more flows, bandwidth, clock
   domain, latency, …)
@@ -119,42 +97,34 @@ The side panel lists what's worth a look:
 
 ---
 
-## Options
+## What it reads
 
-| Option | |
+| On the map | Comes from |
 |---|---|
-| `--switch IP` | A managed switch to read over SNMP v2c, community `public`. Repeat for each switch |
-| `--switch IP@community` | The same, with another community |
-| `--interface IP` | Only scan the network card with this address (or name, e.g. `en0`). Default: every card |
-| `--duration 4` | Seconds to listen for devices and clocks |
-| `--no-avb` | Don't search for AVB / Milan devices |
-| `--no-sweep` | Don't probe every address on the subnet (other devices then come only from mDNS, the switches and the ARP cache) |
-| `--json map.json` | Scan once, save the map, and stop |
-| `--load map.json` | Show a saved map |
-| `--demo` | Show a made-up network |
-| `--unica-user`, `--unica-password` | Unica login, `powersoft` / `powersoft` by default |
-| `--no-unica-state` | Don't ask the amplifiers whether they're in standby |
-| `--port 8470` | Web page port |
-| `--host 0.0.0.0` | Let other computers open the map (it has no password, and anyone who can open it can flash devices) |
+| **Switches** and their ports | SNMP v2c: `sysName`, `ifName`, `ifHighSpeed`, `ifOperStatus`, `ifInErrors` |
+| **Links between switches** | LLDP neighbours. Without LLDP, the port where each switch has learned the other's MAC |
+| **Which port each device is on** | The switches' MAC tables (Q-BRIDGE / BRIDGE MIB), matched against each device's MAC |
+| **Dante devices**: name, model, IP, channels, sample rate | mDNS (`_netaudio-arc`, `-cmc`, `-chan`) and Dante's heartbeat multicast, then Dante's control protocol on UDP 4440 |
+| **AVB and Milan devices**: name, firmware, serial, streams, Milan version | IEEE 1722.1 over raw Ethernet: ADP discovery, AECP descriptors, Milan's `GET_MILAN_INFO` |
+| **Powersoft amplifiers** and their on / standby state | Unica discovery on UDP 8004 and Powersoft's third-party HTTPS API on 4843 |
+| **Every other device**: computers, desks, printers, … | Every mDNS service on the network, a sweep of each subnet, the switches' MAC tables, reverse DNS |
+| **Audio flows** | Dante receive subscriptions, and AVB listener stream bindings (ACMP `GET_RX_STATE`) |
+| **Clock** | PTP v1/v2 on 224.0.1.129 for Dante; for AVB, each device's gPTP grandmaster |
 
-**Rescan** in the page scans again. **Save** downloads the map as JSON; **Open…** shows one.
-
----
+Apart from flashing, the app only **reads**: it never changes a subscription, a stream, a device
+setting or an amplifier.
 
 ## Getting the most out of it
 
-- **Run it as root / administrator** (`sudo` on macOS and Linux). AVB and Milan devices aren't on
-  IP, so finding them means raw Ethernet frames; the Dante clock leader means listening on PTP's
-  ports 319 and 320. Both need it. Without, everything else still works and the panel says what's
-  missing.
-- **Windows:** AVB / Milan needs [Npcap](https://npcap.com/) installed. macOS has what it needs.
-- **Turn on SNMP and LLDP on the switches**, read-only, v2c. Without switches the devices are
-  shown on one "Network" cloud, with flows and clock, but no ports.
-- **Redundant networks:** pass the secondary network's switches too. A device seen on two switches
-  gets a dotted second line to its secondary port.
+- **Turn on SNMP (read-only, v2c) and LLDP on the switches**, and add them in Scan Settings.
+  Without switches the devices are listed under one "Network" node, with flows and clock, but no
+  ports.
+- **Administrator rights** are what let it find AVB / Milan devices and the Dante clock leader:
+  the Mac app asks for your password; on Windows, Npcap is enough for AVB.
+- **Redundant networks:** add the secondary network's switches too.
 - **Unmanaged switches** between managed ones: the devices behind one show on the managed port
-  it's plugged into, all on the same port.
-- **Device makers:** shown from the MAC address. With Wireshark or nmap installed the mapper uses
+  it's plugged into. More than 4 unknown devices behind one port are listed as one row.
+- **Device makers** come from the MAC address. With Wireshark or nmap installed the app uses
   their full list; otherwise it knows only a few audio makers.
 - **Nothing found?** mDNS and AVB stay inside one subnet and VLAN, so the laptop must be on the
   audio network itself. Every network card is scanned, so a second card on the secondary Dante
@@ -162,47 +132,78 @@ The side panel lists what's worth a look:
 
 ---
 
-## How it works
+## From the source code
+
+Python 3.9 or newer, and Qt for Python:
+
+```
+cd Network-Mapper
+python3 -m pip install PySide6-Essentials
+python3 -m dante_mapper --demo              # the app, on a made-up network
+sudo python3 -m dante_mapper                # the app, scanning (sudo for AVB / Milan)
+python3 -m dante_mapper --json map.json     # scan once and save the map, no window
+```
+
+| Option | |
+|---|---|
+| `--switch IP` or `IP@community` | A managed switch to read over SNMP v2c. Repeat for each switch |
+| `--interface en7` | Only scan this network card (name or IP). Default: every card |
+| `--duration 4` | Seconds to listen for devices and clocks |
+| `--no-avb`, `--no-sweep`, `--no-unica-state` | Skip AVB / Milan, the subnet sweep, or the amplifiers' power state |
+| `--unica-user`, `--unica-password` | Powersoft login, `powersoft` / `powersoft` by default |
+| `--json map.json` | Scan once, save the map, and stop (no window; needs no Qt) |
+| `--load map.json` | Open a saved map |
+| `--demo` | Open a made-up network |
+
+### How it works
 
 | File | |
 |---|---|
+| `dante_mapper/gui/` | The app window (Qt): `window.py`, the map drawing in `mapview.py`, `theme.py` |
+| `dante_mapper/layout.py` | Where everything goes on the map, and a checker for drawing problems |
+| `dante_mapper/engine.py` | Runs the scanner, in the app or as the macOS root helper |
+| `dante_mapper/topology.py` | Runs the scans and merges them into one map |
 | `dante_mapper/mdns.py` | Finds Dante devices, and every other service, with mDNS / DNS-SD |
-| `dante_mapper/arc.py` | Reads names, channel counts and subscriptions over Dante's control protocol; identify |
+| `dante_mapper/arc.py` | Names, channel counts and subscriptions over Dante's control protocol; identify |
 | `dante_mapper/avb.py` | AVB / Milan: discovery, descriptors, Milan info, stream bindings, identify |
 | `dante_mapper/hosts.py` | Every other device: subnet sweep, Dante heartbeats, MAC makers, reverse DNS |
 | `dante_mapper/netif.py` | This computer's network cards |
 | `dante_mapper/ptp.py` | Listens to PTP for the clock leader and followers |
 | `dante_mapper/snmp.py` | A small SNMP v2c client, and the switch tables it reads |
 | `dante_mapper/unica.py` | Powersoft Unica discovery, standby state, and blink |
-| `dante_mapper/topology.py` | Runs the scans and merges them into one map |
-| `dante_mapper/web/index.html` | The map page |
-| `dante_mapper/demo.py` | The made-up network for `--demo` |
+| `dante_mapper/demo.py` | The made-up networks: the demo, and big ones for testing |
+
+On macOS, AVB needs root but a window shouldn't run as root. So the app asks for the password and
+starts its scanner as a separate root process, which only answers the app (on 127.0.0.1, with a
+random key it's given at start). It stops when the app quits.
 
 Dante's control protocol isn't published. The packet layouts come from the public-domain
 [network-audio-controller](https://github.com/chris-ritsen/network-audio-controller) project.
 AVB / Milan follow IEEE 1722.1 and the Avnu Milan specification. Powersoft's blink command is from
 the notes in the MIT-licensed
 [Bitfocus Companion Powersoft module](https://github.com/bitfocus/companion-module-powersoft-amplifiers).
-Apart from flashing, the mapper only **reads**: it never changes a subscription, a stream, a
-device setting or an amplifier.
+The app is built with [Qt for Python](https://doc.qt.io/qtforpython-6/) (PySide6, LGPL).
 
-Tests (no hardware needed; they use fake Dante, AVB and SNMP devices on localhost). The AVB tests
-send raw frames on the loopback interface, so they run only on Linux as root:
+### Tests
+
+No hardware needed: they use fake Dante, AVB and SNMP devices on localhost, and lay out made-up
+networks of up to 600 devices on 40 switches, checking that nothing overlaps and no line crosses
+a node or a label. The app window is tested off screen. The AVB tests send raw frames on the
+loopback interface, so they run only on Linux as root.
 
 ```
-cd Network-Mapper
-python3 -m unittest discover tests
+QT_QPA_PLATFORM=offscreen python3 -m unittest discover tests
 ```
 
 ### Building the apps
 
 GitHub Actions builds them (`.github/workflows/build.yml`) on Windows, an Apple Silicon Mac and an
-Intel Mac, runs the tests there, tries each app (the demo map, Quit, and a real scan), and uploads
-the results. To publish them as a release, push a tag like `v1.0.1`, or on the **Actions** page
-choose **Build apps → Run workflow** and type the version. To build one yourself on the
-machine you're on:
+Intel Mac, runs the tests there, runs each app's self-test (its window on the demo and on a
+270-device network, with pictures uploaded as `screenshots-…`), a real scan, and on macOS the
+root helper. To publish a release, push a tag like `v1.0.1`, or on the **Actions** page choose
+**Build apps → Run workflow** and type the version. To build one yourself:
 
 ```
-python3 -m pip install pyinstaller pillow
+python3 -m pip install pyinstaller pillow PySide6-Essentials==6.8.3
 pyinstaller --noconfirm packaging/network_mapper.spec
 ```

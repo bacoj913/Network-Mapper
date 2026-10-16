@@ -14,9 +14,14 @@ ICON = os.path.join(SPECPATH, "icon.png")  # converted to .icns / .ico by Pillow
 a = Analysis(
     [os.path.join(SPECPATH, "launch.py")],
     pathex=[ROOT],
-    # Imported inside functions (the window only when there's one to show).
-    hiddenimports=["dante_mapper.gui.window", "dante_mapper.gui.selftest"],
-    excludes=["tkinter", "unittest", "pydoc", "test"],
+    hiddenimports=[
+        # Imported inside functions (the window only when there's one to show).
+        "dante_mapper.gui.window", "dante_mapper.gui.selftest",
+        # Qt's Python layer (shiboken6) loads these from code embedded in it at startup,
+        # where PyInstaller can't see them. Without them the app dies before its window opens.
+        "__future__", "inspect", "typing", "textwrap", "keyword", "enum", "functools",
+    ],
+    excludes=["tkinter"],
 )
 pyz = PYZ(a.pure)
 
