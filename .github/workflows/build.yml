@@ -105,7 +105,7 @@ jobs:
   release:
     if: startsWith(github.ref, 'refs/tags/v') || inputs.release != ''
     needs: build
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     permissions:
       contents: write
     steps:
@@ -118,6 +118,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           # The tag pushed, or the version typed in "Run workflow" (tagged on this commit).
           VERSION: ${{ inputs.release || github.ref_name }}
-        run: >
-          gh release create "$VERSION" out/* --repo "$GITHUB_REPOSITORY"
-          --target "$GITHUB_SHA" --title "Network Mapper $VERSION" --generate-notes
+        run: |
+          if gh release view "$VERSION" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            # Run again with a version that's already out: replace its files.
+            gh release upload "$VERSION" out/* --repo "$GITHUB_REPOSITORY" --clobber
+            echo "Updated the files of release $VERSION"
+          else
+            gh release create "$VERSION" out/* --repo "$GITHUB_REPOSITORY" \
+              --target "$GITHUB_SHA" --title "Network Mapper $VERSION" --generate-notes
+          fi
