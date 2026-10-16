@@ -324,6 +324,21 @@ def _try_sidebar(app, win, report):
     return problems
 
 
+def _try_zoom_buttons(app, win, report):
+    """The map's zoom buttons are icons (−, +, fit), and fit fits the map."""
+    buttons = win.view.zoom_buttons
+    report["zoom_buttons"] = {k: (b.text(), not b.icon().isNull()) for k, b in buttons.items()}
+    problems = ["zoom button %s isn't an icon" % k for k, b in buttons.items()
+                if b.text() or b.icon().isNull()]
+    win.view.zoom(2.0)
+    app.processEvents()
+    buttons["fit"].click()
+    app.processEvents()
+    if not win.view.auto_fit:
+        problems.append("the fit button didn't fit the map")
+    return problems
+
+
 def _try_networks(app, win, report):
     """The View menu's networks: choosing one shows it once, and only it is ticked."""
     problems = []
@@ -635,6 +650,7 @@ def run(app, options, png):
         problems += _try_toolbar_and_sorting(app, win, report)
         problems += _try_gear_colors(win, report)
         problems += _try_sidebar(app, win, report)
+        problems += _try_zoom_buttons(app, win, report)
         problems += _try_networks(app, win, report)
         problems += _try_log(app, win, report, png)
         problems += _try_placing(app, win, report)
