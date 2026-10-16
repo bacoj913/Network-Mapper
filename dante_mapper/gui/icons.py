@@ -1,6 +1,9 @@
 """The toolbar's icons, drawn in code: simple line icons in the theme's text colour, sharp on
 Retina and ordinary screens alike (no image files to ship)."""
 
+import os
+import tempfile
+
 from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QIcon, QPainter, QPainterPath, QPen, QPixmap
 
@@ -41,6 +44,11 @@ def _paths(name):
         for y in (8.5, 11, 13.5):
             p.moveTo(5, y)
             p.lineTo(7, y)
+    elif name in ("down", "up"):  # a chevron: combo boxes and spin boxes
+        y1, y2 = (9, 15) if name == "down" else (15, 9)
+        p.moveTo(7, y1)
+        p.lineTo(12, y2)
+        p.lineTo(17, y1)
     elif name == "settings":  # a slider pair
         p.moveTo(4, 8)
         p.lineTo(20, 8)
@@ -67,3 +75,22 @@ def icon(name, color, size=24):
         painter.end()
         result.addPixmap(pix)
     return result
+
+
+def image_file(name, color, size=12):
+    """The icon drawn to a PNG file (for a style sheet's image: url(...)), at 2x. Its path,
+    with forward slashes."""
+    folder = os.path.join(tempfile.gettempdir(), "network-mapper-icons")
+    os.makedirs(folder, exist_ok=True)
+    path = os.path.join(folder, "%s-%s-%d.png" % (name, color.lstrip("#"), size))
+    if not os.path.exists(path):
+        pix = QPixmap(size * 2, size * 2)
+        pix.fill(Qt.transparent)
+        painter = QPainter(pix)
+        painter.setRenderHint(QPainter.Antialiasing)
+        painter.scale(size * 2 / 24, size * 2 / 24)
+        painter.setPen(QPen(QColor(color), 2.4, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        painter.drawPath(_paths(name))
+        painter.end()
+        pix.save(path)
+    return path.replace("\\", "/")

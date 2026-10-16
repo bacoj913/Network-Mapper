@@ -745,6 +745,7 @@ class MainWindow(QMainWindow):
         self.colors = theme.colors(self.dark)
         self.view.setBackgroundBrush(self.colors["map_bg"])
         c = {k: v.name() for k, v in self.colors.items()}
+        app.setStyleSheet(theme.stylesheet(c))  # one look for every standard widget
         text = c["text"]
         self.act_rescan.setIcon(icons.icon("refresh", text))
         self.act_settings.setIcon(icons.icon("settings", text))
@@ -1110,7 +1111,7 @@ class MainWindow(QMainWindow):
             routes.apply(self.raw_model, action)
             self.set_model(self.raw_model)
             return self._route_done(True, action["text"] + " (offline: Save Map to keep it)")
-        self.statusBar().showMessage("Routing: %s…" % action["text"])
+        self.mode_label.setText("Routing: %s…" % action["text"])
         request = {"rx": rx, "rx_channel": rx_channel, "tx": tx, "tx_channel": tx_channel,
                    "on": on}
 
@@ -1123,7 +1124,7 @@ class MainWindow(QMainWindow):
         threading.Thread(target=work, daemon=True).start()
 
     def _route_done(self, ok, message):
-        self.statusBar().showMessage(("Routing: " if ok else "Routing failed: ") + message, 8000)
+        self.mode_label.setText(("Routing: " if ok else "Routing failed: ") + message)
         self.log_page.add([eventlog.entry("info" if ok else "error", "Routing", message)])
         self._save_event_log()
 
