@@ -622,7 +622,8 @@ class RolesTest(unittest.TestCase):
         self.assertEqual(kinds["u6-lite-foh.venue.lan"], ("network", "Wi-Fi access point"))
         self.assertEqual(kinds["office-printer.venue.lan"], ("other", "Printer"))
         lay = layout.build(model, show_other=False)
-        names = {d["name"] for hub in lay.hubs for d, _ in hub.devices}
+        names = {d["name"] for hub in lay.hubs for d, _ in hub.devices} | \
+            {h.data["name"] for h in lay.hubs if h.gear is not None}  # gear: nodes of their own
         self.assertIn("venue-gateway.venue.lan", names)
         self.assertIn("u6-lite-foh.venue.lan", names)
         self.assertNotIn("office-printer.venue.lan", names)

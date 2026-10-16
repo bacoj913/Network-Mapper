@@ -30,7 +30,7 @@ def _drawing_problems(win):
     rows = win.view.map.rows
     shown = {d["id"] for d in topology.network_model(win.model, win.network_view)["devices"]
              if not win.act_audio.isChecked() or d["kind"] not in layout.HIDDEN_KINDS}
-    missing = shown - set(rows)
+    missing = shown - set(rows) - set(win.view.map.hubs)  # gear is drawn as a node
     if missing:
         problems.append("devices not drawn: %s" % sorted(missing)[:5])
     for item in rows.values():
