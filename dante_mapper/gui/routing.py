@@ -70,10 +70,10 @@ class RoutingModel(QAbstractTableModel):
 
         def order(ids, routed):  # devices with routing first, then by name
             return sorted(ids, key=lambda i: (i not in routed, self.names.get(i, i).lower()))
-        self.tx_devices = [(i, self.names.get(i, i), tx_channels[i]) for i in order(tx_channels, routed_tx)
-                           if tx_channels[i]]
-        self.rx_devices = [(i, self.names.get(i, i), rx_channels[i]) for i in order(rx_channels, routed_rx)
-                           if rx_channels[i]]
+        self.tx_devices = [(i, self.names.get(i, i), tx_channels[i])
+                           for i in order(tx_channels, routed_tx) if tx_channels[i]]
+        self.rx_devices = [(i, self.names.get(i, i), rx_channels[i])
+                           for i in order(rx_channels, routed_rx) if rx_channels[i]]
         self._rebuild()
         self.endResetModel()
 

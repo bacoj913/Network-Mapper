@@ -93,7 +93,10 @@ class AvbLoopbackTest(unittest.TestCase):
         from fake_avb import FakeEntity
         self.talker = FakeEntity(entity_id="001b92fffe0a0b0c", mac="00:1b:92:0a:0b:0c",
                                  name="STAGEBOX-AVB", milan=False)
-        self.listener = FakeEntity(bound_to=("001b92fffe0a0b0c", 0))
+        self.listener = FakeEntity(bound_to=("001b92fffe0a0b0c", 0), counters={
+            (avb.DESCRIPTOR_STREAM_INPUT, 1): {0: 2, 1: 1, 3: 14, 11: 96000},
+            (avb.DESCRIPTOR_AVB_INTERFACE, 0): {0: 3, 1: 2},
+            (avb.DESCRIPTOR_CLOCK_DOMAIN, 0): {0: 2, 1: 1}})
 
     def tearDown(self):
         self.talker.close()
@@ -111,6 +114,20 @@ class AvbLoopbackTest(unittest.TestCase):
         self.assertEqual(amp["rx_streams"][0]["talker"], "001b92fffe0a0b0c")
         self.assertTrue(amp["rx_streams"][0]["connected"])
         self.assertIsNone(amp["rx_streams"][1]["talker"])
+
+    def test_counters(self):
+        result = avb.scan(self.LO, duration=0.6)
+        amp = next(e for e in result["entities"] if e["entity_name"] == "AMP-AVB")
+        counters = amp["counters"]
+        self.assertEqual(sorted(counters["streams_in"]), [0, 1])
+        self.assertEqual(counters["streams_in"][0]["media_unlocked"], 0)
+        stream = counters["streams_in"][1]
+        self.assertEqual((stream["media_locked"], stream["media_unlocked"],
+                          stream["seq_num_mismatch"], stream["frames_rx"]), (2, 1, 14, 96000))
+        self.assertNotIn("frames_tx", stream)  # not a counter a stream in keeps
+        self.assertEqual(sorted(counters["interfaces"]), [0, 1])  # redundant: both links
+        self.assertEqual(counters["interfaces"][0]["link_down"], 2)
+        self.assertEqual(counters["clock"], {"locked": 2, "unlocked": 1})
 
     @unittest.skipUnless(ctypes.util.find_library("pcap"), "no libpcap")
     def test_scan_through_libpcap(self):

@@ -314,6 +314,17 @@ class Networks:
         return None if self.subnets else "primary"
 
 
+def _avb_counters(counters):
+    """A Milan device's GET_COUNTERS, with string keys (as JSON keeps them), or None."""
+    if not counters:
+        return None
+
+    def keyed(part):
+        return {str(k): dict(v) for k, v in (counters.get(part) or {}).items()}
+    return {"streams_in": keyed("streams_in"), "interfaces": keyed("interfaces"),
+            "clock": dict(counters["clock"]) if counters.get("clock") else None}
+
+
 def build(raw):
     issues = []
     nets = Networks(raw)
@@ -429,6 +440,7 @@ def build(raw):
             "gptp_grandmaster_mac": e.get("gptp_grandmaster_mac"),
             "gptp_domain": e.get("gptp_domain"),
             "identify_control_index": e.get("identify_control_index"),
+            "counters": _avb_counters(e.get("counters")),
         }
         protocol = "Milan" if e.get("milan") else "AVB"
         seen = by_entity.get(e["entity_id"])

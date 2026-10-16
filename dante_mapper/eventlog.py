@@ -8,6 +8,10 @@ Each scan's map is compared with the one before it, and what's different becomes
     devices     a device or switch going offline, and coming back or turning up
     clock       the clock leader changing, or no leader at all
     ports       a switch port's input errors or output discards going up
+    Milan       the error counters a Milan / AVB device keeps itself going up: on a stream in
+                (media lock lost, interrupted, lost packets, late or early timestamps), on its
+                network link (down, CRC errors, gPTP grandmaster changed) and on its media
+                clock (lock lost); and its counters starting again (it restarted)
 
 Entries are plain dicts, so they can be saved as JSON:
 
@@ -65,6 +69,66 @@ def _on_port(model):
     return out
 
 
+# Milan / AVB GET_COUNTERS: (counter, severity, what an increase of n says)
+STREAM_COUNTERS = (
+    ("media_unlocked", "error", "lost media lock {times}"),
+    ("stream_interrupted", "error", "interrupted {times}"),
+    ("unsupported_format", "error", "{n} packets in a format it doesn't support"),
+    ("seq_num_mismatch", "warning", "{n} packets lost (sequence number errors)"),
+    ("media_reset", "warning", "{n} media resets"),
+    ("late_timestamp", "warning", "{n} late timestamps (latency too short?)"),
+    ("early_timestamp", "warning", "{n} early timestamps"),
+    ("timestamp_uncertain", "warning", "{n} uncertain timestamps"),
+)
+INTERFACE_COUNTERS = (
+    ("link_down", "error", "went down {times}"),
+    ("rx_crc_error", "warning", "{n} frames with CRC errors (cable?)"),
+    ("gptp_gm_changed", "warning", "gPTP grandmaster changed {times}"),
+)
+CLOCK_COUNTERS = (("unlocked", "error", "lost lock {times}"),)
+
+
+def times(n):
+    return {1: "once", 2: "twice"}.get(n, "%d times" % n)
+
+
+def link_name(index, links):
+    """A Milan device's network link, as the log and Details call it."""
+    if links < 2:
+        return "Network link"
+    return ("Primary link", "Secondary link")[int(index)] if int(index) < 2 else \
+        "Link %s" % index
+
+
+def _avb_changes(old_device, device, add):
+    before = (old_device.get("avb") or {}).get("counters")
+    after = (device.get("avb") or {}).get("counters")
+    if not before or not after:
+        return
+    parts = [("Stream in %s" % uid, before["streams_in"].get(uid), counters, STREAM_COUNTERS)
+             for uid, counters in sorted(after["streams_in"].items(), key=lambda kv: int(kv[0]))]
+    parts += [(link_name(index, len(after["interfaces"])),
+               before["interfaces"].get(index), counters, INTERFACE_COUNTERS)
+              for index, counters in sorted(after["interfaces"].items())]
+    parts.append(("Media clock", before.get("clock"), after.get("clock"), CLOCK_COUNTERS))
+    restarted = False
+    for where, was, now, wanted in parts:
+        if not was or not now:
+            continue
+        if any(now.get(k, 0) < was.get(k, 0) for k in was if k in now):
+            restarted = True  # counters back to 0: nothing to compare until the next scan
+            continue
+        for counter, severity, what in wanted:
+            n = now.get(counter, 0) - was.get(counter, 0)
+            if counter in now and counter in was and n > 0:
+                add(severity, device["name"], "%s: %s (%d in all)" % (
+                    where, what.format(n=n, times=times(n)), now[counter]),
+                    device=device["id"])
+    if restarted:
+        add("info", device["name"], "Restarted: its error counters started again from 0",
+            device=device["id"])
+
+
 def changes(old, new, when=None):
     """The entries for going from map `old` (None for the first scan) to map `new`."""
     when = when if when is not None else (new.get("generated") or time.time())
@@ -120,6 +184,12 @@ def changes(old, new, when=None):
         if key not in new_issues and issue["severity"] in ("error", "warning"):
             add("ok", _source(issue, old_devices, old_switches), "Cleared: " + issue["text"],
                 device=issue.get("device"), switch=issue.get("switch"))
+
+    # Milan / AVB devices' own error counters going up
+    old_by_id = {d["id"]: d for d in old["devices"]}
+    for device in new["devices"]:
+        if device.get("avb") and device["id"] in old_by_id:
+            _avb_changes(old_by_id[device["id"]], device, add)
 
     # Switch port counters going up (a drop is the counter starting again: nothing to say)
     old_ports = {s["id"]: s.get("ports") or {} for s in old["switches"]}

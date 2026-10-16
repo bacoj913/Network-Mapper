@@ -8,11 +8,13 @@ from dante_mapper import avb
 
 
 class FakeEntity:
-    """Answers ADP discover, READ_DESCRIPTOR(ENTITY), GET_MILAN_INFO, SET_CONTROL and
-    ACMP GET_RX_STATE like a Milan amplifier with 1 talker and 2 listener streams."""
+    """Answers ADP discover, READ_DESCRIPTOR(ENTITY), GET_MILAN_INFO, SET_CONTROL,
+    GET_COUNTERS and ACMP GET_RX_STATE like a Milan amplifier with 1 talker and 2 listener
+    streams. `counters` sets counter values: {(descriptor type, index): {bit: value}}."""
 
     def __init__(self, ifname="lo", entity_id="001b92fffe010203", mac="00:1b:92:01:02:03",
-                 name="AMP-AVB", bound_to=None, milan=True, grandmaster="001b92fffe0000aa"):
+                 name="AMP-AVB", bound_to=None, milan=True, grandmaster="001b92fffe0000aa",
+                 counters=None):
         self.entity_id = bytes.fromhex(entity_id)
         self.mac = avb.mac_bytes(mac)
         self.name = name
@@ -20,6 +22,7 @@ class FakeEntity:
         self.milan = milan
         self.grandmaster = bytes.fromhex(grandmaster)
         self.identify_values = []
+        self.counters = counters if counters is not None else {}
         self.sock = socket.socket(socket.AF_PACKET, socket.SOCK_RAW, socket.htons(avb.ETHERTYPE))
         self.sock.bind((ifname, avb.ETHERTYPE))
         self.sock.settimeout(0.2)
@@ -47,6 +50,20 @@ class FakeEntity:
         d[308:310] = b"\x00\x01"
         return bytes(d)
 
+    def counters_body(self, head):
+        """command type, descriptor type and index, counters_valid, 32 counters."""
+        kind, index = struct.unpack(">HH", head[2:6])
+        valid = {avb.DESCRIPTOR_STREAM_INPUT: avb.STREAM_INPUT_COUNTERS,
+                 avb.DESCRIPTOR_AVB_INTERFACE: avb.AVB_INTERFACE_COUNTERS,
+                 avb.DESCRIPTOR_CLOCK_DOMAIN: avb.CLOCK_DOMAIN_COUNTERS}.get(kind)
+        if valid is None or (kind == avb.DESCRIPTOR_STREAM_INPUT and index > 1):
+            return None
+        values = [0] * 32
+        for bit, value in self.counters.get((kind, index), {}).items():
+            values[bit] = value
+        mask = sum(1 << bit for bit in valid)
+        return head + struct.pack(">I32I", mask, *values)
+
     def _run(self):
         while self.running:
             try:
@@ -65,6 +82,10 @@ class FakeEntity:
                     command = struct.unpack(">H", pdu[22:24])[0]
                     if command == avb.CMD_READ_DESCRIPTOR:
                         body = pdu[22:28] + self.entity_descriptor()
+                    elif command == avb.CMD_GET_COUNTERS:
+                        body = self.counters_body(pdu[22:28])
+                        if body is None:
+                            continue
                     elif command == avb.CMD_SET_CONTROL:
                         self.identify_values.append(pdu[28])
                         body = pdu[22:29]

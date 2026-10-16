@@ -191,7 +191,22 @@ def raw():
     }
     gm = "001122fffe000003"  # SW-STAGE is an AVB switch and the gPTP grandmaster
 
-    def entity(entity_id, mac, name, talkers, listeners, milan, rx=()):
+    def counters(listeners, redundant, **errors):
+        """GET_COUNTERS as a Milan device answers them: every stream in locked, plus `errors`
+        (stream 1's lost packets and late timestamps, say)."""
+        def stream(uid):
+            values = {"media_locked": 1, "media_unlocked": 0, "stream_interrupted": 0,
+                      "seq_num_mismatch": 0, "media_reset": 0, "timestamp_uncertain": 0,
+                      "unsupported_format": 0, "late_timestamp": 0, "early_timestamp": 0,
+                      "frames_rx": 8000 * 3600 + uid}
+            values.update(errors.get("stream%d" % uid, {}))
+            return values
+        link = {"link_up": 1, "link_down": 0, "rx_crc_error": 0, "gptp_gm_changed": 1}
+        return {"streams_in": {uid: stream(uid) for uid in range(listeners)},
+                "interfaces": {i: dict(link) for i in range(2 if redundant else 1)},
+                "clock": {"locked": 1, "unlocked": 0}}
+
+    def entity(entity_id, mac, name, talkers, listeners, milan, rx=(), **errors):
         return {
             "entity_id": entity_id, "entity_model_id": "001b920000000001", "mac": mac,
             "capabilities": 0xC588, "talker_streams": talkers, "listener_streams": listeners,
@@ -202,6 +217,7 @@ def raw():
             "milan": {"protocol_version": 1, "features": 1, "redundancy": True,
                       "certification": "1.2.0.0"} if milan else None,
             "rx_streams": list(rx), "errors": [], "interface": "en0",
+            "counters": counters(listeners, milan, **errors),
         }
 
     avb = {"entities": [
@@ -209,7 +225,8 @@ def raw():
             {"listener_unique_id": 0, "talker": "001b92fffe000072", "talker_unique_id": 0,
              "connected": True, "status": 0},
             {"listener_unique_id": 1, "talker": "001b92fffe000072", "talker_unique_id": 1,
-             "connected": True, "status": 0}]),
+             "connected": True, "status": 0}],
+            stream1={"seq_num_mismatch": 14, "late_timestamp": 3}),
         entity("001b92fffe000072", "00:1b:92:00:00:72", "AVB-STAGEBOX", 2, 1, False),
     ], "errors": []}
     arp = {"192.168.10.70": "00:50:c2:70:00:70"}

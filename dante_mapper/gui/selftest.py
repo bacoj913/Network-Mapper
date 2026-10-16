@@ -203,15 +203,22 @@ def _try_log(app, win, report, png):
     stage = next(s for s in later["switches"] if s["name"] == "SW-STAGE")
     port = next(p for p in stage["ports"].values() if p.get("in_errors"))
     port["in_errors"] += 25
+    milan = next(d for d in later["devices"] if d["name"] == "MILAN-AMP-1")
+    milan["avb"]["counters"]["streams_in"]["0"]["media_unlocked"] += 1
     fixed = next(i for i in later["issues"] if i["severity"] == "error")
     later["issues"].remove(fixed)
     win.log_scan(later)
     texts = [e["text"] for e in page.entries[first:]]
     report["log"] = [first, len(page.entries)]
-    for want in ("Went offline", "25 new input errors", "Cleared: "):
+    for want in ("Went offline", "25 new input errors", "Cleared: ",
+                 "Stream in 0: lost media lock once"):
         if not any(want in t for t in texts):
             problems.append("log: nothing says %r after a changed scan (%s)" % (want, texts))
     win.log_last = win.raw_model  # back to the map on screen
+    amp = next(d for d in win.model["devices"] if d["name"] == "MILAN-AMP-1")
+    html = win._device_html(amp)
+    if "Errors since start" not in html or "14 packets lost" not in html:
+        problems.append("Details: MILAN-AMP-1's error counters aren't shown")
     win.tabs.setCurrentWidget(page)
     app.processEvents()
     model = page.model
