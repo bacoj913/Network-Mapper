@@ -42,7 +42,13 @@ Not sure which Mac? Apple menu → About This Mac: "Chip: Apple M…" is Apple S
 
 ## Using it
 
-The window has four tabs:
+At the top left, icon buttons (hover for their names): **Rescan**, **Scan Settings**,
+**Audio Only**, **Flash**. In the middle, the four pages (Network, Devices, Flows, Switches;
+Ctrl/⌘ 1-4). At the right, the search field (Ctrl/⌘+F): on the map it finds a device, in
+Devices and Flows it filters the table. Link Labels and zoom are under View. Tables sort
+numbers as numbers (IP addresses, ports).
+
+The pages:
 
 | Tab | |
 |---|---|
@@ -76,6 +82,7 @@ Getting around the map:
 | **Zoom** | Pinch on a trackpad, or Ctrl + scroll (⌘ + scroll on a Mac): it zooms around the pointer. Or **−** / **+** |
 | **Move around** | Drag the map, scroll (two fingers on a trackpad; Shift + scroll for sideways), or the arrow keys |
 | **Right-click** | A device: rename, flash, copy its name / IP / MAC, open its web page, show it on the map, in Devices or on its switch's ports. A switch: its ports and VLANs, copy its address, open its web page. The map: zoom, find, rescan, export. Status: copy |
+| **Put a device under a switch** | Drag it onto an unmanaged switch, access point or router on the map, or right-click → **Move Under**. For switches the app can't read (no SNMP), so it can't know their ports. Kept by MAC; **Back to Where It Was Found** undoes it. Devices whose port nobody knows are listed in the router |
 | **Rename a device** | Right-click it on the map or in Devices, **Rename…** in Details, or F2: your own label, kept by the device's MAC address so it survives rescans and new IPs. Its own name stays in Details and Find; an empty label goes back to it |
 | **Find a device** | Ctrl+F (⌘F on a Mac): type part of a name, IP, MAC, model, maker or port; it jumps to the first match and tints the others. Enter for the next, Shift+Enter for the one before, Esc to close |
 
@@ -137,6 +144,7 @@ device.
 | **AVB and Milan devices**: name, firmware, serial, streams, Milan version | IEEE 1722.1 over raw Ethernet: ADP discovery, AECP descriptors, Milan's `GET_MILAN_INFO` |
 | **Powersoft amplifiers** and their on / standby state | Unica discovery on UDP 8004 and Powersoft's third-party HTTPS API on 4843 |
 | **What each other device is**: router, Wi-Fi access point, switch, printer, NAS, smart home, TV, phone, computer | The default gateway; the services it advertises over mDNS; its host name; the maker in its MAC address |
+| **Names of other devices** | The best of: the friendly name in its mDNS record (a Chromecast's "Living Room TV"), its UPnP / SSDP description (TVs, speakers, routers, Amazon and Sonos devices; also maker and model), its service names, its NetBIOS name (Windows PCs, NAS), its host name and reverse DNS. Names that are only an ID are used last |
 | **Every other device**: computers, desks, printers, … | Every mDNS service on the network, a sweep of each subnet, the switches' MAC tables, reverse DNS |
 | **Audio flows** | Dante receive subscriptions, and AVB listener stream bindings (ACMP `GET_RX_STATE`) |
 | **Clock** | PTP v1/v2 on 224.0.1.129 for Dante; for AVB, each device's gPTP grandmaster |
@@ -154,6 +162,14 @@ setting, an amplifier or a switch's configuration.
 - **Netgear M4250:** in the switch's web UI, add a read-only SNMP v1/v2 community (SNMP →
   Community Configuration) that allows the laptop's address, and keep LLDP on (the default). The VLANs, trunks and IGMP querier then show up in the Switches tab. Netgear doesn't
   publish an API for the M4250, so SNMP is how it's read; QoS / DSCP trust and EEE aren't shown.
+- **Cable lengths:** Scan Settings → **Measure cable lengths** uses the switches' own cable
+  tester (Netgear M4250, M4300 and other FASTPATH switches) for each cable's length and any open
+  or short, shown in Switches (Cable) and Details. It needs the switches' SNMP write community
+  (Netgear's default is "private"). By default it tests only ports with no link, which is safe
+  during a show (a cable plugged in at one end is still measured); **Every port** briefly drops
+  each device's link (about 2 s), so use it before the show. Links to other switches are never
+  tested. Results are kept for ten minutes, or until the port's link changes. Status warns of
+  opens, shorts and cables over 90 m.
 - **Redundant networks (Dante and Milan primary / secondary):** give the laptop a network card
   on each network, and add both networks' switches. The secondary is the card on 172.31.x
   (Dante's default secondary range), or the one chosen in Scan Settings (`--secondary`). The

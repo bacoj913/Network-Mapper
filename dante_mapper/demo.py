@@ -161,6 +161,15 @@ def raw():
     foh["ports"][10]["alias"] = "Talkback (moved to control VLAN)"
     foh["ports"][9]["alias"] = stage["ports"][9]["alias"] = "Uplink FOH-STAGE"
     foh["ports"][5]["out_discards"] = 214
+    # Cable tests (Scan Settings > Measure cable lengths): lengths, and a short on the cable
+    # with input errors.
+    for switch, lengths in ((foh, {1: (2, 3), 2: (1, 2), 5: (34, 37), 10: (6, 8)}),
+                            (stage, {1: (3, 4), 3: (47, 51), 4: (48, 52), 5: (12, 14)})):
+        for index, (low, high) in lengths.items():
+            switch["ports"][index]["cable"] = {"status": "normal", "min_m": low, "max_m": high,
+                                               "fault_m": None}
+    stage["ports"][6]["cable"] = {"status": "short", "min_m": None, "max_m": None,
+                                  "fault_m": 23}
 
     unica = {
         "192.168.10.31": {"model": "X8", "firmware": "1.6.2", "serial": "X8A00131",

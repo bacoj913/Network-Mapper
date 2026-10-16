@@ -14,7 +14,7 @@ from .. import layout as L, topology
 from . import theme
 
 PORT_COLUMNS = ["Port", "Description", "Connected to", "Link", "Mode", "Native", "Tagged",
-                "LAG", "PoE", "Flow ctl", "Errors", "Drops"]
+                "LAG", "PoE", "Cable", "Flow ctl", "Errors", "Drops"]
 # Columns: what's not worth a column of its own shows only when it's unusual (half duplex,
 # flow control on), and a column nothing on this switch fills is hidden.
 POE_TEXT = {"delivering power": "On", "searching": "Searching", "disabled": "Off",
@@ -256,6 +256,8 @@ class SwitchesPage(QWidget):
                 _Item(vlan_list(port.get("tagged") or [])),
                 _Item(lag),
                 _Item(poe_text),
+                _Item(topology.cable_text(port.get("cable")),
+                      (port.get("cable") or {}).get("max_m") or 0),
                 _Item(port["flow_control"] if (port.get("flow_control") or "off") != "off"
                       else ""),
                 _Item(str(port["in_errors"]) if port.get("in_errors") else "",
@@ -275,9 +277,12 @@ class SwitchesPage(QWidget):
             if sev:
                 values[0].setIcon(_dot(theme.STATUS[sev]))
             if port.get("in_errors"):
-                values[10].setForeground(QColor(theme.STATUS["error"]))
+                values[11].setForeground(QColor(theme.STATUS["error"]))
             if port.get("out_discards"):
-                values[11].setForeground(QColor(theme.STATUS["warning"]))
+                values[12].setForeground(QColor(theme.STATUS["warning"]))
+            cable = port.get("cable") or {}
+            if cable.get("status") in ("open", "short") or (cable.get("max_m") or 0) > 90:
+                values[9].setForeground(QColor(theme.STATUS["warning"]))
             if status == "Up" and (port.get("duplex") == "half" or
                                    (port.get("speed") or 1000) < 1000):
                 values[3].setForeground(QColor(theme.STATUS["warning"]))

@@ -17,7 +17,8 @@ import socket
 import sys
 import time
 
-from . import arc, avb, hosts, mdns, netif, ptp, roles, snmp, unica
+from . import (arc, avb, cable, hosts, mdns, names as naming, netif, ptp, roles, snmp,
+               unica)
 
 GIGABIT = 1000
 UNICAST_FANOUT_WARNING = 4
@@ -87,6 +88,17 @@ def local_ip(target="224.0.0.251"):
 
 # --- Scanning --------------------------------------------------------------------------
 
+def _read_switch(client, log, cable_test="off", write_community="private"):
+    """Read a switch, and measure its cables if asked (cable.py)."""
+    switch = snmp.read_switch(client, log)
+    if cable_test in ("unused", "all"):
+        try:
+            cable.measure(client, switch, write_community, cable_test, log)
+        except Exception as err:  # a cable test is extra: never lose the switch over it
+            log("  %s: cable test failed: %s" % (switch["name"], err))
+    return switch
+
+
 def pick_interfaces(interface=None):
     """The interfaces to scan: the one asked for (by IP or name), else every one with IPv4."""
     found = netif.interfaces()
@@ -111,7 +123,7 @@ def _browse_all(interface, duration, log):
 
 def scan(interface_ip=None, switches=(), duration=4.0, unica_user="powersoft",
          unica_password="powersoft", read_unica_state=True, find_avb=True, sweep=True,
-         log=print, secondary=None):
+         log=print, secondary=None, cable_test="off", write_community="private"):
     """Discover everything and return the raw results for build()."""
     started = time.time()
     ifaces = pick_interfaces(interface_ip)
@@ -133,11 +145,13 @@ def scan(interface_ip=None, switches=(), duration=4.0, unica_user="powersoft",
         f_avb = [(i, pool.submit(avb.scan, i, min(duration, 3.0), log))
                  for i in ifaces if find_avb and i.mac]
         f_sweep = pool.submit(hosts.sweep, ifaces) if sweep else None
+        f_ssdp = pool.submit(naming.ssdp, ips, min(duration, 3.0))
         f_switches = {}
         for entry in switches:
             host, _, community = entry.partition("@")
             client = snmp.SnmpClient(host, community or "public")
-            f_switches[host] = pool.submit(snmp.read_switch, client, log)
+            f_switches[host] = pool.submit(_read_switch, client, log, cable_test,
+                                           write_community)
 
         caches = [f.result() for f in f_mdns]
         devices = {}
@@ -206,6 +220,11 @@ def scan(interface_ip=None, switches=(), duration=4.0, unica_user="powersoft",
         if f_sweep:
             f_sweep.result()
         raw["clock"] = f_ptp.result()
+        try:
+            raw["upnp"] = f_ssdp.result()
+        except Exception as err:  # names are a nicety: never fail the scan for them
+            raw["upnp"] = {}
+            log("  UPnP names: %s" % err)
     raw["arp"] = arp_table()
     named = {ip for h in mdns_hosts.values() for ip in h["ips"]} | set(names)
     unnamed = sorted(set(raw["arp"]) - named)
@@ -216,6 +235,10 @@ def scan(interface_ip=None, switches=(), duration=4.0, unica_user="powersoft",
                              .reverse_names())
         names.update(hosts.dns_names([ip for ip in unnamed if ip not in names]))
     raw["names"] = names
+    try:
+        raw["netbios"] = naming.netbios([ip for ip in raw["arp"] if ip not in raw.get("upnp", {})])
+    except Exception:
+        raw["netbios"] = {}
     log("  Other devices answering: %d" % len(set(raw["arp"]) | {
         ip for h in mdns_hosts.values() for ip in h["ips"]}))
     raw["finished"] = time.time()
@@ -485,7 +508,7 @@ def build(raw):
     for h in raw.get("mdns_hosts", {}).values():
         for ip in h["ips"]:
             mdns_by_ip.setdefault(ip, h)
-    candidates = set(arp) | set(mdns_by_ip) | set(own)
+    candidates = set(arp) | set(mdns_by_ip) | set(own) | set(raw.get("upnp", {}))
     for ip in sorted(candidates, key=lambda a: tuple(int(p) for p in a.split("."))):
         if ip in by_ip or ip in switch_ips:
             if ip in by_ip and ip in mdns_by_ip:
@@ -495,6 +518,7 @@ def build(raw):
         if mac and mac in by_mac:
             continue
         h = mdns_by_ip.get(ip)
+        upnp = raw.get("upnp", {}).get(ip, {})
         me = next((d for d in devices if d["kind"] == "self"), None)
         if ip in own and me:  # this computer's other network card: the same computer
             me["ips"].append(ip)
@@ -505,11 +529,23 @@ def build(raw):
         if ip in own:
             name, kind = "This computer", "self"
         else:
-            name = (h and (h["names"][0] if h["names"] else h["host"])) or dns.get(ip) or ip
+            txt = (h or {}).get("txt", {})
+            called = [("friendly", txt.get("fn")), ("friendly", txt.get("n")),
+                      ("upnp", upnp.get("friendly"))]
+            called += [("instance", n) for n in (h["names"] if h else [])]
+            called += [("netbios", raw.get("netbios", {}).get(ip)), ("host", h and h["host"]),
+                       ("dns", dns.get(ip))]
+            name = naming.best(called) or ip
             kind = "other"
+        txt = (h or {}).get("txt", {})
+        maker = upnp.get("manufacturer") or txt.get("usb_mfg") or txt.get("manufacturer") or \
+            hosts.vendor(mac)
+        model = upnp.get("model") or txt.get("md") or txt.get("am") or txt.get("model") or \
+            txt.get("usb_mdl") or txt.get("ty") or txt.get("product")
         device = _blank("self" if kind == "self" else "host-" + _slug(ip), name, kind,
                         ips=[ip], macs=[mac] if mac else [],
-                        host=(h["host"] if h else dns.get(ip)), manufacturer=hosts.vendor(mac),
+                        host=(h["host"] if h else dns.get(ip)), manufacturer=maker,
+                        model=model if kind != "self" else None,
                         services=h["services"] if h else [])
         devices.append(device)
         index(device)
@@ -799,6 +835,21 @@ def build(raw):
     }
 
 
+def cable_text(cable):
+    """A cable test result in a few words: "12-15 m", "open at 3 m", "short", "failed"."""
+    if not cable:
+        return ""
+    status = cable.get("status")
+    if status in ("open", "short"):
+        return "%s at %d m" % (status, cable["fault_m"]) if cable.get("fault_m") else status
+    low, high = cable.get("min_m"), cable.get("max_m")
+    if low and high and low != high:
+        return "%d-%d m" % (low, high)
+    if low or high:
+        return "%d m" % (low or high)
+    return {"failed": "test failed", "unknown": "unknown"}.get(status, status or "")
+
+
 def port_mode(port):
     """"trunk" (carries tagged VLANs), "access" (one untagged VLAN), or None (not known)."""
     if "tagged" not in port:
@@ -899,6 +950,17 @@ def _check_switch_config(switches, links, uplinks, devices, issues):
             if port.get("duplex") == "half" and port.get("up"):
                 _issue(issues, "warning", "%s %s runs at half duplex (auto-negotiation "
                        "mismatch?)" % (sw["name"], port.get("name")))
+            cable = port.get("cable") or {}
+            if cable.get("status") in ("open", "short") and (port.get("up") or
+                                                             port.get("link_to")):
+                _issue(issues, "warning", "%s %s: cable test found %s %s" % (
+                    sw["name"], port.get("name"), "an open" if cable["status"] == "open"
+                    else "a short", "%d m along" % cable["fault_m"] if cable.get("fault_m")
+                    else "in the cable"), switch=sw["id"])
+            if (cable.get("max_m") or 0) > 90:
+                _issue(issues, "warning", "%s %s: cable about %s m long (Ethernet's limit is "
+                       "100 m)" % (sw["name"], port.get("name"), cable_text(cable)),
+                       switch=sw["id"])
 
     def where(sw, port):
         return "%s %s" % (sw["name"], port.get("name"))

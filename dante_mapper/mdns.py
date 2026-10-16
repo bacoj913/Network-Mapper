@@ -83,6 +83,12 @@ def read_name(packet, offset):
     return ".".join(labels), (end if end is not None else offset)
 
 
+# TXT keys that say what a device is called or is: Google Cast fn (friendly name) and md
+# (model), AirPlay am / model, printers' ty / usb_MFG / usb_MDL / product, and the generic ones.
+TXT_ABOUT = ("fn", "n", "md", "am", "model", "ty", "usb_mfg", "usb_mdl", "product",
+             "manufacturer", "mf", "vendor")
+
+
 def parse_txt(rdata):
     """TXT record data as a dict. Keys are lower case; a key with no '=' maps to ''."""
     props = {}
@@ -229,8 +235,13 @@ class RecordCache:
                 entry = hosts.setdefault(host, {
                     "host": srv["target"].rstrip("."),
                     "ips": sorted(self.addr.get(host, ()) or self.sources.get(host, ())),
-                    "services": set(), "names": set()})
+                    "services": set(), "names": set(), "txt": {}})
                 entry["services"].add(short)
+                # What the device says about itself: its friendly name (fn= on a Chromecast),
+                # model and maker.
+                for key, value in (self.txt.get(instance.lower()) or {}).items():
+                    if key in TXT_ABOUT and value and key not in entry["txt"]:
+                        entry["txt"][key] = value
                 label = instance[:-(len(service) + 1)] if instance.lower().endswith(
                     "." + service) else instance
                 if service != SERVICE_CHAN.lower():

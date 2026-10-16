@@ -35,6 +35,7 @@ GET = 0xA0
 GETNEXT = 0xA1
 RESPONSE = 0xA2
 GETBULK = 0xA5
+SET = 0xA3
 
 SYS_DESCR = "1.3.6.1.2.1.1.1.0"
 SYS_NAME = "1.3.6.1.2.1.1.5.0"
@@ -141,7 +142,10 @@ def decode_value(tag, raw):
 
 
 def build_request(community, pdu_type, request_id, oids, non_repeaters=0, max_repetitions=0):
-    varbinds = b"".join(tlv(SEQUENCE, encode_oid(o) + tlv(NULL, b"")) for o in oids)
+    """oids: names to read, or (name, encoded value) pairs to set."""
+    varbinds = b"".join(
+        tlv(SEQUENCE, encode_oid(o[0]) + o[1]) if isinstance(o, tuple) else
+        tlv(SEQUENCE, encode_oid(o) + tlv(NULL, b"")) for o in oids)
     if pdu_type == GETBULK:
         fields = encode_int(non_repeaters) + encode_int(max_repetitions)
     else:
@@ -210,6 +214,11 @@ class SnmpClient:
     def get(self, oid):
         varbinds = self._send(GET, [oid])
         return varbinds[0][2] if varbinds else None
+
+    def set(self, oid, value, tag=INTEGER):
+        """Write an integer (or Gauge32 / Unsigned32 with tag=GAUGE32). Needs the write
+        community."""
+        self._send(SET, [(oid, encode_int(value, tag))])
 
     def walk(self, base, max_rows=5000):
         """{suffix oid: value} for everything under `base`."""

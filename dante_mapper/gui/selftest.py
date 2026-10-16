@@ -60,17 +60,18 @@ def _try_navigation(app, win, report):
     from PySide6.QtCore import QPointF
     problems = []
     view = win.view
+    win.tabs.setCurrentIndex(0)
     win.find()
-    win.find_bar.edit.setText("amp main")
+    win.search_field.setText("amp main")
     app.processEvents()
     found = [win._device(i)["name"] for i in win.find_matches]
     report["find"] = found
     if found != ["AMP-MAIN-L", "AMP-MAIN-R"] or win.selected != ("device", win.find_matches[0]):
         problems.append("find 'amp main' gave %s" % found)
-    win.find_bar.step.emit(1)
+    win._find_step(1)
     if win.selected != ("device", win.find_matches[1]):
         problems.append("find: Enter didn't go to the next match")
-    win.find_bar.edit.setText("192.168.10.60")  # by IP
+    win.search_field.setText("192.168.10.60")  # by IP
     if [win._device(i)["name"] for i in win.find_matches] != ["TALKBACK"]:
         problems.append("find by IP failed")
     # Zoom in around a point: the map under it stays put.
@@ -92,7 +93,15 @@ def _try_navigation(app, win, report):
     bar.setValue(start + 100)
     if not view.can_pan() or bar.value() == start:
         problems.append("can't pan when zoomed in")
-    win.find_bar.edit.setText("talkback")
+    win.search_field.setText("talkback")
+    # In the Devices table the same field filters the rows.
+    win.tabs.setCurrentIndex(1)
+    win.search_field.setText("amp")
+    report["filter_devices"] = win.devices_proxy.rowCount()
+    if not 0 < win.devices_proxy.rowCount() < win.devices_model.rowCount():
+        problems.append("search doesn't filter Devices (%d rows)" % win.devices_proxy.rowCount())
+    win.search_field.clear()
+    win.tabs.setCurrentIndex(0)
     return problems
 
 
@@ -112,6 +121,48 @@ def _try_rename(app, win, report):
     win.set_label(renamed, "")  # back to its own name
     if win._device(d["id"])["name"] != "AMP-SUB":
         problems.append("rename couldn't be undone")
+    return problems
+
+
+def _try_placing(app, win, report):
+    """A device dragged onto an access point lands under it, and goes back again."""
+    problems = []
+    if isinstance(win.view.map.layout, classic.ClassicLayout):
+        return problems  # the original style draws routers / access points as cards
+    talkback = next(d for d in win.model["devices"] if d["name"] == "TALKBACK")
+    ap = next(d for d in win.model["devices"] if d["name"] == "u6-lite-foh.venue.lan")
+    win.show_network("both")
+    win.view.deviceDropped.emit(talkback["id"], ap["id"])
+    app.processEvents()
+    hub = next((h for h in win.view.map.layout.hubs if h.id == ap["id"]), None)
+    under = [d["name"] for d, _ in hub.devices] if hub else []
+    report["placed_under_ap"] = "TALKBACK" in under
+    if "TALKBACK" not in under:
+        problems.append("dropping TALKBACK on the access point didn't put it there")
+    win.place(win._device(talkback["id"]), None)
+    hub = next((h for h in win.view.map.layout.hubs if h.id == ap["id"]), None)
+    if hub and "TALKBACK" in [d["name"] for d, _ in hub.devices]:
+        problems.append("TALKBACK didn't go back")
+    win.show_network("primary")
+    return problems
+
+
+def _try_toolbar_and_sorting(app, win, report):
+    """The page switcher in the middle of the window; IPs sorted as numbers."""
+    import ipaddress
+    problems = []
+    centre = win.pages.mapTo(win, win.pages.rect().center()).x()
+    report["pages_off_centre"] = centre - win.width() // 2
+    if abs(report["pages_off_centre"]) > 4:
+        problems.append("page switcher %d px off centre" % report["pages_off_centre"])
+    ip_column = 3
+    win.devices_table.sortByColumn(ip_column, Qt.AscendingOrder)
+    proxy = win.devices_proxy
+    ips = [proxy.index(r, ip_column).data() for r in range(proxy.rowCount())]
+    ips = [ip.split(",")[0] for ip in ips if ip]
+    if ips != sorted(ips, key=lambda ip: ipaddress.ip_address(ip)):
+        problems.append("IPs not in number order: %s" % ips[:6])
+    win.devices_table.sortByColumn(0, Qt.AscendingOrder)
     return problems
 
 
@@ -235,8 +286,10 @@ def run(app, options, png):
         problems += _try_rename(app, win, report)
         problems += _try_menus(win, report)
         problems += _try_audio_only(app, win, report)
+        problems += _try_toolbar_and_sorting(app, win, report)
+        problems += _try_placing(app, win, report)
         win.grab().save(png.replace(".png", "-find.png"))
-        win.find_bar.close_bar()
+        win.search_field.clear()
         win.view.fit()
         foh = next(s for s in win.model["switches"] if s["name"] == "SW-FOH")
         win.show_switch(foh["id"])
