@@ -8,7 +8,7 @@ row each (name, port, status). Switches hang under the switch they connect to, a
         | RECORDER     5|
           |
           +------------+-------------+        a rail under the parent
-          | 45 ⇄ 24    | 46 ⇄ 24     |        each link labelled with its ports and speed
+          | 45 ↔ 24    | 46 ↔ 24     |        each link labelled with its ports and speed
         [SW-STAGE-L ]  [SW-STAGE-R ]
         | AMP-1      3|| AMP-5      3|
 
@@ -209,7 +209,7 @@ def build(model, show_other=True):
                                   "link": child.link, "parent": hub.id, "child": child.id})
                 ends = [child.downlink.get("port") if child.downlink else None,
                         child.uplink.get("port") if child.uplink else None]
-                text = " ⇄ ".join(str(p) for p in ends if p)
+                text = " ↔ ".join(str(p) for p in ends if p)
                 speed = child.link.get("speed") if child.link else None
                 if speed:
                     text = (text + "  ·  " if text else "") + speed_text(speed)

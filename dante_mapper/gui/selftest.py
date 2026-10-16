@@ -115,8 +115,10 @@ def run(app, options, png):
     win.engine = None  # no more polling: show our own map from here on
     large = topology.build(demo.large())
     win.set_model(large)
-    win.view.fit()
     _wait(app, lambda: False, 0.5)
+    win.grab().save(png.replace(".png", "-large-start.png"))  # how a big map first opens
+    win.view.fit()
+    _wait(app, lambda: False, 0.3)
     big = _drawing_problems(win)
     problems += big
     report["large_devices"] = len(win.view.map.rows)

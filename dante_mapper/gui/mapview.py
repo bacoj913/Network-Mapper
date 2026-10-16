@@ -3,11 +3,14 @@ links. Positions come from layout.py; this only draws them and handles the mouse
 
 from PySide6.QtCore import QEvent, QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QBrush, QFont, QFontMetrics, QPainter, QPainterPath, QPen
-from PySide6.QtWidgets import QGraphicsItem, QGraphicsScene, QGraphicsView
+from PySide6.QtWidgets import (QGraphicsItem, QGraphicsScene, QGraphicsSimpleTextItem,
+                               QGraphicsView)
 
 from .. import layout as L
 
 GIGABIT = 1000
+ZOOMED_OUT = 0.5  # below this scale, text is too small to read: draw the overview instead
+READABLE = 0.8  # big networks open at this scale rather than squeezed to fit
 
 
 def device_tooltip(d, port_text):
@@ -59,6 +62,7 @@ class HubItem(QGraphicsItem):
 
     def paint(self, p, option, widget=None):
         c = self.c
+        lod = option.levelOfDetailFromTransform(p.worldTransform())
         p.setRenderHint(QPainter.Antialiasing)
         path = QPainterPath()
         path.addRoundedRect(self.rect, 6, 6)
@@ -76,6 +80,9 @@ class HubItem(QGraphicsItem):
         if self.hub.devices:
             p.setPen(QPen(c["node_border"], 1))
             p.drawLine(QPointF(hr.x(), hr.bottom()), QPointF(hr.right(), hr.bottom()))
+        if lod < ZOOMED_OUT:
+            self._paint_overview_title(p, hr, lod)
+            return
         # Title and subtitle.
         x = hr.x() + 12
         width = hr.width() - 24
@@ -101,6 +108,23 @@ class HubItem(QGraphicsItem):
         p.setPen(c["muted"])
         sub = QFontMetrics(f).elidedText(self.subtitle, Qt.ElideRight, int(width))
         p.drawText(QRectF(x, hr.y() + 22, width, 15), Qt.AlignLeft | Qt.AlignVCenter, sub)
+
+
+    def _paint_overview_title(self, p, hr, lod):
+        """Zoomed out: the switch's name, as big as fits, so the overview stays readable."""
+        f = QFont()
+        f.setBold(True)
+        size = min(13 / lod * 0.75, (hr.height() - 6))
+        f.setPixelSize(max(8, int(size)))
+        fm = QFontMetrics(f)
+        while f.pixelSize() > 8 and fm.horizontalAdvance(self.title) > hr.width() - 16:
+            f.setPixelSize(f.pixelSize() - 1)
+            fm = QFontMetrics(f)
+        p.setFont(f)
+        p.setPen(self.c["leader"] if self.gm else self.c["text"])
+        text = fm.elidedText(self.title, Qt.ElideRight, int(hr.width() - 16))
+        p.drawText(QRectF(hr.x() + 8, hr.y(), hr.width() - 16, hr.height()),
+                   Qt.AlignLeft | Qt.AlignVCenter, text)
 
 
 class RowItem(QGraphicsItem):
@@ -144,6 +168,7 @@ class RowItem(QGraphicsItem):
         c = self.c
         d = self.device
         r = self.rect
+        lod = option.levelOfDetailFromTransform(p.worldTransform())
         if self.state == "selected":
             p.fillRect(r.adjusted(1, 0, -1, 0), c["row_selected"])
         elif self.state == "related":
@@ -152,6 +177,14 @@ class RowItem(QGraphicsItem):
             p.fillRect(r.adjusted(1, 0, -1, 0), c["row_hover"])
         # Kind stripe.
         p.fillRect(QRectF(r.x() + 6, r.y() + 5, 3, r.height() - 10), c.get(d["kind"], c["dante"]))
+        if lod < ZOOMED_OUT:
+            # Too small to read: a bar for the name, and the status dot, which still shows.
+            bar = c["faint"] if d["kind"] in ("other", "group") else c["muted"]
+            p.fillRect(QRectF(r.x() + 16, r.center().y() - 2, r.width() * 0.5, 4), bar)
+            if self.severity in ("error", "warning"):
+                p.fillRect(QRectF(r.right() - 22, r.y() + 4, 14, r.height() - 8),
+                           c[self.severity])
+            return
         f = QFont()
         f.setPixelSize(12)
         p.setFont(f)
@@ -211,6 +244,14 @@ class RowItem(QGraphicsItem):
         p.drawText(QRectF(left, r.y(), right - left, r.height()), Qt.AlignVCenter, name)
 
 
+class LabelItem(QGraphicsSimpleTextItem):
+    """A link label: hidden when zoomed out, where it would only be a smudge."""
+
+    def paint(self, p, option, widget=None):
+        if option.levelOfDetailFromTransform(p.worldTransform()) >= ZOOMED_OUT:
+            super().paint(p, option, widget)
+
+
 class MapScene(QGraphicsScene):
     def __init__(self):
         super().__init__()
@@ -263,7 +304,9 @@ class MapScene(QGraphicsScene):
             fm = QFontMetrics(f)
             for label in lay.labels:
                 text = fm.elidedText(label["text"], Qt.ElideRight, int(label["max_width"]))
-                item = self.addSimpleText(text, f)
+                item = LabelItem(text)
+                item.setFont(f)
+                self.addItem(item)
                 item.setBrush(colors["label"])
                 item.setPos(label["x"], label["y"] - fm.ascent())
                 item.setZValue(1)
@@ -328,6 +371,21 @@ class MapView(QGraphicsView):
         if self.transform().m11() > 1.0:
             self.resetTransform()
             self.centerOn(self.sceneRect().center())
+
+    def show_start(self):
+        """The first view of a map: all of it if it's readable that way; otherwise readable
+        size, starting at the top of the tree (the core switch)."""
+        self.fit()
+        if self.map.layout is None or not self.map.layout.hubs:
+            return
+        if self.transform().m11() < ZOOMED_OUT:
+            self.resetTransform()
+            self.scale(READABLE, READABLE)
+            top = self.map.layout.hubs[0].rect
+            view = self.viewport().rect()
+            # Put the top switch near the top left, with a margin.
+            self.centerOn(top.x + view.width() / (2 * READABLE) - 40,
+                          top.y + view.height() / (2 * READABLE) - 40)
 
     def center_on(self, device_id):
         row = self.map.rows.get(device_id)

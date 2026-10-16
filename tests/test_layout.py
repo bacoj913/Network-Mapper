@@ -57,7 +57,7 @@ class LayoutTest(unittest.TestCase):
 
     def test_switch_links_are_labelled(self):
         lay = layout.build(topology.build(demo.raw()))
-        self.assertEqual([lb["text"] for lb in lay.labels], ["Gi1/0/9 ⇄ Gi1/0/9  ·  1 Gb/s"])
+        self.assertEqual([lb["text"] for lb in lay.labels], ["Gi1/0/9 ↔ Gi1/0/9  ·  1 Gb/s"])
 
     def test_empty(self):
         model = topology.build(demo.raw())

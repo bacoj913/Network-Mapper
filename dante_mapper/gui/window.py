@@ -440,7 +440,7 @@ class MainWindow(QMainWindow):
         self.view.map.show_model(self.model, self.colors, show_other=self.act_other.isChecked(),
                                  show_labels=self.act_labels.isChecked())
         if fit:
-            QTimer.singleShot(0, self.view.fit)
+            QTimer.singleShot(0, self.view.show_start)
         if self.selected:
             self._highlight()
 
@@ -706,7 +706,7 @@ class MainWindow(QMainWindow):
             for end, other in ((link["a"], link["b"]), (link["b"], link["a"])):
                 if end["switch"] == hub_id:
                     on_port.setdefault(str(end["if"]), []).insert(
-                        0, "⇄ " + names.get(other["switch"], other["switch"]))
+                        0, "↔ " + names.get(other["switch"], other["switch"]))
         for port in sorted(on_port, key=lambda p: int(p) if p.isdigit() else 10 ** 9):
             info = s["ports"].get(port, {})
             speed = "down" if info.get("up") is False else L.speed_text(info.get("speed"))
