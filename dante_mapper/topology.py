@@ -17,8 +17,8 @@ import socket
 import sys
 import time
 
-from . import (arc, avb, cable, hosts, mdns, names as naming, netif, ptp, roles, snmp,
-               unica)
+from . import (arc, avb, cable, catalogue, hosts, mdns, names as naming, netif, ptp, roles,
+               snmp, unica)
 
 GIGABIT = 1000
 UNICAST_FANOUT_WARNING = 4
@@ -798,6 +798,17 @@ def build(raw):
                        "isn't on the network (%s)" % (device["name"], rx["listener_unique_id"],
                                                      rx["talker"]), device=device["id"])
         device.pop("avb_rx", None)
+
+    # What each audio device is (console, stagebox, amplifier, wireless, …), from its maker and
+    # model; Audinate's own products also get their product name.
+    for device in devices:
+        if device["kind"] in AUDIO_KINDS:
+            kind, product = catalogue.identify(device)
+            if kind:
+                device["role"] = kind
+            if product:
+                device["model_code"] = device.get("model")
+                device["model"] = product
 
     # What each other device is: router, access point, switch, printer, … The network's own gear
     # (routers, access points, switches) becomes kind "network", shown even with others hidden.

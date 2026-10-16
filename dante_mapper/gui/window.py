@@ -894,8 +894,8 @@ class MainWindow(QMainWindow):
             power = "Standby" if u.get("standby") is True else "On" if u.get("standby") is \
                 False else ("DMD" if u.get("dmd") else "") if u else ""
             values = [
-                d["name"], ", ".join(d.get("protocols") or []) or d.get("role") or
-                KIND_NAMES.get(d["kind"], ""),
+                d["name"], "  ·  ".join(x for x in (d.get("role"), ", ".join(
+                    d.get("protocols") or [])) if x) or KIND_NAMES.get(d["kind"], ""),
                 " ".join(x for x in (d.get("manufacturer"), d.get("model")) if x),
                 ", ".join(d.get("ips") or []), ", ".join(d.get("macs") or []),
                 switches.get(a.get("switch"), ""), a.get("port") or "",

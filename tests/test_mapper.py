@@ -867,3 +867,38 @@ class CableTest(unittest.TestCase):
     def test_demo_cable_warning(self):
         texts = [i["text"] for i in topology.build(demo.raw())["issues"]]
         self.assertIn("SW-STAGE Gi1/0/6: cable test found a short 23 m along", texts)
+
+
+class CatalogueTest(unittest.TestCase):
+    """What a Dante / Milan device is, from its maker, model and name."""
+
+    def test_common_gear(self):
+        from dante_mapper import catalogue
+        cases = [
+            (("Yamaha", "CL5", "FOH"), ("Console", None)),
+            (("Yamaha", "Rio3224-D2", "SB"), ("Stagebox / I/O", None)),
+            (("Allen & Heath", "dLive S7000", "x"), ("Console", None)),
+            (("DiGiCo", "SD12", "x"), ("Console", None)),
+            (("Audinate", "DVS", "PC"), ("Computer", "Dante Virtual Soundcard")),
+            (("Audinate", "AVIO USB", "x"), ("Adapter", "AVIO USB")),
+            (("Powersoft", "X8", "x"), ("Amplifier", None)),
+            (("L-Acoustics", "LA12X", "x"), ("Amplifier", None)),
+            (("Shure", "ULXD4Q", "x"), ("Wireless receiver", None)),
+            (("Shure", "MXA910", "x"), ("Microphone", None)),
+            (("QSC", "Core 110f", "x"), ("DSP / processor", None)),
+            (("Focusrite", "RedNet A16R", "x"), ("Stagebox / I/O", None)),
+            (("Riedel", "Bolero", "x"), ("Intercom", None)),
+            ((None, None, "MILAN-AMP-1"), ("Amplifier", None)),  # by its name
+            (("Acme", "Widget", "THING"), (None, None)),
+        ]
+        for (maker, model, name), want in cases:
+            with self.subTest(model or name):
+                self.assertEqual(catalogue.identify({"manufacturer": maker, "model": model,
+                                                     "name": name}), want)
+
+    def test_in_the_model(self):
+        devices = {d["name"]: d for d in topology.build(demo.raw())["devices"]}
+        self.assertEqual(devices["FOH-CONSOLE"]["role"], "Console")
+        self.assertEqual((devices["RECORD-PC"]["role"], devices["RECORD-PC"]["model"],
+                          devices["RECORD-PC"]["model_code"]),
+                         ("Computer", "Dante Virtual Soundcard", "DVS"))
