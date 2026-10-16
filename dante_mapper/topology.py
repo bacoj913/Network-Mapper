@@ -16,10 +16,9 @@ import socket
 import sys
 import time
 
-from . import arc, avb, hosts, mdns, netif, ptp, snmp, unica
+from . import arc, avb, hosts, mdns, netif, ptp, roles, snmp, unica
 
 GIGABIT = 1000
-GROUP_AT = 4  # more "other" devices than this behind one switch port become one card
 UNICAST_FANOUT_WARNING = 4
 
 
@@ -117,7 +116,8 @@ def scan(interface_ip=None, switches=(), duration=4.0, unica_user="powersoft",
     ifaces = pick_interfaces(interface_ip)
     ips = [i.ip for i in ifaces if i.name != "default"] or None
     raw = {"interface": ", ".join(i.ip for i in ifaces),
-           "interfaces": [i.to_dict() for i in ifaces], "started": started}
+           "interfaces": [i.to_dict() for i in ifaces], "started": started,
+           "gateways": netif.default_gateways()}
     log("Scanning on %s" % (", ".join("%s (%s)" % (i.name, i.ip) for i in ifaces) or "the "
                             "default interface"))
     with concurrent.futures.ThreadPoolExecutor(max_workers=24) as pool:
@@ -698,26 +698,13 @@ def build(raw):
                                                      rx["talker"]), device=device["id"])
         device.pop("avb_rx", None)
 
-    # Many unknown devices behind one port (an office network, an unmanaged switch): one card.
-    by_port = {}
+    # What each other device is: router, access point, switch, printer, … The network's own gear
+    # (routers, access points, switches) becomes kind "network", shown even with others hidden.
     for device in devices:
-        if device["kind"] == "other" and device["attachments"]:
-            a = device["attachments"][0]
-            by_port.setdefault((a["switch"], a["if"]), []).append(device)
-    loose = [d for d in devices if d["kind"] == "other" and not d["attachments"]]
-    groups = [(key, members) for key, members in by_port.items() if len(members) > GROUP_AT]
-    if len(loose) > GROUP_AT * 2:
-        groups.append((None, loose))
-    for key, members in groups:
-        ids = {m["id"] for m in members}
-        devices = [d for d in devices if d["id"] not in ids]
-        group_id = "grp-" + (_slug("%s-%s" % key) if key else "network")
-        devices.append(_blank(
-            group_id, "%d other devices" % len(members), "group",
-            attachments=members[0]["attachments"][:1] if key else [],
-            members=[{"name": m["name"], "ips": m["ips"], "macs": m["macs"],
-                      "manufacturer": m["manufacturer"], "services": m["services"]}
-                     for m in members]))
+        if device["kind"] == "other":
+            device["role"] = roles.classify(device, raw.get("gateways") or [])
+            if device["role"] in roles.NETWORK_ROLES:
+                device["kind"] = "network"
 
     # How each device can be made to flash its lights.
     for device in devices:

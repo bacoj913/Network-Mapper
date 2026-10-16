@@ -66,6 +66,7 @@ On the map:
 | ● red / amber | Something wrong with that device (see Status) |
 | ○ green / amber | Powersoft amplifier on / in standby |
 | **M** / **AVB** | A Milan / AVB device |
+| **Router** / **Wi-Fi AP** / **Switch** (pink) | The network's own gear: the router (this computer's default gateway), access points, unmanaged switches. Shown even with Other Devices off |
 
 Getting around the map:
 
@@ -75,6 +76,10 @@ Getting around the map:
 | **Zoom** | Pinch on a trackpad, or Ctrl + scroll (⌘ + scroll on a Mac): it zooms around the pointer. Or **−** / **+** |
 | **Move around** | Drag the map, scroll (two fingers on a trackpad; Shift + scroll for sideways), or the arrow keys |
 | **Find a device** | Ctrl+F (⌘F on a Mac): type part of a name, IP, MAC, model, maker or port; it jumps to the first match and tints the others. Enter for the next, Shift+Enter for the one before, Esc to close |
+
+At the bottom left: whether the computer is connected (green), scanning (amber) or not
+connected (red), and the **network card** being scanned; pick another there to scan it, or
+**…** for all the scan settings.
 
 **Scan → Scan Settings** chooses the network card, the managed switches to read, and what to
 look for; the app remembers them. **Rescan** scans again (F5; ⌘R on a Mac). **Flash** flashes
@@ -127,6 +132,7 @@ device.
 | **Dante devices**: name, model, IP, channels, sample rate | mDNS (`_netaudio-arc`, `-cmc`, `-chan`) and Dante's heartbeat multicast, then Dante's control protocol on UDP 4440 |
 | **AVB and Milan devices**: name, firmware, serial, streams, Milan version | IEEE 1722.1 over raw Ethernet: ADP discovery, AECP descriptors, Milan's `GET_MILAN_INFO` |
 | **Powersoft amplifiers** and their on / standby state | Unica discovery on UDP 8004 and Powersoft's third-party HTTPS API on 4843 |
+| **What each other device is**: router, Wi-Fi access point, switch, printer, NAS, smart home, TV, phone, computer | The default gateway; the services it advertises over mDNS; its host name; the maker in its MAC address |
 | **Every other device**: computers, desks, printers, … | Every mDNS service on the network, a sweep of each subnet, the switches' MAC tables, reverse DNS |
 | **Audio flows** | Dante receive subscriptions, and AVB listener stream bindings (ACMP `GET_RX_STATE`) |
 | **Clock** | PTP v1/v2 on 224.0.1.129 for Dante; for AVB, each device's gPTP grandmaster |
@@ -146,7 +152,7 @@ setting, an amplifier or a switch's configuration.
   publish an API for the M4250, so SNMP is how it's read; QoS / DSCP trust and EEE aren't shown.
 - **Redundant networks:** add the secondary network's switches too.
 - **Unmanaged switches** between managed ones: the devices behind one show on the managed port
-  it's plugged into. More than 4 unknown devices behind one port are listed as one row.
+  it's plugged into, each in its own row.
 - **Device makers** come from the MAC address. With Wireshark or nmap installed the app uses
   their full list; otherwise it knows only a few audio makers.
 - **Nothing found?** mDNS and AVB stay inside one subnet and VLAN, so the laptop must be on the

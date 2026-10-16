@@ -213,7 +213,10 @@ def raw():
             "mdns_hosts": {"lighting-desk.local": {
                 "host": "lighting-desk.local", "ips": ["192.168.10.70"],
                 "services": ["_http", "_osc"], "names": ["LIGHTING-DESK"]}},
-            "names": {"192.168.1.21": "office-printer.venue.lan"}, "heartbeat": []}
+            "names": {"192.168.1.21": "office-printer.venue.lan",
+                      "192.168.1.22": "u6-lite-foh.venue.lan",
+                      "192.168.1.27": "venue-gateway.venue.lan"},
+            "gateways": ["192.168.1.27"], "heartbeat": []}
 
 
 def large(switches=20, devices=270, shape="tree", seed=1):

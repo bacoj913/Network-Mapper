@@ -213,3 +213,44 @@ def join_group(sock, group, interface_ips=None):
             error = err
     if not joined:
         raise error or OSError("no interface to join %s on" % group)
+
+
+def parse_proc_route(text):
+    """Default gateways from Linux's /proc/net/route (addresses in little-endian hex)."""
+    found = []
+    for line in text.splitlines()[1:]:
+        parts = line.split()
+        if len(parts) > 2 and parts[1] == "00000000" and parts[2] != "00000000":
+            try:
+                found.append(socket.inet_ntoa(struct.pack("<I", int(parts[2], 16))))
+            except (ValueError, struct.error):
+                continue
+    return found
+
+
+def parse_route_table(text):
+    """Default gateways from `netstat -rn` (macOS) or `route print -4` (Windows)."""
+    found = []
+    for line in text.splitlines():
+        parts = line.split()
+        if len(parts) >= 2 and parts[0] in ("default", "0.0.0.0") and \
+                (parts[0] == "default" or (len(parts) > 2 and parts[1] == "0.0.0.0")):
+            gateway = parts[1] if parts[0] == "default" else parts[2]
+            if re.fullmatch(r"\d+\.\d+\.\d+\.\d+", gateway) and gateway != "0.0.0.0":
+                found.append(gateway)
+    return found
+
+
+def default_gateways():
+    """This computer's default gateways (its routers), IPv4."""
+    if sys.platform.startswith("linux"):
+        try:
+            with open("/proc/net/route") as f:
+                found = parse_proc_route(f.read())
+        except OSError:
+            found = []
+    elif sys.platform == "win32":
+        found = parse_route_table(run_command(["route", "print", "-4"]))
+    else:
+        found = parse_route_table(run_command(["netstat", "-rn", "-f", "inet"]))
+    return list(dict.fromkeys(found))

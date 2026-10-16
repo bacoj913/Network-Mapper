@@ -149,6 +149,10 @@ def run(app, options, png):
         report["font_families"] = len(QFontDatabase.families())
         report["font"] = app.font().family()
         report["text_pixels"] = _text_renders(win)
+        report["connection"] = win.connection()
+        report["network_cards"] = win.iface_box.count() - 1
+        if win.connection()[0] != "ok" or win.iface_box.count() < 1:
+            problems.append("connection shows %s" % (win.connection(),))
         if report["text_pixels"] < 2000:
             problems.append("no text in the window (%d pixels)" % report["text_pixels"])
         _preview(win, "demo")
