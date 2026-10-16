@@ -1,0 +1,62 @@
+"""The toolbar's icons, drawn in code: simple line icons in the theme's text colour, sharp on
+Retina and ordinary screens alike (no image files to ship)."""
+
+from PySide6.QtCore import QPointF, QRectF, Qt
+from PySide6.QtGui import QColor, QIcon, QPainter, QPainterPath, QPen, QPixmap
+
+
+def _paths(name):
+    """The icon's strokes on a 24 x 24 grid."""
+    p = QPainterPath()
+    if name == "refresh":  # a circular arrow
+        p.arcMoveTo(QRectF(4, 4, 16, 16), 60)
+        p.arcTo(QRectF(4, 4, 16, 16), 60, 300)
+        p.moveTo(17.5, 3.5)
+        p.lineTo(18.2, 7.9)
+        p.lineTo(13.8, 8.4)
+    elif name == "flash":  # a light bulb with rays: make the device's lights flash
+        p.addEllipse(QRectF(7.5, 5, 9, 9))
+        p.moveTo(10, 14)
+        p.lineTo(10, 17)
+        p.lineTo(14, 17)
+        p.lineTo(14, 14)
+        p.moveTo(10.5, 19.5)
+        p.lineTo(13.5, 19.5)
+        for x1, y1, x2, y2 in ((12, 1, 12, 2.5), (4.2, 4.2, 5.3, 5.3), (19.8, 4.2, 18.7, 5.3),
+                               (2, 9.5, 3.5, 9.5), (22, 9.5, 20.5, 9.5)):
+            p.moveTo(x1, y1)
+            p.lineTo(x2, y2)
+    elif name == "audio":  # a waveform: audio devices only
+        for x, h in ((4, 4), (8, 10), (12, 16), (16, 8), (20, 12)):
+            p.moveTo(x, 12 - h / 2)
+            p.lineTo(x, 12 + h / 2)
+    elif name == "search":  # a magnifying glass
+        p.addEllipse(QRectF(4, 4, 11, 11))
+        p.moveTo(13.2, 13.2)
+        p.lineTo(19.5, 19.5)
+    elif name == "settings":  # a slider pair
+        p.moveTo(4, 8)
+        p.lineTo(20, 8)
+        p.moveTo(4, 16)
+        p.lineTo(20, 16)
+        p.addEllipse(QPointF(9, 8), 2.3, 2.3)
+        p.addEllipse(QPointF(15, 16), 2.3, 2.3)
+    return p
+
+
+def icon(name, color, size=24):
+    """A QIcon of `name` in `color`, at 1x and 2x."""
+    result = QIcon()
+    for scale in (1, 2):
+        pix = QPixmap(size * scale, size * scale)
+        pix.setDevicePixelRatio(scale)
+        pix.fill(Qt.transparent)
+        painter = QPainter(pix)
+        painter.setRenderHint(QPainter.Antialiasing)
+        painter.scale(size / 24, size / 24)
+        painter.setPen(QPen(QColor(color), 1.7, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        painter.setBrush(Qt.NoBrush)
+        painter.drawPath(_paths(name))
+        painter.end()
+        result.addPixmap(pix)
+    return result

@@ -42,7 +42,12 @@ Not sure which Mac? Apple menu → About This Mac: "Chip: Apple M…" is Apple S
 
 ## Using it
 
-The window has four tabs:
+At the top: **Rescan**, then the four pages (Network, Devices, Flows, Switches; Ctrl/⌘ 1-4),
+then **Audio Only**, **Flash** and the search field (Ctrl/⌘+F): on the map it finds a device,
+in Devices and Flows it filters the table. Settings is in the app menu (⌘,; on Windows under
+Scan), Link Labels and zoom under View.
+
+The pages:
 
 | Tab | |
 |---|---|

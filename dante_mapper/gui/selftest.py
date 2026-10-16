@@ -59,17 +59,18 @@ def _try_navigation(app, win, report):
     from PySide6.QtCore import QPointF
     problems = []
     view = win.view
+    win.tabs.setCurrentIndex(0)
     win.find()
-    win.find_bar.edit.setText("amp main")
+    win.search_field.setText("amp main")
     app.processEvents()
     found = [win._device(i)["name"] for i in win.find_matches]
     report["find"] = found
     if found != ["AMP-MAIN-L", "AMP-MAIN-R"] or win.selected != ("device", win.find_matches[0]):
         problems.append("find 'amp main' gave %s" % found)
-    win.find_bar.step.emit(1)
+    win._find_step(1)
     if win.selected != ("device", win.find_matches[1]):
         problems.append("find: Enter didn't go to the next match")
-    win.find_bar.edit.setText("192.168.10.60")  # by IP
+    win.search_field.setText("192.168.10.60")  # by IP
     if [win._device(i)["name"] for i in win.find_matches] != ["TALKBACK"]:
         problems.append("find by IP failed")
     # Zoom in around a point: the map under it stays put.
@@ -91,7 +92,15 @@ def _try_navigation(app, win, report):
     bar.setValue(start + 100)
     if not view.can_pan() or bar.value() == start:
         problems.append("can't pan when zoomed in")
-    win.find_bar.edit.setText("talkback")
+    win.search_field.setText("talkback")
+    # In the Devices table the same field filters the rows.
+    win.tabs.setCurrentIndex(1)
+    win.search_field.setText("amp")
+    report["filter_devices"] = win.devices_proxy.rowCount()
+    if not 0 < win.devices_proxy.rowCount() < win.devices_model.rowCount():
+        problems.append("search doesn't filter Devices (%d rows)" % win.devices_proxy.rowCount())
+    win.search_field.clear()
+    win.tabs.setCurrentIndex(0)
     return problems
 
 
@@ -235,7 +244,7 @@ def run(app, options, png):
         problems += _try_menus(win, report)
         problems += _try_audio_only(app, win, report)
         win.grab().save(png.replace(".png", "-find.png"))
-        win.find_bar.close_bar()
+        win.search_field.clear()
         win.view.fit()
         foh = next(s for s in win.model["switches"] if s["name"] == "SW-FOH")
         win.show_switch(foh["id"])

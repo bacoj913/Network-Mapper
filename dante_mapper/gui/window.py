@@ -26,12 +26,13 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QButtonGroup, QC
                                QFormLayout, QFrame, QHBoxLayout, QInputDialog, QLabel,
                                QLineEdit, QMenu,
                                QListWidget, QListWidgetItem, QMainWindow, QMessageBox,
-                               QPlainTextEdit, QProgressBar, QPushButton, QComboBox, QTabWidget,
+                               QPlainTextEdit, QProgressBar, QPushButton, QComboBox,
+                               QSizePolicy, QTabWidget,
                                QTableView, QTextBrowser, QToolBar, QToolButton, QVBoxLayout,
                                QWidget)
 
 from .. import __version__, engine, layout as L, netif, topology
-from . import mapview, switches, theme
+from . import icons, mapview, switches, theme
 
 APP_NAME = "Network Mapper"
 HELP_URL = "https://github.com/bacoj913/Network-Mapper"
@@ -169,61 +170,19 @@ class DetailsPanel(QWidget):
         self.note.show()
 
 
-class FindBar(QFrame):
-    """The map's find box (Ctrl/Cmd+F): type to jump to the first device that matches, Enter
-    for the next, Shift+Enter for the one before, Esc to close."""
-    changed = Signal(str)
-    step = Signal(int)
-    closed = Signal()
+class DockTitle(QLabel):
+    """A side panel's heading, quiet like a Mac sidebar's: its title in capitals, no buttons
+    (View shows and hides the panels)."""
 
-    def __init__(self, parent):
-        super().__init__(parent)
-        self.setFrameShape(QFrame.StyledPanel)
-        self.setAutoFillBackground(True)
-        row = QHBoxLayout(self)
-        row.setContentsMargins(6, 4, 4, 4)
-        row.setSpacing(4)
-        self.edit = QLineEdit()
-        self.edit.setPlaceholderText("Find device: name, IP, MAC, model, port…")
-        self.edit.setClearButtonEnabled(True)
-        self.edit.setMinimumWidth(260)
-        self.edit.textChanged.connect(self.changed)
-        self.edit.installEventFilter(self)
-        row.addWidget(self.edit)
-        self.count = QLabel()
-        self.count.setMinimumWidth(64)
-        row.addWidget(self.count)
-        for text, tip, slot in (("▲", "Previous (Shift+Enter)", lambda: self.step.emit(-1)),
-                                ("▼", "Next (Enter)", lambda: self.step.emit(1)),
-                                ("✕", "Close (Esc)", self.close_bar)):
-            button = QToolButton()
-            button.setText(text)
-            button.setToolTip(tip)
-            button.setAutoRaise(True)
-            button.setFocusPolicy(Qt.NoFocus)
-            button.clicked.connect(slot)
-            row.addWidget(button)
-        self.hide()
+    def __init__(self, dock):
+        super().__init__(dock.windowTitle().upper())
+        dock.windowTitleChanged.connect(lambda title: self.setText(title.upper()))
 
-    def open_bar(self):
-        self.show()
-        self.raise_()
-        self.edit.setFocus()
-        self.edit.selectAll()
 
-    def close_bar(self):
-        self.hide()
-        self.closed.emit()
-
-    def eventFilter(self, watched, event):
-        if watched is self.edit and event.type() == QEvent.KeyPress:
-            if event.key() in (Qt.Key_Return, Qt.Key_Enter):
-                self.step.emit(-1 if event.modifiers() & Qt.ShiftModifier else 1)
-                return True
-            if event.key() == Qt.Key_Escape:
-                self.close_bar()
-                return True
-        return False
+def _spacer():
+    widget = QWidget()
+    widget.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
+    return widget
 
 
 def device_text(device, switch_names):
@@ -292,18 +251,11 @@ class MainWindow(QMainWindow):
         self.view.hubMenu.connect(self._hub_menu)
         self.view.backgroundMenu.connect(self._background_menu)
         self.view.reshaped.connect(self._redraw)  # the window changed shape: fill it again
-        self.find_bar = FindBar(self.view)
-        self.find_bar.changed.connect(self._find)
-        self.find_bar.step.connect(self._find_step)
-        self.find_bar.closed.connect(self._find_closed)
-        self.view.set_overlay(self.find_bar)
         # Primary | Secondary | Both: which network the map shows, when there's a secondary.
         self.net_switch = QFrame(self.view)
-        self.net_switch.setFrameShape(QFrame.StyledPanel)
-        self.net_switch.setAutoFillBackground(True)
         row = QHBoxLayout(self.net_switch)
-        row.setContentsMargins(3, 3, 3, 3)
-        row.setSpacing(2)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(0)
         self.net_buttons = {}
         group = QButtonGroup(self.net_switch)
         self.network_view = self.settings.value("network_view", "primary")
@@ -314,8 +266,8 @@ class MainWindow(QMainWindow):
             button.setText(text)
             button.setToolTip(tip)
             button.setCheckable(True)
-            button.setAutoRaise(True)
             button.setFocusPolicy(Qt.NoFocus)
+            button.setObjectName({"primary": "first", "both": "last"}.get(key, "middle"))
             button.setChecked(key == self.network_view)
             button.clicked.connect(lambda _=False, k=key: self.show_network(k))
             group.addButton(button)
@@ -338,19 +290,12 @@ class MainWindow(QMainWindow):
             lambda pos: self._device_menu(
                 self.devices_table.indexAt(pos).data(Qt.UserRole),
                 self.devices_table.viewport().mapToGlobal(pos)))
-        self.search = QLineEdit()
-        self.search.setPlaceholderText("Search devices: name, model, IP, MAC, switch…")
-        self.search.setClearButtonEnabled(True)
-        self.search.textChanged.connect(self.devices_proxy.setFilterFixedString)
-        devices_page = QWidget()
-        lay = QVBoxLayout(devices_page)
-        lay.setContentsMargins(8, 8, 8, 8)
-        lay.addWidget(self.search)
-        lay.addWidget(self.devices_table)
 
         self.flows_model = QStandardItemModel()
         self.flows_proxy = QSortFilterProxyModel()
         self.flows_proxy.setSourceModel(self.flows_model)
+        self.flows_proxy.setFilterCaseSensitivity(Qt.CaseInsensitive)
+        self.flows_proxy.setFilterKeyColumn(-1)
         self.flows_table = self._table(self.flows_proxy)
         self.flows_table.clicked.connect(self._flow_row_clicked)
 
@@ -359,10 +304,13 @@ class MainWindow(QMainWindow):
         self.switches_page.deviceActivated.connect(
             lambda i: (self.tabs.setCurrentWidget(self.view), self.select("device", i, True)))
 
+        # The pages; the toolbar's segmented control switches between them (no tab bar).
         self.tabs = QTabWidget()
         self.tabs.setDocumentMode(True)
+        self.tabs.tabBar().hide()
+        self.tabs.currentChanged.connect(self._page_changed)
         self.tabs.addTab(self.view, "Network")
-        self.tabs.addTab(devices_page, "Devices")
+        self.tabs.addTab(self.devices_table, "Devices")
         self.tabs.addTab(self.flows_table, "Flows")
         self.tabs.addTab(self.switches_page, "Switches")
         self.setCentralWidget(self.tabs)
@@ -375,6 +323,7 @@ class MainWindow(QMainWindow):
         self.issues.customContextMenuRequested.connect(self._issues_menu)
         dock = QDockWidget("Status", self)
         dock.setObjectName("status")
+        dock.setTitleBarWidget(DockTitle(dock))
         dock.setWidget(self.issues)
         dock.setFeatures(QDockWidget.DockWidgetMovable | QDockWidget.DockWidgetClosable)
         self.addDockWidget(Qt.LeftDockWidgetArea, dock)
@@ -385,6 +334,7 @@ class MainWindow(QMainWindow):
         self.details.linkClicked.connect(self._link_clicked)
         dock = QDockWidget("Details", self)
         dock.setObjectName("details")
+        dock.setTitleBarWidget(DockTitle(dock))
         dock.setWidget(self.details)
         dock.setFeatures(QDockWidget.DockWidgetMovable | QDockWidget.DockWidgetClosable)
         self.addDockWidget(Qt.RightDockWidgetArea, dock)
@@ -593,25 +543,60 @@ class MainWindow(QMainWindow):
         m.addSeparator()
         m.addAction(self.act_about)
 
+        # The toolbar, laid out like a Mac app's (and in the title bar on a Mac): actions at the
+        # left, the pages as a segmented control in the middle, filters and search at the right.
+        # Settings, labels and zoom live in the menus (and zoom on the map).
         tb = QToolBar("Toolbar")
         tb.setObjectName("toolbar")
         tb.setMovable(False)
-        tb.setIconSize(QSize(16, 16))
-        tb.setToolButtonStyle(Qt.ToolButtonTextOnly)
+        tb.setFloatable(False)
+        tb.setIconSize(QSize(20, 20))
+        tb.setToolButtonStyle(Qt.ToolButtonTextUnderIcon)
         f = QApplication.font()
-        f.setPointSizeF(max(f.pointSizeF() * 1.25, 12))  # big enough to read at a glance
+        f.setPointSizeF(max(f.pointSizeF() * 0.85, 9))
         tb.setFont(f)
-        tb.layout().setSpacing(6)
-        for act in (self.act_rescan, self.act_settings):
-            tb.addAction(act)
-        tb.addSeparator()
-        tb.addAction(self.act_find)  # zoom: the buttons at the map's top right, and View
-        tb.addSeparator()
-        for act in (self.act_audio, self.act_labels):
-            tb.addAction(act)
-        tb.addSeparator()
+        tb.layout().setSpacing(4)
+        tb.addAction(self.act_rescan)
+        tb.addWidget(_spacer())
+        self.pages = QWidget()
+        self.pages.setObjectName("pages")
+        row = QHBoxLayout(self.pages)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(0)
+        self.page_group = QButtonGroup(self.pages)
+        self.page_buttons = []
+        for i, name in enumerate(("Network", "Devices", "Flows", "Switches")):
+            button = QToolButton()
+            button.setText(name)
+            button.setCheckable(True)
+            button.setChecked(i == 0)
+            button.setFocusPolicy(Qt.NoFocus)
+            button.setToolTip("%s (%s+%d)" % (name, "⌘" if sys.platform == "darwin" else
+                                              "Ctrl", i + 1))
+            button.setObjectName(("first" if i == 0 else "last" if i == 3 else "middle"))
+            self.page_group.addButton(button, i)
+            row.addWidget(button)
+            self.page_buttons.append(button)
+        self.page_group.idClicked.connect(self.tabs.setCurrentIndex)
+        tb.addWidget(self.pages)
+        tb.addWidget(_spacer())
+        tb.addAction(self.act_audio)
         tb.addAction(self.act_flash)
+        self.search_count = QLabel()
+        self.search_count.setObjectName("searchCount")
+        tb.addWidget(self.search_count)
+        self.search_field = QLineEdit()
+        self.search_field.setObjectName("search")
+        self.search_field.setClearButtonEnabled(True)
+        self.search_field.setFixedWidth(230)
+        self.search_field.textChanged.connect(self._search_changed)
+        self.search_field.installEventFilter(self)
+        self.search_icon = self.search_field.addAction(QIcon(), QLineEdit.LeadingPosition)
+        tb.addWidget(self.search_field)
         self.addToolBar(Qt.TopToolBarArea, tb)
+        self.toolbar = tb
+        self.setUnifiedTitleAndToolBarOnMac(True)
+        self._page_changed(0)
         show = tb.toggleViewAction()
         show.setText("Show Toolbar")
         self.panels_menu.insertAction(self.toolbar_slot, show)
@@ -621,6 +606,36 @@ class MainWindow(QMainWindow):
         app.setPalette(theme.palette(self.dark))
         self.colors = theme.colors(self.dark)
         self.view.setBackgroundBrush(self.colors["map_bg"])
+        c = {k: v.name() for k, v in self.colors.items()}
+        text = c["text"]
+        self.act_rescan.setIcon(icons.icon("refresh", text))
+        self.act_flash.setIcon(icons.icon("flash", text))
+        self.act_audio.setIcon(icons.icon("audio", text))
+        self.search_icon.setIcon(icons.icon("search", c["muted"], 16))
+        # The segmented control and search field, in the theme's colours.
+        segmented = (
+            "QToolButton { border: 1px solid %(border)s; background: %(panel)s; color: %(text)s;"
+            " padding: 3px 14px; margin: 0; border-left-width: 0; }"
+            "QToolButton#first { border-left-width: 1px; border-top-left-radius: 6px;"
+            " border-bottom-left-radius: 6px; }"
+            "QToolButton#last { border-top-right-radius: 6px; border-bottom-right-radius: 6px; }"
+            "QToolButton:checked { background: %(accent)s; color: %(accent_text)s;"
+            " border-color: %(accent)s; }" % c)
+        self.pages.setStyleSheet(segmented)
+        self.net_switch.setStyleSheet(segmented.replace("padding: 3px 14px", "padding: 2px 10px"))
+        self.search_field.setStyleSheet(
+            "QLineEdit#search { border: 1px solid %(border)s; border-radius: 6px;"
+            " padding: 3px 6px; background: %(base)s; color: %(text)s; }"
+            "QLineEdit#search:focus { border-color: %(accent)s; }" % c)
+        self.search_count.setStyleSheet("color: %(muted)s; padding-right: 6px;" % c)
+        # The map's zoom buttons: one rounded group, like the network switch.
+        self.view.buttons.setStyleSheet(
+            "QFrame#zoom { border: 1px solid %(border)s; border-radius: 6px; background: %(panel)s; }"
+            "QToolButton { border: none; color: %(text)s; padding: 2px 8px; }"
+            "QToolButton:hover { background: %(row_hover)s; border-radius: 4px; }" % c)
+        for dock in (self.status_dock, self.details_dock):
+            dock.titleBarWidget().setStyleSheet(
+                "color: %(muted)s; font-weight: 600; padding: 8px 10px 4px 10px;" % c)
         self._redraw()
 
     def _toggle_theme(self, dark):
@@ -913,8 +928,7 @@ class MainWindow(QMainWindow):
         if kind == "device":
             related = {f["tx"] for f in self.model["flows"] if f["rx"] == item_id} | \
                 {f["rx"] for f in self.model["flows"] if f["tx"] == item_id}
-            if self.find_bar.isVisible():
-                related |= set(self.find_matches)  # tint every device found
+            related |= set(self.find_matches)  # tint every device found
             if item_id in self.view.map.hubs:
                 self.view.map.highlight(hub_id=item_id, related=related)
             else:
@@ -1062,8 +1076,8 @@ class MainWindow(QMainWindow):
         return menu.exec(pos) if show else menu
 
     def _show_in_devices(self, device_id):
+        self.search_field.clear()
         self.tabs.setCurrentIndex(1)
-        self.search.clear()
         for row in range(self.devices_proxy.rowCount()):
             index = self.devices_proxy.index(row, 0)
             if index.data(Qt.UserRole) == device_id:
@@ -1140,11 +1154,43 @@ class MainWindow(QMainWindow):
     # --- find (Ctrl/Cmd+F) -----------------------------------------------------------------
 
     def find(self):
-        self.tabs.setCurrentWidget(self.view)
-        self.find_bar.open_bar()
-        self.view.set_overlay(self.find_bar)
-        if self.find_bar.edit.text():
-            self._find(self.find_bar.edit.text())
+        """Ctrl/Cmd+F: to the search field."""
+        self.search_field.setFocus()
+        self.search_field.selectAll()
+
+    def _page_changed(self, index):
+        """A page shown: the segmented control follows, and the search field searches it."""
+        if hasattr(self, "page_buttons"):
+            self.page_buttons[index].setChecked(True)
+            self.search_field.setPlaceholderText(
+                ("Find a device", "Filter devices", "Filter flows", "Find a device")[index])
+            self._search_changed(self.search_field.text())
+
+    def _search_changed(self, text):
+        """The search field: on the map (and Switches), finds devices; in a table, filters it."""
+        page = self.tabs.currentIndex()
+        self.devices_proxy.setFilterFixedString(text if page == 1 else "")
+        self.flows_proxy.setFilterFixedString(text if page == 2 else "")
+        if page in (1, 2):
+            shown = (self.devices_proxy if page == 1 else self.flows_proxy).rowCount()
+            self.search_count.setText("%d shown" % shown if text else "")
+            if self.find_matches:
+                self.find_matches, self.find_at = [], -1
+                self._highlight()
+            return
+        self._find(text)
+
+    def eventFilter(self, watched, event):
+        # In the search field: Enter for the next match, Shift+Enter the one before, Esc clears.
+        if watched is getattr(self, "search_field", None) and event.type() == QEvent.KeyPress:
+            if event.key() in (Qt.Key_Return, Qt.Key_Enter):
+                self._find_step(-1 if event.modifiers() & Qt.ShiftModifier else 1)
+                return True
+            if event.key() == Qt.Key_Escape:
+                self.search_field.clear()
+                self.view.setFocus()
+                return True
+        return super().eventFilter(watched, event)
 
     def _find(self, text):
         """Every device on the map matching `text` (all its words), in map order; go to the
@@ -1152,7 +1198,7 @@ class MainWindow(QMainWindow):
         words = text.lower().split()
         self.find_matches, self.find_at = [], -1
         if not words or not self.model:
-            self.find_bar.count.setText("")
+            self.search_count.setText("")
             self._highlight()
             return
         switch_names = {s["id"]: s["name"] for s in self.model["switches"]}
@@ -1172,22 +1218,18 @@ class MainWindow(QMainWindow):
         if self.find_matches:
             self._find_step(1)
         else:
-            self.find_bar.count.setText("No match" if not hidden else
-                                        "%d hidden by Audio Only" % hidden)
+            self.search_count.setText("No match" if not hidden else
+                                      "%d hidden by Audio Only" % hidden)
             self._highlight()
 
     def _find_step(self, delta):
         if not self.find_matches:
             return
         self.find_at = (self.find_at + delta) % len(self.find_matches)
-        self.find_bar.count.setText("%d of %d" % (self.find_at + 1, len(self.find_matches)))
-        self.tabs.setCurrentWidget(self.view)
+        self.search_count.setText("%d of %d" % (self.find_at + 1, len(self.find_matches)))
+        if self.tabs.currentIndex() != 3:  # Switches: find without leaving the page
+            self.tabs.setCurrentWidget(self.view)
         self.select("device", self.find_matches[self.find_at], center=True)
-
-    def _find_closed(self):
-        self.find_matches, self.find_at = [], -1
-        self._highlight()
-        self.view.setFocus()
 
     # --- details --------------------------------------------------------------------------
 
@@ -1468,7 +1510,7 @@ class MainWindow(QMainWindow):
                                       ", ".join(d.get("macs") or [])]))
 
     def _find_again(self, step):
-        if not self.find_bar.isVisible() or not self.find_matches:
+        if not self.find_matches:
             self.find()
         else:
             self._find_step(step)
