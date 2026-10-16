@@ -1,0 +1,94 @@
+"""Tests for the map's layout and the app window: python3 -m unittest discover tests"""
+
+import os
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+
+from dante_mapper import demo, layout, topology  # noqa: E402
+
+try:
+    import PySide6  # noqa: F401
+    HAVE_QT = True
+except ImportError:
+    HAVE_QT = False
+
+
+def scenarios():
+    no_switches = demo.raw()
+    no_switches["switches"] = []
+    return {
+        "demo": demo.raw(),
+        "no switches": no_switches,
+        "270 devices, 20 switches, core/distribution/edge": demo.large(shape="tree"),
+        "270 devices, 20 switches, all under one core": demo.large(shape="star"),
+        "270 devices, 20 switches, no links known": demo.large(shape="nolinks"),
+        "600 devices, 40 switches": demo.large(switches=40, devices=600, shape="star"),
+    }
+
+
+class LayoutTest(unittest.TestCase):
+    def test_every_scenario_draws_cleanly(self):
+        for name, raw in scenarios().items():
+            model = topology.build(raw)
+            for show_other in (True, False):
+                with self.subTest(name, show_other=show_other):
+                    lay = layout.build(model, show_other=show_other)
+                    self.assertEqual(layout.check(lay), [])
+                    shown = [d["id"] for d in model["devices"]
+                             if show_other or d["kind"] not in layout.HIDDEN_KINDS]
+                    self.assertEqual(sorted(lay.rows), sorted(shown))  # each exactly once
+
+    def test_big_networks_fit_a_screen(self):
+        for shape in ("tree", "star", "nolinks"):
+            lay = layout.build(topology.build(demo.large(shape=shape)))
+            aspect = lay.bounds.w / lay.bounds.h
+            self.assertTrue(0.8 < aspect < 2.2, "%s: %.2f" % (shape, aspect))
+
+    def test_tree_hangs_from_the_core(self):
+        lay = layout.build(topology.build(demo.large(shape="tree")))
+        roots = [h for h in lay.hubs if h.parent is None]
+        self.assertEqual([h.data["name"] for h in roots], ["SW-CORE"])
+        dist = [h for h in lay.hubs if h.data["name"].startswith("SW-DIST")]
+        self.assertTrue(all(h.parent is roots[0] for h in dist))
+        self.assertTrue(all(c.parent in dist for h in dist for c in h.children))
+
+    def test_switch_links_are_labelled(self):
+        lay = layout.build(topology.build(demo.raw()))
+        self.assertEqual([lb["text"] for lb in lay.labels], ["Gi1/0/9 ⇄ Gi1/0/9  ·  1 Gb/s"])
+
+    def test_empty(self):
+        model = topology.build(demo.raw())
+        model.update({"devices": [], "switches": [], "links": [], "flows": []})
+        lay = layout.build(model)
+        self.assertEqual(lay.rows, {})
+        self.assertEqual(layout.check(lay), [])
+
+    def test_check_finds_problems(self):
+        lay = layout.build(topology.build(demo.raw()))
+        a, b = lay.hubs[0], lay.hubs[1]
+        b.rect = layout.Rect(a.rect.x + 5, a.rect.y + 5, b.rect.w, b.rect.h)
+        self.assertTrue(any("overlaps" in p for p in layout.check(lay)))
+
+
+@unittest.skipUnless(HAVE_QT, "PySide6 not installed")
+class AppWindowTest(unittest.TestCase):
+    """The real window, drawn off screen: the demo, then 270 devices on 20 switches."""
+
+    def test_selftest(self):
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PySide6.QtCore import QSettings
+        from dante_mapper.gui import window
+        QSettings.setDefaultFormat(QSettings.IniFormat)
+        with tempfile.TemporaryDirectory() as tmp:
+            QSettings.setPath(QSettings.IniFormat, QSettings.UserScope, tmp)
+            picture = os.path.join(tmp, "app.png")
+            self.assertEqual(window.run({"demo": True}, selftest=picture), 0)
+            self.assertGreater(os.path.getsize(picture), 10000)
+            self.assertTrue(os.path.exists(picture.replace(".png", "-large.png")))
+
+
+if __name__ == "__main__":
+    unittest.main()

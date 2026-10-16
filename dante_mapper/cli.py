@@ -1,34 +1,34 @@
-"""Dante network topology mapper.
+"""Network Mapper: the command line, and the scanner helper the app talks to.
 
-    python -m dante_mapper                       scan, then open the map in a browser
+    python -m dante_mapper                       open the app (needs PySide6)
+    python -m dante_mapper --demo                open the app on a made-up network
+    python -m dante_mapper --load map.json       open the app on a saved map
+    python -m dante_mapper --json map.json       scan once, write the map as JSON, and stop
     python -m dante_mapper --switch 10.0.0.2     also read a managed switch over SNMP (public)
     python -m dante_mapper --switch 10.0.0.2@mycommunity --switch 10.0.0.3
-    python -m dante_mapper --interface 192.168.10.99   use the network card with this address
-    python -m dante_mapper --json map.json       scan once, write the model, and stop
-    python -m dante_mapper --load map.json       show a saved scan
-    python -m dante_mapper --demo                show a made-up network
+    python -m dante_mapper --interface en7       only scan this network card (IP or name)
 
 Run as root / administrator to also find the clock leader (PTP uses ports 319 and 320) and
 AVB / Milan devices (raw Ethernet).
+
+--helper runs just the scanner, for the macOS app: started as root with the administrator
+password, it answers the app's window over a private connection on 127.0.0.1 that needs the key
+in the NM_TOKEN environment variable.
 """
 
 import argparse
-import errno
 import json
 import os
 import sys
 import threading
 import time
-import urllib.request
-import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from . import arc, avb, demo, netif, topology, unica
 
 IDENTIFY_SECONDS = 10
 
-WEB_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web")
-APP_ID = "dante-mapper"  # /api/topology says this, so a second launch can find the first
+APP_ID = "dante-mapper"
 
 
 def out(line):
@@ -47,11 +47,16 @@ class State:
         self.scanning = False
         self.log = []
         self.server = None
-        self.last_seen = time.monotonic()  # when the page last asked for anything
+        self.last_seen = time.monotonic()  # when the app window last asked for anything
 
     def say(self, line):
         out(line)
         self.log = (self.log + [line])[-50:]
+
+    def apply(self, options):
+        """Take scan settings from the app (see engine.DEFAULTS)."""
+        from . import engine
+        self.args = engine.args_from(options)
 
     def quit(self):
         self.say("Quitting")
@@ -144,7 +149,7 @@ class Server(ThreadingHTTPServer):
     daemon_threads = True
 
 
-def make_handler(state):
+def make_handler(state, token=None):
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *_):
             pass
@@ -160,26 +165,42 @@ def make_handler(state):
         def _json(self, value, code=200):
             self._send(code, json.dumps(value).encode(), "application/json")
 
+        def _allowed(self):
+            if token and self.headers.get("X-Token") != token:
+                self._send(403, b"wrong key", "text/plain")
+                return False
+            return True
+
+        def _body(self):
+            length = int(self.headers.get("Content-Length") or 0)
+            return json.loads(self.rfile.read(min(length, 65536)) or b"{}")
+
         def do_GET(self):
+            if not self._allowed():
+                return
             state.last_seen = time.monotonic()
-            path = self.path.split("?", 1)[0]
-            if path in ("/", "/index.html"):
-                with open(os.path.join(WEB_DIR, "index.html"), "rb") as f:
-                    self._send(200, f.read(), "text/html; charset=utf-8")
-            elif path == "/api/topology":
+            if self.path.split("?", 1)[0] == "/api/topology":
                 self._json({"app": APP_ID, "scanning": state.scanning, "model": state.model,
-                            "log": state.log[-8:]})
+                            "log": state.log[-200:]})
             else:
                 self._send(404, b"not found", "text/plain")
 
         def do_POST(self):
+            if not self._allowed():
+                return
             state.last_seen = time.monotonic()
-            # Only this page's own requests: a JSON body is something another web site can't
-            # make a browser send here without asking first (CORS preflight).
+            # JSON only: something a web page can't make a browser send here unasked.
             if not (self.headers.get("Content-Type") or "").startswith("application/json"):
                 self._send(415, b"JSON only", "text/plain")
                 return
+            try:
+                request = self._body()
+            except ValueError:
+                self._send(400, b"bad JSON", "text/plain")
+                return
             if self.path == "/api/rescan":
+                if isinstance(request.get("options"), dict):
+                    state.apply(request["options"])
                 threading.Thread(target=state.scan, daemon=True).start()
                 self._json({"started": True}, 202)
             elif self.path == "/api/quit":
@@ -187,8 +208,6 @@ def make_handler(state):
                 state.quit()
             elif self.path == "/api/identify":
                 try:
-                    length = int(self.headers.get("Content-Length") or 0)
-                    request = json.loads(self.rfile.read(min(length, 4096)) or b"{}")
                     self._json({"ok": True, "message": state.identify(str(request.get("device")))})
                 except (ValueError, avb.AvbError, OSError) as err:
                     self._json({"ok": False, "message": str(err)}, 400)
@@ -198,8 +217,17 @@ def make_handler(state):
     return Handler
 
 
+def options_from(args):
+    """The app's scan settings from the command line (see engine.DEFAULTS)."""
+    return {"interface": args.interface or "", "switches": list(args.switch),
+            "duration": args.duration, "unica_user": args.unica_user,
+            "unica_password": args.unica_password, "unica_state": not args.no_unica_state,
+            "avb": not args.no_avb, "sweep": not args.no_sweep, "demo": args.demo,
+            "load": args.load}
+
+
 def main(argv=None):
-    parser = argparse.ArgumentParser(prog="dante_mapper", description=__doc__.split("\n")[0])
+    parser = argparse.ArgumentParser(prog="dante_mapper", description="Network Mapper")
     parser.add_argument("--interface", help="IPv4 address or name of the network card to "
                         "scan (default: every network card)")
     parser.add_argument("--switch", action="append", default=[],
@@ -216,14 +244,14 @@ def main(argv=None):
     parser.add_argument("--no-sweep", action="store_true",
                         help="don't probe every address on the subnet for other devices")
     parser.add_argument("--json", metavar="FILE", help="scan once, write the map as JSON, exit")
-    parser.add_argument("--load", metavar="FILE", help="show a map saved with --json")
-    parser.add_argument("--demo", action="store_true", help="show a made-up network")
-    parser.add_argument("--port", type=int, default=8470, help="web view port (default 8470)")
-    parser.add_argument("--host", default="127.0.0.1",
-                        help="web view address (default 127.0.0.1, this computer only)")
-    parser.add_argument("--no-browser", action="store_true", help="don't open a browser")
-    # Used by the macOS app: stop once no page has asked for anything for this many seconds.
+    parser.add_argument("--load", metavar="FILE", help="open a map saved as JSON")
+    parser.add_argument("--demo", action="store_true", help="open a made-up network")
+    # The macOS app's root scanner (see the module docstring).
+    parser.add_argument("--helper", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--port", type=int, default=0, help=argparse.SUPPRESS)
     parser.add_argument("--idle-quit", type=float, help=argparse.SUPPRESS)
+    # Used by the app's build check: draw the window, save a picture of it, and quit.
+    parser.add_argument("--selftest", metavar="PNG", help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
 
     state = State(args)
@@ -233,35 +261,28 @@ def main(argv=None):
             json.dump(state.model, f, indent=1)
         out("Wrote %s" % args.json)
         return 0
+    if args.helper:
+        return run_helper(state, args)
+    try:
+        from .gui import window
+    except ImportError as err:
+        out("The app needs PySide6 (pip install PySide6-Essentials): %s\n"
+            "Without it, --json map.json scans and saves the map." % err)
+        return 2
+    return window.run(options_from(args), selftest=args.selftest)
 
-    server = None
-    for port in range(args.port, args.port + 20):
-        url = "http://%s:%d/" % (
-            "localhost" if args.host in ("127.0.0.1", "0.0.0.0") else args.host, port)
-        if is_running(url, timeout=0.5):
-            # Already open (the app was started twice): show that one.
-            out("Already running at %s" % url)
-            if not args.no_browser:
-                webbrowser.open(url)
-            return 0
-        try:
-            server = Server((args.host, port), make_handler(state))
-            break
-        except OSError as err:
-            if err.errno not in (errno.EADDRINUSE, getattr(errno, "WSAEADDRINUSE", -1), 10048,
-                                 errno.EACCES, 10013):
-                raise
-    if server is None:
-        out("No free port from %d to %d" % (args.port, args.port + 19))
+
+def run_helper(state, args):
+    try:
+        server = Server(("127.0.0.1", args.port), make_handler(state, os.environ.get("NM_TOKEN")))
+    except OSError as err:
+        out("Helper can't listen on port %d: %s" % (args.port, err))
         return 1
     state.server = server
     if args.idle_quit:
         threading.Thread(target=_quit_when_idle, args=(state, args.idle_quit),
                          daemon=True).start()
-    out("Dante map at %s  (Ctrl+C or Quit in the page to stop)" % url)
-    threading.Thread(target=state.scan, daemon=True).start()
-    if not args.no_browser:
-        threading.Timer(0.5, webbrowser.open, (url,)).start()
+    out("Scanner helper on 127.0.0.1:%d" % server.server_address[1])
     try:
         server.serve_forever()
     except KeyboardInterrupt:
@@ -271,22 +292,11 @@ def main(argv=None):
     return 0
 
 
-def is_running(url, timeout=1.0):
-    """True if a mapper answers at this address."""
-    try:
-        with urllib.request.urlopen(url + "api/topology", timeout=timeout) as response:
-            return json.loads(response.read()).get("app") == APP_ID
-    except (OSError, ValueError):
-        return False
-
-
 def _quit_when_idle(state, seconds):
-    """Stop once the map's tab has been closed for `seconds` (it polls every few seconds; a
-    background tab at least once a minute)."""
+    """Stop once the app hasn't asked for anything for `seconds` (it asks every second)."""
     while True:
-        time.sleep(5)
+        time.sleep(2)
         if not state.scanning and time.monotonic() - state.last_seen > seconds:
-            state.say("No page open for %d minutes" % (seconds // 60))
+            state.say("The app has gone; stopping")
             state.quit()
             return
-

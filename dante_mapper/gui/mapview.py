@@ -1,0 +1,358 @@
+"""The network map: switch nodes with their devices listed under them, joined by the tree of
+links. Positions come from layout.py; this only draws them and handles the mouse."""
+
+from PySide6.QtCore import QEvent, QPointF, QRectF, Qt, Signal
+from PySide6.QtGui import QBrush, QFont, QFontMetrics, QPainter, QPainterPath, QPen
+from PySide6.QtWidgets import QGraphicsItem, QGraphicsScene, QGraphicsView
+
+from .. import layout as L
+
+GIGABIT = 1000
+
+
+def device_tooltip(d, port_text):
+    lines = ["<b>%s</b>" % _esc(d["name"])]
+    model = " ".join(x for x in (d.get("manufacturer"), d.get("model")) if x)
+    if model:
+        lines.append(_esc(model))
+    if d.get("ips"):
+        lines.append(_esc(", ".join(d["ips"])))
+    if port_text:
+        lines.append("Port " + _esc(port_text))
+    if d.get("protocols"):
+        lines.append(_esc(", ".join(d["protocols"])))
+    return "<br>".join(lines)
+
+
+def _esc(text):
+    return (str(text).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;"))
+
+
+class HubItem(QGraphicsItem):
+    """A switch node: header plus the panel its device rows sit on."""
+
+    def __init__(self, hub, colors, issues):
+        super().__init__()
+        self.hub = hub
+        self.c = colors
+        self.selected = False
+        r = hub.rect
+        self.rect = QRectF(r.x, r.y, r.w, r.h)
+        self.setPos(0, 0)
+        self.setZValue(2)
+        data = hub.data
+        self.title = data["name"]
+        if hub.cloud:
+            self.subtitle = "%d devices" % len(hub.devices)
+        else:
+            used = len({p for _, p in hub.devices if p})
+            self.subtitle = "%s  ·  %d devices" % (data.get("ip", ""), len(hub.devices))
+            if not hub.devices and used == 0:
+                self.subtitle = data.get("ip", "")
+        self.gm = bool(data.get("gptp_grandmaster"))
+        self.setToolTip("<b>%s</b><br>%s%s" % (_esc(self.title), _esc(data.get("descr") or ""),
+                                                "<br>★ gPTP grandmaster" if self.gm else ""))
+        self.setAcceptHoverEvents(True)
+
+    def boundingRect(self):
+        return self.rect.adjusted(-2, -2, 2, 2)
+
+    def paint(self, p, option, widget=None):
+        c = self.c
+        p.setRenderHint(QPainter.Antialiasing)
+        path = QPainterPath()
+        path.addRoundedRect(self.rect, 6, 6)
+        p.fillPath(path, c["node_body"])
+        head = QPainterPath()
+        hr = QRectF(self.rect.x(), self.rect.y(), self.rect.width(), L.HEAD_H)
+        head.addRoundedRect(hr, 6, 6)
+        if self.hub.devices:  # square off the header's bottom corners over the list
+            head.addRect(QRectF(hr.x(), hr.bottom() - 8, hr.width(), 8))
+        p.fillPath(head.simplified(), c["node_head"])
+        pen = QPen(c["accent"] if self.selected else c["node_border"], 2 if self.selected else 1)
+        p.setPen(pen)
+        p.setBrush(Qt.NoBrush)
+        p.drawPath(path)
+        if self.hub.devices:
+            p.setPen(QPen(c["node_border"], 1))
+            p.drawLine(QPointF(hr.x(), hr.bottom()), QPointF(hr.right(), hr.bottom()))
+        # Title and subtitle.
+        x = hr.x() + 12
+        width = hr.width() - 24
+        if self.gm:
+            f = QFont()
+            f.setPixelSize(13)
+            f.setBold(True)
+            p.setFont(f)
+            p.setPen(c["leader"])
+            p.drawText(QRectF(hr.right() - 26, hr.y() + 4, 18, 18), Qt.AlignCenter, "★")
+            width -= 18
+        f = QFont()
+        f.setPixelSize(13)
+        f.setBold(True)
+        p.setFont(f)
+        p.setPen(c["text"])
+        name = QFontMetrics(f).elidedText(("☁  " if self.hub.cloud else "") + self.title,
+                                          Qt.ElideRight, int(width))
+        p.drawText(QRectF(x, hr.y() + 5, width, 18), Qt.AlignLeft | Qt.AlignVCenter, name)
+        f.setBold(False)
+        f.setPixelSize(11)
+        p.setFont(f)
+        p.setPen(c["muted"])
+        sub = QFontMetrics(f).elidedText(self.subtitle, Qt.ElideRight, int(width))
+        p.drawText(QRectF(x, hr.y() + 22, width, 15), Qt.AlignLeft | Qt.AlignVCenter, sub)
+
+
+class RowItem(QGraphicsItem):
+    """One device in a switch node's list."""
+
+    def __init__(self, device, rect, port_key, attachment, colors, severity):
+        super().__init__()
+        self.device = device
+        self.c = colors
+        self.rect = QRectF(rect.x, rect.y, rect.w, rect.h)
+        self.state = None  # None | "selected" | "related"
+        self.hover = False
+        self.severity = severity
+        self.attachment = attachment
+        self.setZValue(3)
+        port = ""
+        if attachment:
+            port = attachment.get("port") or str(port_key or "")
+        self.port_text = port
+        tip_port = port
+        if attachment and attachment.get("speed"):
+            tip_port += " · " + L.speed_text(attachment["speed"])
+        if attachment and attachment.get("in_errors"):
+            tip_port += " · %d input errors" % attachment["in_errors"]
+        self.setToolTip(device_tooltip(device, tip_port))
+        self.setAcceptHoverEvents(True)
+        self.setCursor(Qt.PointingHandCursor)
+
+    def boundingRect(self):
+        return self.rect
+
+    def hoverEnterEvent(self, event):
+        self.hover = True
+        self.update()
+
+    def hoverLeaveEvent(self, event):
+        self.hover = False
+        self.update()
+
+    def paint(self, p, option, widget=None):
+        c = self.c
+        d = self.device
+        r = self.rect
+        if self.state == "selected":
+            p.fillRect(r.adjusted(1, 0, -1, 0), c["row_selected"])
+        elif self.state == "related":
+            p.fillRect(r.adjusted(1, 0, -1, 0), c["row_related"])
+        elif self.hover:
+            p.fillRect(r.adjusted(1, 0, -1, 0), c["row_hover"])
+        # Kind stripe.
+        p.fillRect(QRectF(r.x() + 6, r.y() + 5, 3, r.height() - 10), c.get(d["kind"], c["dante"]))
+        f = QFont()
+        f.setPixelSize(12)
+        p.setFont(f)
+        fm = QFontMetrics(f)
+        # Right side: port, then badges to its left.
+        right = r.right() - 8
+        if self.port_text:
+            a = self.attachment or {}
+            port_color = c["muted"]
+            if a.get("in_errors"):
+                port_color = c["error"]
+            elif a.get("speed") and a["speed"] < GIGABIT:
+                port_color = c["warning"]
+            text = fm.elidedText(self.port_text, Qt.ElideLeft, 52)
+            w = fm.horizontalAdvance(text)
+            p.setPen(port_color)
+            p.drawText(QRectF(right - w, r.y(), w, r.height()), Qt.AlignVCenter, text)
+            right -= w + 8
+        p.setRenderHint(QPainter.Antialiasing)
+        if self.severity in ("error", "warning"):
+            p.setBrush(c[self.severity])
+            p.setPen(Qt.NoPen)
+            p.drawEllipse(QPointF(right - 4, r.center().y()), 3.5, 3.5)
+            right -= 12
+        u = d.get("unica")
+        if u:
+            color = c["warning"] if u.get("standby") is True else c["ok"] \
+                if u.get("standby") is False else c["faint"]
+            p.setBrush(Qt.NoBrush)
+            p.setPen(QPen(color, 1.6))
+            p.drawEllipse(QPointF(right - 4, r.center().y()), 3.5, 3.5)
+            right -= 12
+        clock = d.get("clock")
+        if clock and clock.get("role") == "leader":
+            p.setPen(c["leader"])
+            p.drawText(QRectF(right - 12, r.y(), 12, r.height()), Qt.AlignCenter, "★")
+            right -= 14
+        if any(x in ("Milan", "AVB") for x in d.get("protocols") or []):
+            tag = "M" if "Milan" in d["protocols"] else "AVB"
+            f2 = QFont(f)
+            f2.setPixelSize(9)
+            f2.setBold(True)
+            p.setFont(f2)
+            w = QFontMetrics(f2).horizontalAdvance(tag) + 6
+            box = QRectF(right - w, r.center().y() - 7, w, 14)
+            p.setPen(QPen(c["avb"], 1))
+            p.setBrush(Qt.NoBrush)
+            p.drawRoundedRect(box, 3, 3)
+            p.setPen(c["avb"])
+            p.drawText(box, Qt.AlignCenter, tag)
+            p.setFont(f)
+            right -= w + 6
+        # Name.
+        left = r.x() + 16
+        p.setPen(c["text"] if d["kind"] not in ("other", "group") else c["muted"])
+        name = fm.elidedText(d["name"], Qt.ElideRight, int(right - left - 4))
+        p.drawText(QRectF(left, r.y(), right - left, r.height()), Qt.AlignVCenter, name)
+
+
+class MapScene(QGraphicsScene):
+    def __init__(self):
+        super().__init__()
+        self.rows = {}
+        self.hubs = {}
+        self.layout = None
+
+    def show_model(self, model, colors, show_other=True, show_labels=True):
+        self.clear()
+        self.rows, self.hubs = {}, {}
+        self.colors = colors
+        self.setBackgroundBrush(QBrush(colors["map_bg"]))
+        if not model:
+            self.layout = None
+            return
+        self.layout = lay = L.build(model, show_other=show_other)
+        severity = {}
+        for issue in model["issues"]:
+            if issue.get("device") and issue["severity"] in ("error", "warning"):
+                if severity.get(issue["device"]) != "error":
+                    severity[issue["device"]] = issue["severity"]
+        # Lines first (under everything), then nodes, rows, labels.
+        for line in lay.lines:
+            path = QPainterPath()
+            pts = line["points"]
+            path.moveTo(*pts[0])
+            for x, y in pts[1:]:
+                path.lineTo(x, y)
+            color, width = colors["line"], 1.5
+            if line["kind"] == "link":
+                link = line.get("link") or {}
+                color, width = colors["link"], 2.2
+                if link.get("speed") and link["speed"] < GIGABIT:
+                    color = colors["warning"]
+            item = self.addPath(path, QPen(color, width, Qt.SolidLine, Qt.FlatCap, Qt.MiterJoin))
+            item.setZValue(0)
+        for hub in lay.hubs:
+            item = HubItem(hub, colors, model["issues"])
+            self.addItem(item)
+            self.hubs[hub.id] = item
+            for d, port in hub.devices:
+                attachment = next((a for a in d["attachments"] if a["switch"] == hub.id), None)
+                row = RowItem(d, lay.rows[d["id"]], port, attachment, colors,
+                              severity.get(d["id"]))
+                self.addItem(row)
+                self.rows[d["id"]] = row
+        if show_labels:
+            f = QFont()
+            f.setPixelSize(11)
+            fm = QFontMetrics(f)
+            for label in lay.labels:
+                text = fm.elidedText(label["text"], Qt.ElideRight, int(label["max_width"]))
+                item = self.addSimpleText(text, f)
+                item.setBrush(colors["label"])
+                item.setPos(label["x"], label["y"] - fm.ascent())
+                item.setZValue(1)
+        b = lay.bounds
+        self.setSceneRect(QRectF(b.x, b.y, b.w, b.h))
+
+    def highlight(self, device_id=None, related=(), hub_id=None):
+        for i, row in self.rows.items():
+            state = "selected" if i == device_id else "related" if i in related else None
+            if row.state != state:
+                row.state = state
+                row.update()
+        for i, hub in self.hubs.items():
+            sel = i == hub_id
+            if hub.selected != sel:
+                hub.selected = sel
+                hub.update()
+
+
+class MapView(QGraphicsView):
+    deviceClicked = Signal(str)
+    hubClicked = Signal(str)
+    backgroundClicked = Signal()
+
+    def __init__(self):
+        self.map = MapScene()
+        super().__init__(self.map)
+        self.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing)
+        self.setDragMode(QGraphicsView.ScrollHandDrag)
+        self.setTransformationAnchor(QGraphicsView.AnchorUnderMouse)
+        self.setResizeAnchor(QGraphicsView.AnchorViewCenter)
+        self.setViewportUpdateMode(QGraphicsView.SmartViewportUpdate)
+        self.setFrameShape(QGraphicsView.NoFrame)
+        self._press = None
+
+    def wheelEvent(self, event):
+        # A mouse wheel zooms. A trackpad scrolls (pans); pinch or Ctrl/Cmd + scroll zooms.
+        trackpad = not event.pixelDelta().isNull()
+        if trackpad and not event.modifiers() & (Qt.ControlModifier | Qt.MetaModifier):
+            super().wheelEvent(event)
+            return
+        self.zoom(1.0015 ** event.angleDelta().y())
+
+    def viewportEvent(self, event):
+        if event.type() == QEvent.NativeGesture and \
+                event.gestureType() == Qt.ZoomNativeGesture:
+            self.zoom(1 + event.value())
+            return True
+        return super().viewportEvent(event)
+
+    def zoom(self, factor):
+        scale = self.transform().m11() * factor
+        if 0.08 < scale < 4:
+            self.scale(factor, factor)
+
+    def fit(self):
+        if self.map.layout is None or not self.map.layout.hubs:
+            return
+        self.resetTransform()
+        self.fitInView(self.sceneRect(), Qt.KeepAspectRatio)
+        # Don't blow a small map up past life size.
+        if self.transform().m11() > 1.0:
+            self.resetTransform()
+            self.centerOn(self.sceneRect().center())
+
+    def center_on(self, device_id):
+        row = self.map.rows.get(device_id)
+        if row:
+            if self.transform().m11() < 0.6:
+                self.resetTransform()
+                self.scale(0.8, 0.8)
+            self.centerOn(row.rect.center())
+
+    def mousePressEvent(self, event):
+        self._press = event.position()
+        super().mousePressEvent(event)
+
+    def mouseReleaseEvent(self, event):
+        super().mouseReleaseEvent(event)
+        if self._press is None or (event.position() - self._press).manhattanLength() > 4:
+            return
+        self._press = None
+        scene_pos = self.mapToScene(event.position().toPoint())
+        for item in self.map.items(scene_pos):
+            if isinstance(item, RowItem):
+                self.deviceClicked.emit(item.device["id"])
+                return
+            if isinstance(item, HubItem) and item.rect.contains(scene_pos) and \
+                    scene_pos.y() < item.rect.y() + L.HEAD_H:
+                self.hubClicked.emit(item.hub.id)
+                return
+        self.backgroundClicked.emit()

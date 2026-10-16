@@ -1,6 +1,5 @@
 """Tests for AVB/Milan, finding every device, and identify: python3 -m unittest discover tests"""
 
-import argparse
 import ctypes.util
 import json
 import os
@@ -17,8 +16,8 @@ from http.server import ThreadingHTTPServer
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 sys.path.insert(0, os.path.dirname(__file__))
 
-from dante_mapper import app as app_launcher  # noqa: E402
 from dante_mapper import cli as app  # noqa: E402
+from dante_mapper import engine  # noqa: E402
 from dante_mapper import arc, avb, demo, hosts, mdns, netif, topology, unica  # noqa: E402
 
 CAN_RAW = sys.platform.startswith("linux") and hasattr(os, "geteuid") and os.geteuid() == 0
@@ -342,100 +341,97 @@ class IdentifyTest(unittest.TestCase):
         self.assertEqual(sent[0][1]["specialAction"]["type"], "DEVICE_MANAGEMENT")
 
 
-class ServerTest(unittest.TestCase):
+class HelperTest(unittest.TestCase):
+    """The scanner helper the macOS app starts as root, through the app's own HelperEngine."""
+
+    TOKEN = "k" * 32
+
     def setUp(self):
-        args = argparse.Namespace(demo=True, load=None, interface=None, switch=[], duration=1,
-                                  unica_user="powersoft", unica_password="powersoft",
-                                  no_unica_state=True, no_avb=True, no_sweep=True)
-        self.state = app.State(args)
+        self.state = app.State(engine.args_from({"demo": True}))
         self.state.say = lambda line: None
-        self.state.scan()
-        self.server = ThreadingHTTPServer(("127.0.0.1", 0), app.make_handler(self.state))
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0),
+                                          app.make_handler(self.state, self.TOKEN))
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
-        self.url = "http://127.0.0.1:%d" % self.server.server_address[1]
+        self.port = self.server.server_address[1]
+        self.helper = engine.HelperEngine(self.port, self.TOKEN)
 
     def tearDown(self):
         self.server.shutdown()
         self.server.server_close()
 
-    def post(self, path, body, content_type="application/json"):
-        request = urllib.request.Request(self.url + path, data=json.dumps(body).encode(),
-                                         headers={"Content-Type": content_type}, method="POST")
-        try:
-            with urllib.request.urlopen(request, timeout=3) as response:
-                return response.status, json.loads(response.read() or b"{}")
-        except urllib.error.HTTPError as err:
-            raw = err.read()
-            try:
-                return err.code, json.loads(raw)
-            except ValueError:
-                return err.code, raw
+    def scanned(self):
+        self.helper.scan({"demo": True})
+        for _ in range(100):
+            status = self.helper.status()
+            if status["model"] and not status["scanning"]:
+                return status
+            time.sleep(0.05)
+        self.fail("no map")
+
+    def test_scan_and_status(self):
+        self.assertTrue(self.helper.alive())
+        status = self.scanned()
+        self.assertEqual(len(status["model"]["devices"]), 13)
+        self.assertEqual(status["generation"], 1)
+
+    def test_settings_reach_the_scanner(self):
+        self.helper.scan({"demo": True, "switches": ["10.0.0.2@secret"], "avb": False})
+        self.assertEqual(self.state.args.switch, ["10.0.0.2@secret"])
+        self.assertTrue(self.state.args.no_avb)
 
     def test_identify(self):
-        status, reply = self.post("/api/identify", {"device": "avb-milan-amp-1"})
-        self.assertEqual(status, 200)
-        self.assertIn("MILAN-AMP-1", reply["message"])
+        self.scanned()
+        self.assertIn("MILAN-AMP-1", self.helper.identify("avb-milan-amp-1"))
+        with self.assertRaises(ValueError):
+            self.helper.identify("host-192-168-10-70")  # nothing to flash
 
-    def test_identify_unknown_or_unflashable(self):
-        self.assertEqual(self.post("/api/identify", {"device": "nope"})[0], 400)
-        self.assertEqual(self.post("/api/identify", {"device": "host-192-168-10-70"})[0], 400)
+    def test_wrong_key_is_refused(self):
+        other = engine.HelperEngine(self.port, "wrong")
+        self.assertFalse(other.alive())
+        with self.assertRaises(urllib.error.HTTPError) as caught:
+            other.scan({"demo": True})
+        self.assertEqual(caught.exception.code, 403)
 
-    def test_other_sites_cant_post(self):
-        status, _ = self.post("/api/identify", {"device": "dev-foh-console"}, "text/plain")
-        self.assertEqual(status, 415)
+    def test_json_only(self):
+        request = urllib.request.Request(
+            "http://127.0.0.1:%d/api/quit" % self.port, data=b"{}", method="POST",
+            headers={"Content-Type": "text/plain", "X-Token": self.TOKEN})
+        with self.assertRaises(urllib.error.HTTPError) as caught:
+            urllib.request.urlopen(request, timeout=3)
+        self.assertEqual(caught.exception.code, 415)
 
 
-class MacLauncherTest(unittest.TestCase):
-    """The double-clicked macOS app, with the password dialog and the browser faked."""
+class MacHelperStartTest(unittest.TestCase):
+    """The administrator password step, with the macOS dialog faked."""
 
-    def setUp(self):
+    def run_with(self, returncode, alive=True):
         from unittest import mock
-        self.mock = mock
-        self.opened = []
-        self.patches = [
-            mock.patch.object(app_launcher.webbrowser, "open", self.opened.append),
-            mock.patch.object(app_launcher, "LOG", os.devnull),
-            mock.patch.object(app_launcher, "free_port", lambda: (8999, False)),
-            mock.patch.object(app_launcher.cli, "is_running", lambda url, timeout=1: True),
-        ]
-        for p in self.patches:
-            p.start()
-
-    def tearDown(self):
-        for p in self.patches:
-            p.stop()
+        with mock.patch.object(engine, "LOG", os.devnull), \
+                mock.patch.object(engine.subprocess, "run") as run, \
+                mock.patch.object(engine.HelperEngine, "alive", lambda self: alive):
+            run.return_value.returncode = returncode
+            result = engine.start_mac_helper(timeout=0.3)
+        return result, run.call_args[0][0]
 
     def test_password_given(self):
-        with self.mock.patch.object(app_launcher.subprocess, "run") as run, \
-                self.mock.patch.object(app_launcher.subprocess, "Popen") as popen:
-            run.return_value.returncode = 0
-            self.assertEqual(app_launcher.run_as_admin_mac(), 0)
-        script = run.call_args[0][0][2]
+        helper, command = self.run_with(0)
+        self.assertIsInstance(helper, engine.HelperEngine)
+        script = command[2]
+        self.assertEqual(command[:2], ["/usr/bin/osascript", "-e"])
         self.assertIn("with administrator privileges", script)
-        self.assertIn("--idle-quit 600", script)
-        self.assertIn("--port 8999", script)
+        self.assertIn("--helper --port %d" % int(helper.base.split(":")[2].split("/")[0]),
+                      script)
+        self.assertIn("NM_TOKEN=%s" % helper.token, script)
         self.assertIn("2>&1 &", script)  # in the background, so the dialog returns at once
-        popen.assert_not_called()
-        self.assertEqual(self.opened, ["http://localhost:8999/"])
 
-    def test_password_cancelled_runs_without_root(self):
-        with self.mock.patch.object(app_launcher.subprocess, "run") as run, \
-                self.mock.patch.object(app_launcher.subprocess, "Popen") as popen:
-            run.return_value.returncode = 1
-            app_launcher.run_as_admin_mac()
-        command = popen.call_args[0][0]
-        self.assertEqual(command[1:], ["--no-browser", "--port", "8999", "--idle-quit", "600"])
-        self.assertEqual(self.opened, ["http://localhost:8999/"])
+    def test_cancelled(self):
+        self.assertIsNone(self.run_with(1)[0])
 
-    def test_already_running_just_opens_the_map(self):
-        with self.mock.patch.object(app_launcher, "free_port", lambda: (8471, True)), \
-                self.mock.patch.object(app_launcher.subprocess, "run") as run:
-            app_launcher.run_as_admin_mac()
-        run.assert_not_called()
-        self.assertEqual(self.opened, ["http://localhost:8471/"])
+    def test_helper_never_answers(self):
+        self.assertIsNone(self.run_with(0, alive=False)[0])
 
     def test_applescript_quoting(self):
-        self.assertEqual(app_launcher.applescript_string('a "b" \\c'), '"a \\"b\\" \\\\c"')
+        self.assertEqual(engine.applescript_string('a "b" \\c'), '"a \\"b\\" \\\\c"')
 
 
 # --- The map ---------------------------------------------------------------------------

@@ -1,0 +1,312 @@
+"""Where everything goes on the network map. Pure geometry, no drawing, so it can be tested.
+
+Each switch is a node: a header (name, address) with its devices listed under it, one compact
+row each (name, port, status). Switches hang under the switch they connect to, as a tree:
+
+        [SW-CORE      ]
+        | FOH-CONSOLE  1|
+        | RECORDER     5|
+          |
+          +------------+-------------+        a rail under the parent
+          | 45 ⇄ 24    | 46 ⇄ 24     |        each link labelled with its ports and speed
+        [SW-STAGE-L ]  [SW-STAGE-R ]
+        | AMP-1      3|| AMP-5      3|
+
+All lines are right angles in the gaps between nodes, so none crosses a node or a label. A
+switch with many switches under it lays them out in rows (CHILD_COLS per row), joined by a lane
+down the left. Devices on no known switch sit under a "Network" node the same way, and switches
+with no known link to the others start new trees, also in rows.
+"""
+
+import math
+
+NODE_W = 230
+HEAD_H = 42
+ROW_H = 24
+LIST_PAD = 4  # under the last row
+H_GAP = 34  # between neighbouring subtrees
+V_GAP = 76  # from the bottom of a node to the nodes under it
+LANE = 26  # left of a block of child rows, for the line joining them
+DROP_X = 20  # where lines meet a node: this far in from its left edge
+CHILD_COLS = 10  # most switches side by side under one switch
+ROOT_COLS = 6  # most separate trees side by side
+TARGET_ASPECT = 1.5  # width : height the map aims for
+ROOT_GAP_Y = 110
+
+HIDDEN_KINDS = ("other", "group", "self")
+
+
+class Rect:
+    def __init__(self, x, y, w, h):
+        self.x, self.y, self.w, self.h = x, y, w, h
+
+    @property
+    def right(self):
+        return self.x + self.w
+
+    @property
+    def bottom(self):
+        return self.y + self.h
+
+    @property
+    def cx(self):
+        return self.x + self.w / 2
+
+    def intersects(self, other):
+        return (self.x < other.right and other.x < self.right and
+                self.y < other.bottom and other.y < self.bottom)
+
+    def __repr__(self):
+        return "Rect(%.0f, %.0f, %.0f, %.0f)" % (self.x, self.y, self.w, self.h)
+
+
+class Hub:
+    """A switch, or the "Network" node for devices on no known switch."""
+
+    def __init__(self, data, cloud=False):
+        self.data = data
+        self.id = data["id"]
+        self.cloud = cloud
+        self.devices = []  # [(device, port key or None)]
+        self.children = []
+        self.child_rows = []
+        self.parent = None
+        self.link = None
+        self.uplink = None  # this switch's end of the link to its parent
+        self.downlink = None  # the parent's end
+        self.rect = None  # header + list
+        self.head = None
+
+
+class Layout:
+    def __init__(self):
+        self.hubs = []
+        self.rows = {}  # device id -> Rect of its row
+        self.row_hub = {}  # device id -> Hub
+        self.row_port = {}  # device id -> port key or None
+        self.lines = []  # {"kind": "link"|"rail", "points": [...], ...}
+        self.labels = []  # {"text", "x", "y" (baseline), "max_width", ...}
+        self.bounds = Rect(0, 0, 0, 0)
+
+
+def _port_sort(key):
+    return int(key) if str(key).isdigit() else 10 ** 9
+
+
+def _rows_of(items, size):
+    return [items[i:i + size] for i in range(0, len(items), size)]
+
+
+def speed_text(mbps):
+    if not mbps:
+        return ""
+    return "%g Gb/s" % (mbps / 1000) if mbps >= 1000 else "%d Mb/s" % mbps
+
+
+def build(model, show_other=True):
+    """Lay out a map model (topology.build output)."""
+    devices = [d for d in model["devices"] if show_other or d["kind"] not in HIDDEN_KINDS]
+    switches = [Hub(s) for s in model["switches"]]
+    by_id = {h.id: h for h in switches}
+    cloud = Hub({"id": "__net", "name": "Network" if not switches else "Not on a managed switch",
+                 "ip": "", "ports": {}}, cloud=True)
+    for d in devices:
+        a = next((a for a in d["attachments"] if a["switch"] in by_id), None)
+        (by_id[a["switch"]] if a else cloud).devices.append((d, str(a["if"]) if a else None))
+    for hub in switches + [cloud]:
+        hub.devices.sort(key=lambda dp: (_port_sort(dp[1]) if dp[1] else 10 ** 9,
+                                         dp[0]["name"].lower()))
+
+    # The tree: each group of connected switches hangs from its most central switch (the core,
+    # usually), so the tree is as shallow as it can be. Neighbours go in port order.
+    adj = {h.id: [] for h in switches}
+    for link in model["links"]:
+        a, b = link["a"], link["b"]
+        if a["switch"] in adj and b["switch"] in adj and a["switch"] != b["switch"]:
+            adj[a["switch"]].append((b["switch"], link, a, b))
+            adj[b["switch"]].append((a["switch"], link, b, a))
+
+    def distances(start):
+        dist = {start: 0}
+        queue = [start]
+        while queue:
+            here = queue.pop(0)
+            for other, *_ in adj[here]:
+                if other not in dist:
+                    dist[other] = dist[here] + 1
+                    queue.append(other)
+        return dist
+
+    leader_hubs = {a["switch"] for d in devices if (d.get("clock") or {}).get("role") == "leader"
+                   for a in d["attachments"][:1]}
+    roots, seen = [], set()
+    for hub in sorted(switches, key=lambda h: h.data["name"]):
+        if hub.id in seen:
+            continue
+        group = distances(hub.id)
+        seen.update(group)
+        center = min(group, key=lambda i: (max(distances(i).values()), -len(adj[i]),
+                                           i not in leader_hubs, -len(by_id[i].devices),
+                                           by_id[i].data["name"]))
+        roots.append(by_id[center])
+    roots.sort(key=lambda h: (-len(distances(h.id)), -len(h.devices), h.data["name"]))
+    placed = set()
+    for root in roots:
+        placed.add(root.id)
+        queue = [root]
+        while queue:
+            hub = queue.pop(0)
+            for other_id, link, mine, theirs in sorted(
+                    adj[hub.id], key=lambda e: _port_sort(e[2]["if"])):
+                if other_id in placed:
+                    continue
+                placed.add(other_id)
+                child = by_id[other_id]
+                child.parent, child.link, child.downlink, child.uplink = hub, link, mine, theirs
+                hub.children.append(child)
+                queue.append(child)
+    if cloud.devices or not switches:
+        roots.append(cloud)
+
+    def node_h(hub):
+        return HEAD_H + len(hub.devices) * ROW_H + (LIST_PAD if hub.devices else 0)
+
+    def measure(hub, cols):
+        for c in hub.children:
+            measure(c, cols)
+        hub.child_rows = _rows_of(hub.children, cols)
+        widths = [sum(c.tree_w for c in r) + H_GAP * (len(r) - 1) for r in hub.child_rows]
+        lane = LANE if len(hub.child_rows) > 1 else 0
+        hub.tree_w = max([NODE_W] + [w + lane for w in widths])
+        hub.tree_h = node_h(hub) + sum(V_GAP + max(c.tree_h for c in r) for r in hub.child_rows)
+
+    def place(hub, x0, y, out):
+        # The node sits over the left of its children, so the line down from it is straight.
+        many = len(hub.child_rows) > 1
+        block_x = x0 + (LANE if many else 0)
+        hub.rect = Rect(block_x, y, NODE_W, node_h(hub))
+        hub.head = Rect(block_x, y, NODE_W, HEAD_H)
+        out.hubs.append(hub)
+        for i, (d, port) in enumerate(hub.devices):
+            out.rows[d["id"]] = Rect(block_x, y + HEAD_H + i * ROW_H, NODE_W, ROW_H)
+            out.row_hub[d["id"]] = hub
+            out.row_port[d["id"]] = port
+        if not hub.children:
+            return
+        top = hub.rect.bottom
+        stem_x = hub.rect.x + DROP_X
+        lane_x = x0 + LANE / 2
+        rails = []
+        for row in hub.child_rows:
+            rail_y = top + V_GAP / 2
+            x = block_x
+            drops = []
+            for child in row:
+                place(child, x, top + V_GAP, out)
+                drop = child.rect.x + DROP_X
+                drops.append(drop)
+                out.lines.append({"kind": "link", "points": [(drop, rail_y), (drop, child.rect.y)],
+                                  "link": child.link, "parent": hub.id, "child": child.id})
+                ends = [child.downlink.get("port") if child.downlink else None,
+                        child.uplink.get("port") if child.uplink else None]
+                text = " ⇄ ".join(str(p) for p in ends if p)
+                speed = child.link.get("speed") if child.link else None
+                if speed:
+                    text = (text + "  ·  " if text else "") + speed_text(speed)
+                if text:
+                    out.labels.append({"text": text, "x": drop + 7, "y": child.rect.y - 9,
+                                       "max_width": child.tree_w - DROP_X - 12, "kind": "link",
+                                       "child": child.id, "link": child.link})
+                x += child.tree_w + H_GAP
+            rails.append((rail_y, drops))
+            top += V_GAP + max(c.tree_h for c in row)
+        # From the parent down to the first rail; later rails hang off the lane on the left.
+        out.lines.append({"kind": "rail", "points": [(stem_x, hub.rect.bottom),
+                                                     (stem_x, rails[0][0])], "hub": hub.id})
+        for i, (rail_y, drops) in enumerate(rails):
+            xs = drops + ([stem_x] if i == 0 else []) + ([lane_x] if many else [])
+            if max(xs) > min(xs):
+                out.lines.append({"kind": "rail", "points": [(min(xs), rail_y),
+                                                             (max(xs), rail_y)], "hub": hub.id})
+        if many:
+            out.lines.append({"kind": "rail", "points": [(lane_x, rails[0][0]),
+                                                         (lane_x, rails[-1][0])], "hub": hub.id})
+
+    def arrange(cols, root_cols):
+        result = Layout()
+        for r in roots:
+            measure(r, cols)
+        y = 0
+        for row in _rows_of(roots, root_cols):
+            x = 0
+            for root in row:
+                place(root, x, y, result)
+                x += root.tree_w + H_GAP * 2
+            y += max(r.tree_h for r in row) + ROOT_GAP_Y
+        return result
+
+    # Try a few widths and keep the one whose shape best fits a screen (TARGET_ASPECT).
+    best = None
+    for cols in range(2, CHILD_COLS + 1):
+        for root_cols in sorted({1, 2, 3, 4, ROOT_COLS}):
+            trial = arrange(cols, root_cols)
+            xs = [h.rect.x for h in trial.hubs] + [h.rect.right for h in trial.hubs]
+            ys = [h.rect.y for h in trial.hubs] + [h.rect.bottom for h in trial.hubs]
+            w, h = max(xs) - min(xs), max(ys) - min(ys)
+            # How far the shape is from the screen's, and how much space it wastes.
+            score = abs(math.log(max(w, 1) / max(h, 1) / TARGET_ASPECT)) + w * h * 1e-8
+            if best is None or score < best[0] - 1e-9:
+                best = (score, cols, root_cols)
+            if len(roots) <= 1:
+                break
+    out = arrange(best[1], best[2])
+    out.columns = best[1]
+
+    rects = [h.rect for h in out.hubs]
+    if rects:
+        pts = [p for ln in out.lines for p in ln["points"]]
+        x1 = min([r.x for r in rects] + [p[0] for p in pts]) - 30
+        y1 = min(r.y for r in rects) - 30
+        x2 = max([r.right for r in rects] + [p[0] for p in pts]) + 30
+        y2 = max(r.bottom for r in rects) + 30
+        out.bounds = Rect(x1, y1, x2 - x1, y2 - y1)
+    return out
+
+
+def label_rect(label, char_w=6.4, height=13):
+    """Roughly where a label's text goes (the drawing trims it to max_width)."""
+    width = min(len(label["text"]) * char_w, label["max_width"])
+    return Rect(label["x"], label["y"] - height + 3, width, height)
+
+
+def check(layout):
+    """Drawing problems: nodes that overlap, lines through nodes, labels on top of things."""
+    problems = []
+    boxes = [(h.id, h.rect) for h in layout.hubs]
+    for i, (a, ra) in enumerate(boxes):
+        for b, rb in boxes[i + 1:]:
+            if ra.intersects(rb):
+                problems.append("%s overlaps %s" % (a, b))
+    segments = [(ln["kind"], p, q) for ln in layout.lines
+                for p, q in zip(ln["points"], ln["points"][1:])]  # noqa: B905
+    for kind, (x1, y1), (x2, y2) in segments:
+        for name, r in boxes:
+            if x1 == x2 and r.x < x1 < r.right and min(y1, y2) < r.bottom and \
+                    max(y1, y2) > r.y:
+                problems.append("%s line runs through %s" % (kind, name))
+            elif y1 == y2 and r.y < y1 < r.bottom and min(x1, x2) < r.right and \
+                    max(x1, x2) > r.x:
+                problems.append("%s line runs through %s" % (kind, name))
+    rects = [(lb["text"], label_rect(lb)) for lb in layout.labels]
+    for i, (a, ra) in enumerate(rects):
+        for b, rb in rects[i + 1:]:
+            if ra.intersects(rb):
+                problems.append("labels collide: %r / %r" % (a, b))
+        for name, r in boxes:
+            if ra.intersects(r):
+                problems.append("label %r on %s" % (a, name))
+        for kind, (x1, y1), (x2, y2) in segments:
+            seg = Rect(min(x1, x2), min(y1, y2), abs(x2 - x1) or 0.5, abs(y2 - y1) or 0.5)
+            if ra.intersects(seg):
+                problems.append("label %r crossed by a %s line" % (a, kind))
+    return problems

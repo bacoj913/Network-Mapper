@@ -229,6 +229,14 @@ def _issue(issues, severity, text, **refs):
     issues.append(entry)
 
 
+def few(names, limit=5):
+    """'A, B, C' or 'A, B, C, D, E and 12 more'."""
+    names = list(names)
+    if len(names) <= limit:
+        return ", ".join(names)
+    return "%s and %d more" % (", ".join(names[:limit]), len(names) - limit)
+
+
 def _slug(text):
     return re.sub(r"[^a-z0-9]+", "-", (text or "").lower()).strip("-") or "x"
 
@@ -469,7 +477,7 @@ def build(raw):
                      for leader in group]
             _issue(issues, "error", "%d clock leaders in PTPv%d domain %s: %s. Check the "
                    "network is one broadcast domain, or the devices are split on purpose"
-                   % (len(group), version, domain or "_DFLT", ", ".join(names)))
+                   % (len(group), version, domain or "_DFLT", few(names)))
     if clock.get("error"):
         _issue(issues, "info", "Clock leader not detected: %s. Run as root/administrator to "
                "listen to PTP" % clock["error"])
@@ -485,7 +493,7 @@ def build(raw):
         for rate, names in rates.items():
             if rate != common:
                 _issue(issues, "warning", "%s at %d Hz, the rest at %d Hz"
-                       % (", ".join(names), rate, common))
+                       % (few(names), rate, common))
 
     # Switches and links ------------------------------------------------------------------
     switches = []
@@ -620,7 +628,7 @@ def build(raw):
                     if not d["attachments"] and d["kind"] not in ("other", "self")]
         if unplaced:
             _issue(issues, "info", "Not found on any switch port: %s (unmanaged switch, or "
-                   "its MAC unknown)" % ", ".join(unplaced))
+                   "its MAC unknown)" % few(unplaced))
 
     # Flows -------------------------------------------------------------------------------
     flows = {}
@@ -655,7 +663,7 @@ def build(raw):
         if len(receivers) > UNICAST_FANOUT_WARNING:
             _issue(issues, "info", "%s sends %d unicast flows (%s). A multicast flow would "
                    "use one stream for all of them" % (by_id_name(devices, tx_id) or tx_id,
-                                                       len(receivers), ", ".join(receivers)),
+                                                       len(receivers), few(receivers)),
                    device=tx_id)
 
     # AVB stream connections ---------------------------------------------------------------

@@ -160,3 +160,61 @@ def raw():
                 "host": "lighting-desk.local", "ips": ["192.168.10.70"],
                 "services": ["_http", "_osc"], "names": ["LIGHTING-DESK"]}},
             "names": {"192.168.1.21": "office-printer.venue.lan"}, "heartbeat": []}
+
+
+def large(switches=20, devices=270, shape="tree", seed=1):
+    """A raw scan (for topology.build) of `switches` switches and `devices` devices.
+
+    shape: "tree"   a core, 3 distribution switches, the rest edge switches under those
+           "star"   every switch under one core
+           "nolinks" no LLDP and no MAC-table hints: every switch stands alone
+    """
+    names = ["SW-CORE"] + ["SW-DIST-%d" % i for i in range(1, 4)] + \
+        ["SW-EDGE-%02d" % i for i in range(1, switches - 3)]
+    names = names[:switches]
+    macs = {n: "00:11:22:00:%02x:%02x" % (i // 256, i % 256) for i, n in enumerate(names)}
+    parent = {}
+    for i, n in enumerate(names[1:], 1):
+        if shape == "star":
+            parent[n] = "SW-CORE"
+        elif shape == "tree":
+            parent[n] = "SW-CORE" if n.startswith("SW-DIST") else "SW-DIST-%d" % (i % 3 + 1)
+    sw = {n: {"ip": "10.255.0.%d" % (i + 2), "name": n, "descr": "Managed switch",
+              "mac": macs[n], "ports": {p: {"name": "1/1/%d" % p, "speed": 1000, "up": True,
+                                            "in_errors": 0} for p in range(1, 49)},
+              "fdb": {}, "lldp": []} for i, n in enumerate(names)}
+    uplink_port = {}
+    next_port = {n: 48 for n in names}
+    for child, par in parent.items():
+        down = next_port[par]
+        next_port[par] -= 1
+        uplink_port[child] = 48
+        sw[par]["lldp"].append({"local_if": down, "chassis": macs[child], "port": "1/1/48",
+                                "sys_name": child, "addresses": []})
+        sw[child]["lldp"].append({"local_if": 48, "chassis": macs[par],
+                                  "port": "1/1/%d" % down, "sys_name": par, "addresses": []})
+    found = {}
+    edge = [n for n in names if not n.startswith("SW-DIST")] or names
+    kinds = [("AMP", "Powersoft", "X8"), ("STAGEBOX", "Yamaha", "Rio3224-D2"),
+             ("PLAYBACK-PC", "Audinate", "DVS"), ("WIRELESS-RX", "Shure", "ULXD4Q")]
+    used = {n: 0 for n in names}
+    for i in range(devices):
+        n = edge[i % len(edge)]
+        used[n] += 1
+        port = used[n]
+        prefix, mf, model = kinds[i % len(kinds)]
+        name = "%s-%s-%03d" % (n.replace("SW-", ""), prefix, i)
+        if i % 37 == 0:
+            name += "-WITH-A-REALLY-LONG-DEVICE-NAME"
+        mac = "00:1d:c1:%02x:%02x:%02x" % (i // 65536, (i // 256) % 256, i % 256)
+        rx = _rx([("In %d" % c, "%02d@EDGE-01-STAGEBOX-001" % c) for c in range(1, 3)]) \
+            if prefix == "AMP" else []
+        found[name.lower()] = _device(name, "10.%d.%d.%d" % (1 + i // 65536,
+                                                                  (i // 256) % 256, i % 256 + 1),
+                                           mac, mf, model, 8, 8, rx)
+        sw[n]["fdb"][mac] = port
+    base = raw()
+    base.update({"devices": found, "switches": list(sw.values()), "unica": {},
+                 "avb": {"entities": [], "errors": []}, "mdns_hosts": {}, "arp": {},
+                 "interfaces": [], "names": {}, "clock": {"leaders": [], "followers": {}}})
+    return base

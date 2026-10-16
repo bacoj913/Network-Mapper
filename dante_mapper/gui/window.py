@@ -1,0 +1,868 @@
+"""The app's main window.
+
+    Network  the map: switches with their devices, and the links between them
+    Devices  every device in a sortable, searchable table
+    Flows    every audio flow (Dante subscriptions and AVB stream bindings)
+
+On the left, Status lists what's worth a look; on the right, Details shows the selected device,
+switch or flow, with Flash front panel. The scanner runs behind it (engine.py).
+"""
+
+import json
+import os
+import re
+import sys
+import threading
+import time
+
+from PySide6.QtCore import QSettings, QSize, QSortFilterProxyModel, Qt, QTimer, Signal
+from PySide6.QtGui import (QAction, QColor, QIcon, QImage, QKeySequence, QPainter, QPixmap,
+                           QStandardItem, QStandardItemModel)
+from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QDialog,
+                               QDialogButtonBox, QDockWidget, QDoubleSpinBox, QFileDialog,
+                               QFormLayout, QLabel, QLineEdit,
+                               QListWidget, QListWidgetItem, QMainWindow, QMessageBox,
+                               QPlainTextEdit, QProgressBar, QPushButton, QComboBox, QTabWidget,
+                               QTableView, QTextBrowser, QToolBar, QVBoxLayout, QWidget)
+
+from .. import __version__, engine, layout as L, netif
+from . import mapview, theme
+
+APP_NAME = "Network Mapper"
+KIND_NAMES = {"dante": "Dante", "amplifier": "Amplifier", "avb": "AVB", "other": "Other",
+              "group": "Group", "self": "This computer"}
+
+
+def esc(text):
+    return (str(text if text is not None else "").replace("&", "&amp;").replace("<", "&lt;")
+            .replace(">", "&gt;"))
+
+
+def dot_icon(color, size=10):
+    pix = QPixmap(size, size)
+    pix.fill(Qt.transparent)
+    p = QPainter(pix)
+    p.setRenderHint(QPainter.Antialiasing)
+    p.setBrush(QColor(color))
+    p.setPen(Qt.NoPen)
+    p.drawEllipse(1, 1, size - 2, size - 2)
+    p.end()
+    return QIcon(pix)
+
+
+class SettingsDialog(QDialog):
+    """Scan settings: which network card, which switches, and what to look for."""
+
+    def __init__(self, options, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Scan Settings")
+        self.setMinimumWidth(480)
+        form = QFormLayout()
+        self.interface = QComboBox()
+        self.interface.addItem("Every network card", "")
+        for i in netif.interfaces():
+            self.interface.addItem("%s  (%s)" % (i.name, i.ip), i.name)
+        if options.get("interface"):
+            index = self.interface.findData(options["interface"])
+            if index < 0:
+                self.interface.addItem(options["interface"], options["interface"])
+                index = self.interface.count() - 1
+            self.interface.setCurrentIndex(index)
+        form.addRow("Network card", self.interface)
+        self.switches = QPlainTextEdit("\n".join(options.get("switches") or []))
+        self.switches.setPlaceholderText("One per line: 192.168.10.2  or  192.168.10.2@community")
+        self.switches.setFixedHeight(96)
+        form.addRow("Managed switches\n(SNMP v2c)", self.switches)
+        self.duration = QDoubleSpinBox()
+        self.duration.setRange(1, 30)
+        self.duration.setDecimals(1)
+        self.duration.setSuffix(" s")
+        self.duration.setValue(float(options.get("duration", 4)))
+        form.addRow("Listen for", self.duration)
+        self.avb = QCheckBox("Find AVB and Milan devices")
+        self.avb.setChecked(options.get("avb", True))
+        self.sweep = QCheckBox("Probe every address on the subnet (finds every device)")
+        self.sweep.setChecked(options.get("sweep", True))
+        self.unica_state = QCheckBox("Ask Powersoft amplifiers whether they're on or in standby")
+        self.unica_state.setChecked(options.get("unica_state", True))
+        for box in (self.avb, self.sweep, self.unica_state):
+            form.addRow("", box)
+        self.unica_user = QLineEdit(options.get("unica_user", "powersoft"))
+        self.unica_password = QLineEdit(options.get("unica_password", "powersoft"))
+        self.unica_password.setEchoMode(QLineEdit.Password)
+        form.addRow("Powersoft login", self.unica_user)
+        form.addRow("Powersoft password", self.unica_password)
+        buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        buttons.button(QDialogButtonBox.Ok).setText("Scan")
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        box = QVBoxLayout(self)
+        box.addLayout(form)
+        box.addWidget(buttons)
+
+    def options(self):
+        switches = [s.strip() for s in self.switches.toPlainText().replace(",", "\n").split()
+                    if s.strip()]
+        return {"interface": self.interface.currentData() or "", "switches": switches,
+                "duration": self.duration.value(), "avb": self.avb.isChecked(),
+                "sweep": self.sweep.isChecked(), "unica_state": self.unica_state.isChecked(),
+                "unica_user": self.unica_user.text(), "unica_password": self.unica_password.text()}
+
+
+class DetailsPanel(QWidget):
+    flashClicked = Signal()
+
+    def __init__(self):
+        super().__init__()
+        box = QVBoxLayout(self)
+        box.setContentsMargins(10, 10, 10, 10)
+        self.title = QLabel("Nothing selected")
+        f = self.title.font()
+        f.setPointSizeF(f.pointSizeF() * 1.3)
+        f.setBold(True)
+        self.title.setFont(f)
+        self.title.setWordWrap(True)
+        box.addWidget(self.title)
+        self.flash = QPushButton("Flash front panel")
+        self.flash.setToolTip("Make the device's lights flash so you can find it")
+        self.flash.clicked.connect(self.flashClicked)
+        self.flash.hide()
+        box.addWidget(self.flash)
+        self.note = QLabel()
+        self.note.setWordWrap(True)
+        self.note.hide()
+        box.addWidget(self.note)
+        self.body = QTextBrowser()
+        self.body.setOpenLinks(False)
+        self.body.setFrameShape(QTextBrowser.NoFrame)
+        box.addWidget(self.body, 1)
+
+    def show_html(self, title, html, flash=False):
+        self.title.setText(title)
+        self.body.setHtml(html)
+        self.flash.setVisible(flash)
+        self.note.hide()
+
+    def show_note(self, text):
+        self.note.setText(text)
+        self.note.show()
+
+
+class MainWindow(QMainWindow):
+    engineReady = Signal(object, str)
+    flashDone = Signal(str)  # from the thread that sent the identify
+
+    def __init__(self, options):
+        super().__init__()
+        self.settings = QSettings()  # the app's own (organisation and name set in run())
+        self.options = dict(engine.DEFAULTS)
+        saved = self.settings.value("options")
+        if saved:
+            try:
+                self.options.update(json.loads(saved))
+            except (TypeError, ValueError):
+                pass
+        for key, value in options.items():
+            if value not in (None, "", [], False) or key in ("demo", "load"):
+                self.options[key] = value
+        self.dark = self.settings.value("dark", True, type=bool)
+        self.engine = None
+        self.model = None
+        self.generation = -1
+        self.selected = None  # ("device"|"hub"|"flow", id)
+        self.source = None  # path of an opened map, when showing one
+        self.first_fit = True
+        self.setWindowTitle(APP_NAME)
+        self.resize(1440, 900)
+        self._build()
+        self.engineReady.connect(self._engine_ready)
+        self.flashDone.connect(lambda message: self.details.show_note(message))
+        self.timer = QTimer(self)
+        self.timer.timeout.connect(self.poll)
+        self.timer.start(700)
+        geometry = self.settings.value("geometry")
+        if geometry is not None:
+            self.restoreGeometry(geometry)
+        state = self.settings.value("windowState")
+        if state is not None:
+            self.restoreState(state)
+
+    # --- building the window ------------------------------------------------------------
+
+    def _build(self):
+        self.colors = theme.colors(self.dark)
+        self.view = mapview.MapView()
+        self.view.deviceClicked.connect(lambda i: self.select("device", i))
+        self.view.hubClicked.connect(lambda i: self.select("hub", i))
+        self.view.backgroundClicked.connect(lambda: self.select(None, None))
+
+        self.devices_model = QStandardItemModel()
+        self.devices_proxy = QSortFilterProxyModel()
+        self.devices_proxy.setSourceModel(self.devices_model)
+        self.devices_proxy.setFilterCaseSensitivity(Qt.CaseInsensitive)
+        self.devices_proxy.setFilterKeyColumn(-1)
+        self.devices_table = self._table(self.devices_proxy)
+        self.devices_table.clicked.connect(self._device_row_clicked)
+        self.devices_table.doubleClicked.connect(self._device_row_double_clicked)
+        self.search = QLineEdit()
+        self.search.setPlaceholderText("Search devices: name, model, IP, MAC, switch…")
+        self.search.setClearButtonEnabled(True)
+        self.search.textChanged.connect(self.devices_proxy.setFilterFixedString)
+        devices_page = QWidget()
+        lay = QVBoxLayout(devices_page)
+        lay.setContentsMargins(8, 8, 8, 8)
+        lay.addWidget(self.search)
+        lay.addWidget(self.devices_table)
+
+        self.flows_model = QStandardItemModel()
+        self.flows_proxy = QSortFilterProxyModel()
+        self.flows_proxy.setSourceModel(self.flows_model)
+        self.flows_table = self._table(self.flows_proxy)
+        self.flows_table.clicked.connect(self._flow_row_clicked)
+
+        self.tabs = QTabWidget()
+        self.tabs.setDocumentMode(True)
+        self.tabs.addTab(self.view, "Network")
+        self.tabs.addTab(devices_page, "Devices")
+        self.tabs.addTab(self.flows_table, "Flows")
+        self.setCentralWidget(self.tabs)
+
+        self.issues = QListWidget()
+        self.issues.setWordWrap(True)
+        self.issues.setAlternatingRowColors(True)
+        self.issues.itemClicked.connect(self._issue_clicked)
+        dock = QDockWidget("Status", self)
+        dock.setObjectName("status")
+        dock.setWidget(self.issues)
+        dock.setFeatures(QDockWidget.DockWidgetMovable | QDockWidget.DockWidgetClosable)
+        self.addDockWidget(Qt.LeftDockWidgetArea, dock)
+        self.status_dock = dock
+
+        self.details = DetailsPanel()
+        self.details.flashClicked.connect(self.flash)
+        dock = QDockWidget("Details", self)
+        dock.setObjectName("details")
+        dock.setWidget(self.details)
+        dock.setFeatures(QDockWidget.DockWidgetMovable | QDockWidget.DockWidgetClosable)
+        self.addDockWidget(Qt.RightDockWidgetArea, dock)
+        self.details_dock = dock
+        self.resizeDocks([self.status_dock, self.details_dock], [300, 340], Qt.Horizontal)
+
+        self._actions()
+        self.mode_label = QLabel()
+        self.scan_label = QLabel()
+        self.busy = QProgressBar()
+        self.busy.setRange(0, 0)
+        self.busy.setMaximumWidth(120)
+        self.busy.setMaximumHeight(12)
+        self.busy.hide()
+        self.statusBar().addWidget(self.mode_label)
+        self.statusBar().addPermanentWidget(self.scan_label)
+        self.statusBar().addPermanentWidget(self.busy)
+        self.apply_theme()
+
+    def _table(self, model):
+        table = QTableView()
+        table.setModel(model)
+        table.setSortingEnabled(True)
+        table.setSelectionBehavior(QAbstractItemView.SelectRows)
+        table.setSelectionMode(QAbstractItemView.SingleSelection)
+        table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        table.setAlternatingRowColors(True)
+        table.verticalHeader().hide()
+        table.verticalHeader().setDefaultSectionSize(24)
+        table.horizontalHeader().setStretchLastSection(True)
+        table.setShowGrid(False)
+        table.setWordWrap(False)
+        return table
+
+    def _action(self, text, slot, shortcut=None, checkable=False, checked=False, tip=None):
+        action = QAction(text, self)
+        if shortcut:
+            action.setShortcut(QKeySequence(shortcut))
+        if checkable:
+            action.setCheckable(True)
+            action.setChecked(checked)
+            action.toggled.connect(slot)
+        else:
+            action.triggered.connect(slot)
+        if tip:
+            action.setToolTip(tip)
+        return action
+
+    def _actions(self):
+        a = self._action
+        self.act_rescan = a("Rescan", self.rescan, QKeySequence.Refresh, tip="Scan again (F5)")
+        self.act_settings = a("Scan Settings…", self.edit_settings, "Ctrl+,")
+        self.act_open = a("Open Map…", self.open_map, QKeySequence.Open)
+        self.act_save = a("Save Map…", self.save_map, QKeySequence.Save)
+        self.act_export = a("Export Picture…", self.export_picture, "Ctrl+E")
+        self.act_quit = a("Quit", self.close, QKeySequence.Quit)
+        self.act_quit.setMenuRole(QAction.QuitRole)
+        self.act_fit = a("Fit", self.view.fit, "Ctrl+0", tip="Show the whole network")
+        self.act_zoom_in = a("Zoom In", lambda: self.view.zoom(1.25), QKeySequence.ZoomIn)
+        self.act_zoom_out = a("Zoom Out", lambda: self.view.zoom(0.8), QKeySequence.ZoomOut)
+        self.act_other = a("Other Devices", self._redraw, checkable=True,
+                           checked=self.settings.value("show_other", True, type=bool),
+                           tip="Show computers and other non-audio devices too")
+        self.act_labels = a("Link Labels", self._redraw, checkable=True,
+                            checked=self.settings.value("show_labels", True, type=bool),
+                            tip="Show the ports and speed of the links between switches")
+        self.act_dark = a("Dark Theme", self._toggle_theme, checkable=True, checked=self.dark)
+        self.act_flash = a("Flash", self.flash, "Ctrl+I",
+                           tip="Flash the selected device's front panel (Ctrl+I)")
+        self.act_flash.setEnabled(False)
+        self.act_log = a("Scan Log", self.show_log)
+        self.act_about = a("About Network Mapper", self.about)
+        self.act_about.setMenuRole(QAction.AboutRole)
+
+        bar = self.menuBar()
+        m = bar.addMenu("&File")
+        for act in (self.act_open, self.act_save, self.act_export):
+            m.addAction(act)
+        m.addSeparator()
+        m.addAction(self.act_quit)
+        m = bar.addMenu("&Scan")
+        m.addAction(self.act_rescan)
+        m.addAction(self.act_settings)
+        m.addSeparator()
+        m.addAction(self.act_flash)
+        m.addAction(self.act_log)
+        m = bar.addMenu("&View")
+        for act in (self.act_fit, self.act_zoom_in, self.act_zoom_out):
+            m.addAction(act)
+        m.addSeparator()
+        for act in (self.act_other, self.act_labels, self.act_dark):
+            m.addAction(act)
+        m.addSeparator()
+        m.addAction(self.status_dock.toggleViewAction())
+        m.addAction(self.details_dock.toggleViewAction())
+        m = bar.addMenu("&Help")
+        m.addAction(self.act_about)
+
+        tb = QToolBar("Toolbar")
+        tb.setObjectName("toolbar")
+        tb.setMovable(False)
+        tb.setIconSize(QSize(16, 16))
+        tb.setToolButtonStyle(Qt.ToolButtonTextOnly)
+        for act in (self.act_rescan, self.act_settings):
+            tb.addAction(act)
+        tb.addSeparator()
+        for act in (self.act_fit, self.act_zoom_in, self.act_zoom_out):
+            tb.addAction(act)
+        tb.addSeparator()
+        for act in (self.act_other, self.act_labels):
+            tb.addAction(act)
+        tb.addSeparator()
+        tb.addAction(self.act_flash)
+        self.addToolBar(Qt.TopToolBarArea, tb)
+
+    def apply_theme(self):
+        app = QApplication.instance()
+        app.setPalette(theme.palette(self.dark))
+        self.colors = theme.colors(self.dark)
+        self.view.setBackgroundBrush(self.colors["map_bg"])
+        self._redraw()
+
+    def _toggle_theme(self, dark):
+        self.dark = dark
+        self.settings.setValue("dark", dark)
+        self.apply_theme()
+
+    # --- the engine -----------------------------------------------------------------------
+
+    def set_engine(self, eng, mode):
+        self.engineReady.emit(eng, mode)
+
+    def _engine_ready(self, eng, mode):
+        self.engine = eng
+        self.mode_label.setText(mode)
+        if self.options.get("load"):
+            self.show_file(self.options["load"])
+        else:
+            self.rescan()
+
+    def rescan(self):
+        if not self.engine:
+            return
+        self.source = None
+        options = dict(self.options)
+        options["load"] = None
+        if not options.get("demo"):
+            options["demo"] = False
+        self.engine.scan(options)
+        self.poll()
+
+    def poll(self):
+        if not self.engine or self.source:
+            return
+        try:
+            status = self.engine.status()
+        except (OSError, ValueError) as err:
+            self.scan_label.setText("Scanner not answering: %s" % err)
+            self.busy.hide()
+            return
+        self.log = status.get("log", [])
+        scanning = status.get("scanning")
+        self.busy.setVisible(bool(scanning))
+        self.act_rescan.setEnabled(not scanning)
+        if scanning:
+            self.scan_label.setText(self.log[-1].strip() if self.log else "Scanning…")
+        elif status.get("model"):
+            self.scan_label.setText(self._summary(status["model"]))
+        if status.get("generation") != self.generation and status.get("model"):
+            self.generation = status["generation"]
+            self.set_model(status["model"])
+
+    def _summary(self, m):
+        when = time.strftime("%H:%M", time.localtime(m.get("generated") or time.time()))
+        n_sw = len(m["switches"])
+        return "%d devices  ·  %d switch%s  ·  %d flows  ·  scanned %s" % (
+            len(m["devices"]), n_sw, "" if n_sw == 1 else "es", len(m["flows"]), when)
+
+    # --- showing a map --------------------------------------------------------------------
+
+    def set_model(self, model):
+        self.model = model
+        self._redraw(fit=self.first_fit)
+        self.first_fit = False
+        self._fill_devices()
+        self._fill_flows()
+        self._fill_issues()
+        if self.selected:
+            self.select(*self.selected, center=False)
+        else:
+            self.select(None, None)
+
+    def _redraw(self, *_args, fit=False):
+        self.settings.setValue("show_other", self.act_other.isChecked())
+        self.settings.setValue("show_labels", self.act_labels.isChecked())
+        self.view.map.show_model(self.model, self.colors, show_other=self.act_other.isChecked(),
+                                 show_labels=self.act_labels.isChecked())
+        if fit:
+            QTimer.singleShot(0, self.view.fit)
+        if self.selected:
+            self._highlight()
+
+    def _fill_devices(self):
+        m = self.devices_model
+        m.clear()
+        m.setHorizontalHeaderLabels(["Name", "Type", "Model", "IP", "MAC", "Switch", "Port",
+                                     "Speed", "Channels", "Rate", "Clock", "Power"])
+        switches = {s["id"]: s["name"] for s in self.model["switches"]}
+        severity = self._severity()
+        for d in self.model["devices"]:
+            a = d["attachments"][0] if d["attachments"] else {}
+            clock = d.get("clock") or {}
+            u = d.get("unica") or {}
+            power = "Standby" if u.get("standby") is True else "On" if u.get("standby") is \
+                False else ("DMD" if u.get("dmd") else "") if u else ""
+            values = [
+                d["name"], ", ".join(d.get("protocols") or []) or KIND_NAMES.get(d["kind"], ""),
+                " ".join(x for x in (d.get("manufacturer"), d.get("model")) if x),
+                ", ".join(d.get("ips") or []), ", ".join(d.get("macs") or []),
+                switches.get(a.get("switch"), ""), a.get("port") or "",
+                L.speed_text(a.get("speed")),
+                "%s × %s" % (d["tx_count"], d["rx_count"]) if d.get("tx_count") is not None
+                else "",
+                str(d["sample_rate"]) if d.get("sample_rate") else "",
+                ("★ Leader" if clock.get("role") == "leader" else "Follower") if clock else "",
+                power,
+            ]
+            row = []
+            for v in values:
+                item = QStandardItem(v)
+                item.setData(d["id"], Qt.UserRole)
+                row.append(item)
+            sev = severity.get(d["id"])
+            if sev:
+                row[0].setIcon(dot_icon(theme.STATUS[sev]))
+            m.appendRow(row)
+        self.devices_table.resizeColumnsToContents()
+
+    def _fill_flows(self):
+        m = self.flows_model
+        m.clear()
+        m.setHorizontalHeaderLabels(["Transmitter", "Receiver", "Channels", "Transport",
+                                     "Status"])
+        for i, f in enumerate(self.model["flows"]):
+            count = len(f["channels"])
+            unit = ("stream" if count == 1 else "streams") if f["transport"] == "avb" else "ch"
+            status = {"ok": "OK", "error": "Failed", "warning": "Warning"}.get(
+                f["severity"], f["severity"])
+            row = [QStandardItem(x) for x in (f["tx_name"], f["rx_name"], "%d %s" % (count, unit),
+                                              (f["transport"] or "").replace("avb", "AVB"),
+                                              status)]
+            for item in row:
+                item.setData(i, Qt.UserRole)
+            if f["severity"] in ("error", "warning"):
+                row[4].setIcon(dot_icon(theme.STATUS[f["severity"]]))
+            m.appendRow(row)
+        self.flows_table.resizeColumnsToContents()
+
+    def _fill_issues(self):
+        self.issues.clear()
+        issues = self.model["issues"]
+        if not issues:
+            item = QListWidgetItem(dot_icon(theme.STATUS["ok"]), "No problems found")
+            self.issues.addItem(item)
+        for issue in issues:
+            item = QListWidgetItem(dot_icon(theme.STATUS.get(issue["severity"], "#888")),
+                                   issue["text"])
+            item.setData(Qt.UserRole, issue.get("device"))
+            item.setToolTip(issue["text"])
+            self.issues.addItem(item)
+        count = sum(1 for i in issues if i["severity"] in ("error", "warning"))
+        self.status_dock.setWindowTitle("Status  (%d)" % count if count else "Status")
+
+    def _severity(self):
+        out = {}
+        for issue in self.model["issues"] if self.model else []:
+            if issue.get("device") and issue["severity"] in ("error", "warning"):
+                if out.get(issue["device"]) != "error":
+                    out[issue["device"]] = issue["severity"]
+        return out
+
+    # --- selection ------------------------------------------------------------------------
+
+    def select(self, kind, item_id, center=False):
+        self.selected = (kind, item_id) if kind else None
+        self.act_flash.setEnabled(False)
+        if not self.model or not kind:
+            self.details.show_html("Nothing selected", "<p style='color:%s'>Click a device, "
+                                   "a switch or a flow.</p>" % self.colors["muted"].name())
+            self.view.map.highlight()
+            return
+        if kind == "device":
+            d = self._device(item_id)
+            if not d:
+                return self.select(None, None)
+            can_flash = bool(d.get("identify"))
+            self.act_flash.setEnabled(can_flash)
+            self.details.show_html(d["name"], self._device_html(d), flash=can_flash)
+            if center:
+                self.view.center_on(item_id)
+        elif kind == "hub":
+            self.details.show_html(*self._hub_html(item_id))
+        elif kind == "flow":
+            f = self.model["flows"][int(item_id)]
+            self.details.show_html("%s → %s" % (f["tx_name"], f["rx_name"]), self._flow_html(f))
+        self._highlight()
+
+    def _highlight(self):
+        if not self.selected or not self.model:
+            self.view.map.highlight()
+            return
+        kind, item_id = self.selected
+        if kind == "device":
+            related = {f["tx"] for f in self.model["flows"] if f["rx"] == item_id} | \
+                {f["rx"] for f in self.model["flows"] if f["tx"] == item_id}
+            self.view.map.highlight(device_id=item_id, related=related)
+        elif kind == "hub":
+            self.view.map.highlight(hub_id=item_id)
+        elif kind == "flow":
+            f = self.model["flows"][int(item_id)]
+            self.view.map.highlight(device_id=f["rx"], related={f["tx"]})
+
+    def _device(self, device_id):
+        return next((d for d in self.model["devices"] if d["id"] == device_id), None)
+
+    def _device_row_clicked(self, index):
+        self.select("device", index.data(Qt.UserRole))
+
+    def _device_row_double_clicked(self, index):
+        self.tabs.setCurrentWidget(self.view)
+        self.select("device", index.data(Qt.UserRole), center=True)
+
+    def _flow_row_clicked(self, index):
+        self.select("flow", index.data(Qt.UserRole))
+
+    def _issue_clicked(self, item):
+        device_id = item.data(Qt.UserRole)
+        if device_id and self._device(device_id):
+            self.tabs.setCurrentWidget(self.view)
+            self.select("device", device_id, center=True)
+
+    # --- details --------------------------------------------------------------------------
+
+    def _kv(self, rows):
+        muted = self.colors["muted"].name()
+        cells = "".join("<tr><td style='color:%s;padding:2px 12px 2px 0'>%s</td><td>%s</td></tr>"
+                        % (muted, esc(k), v) for k, v in rows if v not in (None, ""))
+        return "<table cellspacing=0>%s</table>" % cells
+
+    def _chip(self, text, color):
+        return "<span style='color:%s'>■</span>&nbsp;%s&nbsp;&nbsp;" % (color, esc(text))
+
+    def _device_html(self, d):
+        S = theme.STATUS
+        chips = []
+        clock = d.get("clock")
+        if clock:
+            where = "gPTP domain %s" % clock["domain"] if clock["version"] == "gPTP" else \
+                "PTPv%s %s" % (clock["version"], clock.get("domain") or "")
+            chips.append(self._chip(("★ Clock leader" if clock["role"] == "leader" else
+                                     "Clock follower") + " (%s)" % where, S["leader"] if
+                                    clock["role"] == "leader" else S["other"]))
+        for p in d.get("protocols") or []:
+            if p in ("Milan", "AVB"):
+                cert = d.get("avb") and d["avb"].get("milan")
+                chips.append(self._chip(p + (" " + re.sub(r"(\.0)+$", "", cert["certification"]) if
+                                             p == "Milan" and cert else ""), S["avb"]))
+            elif p == "Dante":
+                chips.append(self._chip("Dante", S["dante"]))
+        u = d.get("unica")
+        if u:
+            chips.append(self._chip("Standby" if u.get("standby") is True else "On" if
+                                    u.get("standby") is False else ("ArmoniaPlus DMD" if
+                                                                    u.get("dmd") else
+                                                                    "Power unknown"),
+                                    S["warning"] if u.get("standby") else S["ok"]))
+        if d["kind"] == "self":
+            chips.append(self._chip("The computer running this map", S["self"]))
+        switches = {s["id"]: s["name"] for s in self.model["switches"]}
+        ports = "<br>".join("%s %s%s%s" % (
+            esc(switches.get(a["switch"], a["switch"])), esc(a["port"]),
+            " · " + L.speed_text(a["speed"]) if a.get("speed") else "",
+            " · <span style='color:%s'>%d errors</span>" % (S["error"], a["in_errors"])
+            if a.get("in_errors") else "") for a in d["attachments"])
+        rows = [
+            ("Model", esc(" ".join(x for x in (d.get("manufacturer"), d.get("model")) if x))),
+            ("Host", esc(d.get("host") or "")),
+            ("IP", esc(", ".join(d.get("ips") or []))),
+            ("MAC", esc(", ".join(d.get("macs") or []))),
+            ("Switch port", ports or ("Not found on a switch port" if self.model["switches"]
+                                      else "No switches read")),
+            ("Channels", "%s transmit · %s receive" % (d["tx_count"], d["rx_count"])
+             if d.get("tx_count") is not None and d["kind"] != "avb" else ""),
+            ("Sample rate", "%d Hz" % d["sample_rate"] if d.get("sample_rate") else ""),
+            ("Latency", "%g ms" % d["latency_ms"] if d.get("latency_ms") else ""),
+        ]
+        if u:
+            rows.append(("Powersoft", esc("%s · firmware %s · serial %s" % (
+                u.get("model", ""), u.get("firmware", "?"), u.get("serial", "?")))))
+            if u.get("state_error"):
+                rows.append(("Powersoft API", esc(u["state_error"])))
+        a = d.get("avb")
+        if a:
+            rows += [("Entity ID", esc(a["entity_id"])),
+                     ("Streams", "%s out · %s in" % (a["talker_streams"], a["listener_streams"])),
+                     ("Firmware", esc(a.get("firmware") or "")),
+                     ("Serial", esc(a.get("serial") or "")), ("Group", esc(a.get("group") or "")),
+                     ("gPTP grandmaster", esc(a.get("gptp_grandmaster_mac") or
+                                              a.get("gptp_grandmaster") or ""))]
+        if d.get("services"):
+            rows.append(("Services", esc(", ".join(s.lstrip("_") for s in d["services"]))))
+        if d.get("members"):
+            rows.append(("Devices", "<br>".join(esc("%s  %s  %s" % (
+                m["name"], ", ".join(m.get("ips") or []), m.get("manufacturer") or ""))
+                for m in d["members"])))
+        if d.get("errors"):
+            rows.append(("Errors", "<span style='color:%s'>%s</span>" % (
+                S["error"], esc("; ".join(d["errors"])))))
+        html = "<p>%s</p>%s" % ("".join(chips), self._kv(rows))
+        sends = [f for f in self.model["flows"] if f["tx"] == d["id"]]
+        if sends:
+            html += "<h4>Sends to</h4>" + "<br>".join(
+                "%s · %d %s" % (esc(f["rx_name"]), len(f["channels"]),
+                                "streams" if f["transport"] == "avb" else "ch") for f in sends)
+        subs = [c for c in d.get("rx_channels") or [] if c.get("tx_device")]
+        if subs:
+            html += "<h4>Receives (%d of %d)</h4><table cellspacing=0>" % (
+                len(subs), len(d["rx_channels"]))
+            for c in subs:
+                color = S.get(c["severity"], S["warning"]) if c["severity"] != "ok" else S["ok"]
+                html += ("<tr><td style='padding:1px 10px 1px 0'>%s</td><td style='padding-right:"
+                         "10px'>%s@%s</td><td><span style='color:%s'>●</span> %s</td></tr>" % (
+                             esc(c["name"]), esc(c["tx_channel"]), esc(c["tx_device"]), color,
+                             esc(c["status_text"])))
+            html += "</table>"
+        avb_in = [f for f in self.model["flows"] if f["rx"] == d["id"] and
+                  f["transport"] == "avb"]
+        for f in avb_in:
+            html += "<h4>AVB streams in</h4>" + "<br>".join(
+                "%s ← %s %s · %s" % (esc(c["rx"]), esc(f["tx_name"]), esc(c["tx"]),
+                                    esc(c["status"])) for c in f["channels"])
+        return html
+
+    def _hub_html(self, hub_id):
+        if hub_id == "__net":
+            n = sum(1 for d in self.model["devices"] if not d["attachments"])
+            return ("Network", "<p>%d devices not placed on a managed switch port.</p><p>Add "
+                    "your managed switches in <b>Scan → Scan Settings</b> (SNMP v2c, with LLDP) "
+                    "to see which port each device is on.</p>" % n)
+        s = next(x for x in self.model["switches"] if x["id"] == hub_id)
+        rows = [("IP", esc(s["ip"])), ("MAC", esc(s.get("mac") or "")),
+                ("About", esc((s.get("descr") or "")[:200])),
+                ("gPTP", "★ Grandmaster" if s.get("gptp_grandmaster") else "")]
+        html = self._kv(rows) + "<h4>Ports in use</h4><table cellspacing=0>"
+        on_port = {}
+        for d in self.model["devices"]:
+            for a in d["attachments"]:
+                if a["switch"] == hub_id:
+                    on_port.setdefault(str(a["if"]), []).append(d["name"])
+        names = {x["id"]: x["name"] for x in self.model["switches"]}
+        for link in self.model["links"]:
+            for end, other in ((link["a"], link["b"]), (link["b"], link["a"])):
+                if end["switch"] == hub_id:
+                    on_port.setdefault(str(end["if"]), []).insert(
+                        0, "⇄ " + names.get(other["switch"], other["switch"]))
+        for port in sorted(on_port, key=lambda p: int(p) if p.isdigit() else 10 ** 9):
+            info = s["ports"].get(port, {})
+            speed = "down" if info.get("up") is False else L.speed_text(info.get("speed"))
+            if info.get("in_errors"):
+                speed += " <span style='color:%s'>%d err</span>" % (
+                    theme.STATUS["error"], info["in_errors"])
+            html += ("<tr><td style='padding:1px 10px 1px 0'>%s</td><td style='padding-right:"
+                     "10px'>%s</td><td>%s</td></tr>" % (esc(info.get("name") or port), speed,
+                                                         esc(", ".join(on_port[port]))))
+        return s["name"], html + "</table>"
+
+    def _flow_html(self, f):
+        rows = [("Transport", esc((f["transport"] or "—").replace("avb", "AVB"))),
+                ("Status", esc(f["severity"]))]
+        html = self._kv(rows) + "<h4>Channels</h4><table cellspacing=0>"
+        for c in f["channels"]:
+            html += ("<tr><td style='padding:1px 10px 1px 0'>%s</td><td style='padding-right:"
+                     "10px'>→ %s</td><td>%s</td></tr>" % (esc(c["tx"]), esc(c["rx"]),
+                                                          esc(c["status"])))
+        return html + "</table>"
+
+    # --- actions --------------------------------------------------------------------------
+
+    def flash(self):
+        if not self.selected or self.selected[0] != "device" or not self.engine:
+            return
+        device_id = self.selected[1]
+        if self.source:
+            self.details.show_note("This is a saved map: rescan to flash devices.")
+            return
+        self.details.show_note("Sending…")
+
+        def work():
+            try:
+                message = self.engine.identify(device_id)
+            except Exception as err:  # network errors, a helper that has gone
+                message = str(err)
+            self.flashDone.emit(message)
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def edit_settings(self):
+        dialog = SettingsDialog(self.options, self)
+        if dialog.exec() == QDialog.Accepted:
+            self.options.update(dialog.options())
+            self.options["demo"] = False
+            self.options["load"] = None
+            saved = {k: v for k, v in self.options.items() if k not in ("demo", "load")}
+            self.settings.setValue("options", json.dumps(saved))
+            self.rescan()
+
+    def open_map(self):
+        path, _ = QFileDialog.getOpenFileName(self, "Open Map", "", "Network maps (*.json)")
+        if path:
+            self.show_file(path)
+
+    def show_file(self, path):
+        try:
+            with open(path) as f:
+                model = json.load(f)
+            if "devices" not in model or "issues" not in model:
+                from .. import topology
+                model = topology.build(model)
+        except (OSError, ValueError, KeyError) as err:
+            QMessageBox.warning(self, APP_NAME, "Couldn't open %s:\n%s" % (path, err))
+            return
+        self.source = path
+        self.first_fit = True
+        self.set_model(model)
+        self.scan_label.setText("%s  ·  %s" % (os.path.basename(path), self._summary(model)))
+        self.busy.hide()
+
+    def save_map(self):
+        if not self.model:
+            return
+        name = "network-map-%s.json" % time.strftime(
+            "%Y-%m-%d-%H%M", time.localtime(self.model.get("generated") or time.time()))
+        path, _ = QFileDialog.getSaveFileName(self, "Save Map", name, "Network maps (*.json)")
+        if path:
+            with open(path, "w") as f:
+                json.dump(self.model, f, indent=1)
+
+    def export_picture(self):
+        if not self.model:
+            return
+        path, _ = QFileDialog.getSaveFileName(self, "Export Picture", "network-map.png",
+                                              "PNG pictures (*.png)")
+        if path:
+            render_scene(self.view.map).save(path)
+
+    def show_log(self):
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Scan Log")
+        dialog.resize(700, 480)
+        text = QPlainTextEdit("\n".join(getattr(self, "log", [])))
+        text.setReadOnly(True)
+        QVBoxLayout(dialog).addWidget(text)
+        dialog.exec()
+
+    def about(self):
+        QMessageBox.about(self, APP_NAME, "<b>%s %s</b><p>Maps Dante, AVB and Milan networks: "
+                          "switches, devices, clocks and audio flows.</p>" % (APP_NAME,
+                                                                             __version__))
+
+    def closeEvent(self, event):
+        self.settings.setValue("geometry", self.saveGeometry())
+        self.settings.setValue("windowState", self.saveState())
+        if self.engine:
+            self.engine.close()
+        super().closeEvent(event)
+
+
+def render_scene(scene, scale=1.0):
+    rect = scene.sceneRect()
+    image = QImage(max(1, int(rect.width() * scale)), max(1, int(rect.height() * scale)),
+                   QImage.Format_ARGB32)
+    image.fill(scene.backgroundBrush().color())
+    p = QPainter(image)
+    p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing)
+    scene.render(p)
+    p.end()
+    return image
+
+
+def _start_engine(window, options):
+    """Pick the scanner: on a Mac app, ask for the administrator password first."""
+    if options.get("demo") or options.get("load"):
+        window.set_engine(engine.LocalEngine(), "Demo network" if options.get("demo")
+                          else "Saved map")
+        return
+    if getattr(sys, "frozen", False) and sys.platform == "darwin" and os.geteuid() != 0:
+        window.mode_label.setText("Waiting for the administrator password…")
+
+        def ask():
+            helper = engine.start_mac_helper()
+            if helper:
+                window.set_engine(helper, "Full scan (AVB / Milan included)")
+            else:
+                window.set_engine(engine.LocalEngine(),
+                                  "Without administrator rights: no AVB / Milan")
+        threading.Thread(target=ask, daemon=True).start()
+        return
+    admin = (os.geteuid() == 0) if hasattr(os, "geteuid") else True
+    window.set_engine(engine.LocalEngine(), "Full scan" if admin else
+                      "Not running as root: no AVB / Milan or clock leader")
+
+
+def run(options, selftest=None):
+    app = QApplication.instance() or QApplication(sys.argv[:1])
+    app.setApplicationName(APP_NAME)
+    app.setOrganizationName("NetworkMapper")
+    app.setStyle("Fusion")
+    if selftest:
+        from . import selftest as st
+        return st.run(app, options, selftest)
+    window = MainWindow(options)
+    window.show()
+    _start_engine(window, options)
+    return app.exec()
