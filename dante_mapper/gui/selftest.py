@@ -123,6 +123,34 @@ def _try_rename(app, win, report):
     return problems
 
 
+def _try_routing(app, win, report, png):
+    """The Flows page: a routing grid; opening a device shows its channels."""
+    problems = []
+    grid = win.routing_view.routing
+    win.tabs.setCurrentIndex(2)
+    app.processEvents()
+    rows = {grid.names[d]: i for i, (d, ch) in enumerate(grid.rows) if ch is None}
+    cols = {grid.names[d]: i for i, (d, ch) in enumerate(grid.cols) if ch is None}
+    report["routing"] = [len(grid.rows), len(grid.cols)]
+    count, worst, _ = grid.cell(rows["FOH-CONSOLE"], cols["STAGEBOX-1"])
+    if count != 16 or worst != "ok":
+        problems.append("routing grid: FOH-CONSOLE from STAGEBOX-1 shows %s %s" % (count, worst))
+    grid.toggle(Qt.Vertical, rows["AMP-FILL"])
+    opened = [ch for d, ch in grid.rows if grid.names[d] == "AMP-FILL" and ch]
+    fill = {grid.names[d]: i for i, (d, ch) in enumerate(grid.rows)}
+    if not opened:
+        problems.append("routing grid: AMP-FILL didn't open into its channels")
+    else:
+        row = next(i for i, (d, ch) in enumerate(grid.rows)
+                   if grid.names[d] == "AMP-FILL" and ch == "In 1")
+        if grid.cell(row, cols["FOH-CONSOLE"])[1] != "error":
+            problems.append("routing grid: AMP-FILL In 1 isn't shown failing")
+    del fill
+    win.grab().save(png.replace(".png", "-flows.png"))
+    win.tabs.setCurrentIndex(0)
+    return problems
+
+
 def _try_placing(app, win, report):
     """A device dragged onto an access point lands under it, and goes back again."""
     problems = []
@@ -285,6 +313,7 @@ def run(app, options, png):
         problems += _try_audio_only(app, win, report)
         problems += _try_toolbar_and_sorting(app, win, report)
         problems += _try_placing(app, win, report)
+        problems += _try_routing(app, win, report, png)
         win.grab().save(png.replace(".png", "-find.png"))
         win.search_field.clear()
         win.view.fit()

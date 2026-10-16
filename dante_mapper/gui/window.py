@@ -33,7 +33,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QButtonGroup, QC
                                QWidget)
 
 from .. import __version__, engine, layout as L, netif, topology
-from . import icons, mapview, switches, theme
+from . import icons, mapview, routing, switches, theme
 
 APP_NAME = "Network Mapper"
 HELP_URL = "https://github.com/bacoj913/Network-Mapper"
@@ -274,6 +274,11 @@ class MainWindow(QMainWindow):
         state = self.settings.value("windowState")
         if state is not None:
             self.restoreState(state)
+        # The side panels always come back (one closed in an older version could otherwise
+        # stay hidden for good); View hides them for the session.
+        for dock in (self.status_dock, self.details_dock):
+            dock.setFloating(False)
+            dock.show()
 
     # --- building the window ------------------------------------------------------------
 
@@ -329,14 +334,9 @@ class MainWindow(QMainWindow):
                 self.devices_table.indexAt(pos).data(Qt.UserRole),
                 self.devices_table.viewport().mapToGlobal(pos)))
 
-        self.flows_model = QStandardItemModel()
-        self.flows_proxy = QSortFilterProxyModel()
-        self.flows_proxy.setSourceModel(self.flows_model)
-        self.flows_proxy.setSortRole(SORT_ROLE)
-        self.flows_proxy.setFilterCaseSensitivity(Qt.CaseInsensitive)
-        self.flows_proxy.setFilterKeyColumn(-1)
-        self.flows_table = self._table(self.flows_proxy)
-        self.flows_table.clicked.connect(self._flow_row_clicked)
+        # Flows: the routing grid (transmitters across the top, receivers down the side).
+        self.routing_view = routing.RoutingView()
+        self.routing_view.clicked.connect(self._routing_clicked)
 
         self.switches_page = switches.SwitchesPage(self._table)
         self.switches_page.deviceMenu.connect(self._device_menu)
@@ -350,7 +350,7 @@ class MainWindow(QMainWindow):
         self.tabs.currentChanged.connect(self._page_changed)
         self.tabs.addTab(self.view, "Network")
         self.tabs.addTab(self.devices_table, "Devices")
-        self.tabs.addTab(self.flows_table, "Flows")
+        self.tabs.addTab(self.routing_view, "Flows")
         self.tabs.addTab(self.switches_page, "Switches")
         self.setCentralWidget(self.tabs)
 
@@ -364,7 +364,7 @@ class MainWindow(QMainWindow):
         dock.setObjectName("status")
         dock.setTitleBarWidget(DockTitle(dock))
         dock.setWidget(self.issues)
-        dock.setFeatures(QDockWidget.DockWidgetMovable | QDockWidget.DockWidgetClosable)
+        dock.setFeatures(QDockWidget.DockWidgetClosable)  # no floating off where it's lost
         self.addDockWidget(Qt.LeftDockWidgetArea, dock)
         self.status_dock = dock
 
@@ -375,7 +375,7 @@ class MainWindow(QMainWindow):
         dock.setObjectName("details")
         dock.setTitleBarWidget(DockTitle(dock))
         dock.setWidget(self.details)
-        dock.setFeatures(QDockWidget.DockWidgetMovable | QDockWidget.DockWidgetClosable)
+        dock.setFeatures(QDockWidget.DockWidgetClosable)  # no floating off where it's lost
         self.addDockWidget(Qt.RightDockWidgetArea, dock)
         self.details_dock = dock
         self.resizeDocks([self.status_dock, self.details_dock], [300, 340], Qt.Horizontal)
@@ -922,25 +922,7 @@ class MainWindow(QMainWindow):
         self.devices_table.resizeColumnsToContents()
 
     def _fill_flows(self):
-        m = self.flows_model
-        m.clear()
-        m.setHorizontalHeaderLabels(["Transmitter", "Receiver", "Channels", "Transport",
-                                     "Status"])
-        for i, f in enumerate(self.model["flows"]):
-            count = len(f["channels"])
-            unit = ("stream" if count == 1 else "streams") if f["transport"] == "avb" else "ch"
-            status = {"ok": "OK", "error": "Failed", "warning": "Warning"}.get(
-                f["severity"], f["severity"])
-            row = [QStandardItem(x) for x in (f["tx_name"], f["rx_name"], "%d %s" % (count, unit),
-                                              (f["transport"] or "").replace("avb", "AVB"),
-                                              status)]
-            for item in row:
-                item.setData(i, Qt.UserRole)
-                item.setData(natural_key(item.text()), SORT_ROLE)
-            if f["severity"] in ("error", "warning"):
-                row[4].setIcon(dot_icon(theme.STATUS[f["severity"]]))
-            m.appendRow(row)
-        self.flows_table.resizeColumnsToContents()
+        self.routing_view.show_model(self.model)
 
     def _fill_issues(self):
         self.issues.clear()
@@ -1029,6 +1011,16 @@ class MainWindow(QMainWindow):
     def _device_row_double_clicked(self, index):
         self.tabs.setCurrentWidget(self.view)
         self.select("device", index.data(Qt.UserRole), center=True)
+
+    def _routing_clicked(self, index):
+        """A crosspoint in the routing grid: the flow between those two devices, in Details."""
+        rx = self.routing_view.routing.rows[index.row()][0]
+        tx = self.routing_view.routing.cols[index.column()][0]
+        for i, f in enumerate(self.model["flows"]):
+            if f["rx"] == rx and f["tx"] == tx:
+                return self.select("flow", i)
+        if self._device(rx):
+            self.select("device", rx)
 
     def _flow_row_clicked(self, index):
         self.select("flow", index.data(Qt.UserRole))
@@ -1302,9 +1294,10 @@ class MainWindow(QMainWindow):
         """The search field: on the map (and Switches), finds devices; in a table, filters it."""
         page = self.tabs.currentIndex()
         self.devices_proxy.setFilterFixedString(text if page == 1 else "")
-        self.flows_proxy.setFilterFixedString(text if page == 2 else "")
+        self.routing_view.set_filter(text if page == 2 else "")
         if page in (1, 2):
-            shown = (self.devices_proxy if page == 1 else self.flows_proxy).rowCount()
+            shown = self.devices_proxy.rowCount() if page == 1 else \
+                len(self.routing_view.routing.rows)
             self.search_count.setText("%d shown" % shown if text else "")
             if self.find_matches:
                 self.find_matches, self.find_at = [], -1
