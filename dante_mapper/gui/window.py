@@ -777,6 +777,8 @@ class MainWindow(QMainWindow):
         self.act_flash.setIcon(icons.icon("flash", text))
         self.act_audio.setIcon(icons.icon("audio", text))
         self.act_sidebar.setIcon(icons.icon("sidebar", text))
+        for name, button in self.view.zoom_buttons.items():
+            button.setIcon(icons.icon(name, text))
         for button in self.tool_buttons:
             button.setStyleSheet(
                 "QToolButton#tool { border: none; border-radius: 6px; }"

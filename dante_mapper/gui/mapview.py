@@ -3,7 +3,7 @@ links. Positions come from layout.py; this only draws them and handles the mouse
 
 import math
 
-from PySide6.QtCore import QEvent, QPoint, QPointF, QRectF, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QPoint, QPointF, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QBrush, QColor, QFont, QFontMetrics, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import (QFrame, QGraphicsItem, QGraphicsScene, QGraphicsSimpleTextItem,
                                QGraphicsView, QHBoxLayout, QToolButton)
@@ -401,23 +401,22 @@ class MapView(QGraphicsView):
         row = QHBoxLayout(self.buttons)
         row.setContentsMargins(4, 4, 4, 4)
         row.setSpacing(2)
-        for text, tip, slot in (("−", "Zoom out (Ctrl/⌘ + scroll, or pinch)",
+        self.zoom_buttons = {}  # icon name -> button (the window draws the icons in its theme)
+        for icon, tip, slot in (("minus", "Zoom Out (Ctrl/⌘ + scroll, or pinch)",
                                  lambda: self.zoom(0.8)),
-                                ("+", "Zoom in (Ctrl/⌘ + scroll, or pinch)",
+                                ("plus", "Zoom In (Ctrl/⌘ + scroll, or pinch)",
                                  lambda: self.zoom(1.25)),
-                                ("Zoom to Fit", "Show the whole network (Ctrl/⌘+0)", self.fit)):
+                                ("fit", "Zoom to Fit: the whole network (Ctrl/⌘+0)", self.fit)):
             button = QToolButton(self.buttons)
-            button.setText(text)
             button.setToolTip(tip)
+            button.setAccessibleName(tip.split(" (")[0].split(":")[0])
             button.setAutoRaise(True)
             button.setFocusPolicy(Qt.NoFocus)
+            button.setFixedSize(30, 26)
+            button.setIconSize(QSize(18, 18))
             button.clicked.connect(slot)
-            if len(text) == 1:
-                button.setFixedWidth(28)
-                f = button.font()
-                f.setPointSizeF(f.pointSizeF() * 1.3)
-                button.setFont(f)
             row.addWidget(button)
+            self.zoom_buttons[icon] = button
         # Until you zoom or move the map yourself, it's kept fitted to the window: scaled to
         # whatever size shows all of it, again whenever the window or the map changes.
         self.auto_fit = True

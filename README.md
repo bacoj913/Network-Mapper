@@ -100,7 +100,7 @@ Getting around the map:
 
 | | |
 |---|---|
-| **Zoom to Fit** | The whole network (the buttons at the top right of the map, View menu, or Ctrl+0; ⌘0 on a Mac) |
+| **Zoom to Fit** | The whole network: the four-corners button at the top right of the map (beside − and +), View menu, or Ctrl+0 (⌘0 on a Mac) |
 | **Zoom** | Pinch on a trackpad, or Ctrl + scroll (⌘ + scroll on a Mac): it zooms around the pointer. Or **−** / **+** |
 | **Move around** | Drag the map, scroll (two fingers on a trackpad; Shift + scroll for sideways), or the arrow keys |
 | **Right-click** | A device: rename, flash, copy its name / IP / MAC, open its web page, show it on the map, in Devices or on its switch's ports. A switch: its ports and VLANs, copy its address, open its web page. The map: zoom, find, rescan, export. Status: copy |

@@ -44,6 +44,18 @@ def _paths(name):
         for y in (8.5, 11, 13.5):
             p.moveTo(5, y)
             p.lineTo(7, y)
+    elif name == "fit":  # four corners: zoom to fit
+        for x, y, dx, dy in ((4, 4, 1, 1), (20, 4, -1, 1), (4, 20, 1, -1), (20, 20, -1, -1)):
+            p.moveTo(x + 5 * dx, y)
+            p.lineTo(x, y)
+            p.lineTo(x, y + 5 * dy)
+        p.addRoundedRect(QRectF(9, 9, 6, 6), 1, 1)
+    elif name in ("plus", "minus"):  # zoom in / out
+        p.moveTo(6, 12)
+        p.lineTo(18, 12)
+        if name == "plus":
+            p.moveTo(12, 6)
+            p.lineTo(12, 18)
     elif name in ("down", "up"):  # a chevron: combo boxes and spin boxes
         y1, y2 = (9, 15) if name == "down" else (15, 9)
         p.moveTo(7, y1)
