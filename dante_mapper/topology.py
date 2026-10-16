@@ -11,6 +11,7 @@ The model is plain JSON, read by the web view (web/index.html):
 """
 
 import concurrent.futures
+import ipaddress
 import re
 import socket
 import sys
@@ -110,14 +111,14 @@ def _browse_all(interface, duration, log):
 
 def scan(interface_ip=None, switches=(), duration=4.0, unica_user="powersoft",
          unica_password="powersoft", read_unica_state=True, find_avb=True, sweep=True,
-         log=print):
+         log=print, secondary=None):
     """Discover everything and return the raw results for build()."""
     started = time.time()
     ifaces = pick_interfaces(interface_ip)
     ips = [i.ip for i in ifaces if i.name != "default"] or None
     raw = {"interface": ", ".join(i.ip for i in ifaces),
            "interfaces": [i.to_dict() for i in ifaces], "started": started,
-           "gateways": netif.default_gateways()}
+           "gateways": netif.default_gateways(), "secondary_interface": secondary}
     log("Scanning on %s" % (", ".join("%s (%s)" % (i.name, i.ip) for i in ifaces) or "the "
                             "default interface"))
     with concurrent.futures.ThreadPoolExecutor(max_workers=24) as pool:
@@ -253,8 +254,46 @@ def _blank(device_id, name, kind, **fields):
     return device
 
 
+DANTE_SECONDARY = ipaddress.ip_network("172.31.0.0/16")  # Dante's default secondary range
+
+
+class Networks:
+    """Which network an address is on: "primary", "secondary" (the redundant one) or None.
+
+    The networks are the subnets of this computer's network cards. The secondary is the card
+    named in the settings, else one on 172.31.x (Dante's default secondary range); every other
+    card is on the primary. Addresses outside them: 172.31.x is the secondary, others unknown
+    (or the primary, when no card's subnet is known at all)."""
+
+    def __init__(self, raw):
+        chosen = raw.get("secondary_interface")
+        self.subnets = []
+        for i in raw.get("interfaces") or []:
+            try:
+                net = ipaddress.ip_network("%s/%s" % (i["ip"], i.get("netmask") or "24"),
+                                           strict=False)
+            except ValueError:
+                continue
+            second = chosen in (i.get("name"), i.get("ip")) if chosen else \
+                net.subnet_of(DANTE_SECONDARY) or DANTE_SECONDARY.subnet_of(net)
+            self.subnets.append((net, "secondary" if second else "primary"))
+
+    def of(self, ip):
+        try:
+            addr = ipaddress.ip_address(ip)
+        except (TypeError, ValueError):
+            return None
+        for net, role in self.subnets:
+            if addr in net:
+                return role
+        if addr in DANTE_SECONDARY:
+            return "secondary"
+        return None if self.subnets else "primary"
+
+
 def build(raw):
     issues = []
+    nets = Networks(raw)
     arp = raw.get("arp", {})
     unica_found = dict(raw.get("unica", {}))
 
@@ -369,6 +408,20 @@ def build(raw):
             "identify_control_index": e.get("identify_control_index"),
         }
         protocol = "Milan" if e.get("milan") else "AVB"
+        seen = by_entity.get(e["entity_id"])
+        if seen:
+            # The same entity on another network card: a Milan device's second (redundant)
+            # interface. One device, with both MACs.
+            seen["avb"].setdefault("interfaces", []).append(
+                {"mac": mac, "interface": e.get("interface")})
+            if mac and mac not in seen["macs"]:
+                seen["macs"].append(mac)
+                ip = ip_of_mac.get(mac)
+                if ip and ip not in seen["ips"]:
+                    seen["ips"].append(ip)
+                index(seen)
+            continue
+        info["interfaces"] = [{"mac": mac, "interface": e.get("interface")}]
         device = by_mac.get(mac)
         if device:
             device["avb"] = info
@@ -442,12 +495,20 @@ def build(raw):
         if mac and mac in by_mac:
             continue
         h = mdns_by_ip.get(ip)
+        me = next((d for d in devices if d["kind"] == "self"), None)
+        if ip in own and me:  # this computer's other network card: the same computer
+            me["ips"].append(ip)
+            if mac and mac not in me["macs"]:
+                me["macs"].append(mac)
+            index(me)
+            continue
         if ip in own:
             name, kind = "This computer", "self"
         else:
             name = (h and (h["names"][0] if h["names"] else h["host"])) or dns.get(ip) or ip
             kind = "other"
-        device = _blank("host-" + _slug(ip), name, kind, ips=[ip], macs=[mac] if mac else [],
+        device = _blank("self" if kind == "self" else "host-" + _slug(ip), name, kind,
+                        ips=[ip], macs=[mac] if mac else [],
                         host=(h["host"] if h else dns.get(ip)), manufacturer=hosts.vendor(mac),
                         services=h["services"] if h else [])
         devices.append(device)
@@ -600,9 +661,11 @@ def build(raw):
                 for sw in switches:
                     port = sw["_raw"]["fdb"].get(mac)
                     if port is not None and port not in uplinks[sw["id"]]:
-                        spots.append((sw, port))
+                        spots.append((sw, port, mac))
         seen = set()
-        for sw, port in spots:
+        for spot in spots:
+            sw, port = spot[0], spot[1]
+            mac = spot[2] if len(spot) > 2 else None
             if (sw["id"], port) in seen:
                 continue
             seen.add((sw["id"], port))
@@ -610,7 +673,8 @@ def build(raw):
             device["attachments"].append({
                 "switch": sw["id"], "if": port, "port": info.get("name") or str(port),
                 "speed": info.get("speed"), "up": info.get("up"),
-                "in_errors": info.get("in_errors"),
+                "in_errors": info.get("in_errors"), "mac": mac,
+                "network": nets.of(ip_of_mac.get(mac)) if mac else None,
             })
             if device["kind"] in ("other", "self"):
                 continue
@@ -623,6 +687,7 @@ def build(raw):
                 _issue(issues, "warning", "%s %s has %d input errors (cable?)"
                        % (sw["name"], info.get("name") or port, info["in_errors"]),
                        device=device["id"])
+    _networks(nets, switches, links, devices, issues)
     _check_switch_config(switches, links, uplinks, devices, issues)
     for link in links.values():
         if link["speed"] and link["speed"] < GIGABIT:
@@ -749,6 +814,77 @@ def native_vlan(port):
     return untagged[0] if len(untagged) == 1 else None
 
 
+AUDIO_KINDS = ("dante", "amplifier", "avb")
+
+
+def _networks(nets, switches, links, devices, issues):
+    """Primary and secondary (redundant) networks: which each switch, port and device is on,
+    and what's wrong with the redundancy."""
+    by_id = {sw["id"]: sw for sw in switches}
+    for sw in switches:
+        sw["network"] = nets.of(sw["ip"])
+    # A switch whose own address says nothing (a management VLAN): by what's plugged into it.
+    for sw in switches:
+        if sw["network"] is None:
+            seen = [a["network"] for d in devices for a in d["attachments"]
+                    if a["switch"] == sw["id"] and a.get("network")]
+            if seen:
+                sw["network"] = max(set(seen), key=seen.count)
+    for d in devices:
+        for a in d["attachments"]:
+            if not a.get("network"):
+                a["network"] = by_id[a["switch"]]["network"]
+        found = {nets.of(ip) for ip in d["ips"]} | {a["network"] for a in d["attachments"]}
+        d["networks"] = [n for n in ("primary", "secondary") if n in found]
+    if not any("secondary" in d["networks"] for d in devices) and \
+            not any(sw["network"] == "secondary" for sw in switches):
+        return  # no secondary network here
+
+    # The two networks must never meet: a cable between them, or one switch carrying both
+    # (unless on separate VLANs) merges them, and redundancy is gone.
+    for link in links.values():
+        a, b = by_id[link["a"]["switch"]], by_id[link["b"]["switch"]]
+        if {a["network"], b["network"]} == {"primary", "secondary"}:
+            _issue(issues, "error", "Primary and secondary networks are cabled together: %s "
+                   "(%s) to %s (%s)" % (a["name"], a["network"], b["name"], b["network"]),
+                   switch=a["id"])
+    for sw in switches:
+        on = {"primary": [], "secondary": []}
+        vlans = {"primary": set(), "secondary": set()}
+        for d in devices:
+            if d["kind"] not in AUDIO_KINDS:
+                continue
+            for a in d["attachments"]:
+                if a["switch"] == sw["id"] and a["network"] in on:
+                    on[a["network"]].append(d["name"])
+                    port = sw["ports"].get(str(a["if"]), {})
+                    vlans[a["network"]].add(port.get("pvid"))
+        separate = None not in vlans["primary"] | vlans["secondary"] and \
+            not vlans["primary"] & vlans["secondary"]
+        if on["primary"] and on["secondary"] and not separate:
+            _issue(issues, "error", "Primary and secondary networks meet on %s: primary %s; "
+                   "secondary %s. Keep them on separate switches (or separate VLANs)"
+                   % (sw["name"], few(on["primary"], 3), few(on["secondary"], 3)),
+                   switch=sw["id"])
+
+    # Redundant devices with one side missing.
+    audio = [d for d in devices if d["kind"] in AUDIO_KINDS]
+    milan_one = [d["name"] for d in audio if ((d.get("avb") or {}).get("milan") or {})
+                 .get("redundancy") and len(d["networks"]) < 2]
+    if milan_one:
+        _issue(issues, "warning", "Milan redundancy, but seen on one network only: %s "
+               "(its other port unplugged?)" % few(milan_one))
+    secondary_only = [d["name"] for d in audio if d["networks"] == ["secondary"]]
+    if secondary_only:
+        _issue(issues, "warning", "On the secondary network only: %s (primary port unplugged?)"
+               % few(secondary_only))
+    primary_only = [d["name"] for d in audio if d["networks"] == ["primary"] and
+                    d["name"] not in milan_one]
+    if primary_only:
+        _issue(issues, "info", "On the primary network only: %s (not redundant, or the "
+               "secondary port isn't connected)" % few(primary_only))
+
+
 def _check_switch_config(switches, links, uplinks, devices, issues):
     """Mark each port's role, give each device attachment its VLAN, and look for the VLAN,
     trunk and multicast settings that break an audio network."""
@@ -804,7 +940,7 @@ def _check_switch_config(switches, links, uplinks, devices, issues):
             att["mode"] = port["mode"]
             if device["kind"] in ("other", "self", "group") or not device.get("dante"):
                 continue
-            if att["vlan"]:
+            if att["vlan"] and att.get("network") != "secondary":
                 dante_vlans.setdefault(att["vlan"], []).append(device["name"])
             if port.get("out_discards"):
                 _issue(issues, "warning", "%s drops frames going out to %s (%d discards: "
@@ -842,6 +978,41 @@ def _check_switch_config(switches, links, uplinks, devices, issues):
         if poe and poe.get("power_w") and poe.get("used_w", 0) > 0.9 * poe["power_w"]:
             _issue(issues, "warning", "%s uses %d of its %d W PoE budget"
                    % (sw["name"], poe["used_w"], poe["power_w"]), switch=sw["id"])
+
+
+def has_secondary(model):
+    """True if the network has a secondary (redundant) network."""
+    return bool(model) and (any(s.get("network") == "secondary" for s in model["switches"]) or
+                            any("secondary" in (d.get("networks") or [])
+                                for d in model["devices"]))
+
+
+def network_model(model, network):
+    """The model as the map shows it for one network ("primary" or "secondary"): that
+    network's switches and links, and the devices on it with their ports there. "both", or a
+    network with no secondary: the whole model."""
+    if not model or network not in ("primary", "secondary") or not has_secondary(model):
+        return model
+    keep = {s["id"] for s in model["switches"] if s.get("network") in (network, None)}
+    out = dict(model)
+    out["switches"] = [s for s in model["switches"] if s["id"] in keep]
+    out["links"] = [k for k in model["links"]
+                    if k["a"]["switch"] in keep and k["b"]["switch"] in keep]
+    devices = []
+    for d in model["devices"]:
+        nets = d.get("networks") or []
+        if (nets and network not in nets) or (not nets and network == "secondary"):
+            continue
+        devices.append(dict(d, attachments=[a for a in d["attachments"] if a["switch"] in keep
+                                            and a.get("network") in (network, None)]))
+    out["devices"] = devices
+    return out
+
+
+def primary_attachment(device):
+    """The port a device is on, on the primary network (or its first, if not known)."""
+    atts = device.get("attachments") or []
+    return next((a for a in atts if a.get("network") != "secondary"), atts[0] if atts else {})
 
 
 def by_id_name(items, item_id):

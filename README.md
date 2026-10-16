@@ -72,14 +72,16 @@ Getting around the map:
 
 | | |
 |---|---|
-| **Zoom to Fit** | The whole network (toolbar, the buttons at the bottom right of the map, or Ctrl+0; ⌘0 on a Mac) |
+| **Zoom to Fit** | The whole network (the buttons at the top right of the map, View menu, or Ctrl+0; ⌘0 on a Mac) |
 | **Zoom** | Pinch on a trackpad, or Ctrl + scroll (⌘ + scroll on a Mac): it zooms around the pointer. Or **−** / **+** |
 | **Move around** | Drag the map, scroll (two fingers on a trackpad; Shift + scroll for sideways), or the arrow keys |
+| **Right-click** | A device: rename, flash, copy its name / IP / MAC, open its web page, show it on the map, in Devices or on its switch's ports. A switch: its ports and VLANs, copy its address, open its web page. The map: zoom, find, rescan, export. Status: copy |
+| **Rename a device** | Right-click it on the map or in Devices, **Rename…** in Details, or F2: your own label, kept by the device's MAC address so it survives rescans and new IPs. Its own name stays in Details and Find; an empty label goes back to it |
 | **Find a device** | Ctrl+F (⌘F on a Mac): type part of a name, IP, MAC, model, maker or port; it jumps to the first match and tints the others. Enter for the next, Shift+Enter for the one before, Esc to close |
 
-At the bottom left: whether the computer is connected (green), scanning (amber) or not
-connected (red), and the **network card** being scanned; pick another there to scan it, or
-**…** for all the scan settings.
+At the bottom left: the **network card** being scanned (pick another there to scan it, or
+**…** for all the scan settings), then whether it's connected (green), scanning (amber) or not
+connected (red).
 
 **Scan → Scan Settings** chooses the network card, the managed switches to read, and what to
 look for; the app remembers them. **Rescan** scans again (F5; ⌘R on a Mac). **Flash** flashes
@@ -150,7 +152,14 @@ setting, an amplifier or a switch's configuration.
 - **Netgear M4250:** in the switch's web UI, add a read-only SNMP v1/v2 community (SNMP →
   Community Configuration) that allows the laptop's address, and keep LLDP on (the default). The VLANs, trunks and IGMP querier then show up in the Switches tab. Netgear doesn't
   publish an API for the M4250, so SNMP is how it's read; QoS / DSCP trust and EEE aren't shown.
-- **Redundant networks:** add the secondary network's switches too.
+- **Redundant networks (Dante and Milan primary / secondary):** give the laptop a network card
+  on each network, and add both networks' switches. The secondary is the card on 172.31.x
+  (Dante's default secondary range), or the one chosen in Scan Settings (`--secondary`). The
+  map then has **Primary | Secondary | Both** at its top left; Devices gets a Secondary column
+  and Details shows each port's network. Status warns when the two networks are cabled
+  together or meet on one switch (on the same VLAN), when a Milan device with redundancy is
+  seen on one network only, when a device is on the secondary only, and lists the devices on
+  the primary only.
 - **Unmanaged switches** between managed ones: the devices behind one show on the managed port
   it's plugged into, each in its own row.
 - **Device makers** come from the MAC address. With Wireshark or nmap installed the app uses

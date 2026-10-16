@@ -64,8 +64,8 @@ class LayoutTest(unittest.TestCase):
         self.assertTrue(all(c.parent in dist for h in dist for c in h.children))
 
     def test_switch_links_are_labelled(self):
-        lay = layout.build(topology.build(demo.raw()))
-        self.assertEqual([lb["text"] for lb in lay.labels], ["Gi1/0/9 ↔ Gi1/0/9  ·  1 Gb/s"])
+        lay = layout.build(topology.build(demo.raw()))  # a link on each network
+        self.assertEqual([lb["text"] for lb in lay.labels], ["Gi1/0/9 ↔ Gi1/0/9  ·  1 Gb/s"] * 2)
 
     def test_empty(self):
         model = topology.build(demo.raw())

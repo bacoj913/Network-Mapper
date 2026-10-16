@@ -534,15 +534,17 @@ class TopologyTest(unittest.TestCase):
 
     def test_devices_on_edge_ports_not_uplinks(self):
         amp = self.devices["AMP-MAIN-L"]["attachments"]
-        self.assertEqual([(a["switch"], a["if"]) for a in amp], [("sw-192-168-10-3", 3)])
+        self.assertEqual([(a["switch"], a["if"]) for a in amp],
+                         [("sw-192-168-10-3", 3), ("sw-172-31-10-3", 3)])
         console = self.devices["FOH-CONSOLE"]["attachments"]
-        self.assertEqual([(a["switch"], a["if"]) for a in console], [("sw-192-168-10-2", 1)])
+        self.assertEqual([(a["switch"], a["if"]) for a in console],
+                         [("sw-192-168-10-2", 1), ("sw-172-31-10-2", 1)])
 
     def test_one_switch_link_from_lldp(self):
-        self.assertEqual(len(self.model["links"]), 1)
-        link = self.model["links"][0]
-        self.assertEqual(link["source"], "lldp")
-        self.assertEqual((link["a"]["if"], link["b"]["if"]), (9, 9))
+        self.assertEqual(len(self.model["links"]), 2)  # one on each network
+        for link in self.model["links"]:
+            self.assertEqual(link["source"], "lldp")
+            self.assertEqual((link["a"]["if"], link["b"]["if"]), (9, 9))
 
     def test_clock_and_unica(self):
         self.assertEqual(self.devices["FOH-CONSOLE"]["clock"]["role"], "leader")
@@ -583,9 +585,9 @@ class TopologyTest(unittest.TestCase):
         for s in raw["switches"]:
             s["lldp"] = []
         model = topology.build(raw)
-        self.assertEqual([link["source"] for link in model["links"]], ["fdb"])
+        self.assertEqual([link["source"] for link in model["links"]], ["fdb", "fdb"])
         console = {d["name"]: d for d in model["devices"]}["FOH-CONSOLE"]
-        self.assertEqual([a["if"] for a in console["attachments"]], [1])
+        self.assertEqual([a["if"] for a in console["attachments"]], [1, 1])
 
 
 if __name__ == "__main__":
@@ -638,3 +640,70 @@ class RolesTest(unittest.TestCase):
                    "          0.0.0.0          0.0.0.0      192.168.1.1    192.168.1.50     25\n"
                    "        127.0.0.0        255.0.0.0         On-link         127.0.0.1    331\n")
         self.assertEqual(netif.parse_route_table(windows), ["192.168.1.1"])
+
+
+class RedundancyTest(unittest.TestCase):
+    """Primary and secondary (redundant) networks: the demo has both."""
+
+    def texts(self, raw):
+        return [i["text"] for i in topology.build(raw)["issues"]]
+
+    def test_networks(self):
+        model = topology.build(demo.raw())
+        nets = {s["name"]: s["network"] for s in model["switches"]}
+        self.assertEqual(nets, {"SW-FOH": "primary", "SW-STAGE": "primary",
+                                "SW-FOH-B": "secondary", "SW-STAGE-B": "secondary"})
+        devices = {d["name"]: d for d in model["devices"]}
+        self.assertEqual(devices["AMP-MAIN-L"]["networks"], ["primary", "secondary"])
+        self.assertEqual(devices["AMP-FILL"]["networks"], ["primary"])
+        self.assertEqual([d["name"] for d in model["devices"]].count("MILAN-AMP-1"), 1)
+        texts = [i["text"] for i in model["issues"]]
+        self.assertTrue(any(t.startswith("On the primary network only: AMP-FILL") for t in texts))
+        self.assertFalse(any("meet" in t or "cabled together" in t for t in texts))
+
+    def test_secondary_card_chosen_in_settings(self):
+        raw = demo.raw()
+        raw["interfaces"][1]["ip"] = "10.20.0.99"  # not Dante's 172.31 default
+        raw["interfaces"][1]["netmask"] = "255.255.0.0"
+        nets = topology.Networks(dict(raw, secondary_interface="en1"))
+        self.assertEqual((nets.of("10.20.3.4"), nets.of("192.168.10.31")),
+                         ("secondary", "primary"))
+        self.assertEqual(topology.Networks(raw).of("10.20.3.4"), "primary")
+
+    def test_networks_cabled_together(self):
+        raw = demo.raw()
+        foh, foh_b = raw["switches"][0], raw["switches"][2]
+        foh["lldp"].append({"local_if": 7, "chassis": foh_b["mac"], "port": "Gi1/0/10",
+                            "sys_name": "SW-FOH-B", "addresses": []})
+        self.assertTrue(any(t.startswith("Primary and secondary networks are cabled together")
+                            for t in self.texts(raw)))
+
+    def test_networks_meet_on_one_switch(self):
+        raw = demo.raw()
+        stage = raw["switches"][1]
+        stage["fdb"]["00:1d:c1:31:01:03"] = 10  # AMP-SUB's secondary port on SW-STAGE ...
+        stage["ports"][10]["pvid"] = 10  # ... on the primary's VLAN
+        self.assertTrue(any(t.startswith("Primary and secondary networks meet on SW-STAGE")
+                            for t in self.texts(raw)))
+        stage["ports"][10]["pvid"] = 30  # ... on a VLAN of its own: fine
+        self.assertFalse(any("meet on" in t for t in self.texts(raw)))
+
+    def test_milan_seen_on_one_network(self):
+        raw = demo.raw()
+        raw["avb"]["entities"].pop()  # the Milan amp's secondary interface
+        self.assertTrue(any(t.startswith("Milan redundancy, but seen on one network only: "
+                                         "MILAN-AMP-1") for t in self.texts(raw)))
+
+    def test_map_shows_one_network(self):
+        model = topology.build(demo.raw())
+        second = topology.network_model(model, "secondary")
+        self.assertEqual(sorted(s["name"] for s in second["switches"]),
+                         ["SW-FOH-B", "SW-STAGE-B"])
+        names = {d["name"] for d in second["devices"]}
+        self.assertIn("AMP-MAIN-L", names)
+        self.assertNotIn("AMP-FILL", names)
+        for d in second["devices"]:
+            self.assertTrue(all(a["network"] == "secondary" for a in d["attachments"]))
+        first = topology.network_model(model, "primary")
+        self.assertEqual(sorted(s["name"] for s in first["switches"]), ["SW-FOH", "SW-STAGE"])
+        self.assertIs(topology.network_model(model, "both"), model)

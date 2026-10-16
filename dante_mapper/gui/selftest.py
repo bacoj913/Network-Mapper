@@ -28,7 +28,7 @@ def _drawing_problems(win):
     lay = win.view.map.layout
     problems = (classic.check if isinstance(lay, classic.ClassicLayout) else layout.check)(lay)
     rows = win.view.map.rows
-    shown = {d["id"] for d in win.model["devices"]
+    shown = {d["id"] for d in topology.network_model(win.model, win.network_view)["devices"]
              if win.act_other.isChecked() or d["kind"] not in layout.HIDDEN_KINDS}
     missing = shown - set(rows)
     if missing:
@@ -91,6 +91,59 @@ def _try_navigation(app, win, report):
     if not view.can_pan() or bar.value() == start:
         problems.append("can't pan when zoomed in")
     win.find_bar.edit.setText("talkback")
+    return problems
+
+
+def _try_rename(app, win, report):
+    """Your own label for a device: on the map and in the table, kept by MAC, undone."""
+    problems = []
+    d = next(x for x in win.model["devices"] if x["name"] == "AMP-SUB")
+    win.set_label(d, "SUB LEFT")
+    renamed = win._device(d["id"])
+    rows = win.view.map.rows.get(d["id"])
+    in_table = any(win.devices_model.item(r, 0).text() == "SUB LEFT"
+                   for r in range(win.devices_model.rowCount()))
+    report["rename"] = [renamed["name"], renamed.get("original_name"), in_table]
+    if renamed["name"] != "SUB LEFT" or renamed.get("original_name") != "AMP-SUB" or \
+            not rows or rows.device["name"] != "SUB LEFT" or not in_table:
+        problems.append("rename didn't show: %s" % report["rename"])
+    win.set_label(renamed, "")  # back to its own name
+    if win._device(d["id"])["name"] != "AMP-SUB":
+        problems.append("rename couldn't be undone")
+    return problems
+
+
+def _try_menus(win, report):
+    """The right-click menus: what's in them."""
+    from PySide6.QtCore import QPoint
+    def items(menu):
+        return [a.text() for a in menu.actions() if a.text()]
+    d = next(x for x in win.model["devices"] if x["name"] == "AMP-MAIN-L")
+    device = items(win._device_menu(d["id"], QPoint(), show=False))
+    hub = items(win._hub_menu(win.model["switches"][0]["id"], QPoint(), show=False))
+    background = items(win._background_menu(QPoint(), show=False))
+    report["menus"] = {"device": device, "switch": hub, "map": background}
+    bar = {m.title().replace("&", ""): [a.text() for a in m.actions() if a.text()]
+           for m in (a.menu() for a in win.menuBar().actions()) if m}
+    report["menu_bar"] = list(bar)
+    problems = []
+    for menu, want in ((device, ["Rename…", "Flash Front Panel", "Copy IP Address",
+                                 "Show on Map"]),
+                       (hub, ["Ports and VLANs…", "Copy IP Address"]),
+                       (background, ["Zoom to Fit", "Find Device…", "Rescan"])):
+        missing = [w for w in want if not any(t.startswith(w) for t in menu)]
+        if missing:
+            problems.append("right-click menu without %s" % missing)
+    if list(bar) != ["File", "Edit", "Scan", "View", "Window", "Help"]:
+        problems.append("menu bar: %s" % list(bar))
+    for menu, want in (("File", ["Open Map…", "Open Recent", "Close Window", "Save Map",
+                                 "Save Map As…"]),
+                       ("Edit", ["Undo", "Copy", "Paste", "Select All", "Find"]),
+                       ("Window", ["Minimize", "Zoom", "Bring All to Front"]),
+                       ("Help", ["Network Mapper Help", "Keyboard Shortcuts"])):
+        missing = [w for w in want if w not in bar.get(menu, [])]
+        if missing:
+            problems.append("%s menu without %s" % (menu, missing))
     return problems
 
 
@@ -158,6 +211,8 @@ def run(app, options, png):
             problems.append("no text in the window (%d pixels)" % report["text_pixels"])
         _preview(win, "demo")
         problems += _try_navigation(app, win, report)
+        problems += _try_rename(app, win, report)
+        problems += _try_menus(win, report)
         win.grab().save(png.replace(".png", "-find.png"))
         win.find_bar.close_bar()
         win.view.fit()

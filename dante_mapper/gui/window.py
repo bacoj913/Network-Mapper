@@ -16,12 +16,15 @@ import sys
 import threading
 import time
 
-from PySide6.QtCore import QEvent, QSettings, QSize, QSortFilterProxyModel, Qt, QTimer, Signal
-from PySide6.QtGui import (QAction, QColor, QIcon, QImage, QKeySequence, QPainter, QPixmap,
-                           QStandardItem, QStandardItemModel)
-from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QDialog,
+from PySide6.QtCore import (QEvent, QSettings, QSize, QSortFilterProxyModel, Qt, QTimer, QUrl,
+                            Signal)
+from PySide6.QtGui import (QAction, QColor, QDesktopServices, QIcon, QImage, QKeySequence,
+                           QPainter, QPixmap, QStandardItem, QStandardItemModel)
+from PySide6.QtWidgets import (QAbstractItemView, QApplication, QButtonGroup, QCheckBox,
+                               QDialog,
                                QDialogButtonBox, QDockWidget, QDoubleSpinBox, QFileDialog,
-                               QFormLayout, QFrame, QHBoxLayout, QLabel, QLineEdit,
+                               QFormLayout, QFrame, QHBoxLayout, QInputDialog, QLabel,
+                               QLineEdit, QMenu,
                                QListWidget, QListWidgetItem, QMainWindow, QMessageBox,
                                QPlainTextEdit, QProgressBar, QPushButton, QComboBox, QTabWidget,
                                QTableView, QTextBrowser, QToolBar, QToolButton, QVBoxLayout,
@@ -31,6 +34,7 @@ from .. import __version__, engine, layout as L, netif, topology
 from . import mapview, switches, theme
 
 APP_NAME = "Network Mapper"
+HELP_URL = "https://github.com/bacoj913/Network-Mapper"
 KIND_NAMES = {"dante": "Dante", "amplifier": "Amplifier", "avb": "AVB", "other": "Other",
               "network": "Network gear",
               "group": "Group", "self": "This computer"}
@@ -224,7 +228,8 @@ class FindBar(QFrame):
 
 def device_text(device, switch_names):
     """Everything a device can be found by, lower case."""
-    parts = [device["name"], device.get("manufacturer"), device.get("model"), device.get("role")]
+    parts = [device["name"], device.get("original_name"), device.get("manufacturer"),
+             device.get("model"), device.get("role")]
     parts += device.get("ips") or []
     parts += device.get("macs") or []
     for a in device.get("attachments") or []:
@@ -254,10 +259,11 @@ class MainWindow(QMainWindow):
                 self.options[key] = value
         self.dark = self.settings.value("dark", True, type=bool)
         self.engine = None
-        self.model = None
+        self.model = self.raw_model = None
         self.generation = -1
         self.selected = None  # ("device"|"hub"|"flow", id)
         self.source = None  # path of an opened map, when showing one
+        self.saved_path = None  # where Save writes: the map opened or last saved
         self.first_fit = True
         self.setWindowTitle(APP_NAME)
         self.resize(1440, 900)
@@ -282,12 +288,41 @@ class MainWindow(QMainWindow):
         self.view.deviceClicked.connect(lambda i: self.select("device", i))
         self.view.hubClicked.connect(lambda i: self.select("hub", i))
         self.view.backgroundClicked.connect(lambda: self.select(None, None))
+        self.view.deviceMenu.connect(self._device_menu)
+        self.view.hubMenu.connect(self._hub_menu)
+        self.view.backgroundMenu.connect(self._background_menu)
         self.view.reshaped.connect(self._redraw)  # the window changed shape: fill it again
         self.find_bar = FindBar(self.view)
         self.find_bar.changed.connect(self._find)
         self.find_bar.step.connect(self._find_step)
         self.find_bar.closed.connect(self._find_closed)
         self.view.set_overlay(self.find_bar)
+        # Primary | Secondary | Both: which network the map shows, when there's a secondary.
+        self.net_switch = QFrame(self.view)
+        self.net_switch.setFrameShape(QFrame.StyledPanel)
+        self.net_switch.setAutoFillBackground(True)
+        row = QHBoxLayout(self.net_switch)
+        row.setContentsMargins(3, 3, 3, 3)
+        row.setSpacing(2)
+        self.net_buttons = {}
+        group = QButtonGroup(self.net_switch)
+        self.network_view = self.settings.value("network_view", "primary")
+        for key, text, tip in (("primary", "Primary", "The primary network"),
+                               ("secondary", "Secondary", "The secondary (redundant) network"),
+                               ("both", "Both", "Both networks, each device once")):
+            button = QToolButton()
+            button.setText(text)
+            button.setToolTip(tip)
+            button.setCheckable(True)
+            button.setAutoRaise(True)
+            button.setFocusPolicy(Qt.NoFocus)
+            button.setChecked(key == self.network_view)
+            button.clicked.connect(lambda _=False, k=key: self.show_network(k))
+            group.addButton(button)
+            row.addWidget(button)
+            self.net_buttons[key] = button
+        self.net_switch.hide()
+        self.view.set_overlay_left(self.net_switch)
         self.find_matches, self.find_at = [], -1
 
         self.devices_model = QStandardItemModel()
@@ -298,6 +333,11 @@ class MainWindow(QMainWindow):
         self.devices_table = self._table(self.devices_proxy)
         self.devices_table.clicked.connect(self._device_row_clicked)
         self.devices_table.doubleClicked.connect(self._device_row_double_clicked)
+        self.devices_table.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.devices_table.customContextMenuRequested.connect(
+            lambda pos: self._device_menu(
+                self.devices_table.indexAt(pos).data(Qt.UserRole),
+                self.devices_table.viewport().mapToGlobal(pos)))
         self.search = QLineEdit()
         self.search.setPlaceholderText("Search devices: name, model, IP, MAC, switch…")
         self.search.setClearButtonEnabled(True)
@@ -315,6 +355,7 @@ class MainWindow(QMainWindow):
         self.flows_table.clicked.connect(self._flow_row_clicked)
 
         self.switches_page = switches.SwitchesPage(self._table)
+        self.switches_page.deviceMenu.connect(self._device_menu)
         self.switches_page.deviceActivated.connect(
             lambda i: (self.tabs.setCurrentWidget(self.view), self.select("device", i, True)))
 
@@ -330,6 +371,8 @@ class MainWindow(QMainWindow):
         self.issues.setWordWrap(True)
         self.issues.setAlternatingRowColors(True)
         self.issues.itemClicked.connect(self._issue_clicked)
+        self.issues.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.issues.customContextMenuRequested.connect(self._issues_menu)
         dock = QDockWidget("Status", self)
         dock.setObjectName("status")
         dock.setWidget(self.issues)
@@ -356,8 +399,8 @@ class MainWindow(QMainWindow):
         self.busy.setMaximumWidth(120)
         self.busy.setMaximumHeight(12)
         self.busy.hide()
-        # Bottom left: the connection, and the network card the scan uses (pick another to
-        # scan that one; … opens Scan Settings).
+        # Bottom left: the network card the scan uses (pick another to scan that one; …
+        # opens Scan Settings), then the connection.
         self.conn_dot = QLabel()
         self.conn_label = QLabel()
         self.iface_box = QComboBox()
@@ -369,11 +412,12 @@ class MainWindow(QMainWindow):
         more.setToolTip("Scan Settings")
         more.setAutoRaise(True)
         more.clicked.connect(self.edit_settings)
-        self.statusBar().addWidget(self.conn_dot)
-        self.statusBar().addWidget(self.conn_label)
-        self.statusBar().addWidget(QLabel("   Network card:"))
+        self.statusBar().addWidget(QLabel(" Network card:"))
         self.statusBar().addWidget(self.iface_box)
         self.statusBar().addWidget(more)
+        self.statusBar().addWidget(QLabel("  "))
+        self.statusBar().addWidget(self.conn_dot)
+        self.statusBar().addWidget(self.conn_label)
         self.statusBar().addWidget(self.mode_label)
         self.mode_label.setStyleSheet("color: gray; padding-left: 8px")
         self.statusBar().addPermanentWidget(self.scan_label)
@@ -445,16 +489,67 @@ class MainWindow(QMainWindow):
         self.act_flash = a("Flash", self.flash, "Ctrl+I",
                            tip="Flash the selected device's front panel (Ctrl+I)")
         self.act_flash.setEnabled(False)
+        self.act_rename = a("Rename Device…", self.rename, "F2",
+                            tip="Give the selected device your own label (F2)")
+        self.act_rename.setEnabled(False)
         self.act_log = a("Scan Log", self.show_log)
         self.act_about = a("About Network Mapper", self.about)
         self.act_about.setMenuRole(QAction.AboutRole)
 
+        # More actions, for a full menu bar (on a Mac: the app menu gets About, Settings and
+        # Quit by their roles, and Hide, Hide Others and Services from the system).
+        self.act_settings.setMenuRole(QAction.PreferencesRole)
+        self.act_rescan.setShortcuts([QKeySequence.Refresh, QKeySequence("Ctrl+R")])
+        self.act_close = a("Close Window", self.close, QKeySequence.Close)
+        self.act_save.setText("Save Map")
+        self.act_save_as = a("Save Map As…", lambda: self.save_map(ask=True), QKeySequence.SaveAs)
+        self.act_find_next = a("Find Next", lambda: self._find_again(1), QKeySequence.FindNext)
+        self.act_find_prev = a("Find Previous", lambda: self._find_again(-1),
+                               QKeySequence.FindPrevious)
+        self.act_undo = a("Undo", lambda: self._edit("undo"), QKeySequence.Undo)
+        self.act_redo = a("Redo", lambda: self._edit("redo"), QKeySequence.Redo)
+        self.act_cut = a("Cut", lambda: self._edit("cut"), QKeySequence.Cut)
+        self.act_copy = a("Copy", lambda: self._edit("copy"), QKeySequence.Copy)
+        self.act_paste = a("Paste", lambda: self._edit("paste"), QKeySequence.Paste)
+        self.act_select_all = a("Select All", lambda: self._edit("selectAll"),
+                                QKeySequence.SelectAll)
+        self.act_full = a("Enter Full Screen", self._toggle_full_screen, QKeySequence.FullScreen)
+        self.act_minimize = a("Minimize", self.showMinimized, "Ctrl+M")
+        self.act_zoom_window = a("Zoom", self._zoom_window)
+        self.act_front = a("Bring All to Front", lambda: (self.showNormal() if
+                                                          self.isMinimized() else None,
+                                                          self.raise_(), self.activateWindow()))
+        self.act_help = a("Network Mapper Help", lambda: QDesktopServices.openUrl(QUrl(HELP_URL)),
+                          QKeySequence.HelpContents)
+        self.act_keys = a("Keyboard Shortcuts", self.show_shortcuts)
+        self.act_report = a("Report a Problem…",
+                            lambda: QDesktopServices.openUrl(QUrl(HELP_URL + "/issues")))
+
         bar = self.menuBar()
         m = bar.addMenu("&File")
-        for act in (self.act_open, self.act_save, self.act_export):
-            m.addAction(act)
+        m.addAction(self.act_open)
+        self.recent_menu = m.addMenu("Open Recent")
+        self.recent_menu.aboutToShow.connect(self._fill_recent)
+        m.addSeparator()
+        m.addAction(self.act_close)
+        m.addAction(self.act_save)
+        m.addAction(self.act_save_as)
+        m.addSeparator()
+        m.addAction(self.act_export)
         m.addSeparator()
         m.addAction(self.act_quit)
+        m = bar.addMenu("&Edit")
+        for act in (self.act_undo, self.act_redo):
+            m.addAction(act)
+        m.addSeparator()
+        for act in (self.act_cut, self.act_copy, self.act_paste, self.act_select_all):
+            m.addAction(act)
+        m.addSeparator()
+        find = m.addMenu("Find")
+        for act in (self.act_find, self.act_find_next, self.act_find_prev):
+            find.addAction(act)
+        m.addSeparator()
+        m.addAction(self.act_rename)
         m = bar.addMenu("&Scan")
         m.addAction(self.act_rescan)
         m.addAction(self.act_settings)
@@ -462,7 +557,19 @@ class MainWindow(QMainWindow):
         m.addAction(self.act_flash)
         m.addAction(self.act_log)
         m = bar.addMenu("&View")
-        m.addAction(self.act_find)
+        self.tab_actions = []
+        for i, name in enumerate(("Network", "Devices", "Flows", "Switches")):
+            act = a(name, lambda _=False, i=i: self.tabs.setCurrentIndex(i), "Ctrl+%d" % (i + 1))
+            m.addAction(act)
+            self.tab_actions.append(act)
+        m.addSeparator()
+        self.net_actions = {}
+        for key, text in (("primary", "Primary Network"), ("secondary", "Secondary Network"),
+                          ("both", "Both Networks")):
+            act = a(text, lambda _=False, k=key: self.show_network(k), checkable=True,
+                    checked=key == self.settings.value("network_view", "primary"))
+            m.addAction(act)
+            self.net_actions[key] = act
         m.addSeparator()
         for act in (self.act_fit, self.act_zoom_in, self.act_zoom_out):
             m.addAction(act)
@@ -470,9 +577,21 @@ class MainWindow(QMainWindow):
         for act in (self.act_other, self.act_flows, self.act_labels, self.act_dark):
             m.addAction(act)
         m.addSeparator()
+        self.panels_menu = m
         m.addAction(self.status_dock.toggleViewAction())
         m.addAction(self.details_dock.toggleViewAction())
+        self.toolbar_slot = m.addSeparator()
+        m.addAction(self.act_full)
+        m = bar.addMenu("&Window")
+        for act in (self.act_minimize, self.act_zoom_window):
+            m.addAction(act)
+        m.addSeparator()
+        m.addAction(self.act_front)
         m = bar.addMenu("&Help")
+        m.addAction(self.act_help)
+        m.addAction(self.act_keys)
+        m.addAction(self.act_report)
+        m.addSeparator()
         m.addAction(self.act_about)
 
         tb = QToolBar("Toolbar")
@@ -487,14 +606,16 @@ class MainWindow(QMainWindow):
         for act in (self.act_rescan, self.act_settings):
             tb.addAction(act)
         tb.addSeparator()
-        for act in (self.act_fit, self.act_zoom_in, self.act_zoom_out, self.act_find):
-            tb.addAction(act)
+        tb.addAction(self.act_find)  # zoom: the buttons at the map's top right, and View
         tb.addSeparator()
         for act in (self.act_other, self.act_flows, self.act_labels):
             tb.addAction(act)
         tb.addSeparator()
         tb.addAction(self.act_flash)
         self.addToolBar(Qt.TopToolBarArea, tb)
+        show = tb.toggleViewAction()
+        show.setText("Show Toolbar")
+        self.panels_menu.insertAction(self.toolbar_slot, show)
 
     def apply_theme(self):
         app = QApplication.instance()
@@ -633,7 +754,8 @@ class MainWindow(QMainWindow):
     # --- showing a map --------------------------------------------------------------------
 
     def set_model(self, model):
-        self.model = model
+        self.raw_model = model  # as scanned; self.model has your own labels on it
+        self.model = self._labelled(model)
         self._redraw(fit=self.first_fit)
         self.first_fit = False
         self._fill_devices()
@@ -650,7 +772,9 @@ class MainWindow(QMainWindow):
         self.settings.setValue("show_labels", self.act_labels.isChecked())
         self.settings.setValue("show_flows", self.act_flows.isChecked())
         aspect = self.view.aspect()
-        self.view.map.show_model(self.model, self.colors, show_other=self.act_other.isChecked(),
+        self.net_switch.setVisible(topology.has_secondary(self.model))
+        self.view.map.show_model(topology.network_model(self.model, self.network_view),
+                                 self.colors, show_other=self.act_other.isChecked(),
                                  show_labels=self.act_labels.isChecked(),
                                  show_flows=self.act_flows.isChecked(), aspect=aspect)
         self.view.laid_out_for = aspect
@@ -663,12 +787,15 @@ class MainWindow(QMainWindow):
     def _fill_devices(self):
         m = self.devices_model
         m.clear()
+        redundant = topology.has_secondary(self.model)
         m.setHorizontalHeaderLabels(["Name", "Type", "Model", "IP", "MAC", "Switch", "Port",
-                                     "VLAN", "Speed", "Channels", "Rate", "Clock", "Power"])
+                                     "VLAN", "Speed"] + (["Secondary"] if redundant else []) +
+                                    ["Channels", "Rate", "Clock", "Power"])
         switches = {s["id"]: s["name"] for s in self.model["switches"]}
         severity = self._severity()
         for d in self.model["devices"]:
-            a = d["attachments"][0] if d["attachments"] else {}
+            a = topology.primary_attachment(d)
+            second = next((x for x in d["attachments"] if x.get("network") == "secondary"), None)
             clock = d.get("clock") or {}
             u = d.get("unica") or {}
             power = "Standby" if u.get("standby") is True else "On" if u.get("standby") is \
@@ -680,6 +807,9 @@ class MainWindow(QMainWindow):
                 ", ".join(d.get("ips") or []), ", ".join(d.get("macs") or []),
                 switches.get(a.get("switch"), ""), a.get("port") or "",
                 _vlan_text(a), L.speed_text(a.get("speed")),
+            ] + ([("%s %s" % (switches.get(second["switch"], ""), second["port"])) if second
+                  else ("seen" if "secondary" in (d.get("networks") or []) else "")]
+                 if redundant else []) + [
                 "%s × %s" % (d["tx_count"], d["rx_count"]) if d.get("tx_count") is not None
                 else "",
                 str(d["sample_rate"]) if d.get("sample_rate") else "",
@@ -746,6 +876,7 @@ class MainWindow(QMainWindow):
     def select(self, kind, item_id, center=False):
         self.selected = (kind, item_id) if kind else None
         self.act_flash.setEnabled(False)
+        self.act_rename.setEnabled(False)
         if not self.model or not kind:
             self.details.show_html("Nothing selected", "<p style='color:%s'>Click a device, "
                                    "a switch or a flow.</p>" % self.colors["muted"].name())
@@ -757,6 +888,7 @@ class MainWindow(QMainWindow):
                 return self.select(None, None)
             can_flash = bool(d.get("identify"))
             self.act_flash.setEnabled(can_flash)
+            self.act_rename.setEnabled(True)
             self.details.show_html(d["name"], self._device_html(d), flash=can_flash)
             if center:
                 self.view.center_on(item_id)
@@ -815,9 +947,177 @@ class MainWindow(QMainWindow):
         self.tabs.setCurrentWidget(self.switches_page)
         self.select("hub", switch_id)
 
+    # --- your own labels for devices -------------------------------------------------------
+
+    @staticmethod
+    def label_key(device):
+        """What a label is kept by: the device's first MAC (stays the same across rescans and
+        new IPs), else its own name."""
+        macs = device.get("macs") or []
+        return macs[0].lower() if macs else "name:" + (device.get("original_name") or
+                                                       device["name"])
+
+    def labels(self):
+        try:
+            return json.loads(self.settings.value("labels") or "{}")
+        except (TypeError, ValueError):
+            return {}
+
+    def _labelled(self, model):
+        """The model with your labels as the devices' names (their own kept as original_name)."""
+        if not model:
+            return model
+        labels = self.labels()
+        if not labels:
+            return model
+        model = dict(model)
+        names = {}
+        devices = []
+        for d in model["devices"]:
+            label = labels.get(self.label_key(d))
+            if label and label != d["name"]:
+                d = dict(d, name=label, original_name=d["name"])
+                names[d["id"]] = label
+            devices.append(d)
+        model["devices"] = devices
+        model["flows"] = [dict(f, tx_name=names.get(f["tx"], f["tx_name"]),
+                               rx_name=names.get(f["rx"], f["rx_name"])) for f in model["flows"]]
+        return model
+
+    def rename(self, device_id=None):
+        """Give a device your own label; an empty one goes back to the device's own name."""
+        if not device_id:
+            if not self.selected or self.selected[0] != "device":
+                return
+            device_id = self.selected[1]
+        d = self._device(device_id)
+        if not d:
+            return
+        own = d.get("original_name") or d["name"]
+        text, ok = QInputDialog.getText(
+            self, "Rename Device", "Your label for %s (empty: its own name):" % own,
+            QLineEdit.Normal, d["name"] if d.get("original_name") else "")
+        if not ok:
+            return
+        self.set_label(d, text.strip())
+
+    def set_label(self, device, text):
+        labels = self.labels()
+        key = self.label_key(device)
+        if text and text != (device.get("original_name") or device["name"]):
+            labels[key] = text
+        else:
+            labels.pop(key, None)
+        self.settings.setValue("labels", json.dumps(labels))
+        self.set_model(self.raw_model)
+
+    # --- right-click menus ------------------------------------------------------------------
+
+    @staticmethod
+    def _copy(text):
+        QApplication.clipboard().setText(text)
+
+    @staticmethod
+    def _open_web(ip):
+        QDesktopServices.openUrl(QUrl("http://%s/" % ip))
+
+    def _device_menu(self, device_id, pos, show=True):
+        d = self._device(device_id)
+        if not d:
+            return
+        self.select("device", device_id)
+        menu = QMenu(self)
+        menu.addAction("Rename…", lambda: self.rename(device_id))
+        if d.get("original_name"):
+            menu.addAction("Back to “%s”" % d["original_name"], lambda: self.set_label(d, ""))
+        flash = menu.addAction("Flash Front Panel", self.flash)
+        flash.setEnabled(bool(d.get("identify")))
+        menu.addSeparator()
+        menu.addAction("Copy Name", lambda: self._copy(d["name"]))
+        ips, macs = d.get("ips") or [], d.get("macs") or []
+        if ips:
+            menu.addAction("Copy IP Address" + ("es" if len(ips) > 1 else ""),
+                           lambda: self._copy(", ".join(ips)))
+        if macs:
+            menu.addAction("Copy MAC Address" + ("es" if len(macs) > 1 else ""),
+                           lambda: self._copy(", ".join(macs)))
+        if ips:
+            menu.addSeparator()
+            for ip in ips:
+                menu.addAction("Open Web Page (%s)" % ip, lambda ip=ip: self._open_web(ip))
+        menu.addSeparator()
+        on_map = menu.addAction("Show on Map", lambda: (self.tabs.setCurrentWidget(self.view),
+                                                        self.select("device", device_id, True)))
+        on_map.setEnabled(device_id in self.view.map.rows)
+        menu.addAction("Show in Devices", lambda: self._show_in_devices(device_id))
+        if d["attachments"]:
+            menu.addAction("Show Its Switch Port", lambda: self.show_switch(
+                topology.primary_attachment(d)["switch"]))
+        return menu.exec(pos) if show else menu
+
+    def _show_in_devices(self, device_id):
+        self.tabs.setCurrentIndex(1)
+        self.search.clear()
+        for row in range(self.devices_proxy.rowCount()):
+            index = self.devices_proxy.index(row, 0)
+            if index.data(Qt.UserRole) == device_id:
+                self.devices_table.selectRow(row)
+                self.devices_table.scrollTo(index)
+                break
+
+    def _hub_menu(self, hub_id, pos, show=True):
+        if hub_id == "__net":
+            return self._background_menu(pos, show)
+        s = next((x for x in self.model["switches"] if x["id"] == hub_id), None)
+        if not s:
+            return
+        self.select("hub", hub_id)
+        menu = QMenu(self)
+        menu.addAction("Ports and VLANs…", lambda: self.show_switch(hub_id))
+        menu.addSeparator()
+        menu.addAction("Copy Name", lambda: self._copy(s["name"]))
+        menu.addAction("Copy IP Address", lambda: self._copy(s["ip"]))
+        if s.get("mac"):
+            menu.addAction("Copy MAC Address", lambda: self._copy(s["mac"]))
+        menu.addSeparator()
+        menu.addAction("Open Web Page (%s)" % s["ip"], lambda: self._open_web(s["ip"]))
+        return menu.exec(pos) if show else menu
+
+    def _background_menu(self, pos, show=True):
+        menu = QMenu(self)
+        for act in (self.act_fit, self.act_zoom_in, self.act_zoom_out):
+            menu.addAction(act)
+        menu.addSeparator()
+        menu.addAction(self.act_find)
+        menu.addAction(self.act_rescan)
+        menu.addSeparator()
+        menu.addAction(self.act_export)
+        return menu.exec(pos) if show else menu
+
+    def _issues_menu(self, pos):
+        item = self.issues.itemAt(pos)
+        menu = QMenu(self)
+        if item:
+            menu.addAction("Copy", lambda: self._copy(item.text()))
+        menu.addAction("Copy All", lambda: self._copy("\n".join(
+            self.issues.item(i).text() for i in range(self.issues.count()))))
+        menu.exec(self.issues.viewport().mapToGlobal(pos))
+
     def _link_clicked(self, link):
-        if link.startswith("switch:"):
+        if link.startswith("rename:"):
+            self.rename(link[len("rename:"):])
+        elif link.startswith("switch:"):
             self.show_switch(link[len("switch:"):])
+
+    def show_network(self, network):
+        """Show the primary or the secondary network on the map, or both."""
+        self.network_view = network
+        self.settings.setValue("network_view", network)
+        for key, button in self.net_buttons.items():
+            button.setChecked(key == network)
+        for key, act in self.net_actions.items():
+            act.setChecked(key == network)
+        self._redraw(fit=True)
 
     # --- find (Ctrl/Cmd+F) -----------------------------------------------------------------
 
@@ -909,12 +1209,15 @@ class MainWindow(QMainWindow):
         if d["kind"] == "self":
             chips.append(self._chip("The computer running this map", S["self"]))
         switches = {s["id"]: s["name"] for s in self.model["switches"]}
-        ports = "<br>".join("%s %s%s%s" % (
+        redundant = topology.has_secondary(self.model)
+        ports = "<br>".join("%s%s %s%s%s" % (
+            ("%s: " % (a.get("network") or "?").capitalize()) if redundant else "",
             esc(switches.get(a["switch"], a["switch"])), esc(a["port"]),
             " · " + L.speed_text(a["speed"]) if a.get("speed") else "",
             " · <span style='color:%s'>%d errors</span>" % (S["error"], a["in_errors"])
             if a.get("in_errors") else "") for a in d["attachments"])
         rows = [
+            ("Own name", esc(d["original_name"]) if d.get("original_name") else ""),
             ("Type", esc(d.get("role") or "")),
             ("Model", esc(" ".join(x for x in (d.get("manufacturer"), d.get("model")) if x))),
             ("Host", esc(d.get("host") or "")),
@@ -949,7 +1252,9 @@ class MainWindow(QMainWindow):
         if d.get("errors"):
             rows.append(("Errors", "<span style='color:%s'>%s</span>" % (
                 S["error"], esc("; ".join(d["errors"])))))
-        html = "<p>%s</p>%s" % ("".join(chips), self._kv(rows))
+        html = "<p>%s</p>%s<p><a href='rename:%s'>%s</a></p>" % (
+            "".join(chips), self._kv(rows), esc(d["id"]),
+            "Change your label…" if d.get("original_name") else "Rename…")
         sends = [f for f in self.model["flows"] if f["tx"] == d["id"]]
         if sends:
             html += "<h4>Sends to</h4>" + "<br>".join(
@@ -1076,20 +1381,111 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, APP_NAME, "Couldn't open %s:\n%s" % (path, err))
             return
         self.source = path
+        self.saved_path = path
+        self._add_recent(path)
         self.first_fit = True
         self.set_model(model)
         self.scan_label.setText("%s  ·  %s" % (os.path.basename(path), self._summary(model)))
         self.busy.hide()
 
-    def save_map(self):
+    def save_map(self, ask=False):
+        """Save the map: to the file it came from or was last saved to (Save), or a new one
+        (Save As, or the first time)."""
         if not self.model:
             return
-        name = "network-map-%s.json" % time.strftime(
-            "%Y-%m-%d-%H%M", time.localtime(self.model.get("generated") or time.time()))
-        path, _ = QFileDialog.getSaveFileName(self, "Save Map", name, "Network maps (*.json)")
+        path = self.saved_path if not ask else None
+        if not path:
+            name = self.saved_path or "network-map-%s.json" % time.strftime(
+                "%Y-%m-%d-%H%M", time.localtime(self.model.get("generated") or time.time()))
+            path, _ = QFileDialog.getSaveFileName(self, "Save Map As" if ask else "Save Map",
+                                                  name, "Network maps (*.json)")
         if path:
             with open(path, "w") as f:
                 json.dump(self.model, f, indent=1)
+            self.saved_path = path
+            self._add_recent(path)
+
+    # --- recent maps, edit commands, window ----------------------------------------------
+
+    def _add_recent(self, path):
+        recent = [p for p in self._recent() if p != path]
+        self.settings.setValue("recent", json.dumps([path] + recent[:9]))
+
+    def _recent(self):
+        try:
+            return [p for p in json.loads(self.settings.value("recent") or "[]")
+                    if isinstance(p, str)]
+        except (TypeError, ValueError):
+            return []
+
+    def _fill_recent(self):
+        self.recent_menu.clear()
+        recent = [p for p in self._recent() if os.path.exists(p)]
+        for path in recent:
+            self.recent_menu.addAction(os.path.basename(path),
+                                       lambda p=path: self.show_file(p)).setToolTip(path)
+        if recent:
+            self.recent_menu.addSeparator()
+        clear = self.recent_menu.addAction("Clear Menu",
+                                           lambda: self.settings.setValue("recent", "[]"))
+        clear.setEnabled(bool(recent))
+
+    def _edit(self, command):
+        """Undo, Cut, Copy, … on whatever has the keyboard: a text box does it itself. Copy
+        with a device selected and no text box: the device's name, IPs and MACs."""
+        widget = QApplication.focusWidget()
+        if widget is not None and hasattr(widget, command) and \
+                not isinstance(widget, (QTableView, mapview.MapView)):
+            getattr(widget, command)()
+        elif command == "copy" and isinstance(widget, QTableView) and \
+                widget.currentIndex().isValid():
+            row = widget.currentIndex().row()
+            model = widget.model()
+            self._copy("\t".join(str(model.index(row, c).data() or "")
+                                  for c in range(model.columnCount())))
+        elif command == "copy" and self.selected and self.selected[0] == "device":
+            d = self._device(self.selected[1])
+            if d:
+                self._copy("\t".join([d["name"], ", ".join(d.get("ips") or []),
+                                      ", ".join(d.get("macs") or [])]))
+
+    def _find_again(self, step):
+        if not self.find_bar.isVisible() or not self.find_matches:
+            self.find()
+        else:
+            self._find_step(step)
+
+    def _toggle_full_screen(self):
+        if self.isFullScreen():
+            self.showNormal()
+        else:
+            self.showFullScreen()
+
+    def changeEvent(self, event):
+        if event.type() == QEvent.WindowStateChange and hasattr(self, "act_full"):
+            self.act_full.setText("Exit Full Screen" if self.isFullScreen() else
+                                  "Enter Full Screen")
+        super().changeEvent(event)
+
+    def _zoom_window(self):
+        if self.isMaximized():
+            self.showNormal()
+        else:
+            self.showMaximized()
+
+    def show_shortcuts(self):
+        mac = sys.platform == "darwin"
+        rows = []
+        for act in self.findChildren(QAction):
+            keys = act.shortcut().toString(QKeySequence.NativeText)
+            if keys and act.text():
+                rows.append((act.text().replace("&", ""), keys))
+        rows.sort()
+        html = "<table cellspacing=6>%s</table>" % "".join(
+            "<tr><td>%s</td><td><b>%s</b></td></tr>" % (esc(t), esc(k)) for t, k in rows)
+        html += "<p>Zoom: pinch, or %s + scroll. Move around: drag or scroll.</p>" % (
+            "⌘" if mac else "Ctrl")
+        QMessageBox.information(self, "Keyboard Shortcuts", html)
 
     def export_picture(self):
         if not self.model:
