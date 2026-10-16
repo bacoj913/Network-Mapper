@@ -3,7 +3,7 @@ links. Positions come from layout.py; this only draws them and handles the mouse
 
 import math
 
-from PySide6.QtCore import QEvent, QPointF, QRectF, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QPoint, QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QBrush, QFont, QFontMetrics, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import (QFrame, QGraphicsItem, QGraphicsScene, QGraphicsSimpleTextItem,
                                QGraphicsView, QHBoxLayout, QToolButton)
@@ -348,6 +348,7 @@ class MapScene(QGraphicsScene):
 class MapView(QGraphicsView):
     reshaped = Signal()  # the window's shape changed enough to lay the map out again
     deviceClicked = Signal(str)
+    deviceMenu = Signal(str, QPoint)  # right-click on a device: its id, where (on screen)
     hubClicked = Signal(str)
     backgroundClicked = Signal()
 
@@ -513,6 +514,13 @@ class MapView(QGraphicsView):
                 self.scale(0.9, 0.9)
                 self.make_room()
             self.centerOn(row.rect.center())
+
+    def contextMenuEvent(self, event):
+        scene_pos = self.mapToScene(event.pos())
+        for item in self.map.items(scene_pos):
+            if isinstance(item, RowItem):
+                self.deviceMenu.emit(item.device["id"], event.globalPos())
+                return
 
     def mousePressEvent(self, event):
         self._press = event.position()

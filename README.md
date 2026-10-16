@@ -75,11 +75,12 @@ Getting around the map:
 | **Zoom to Fit** | The whole network (toolbar, the buttons at the bottom right of the map, or Ctrl+0; ⌘0 on a Mac) |
 | **Zoom** | Pinch on a trackpad, or Ctrl + scroll (⌘ + scroll on a Mac): it zooms around the pointer. Or **−** / **+** |
 | **Move around** | Drag the map, scroll (two fingers on a trackpad; Shift + scroll for sideways), or the arrow keys |
+| **Rename a device** | Right-click it on the map or in Devices, **Rename…** in Details, or F2: your own label, kept by the device's MAC address so it survives rescans and new IPs. Its own name stays in Details and Find; an empty label goes back to it |
 | **Find a device** | Ctrl+F (⌘F on a Mac): type part of a name, IP, MAC, model, maker or port; it jumps to the first match and tints the others. Enter for the next, Shift+Enter for the one before, Esc to close |
 
-At the bottom left: whether the computer is connected (green), scanning (amber) or not
-connected (red), and the **network card** being scanned; pick another there to scan it, or
-**…** for all the scan settings.
+At the bottom left: the **network card** being scanned (pick another there to scan it, or
+**…** for all the scan settings), then whether it's connected (green), scanning (amber) or not
+connected (red).
 
 **Scan → Scan Settings** chooses the network card, the managed switches to read, and what to
 look for; the app remembers them. **Rescan** scans again (F5; ⌘R on a Mac). **Flash** flashes

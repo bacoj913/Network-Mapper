@@ -21,7 +21,8 @@ from PySide6.QtGui import (QAction, QColor, QIcon, QImage, QKeySequence, QPainte
                            QStandardItem, QStandardItemModel)
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QDialog,
                                QDialogButtonBox, QDockWidget, QDoubleSpinBox, QFileDialog,
-                               QFormLayout, QFrame, QHBoxLayout, QLabel, QLineEdit,
+                               QFormLayout, QFrame, QHBoxLayout, QInputDialog, QLabel,
+                               QLineEdit, QMenu,
                                QListWidget, QListWidgetItem, QMainWindow, QMessageBox,
                                QPlainTextEdit, QProgressBar, QPushButton, QComboBox, QTabWidget,
                                QTableView, QTextBrowser, QToolBar, QToolButton, QVBoxLayout,
@@ -224,7 +225,8 @@ class FindBar(QFrame):
 
 def device_text(device, switch_names):
     """Everything a device can be found by, lower case."""
-    parts = [device["name"], device.get("manufacturer"), device.get("model"), device.get("role")]
+    parts = [device["name"], device.get("original_name"), device.get("manufacturer"),
+             device.get("model"), device.get("role")]
     parts += device.get("ips") or []
     parts += device.get("macs") or []
     for a in device.get("attachments") or []:
@@ -254,7 +256,7 @@ class MainWindow(QMainWindow):
                 self.options[key] = value
         self.dark = self.settings.value("dark", True, type=bool)
         self.engine = None
-        self.model = None
+        self.model = self.raw_model = None
         self.generation = -1
         self.selected = None  # ("device"|"hub"|"flow", id)
         self.source = None  # path of an opened map, when showing one
@@ -282,6 +284,7 @@ class MainWindow(QMainWindow):
         self.view.deviceClicked.connect(lambda i: self.select("device", i))
         self.view.hubClicked.connect(lambda i: self.select("hub", i))
         self.view.backgroundClicked.connect(lambda: self.select(None, None))
+        self.view.deviceMenu.connect(self._device_menu)
         self.view.reshaped.connect(self._redraw)  # the window changed shape: fill it again
         self.find_bar = FindBar(self.view)
         self.find_bar.changed.connect(self._find)
@@ -298,6 +301,11 @@ class MainWindow(QMainWindow):
         self.devices_table = self._table(self.devices_proxy)
         self.devices_table.clicked.connect(self._device_row_clicked)
         self.devices_table.doubleClicked.connect(self._device_row_double_clicked)
+        self.devices_table.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.devices_table.customContextMenuRequested.connect(
+            lambda pos: self._device_menu(
+                self.devices_table.indexAt(pos).data(Qt.UserRole),
+                self.devices_table.viewport().mapToGlobal(pos)))
         self.search = QLineEdit()
         self.search.setPlaceholderText("Search devices: name, model, IP, MAC, switch…")
         self.search.setClearButtonEnabled(True)
@@ -356,8 +364,8 @@ class MainWindow(QMainWindow):
         self.busy.setMaximumWidth(120)
         self.busy.setMaximumHeight(12)
         self.busy.hide()
-        # Bottom left: the connection, and the network card the scan uses (pick another to
-        # scan that one; … opens Scan Settings).
+        # Bottom left: the network card the scan uses (pick another to scan that one; …
+        # opens Scan Settings), then the connection.
         self.conn_dot = QLabel()
         self.conn_label = QLabel()
         self.iface_box = QComboBox()
@@ -369,11 +377,12 @@ class MainWindow(QMainWindow):
         more.setToolTip("Scan Settings")
         more.setAutoRaise(True)
         more.clicked.connect(self.edit_settings)
-        self.statusBar().addWidget(self.conn_dot)
-        self.statusBar().addWidget(self.conn_label)
-        self.statusBar().addWidget(QLabel("   Network card:"))
+        self.statusBar().addWidget(QLabel(" Network card:"))
         self.statusBar().addWidget(self.iface_box)
         self.statusBar().addWidget(more)
+        self.statusBar().addWidget(QLabel("  "))
+        self.statusBar().addWidget(self.conn_dot)
+        self.statusBar().addWidget(self.conn_label)
         self.statusBar().addWidget(self.mode_label)
         self.mode_label.setStyleSheet("color: gray; padding-left: 8px")
         self.statusBar().addPermanentWidget(self.scan_label)
@@ -442,6 +451,9 @@ class MainWindow(QMainWindow):
         self.act_flash = a("Flash", self.flash, "Ctrl+I",
                            tip="Flash the selected device's front panel (Ctrl+I)")
         self.act_flash.setEnabled(False)
+        self.act_rename = a("Rename Device…", self.rename, "F2",
+                            tip="Give the selected device your own label (F2)")
+        self.act_rename.setEnabled(False)
         self.act_log = a("Scan Log", self.show_log)
         self.act_about = a("About Network Mapper", self.about)
         self.act_about.setMenuRole(QAction.AboutRole)
@@ -457,6 +469,7 @@ class MainWindow(QMainWindow):
         m.addAction(self.act_settings)
         m.addSeparator()
         m.addAction(self.act_flash)
+        m.addAction(self.act_rename)
         m.addAction(self.act_log)
         m = bar.addMenu("&View")
         m.addAction(self.act_find)
@@ -630,7 +643,8 @@ class MainWindow(QMainWindow):
     # --- showing a map --------------------------------------------------------------------
 
     def set_model(self, model):
-        self.model = model
+        self.raw_model = model  # as scanned; self.model has your own labels on it
+        self.model = self._labelled(model)
         self._redraw(fit=self.first_fit)
         self.first_fit = False
         self._fill_devices()
@@ -741,6 +755,7 @@ class MainWindow(QMainWindow):
     def select(self, kind, item_id, center=False):
         self.selected = (kind, item_id) if kind else None
         self.act_flash.setEnabled(False)
+        self.act_rename.setEnabled(False)
         if not self.model or not kind:
             self.details.show_html("Nothing selected", "<p style='color:%s'>Click a device, "
                                    "a switch or a flow.</p>" % self.colors["muted"].name())
@@ -752,6 +767,7 @@ class MainWindow(QMainWindow):
                 return self.select(None, None)
             can_flash = bool(d.get("identify"))
             self.act_flash.setEnabled(can_flash)
+            self.act_rename.setEnabled(True)
             self.details.show_html(d["name"], self._device_html(d), flash=can_flash)
             if center:
                 self.view.center_on(item_id)
@@ -810,8 +826,87 @@ class MainWindow(QMainWindow):
         self.tabs.setCurrentWidget(self.switches_page)
         self.select("hub", switch_id)
 
+    # --- your own labels for devices -------------------------------------------------------
+
+    @staticmethod
+    def label_key(device):
+        """What a label is kept by: the device's first MAC (stays the same across rescans and
+        new IPs), else its own name."""
+        macs = device.get("macs") or []
+        return macs[0].lower() if macs else "name:" + (device.get("original_name") or
+                                                       device["name"])
+
+    def labels(self):
+        try:
+            return json.loads(self.settings.value("labels") or "{}")
+        except (TypeError, ValueError):
+            return {}
+
+    def _labelled(self, model):
+        """The model with your labels as the devices' names (their own kept as original_name)."""
+        if not model:
+            return model
+        labels = self.labels()
+        if not labels:
+            return model
+        model = dict(model)
+        names = {}
+        devices = []
+        for d in model["devices"]:
+            label = labels.get(self.label_key(d))
+            if label and label != d["name"]:
+                d = dict(d, name=label, original_name=d["name"])
+                names[d["id"]] = label
+            devices.append(d)
+        model["devices"] = devices
+        model["flows"] = [dict(f, tx_name=names.get(f["tx"], f["tx_name"]),
+                               rx_name=names.get(f["rx"], f["rx_name"])) for f in model["flows"]]
+        return model
+
+    def rename(self, device_id=None):
+        """Give a device your own label; an empty one goes back to the device's own name."""
+        if not device_id:
+            if not self.selected or self.selected[0] != "device":
+                return
+            device_id = self.selected[1]
+        d = self._device(device_id)
+        if not d:
+            return
+        own = d.get("original_name") or d["name"]
+        text, ok = QInputDialog.getText(
+            self, "Rename Device", "Your label for %s (empty: its own name):" % own,
+            QLineEdit.Normal, d["name"] if d.get("original_name") else "")
+        if not ok:
+            return
+        self.set_label(d, text.strip())
+
+    def set_label(self, device, text):
+        labels = self.labels()
+        key = self.label_key(device)
+        if text and text != (device.get("original_name") or device["name"]):
+            labels[key] = text
+        else:
+            labels.pop(key, None)
+        self.settings.setValue("labels", json.dumps(labels))
+        self.set_model(self.raw_model)
+
+    def _device_menu(self, device_id, pos):
+        d = self._device(device_id)
+        if not d:
+            return
+        self.select("device", device_id)
+        menu = QMenu(self)
+        menu.addAction("Rename…", lambda: self.rename(device_id))
+        if d.get("original_name"):
+            menu.addAction("Back to “%s”" % d["original_name"], lambda: self.set_label(d, ""))
+        flash = menu.addAction("Flash front panel", self.flash)
+        flash.setEnabled(bool(d.get("identify")))
+        menu.exec(pos)
+
     def _link_clicked(self, link):
-        if link.startswith("switch:"):
+        if link.startswith("rename:"):
+            self.rename(link[len("rename:"):])
+        elif link.startswith("switch:"):
             self.show_switch(link[len("switch:"):])
 
     # --- find (Ctrl/Cmd+F) -----------------------------------------------------------------
@@ -910,6 +1005,7 @@ class MainWindow(QMainWindow):
             " · <span style='color:%s'>%d errors</span>" % (S["error"], a["in_errors"])
             if a.get("in_errors") else "") for a in d["attachments"])
         rows = [
+            ("Own name", esc(d["original_name"]) if d.get("original_name") else ""),
             ("Type", esc(d.get("role") or "")),
             ("Model", esc(" ".join(x for x in (d.get("manufacturer"), d.get("model")) if x))),
             ("Host", esc(d.get("host") or "")),
@@ -944,7 +1040,9 @@ class MainWindow(QMainWindow):
         if d.get("errors"):
             rows.append(("Errors", "<span style='color:%s'>%s</span>" % (
                 S["error"], esc("; ".join(d["errors"])))))
-        html = "<p>%s</p>%s" % ("".join(chips), self._kv(rows))
+        html = "<p>%s</p>%s<p><a href='rename:%s'>%s</a></p>" % (
+            "".join(chips), self._kv(rows), esc(d["id"]),
+            "Change your label…" if d.get("original_name") else "Rename…")
         sends = [f for f in self.model["flows"] if f["tx"] == d["id"]]
         if sends:
             html += "<h4>Sends to</h4>" + "<br>".join(

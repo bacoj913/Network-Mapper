@@ -93,6 +93,25 @@ def _try_navigation(app, win, report):
     return problems
 
 
+def _try_rename(app, win, report):
+    """Your own label for a device: on the map and in the table, kept by MAC, undone."""
+    problems = []
+    d = next(x for x in win.model["devices"] if x["name"] == "AMP-SUB")
+    win.set_label(d, "SUB LEFT")
+    renamed = win._device(d["id"])
+    rows = win.view.map.rows.get(d["id"])
+    in_table = any(win.devices_model.item(r, 0).text() == "SUB LEFT"
+                   for r in range(win.devices_model.rowCount()))
+    report["rename"] = [renamed["name"], renamed.get("original_name"), in_table]
+    if renamed["name"] != "SUB LEFT" or renamed.get("original_name") != "AMP-SUB" or \
+            not rows or rows.device["name"] != "SUB LEFT" or not in_table:
+        problems.append("rename didn't show: %s" % report["rename"])
+    win.set_label(renamed, "")  # back to its own name
+    if win._device(d["id"])["name"] != "AMP-SUB":
+        problems.append("rename couldn't be undone")
+    return problems
+
+
 _OUT = []  # everything printed, also written next to the pictures (a windowed app has no console)
 
 
@@ -157,6 +176,7 @@ def run(app, options, png):
             problems.append("no text in the window (%d pixels)" % report["text_pixels"])
         _preview(win, "demo")
         problems += _try_navigation(app, win, report)
+        problems += _try_rename(app, win, report)
         win.grab().save(png.replace(".png", "-find.png"))
         win.find_bar.close_bar()
         win.view.fit()
