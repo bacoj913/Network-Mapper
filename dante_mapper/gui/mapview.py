@@ -5,13 +5,14 @@ import math
 
 from PySide6.QtCore import QEvent, QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QBrush, QFont, QFontMetrics, QPainter, QPainterPath, QPen
-from PySide6.QtWidgets import (QGraphicsItem, QGraphicsScene, QGraphicsSimpleTextItem,
-                               QGraphicsView)
+from PySide6.QtWidgets import (QFrame, QGraphicsItem, QGraphicsScene, QGraphicsSimpleTextItem,
+                               QGraphicsView, QHBoxLayout, QToolButton)
 
 from .. import layout as L
 
 GIGABIT = 1000
 ZOOMED_OUT = 0.5  # below this scale, text is too small to read: draw the overview instead
+MIN_ZOOM, MAX_ZOOM = 0.03, 4.0
 MAX_FIT = 1.6  # fitting a small map to the window grows it up to this scale
 FIT_MARGIN = 24  # pixels round the map when it is fitted
 
@@ -341,11 +342,40 @@ class MapView(QGraphicsView):
         super().__init__(self.map)
         self.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing)
         self.setDragMode(QGraphicsView.ScrollHandDrag)
-        self.setTransformationAnchor(QGraphicsView.AnchorUnderMouse)
+        self.setTransformationAnchor(QGraphicsView.NoAnchor)  # zoom_at() keeps the point
         self.setResizeAnchor(QGraphicsView.AnchorViewCenter)
         self.setViewportUpdateMode(QGraphicsView.SmartViewportUpdate)
         self.setFrameShape(QGraphicsView.NoFrame)
+        # No scroll bars: drag, scroll or use the arrow keys to move around (and they'd sit
+        # under the zoom buttons).
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self._press = None
+        self.overlay = None  # a widget kept at the top right (the window's find box)
+        self.buttons = QFrame(self)
+        self.buttons.setObjectName("zoomButtons")
+        self.buttons.setFrameShape(QFrame.StyledPanel)
+        self.buttons.setAutoFillBackground(True)
+        row = QHBoxLayout(self.buttons)
+        row.setContentsMargins(4, 4, 4, 4)
+        row.setSpacing(2)
+        for text, tip, slot in (("−", "Zoom out (Ctrl/⌘ + scroll, or pinch)",
+                                 lambda: self.zoom(0.8)),
+                                ("+", "Zoom in (Ctrl/⌘ + scroll, or pinch)",
+                                 lambda: self.zoom(1.25)),
+                                ("Zoom to Fit", "Show the whole network (Ctrl/⌘+0)", self.fit)):
+            button = QToolButton(self.buttons)
+            button.setText(text)
+            button.setToolTip(tip)
+            button.setAutoRaise(True)
+            button.setFocusPolicy(Qt.NoFocus)
+            button.clicked.connect(slot)
+            if len(text) == 1:
+                button.setFixedWidth(28)
+                f = button.font()
+                f.setPointSizeF(f.pointSizeF() * 1.3)
+                button.setFont(f)
+            row.addWidget(button)
         # Until you zoom or move the map yourself, it's kept fitted to the window: scaled to
         # whatever size shows all of it, again whenever the window or the map changes.
         self.auto_fit = True
@@ -356,26 +386,55 @@ class MapView(QGraphicsView):
         self._reshape.timeout.connect(self._check_shape)
 
     def wheelEvent(self, event):
-        # A mouse wheel zooms. A trackpad scrolls (pans); pinch or Ctrl/Cmd + scroll zooms.
-        trackpad = not event.pixelDelta().isNull()
-        if trackpad and not event.modifiers() & (Qt.ControlModifier | Qt.MetaModifier):
-            self.auto_fit = False
-            super().wheelEvent(event)
+        # Scrolling (mouse wheel, or two fingers on a trackpad) moves around the map; with
+        # Ctrl (Windows) or Cmd (Mac) held it zooms, around the pointer. (Qt reports Cmd as
+        # Control on a Mac.) Windows trackpads send a pinch as Ctrl + scroll.
+        if event.modifiers() & (Qt.ControlModifier | Qt.MetaModifier):
+            delta = event.angleDelta().y() or event.angleDelta().x()
+            self.zoom_at(1.0015 ** delta, event.position())
             return
-        self.zoom(1.0015 ** event.angleDelta().y())
+        if self.can_pan():
+            self.auto_fit = False
+        super().wheelEvent(event)
 
     def viewportEvent(self, event):
+        # A pinch on a Mac trackpad.
         if event.type() == QEvent.NativeGesture and \
                 event.gestureType() == Qt.ZoomNativeGesture:
-            self.zoom(1 + event.value())
+            self.zoom_at(1 + event.value(), event.position())
             return True
         return super().viewportEvent(event)
 
+    def make_room(self):
+        """Let the map move anywhere in the window, at any zoom, by giving it a window's worth
+        of room on every side: so zooming keeps the point under the pointer where it is, even
+        while the map is smaller than the window."""
+        scale = self.transform().m11() or 1
+        view = self.viewport().rect()
+        margin = max(view.width(), view.height()) / scale
+        self.setSceneRect(self.map.sceneRect().adjusted(-margin, -margin, margin, margin))
+
+    def can_pan(self):
+        """True when the map is bigger than the window, so there's somewhere to move to."""
+        return self.horizontalScrollBar().maximum() > self.horizontalScrollBar().minimum() or \
+            self.verticalScrollBar().maximum() > self.verticalScrollBar().minimum()
+
     def zoom(self, factor):
-        scale = self.transform().m11() * factor
-        if 0.03 < scale < 4:
-            self.auto_fit = False
-            self.scale(factor, factor)
+        """Zoom around the middle of the window (the zoom buttons and keys)."""
+        self.zoom_at(factor, QPointF(self.viewport().rect().center()))
+
+    def zoom_at(self, factor, pos):
+        """Zoom by `factor`, keeping the point of the map under `pos` (in the window) there."""
+        scale = self.transform().m11()
+        factor = min(max(factor, MIN_ZOOM / scale), MAX_ZOOM / scale)
+        if abs(factor - 1) < 1e-4:
+            return
+        self.auto_fit = False
+        point = self.mapToScene(pos.toPoint())
+        self.scale(factor, factor)
+        self.make_room()
+        center = QPointF(self.viewport().rect().center())
+        self.centerOn(point - (pos - center) / (scale * factor))
 
     def fit(self):
         """Scale the map to the window: all of it, as big as fits (a small map grows, up to
@@ -383,7 +442,7 @@ class MapView(QGraphicsView):
         self.auto_fit = True
         if self.map.layout is None or not self.map.layout.hubs:
             return
-        rect = self.sceneRect()
+        rect = self.map.sceneRect()  # the map itself (the view's rect has room round it)
         view = self.viewport().rect()
         if rect.width() <= 0 or rect.height() <= 0 or view.width() < 50 or view.height() < 50:
             return
@@ -391,6 +450,7 @@ class MapView(QGraphicsView):
                     (view.height() - 2 * FIT_MARGIN) / rect.height(), MAX_FIT)
         self.resetTransform()
         self.scale(scale, scale)
+        self.make_room()
         self.centerOn(rect.center())
 
     def show_start(self):
@@ -406,9 +466,24 @@ class MapView(QGraphicsView):
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
+        self._place_overlays()
         if self.auto_fit:
             self.fit()
             self._reshape.start()  # once the resizing stops, see if the map wants a new shape
+
+    def set_overlay(self, widget):
+        self.overlay = widget
+        self._place_overlays()
+
+    def _place_overlays(self):
+        self.buttons.adjustSize()
+        self.buttons.move(self.width() - self.buttons.width() - 12,
+                          self.height() - self.buttons.height() - 12)
+        self.buttons.raise_()
+        if self.overlay is not None:
+            self.overlay.adjustSize()
+            self.overlay.move(self.width() - self.overlay.width() - 12, 12)
+            self.overlay.raise_()
 
     def _check_shape(self):
         if self.auto_fit and self.laid_out_for and \
@@ -419,9 +494,10 @@ class MapView(QGraphicsView):
         row = self.map.rows.get(device_id)
         if row:
             self.auto_fit = False
-            if self.transform().m11() < 0.6:
+            if self.transform().m11() < 0.6:  # too small to read: zoom in to readable
                 self.resetTransform()
-                self.scale(0.8, 0.8)
+                self.scale(0.9, 0.9)
+                self.make_room()
             self.centerOn(row.rect.center())
 
     def mousePressEvent(self, event):

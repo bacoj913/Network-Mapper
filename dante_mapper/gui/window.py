@@ -16,15 +16,16 @@ import sys
 import threading
 import time
 
-from PySide6.QtCore import QSettings, QSize, QSortFilterProxyModel, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QSettings, QSize, QSortFilterProxyModel, Qt, QTimer, Signal
 from PySide6.QtGui import (QAction, QColor, QIcon, QImage, QKeySequence, QPainter, QPixmap,
                            QStandardItem, QStandardItemModel)
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QDialog,
                                QDialogButtonBox, QDockWidget, QDoubleSpinBox, QFileDialog,
-                               QFormLayout, QLabel, QLineEdit,
+                               QFormLayout, QFrame, QHBoxLayout, QLabel, QLineEdit,
                                QListWidget, QListWidgetItem, QMainWindow, QMessageBox,
                                QPlainTextEdit, QProgressBar, QPushButton, QComboBox, QTabWidget,
-                               QTableView, QTextBrowser, QToolBar, QVBoxLayout, QWidget)
+                               QTableView, QTextBrowser, QToolBar, QToolButton, QVBoxLayout,
+                               QWidget)
 
 from .. import __version__, engine, layout as L, netif, topology
 from . import mapview, switches, theme
@@ -163,6 +164,76 @@ class DetailsPanel(QWidget):
         self.note.show()
 
 
+class FindBar(QFrame):
+    """The map's find box (Ctrl/Cmd+F): type to jump to the first device that matches, Enter
+    for the next, Shift+Enter for the one before, Esc to close."""
+    changed = Signal(str)
+    step = Signal(int)
+    closed = Signal()
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.setFrameShape(QFrame.StyledPanel)
+        self.setAutoFillBackground(True)
+        row = QHBoxLayout(self)
+        row.setContentsMargins(6, 4, 4, 4)
+        row.setSpacing(4)
+        self.edit = QLineEdit()
+        self.edit.setPlaceholderText("Find device: name, IP, MAC, model, port…")
+        self.edit.setClearButtonEnabled(True)
+        self.edit.setMinimumWidth(260)
+        self.edit.textChanged.connect(self.changed)
+        self.edit.installEventFilter(self)
+        row.addWidget(self.edit)
+        self.count = QLabel()
+        self.count.setMinimumWidth(64)
+        row.addWidget(self.count)
+        for text, tip, slot in (("▲", "Previous (Shift+Enter)", lambda: self.step.emit(-1)),
+                                ("▼", "Next (Enter)", lambda: self.step.emit(1)),
+                                ("✕", "Close (Esc)", self.close_bar)):
+            button = QToolButton()
+            button.setText(text)
+            button.setToolTip(tip)
+            button.setAutoRaise(True)
+            button.setFocusPolicy(Qt.NoFocus)
+            button.clicked.connect(slot)
+            row.addWidget(button)
+        self.hide()
+
+    def open_bar(self):
+        self.show()
+        self.raise_()
+        self.edit.setFocus()
+        self.edit.selectAll()
+
+    def close_bar(self):
+        self.hide()
+        self.closed.emit()
+
+    def eventFilter(self, watched, event):
+        if watched is self.edit and event.type() == QEvent.KeyPress:
+            if event.key() in (Qt.Key_Return, Qt.Key_Enter):
+                self.step.emit(-1 if event.modifiers() & Qt.ShiftModifier else 1)
+                return True
+            if event.key() == Qt.Key_Escape:
+                self.close_bar()
+                return True
+        return False
+
+
+def device_text(device, switch_names):
+    """Everything a device can be found by, lower case."""
+    parts = [device["name"], device.get("manufacturer"), device.get("model")]
+    parts += device.get("ips") or []
+    parts += device.get("macs") or []
+    for a in device.get("attachments") or []:
+        parts += [a.get("port"), switch_names.get(a.get("switch"))]
+    for m in device.get("members") or []:  # a group card: the devices in it
+        parts += [m.get("name"), m.get("manufacturer")] + (m.get("ips") or []) + \
+            (m.get("macs") or [])
+    return " ".join(str(p) for p in parts if p).lower()
+
+
 class MainWindow(QMainWindow):
     engineReady = Signal(object, str)
     flashDone = Signal(str)  # from the thread that sent the identify
@@ -211,6 +282,12 @@ class MainWindow(QMainWindow):
         self.view.hubClicked.connect(lambda i: self.select("hub", i))
         self.view.backgroundClicked.connect(lambda: self.select(None, None))
         self.view.reshaped.connect(self._redraw)  # the window changed shape: fill it again
+        self.find_bar = FindBar(self.view)
+        self.find_bar.changed.connect(self._find)
+        self.find_bar.step.connect(self._find_step)
+        self.find_bar.closed.connect(self._find_closed)
+        self.view.set_overlay(self.find_bar)
+        self.find_matches, self.find_at = [], -1
 
         self.devices_model = QStandardItemModel()
         self.devices_proxy = QSortFilterProxyModel()
@@ -322,7 +399,10 @@ class MainWindow(QMainWindow):
         self.act_export = a("Export Picture…", self.export_picture, "Ctrl+E")
         self.act_quit = a("Quit", self.close, QKeySequence.Quit)
         self.act_quit.setMenuRole(QAction.QuitRole)
-        self.act_fit = a("Fit", self.view.fit, "Ctrl+0", tip="Show the whole network")
+        self.act_fit = a("Zoom to Fit", self.view.fit, "Ctrl+0",
+                         tip="Show the whole network (Ctrl/⌘+0)")
+        self.act_find = a("Find Device…", self.find, QKeySequence.Find,
+                          tip="Find a device on the map (Ctrl/⌘+F)")
         self.act_zoom_in = a("Zoom In", lambda: self.view.zoom(1.25), QKeySequence.ZoomIn)
         self.act_zoom_out = a("Zoom Out", lambda: self.view.zoom(0.8), QKeySequence.ZoomOut)
         self.act_other = a("Other Devices", self._redraw, checkable=True,
@@ -352,6 +432,8 @@ class MainWindow(QMainWindow):
         m.addAction(self.act_flash)
         m.addAction(self.act_log)
         m = bar.addMenu("&View")
+        m.addAction(self.act_find)
+        m.addSeparator()
         for act in (self.act_fit, self.act_zoom_in, self.act_zoom_out):
             m.addAction(act)
         m.addSeparator()
@@ -371,7 +453,7 @@ class MainWindow(QMainWindow):
         for act in (self.act_rescan, self.act_settings):
             tb.addAction(act)
         tb.addSeparator()
-        for act in (self.act_fit, self.act_zoom_in, self.act_zoom_out):
+        for act in (self.act_fit, self.act_zoom_in, self.act_zoom_out, self.act_find):
             tb.addAction(act)
         tb.addSeparator()
         for act in (self.act_other, self.act_labels):
@@ -465,6 +547,7 @@ class MainWindow(QMainWindow):
         self.view.map.show_model(self.model, self.colors, show_other=self.act_other.isChecked(),
                                  show_labels=self.act_labels.isChecked(), aspect=aspect)
         self.view.laid_out_for = aspect
+        self.view.make_room()  # the map may have changed size
         if fit or self.view.auto_fit:  # a new map, or one kept fitted: fit it again
             QTimer.singleShot(0, self.view.show_start)
         if self.selected:
@@ -587,6 +670,8 @@ class MainWindow(QMainWindow):
         if kind == "device":
             related = {f["tx"] for f in self.model["flows"] if f["rx"] == item_id} | \
                 {f["rx"] for f in self.model["flows"] if f["tx"] == item_id}
+            if self.find_bar.isVisible():
+                related |= set(self.find_matches)  # tint every device found
             self.view.map.highlight(device_id=item_id, related=related)
         elif kind == "hub":
             self.view.map.highlight(hub_id=item_id)
@@ -625,6 +710,58 @@ class MainWindow(QMainWindow):
     def _link_clicked(self, link):
         if link.startswith("switch:"):
             self.show_switch(link[len("switch:"):])
+
+    # --- find (Ctrl/Cmd+F) -----------------------------------------------------------------
+
+    def find(self):
+        self.tabs.setCurrentWidget(self.view)
+        self.find_bar.open_bar()
+        self.view.set_overlay(self.find_bar)
+        if self.find_bar.edit.text():
+            self._find(self.find_bar.edit.text())
+
+    def _find(self, text):
+        """Every device on the map matching `text` (all its words), in map order; go to the
+        first."""
+        words = text.lower().split()
+        self.find_matches, self.find_at = [], -1
+        if not words or not self.model:
+            self.find_bar.count.setText("")
+            self._highlight()
+            return
+        switch_names = {s["id"]: s["name"] for s in self.model["switches"]}
+        lay = self.view.map.layout
+        order = {h.id: i for i, h in enumerate(lay.hubs)} if lay else {}
+        hidden = 0
+        for d in self.model["devices"]:
+            hay = device_text(d, switch_names)
+            if all(w in hay for w in words):
+                if d["id"] in self.view.map.rows:
+                    self.find_matches.append(d["id"])
+                else:
+                    hidden += 1
+        if lay:
+            self.find_matches.sort(key=lambda i: (order.get(lay.row_hub[i].id, 0),
+                                                  lay.rows[i].y))
+        if self.find_matches:
+            self._find_step(1)
+        else:
+            self.find_bar.count.setText("No match" if not hidden else
+                                        "%d hidden: View → Other Devices" % hidden)
+            self._highlight()
+
+    def _find_step(self, delta):
+        if not self.find_matches:
+            return
+        self.find_at = (self.find_at + delta) % len(self.find_matches)
+        self.find_bar.count.setText("%d of %d" % (self.find_at + 1, len(self.find_matches)))
+        self.tabs.setCurrentWidget(self.view)
+        self.select("device", self.find_matches[self.find_at], center=True)
+
+    def _find_closed(self):
+        self.find_matches, self.find_at = [], -1
+        self._highlight()
+        self.view.setFocus()
 
     # --- details --------------------------------------------------------------------------
 

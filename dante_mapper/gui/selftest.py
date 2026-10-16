@@ -54,6 +54,45 @@ def _text_renders(widget):
     return differ
 
 
+def _try_navigation(app, win, report):
+    """Find (Ctrl/Cmd+F), zoom around a point, pan: what you'd do to get around the map."""
+    from PySide6.QtCore import QPointF
+    problems = []
+    view = win.view
+    win.find()
+    win.find_bar.edit.setText("amp main")
+    app.processEvents()
+    found = [win._device(i)["name"] for i in win.find_matches]
+    report["find"] = found
+    if found != ["AMP-MAIN-L", "AMP-MAIN-R"] or win.selected != ("device", win.find_matches[0]):
+        problems.append("find 'amp main' gave %s" % found)
+    win.find_bar.step.emit(1)
+    if win.selected != ("device", win.find_matches[1]):
+        problems.append("find: Enter didn't go to the next match")
+    win.find_bar.edit.setText("192.168.10.60")  # by IP
+    if [win._device(i)["name"] for i in win.find_matches] != ["TALKBACK"]:
+        problems.append("find by IP failed")
+    # Zoom in around a point: the map under it stays put.
+    view.fit()
+    app.processEvents()
+    pos = QPointF(view.viewport().width() * 0.3, view.viewport().height() * 0.4)
+    before = view.mapToScene(pos.toPoint())
+    view.zoom_at(2.5, pos)
+    after = view.mapToScene(pos.toPoint())
+    drift = abs(before.x() - after.x()) + abs(before.y() - after.y())
+    report["zoom_drift"] = round(drift, 1)
+    if drift > 3 or view.auto_fit:
+        problems.append("zoom around a point drifted %.1f" % drift)
+    # Pan: there's room to once zoomed in, and scrolling moves the map.
+    bar = view.verticalScrollBar()
+    start = bar.value()
+    bar.setValue(start + 100)
+    if not view.can_pan() or bar.value() == start:
+        problems.append("can't pan when zoomed in")
+    win.find_bar.edit.setText("talkback")
+    return problems
+
+
 _OUT = []  # everything printed, also written next to the pictures (a windowed app has no console)
 
 
@@ -113,6 +152,10 @@ def run(app, options, png):
         if report["text_pixels"] < 2000:
             problems.append("no text in the window (%d pixels)" % report["text_pixels"])
         _preview(win, "demo")
+        problems += _try_navigation(app, win, report)
+        win.grab().save(png.replace(".png", "-find.png"))
+        win.find_bar.close_bar()
+        win.view.fit()
         foh = next(s for s in win.model["switches"] if s["name"] == "SW-FOH")
         win.show_switch(foh["id"])
         app.processEvents()
