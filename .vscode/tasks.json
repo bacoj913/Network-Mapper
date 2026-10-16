@@ -24,9 +24,9 @@
       "label": "Build the app",
       "detail": "The Mac .app or Windows .exe, in dist/",
       "type": "shell",
-      "command": ".venv/bin/python -m pip install pyinstaller==6.11.1 pillow && .venv/bin/python -m PyInstaller --noconfirm packaging/network_mapper.spec",
+      "command": ".venv/bin/python -m pip install "pyinstaller>=6.11.1" pillow && .venv/bin/python -m PyInstaller --noconfirm packaging/network_mapper.spec",
       "windows": {
-        "command": ".venv\\Scripts\\python -m pip install pyinstaller==6.11.1 pillow; .venv\\Scripts\\python -m PyInstaller --noconfirm packaging/network_mapper.spec"
+        "command": ".venv\\Scripts\\python -m pip install "pyinstaller>=6.11.1" pillow; .venv\\Scripts\\python -m PyInstaller --noconfirm packaging/network_mapper.spec"
       },
       "group": {"kind": "build", "isDefault": true},
       "problemMatcher": []

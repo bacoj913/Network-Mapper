@@ -1,2 +1,5 @@
 # What the app needs to run from the source code (Python 3.9 or newer).
-PySide6-Essentials==6.8.3
+# The released apps use Qt 6.8.3, the last to run on macOS 12; it only goes up to Python 3.13.
+# Newer Pythons get a newer Qt (macOS 13 or 14 and up), which the app works with too.
+PySide6-Essentials==6.8.3; python_version < "3.14"
+PySide6-Essentials>=6.10.1; python_version >= "3.14"
