@@ -25,9 +25,19 @@ LIGHT = {
 STATUS = {
     "ok": "#22a861", "warning": "#e09a1a", "error": "#e24b4b", "info": "#4c8dff",
     "dante": "#4c8dff", "amplifier": "#f06a2c", "avb": "#18b0a0", "other": "#8892a2",
-    "group": "#8892a2", "network": "#e0709a", "self": "#22a861", "leader": "#e8b923", "unicast": "#4c8dff",
-    "multicast": "#a368e8",
+    "group": "#8892a2", "network": "#e0709a", "self": "#22a861", "leader": "#e8b923",
+    "unicast": "#4c8dff", "multicast": "#a368e8",
+    # Network gear, each kind its own colour: routers pink, switches steel blue, access
+    # points terracotta (the rest keep "network").
+    "router": "#e0709a", "switch": "#6fa8c8", "access_point": "#d98b5f",
 }
+GEAR_COLORS = {"Router": "router", "Firewall": "router", "Switch": "switch",
+               "Wi-Fi access point": "access_point"}
+
+
+def gear_color_key(role):
+    """The colour key for a piece of network gear by its role ("Router", "Switch", …)."""
+    return GEAR_COLORS.get(role or "", "network")
 
 
 def colors(dark):

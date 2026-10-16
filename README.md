@@ -73,7 +73,7 @@ On the map:
 | ● red / amber | Something wrong with that device (see Status) |
 | ○ green / amber | Powersoft amplifier on / in standby |
 | **M** / **AVB** | A Milan / AVB device |
-| **Router** / **Wi-Fi AP** / **Switch** (pink) | The network's own gear: the router (this computer's default gateway), access points, unmanaged switches. Kept by Audio Only |
+| **Router** (pink) / **Switch** (steel blue) / **Wi-Fi AP** (terracotta) | The network's own gear: the router (this computer's default gateway), switches (managed or not) and access points, each in its own colour on its node and its tag. Kept by Audio Only |
 
 Getting around the map:
 

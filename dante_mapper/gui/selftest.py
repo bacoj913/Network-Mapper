@@ -246,6 +246,19 @@ def _try_log(app, win, report, png):
     return problems
 
 
+def _try_gear_colors(win, report):
+    """Routers, switches and access points each in their own colour on the map."""
+    kinds = {}
+    for item in win.view.map.items():
+        if isinstance(item, mapview.HubItem):
+            kinds[item.hub.data["name"]] = item._gear_color()
+    report["gear_colors"] = {k: kinds.get(k) for k in (
+        "venue-gateway.venue.lan", "SW-FOH", "u6-lite-foh.venue.lan")}
+    if list(report["gear_colors"].values()) != ["router", "switch", "access_point"]:
+        return ["map: router / switch / access point colours are %s" % report["gear_colors"]]
+    return []
+
+
 def _try_networks(app, win, report):
     """The View menu's networks: choosing one shows it once, and only it is ticked."""
     problems = []
@@ -468,6 +481,7 @@ def run(app, options, png):
         problems += _try_menus(win, report)
         problems += _try_audio_only(app, win, report)
         problems += _try_toolbar_and_sorting(app, win, report)
+        problems += _try_gear_colors(win, report)
         problems += _try_networks(app, win, report)
         problems += _try_log(app, win, report, png)
         problems += _try_placing(app, win, report)
