@@ -1,0 +1,2 @@
+# What the app needs to run from the source code (Python 3.9 or newer).
+PySide6-Essentials==6.8.3

@@ -1,0 +1,60 @@
+{
+  // Run and Debug (the play button in the sidebar). First run the task
+  // "Set up: Python environment" once (Terminal > Run Task), then pick .venv as the interpreter.
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "Network Mapper",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "dante_mapper",
+      "cwd": "${workspaceFolder}",
+      "justMyCode": true
+    },
+    {
+      "name": "Network Mapper: demo network",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "dante_mapper",
+      "args": ["--demo"],
+      "cwd": "${workspaceFolder}",
+      "justMyCode": true
+    },
+    {
+      "name": "Network Mapper: choose a network card",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "dante_mapper",
+      "args": ["--interface", "${input:interface}"],
+      "cwd": "${workspaceFolder}",
+      "justMyCode": true
+    },
+    {
+      "name": "Scan once to scan.json (no window)",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "dante_mapper",
+      "args": ["--json", "scan.json"],
+      "cwd": "${workspaceFolder}",
+      "console": "integratedTerminal",
+      "justMyCode": true
+    },
+    {
+      "name": "Tests",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "unittest",
+      "args": ["discover", "-s", "tests", "-v"],
+      "cwd": "${workspaceFolder}",
+      "console": "integratedTerminal",
+      "justMyCode": false
+    }
+  ],
+  "inputs": [
+    {
+      "id": "interface",
+      "type": "promptString",
+      "description": "Network card to scan: its name (en0, Ethernet 2) or IPv4 address"
+    }
+  ]
+}

@@ -193,6 +193,32 @@ python3 -m dante_mapper --json map.json     # scan once and save the map, no win
 | `--load map.json` | Open a saved map |
 | `--demo` | Open a made-up network |
 
+### Run it in VS Code
+
+1. Install [VS Code](https://code.visualstudio.com) and [Python 3.9 or newer](https://www.python.org/downloads/)
+   (on a Mac, `python3` from Xcode's command line tools works too).
+2. Get the code: **File → Open Folder…** on a copy (`git clone https://github.com/bacoj913/Network-Mapper.git`),
+   or **Clone Git Repository…** on VS Code's start page. Install the Python extension when it
+   offers.
+3. **Terminal → Run Task… → Set up: Python environment** (once): makes `.venv` and installs Qt.
+   When VS Code asks, use `.venv` as the interpreter (or **Python: Select Interpreter**).
+4. **Run and Debug** (the play button in the sidebar), pick a configuration, press ▶ (or F5):
+
+   | | |
+   |---|---|
+   | **Network Mapper** | The app, scanning every network card |
+   | **Network Mapper: demo network** | The made-up show network, no hardware needed |
+   | **Network Mapper: choose a network card** | Asks for the card (`en0`, `Ethernet 2`, or its IP) |
+   | **Scan once to scan.json** | A scan without the window, written to `scan.json` |
+   | **Tests** | The tests, in the terminal (they're also in the **Testing** panel) |
+
+   On a Mac the app asks for your password, for AVB / Milan and the clock leader, just as the
+   built app does. On Windows, run VS Code as administrator for those (and install
+   [Npcap](https://npcap.com) for AVB).
+5. **Terminal → Run Task… → Build the app** makes the Mac app or Windows `.exe` in `dist/`
+   (**Open the built app** runs it). It's the same build as **Run workflow** on GitHub, without
+   using Actions minutes.
+
 ### How it works
 
 | File | |
