@@ -6,7 +6,8 @@ import json
 import tempfile
 import time
 
-from PySide6.QtCore import QCoreApplication, QSettings
+from PySide6.QtCore import QCoreApplication, QSettings, Qt
+from PySide6.QtGui import QFontDatabase
 
 from .. import demo, engine, layout, topology
 from . import mapview, window as W
@@ -36,7 +37,55 @@ def _drawing_problems(win):
     return problems
 
 
+def _text_renders(widget):
+    """True if the widget's picture has text in it: enough pixels unlike the background in
+    the area of the device names (a blank or boxes-only picture fails)."""
+    from PySide6.QtGui import QImage
+    img = widget.grab().toImage().convertToFormat(QImage.Format_RGB32)
+    bg = img.pixelColor(img.width() // 2, img.height() - 30)
+    differ = 0
+    for y in range(0, img.height(), 3):
+        for x in range(0, img.width(), 3):
+            c = img.pixelColor(x, y)
+            if abs(c.red() - bg.red()) + abs(c.green() - bg.green()) + abs(c.blue() - bg.blue()) \
+                    > 90:
+                differ += 1
+    return differ
+
+
+_OUT = []  # everything printed, also written next to the pictures (a windowed app has no console)
+
+
+def _say(text):
+    _OUT.append(text)
+    try:
+        print(text, flush=True)
+    except (AttributeError, OSError, ValueError):
+        pass
+
+
+def _preview(widget, label):
+    """With NM_PREVIEW set: print a small JPEG of the window as base64, for reviewing a build
+    whose pictures can't be downloaded."""
+    import base64
+    import os
+    if not os.environ.get("NM_PREVIEW"):
+        return
+    from PySide6.QtCore import QBuffer, QByteArray, QIODevice
+    img = widget.grab().toImage().scaledToWidth(960, Qt.SmoothTransformation)
+    data = QByteArray()
+    buf = QBuffer(data)
+    buf.open(QIODevice.WriteOnly)
+    img.save(buf, "JPG", 70)
+    _say("PREVIEW-BEGIN %s" % label)
+    text = base64.b64encode(bytes(data)).decode()
+    for i in range(0, len(text), 4000):
+        _say(text[i:i + 4000])
+    _say("PREVIEW-END")
+
+
 def run(app, options, png):
+    del _OUT[:]
     # Never touch the real settings: use a throwaway place for them.
     QSettings.setDefaultFormat(QSettings.IniFormat)
     QSettings.setPath(QSettings.IniFormat, QSettings.UserScope, tempfile.mkdtemp())
@@ -56,6 +105,13 @@ def run(app, options, png):
         problems += _drawing_problems(win)
         win.grab().save(png)
         report["demo_devices"] = len(win.view.map.rows)
+        report["platform"] = app.platformName()
+        report["font_families"] = len(QFontDatabase.families())
+        report["font"] = app.font().family()
+        report["text_pixels"] = _text_renders(win)
+        if report["text_pixels"] < 2000:
+            problems.append("no text in the window (%d pixels)" % report["text_pixels"])
+        _preview(win, "demo")
     win.engine = None  # no more polling: show our own map from here on
     large = topology.build(demo.large())
     win.set_model(large)
@@ -66,13 +122,16 @@ def run(app, options, png):
     report["large_devices"] = len(win.view.map.rows)
     report["large_switches"] = sum(1 for h in win.view.map.layout.hubs if not h.cloud)
     win.grab().save(png.replace(".png", "-large.png"))
+    _preview(win, "large")
     W.render_scene(win.view.map, 0.5).save(png.replace(".png", "-large-map.png"))
     for dark in (False,):
         win._toggle_theme(dark)
         app.processEvents()
         win.grab().save(png.replace(".png", "-light.png"))
     report["problems"] = problems
-    print(json.dumps(report, indent=1), flush=True)
+    _say(json.dumps(report, indent=1))
+    with open(png.replace(".png", "-report.txt"), "w") as f:
+        f.write("\n".join(_OUT) + "\n")
     win.close()
     QCoreApplication.processEvents()
     return 0 if ok and not problems and report["large_devices"] == 270 else 1

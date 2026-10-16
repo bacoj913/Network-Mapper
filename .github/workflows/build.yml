@@ -59,8 +59,10 @@ jobs:
           lipo -archs "$APP"
           codesign --verify --deep "dist/Network Mapper.app" && echo "signature OK (ad hoc)"
           mkdir -p shots
-          # The window: demo network, then 270 devices on 20 switches, checked and pictured.
-          QT_QPA_PLATFORM=offscreen "$APP" --selftest "$PWD/shots/${{ runner.arch }}.png"
+          # The window, with macOS's own display: the demo, then 270 devices on 20 switches,
+          # checked (layout, and that text really renders) and pictured.
+          NM_PREVIEW=1 "$APP" --selftest "$PWD/shots/${{ runner.arch }}.png" || { cat shots/*-report.txt; exit 1; }
+          cat shots/*-report.txt
           # A real scan, as root like the app's helper: AVB goes through libpcap.
           sudo "$APP" --json scan.json --duration 2
           python -c "import json; m=json.load(open('scan.json')); print([d['name'] for d in m['devices']]); print(m['issues']); assert not [i for i in m['issues'] if 'AVB' in i['text']], 'AVB failed'"
@@ -78,11 +80,14 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force shots | Out-Null
-          $env:QT_QPA_PLATFORM = "offscreen"
+          # The window, with Windows' own display: the demo, then 270 devices on 20 switches,
+          # checked (layout, and that text really renders) and pictured.
+          $env:NM_PREVIEW = "1"
           $p = Start-Process -FilePath dist\NetworkMapper.exe -ArgumentList "--selftest", "$PWD\shots\windows.png" -Wait -PassThru
-          if ($p.ExitCode -ne 0) { throw "self-test failed: $($p.ExitCode)" }
           Get-ChildItem shots
-          Remove-Item Env:QT_QPA_PLATFORM
+          Get-Content shots\windows-report.txt
+          if ($p.ExitCode -ne 0) { throw "self-test failed: $($p.ExitCode)" }
+          Remove-Item Env:NM_PREVIEW
           $p = Start-Process -FilePath dist\NetworkMapper.exe -ArgumentList "--json", "$PWD\scan.json", "--duration", "2" -Wait -PassThru
           if ($p.ExitCode -ne 0) { throw "scan failed: $($p.ExitCode)" }
           python -c "import json; m=json.load(open('scan.json')); print([d['name'] for d in m['devices']]); print(m['issues'])"
