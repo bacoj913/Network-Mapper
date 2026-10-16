@@ -38,7 +38,7 @@ if sys.platform == "darwin":
         info_plist={
             "CFBundleDisplayName": "Network Mapper",
             "CFBundleShortVersionString": __version__,
-            "LSMinimumSystemVersion": "12.0",  # Qt 6.8's oldest macOS
+            "LSMinimumSystemVersion": "14.0",  # Qt 6.12's oldest macOS
             "NSHighResolutionCapable": True,
             "NSRequiresAquaSystemAppearance": False,  # follow dark mode in dialogs
             "NSLocalNetworkUsageDescription":
