@@ -66,14 +66,16 @@ class LayoutTest(unittest.TestCase):
 
     def test_router_on_top_without_managed_switches(self):
         # A home or office network nobody reads over SNMP: the router at the top, the other
-        # network gear under it, and the devices whose port isn't known under it too.
+        # network gear under it, and the devices whose port isn't known listed in it.
         raw = demo.raw()
         raw["switches"] = []
         lay = layout.build(topology.build(raw))
         roots = [h for h in lay.hubs if h.parent is None]
         self.assertEqual([h.data["name"] for h in roots], ["venue-gateway.venue.lan"])
         under = sorted(h.data["name"] for h in roots[0].children)
-        self.assertEqual(under, ["Not on a known port", "u6-lite-foh.venue.lan"])
+        self.assertEqual(under, ["u6-lite-foh.venue.lan"])
+        self.assertIn("AMP-MAIN-L", [d["name"] for d, _ in roots[0].devices])
+        self.assertFalse([h for h in lay.hubs if h.cloud])
         self.assertEqual(layout.check(lay), [])
 
     def test_gear_on_a_switch_port_has_its_devices(self):
@@ -86,6 +88,17 @@ class LayoutTest(unittest.TestCase):
         self.assertEqual(gateway.downlink["if"], 8)
         self.assertIn("office-printer.venue.lan", [d["name"] for d, _ in gateway.devices])
         self.assertIs(hubs["u6-lite-foh.venue.lan"].parent, gateway)
+
+    def test_device_placed_by_hand_under_gear(self):
+        model = topology.build(demo.raw())
+        ap = next(d for d in model["devices"] if d["name"] == "u6-lite-foh.venue.lan")
+        for d in model["devices"]:
+            if d["name"] == "TALKBACK":
+                d["placed_under"] = ap["id"]
+        lay = layout.build(model)
+        hub = next(h for h in lay.hubs if h.id == ap["id"])
+        self.assertIn("TALKBACK", [d["name"] for d, _ in hub.devices])
+        self.assertEqual(layout.check(lay), [])
 
     def test_switch_links_are_labelled(self):
         lay = layout.build(topology.build(demo.raw()))  # a link on each network

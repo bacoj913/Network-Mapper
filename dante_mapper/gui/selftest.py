@@ -123,6 +123,27 @@ def _try_rename(app, win, report):
     return problems
 
 
+def _try_placing(app, win, report):
+    """A device dragged onto an access point lands under it, and goes back again."""
+    problems = []
+    talkback = next(d for d in win.model["devices"] if d["name"] == "TALKBACK")
+    ap = next(d for d in win.model["devices"] if d["name"] == "u6-lite-foh.venue.lan")
+    win.show_network("both")
+    win.view.deviceDropped.emit(talkback["id"], ap["id"])
+    app.processEvents()
+    hub = next((h for h in win.view.map.layout.hubs if h.id == ap["id"]), None)
+    under = [d["name"] for d, _ in hub.devices] if hub else []
+    report["placed_under_ap"] = "TALKBACK" in under
+    if "TALKBACK" not in under:
+        problems.append("dropping TALKBACK on the access point didn't put it there")
+    win.place(win._device(talkback["id"]), None)
+    hub = next((h for h in win.view.map.layout.hubs if h.id == ap["id"]), None)
+    if hub and "TALKBACK" in [d["name"] for d, _ in hub.devices]:
+        problems.append("TALKBACK didn't go back")
+    win.show_network("primary")
+    return problems
+
+
 def _try_toolbar_and_sorting(app, win, report):
     """The page switcher in the middle of the window; IPs sorted as numbers."""
     import ipaddress
@@ -263,6 +284,7 @@ def run(app, options, png):
         problems += _try_menus(win, report)
         problems += _try_audio_only(app, win, report)
         problems += _try_toolbar_and_sorting(app, win, report)
+        problems += _try_placing(app, win, report)
         win.grab().save(png.replace(".png", "-find.png"))
         win.search_field.clear()
         win.view.fit()

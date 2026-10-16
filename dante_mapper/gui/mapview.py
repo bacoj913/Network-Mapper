@@ -357,6 +357,7 @@ class MapView(QGraphicsView):
     deviceMenu = Signal(str, QPoint)  # right-click on a device: its id, where (on screen)
     hubMenu = Signal(str, QPoint)  # ... on a switch
     backgroundMenu = Signal(QPoint)  # ... on the map's background
+    deviceDropped = Signal(str, str)  # a device dragged onto a node: device id, node id
     hubClicked = Signal(str)
     backgroundClicked = Signal()
 
@@ -545,9 +546,47 @@ class MapView(QGraphicsView):
 
     def mousePressEvent(self, event):
         self._press = event.position()
+        # Pressing on a device starts dragging it (to put it under a switch), not the map.
+        self._dragging = None
+        if event.button() == Qt.LeftButton:
+            for item in self.map.items(self.mapToScene(event.position().toPoint())):
+                if isinstance(item, RowItem):
+                    self._dragging = item
+                    self.setDragMode(QGraphicsView.NoDrag)
+                    break
         super().mousePressEvent(event)
 
+    def mouseMoveEvent(self, event):
+        drag = getattr(self, "_dragging", None)
+        if drag is not None and self._press is not None and \
+                (event.position() - self._press).manhattanLength() > 6:
+            self.viewport().setCursor(Qt.ClosedHandCursor)
+            target = self._hub_at(event.position())
+            self.map.highlight(device_id=drag.device["id"],
+                               hub_id=target.hub.id if target is not None else None)
+        super().mouseMoveEvent(event)
+
+    def _hub_at(self, pos):
+        for item in self.map.items(self.mapToScene(pos.toPoint())):
+            if isinstance(item, HubItem):
+                return item
+        return None
+
     def mouseReleaseEvent(self, event):
+        drag = getattr(self, "_dragging", None)
+        self._dragging = None
+        self.setDragMode(QGraphicsView.ScrollHandDrag)
+        self.viewport().unsetCursor()
+        if drag is not None and self._press is not None and \
+                (event.position() - self._press).manhattanLength() > 6:
+            target = self._hub_at(event.position())
+            self._press = None
+            super().mouseReleaseEvent(event)
+            if target is not None and target.hub.id != drag.device["id"]:
+                self.deviceDropped.emit(drag.device["id"], target.hub.id)
+            else:
+                self.deviceClicked.emit(drag.device["id"])  # dropped nowhere: just select it
+            return
         super().mouseReleaseEvent(event)
         if self._press is not None and (event.position() - self._press).manhattanLength() > 4:
             self.auto_fit = False  # dragged the map somewhere: leave it there

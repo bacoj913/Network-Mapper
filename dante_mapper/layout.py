@@ -152,27 +152,27 @@ def build(model, show_other=True, aspect=TARGET_ASPECT):
                               "b": {"switch": g.id, "if": None, "port": None},
                               "speed": None, "source": "gear"})
     switches = switches + gear
-    cloud = Hub({"id": "__net", "name": "Not on a known port" if router else
-                 "Network" if not model["switches"] else "Not on a managed switch",
-                 "ip": "", "ports": {}}, cloud=True)
+    cloud = Hub({"id": "__net", "name": "Network" if not model["switches"] else
+                 "Not on a managed switch", "ip": "", "ports": {}}, cloud=True)
     for d in devices:
         if d["kind"] == "network":
+            continue
+        # Put somewhere by hand (under an unmanaged switch or access point): there.
+        chosen = by_id.get(d.get("placed_under"))
+        if chosen is not None and chosen.gear is not None:
+            chosen.devices.append((d, None))
             continue
         a = next((a for a in d["attachments"] if a["switch"] in by_id), None)
         behind = gear_on_port.get((a["switch"], str(a["if"]))) if a else None
         if behind:
             behind.devices.append((d, None))
-        else:
-            (by_id[a["switch"]] if a else cloud).devices.append((d, str(a["if"]) if a else None))
+        elif a:
+            by_id[a["switch"]].devices.append((d, str(a["if"])))
+        else:  # port unknown: under the top of the tree (the router), else the Network node
+            (router or cloud).devices.append((d, None))
     for hub in switches + [cloud]:
         hub.devices.sort(key=lambda dp: (_port_sort(dp[1]) if dp[1] else 10 ** 9,
                                          dp[0]["name"].lower()))
-    if router and cloud.devices:  # the devices nobody knows the port of: under the router
-        switches.append(cloud)
-        by_id[cloud.id] = cloud
-        links.append({"a": {"switch": router.id, "if": None, "port": None},
-                      "b": {"switch": cloud.id, "if": None, "port": None},
-                      "speed": None, "source": "gear"})
 
     # The tree: each group of connected switches hangs from its most central switch (the core,
     # usually), so the tree is as shallow as it can be. Neighbours go in port order.

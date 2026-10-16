@@ -254,6 +254,7 @@ class MainWindow(QMainWindow):
         self.view.deviceMenu.connect(self._device_menu)
         self.view.hubMenu.connect(self._hub_menu)
         self.view.backgroundMenu.connect(self._background_menu)
+        self.view.deviceDropped.connect(self._device_dropped)
         self.view.reshaped.connect(self._redraw)  # the window changed shape: fill it again
         # Primary | Secondary | Both: which network the map shows, when there's a secondary.
         self.net_switch = QFrame(self.view)
@@ -1031,11 +1032,40 @@ class MainWindow(QMainWindow):
         except (TypeError, ValueError):
             return {}
 
+    def placements(self):
+        """Devices you've put under an unmanaged switch or access point: {device key: its}."""
+        try:
+            return json.loads(self.settings.value("placements") or "{}")
+        except (TypeError, ValueError):
+            return {}
+
+    def place(self, device, gear=None):
+        """Put a device under a router / access point / switch drawn as a node (None: back to
+        where the scan found it). Kept by MAC, like labels."""
+        placements = self.placements()
+        key = self.label_key(device)
+        if gear is None:
+            placements.pop(key, None)
+        else:
+            placements[key] = self.label_key(gear)
+        self.settings.setValue("placements", json.dumps(placements))
+        self.set_model(self.raw_model)
+
     def _labelled(self, model):
-        """The model with your labels as the devices' names (their own kept as original_name)."""
+        """The model with your labels as the devices' names (their own kept as original_name),
+        and your placements (placed_under: a network device's id)."""
         if not model:
             return model
         labels = self.labels()
+        placements = self.placements()
+        if placements:
+            by_key = {self.label_key(d): d["id"] for d in model["devices"]
+                      if d["kind"] == "network"}
+            devices = []
+            for d in model["devices"]:
+                under = by_key.get(placements.get(self.label_key(d)))
+                devices.append(dict(d, placed_under=under) if under and under != d["id"] else d)
+            model = dict(model, devices=devices)
         if not labels:
             return model
         model = dict(model)
@@ -1100,6 +1130,17 @@ class MainWindow(QMainWindow):
             menu.addAction("Back to “%s”" % d["original_name"], lambda: self.set_label(d, ""))
         flash = menu.addAction("Flash Front Panel", self.flash)
         flash.setEnabled(bool(d.get("identify")))
+        gear = [g for g in self.model["devices"] if g["kind"] == "network" and g["id"] != d["id"]]
+        if gear and d["kind"] != "network":
+            move = menu.addMenu("Move Under")
+            for g in sorted(gear, key=lambda g: g["name"].lower()):
+                act = move.addAction("%s  (%s)" % (g["name"], g.get("role") or "network"),
+                                     lambda g=g: self.place(d, g))
+                act.setCheckable(True)
+                act.setChecked(d.get("placed_under") == g["id"])
+            if d.get("placed_under"):
+                move.addSeparator()
+                move.addAction("Back to Where It Was Found", lambda: self.place(d, None))
         menu.addSeparator()
         menu.addAction("Copy Name", lambda: self._copy(d["name"]))
         ips, macs = d.get("ips") or [], d.get("macs") or []
@@ -1122,6 +1163,17 @@ class MainWindow(QMainWindow):
             menu.addAction("Show Its Switch Port", lambda: self.show_switch(
                 topology.primary_attachment(d)["switch"]))
         return menu.exec(pos) if show else menu
+
+    def _device_dropped(self, device_id, hub_id):
+        """A device dragged onto a node on the map: under it, if it's a router, access point or
+        unmanaged switch (managed switches know their ports themselves)."""
+        d, gear = self._device(device_id), self._device(hub_id)
+        if d and gear and gear["kind"] == "network" and d["kind"] != "network":
+            self.place(d, gear)
+            self.select("device", device_id)
+        elif d:
+            self.mode_label.setText("Drop a device on a router, access point or unmanaged "
+                                    "switch to put it there")
 
     def _show_in_devices(self, device_id):
         self.search_field.clear()
