@@ -22,6 +22,8 @@ jobs:
   build:
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
+    permissions:
+      contents: write  # only for "Share the pictures for review"
     strategy:
       fail-fast: false
       matrix:
@@ -61,7 +63,7 @@ jobs:
           mkdir -p shots
           # The window, with macOS's own display: the demo, then 270 devices on 20 switches,
           # checked (layout, and that text really renders) and pictured.
-          NM_PREVIEW=1 "$APP" --selftest "$PWD/shots/${{ runner.arch }}.png" || { cat shots/*-report.txt; exit 1; }
+          "$APP" --selftest "$PWD/shots/${{ runner.arch }}.png" || { cat shots/*-report.txt; exit 1; }
           cat shots/*-report.txt
           # A real scan, as root like the app's helper: AVB goes through libpcap.
           sudo "$APP" --json scan.json --duration 2
@@ -82,12 +84,10 @@ jobs:
           New-Item -ItemType Directory -Force shots | Out-Null
           # The window, with Windows' own display: the demo, then 270 devices on 20 switches,
           # checked (layout, and that text really renders) and pictured.
-          $env:NM_PREVIEW = "1"
           $p = Start-Process -FilePath dist\NetworkMapper.exe -ArgumentList "--selftest", "$PWD\shots\windows.png" -Wait -PassThru
           Get-ChildItem shots
           Get-Content shots\windows-report.txt
           if ($p.ExitCode -ne 0) { throw "self-test failed: $($p.ExitCode)" }
-          Remove-Item Env:NM_PREVIEW
           $p = Start-Process -FilePath dist\NetworkMapper.exe -ArgumentList "--json", "$PWD\scan.json", "--duration", "2" -Wait -PassThru
           if ($p.ExitCode -ne 0) { throw "scan failed: $($p.ExitCode)" }
           python -c "import json; m=json.load(open('scan.json')); print([d['name'] for d in m['devices']]); print(m['issues'])"
@@ -97,6 +97,20 @@ jobs:
           name: screenshots-${{ runner.os }}-${{ runner.arch }}
           path: shots
           if-no-files-found: error
+      # Temporary, for reviewing the window on each system: push the pictures to a scratch
+      # branch (ci-screenshots/<system>), from branches being worked on only.
+      - name: Share the pictures for review
+        if: startsWith(github.ref, 'refs/heads/claude/')
+        shell: bash
+        env:
+          SHOTS: ci-screenshots/${{ runner.os }}-${{ runner.arch }}
+        run: |
+          cd shots
+          rm -f *-report.txt
+          git init -q -b shots .
+          git -c user.name=ci -c user.email=ci@localhost add -A
+          git -c user.name=ci -c user.email=ci@localhost commit -qm "Pictures from $GITHUB_SHA"
+          git push -qf "https://x-access-token:${{ github.token }}@github.com/$GITHUB_REPOSITORY" "shots:refs/heads/$SHOTS"
 
       - name: Package (macOS)
         if: runner.os == 'macOS'
