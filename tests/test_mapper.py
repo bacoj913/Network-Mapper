@@ -614,7 +614,7 @@ class RolesTest(unittest.TestCase):
             with self.subTest(device["name"]):
                 self.assertEqual(roles.classify(device, ["10.0.0.1"]), role)
 
-    def test_network_gear_is_shown_with_others_hidden(self):
+    def test_audio_only_hides_network_gear_too(self):
         from dante_mapper import layout
         model = topology.build(demo.raw())
         kinds = {d["name"]: (d["kind"], d.get("role")) for d in model["devices"]}
@@ -623,8 +623,9 @@ class RolesTest(unittest.TestCase):
         self.assertEqual(kinds["office-printer.venue.lan"], ("other", "Printer"))
         lay = layout.build(model, show_other=False)
         names = {d["name"] for hub in lay.hubs for d, _ in hub.devices}
-        self.assertIn("venue-gateway.venue.lan", names)
+        self.assertNotIn("venue-gateway.venue.lan", names)
         self.assertNotIn("office-printer.venue.lan", names)
+        self.assertIn("AMP-MAIN-L", names)
 
     def test_default_gateways(self):
         from dante_mapper import netif

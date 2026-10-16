@@ -7,8 +7,9 @@ Worked out from what the scan already knows about it, best clue first:
     its name        the host name it gives (gs308ep, unifi-ap, hp-laserjet, shelly1-…)
     its maker       from its MAC address (Ubiquiti, Synology, Espressif, …)
 
-Routers, access points and switches are "network" devices: the network's own gear, shown even
-when other devices are hidden. Everything else keeps the kind "other", with its role as a label.
+Routers, access points and switches are "network" devices: the network's own gear, with its
+own colour and tag on the map. Everything else keeps the kind "other", with its role as a
+label. Audio Only hides both.
 """
 
 import re

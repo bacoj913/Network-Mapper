@@ -35,7 +35,7 @@ ROOT_COLS = 24  # most separate trees side by side
 TARGET_ASPECT = 1.5  # width : height the map aims for, unless told the window's shape
 ROOT_GAP_Y = 110
 
-HIDDEN_KINDS = ("other", "group", "self")
+HIDDEN_KINDS = ("other", "group", "self", "network")  # not audio: hidden by Audio Only
 
 
 class Rect:
