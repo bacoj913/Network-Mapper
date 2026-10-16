@@ -32,7 +32,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QButtonGroup, QC
                                QTableView, QTextBrowser, QToolBar, QToolButton, QVBoxLayout,
                                QWidget)
 
-from .. import __version__, engine, eventlog, layout as L, netif, topology
+from .. import __version__, engine, eventlog, layout as L, netif, routes, topology
 from . import icons, logpage, mapview, routing, switches, theme
 
 APP_NAME = "Network Mapper"
@@ -270,6 +270,7 @@ def device_text(device, switch_names):
 class MainWindow(QMainWindow):
     engineReady = Signal(object, str)
     flashDone = Signal(str)  # from the thread that sent the identify
+    routeDone = Signal(bool, str)  # from the thread that sent a routing change
 
     def __init__(self, options):
         super().__init__()
@@ -297,6 +298,7 @@ class MainWindow(QMainWindow):
         self._build()
         self.engineReady.connect(self._engine_ready)
         self.flashDone.connect(lambda message: self.details.show_note(message))
+        self.routeDone.connect(self._route_done)
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.poll)
         self.timer.start(700)
@@ -318,7 +320,7 @@ class MainWindow(QMainWindow):
         self.view = mapview.MapView()
         self.view.deviceClicked.connect(lambda i: self.select("device", i))
         self.view.hubClicked.connect(lambda i: self.select("hub", i))
-        self.view.backgroundClicked.connect(lambda: self.select(None, None))
+        self.view.backgroundClicked.connect(self._clicked_off)
         self.view.deviceMenu.connect(self._device_menu)
         self.view.hubMenu.connect(self._hub_menu)
         self.view.backgroundMenu.connect(self._background_menu)
@@ -1037,6 +1039,12 @@ class MainWindow(QMainWindow):
             self.details.show_html("%s → %s" % (f["tx_name"], f["rx_name"]), self._flow_html(f))
         self._highlight()
 
+    def _clicked_off(self):
+        """A click on the map's background: nothing selected, and Details put away (it comes
+        back with the next thing you select)."""
+        self.select(None, None)
+        self.details_dock.hide()
+
     def _highlight(self):
         if not self.selected or not self.model:
             self.view.map.highlight()
@@ -1067,14 +1075,49 @@ class MainWindow(QMainWindow):
         self.select("device", index.data(Qt.UserRole), center=True)
 
     def _routing_clicked(self, index):
-        """A crosspoint in the routing grid: the flow between those two devices, in Details."""
-        rx = self.routing_view.routing.rows[index.row()][0]
-        tx = self.routing_view.routing.cols[index.column()][0]
+        """A crosspoint in the routing grid. Between two channels (or streams): connect them,
+        or disconnect them if they're connected, like Dante Controller and Milan Manager.
+        Between devices: that flow's details."""
+        grid = self.routing_view.routing
+        rx, rx_channel = grid.rows[index.row()]
+        tx, tx_channel = grid.cols[index.column()]
+        if rx_channel is not None and tx_channel is not None:
+            on = not routes.connected(self.model, rx, rx_channel, tx, tx_channel)
+            self.route(rx, rx_channel, tx, tx_channel, on)
+            return
         for i, f in enumerate(self.model["flows"]):
             if f["rx"] == rx and f["tx"] == tx:
                 return self.select("flow", i)
         if self._device(rx):
             self.select("device", rx)
+
+    def route(self, rx, rx_channel, tx, tx_channel, on=True):
+        """Connect a receive channel (or stream in) to a transmit channel, or clear it. On a
+        saved map, this edits the map (offline editing); otherwise it goes to the device."""
+        try:
+            action = routes.plan(self.model, rx, rx_channel, tx, tx_channel, on)
+        except routes.RouteError as err:
+            return self._route_done(False, str(err))
+        if self.source or not self.engine:
+            routes.apply(self.raw_model, action)
+            self.set_model(self.raw_model)
+            return self._route_done(True, action["text"] + " (offline: Save Map to keep it)")
+        self.statusBar().showMessage("Routing: %s…" % action["text"])
+        request = {"rx": rx, "rx_channel": rx_channel, "tx": tx, "tx_channel": tx_channel,
+                   "on": on}
+
+        def work():
+            try:
+                self.routeDone.emit(True, self.engine.route(request))
+            except Exception as err:  # network errors, a helper that has gone
+                self.routeDone.emit(False, "%s: %s" % (action["text"], err))
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _route_done(self, ok, message):
+        self.statusBar().showMessage(("Routing: " if ok else "Routing failed: ") + message, 8000)
+        self.log_page.add([eventlog.entry("info" if ok else "error", "Routing", message)])
+        self._save_event_log()
 
     def _flow_row_clicked(self, index):
         self.select("flow", index.data(Qt.UserRole))

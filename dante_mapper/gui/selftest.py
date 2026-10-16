@@ -137,6 +137,12 @@ def _try_workspaces(app, win, report):
     app.processEvents()
     if not win.details_dock.isVisible():
         problems.append("selecting a device didn't show Details")
+    win.view.backgroundClicked.emit()  # a click off it
+    app.processEvents()
+    if win.details_dock.isVisible() or win.selected:
+        problems.append("clicking off the device left Details showing")
+    win.select("device", device["id"])
+    app.processEvents()
     saved = dict(win.workspace_now(), page=3)
     win.settings.setValue("workspaces", json.dumps({"Mine": saved}))
     win.use_workspace("Default")
@@ -181,6 +187,7 @@ def _try_routing(app, win, report, png):
     if [ch for d, ch in grid.rows if grid.names[d] == "AMP-FILL" and ch]:
         problems.append("routing grid: AMP-FILL didn't close to one row")
     grid.set_all(True)
+    problems += _try_route_click(app, win, report)
     win.grab().save(png.replace(".png", "-flows.png"))
     win.tabs.setCurrentIndex(0)
     return problems
@@ -256,6 +263,47 @@ def _try_networks(app, win, report):
     finally:
         del win.show_network
     report["networks_menu"] = not problems
+    return problems
+
+
+def _try_route_click(app, win, report):
+    """A click between two channels in the routing grid subscribes one to the other (on the
+    demo network, through the engine like a real one); a second click clears it."""
+    problems = []
+    grid = win.routing_view.routing
+
+    def find():
+        row = next((i for i, (d, ch) in enumerate(grid.rows)
+                    if grid.names.get(d) == "AMP-FILL" and ch == "In 2"), None)
+        col = next((i for i, (d, ch) in enumerate(grid.cols)
+                    if grid.names.get(d) == "FOH-CONSOLE" and ch == "L"), None)
+        return row, col
+
+    def wait(want):
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            app.processEvents()
+            row, col = find()
+            if row is not None and col is not None and \
+                    bool(grid.data(grid.index(row, col), routing.MARK_ROLE)) == want:
+                return True
+            time.sleep(0.05)
+        return False
+
+    results = []
+    for want in (True, False):
+        row, col = find()
+        if row is None or col is None:
+            problems.append("routing grid: no AMP-FILL In 2 / FOH-CONSOLE L to click")
+            break
+        win.routing_view.clicked.emit(grid.index(row, col))
+        results.append(wait(want))
+    report["route_click"] = results
+    if results != [True, True]:
+        problems.append("routing grid: clicking AMP-FILL In 2 × FOH-CONSOLE L gave %s"
+                        % results)
+    if not any("AMP-FILL In 2 ← FOH-CONSOLE L" in e["text"] for e in win.log_page.entries):
+        problems.append("routing change isn't in the Log")
     return problems
 
 

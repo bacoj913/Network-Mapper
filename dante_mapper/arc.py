@@ -12,6 +12,11 @@ are NUL terminated and referenced by 16-bit offsets from the start of the respon
     0x1002  device name           body 00 00 -> name
     0x1000  channel counts        body 00 00 -> tx count at byte 12, rx count at byte 14
     0x3000  receive channels      body 00 00 00 01 <first channel> 00 00, 16 channels a page
+    0x3010  subscribe             body 00 00 02 <count>, then for each: 00 <rx channel>
+                                  <tx channel name pointer> <tx device name pointer>, padded
+                                  to 44 bytes, then the NUL-terminated names (pointers from
+                                  the start of the packet)
+    0x3014  unsubscribe           body <count (4 bytes)> <rx channel (4 bytes)>...
 
 A receive channel record is 20 bytes: channel number, flags, -, tx channel name pointer,
 tx device name pointer, rx channel name pointer, rx status, subscription status, ...
@@ -31,6 +36,9 @@ PROTOCOL_ID = 0x27FF
 OPCODE_CHANNEL_COUNT = 0x1000
 OPCODE_DEVICE_NAME = 0x1002
 OPCODE_RX_CHANNELS = 0x3000
+OPCODE_SUBSCRIBE = 0x3010
+OPCODE_UNSUBSCRIBE = 0x3014
+SUBSCRIBE_RECORDS_SIZE = 44  # the records part of a subscribe body, before the names
 
 RESULT_SUCCESS = 0x0001
 RESULT_MORE_PAGES = 0x8112
@@ -101,6 +109,36 @@ def channel_count_request(message_id):
 def rx_channels_request(first_channel, message_id):
     body = struct.pack(">HHHH", 0, 1, first_channel, 0)
     return build_request(OPCODE_RX_CHANNELS, body, message_id)
+
+
+def subscribe_request(subscriptions, message_id):
+    """Subscribe receive channels: [(rx channel number, tx channel name, tx device name)].
+    A tx device name of "." is the device itself."""
+    if not 1 <= len(subscriptions) <= 16:
+        raise ArcError("subscribe 1 to 16 channels at a time")
+    records_size = max(SUBSCRIBE_RECORDS_SIZE, 4 + 6 * len(subscriptions))
+    names = b""
+    records = b""
+    for rx, tx_channel, tx_device in subscriptions:
+        if not 1 <= rx <= 255:
+            raise ArcError("receive channel %d can't be subscribed this way" % rx)
+        pointers = []
+        for text in (tx_channel, tx_device):
+            pointers.append(8 + records_size + len(names))
+            names += text.encode("utf-8") + b"\x00"
+        records += struct.pack(">BBHH", 0, rx, *pointers)
+    body = struct.pack(">HBB", 0, 2, len(subscriptions)) + records
+    body += bytes(records_size - len(body)) + names
+    return build_request(OPCODE_SUBSCRIBE, body, message_id)
+
+
+def unsubscribe_request(rx_channels, message_id):
+    """Clear the subscriptions of these receive channels."""
+    if not rx_channels:
+        raise ArcError("no channels to unsubscribe")
+    body = struct.pack(">I", len(rx_channels)) + b"".join(struct.pack(">I", rx)
+                                                         for rx in rx_channels)
+    return build_request(OPCODE_UNSUBSCRIBE, body, message_id)
 
 
 def parse_header(response):
@@ -238,6 +276,17 @@ class ArcClient:
                 break
             first += RX_PER_PAGE
         return channels
+
+    def subscribe(self, subscriptions):
+        """[(rx channel number, tx channel name, tx device name)], 16 at a time."""
+        for i in range(0, len(subscriptions), 16):
+            _check(self._request(lambda mid, part=subscriptions[i:i + 16]:
+                                 subscribe_request(part, mid)), OPCODE_SUBSCRIBE)
+
+    def unsubscribe(self, rx_channels):
+        for i in range(0, len(rx_channels), 64):
+            _check(self._request(lambda mid, part=rx_channels[i:i + 64]:
+                                 unsubscribe_request(part, mid)), OPCODE_UNSUBSCRIBE)
 
     def read_all(self):
         """name, tx/rx counts and receive channels. Missing pieces are left out."""

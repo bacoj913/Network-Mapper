@@ -115,6 +115,16 @@ class AvbLoopbackTest(unittest.TestCase):
         self.assertTrue(amp["rx_streams"][0]["connected"])
         self.assertIsNone(amp["rx_streams"][1]["talker"])
 
+    def test_connect_and_disconnect(self):
+        talker = "001b92fffe0a0b0c"
+        avb.connect(self.LO, talker, 0, "001b92fffe010203", 0, on=False)
+        self.assertIsNone(self.listener.bound_to)
+        avb.connect(self.LO, talker, 1, "001b92fffe010203", 0)
+        self.assertEqual(self.listener.bound_to, (talker, 1))
+        self.assertEqual(self.listener.connects, [(False, 0), (True, 0)])
+        with self.assertRaisesRegex(avb.AvbError, "no such connection"):
+            avb.connect(self.LO, talker, 0, "001b92fffe010203", 5)
+
     def test_counters(self):
         result = avb.scan(self.LO, duration=0.6)
         amp = next(e for e in result["entities"] if e["entity_name"] == "AMP-AVB")

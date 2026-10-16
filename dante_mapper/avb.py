@@ -32,7 +32,19 @@ SUBTYPE_ACMP = 0xFC
 ADP_AVAILABLE, ADP_DEPARTING, ADP_DISCOVER = 0, 1, 2
 AECP_AEM_COMMAND, AECP_AEM_RESPONSE = 0, 1
 AECP_VU_COMMAND, AECP_VU_RESPONSE = 6, 7
+ACMP_CONNECT_RX_COMMAND, ACMP_CONNECT_RX_RESPONSE = 6, 7
+ACMP_DISCONNECT_RX_COMMAND, ACMP_DISCONNECT_RX_RESPONSE = 8, 9
 ACMP_GET_RX_STATE_COMMAND, ACMP_GET_RX_STATE_RESPONSE = 14, 15
+ACMP_CONNECT_TIMEOUT = 4.5  # the listener asks the talker first (IEEE 1722.1: 4500 ms)
+ACMP_STATUS = {0: "success", 1: "listener unknown", 2: "talker unknown",
+               3: "talker destination MAC fail", 4: "talker has no stream index",
+               5: "talker no bandwidth", 6: "talker exclusive", 7: "listener talker timeout",
+               8: "listener exclusive", 9: "state unavailable", 10: "not connected",
+               11: "no such connection", 12: "could not send message",
+               13: "talker misbehaving", 14: "listener misbehaving",
+               16: "controller not authorized", 17: "incompatible request",
+               18: "listener invalid connection", 19: "listener can only listen once",
+               31: "not supported"}
 
 CMD_READ_DESCRIPTOR = 0x0004
 CMD_SET_CONTROL = 0x0018
@@ -213,10 +225,16 @@ def parse_milan_info(body):
     }
 
 
+def acmp_command(message_type, controller, talker, talker_uid, listener, listener_uid,
+                 sequence):
+    body = (controller + talker + listener + struct.pack(">HH", talker_uid, listener_uid) +
+            bytes(6) + struct.pack(">HHHHH", 0, sequence, 0, 0, 0))
+    return control_header(SUBTYPE_ACMP, message_type, 0, 44, bytes(8)) + body
+
+
 def acmp_get_rx_state(controller, listener, listener_uid, sequence):
-    body = (controller + bytes(8) + listener + struct.pack(">HH", 0, listener_uid) + bytes(6) +
-            struct.pack(">HHHHH", 0, sequence, 0, 0, 0))
-    return control_header(SUBTYPE_ACMP, ACMP_GET_RX_STATE_COMMAND, 0, 44, bytes(8)) + body
+    return acmp_command(ACMP_GET_RX_STATE_COMMAND, controller, bytes(8), 0, listener,
+                        listener_uid, sequence)
 
 
 def parse_acmp(pdu):
@@ -523,19 +541,35 @@ class Controller:
             pass  # stopped answering: keep what it said
         return out
 
-    def rx_state(self, entity, listener_uid):
-        seq = self._next()
-        frame = acmp_get_rx_state(self.entity_id, bytes.fromhex(entity["entity_id"]),
-                                  listener_uid, seq)
+    def _acmp(self, frame, response_type, sequence, timeout):
         self.transport.send(ethernet(ADP_ACMP_MULTICAST, self.transport.mac, frame))
-        deadline = time.monotonic() + self.timeout
-        for _, pdu in self._frames(deadline):
+        for _, pdu in self._frames(time.monotonic() + timeout):
             acmp = parse_acmp(pdu)
-            if (acmp and acmp["message_type"] == ACMP_GET_RX_STATE_RESPONSE
-                    and acmp["controller"] == self.entity_id and acmp["sequence"] == seq):
+            if (acmp and acmp["message_type"] == response_type
+                    and acmp["controller"] == self.entity_id and acmp["sequence"] == sequence):
                 return acmp
         return None
 
+    def connect(self, talker_id, talker_uid, listener_id, listener_uid, on=True):
+        """Bind a listener's stream input to a talker's stream output (or unbind it), as
+        Milan Manager and Hive do: ACMP CONNECT_RX / DISCONNECT_RX to the listener."""
+        seq = self._next()
+        command, response = (ACMP_CONNECT_RX_COMMAND, ACMP_CONNECT_RX_RESPONSE) if on else \
+            (ACMP_DISCONNECT_RX_COMMAND, ACMP_DISCONNECT_RX_RESPONSE)
+        answer = self._acmp(acmp_command(command, self.entity_id, bytes.fromhex(talker_id),
+                                         talker_uid, bytes.fromhex(listener_id), listener_uid,
+                                         seq), response, seq, ACMP_CONNECT_TIMEOUT)
+        if answer is None:
+            raise AvbError("%s: no answer" % ("connect" if on else "disconnect"))
+        if answer["status"]:
+            raise AvbError("%s: %s" % ("connect" if on else "disconnect",
+                                       ACMP_STATUS.get(answer["status"], answer["status"])))
+
+    def rx_state(self, entity, listener_uid):
+        seq = self._next()
+        return self._acmp(acmp_get_rx_state(self.entity_id, bytes.fromhex(entity["entity_id"]),
+                                            listener_uid, seq),
+                          ACMP_GET_RX_STATE_RESPONSE, seq, self.timeout)
 
 def scan(interface, duration=3.0, log=None):
     """Discover AVB entities on a netif.Interface and read each one. Returns
@@ -578,6 +612,16 @@ def scan(interface, duration=3.0, log=None):
             log("  AVB entities: %d (%d Milan)" % (
                 len(entities), sum(1 for e in entities if e.get("milan"))))
         return {"entities": entities, "error": None}
+    finally:
+        transport.close()
+
+
+def connect(interface, talker_id, talker_uid, listener_id, listener_uid, on=True):
+    """Connect (or disconnect) one AVB / Milan stream on a netif.Interface."""
+    transport = open_transport(interface)
+    try:
+        Controller(transport, timeout=1.0).connect(talker_id, talker_uid, listener_id,
+                                                   listener_uid, on)
     finally:
         transport.close()
 

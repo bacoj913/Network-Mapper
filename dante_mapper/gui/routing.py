@@ -4,8 +4,8 @@ Transmitters across the top, receivers down the side, each device opened into it
 AVB streams). A tick where a receive channel is subscribed to a transmit channel: green when the
 audio flows, amber for a warning, red when it fails. Where two devices' own rows meet, a mark
 says whether anything is routed between them and how it's doing. Click a device's name to close
-it to one row, or open it again. Read-only, like the rest of the app: it shows the routing, it
-doesn't change it.
+it to one row, or open it again. Click where a receive channel meets a transmit channel to
+connect them, and again to disconnect (Dante subscriptions, AVB / Milan stream connections).
 """
 
 from PySide6.QtCore import QAbstractTableModel, QModelIndex, QPointF, QRect, QRectF, QSize, Qt
@@ -324,7 +324,8 @@ class RoutingPage(QWidget):
         bar = QHBoxLayout()
         bar.setContentsMargins(10, 6, 10, 6)
         bar.setSpacing(6)
-        hint = QLabel("Transmitters across the top, receivers down the side")
+        hint = QLabel("Transmitters across the top, receivers down the side. Click where two "
+                      "channels meet to connect or disconnect them")
         hint.setEnabled(False)
         bar.addWidget(hint)
         bar.addStretch(1)

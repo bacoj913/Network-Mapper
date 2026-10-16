@@ -75,6 +75,11 @@ class LocalEngine:
     def identify(self, device_id):
         return self.state.identify(device_id)
 
+    def route(self, request):
+        message = self.state.route(request)
+        self._seen = None  # the same map, changed: the window takes it again
+        return message
+
     def close(self):
         pass
 
@@ -124,6 +129,17 @@ class HelperEngine:
             except ValueError:
                 raise ValueError("identify failed (%s)" % err.code) from None
             raise ValueError(reply.get("message", "identify failed")) from None
+        return reply["message"]
+
+    def route(self, request):
+        try:
+            reply = self._call("route", request, timeout=8)
+        except urllib.error.HTTPError as err:
+            try:
+                reply = json.loads(err.read())
+            except ValueError:
+                raise ValueError("routing failed (%s)" % err.code) from None
+            raise ValueError(reply.get("message", "routing failed")) from None
         return reply["message"]
 
     def close(self):

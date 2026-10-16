@@ -10,7 +10,7 @@ import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from dante_mapper import arc, demo, eventlog, mdns, ptp, snmp, topology, unica  # noqa: E402
+from dante_mapper import arc, demo, eventlog, mdns, ptp, routes, snmp, topology, unica  # noqa: E402
 
 
 # --- mDNS ------------------------------------------------------------------------------
@@ -970,3 +970,63 @@ class EventLogTest(unittest.TestCase):
             stream.update(frames_rx=10, seq_num_mismatch=0, late_timestamp=0)
         texts = [e["text"] for e in eventlog.changes(self.before, after)]
         self.assertEqual(texts, ["Restarted: its error counters started again from 0"])
+
+
+class RoutesTest(unittest.TestCase):
+    def setUp(self):
+        self.model = topology.build(demo.raw())
+        self.ids = {d["name"]: d["id"] for d in self.model["devices"]}
+
+    def test_dante_packets_match_dante_controller(self):
+        # The same bytes network-audio-controller's tests expect.
+        packet = arc.subscribe_request([(1, "tx-a", "dev-a"), (2, "tx-b", "dev-b")], 0)
+        self.assertEqual(packet[6:8], b"\x30\x10")
+        self.assertEqual(packet[8:12], b"\x00\x00\x02\x02")
+        self.assertEqual(packet[12:18], bytes([0, 1, 0, 52, 0, 57]))
+        self.assertEqual(packet[18:24], bytes([0, 2, 0, 63, 0, 68]))
+        self.assertEqual(packet[24:52], bytes(28))
+        self.assertEqual(packet[52:], b"tx-a\x00dev-a\x00tx-b\x00dev-b\x00")
+        self.assertEqual(arc.unsubscribe_request([3], 0)[6:],
+                         bytes.fromhex("3014") + bytes.fromhex("00000001" "00000003"))
+        with self.assertRaises(arc.ArcError):
+            arc.subscribe_request([(257, "01", "dev")], 0)
+
+    def test_dante_subscribe(self):
+        action = routes.plan(self.model, self.ids["AMP-FILL"], "In 2", self.ids["FOH-CONSOLE"],
+                             "L")
+        self.assertEqual((action["kind"], action["ip"], action["rx_number"],
+                          action["tx_channel"], action["tx_device"]),
+                         ("dante", "192.168.10.34", 2, "L", "FOH-CONSOLE"))
+        routes.apply(self.model, action)
+        self.assertTrue(routes.connected(self.model, self.ids["AMP-FILL"], "In 2",
+                                         self.ids["FOH-CONSOLE"], "L"))
+        channel = next(d for d in self.model["devices"] if d["name"] == "AMP-FILL")[
+            "rx_channels"][1]
+        self.assertEqual((channel["tx_device"], channel["severity"]), ("FOH-CONSOLE", "ok"))
+
+    def test_dante_resubscribe_and_clear(self):
+        amp, foh = self.ids["AMP-FILL"], self.ids["FOH-CONSOLE"]
+        routes.apply(self.model, routes.plan(self.model, amp, "In 1", foh, "L"))
+        self.assertFalse(routes.connected(self.model, amp, "In 1", foh, "FILL"))  # replaced
+        self.assertTrue(routes.connected(self.model, amp, "In 1", foh, "L"))
+        routes.apply(self.model, routes.plan(self.model, amp, "In 1", None, None, on=False))
+        self.assertFalse(any(f["rx"] == amp and any(c["rx"] == "In 1" for c in f["channels"])
+                             for f in self.model["flows"]))
+
+    def test_avb_connect(self):
+        amp, box = self.ids["MILAN-AMP-1"], self.ids["AVB-STAGEBOX"]
+        action = routes.plan(self.model, amp, "Stream in 1", box, "Stream out 0")
+        self.assertEqual((action["kind"], action["listener"], action["listener_uid"],
+                          action["talker"], action["talker_uid"]),
+                         ("avb", "001b92fffe000071", 1, "001b92fffe000072", 0))
+        routes.apply(self.model, action)
+        self.assertTrue(routes.connected(self.model, amp, "Stream in 1", box, "Stream out 0"))
+        self.assertFalse(routes.connected(self.model, amp, "Stream in 1", box, "Stream out 1"))
+
+    def test_mixing_dante_and_avb_is_refused(self):
+        with self.assertRaises(routes.RouteError):
+            routes.plan(self.model, self.ids["MILAN-AMP-1"], "Stream in 0",
+                        self.ids["FOH-CONSOLE"], "L")
+        with self.assertRaises(routes.RouteError):
+            routes.plan(self.model, self.ids["AMP-FILL"], "In 1", self.ids["AVB-STAGEBOX"],
+                        "Stream out 0")
