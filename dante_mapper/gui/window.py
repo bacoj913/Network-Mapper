@@ -34,6 +34,7 @@ from .. import __version__, engine, layout as L, netif, topology
 from . import mapview, switches, theme
 
 APP_NAME = "Network Mapper"
+HELP_URL = "https://github.com/bacoj913/Network-Mapper"
 KIND_NAMES = {"dante": "Dante", "amplifier": "Amplifier", "avb": "AVB", "other": "Other",
               "network": "Network gear",
               "group": "Group", "self": "This computer"}
@@ -262,6 +263,7 @@ class MainWindow(QMainWindow):
         self.generation = -1
         self.selected = None  # ("device"|"hub"|"flow", id)
         self.source = None  # path of an opened map, when showing one
+        self.saved_path = None  # where Save writes: the map opened or last saved
         self.first_fit = True
         self.setWindowTitle(APP_NAME)
         self.resize(1440, 900)
@@ -491,21 +493,80 @@ class MainWindow(QMainWindow):
         self.act_about = a("About Network Mapper", self.about)
         self.act_about.setMenuRole(QAction.AboutRole)
 
+        # More actions, for a full menu bar (on a Mac: the app menu gets About, Settings and
+        # Quit by their roles, and Hide, Hide Others and Services from the system).
+        self.act_settings.setMenuRole(QAction.PreferencesRole)
+        self.act_rescan.setShortcuts([QKeySequence.Refresh, QKeySequence("Ctrl+R")])
+        self.act_close = a("Close Window", self.close, QKeySequence.Close)
+        self.act_save.setText("Save Map")
+        self.act_save_as = a("Save Map As…", lambda: self.save_map(ask=True), QKeySequence.SaveAs)
+        self.act_find_next = a("Find Next", lambda: self._find_again(1), QKeySequence.FindNext)
+        self.act_find_prev = a("Find Previous", lambda: self._find_again(-1),
+                               QKeySequence.FindPrevious)
+        self.act_undo = a("Undo", lambda: self._edit("undo"), QKeySequence.Undo)
+        self.act_redo = a("Redo", lambda: self._edit("redo"), QKeySequence.Redo)
+        self.act_cut = a("Cut", lambda: self._edit("cut"), QKeySequence.Cut)
+        self.act_copy = a("Copy", lambda: self._edit("copy"), QKeySequence.Copy)
+        self.act_paste = a("Paste", lambda: self._edit("paste"), QKeySequence.Paste)
+        self.act_select_all = a("Select All", lambda: self._edit("selectAll"),
+                                QKeySequence.SelectAll)
+        self.act_full = a("Enter Full Screen", self._toggle_full_screen, QKeySequence.FullScreen)
+        self.act_minimize = a("Minimize", self.showMinimized, "Ctrl+M")
+        self.act_zoom_window = a("Zoom", self._zoom_window)
+        self.act_front = a("Bring All to Front", lambda: (self.showNormal() if
+                                                          self.isMinimized() else None,
+                                                          self.raise_(), self.activateWindow()))
+        self.act_help = a("Network Mapper Help", lambda: QDesktopServices.openUrl(QUrl(HELP_URL)),
+                          QKeySequence.HelpContents)
+        self.act_keys = a("Keyboard Shortcuts", self.show_shortcuts)
+        self.act_report = a("Report a Problem…",
+                            lambda: QDesktopServices.openUrl(QUrl(HELP_URL + "/issues")))
+
         bar = self.menuBar()
         m = bar.addMenu("&File")
-        for act in (self.act_open, self.act_save, self.act_export):
-            m.addAction(act)
+        m.addAction(self.act_open)
+        self.recent_menu = m.addMenu("Open Recent")
+        self.recent_menu.aboutToShow.connect(self._fill_recent)
+        m.addSeparator()
+        m.addAction(self.act_close)
+        m.addAction(self.act_save)
+        m.addAction(self.act_save_as)
+        m.addSeparator()
+        m.addAction(self.act_export)
         m.addSeparator()
         m.addAction(self.act_quit)
+        m = bar.addMenu("&Edit")
+        for act in (self.act_undo, self.act_redo):
+            m.addAction(act)
+        m.addSeparator()
+        for act in (self.act_cut, self.act_copy, self.act_paste, self.act_select_all):
+            m.addAction(act)
+        m.addSeparator()
+        find = m.addMenu("Find")
+        for act in (self.act_find, self.act_find_next, self.act_find_prev):
+            find.addAction(act)
+        m.addSeparator()
+        m.addAction(self.act_rename)
         m = bar.addMenu("&Scan")
         m.addAction(self.act_rescan)
         m.addAction(self.act_settings)
         m.addSeparator()
         m.addAction(self.act_flash)
-        m.addAction(self.act_rename)
         m.addAction(self.act_log)
         m = bar.addMenu("&View")
-        m.addAction(self.act_find)
+        self.tab_actions = []
+        for i, name in enumerate(("Network", "Devices", "Flows", "Switches")):
+            act = a(name, lambda _=False, i=i: self.tabs.setCurrentIndex(i), "Ctrl+%d" % (i + 1))
+            m.addAction(act)
+            self.tab_actions.append(act)
+        m.addSeparator()
+        self.net_actions = {}
+        for key, text in (("primary", "Primary Network"), ("secondary", "Secondary Network"),
+                          ("both", "Both Networks")):
+            act = a(text, lambda _=False, k=key: self.show_network(k), checkable=True,
+                    checked=key == self.settings.value("network_view", "primary"))
+            m.addAction(act)
+            self.net_actions[key] = act
         m.addSeparator()
         for act in (self.act_fit, self.act_zoom_in, self.act_zoom_out):
             m.addAction(act)
@@ -513,9 +574,21 @@ class MainWindow(QMainWindow):
         for act in (self.act_other, self.act_labels, self.act_dark):
             m.addAction(act)
         m.addSeparator()
+        self.panels_menu = m
         m.addAction(self.status_dock.toggleViewAction())
         m.addAction(self.details_dock.toggleViewAction())
+        self.toolbar_slot = m.addSeparator()
+        m.addAction(self.act_full)
+        m = bar.addMenu("&Window")
+        for act in (self.act_minimize, self.act_zoom_window):
+            m.addAction(act)
+        m.addSeparator()
+        m.addAction(self.act_front)
         m = bar.addMenu("&Help")
+        m.addAction(self.act_help)
+        m.addAction(self.act_keys)
+        m.addAction(self.act_report)
+        m.addSeparator()
         m.addAction(self.act_about)
 
         tb = QToolBar("Toolbar")
@@ -537,6 +610,9 @@ class MainWindow(QMainWindow):
         tb.addSeparator()
         tb.addAction(self.act_flash)
         self.addToolBar(Qt.TopToolBarArea, tb)
+        show = tb.toggleViewAction()
+        show.setText("Show Toolbar")
+        self.panels_menu.insertAction(self.toolbar_slot, show)
 
     def apply_theme(self):
         app = QApplication.instance()
@@ -1034,6 +1110,8 @@ class MainWindow(QMainWindow):
         self.settings.setValue("network_view", network)
         for key, button in self.net_buttons.items():
             button.setChecked(key == network)
+        for key, act in self.net_actions.items():
+            act.setChecked(key == network)
         self._redraw(fit=True)
 
     # --- find (Ctrl/Cmd+F) -----------------------------------------------------------------
@@ -1298,20 +1376,111 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, APP_NAME, "Couldn't open %s:\n%s" % (path, err))
             return
         self.source = path
+        self.saved_path = path
+        self._add_recent(path)
         self.first_fit = True
         self.set_model(model)
         self.scan_label.setText("%s  ·  %s" % (os.path.basename(path), self._summary(model)))
         self.busy.hide()
 
-    def save_map(self):
+    def save_map(self, ask=False):
+        """Save the map: to the file it came from or was last saved to (Save), or a new one
+        (Save As, or the first time)."""
         if not self.model:
             return
-        name = "network-map-%s.json" % time.strftime(
-            "%Y-%m-%d-%H%M", time.localtime(self.model.get("generated") or time.time()))
-        path, _ = QFileDialog.getSaveFileName(self, "Save Map", name, "Network maps (*.json)")
+        path = self.saved_path if not ask else None
+        if not path:
+            name = self.saved_path or "network-map-%s.json" % time.strftime(
+                "%Y-%m-%d-%H%M", time.localtime(self.model.get("generated") or time.time()))
+            path, _ = QFileDialog.getSaveFileName(self, "Save Map As" if ask else "Save Map",
+                                                  name, "Network maps (*.json)")
         if path:
             with open(path, "w") as f:
                 json.dump(self.model, f, indent=1)
+            self.saved_path = path
+            self._add_recent(path)
+
+    # --- recent maps, edit commands, window ----------------------------------------------
+
+    def _add_recent(self, path):
+        recent = [p for p in self._recent() if p != path]
+        self.settings.setValue("recent", json.dumps([path] + recent[:9]))
+
+    def _recent(self):
+        try:
+            return [p for p in json.loads(self.settings.value("recent") or "[]")
+                    if isinstance(p, str)]
+        except (TypeError, ValueError):
+            return []
+
+    def _fill_recent(self):
+        self.recent_menu.clear()
+        recent = [p for p in self._recent() if os.path.exists(p)]
+        for path in recent:
+            self.recent_menu.addAction(os.path.basename(path),
+                                       lambda p=path: self.show_file(p)).setToolTip(path)
+        if recent:
+            self.recent_menu.addSeparator()
+        clear = self.recent_menu.addAction("Clear Menu",
+                                           lambda: self.settings.setValue("recent", "[]"))
+        clear.setEnabled(bool(recent))
+
+    def _edit(self, command):
+        """Undo, Cut, Copy, … on whatever has the keyboard: a text box does it itself. Copy
+        with a device selected and no text box: the device's name, IPs and MACs."""
+        widget = QApplication.focusWidget()
+        if widget is not None and hasattr(widget, command) and \
+                not isinstance(widget, (QTableView, mapview.MapView)):
+            getattr(widget, command)()
+        elif command == "copy" and isinstance(widget, QTableView) and \
+                widget.currentIndex().isValid():
+            row = widget.currentIndex().row()
+            model = widget.model()
+            self._copy("\t".join(str(model.index(row, c).data() or "")
+                                  for c in range(model.columnCount())))
+        elif command == "copy" and self.selected and self.selected[0] == "device":
+            d = self._device(self.selected[1])
+            if d:
+                self._copy("\t".join([d["name"], ", ".join(d.get("ips") or []),
+                                      ", ".join(d.get("macs") or [])]))
+
+    def _find_again(self, step):
+        if not self.find_bar.isVisible() or not self.find_matches:
+            self.find()
+        else:
+            self._find_step(step)
+
+    def _toggle_full_screen(self):
+        if self.isFullScreen():
+            self.showNormal()
+        else:
+            self.showFullScreen()
+
+    def changeEvent(self, event):
+        if event.type() == QEvent.WindowStateChange and hasattr(self, "act_full"):
+            self.act_full.setText("Exit Full Screen" if self.isFullScreen() else
+                                  "Enter Full Screen")
+        super().changeEvent(event)
+
+    def _zoom_window(self):
+        if self.isMaximized():
+            self.showNormal()
+        else:
+            self.showMaximized()
+
+    def show_shortcuts(self):
+        mac = sys.platform == "darwin"
+        rows = []
+        for act in self.findChildren(QAction):
+            keys = act.shortcut().toString(QKeySequence.NativeText)
+            if keys and act.text():
+                rows.append((act.text().replace("&", ""), keys))
+        rows.sort()
+        html = "<table cellspacing=6>%s</table>" % "".join(
+            "<tr><td>%s</td><td><b>%s</b></td></tr>" % (esc(t), esc(k)) for t, k in rows)
+        html += "<p>Zoom: pinch, or %s + scroll. Move around: drag or scroll.</p>" % (
+            "⌘" if mac else "Ctrl")
+        QMessageBox.information(self, "Keyboard Shortcuts", html)
 
     def export_picture(self):
         if not self.model:

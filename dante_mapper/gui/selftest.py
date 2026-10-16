@@ -122,6 +122,9 @@ def _try_menus(win, report):
     hub = items(win._hub_menu(win.model["switches"][0]["id"], QPoint(), show=False))
     background = items(win._background_menu(QPoint(), show=False))
     report["menus"] = {"device": device, "switch": hub, "map": background}
+    bar = {m.title().replace("&", ""): [a.text() for a in m.actions() if a.text()]
+           for m in (a.menu() for a in win.menuBar().actions()) if m}
+    report["menu_bar"] = list(bar)
     problems = []
     for menu, want in ((device, ["Rename…", "Flash Front Panel", "Copy IP Address",
                                  "Show on Map"]),
@@ -130,6 +133,16 @@ def _try_menus(win, report):
         missing = [w for w in want if not any(t.startswith(w) for t in menu)]
         if missing:
             problems.append("right-click menu without %s" % missing)
+    if list(bar) != ["File", "Edit", "Scan", "View", "Window", "Help"]:
+        problems.append("menu bar: %s" % list(bar))
+    for menu, want in (("File", ["Open Map…", "Open Recent", "Close Window", "Save Map",
+                                 "Save Map As…"]),
+                       ("Edit", ["Undo", "Copy", "Paste", "Select All", "Find"]),
+                       ("Window", ["Minimize", "Zoom", "Bring All to Front"]),
+                       ("Help", ["Network Mapper Help", "Keyboard Shortcuts"])):
+        missing = [w for w in want if w not in bar.get(menu, [])]
+        if missing:
+            problems.append("%s menu without %s" % (menu, missing))
     return problems
 
 
