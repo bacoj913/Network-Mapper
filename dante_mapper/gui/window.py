@@ -90,6 +90,17 @@ class SettingsDialog(QDialog):
                 index = self.interface.count() - 1
             self.interface.setCurrentIndex(index)
         form.addRow("Network card", self.interface)
+        self.secondary = QComboBox()
+        self.secondary.addItem("Automatic (the card on 172.31.x)", "")
+        for i in netif.interfaces():
+            self.secondary.addItem("%s  (%s)" % (i.name, i.ip), i.name)
+        if options.get("secondary"):
+            index = self.secondary.findData(options["secondary"])
+            if index < 0:
+                self.secondary.addItem(options["secondary"], options["secondary"])
+                index = self.secondary.count() - 1
+            self.secondary.setCurrentIndex(index)
+        form.addRow("Secondary network", self.secondary)
         self.switches = QPlainTextEdit("\n".join(options.get("switches") or []))
         self.switches.setPlaceholderText("One per line: 192.168.10.2  or  192.168.10.2@community")
         self.switches.setFixedHeight(96)
@@ -113,6 +124,24 @@ class SettingsDialog(QDialog):
         self.unica_password.setEchoMode(QLineEdit.Password)
         form.addRow("Powersoft login", self.unica_user)
         form.addRow("Powersoft password", self.unica_password)
+        # Cable length: the switches' cable tester (Netgear M4250 / M4300 and similar).
+        self.cable = QCheckBox("Measure cable lengths (switches' cable tester)")
+        self.cable.setToolTip("Asks managed switches that have a cable tester (Netgear M4250, "
+                              "M4300, …) for each cable's length and any open or short.")
+        self.cable.setChecked(options.get("cable_test", "off") != "off")
+        self.cable_scope = QComboBox()
+        self.cable_scope.addItem("Ports with no link only (safe during a show)", "unused")
+        self.cable_scope.addItem("Every port: each device's link drops for ~2 s", "all")
+        self.cable_scope.setCurrentIndex(1 if options.get("cable_test") == "all" else 0)
+        self.write_community = QLineEdit(options.get("write_community") or "private")
+        self.write_community.setToolTip("Starting a cable test needs the switches' SNMP write "
+                                        "community")
+        for widget in (self.cable_scope, self.write_community):
+            widget.setEnabled(self.cable.isChecked())
+            self.cable.toggled.connect(widget.setEnabled)
+        form.addRow("", self.cable)
+        form.addRow("Test", self.cable_scope)
+        form.addRow("SNMP write community", self.write_community)
         buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         buttons.button(QDialogButtonBox.Ok).setText("Scan")
         buttons.accepted.connect(self.accept)
@@ -124,7 +153,10 @@ class SettingsDialog(QDialog):
     def options(self):
         switches = [s.strip() for s in self.switches.toPlainText().replace(",", "\n").split()
                     if s.strip()]
-        return {"interface": self.interface.currentData() or "", "switches": switches,
+        return {"interface": self.interface.currentData() or "",
+                "secondary": self.secondary.currentData() or "", "switches": switches,
+                "cable_test": self.cable_scope.currentData() if self.cable.isChecked() else "off",
+                "write_community": self.write_community.text().strip() or "private",
                 "duration": self.duration.value(), "avb": self.avb.isChecked(),
                 "sweep": self.sweep.isChecked(), "unica_state": self.unica_state.isChecked(),
                 "unica_user": self.unica_user.text(), "unica_password": self.unica_password.text()}
@@ -1370,9 +1402,13 @@ class MainWindow(QMainWindow):
             chips.append(self._chip("The computer running this map", S["self"]))
         switches = {s["id"]: s["name"] for s in self.model["switches"]}
         redundant = topology.has_secondary(self.model)
-        ports = "<br>".join("%s%s %s%s%s" % (
+        cables = {(s["id"], str(i)): p.get("cable") for s in self.model["switches"]
+                  for i, p in s["ports"].items() if p.get("cable")}
+        ports = "<br>".join("%s%s %s%s%s%s" % (
             ("%s: " % (a.get("network") or "?").capitalize()) if redundant else "",
             esc(switches.get(a["switch"], a["switch"])), esc(a["port"]),
+            " · cable %s" % esc(topology.cable_text(cables[(a["switch"], str(a["if"]))]))
+            if (a["switch"], str(a["if"])) in cables else "",
             " · " + L.speed_text(a["speed"]) if a.get("speed") else "",
             " · <span style='color:%s'>%d errors</span>" % (S["error"], a["in_errors"])
             if a.get("in_errors") else "") for a in d["attachments"])

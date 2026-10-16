@@ -162,6 +162,14 @@ setting, an amplifier or a switch's configuration.
 - **Netgear M4250:** in the switch's web UI, add a read-only SNMP v1/v2 community (SNMP →
   Community Configuration) that allows the laptop's address, and keep LLDP on (the default). The VLANs, trunks and IGMP querier then show up in the Switches tab. Netgear doesn't
   publish an API for the M4250, so SNMP is how it's read; QoS / DSCP trust and EEE aren't shown.
+- **Cable lengths:** Scan Settings → **Measure cable lengths** uses the switches' own cable
+  tester (Netgear M4250, M4300 and other FASTPATH switches) for each cable's length and any open
+  or short, shown in Switches (Cable) and Details. It needs the switches' SNMP write community
+  (Netgear's default is "private"). By default it tests only ports with no link, which is safe
+  during a show (a cable plugged in at one end is still measured); **Every port** briefly drops
+  each device's link (about 2 s), so use it before the show. Links to other switches are never
+  tested. Results are kept for ten minutes, or until the port's link changes. Status warns of
+  opens, shorts and cables over 90 m.
 - **Redundant networks (Dante and Milan primary / secondary):** give the laptop a network card
   on each network, and add both networks' switches. The secondary is the card on 172.31.x
   (Dante's default secondary range), or the one chosen in Scan Settings (`--secondary`). The

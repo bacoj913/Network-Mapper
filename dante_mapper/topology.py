@@ -17,7 +17,8 @@ import socket
 import sys
 import time
 
-from . import arc, avb, hosts, mdns, names as naming, netif, ptp, roles, snmp, unica
+from . import (arc, avb, cable, hosts, mdns, names as naming, netif, ptp, roles, snmp,
+               unica)
 
 GIGABIT = 1000
 UNICAST_FANOUT_WARNING = 4
@@ -87,6 +88,17 @@ def local_ip(target="224.0.0.251"):
 
 # --- Scanning --------------------------------------------------------------------------
 
+def _read_switch(client, log, cable_test="off", write_community="private"):
+    """Read a switch, and measure its cables if asked (cable.py)."""
+    switch = snmp.read_switch(client, log)
+    if cable_test in ("unused", "all"):
+        try:
+            cable.measure(client, switch, write_community, cable_test, log)
+        except Exception as err:  # a cable test is extra: never lose the switch over it
+            log("  %s: cable test failed: %s" % (switch["name"], err))
+    return switch
+
+
 def pick_interfaces(interface=None):
     """The interfaces to scan: the one asked for (by IP or name), else every one with IPv4."""
     found = netif.interfaces()
@@ -111,7 +123,7 @@ def _browse_all(interface, duration, log):
 
 def scan(interface_ip=None, switches=(), duration=4.0, unica_user="powersoft",
          unica_password="powersoft", read_unica_state=True, find_avb=True, sweep=True,
-         log=print, secondary=None):
+         log=print, secondary=None, cable_test="off", write_community="private"):
     """Discover everything and return the raw results for build()."""
     started = time.time()
     ifaces = pick_interfaces(interface_ip)
@@ -138,7 +150,8 @@ def scan(interface_ip=None, switches=(), duration=4.0, unica_user="powersoft",
         for entry in switches:
             host, _, community = entry.partition("@")
             client = snmp.SnmpClient(host, community or "public")
-            f_switches[host] = pool.submit(snmp.read_switch, client, log)
+            f_switches[host] = pool.submit(_read_switch, client, log, cable_test,
+                                           write_community)
 
         caches = [f.result() for f in f_mdns]
         devices = {}
@@ -822,6 +835,21 @@ def build(raw):
     }
 
 
+def cable_text(cable):
+    """A cable test result in a few words: "12-15 m", "open at 3 m", "short", "failed"."""
+    if not cable:
+        return ""
+    status = cable.get("status")
+    if status in ("open", "short"):
+        return "%s at %d m" % (status, cable["fault_m"]) if cable.get("fault_m") else status
+    low, high = cable.get("min_m"), cable.get("max_m")
+    if low and high and low != high:
+        return "%d-%d m" % (low, high)
+    if low or high:
+        return "%d m" % (low or high)
+    return {"failed": "test failed", "unknown": "unknown"}.get(status, status or "")
+
+
 def port_mode(port):
     """"trunk" (carries tagged VLANs), "access" (one untagged VLAN), or None (not known)."""
     if "tagged" not in port:
@@ -922,6 +950,17 @@ def _check_switch_config(switches, links, uplinks, devices, issues):
             if port.get("duplex") == "half" and port.get("up"):
                 _issue(issues, "warning", "%s %s runs at half duplex (auto-negotiation "
                        "mismatch?)" % (sw["name"], port.get("name")))
+            cable = port.get("cable") or {}
+            if cable.get("status") in ("open", "short") and (port.get("up") or
+                                                             port.get("link_to")):
+                _issue(issues, "warning", "%s %s: cable test found %s %s" % (
+                    sw["name"], port.get("name"), "an open" if cable["status"] == "open"
+                    else "a short", "%d m along" % cable["fault_m"] if cable.get("fault_m")
+                    else "in the cable"), switch=sw["id"])
+            if (cable.get("max_m") or 0) > 90:
+                _issue(issues, "warning", "%s %s: cable about %s m long (Ethernet's limit is "
+                       "100 m)" % (sw["name"], port.get("name"), cable_text(cable)),
+                       switch=sw["id"])
 
     def where(sw, port):
         return "%s %s" % (sw["name"], port.get("name"))

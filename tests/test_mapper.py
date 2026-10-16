@@ -302,12 +302,16 @@ class FakeAgent:
             _, reps, p = snmp.decode_tlv(pdu, p)
             _, vbs, _ = snmp.decode_tlv(pdu, p)
             _, vb, _ = snmp.decode_tlv(vbs, 0)
-            _, oid_raw, _ = snmp.decode_tlv(vb, 0)
+            _, oid_raw, vo = snmp.decode_tlv(vb, 0)
             oid = snmp.decode_oid(oid_raw)
-            if community != b"public":
-                continue
+            error = 0
             out = []
-            if pdu_type == snmp.GET:
+            if pdu_type == snmp.SET:
+                vtag, vraw, _ = snmp.decode_tlv(vb, vo)
+                error = self.on_set(oid, snmp.decode_value(vtag, vraw), community)
+            elif community != b"public":
+                continue
+            elif pdu_type == snmp.GET:
                 value = dict(self.table).get(oid)
                 out.append(self._encode(oid, value) if value is not None else
                            snmp.tlv(snmp.SEQUENCE, snmp.encode_oid(oid) +
@@ -319,10 +323,15 @@ class FakeAgent:
                     out.append(self._encode(k, v))
                 if len(after) < count:
                     out.append(self._encode(oid, None))
-            reply_pdu = snmp.tlv(snmp.RESPONSE, snmp.tlv(snmp.INTEGER, rid) + snmp.encode_int(0)
-                                 + snmp.encode_int(0) + snmp.tlv(snmp.SEQUENCE, b"".join(out)))
+            reply_pdu = snmp.tlv(snmp.RESPONSE, snmp.tlv(snmp.INTEGER, rid) +
+                                 snmp.encode_int(error) + snmp.encode_int(0) +
+                                 snmp.tlv(snmp.SEQUENCE, b"".join(out)))
             self.sock.sendto(snmp.tlv(snmp.SEQUENCE, snmp.encode_int(1) +
                                       snmp.tlv(snmp.OCTET_STRING, community) + reply_pdu), addr)
+
+    def on_set(self, oid, value, community):
+        """A SET: the SNMP error status to answer (0: done). Read-only by default."""
+        return 17  # notWritable
 
     def close(self):
         self.sock.close()
@@ -777,3 +786,84 @@ class NamesTest(unittest.TestCase):
                          ("Living Room TV", "Chromecast Ultra", "TV / streaming"))
         self.assertEqual((echo["name"], echo["manufacturer"], echo["model"]),
                          ("Kitchen Echo", "Amazon", "Echo Dot"))
+
+
+class CableTestAgent(FakeAgent):
+    """A switch with Netgear's cable tester: SET the port and start, then read the result.
+    Only the write community "private" may SET."""
+
+    RESULTS = {1: (1, 12, 15, 0), 2: (2, 0, 0, 7)}  # ifIndex: (status, min, max, fault)
+
+    def __init__(self, table):
+        from dante_mapper import cable
+        self.cable = cable
+        self.port_under_test = None
+        table = dict(table)
+        table[cable.STATUS] = 4
+        super().__init__(table)
+
+    def on_set(self, oid, value, community):
+        if community != b"private":
+            return 16  # authorizationError
+        c = self.cable
+        if oid == c.IF_INDEX:
+            self.port_under_test = value
+        elif oid == c.STATUS and value == 1:
+            status, low, high, fault = self.RESULTS.get(self.port_under_test, (4, 0, 0, 0))
+            table = dict(self.table)
+            table.update({c.STATUS: 2, c.CABLE_STATUS: status, c.LENGTH_MIN: (snmp.GAUGE32, low),
+                          c.LENGTH_MAX: (snmp.GAUGE32, high),
+                          c.FAULT_AT: (snmp.GAUGE32, fault)})
+            self.table = sorted(table.items(), key=lambda kv: self.key(kv[0]))
+        return 0
+
+
+class CableTest(unittest.TestCase):
+    def test_measure_unused_ports(self):
+        from dante_mapper import cable
+        table = switch_table()
+        table["%s.1" % snmp.IF_OPER_STATUS] = 2  # ports 1 and 2 have no link
+        table["%s.2" % snmp.IF_OPER_STATUS] = 2
+        agent = CableTestAgent(table)
+        try:
+            client = snmp.SnmpClient("127.0.0.1", port=agent.port, timeout=0.5)
+            switch = snmp.read_switch(client)
+            cable._results.clear()
+            cable.measure(client, switch, "private", "unused")
+        finally:
+            agent.close()
+        self.assertEqual(switch["ports"][1]["cable"],
+                         {"status": "normal", "min_m": 12, "max_m": 15, "fault_m": None})
+        self.assertEqual(switch["ports"][2]["cable"]["status"], "open")
+        self.assertNotIn("cable", switch["ports"][9])  # the link to the other switch: never
+        self.assertEqual(topology.cable_text(switch["ports"][1]["cable"]), "12-15 m")
+        self.assertEqual(topology.cable_text(switch["ports"][2]["cable"]), "open at 7 m")
+
+    def test_wrong_write_community_is_reported(self):
+        from dante_mapper import cable
+        table = switch_table()
+        table["%s.1" % snmp.IF_OPER_STATUS] = 2
+        agent = CableTestAgent(table)
+        said = []
+        try:
+            client = snmp.SnmpClient("127.0.0.1", port=agent.port, timeout=0.5, retries=0)
+            switch = snmp.read_switch(client)
+            cable._results.clear()
+            cable.measure(client, switch, "wrong", "unused", log=said.append)
+        finally:
+            agent.close()
+        self.assertNotIn("cable", switch["ports"][1])
+        self.assertTrue(any("write community" in line for line in said), said)
+
+    def test_ports_to_test(self):
+        from dante_mapper import cable
+        switch = {"fdb": {"a": 9, "b": 9, "c": 9, "d": 9, "e": 3},
+                  "lldp": [{"local_if": 7, "sys_name": "SW-B"}],
+                  "ports": {3: {"up": True}, 5: {"up": False}, 7: {"up": False},
+                            9: {"up": True}, 11: {"up": True, "lag": 650}}}
+        self.assertEqual(cable.ports_to_test(switch, "unused"), [5])
+        self.assertEqual(cable.ports_to_test(switch, "all"), [3, 5])
+
+    def test_demo_cable_warning(self):
+        texts = [i["text"] for i in topology.build(demo.raw())["issues"]]
+        self.assertIn("SW-STAGE Gi1/0/6: cable test found a short 23 m along", texts)

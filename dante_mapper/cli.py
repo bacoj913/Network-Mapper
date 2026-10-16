@@ -135,7 +135,9 @@ class State:
                     unica_password=self.args.unica_password,
                     read_unica_state=not self.args.no_unica_state,
                     find_avb=not self.args.no_avb, sweep=not self.args.no_sweep, log=self.say,
-                    secondary=getattr(self.args, "secondary", None))
+                    secondary=getattr(self.args, "secondary", None),
+                    cable_test=getattr(self.args, "cable_test", "off"),
+                    write_community=getattr(self.args, "write_community", None) or "private")
             self.model = topology.build(raw)
             self.say("Map ready: %d devices, %d switches, %d flows, %d issues" % (
                 len(self.model["devices"]), len(self.model["switches"]),
@@ -221,6 +223,7 @@ def make_handler(state, token=None):
 def options_from(args):
     """The app's scan settings from the command line (see engine.DEFAULTS)."""
     return {"interface": args.interface or "", "secondary": args.secondary or "",
+            "cable_test": args.cable_test, "write_community": args.write_community,
             "switches": list(args.switch),
             "duration": args.duration, "unica_user": args.unica_user,
             "unica_password": args.unica_password, "unica_state": not args.no_unica_state,
@@ -234,6 +237,11 @@ def main(argv=None):
                         "scan (default: every network card)")
     parser.add_argument("--secondary", help="the network card (name or IPv4 address) on the "
                         "secondary (redundant) network, if it isn't found by itself")
+    parser.add_argument("--cable-test", choices=("off", "unused", "all"), default="off",
+                        help="measure cable lengths with the switches' cable tester: on ports "
+                        "with no link (unused), or on every port, dropping each link ~2 s (all)")
+    parser.add_argument("--write-community", default="private",
+                        help="the switches' SNMP write community, for --cable-test")
     parser.add_argument("--switch", action="append", default=[],
                         help="managed switch to read over SNMP v2c: IP or IP@community. "
                         "Repeat for each switch")

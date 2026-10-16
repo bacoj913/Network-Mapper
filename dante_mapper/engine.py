@@ -23,7 +23,8 @@ import urllib.error
 import urllib.request
 
 DEFAULTS = {
-    "interface": "", "secondary": "", "switches": [], "duration": 4.0, "unica_user": "powersoft",
+    "interface": "", "secondary": "", "switches": [], "cable_test": "off",
+    "write_community": "private", "duration": 4.0, "unica_user": "powersoft",
     "unica_password": "powersoft", "unica_state": True, "avb": True, "sweep": True,
     "demo": False, "load": None,
 }
@@ -35,6 +36,7 @@ def args_from(options):
     o.update(options or {})
     return argparse.Namespace(
         interface=o["interface"] or None, secondary=o.get("secondary") or None,
+        cable_test=o.get("cable_test") or "off", write_community=o.get("write_community"),
         switch=list(o["switches"]),
         duration=float(o["duration"]), unica_user=o["unica_user"],
         unica_password=o["unica_password"], no_unica_state=not o["unica_state"],
