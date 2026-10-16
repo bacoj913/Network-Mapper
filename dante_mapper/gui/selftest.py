@@ -3,15 +3,16 @@ its Switches tab), then on a 270-device, 20-switch network (and a 48-port switch
 drawing, and save a picture of each. Exits 1 if anything is wrong. Run with
 QT_QPA_PLATFORM=offscreen on a machine without a screen."""
 
+import copy
 import json
 import tempfile
 import time
 
 from PySide6.QtCore import QCoreApplication, QSettings, Qt
-from PySide6.QtGui import QFontDatabase
+from PySide6.QtGui import QColor, QFontDatabase
 
 from .. import demo, engine, layout, topology
-from . import mapview, routing, window as W
+from . import logpage, mapview, routing, theme, window as W
 
 
 def _wait(app, condition, seconds):
@@ -181,6 +182,52 @@ def _try_routing(app, win, report, png):
         problems.append("routing grid: AMP-FILL didn't close to one row")
     grid.set_all(True)
     win.grab().save(png.replace(".png", "-flows.png"))
+    win.tabs.setCurrentIndex(0)
+    return problems
+
+
+def _try_log(app, win, report, png):
+    """The Log page: the first scan's problems, then what a changed scan adds, each
+    severity in its own colour."""
+    problems = []
+    page = win.log_page
+    if win.log_last is None:  # the demo came from a file, not a scan: log it as one
+        win.log_scan(win.raw_model)
+    first = len(page.entries)
+    if not any(e["text"].startswith("First scan") for e in page.entries):
+        problems.append("log: no first scan entry")
+    later = copy.deepcopy(win.raw_model)
+    later["generated"] = (later.get("generated") or 0) + 60
+    gone = next(d for d in later["devices"] if d["name"] == "RECORD-PC")
+    later["devices"].remove(gone)
+    stage = next(s for s in later["switches"] if s["name"] == "SW-STAGE")
+    port = next(p for p in stage["ports"].values() if p.get("in_errors"))
+    port["in_errors"] += 25
+    fixed = next(i for i in later["issues"] if i["severity"] == "error")
+    later["issues"].remove(fixed)
+    win.log_scan(later)
+    texts = [e["text"] for e in page.entries[first:]]
+    report["log"] = [first, len(page.entries)]
+    for want in ("Went offline", "25 new input errors", "Cleared: "):
+        if not any(want in t for t in texts):
+            problems.append("log: nothing says %r after a changed scan (%s)" % (want, texts))
+    win.log_last = win.raw_model  # back to the map on screen
+    win.tabs.setCurrentWidget(page)
+    app.processEvents()
+    model = page.model
+    for row in range(model.rowCount()):
+        severity = model.index(row, 0).data(logpage.SEVERITY_ROLE)
+        event = model.index(row, 3)
+        if event.data(Qt.ForegroundRole).color() != QColor(theme.STATUS[severity]):
+            problems.append("log: a %s isn't in its colour" % severity)
+            break
+    page.show_box.setCurrentIndex(2)  # errors only
+    shown = {page.proxy.index(r, 0).data(logpage.SEVERITY_ROLE)
+             for r in range(page.proxy.rowCount())}
+    if shown - {"error"}:
+        problems.append("log: Errors Only shows %s" % sorted(shown))
+    page.show_box.setCurrentIndex(0)
+    win.grab().save(png.replace(".png", "-log.png"))
     win.tabs.setCurrentIndex(0)
     return problems
 
@@ -367,6 +414,7 @@ def run(app, options, png):
         problems += _try_audio_only(app, win, report)
         problems += _try_toolbar_and_sorting(app, win, report)
         problems += _try_networks(app, win, report)
+        problems += _try_log(app, win, report, png)
         problems += _try_placing(app, win, report)
         problems += _try_routing(app, win, report, png)
         problems += _try_workspaces(app, win, report)

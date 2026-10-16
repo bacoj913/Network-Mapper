@@ -32,10 +32,11 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QButtonGroup, QC
                                QTableView, QTextBrowser, QToolBar, QToolButton, QVBoxLayout,
                                QWidget)
 
-from .. import __version__, engine, layout as L, netif, topology
-from . import icons, mapview, routing, switches, theme
+from .. import __version__, engine, eventlog, layout as L, netif, topology
+from . import icons, logpage, mapview, routing, switches, theme
 
 APP_NAME = "Network Mapper"
+PAGES = ("Network", "Devices", "Flows", "Switches", "Log")
 HELP_URL = "https://github.com/bacoj913/Network-Mapper"
 KIND_NAMES = {"dante": "Dante", "amplifier": "Amplifier", "avb": "AVB", "other": "Other",
               "network": "Network gear",
@@ -349,6 +350,17 @@ class MainWindow(QMainWindow):
         self.switches_page.deviceActivated.connect(
             lambda i: (self.tabs.setCurrentWidget(self.view), self.select("device", i, True)))
 
+        # Log: errors and events, scan to scan.
+        self.log_page = logpage.LogPage(self._save_log_csv)
+        self.log_page.activated.connect(self._log_clicked)
+        self.log_page.cleared.connect(self._save_event_log)
+        try:
+            saved = json.loads(self.settings.value("event_log", "[]") or "[]")
+        except ValueError:
+            saved = []
+        self.log_page.set_entries(saved if isinstance(saved, list) else [])
+        self.log_last = None  # the map the log last compared with
+
         # The pages; the toolbar's segmented control switches between them (no tab bar).
         self.tabs = QTabWidget()
         self.tabs.setDocumentMode(True)
@@ -358,6 +370,7 @@ class MainWindow(QMainWindow):
         self.tabs.addTab(self.devices_table, "Devices")
         self.tabs.addTab(routing.RoutingPage(self.routing_view), "Flows")
         self.tabs.addTab(self.switches_page, "Switches")
+        self.tabs.addTab(self.log_page, "Log")
         self.setCentralWidget(self.tabs)
 
         self.issues = QListWidget()
@@ -553,7 +566,7 @@ class MainWindow(QMainWindow):
         m.addAction(self.act_log)
         m = bar.addMenu("&View")
         self.tab_actions = []
-        for i, name in enumerate(("Network", "Devices", "Flows", "Switches")):
+        for i, name in enumerate(PAGES):
             act = a(name, lambda _=False, i=i: self.tabs.setCurrentIndex(i), "Ctrl+%d" % (i + 1))
             m.addAction(act)
             self.tab_actions.append(act)
@@ -638,7 +651,7 @@ class MainWindow(QMainWindow):
         row.setSpacing(0)
         self.page_group = QButtonGroup(self.pages)
         self.page_buttons = []
-        for i, name in enumerate(("Network", "Devices", "Flows", "Switches")):
+        for i, name in enumerate(PAGES):
             button = QToolButton()
             button.setText(name)
             button.setFont(big)
@@ -647,7 +660,8 @@ class MainWindow(QMainWindow):
             button.setFocusPolicy(Qt.NoFocus)
             button.setToolTip("%s (%s+%d)" % (name, "⌘" if sys.platform == "darwin" else
                                               "Ctrl", i + 1))
-            button.setObjectName(("first" if i == 0 else "last" if i == 3 else "middle"))
+            button.setObjectName(("first" if i == 0 else "last" if i == len(PAGES) - 1
+                                  else "middle"))
             self.page_group.addButton(button, i)
             row.addWidget(button)
             self.page_buttons.append(button)
@@ -784,6 +798,7 @@ class MainWindow(QMainWindow):
             self.scan_label.setText(self._summary(status["model"]))
         if status.get("generation") != self.generation and status.get("model"):
             self.generation = status["generation"]
+            self.log_scan(status["model"])
             self.set_model(status["model"])
 
     # --- network card and connection (bottom left) ------------------------------------------
@@ -943,8 +958,9 @@ class MainWindow(QMainWindow):
             item = QListWidgetItem(dot_icon(theme.STATUS["ok"]), "No problems found")
             self.issues.addItem(item)
         for issue in issues:
-            item = QListWidgetItem(dot_icon(theme.STATUS.get(issue["severity"], "#888")),
-                                   issue["text"])
+            color = theme.STATUS.get(issue["severity"], "#888")
+            item = QListWidgetItem(dot_icon(color), issue["text"])
+            item.setForeground(QColor(color))  # the problem itself in its severity's colour
             item.setData(Qt.UserRole, issue.get("device"))
             item.setData(Qt.UserRole + 1, issue.get("switch"))
             item.setToolTip(issue["text"])
@@ -1047,6 +1063,39 @@ class MainWindow(QMainWindow):
             self.select("device", device_id, center=True)
         elif switch_id:
             self.show_switch(switch_id)
+
+    def _log_clicked(self, device_id, switch_id):
+        if device_id and self._device(device_id):
+            self.tabs.setCurrentWidget(self.view)
+            self.select("device", device_id, center=True)
+        elif switch_id and any(s["id"] == switch_id for s in self.model["switches"]):
+            self.show_switch(switch_id)
+
+    # --- the event log -----------------------------------------------------------------------
+
+    def log_scan(self, model):
+        """A new scan: what changed since the last one, into the Log."""
+        if self.log_last is not None and \
+                self.log_last.get("generated") == model.get("generated"):
+            return
+        new = eventlog.changes(self.log_last, model)
+        self.log_last = model
+        if new:
+            self.log_page.add(new)
+            self._save_event_log()
+
+    def _save_event_log(self):
+        self.settings.setValue("event_log", json.dumps(eventlog.keep(self.log_page.entries)))
+
+    def _save_log_csv(self, text):
+        path, _ = QFileDialog.getSaveFileName(self, "Export Log", "network-log.csv",
+                                              "CSV files (*.csv)")
+        if path:
+            try:
+                with open(path, "w", newline="", encoding="utf-8") as f:
+                    f.write(text)
+            except OSError as err:
+                QMessageBox.warning(self, APP_NAME, "Couldn't save %s:\n%s" % (path, err))
 
     def show_switch(self, switch_id):
         """The Switches tab, on this switch's ports and VLANs."""
@@ -1303,7 +1352,8 @@ class MainWindow(QMainWindow):
         if hasattr(self, "page_buttons"):
             self.page_buttons[index].setChecked(True)
             self.search_field.setPlaceholderText(
-                ("Find a device", "Filter devices", "Filter flows", "Find a device")[index])
+                ("Find a device", "Filter devices", "Filter flows", "Find a device",
+                 "Filter the log")[index])
             self._search_changed(self.search_field.text())
 
     def _search_changed(self, text):
@@ -1311,6 +1361,10 @@ class MainWindow(QMainWindow):
         page = self.tabs.currentIndex()
         self.devices_proxy.setFilterFixedString(text if page == 1 else "")
         self.routing_view.set_filter(text if page == 2 else "")
+        self.log_page.set_filter(text if page == 4 else "")
+        if page == 4:
+            self.search_count.setText("")
+            return
         if page in (1, 2):
             shown = self.devices_proxy.rowCount() if page == 1 else \
                 sum(1 for _, ch in self.routing_view.routing.rows if ch is None)
@@ -1589,6 +1643,7 @@ class MainWindow(QMainWindow):
         self.saved_path = path
         self._add_recent(path)
         self.first_fit = True
+        self.log_last = None  # a saved map: the next scan's log starts afresh
         self.set_model(model)
         self.scan_label.setText("%s  ·  %s" % (os.path.basename(path), self._summary(model)))
         self.busy.hide()

@@ -43,9 +43,9 @@ Not sure which Mac? Apple menu → About This Mac: "Chip: Apple M…" is Apple S
 ## Using it
 
 At the top left, icon buttons (hover for their names): **Rescan**, **Scan Settings**,
-**Audio Only**, **Flash**. In the middle, the four pages (Network, Devices, Flows, Switches;
-Ctrl/⌘ 1-4). At the right, the search field (Ctrl/⌘+F): on the map it finds a device, in
-Devices and Flows it filters the table. Link Labels and zoom are under View. Tables sort
+**Audio Only**, **Flash**. In the middle, the five pages (Network, Devices, Flows, Switches, Log;
+Ctrl/⌘ 1-5). At the right, the search field (Ctrl/⌘+F): on the map it finds a device, in
+Devices, Flows and Log it filters the table. Link Labels and zoom are under View. Tables sort
 numbers as numbers (IP addresses, ports).
 
 The pages:
@@ -55,6 +55,7 @@ The pages:
 | **Network** | Each switch is a node with its devices listed under it: name, port, status. Switches hang under the switch they connect to, as a tree with the top switch at the top in the middle: each link leaves the side of a switch and goes into the top of the switch under it, labelled with the ports and speed. The map is laid out in the shape of the window and scaled to fill it, and keeps fitting as you resize the window or rescan; once you zoom or move it, it stays where you put it until you press **Zoom to Fit** |
 | **Devices** | Every device in one table: type, model, IP, MAC, switch and port, speed, channels, sample rate, clock, power. Search box at the top; click a column to sort |
 | **Flows** | The routing grid, as in Dante Controller and Milan Manager: transmitters across the top, receivers down the side, each device opened into its channels (or AVB streams). A tick where a receive channel is subscribed to a transmit channel, green when the audio flows, amber or red when not; a dot where two devices' own rows meet says something is routed between them. Devices with routing come first. Click a device's name to close it to one row (or **Devices Only** for all of them); click a crosspoint for the details |
+| **Log** | Every error and event, scan to scan: problems appearing and clearing (including what the devices report themselves), devices and switches going offline and coming back, the clock leader changing, and switch ports' input errors and output discards going up. Each severity has its colour, on the row and on the event itself: red errors, amber warnings, blue information, green when a problem clears. Show all events, errors and warnings, or errors only; the search field filters it; click an entry to go to its device or switch. Export CSV saves what's shown. The last 1000 entries are kept between runs |
 | **Switches** | One switch at a time, sized to fit the window (a column nothing fills is hidden; long names shorten, with the full text on hover): every port with its description, what's plugged in, link and speed (half duplex flagged), **access or trunk**, **native (untagged) VLAN and tagged VLANs**, LAG, PoE, flow control, errors and drops; below, every VLAN with its untagged and tagged ports, IGMP snooping and querier |
 
 On the left, **Status** lists what's worth a look; click one to jump to the device or switch. On the right,
