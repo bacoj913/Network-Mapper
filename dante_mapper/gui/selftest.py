@@ -1,6 +1,7 @@
 """The app's build check (--selftest PICTURE.png): open the window on the demo network (and
-its Switches tab), then on a 270-device, 20-switch network, check the drawing, and save a picture of each. Exits 1 if
-anything is wrong. Run with QT_QPA_PLATFORM=offscreen on a machine without a screen."""
+its Switches tab), then on a 270-device, 20-switch network (and a 48-port switch), check the
+drawing, and save a picture of each. Exits 1 if anything is wrong. Run with
+QT_QPA_PLATFORM=offscreen on a machine without a screen."""
 
 import json
 import tempfile
