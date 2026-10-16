@@ -36,8 +36,21 @@ ACMP_GET_RX_STATE_COMMAND, ACMP_GET_RX_STATE_RESPONSE = 14, 15
 
 CMD_READ_DESCRIPTOR = 0x0004
 CMD_SET_CONTROL = 0x0018
+CMD_GET_COUNTERS = 0x0029
 DESCRIPTOR_ENTITY = 0x0000
+DESCRIPTOR_STREAM_INPUT = 0x0005
+DESCRIPTOR_AVB_INTERFACE = 0x0009
 DESCRIPTOR_CONTROL = 0x001A
+DESCRIPTOR_CLOCK_DOMAIN = 0x0024
+
+# GET_COUNTERS: the counters each descriptor keeps (IEEE 1722.1 and Milan), by their bit in
+# counters_valid, which is also their place in the 32 counters that follow.
+STREAM_INPUT_COUNTERS = {0: "media_locked", 1: "media_unlocked", 2: "stream_interrupted",
+                         3: "seq_num_mismatch", 4: "media_reset", 5: "timestamp_uncertain",
+                         8: "unsupported_format", 9: "late_timestamp", 10: "early_timestamp",
+                         11: "frames_rx"}
+AVB_INTERFACE_COUNTERS = {0: "link_up", 1: "link_down", 4: "rx_crc_error", 5: "gptp_gm_changed"}
+CLOCK_DOMAIN_COUNTERS = {0: "locked", 1: "unlocked"}
 
 STATUS_SUCCESS = 0
 STATUS_IN_PROGRESS = 9
@@ -137,6 +150,21 @@ def read_descriptor_command(target, controller, sequence, descriptor_type, index
 def set_control_command(target, controller, sequence, index, value):
     payload = struct.pack(">HHB", DESCRIPTOR_CONTROL, index, value)
     return aem_command(target, controller, sequence, CMD_SET_CONTROL, payload)
+
+
+def get_counters_command(target, controller, sequence, descriptor_type, index=0):
+    payload = struct.pack(">HH", descriptor_type, index)
+    return aem_command(target, controller, sequence, CMD_GET_COUNTERS, payload)
+
+
+def parse_counters(body, names):
+    """{name: value} of the valid counters in a GET_COUNTERS response body (what follows the
+    sequence id: command type, descriptor type and index, counters_valid, 32 counters)."""
+    if len(body) < 10 + 128:
+        raise AvbError("short GET_COUNTERS response")
+    valid = struct.unpack(">I", body[6:10])[0]
+    values = struct.unpack(">32I", body[10:138])
+    return {name: values[bit] for bit, name in names.items() if valid & (1 << bit)}
 
 
 def milan_info_command(target, controller, sequence):
@@ -457,6 +485,44 @@ class Controller:
         if status != STATUS_SUCCESS:
             raise AvbError("identify: %s" % AECP_STATUS.get(status, status))
 
+    def counters(self, entity, descriptor_type, index, names):
+        """{name: value} from GET_COUNTERS, or None if the entity doesn't keep them."""
+        seq = self._next()
+        status, body = self._aecp(entity, get_counters_command(
+            bytes.fromhex(entity["entity_id"]), self.entity_id, seq, descriptor_type, index),
+            AECP_AEM_RESPONSE, seq)
+        if status != STATUS_SUCCESS:
+            return None
+        return parse_counters(body, names)
+
+    def read_counters(self, entity):
+        """The counters a Milan device keeps on its own errors: each listener stream's (lost
+        media lock, interruptions, lost packets, late or early timestamps), its network
+        interfaces' (link down, CRC errors, grandmaster changes) and its clock domain's
+        (lost lock). {"streams_in": {uid: {...}}, "interfaces": {index: {...}},
+        "clock": {...} or None}; whatever it doesn't answer is left out."""
+        out = {"streams_in": {}, "interfaces": {}, "clock": None}
+        try:
+            for uid in range(min(entity["listener_streams"], 64)):
+                found = self.counters(entity, DESCRIPTOR_STREAM_INPUT, uid,
+                                      STREAM_INPUT_COUNTERS)
+                if found is None:
+                    if uid == 0:
+                        break  # no counters on this entity: don't ask for every stream
+                    continue
+                out["streams_in"][uid] = found
+            redundant = bool((entity.get("milan") or {}).get("redundancy"))
+            for index in range(2 if redundant else 1):
+                found = self.counters(entity, DESCRIPTOR_AVB_INTERFACE, index,
+                                      AVB_INTERFACE_COUNTERS)
+                if found is not None:
+                    out["interfaces"][index] = found
+            out["clock"] = self.counters(entity, DESCRIPTOR_CLOCK_DOMAIN, 0,
+                                         CLOCK_DOMAIN_COUNTERS)
+        except AvbError:
+            pass  # stopped answering: keep what it said
+        return out
+
     def rx_state(self, entity, listener_uid):
         seq = self._next()
         frame = acmp_get_rx_state(self.entity_id, bytes.fromhex(entity["entity_id"]),
@@ -505,6 +571,8 @@ def scan(interface, duration=3.0, log=None):
                     "connected": state["connection_count"] > 0,
                     "status": state["status"],
                 })
+            entity["counters"] = controller.read_counters(entity) \
+                if entity["capabilities"] & CAP_AEM_SUPPORTED else None
             entities.append(entity)
         if log:
             log("  AVB entities: %d (%d Milan)" % (

@@ -18,8 +18,8 @@ import time
 
 from PySide6.QtCore import (QEvent, QSettings, QSize, QSortFilterProxyModel, Qt, QTimer, QUrl,
                             Signal)
-from PySide6.QtGui import (QAction, QActionGroup, QColor, QDesktopServices, QIcon, QImage, QKeySequence,
-                           QPainter, QPixmap, QStandardItem, QStandardItemModel)
+from PySide6.QtGui import (QAction, QActionGroup, QColor, QDesktopServices, QIcon, QImage,
+                           QKeySequence, QPainter, QPixmap, QStandardItem, QStandardItemModel)
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QButtonGroup, QCheckBox,
                                QDialog,
                                QDialogButtonBox, QDockWidget, QDoubleSpinBox, QFileDialog,
@@ -70,6 +70,30 @@ def dot_icon(color, size=10):
     p.drawEllipse(1, 1, size - 2, size - 2)
     p.end()
     return QIcon(pix)
+
+
+def _avb_error_counts(counters):
+    """[(severity, "Stream in 0: 14 packets lost …")] for every error counter above 0 that a
+    Milan device reports (its counts since it started)."""
+    if not counters:
+        return []
+    out = []
+    links = counters.get("interfaces") or {}
+    parts = [("Stream in %s" % uid, c, eventlog.STREAM_COUNTERS)
+             for uid, c in sorted((counters.get("streams_in") or {}).items(),
+                                  key=lambda kv: int(kv[0]))]
+    parts += [(eventlog.link_name(i, len(links)), c, eventlog.INTERFACE_COUNTERS)
+              for i, c in sorted(links.items())]
+    parts.append(("Media clock", counters.get("clock") or {}, eventlog.CLOCK_COUNTERS))
+    for where, values, wanted in parts:
+        for counter, severity, what in wanted:
+            n = values.get(counter) or 0
+            if counter == "gptp_gm_changed":
+                n -= 1  # finding its first grandmaster at power-up isn't a change
+            if n > 0:
+                out.append((severity, "%s: %s" % (where, what.format(
+                    n=n, times=eventlog.times(n)))))
+    return out
 
 
 class SettingsDialog(QDialog):
@@ -633,7 +657,7 @@ class MainWindow(QMainWindow):
         row.setContentsMargins(0, 0, 0, 0)
         row.setSpacing(4)
         self.tool_buttons = []
-        for act in (self.act_rescan, self.act_settings, None, self.act_audio, self.act_flash):
+        for act in (self.act_settings, self.act_rescan, None, self.act_audio, self.act_flash):
             if act is None:
                 row.addSpacing(10)
                 continue
@@ -1508,6 +1532,11 @@ class MainWindow(QMainWindow):
                      ("Serial", esc(a.get("serial") or "")), ("Group", esc(a.get("group") or "")),
                      ("gPTP grandmaster", esc(a.get("gptp_grandmaster_mac") or
                                               a.get("gptp_grandmaster") or ""))]
+            counted = _avb_error_counts(a.get("counters"))
+            if counted:
+                rows.append(("Errors since start", "<br>".join(
+                    "<span style='color:%s'>●</span> %s" % (S[sev], esc(text))
+                    for sev, text in counted)))
         if d.get("services"):
             rows.append(("Services", esc(", ".join(s.lstrip("_") for s in d["services"]))))
         if d.get("members"):

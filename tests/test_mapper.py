@@ -946,3 +946,27 @@ class EventLogTest(unittest.TestCase):
         text = eventlog.to_csv(eventlog.changes(None, self.before))
         self.assertTrue(text.startswith("Time,Severity,Source,Event"))
         self.assertIn(",Error,", text)
+
+    def test_milan_counters(self):
+        after = self.copy(self.before)
+        amp = next(d for d in after["devices"] if d["name"] == "MILAN-AMP-1")
+        counters = amp["avb"]["counters"]
+        counters["streams_in"]["0"]["media_unlocked"] += 2
+        counters["streams_in"]["1"]["seq_num_mismatch"] += 6
+        counters["interfaces"]["1"]["link_down"] += 1
+        counters["clock"]["unlocked"] += 1
+        entries = eventlog.changes(self.before, after)
+        found = {e["text"]: e["severity"] for e in entries if e["source"] == "MILAN-AMP-1"}
+        self.assertEqual(found, {
+            "Stream in 0: lost media lock twice (2 in all)": "error",
+            "Stream in 1: 6 packets lost (sequence number errors) (20 in all)": "warning",
+            "Secondary link: went down once (1 in all)": "error",
+            "Media clock: lost lock once (1 in all)": "error"})
+
+    def test_milan_restart(self):
+        after = self.copy(self.before)
+        amp = next(d for d in after["devices"] if d["name"] == "MILAN-AMP-1")
+        for stream in amp["avb"]["counters"]["streams_in"].values():
+            stream.update(frames_rx=10, seq_num_mismatch=0, late_timestamp=0)
+        texts = [e["text"] for e in eventlog.changes(self.before, after)]
+        self.assertEqual(texts, ["Restarted: its error counters started again from 0"])
