@@ -1,5 +1,6 @@
 # Builds the apps on real Windows and macOS machines, tests them there, and uploads them.
-# Push a tag like v1.0.0 to publish them as a GitHub release.
+# To publish them as a GitHub release: push a tag like v1.0.0, or on the Actions page choose
+# "Build apps" -> "Run workflow" and enter the version.
 name: Build apps
 
 on:
@@ -8,6 +9,11 @@ on:
     tags: ["v*"]
   pull_request:
   workflow_dispatch:
+    inputs:
+      release:
+        description: "Publish a release with this version (e.g. v1.0.1). Leave empty to only build."
+        required: false
+        default: ""
 
 permissions:
   contents: read
@@ -97,7 +103,7 @@ jobs:
           if-no-files-found: error
 
   release:
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: startsWith(github.ref, 'refs/tags/v') || inputs.release != ''
     needs: build
     runs-on: ubuntu-latest
     permissions:
@@ -110,4 +116,8 @@ jobs:
       - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" out/* --repo "$GITHUB_REPOSITORY" --title "Network Mapper $GITHUB_REF_NAME" --generate-notes
+          # The tag pushed, or the version typed in "Run workflow" (tagged on this commit).
+          VERSION: ${{ inputs.release || github.ref_name }}
+        run: >
+          gh release create "$VERSION" out/* --repo "$GITHUB_REPOSITORY"
+          --target "$GITHUB_SHA" --title "Network Mapper $VERSION" --generate-notes

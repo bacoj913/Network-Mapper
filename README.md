@@ -198,7 +198,8 @@ python3 -m unittest discover tests
 
 GitHub Actions builds them (`.github/workflows/build.yml`) on Windows, an Apple Silicon Mac and an
 Intel Mac, runs the tests there, tries each app (the demo map, Quit, and a real scan), and uploads
-the results. Pushing a tag like `v1.0.0` publishes them as a release. To build one yourself on the
+the results. To publish them as a release, push a tag like `v1.0.1`, or on the **Actions** page
+choose **Build apps → Run workflow** and type the version. To build one yourself on the
 machine you're on:
 
 ```
