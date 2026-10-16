@@ -39,7 +39,8 @@ class LayoutTest(unittest.TestCase):
                     self.assertEqual(layout.check(lay), [])
                     shown = [d["id"] for d in model["devices"]
                              if show_other or d["kind"] not in layout.HIDDEN_KINDS]
-                    self.assertEqual(sorted(lay.rows), sorted(shown))  # each exactly once
+                    gear = [h.id for h in lay.hubs if h.gear is not None]
+                    self.assertEqual(sorted(list(lay.rows) + gear), sorted(shown))  # each once
 
     def test_big_networks_fit_a_screen(self):
         for shape in ("tree", "star", "nolinks"):
@@ -63,9 +64,34 @@ class LayoutTest(unittest.TestCase):
         self.assertTrue(all(h.parent is roots[0] for h in dist))
         self.assertTrue(all(c.parent in dist for h in dist for c in h.children))
 
+    def test_router_on_top_without_managed_switches(self):
+        # A home or office network nobody reads over SNMP: the router at the top, the other
+        # network gear under it, and the devices whose port isn't known under it too.
+        raw = demo.raw()
+        raw["switches"] = []
+        lay = layout.build(topology.build(raw))
+        roots = [h for h in lay.hubs if h.parent is None]
+        self.assertEqual([h.data["name"] for h in roots], ["venue-gateway.venue.lan"])
+        under = sorted(h.data["name"] for h in roots[0].children)
+        self.assertEqual(under, ["Not on a known port", "u6-lite-foh.venue.lan"])
+        self.assertEqual(layout.check(lay), [])
+
+    def test_gear_on_a_switch_port_has_its_devices(self):
+        # The router and access point are on SW-FOH port 8 with the office: the office is
+        # behind the router, the access point too.
+        lay = layout.build(topology.build(demo.raw()))
+        hubs = {h.data["name"]: h for h in lay.hubs}
+        gateway = hubs["venue-gateway.venue.lan"]
+        self.assertEqual(gateway.parent.data["name"], "SW-FOH")
+        self.assertEqual(gateway.downlink["if"], 8)
+        self.assertIn("office-printer.venue.lan", [d["name"] for d, _ in gateway.devices])
+        self.assertIs(hubs["u6-lite-foh.venue.lan"].parent, gateway)
+
     def test_switch_links_are_labelled(self):
         lay = layout.build(topology.build(demo.raw()))  # a link on each network
-        self.assertEqual([lb["text"] for lb in lay.labels], ["Gi1/0/9 ↔ Gi1/0/9  ·  1 Gb/s"] * 2)
+        # Switch to switch, on each network; and the port the router is on.
+        self.assertEqual(sorted(lb["text"] for lb in lay.labels),
+                         ["Gi1/0/8  ·  1 Gb/s"] + ["Gi1/0/9 ↔ Gi1/0/9  ·  1 Gb/s"] * 2)
 
     def test_empty(self):
         model = topology.build(demo.raw())

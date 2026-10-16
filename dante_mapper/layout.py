@@ -80,6 +80,8 @@ class Hub:
         self.downlink = None  # the parent's end
         self.rect = None  # header + list
         self.head = None
+        self.gear = None  # the device, when this is a router / access point / switch not read
+        self.attached = False  # ... and it's on a managed switch's port
 
 
 class Layout:
@@ -113,19 +115,69 @@ def build(model, show_other=True, aspect=TARGET_ASPECT):
     devices = [d for d in model["devices"] if show_other or d["kind"] not in HIDDEN_KINDS]
     switches = [Hub(s) for s in model["switches"]]
     by_id = {h.id: h for h in switches}
-    cloud = Hub({"id": "__net", "name": "Network" if not switches else "Not on a managed switch",
+    links = list(model["links"])
+
+    # The network's own gear (routers, access points, switches that aren't read over SNMP) is
+    # a node of its own: on the managed switch port it's plugged into (with the devices seen
+    # on that same port under it: they're behind it), or, when no switch knows where it is,
+    # under the router, which is the top of the tree.
+    gear = []
+    gear_on_port = {}  # (switch id, port key) -> gear hub
+    first_hop = {"Switch": 0, "Router": 1, "Firewall": 2}  # what's likely plugged in first
+    for d in sorted((d for d in devices if d["kind"] == "network"),
+                    key=lambda d: (first_hop.get(d.get("role"), 3), d["name"].lower())):
+        hub = Hub({"id": d["id"], "name": d["name"], "ip": (d.get("ips") or [""])[0],
+                   "ports": {}, "role": d.get("role"), "descr": d.get("role") or ""})
+        hub.gear = d
+        gear.append(hub)
+        by_id[hub.id] = hub
+        a = next((a for a in d["attachments"] if a["switch"] in by_id and
+                  a["switch"] not in {g.id for g in gear}), None)
+        hub.attached = a is not None
+        first = gear_on_port.get((a["switch"], str(a["if"]))) if a else None
+        if first:  # more gear on that port: behind the first
+            links.append({"a": {"switch": first.id, "if": None, "port": None},
+                          "b": {"switch": hub.id, "if": None, "port": None},
+                          "speed": None, "source": "gear"})
+        elif a:
+            links.append({"a": {"switch": a["switch"], "if": a["if"], "port": a.get("port")},
+                          "b": {"switch": hub.id, "if": None, "port": None},
+                          "speed": a.get("speed"), "source": "gear"})
+            gear_on_port[(a["switch"], str(a["if"]))] = hub
+    router = next((g for g in gear if g.data["role"] == "Router" and not g.attached), None)
+    if router:
+        for g in gear:
+            if g is not router and not g.attached:
+                links.append({"a": {"switch": router.id, "if": None, "port": None},
+                              "b": {"switch": g.id, "if": None, "port": None},
+                              "speed": None, "source": "gear"})
+    switches = switches + gear
+    cloud = Hub({"id": "__net", "name": "Not on a known port" if router else
+                 "Network" if not model["switches"] else "Not on a managed switch",
                  "ip": "", "ports": {}}, cloud=True)
     for d in devices:
+        if d["kind"] == "network":
+            continue
         a = next((a for a in d["attachments"] if a["switch"] in by_id), None)
-        (by_id[a["switch"]] if a else cloud).devices.append((d, str(a["if"]) if a else None))
+        behind = gear_on_port.get((a["switch"], str(a["if"]))) if a else None
+        if behind:
+            behind.devices.append((d, None))
+        else:
+            (by_id[a["switch"]] if a else cloud).devices.append((d, str(a["if"]) if a else None))
     for hub in switches + [cloud]:
         hub.devices.sort(key=lambda dp: (_port_sort(dp[1]) if dp[1] else 10 ** 9,
                                          dp[0]["name"].lower()))
+    if router and cloud.devices:  # the devices nobody knows the port of: under the router
+        switches.append(cloud)
+        by_id[cloud.id] = cloud
+        links.append({"a": {"switch": router.id, "if": None, "port": None},
+                      "b": {"switch": cloud.id, "if": None, "port": None},
+                      "speed": None, "source": "gear"})
 
     # The tree: each group of connected switches hangs from its most central switch (the core,
     # usually), so the tree is as shallow as it can be. Neighbours go in port order.
     adj = {h.id: [] for h in switches}
-    for link in model["links"]:
+    for link in links:
         a, b = link["a"], link["b"]
         if a["switch"] in adj and b["switch"] in adj and a["switch"] != b["switch"]:
             adj[a["switch"]].append((b["switch"], link, a, b))
@@ -170,7 +222,7 @@ def build(model, show_other=True, aspect=TARGET_ASPECT):
                 child.parent, child.link, child.downlink, child.uplink = hub, link, mine, theirs
                 hub.children.append(child)
                 queue.append(child)
-    if cloud.devices or not switches:
+    if cloud.id not in placed and (cloud.devices or not switches):
         roots.append(cloud)
 
     def node_h(hub):

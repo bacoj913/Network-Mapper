@@ -55,6 +55,10 @@ class HubItem(QGraphicsItem):
         self.title = data["name"]
         if hub.cloud:
             self.subtitle = "%d devices" % len(hub.devices)
+        elif hub.gear is not None:  # a router, access point or unmanaged switch
+            self.subtitle = "  ·  ".join(x for x in (
+                data.get("role") or "Network device", data.get("ip"),
+                "%d devices" % len(hub.devices) if hub.devices else "") if x)
         else:
             used = len({p for _, p in hub.devices if p})
             self.subtitle = "%s  ·  %d devices" % (data.get("ip", ""), len(hub.devices))
@@ -96,6 +100,8 @@ class HubItem(QGraphicsItem):
         # Title and subtitle.
         x = hr.x() + 12
         width = hr.width() - 24
+        if self.hub.gear is not None:  # its kind's colour, like a device row's stripe
+            p.fillRect(QRectF(hr.x() + 1, hr.y() + 6, 3, hr.height() - 12), c["network"])
         if self.gm:
             f = QFont()
             f.setPixelSize(13)
@@ -518,7 +524,7 @@ class MapView(QGraphicsView):
             self.reshaped.emit()
 
     def center_on(self, device_id):
-        row = self.map.rows.get(device_id)
+        row = self.map.rows.get(device_id) or self.map.hubs.get(device_id)
         if row:
             self.auto_fit = False
             if self.transform().m11() < 0.6:  # too small to read: zoom in to readable

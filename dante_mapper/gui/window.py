@@ -873,6 +873,10 @@ class MainWindow(QMainWindow):
     # --- selection ------------------------------------------------------------------------
 
     def select(self, kind, item_id, center=False):
+        if kind == "hub" and item_id != "__net" and self.model and \
+                not any(s["id"] == item_id for s in self.model["switches"]) and \
+                self._device(item_id):
+            kind = "device"  # a router / access point / switch drawn as a node of its own
         self.selected = (kind, item_id) if kind else None
         self.act_flash.setEnabled(False)
         self.act_rename.setEnabled(False)
@@ -911,7 +915,10 @@ class MainWindow(QMainWindow):
                 {f["rx"] for f in self.model["flows"] if f["tx"] == item_id}
             if self.find_bar.isVisible():
                 related |= set(self.find_matches)  # tint every device found
-            self.view.map.highlight(device_id=item_id, related=related)
+            if item_id in self.view.map.hubs:
+                self.view.map.highlight(hub_id=item_id, related=related)
+            else:
+                self.view.map.highlight(device_id=item_id, related=related)
         elif kind == "hub":
             self.view.map.highlight(hub_id=item_id)
         elif kind == "flow":
@@ -1047,7 +1054,7 @@ class MainWindow(QMainWindow):
         menu.addSeparator()
         on_map = menu.addAction("Show on Map", lambda: (self.tabs.setCurrentWidget(self.view),
                                                         self.select("device", device_id, True)))
-        on_map.setEnabled(device_id in self.view.map.rows)
+        on_map.setEnabled(device_id in self.view.map.rows or device_id in self.view.map.hubs)
         menu.addAction("Show in Devices", lambda: self._show_in_devices(device_id))
         if d["attachments"]:
             menu.addAction("Show Its Switch Port", lambda: self.show_switch(
@@ -1067,6 +1074,8 @@ class MainWindow(QMainWindow):
     def _hub_menu(self, hub_id, pos, show=True):
         if hub_id == "__net":
             return self._background_menu(pos, show)
+        if self._device(hub_id) and not any(s["id"] == hub_id for s in self.model["switches"]):
+            return self._device_menu(hub_id, pos, show)
         s = next((x for x in self.model["switches"] if x["id"] == hub_id), None)
         if not s:
             return
@@ -1153,13 +1162,13 @@ class MainWindow(QMainWindow):
         for d in self.model["devices"]:
             hay = device_text(d, switch_names)
             if all(w in hay for w in words):
-                if d["id"] in self.view.map.rows:
+                if d["id"] in self.view.map.rows or d["id"] in self.view.map.hubs:
                     self.find_matches.append(d["id"])
                 else:
                     hidden += 1
         if lay:
-            self.find_matches.sort(key=lambda i: (order.get(lay.row_hub[i].id, 0),
-                                                  lay.rows[i].y))
+            self.find_matches.sort(key=lambda i: (order.get(lay.row_hub[i].id, 0), lay.rows[i].y)
+                                   if i in lay.rows else (order.get(i, 0), -1))
         if self.find_matches:
             self._find_step(1)
         else:
