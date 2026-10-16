@@ -213,6 +213,13 @@ class DockTitle(QLabel):
 
 
 SORT_ROLE = Qt.UserRole + 5
+STATE_VERSION = 2  # of the saved window layout
+# Built-in workspaces: which panels, and which page.
+WORKSPACES = {
+    "Default": {"status": True, "details": True, "page": 0},
+    "Map Only": {"status": False, "details": False, "page": 0},
+    "Troubleshooting": {"status": True, "details": True, "page": 1},
+}
 
 
 def natural_key(text):
@@ -272,13 +279,12 @@ class MainWindow(QMainWindow):
         if geometry is not None:
             self.restoreGeometry(geometry)
         state = self.settings.value("windowState")
-        if state is not None:
-            self.restoreState(state)
-        # The side panels always come back (one closed in an older version could otherwise
-        # stay hidden for good); View hides them for the session.
+        # Saved by this version (a panel closed in an older one stays shown), else the default.
+        if state is None or not self.restoreState(state, STATE_VERSION):
+            for dock in (self.status_dock, self.details_dock):
+                dock.show()
         for dock in (self.status_dock, self.details_dock):
             dock.setFloating(False)
-            dock.show()
 
     # --- building the window ------------------------------------------------------------
 
@@ -574,6 +580,9 @@ class MainWindow(QMainWindow):
         m = bar.addMenu("&Window")
         for act in (self.act_minimize, self.act_zoom_window):
             m.addAction(act)
+        m.addSeparator()
+        self.workspace_menu = m.addMenu("Workspace")
+        self.workspace_menu.aboutToShow.connect(self._fill_workspaces)
         m.addSeparator()
         m.addAction(self.act_front)
         m = bar.addMenu("&Help")
@@ -956,6 +965,8 @@ class MainWindow(QMainWindow):
                 self._device(item_id):
             kind = "device"  # a router / access point / switch drawn as a node of its own
         self.selected = (kind, item_id) if kind else None
+        if kind and not self.details_dock.isVisible():
+            self.details_dock.show()  # something selected: show its details
         self.act_flash.setEnabled(False)
         self.act_rename.setEnabled(False)
         if not self.model or not kind:
@@ -1596,6 +1607,92 @@ class MainWindow(QMainWindow):
 
     # --- recent maps, edit commands, window ----------------------------------------------
 
+    # --- workspaces (Window > Workspace) -----------------------------------------------------
+
+    def saved_workspaces(self):
+        try:
+            return json.loads(self.settings.value("workspaces") or "{}")
+        except (TypeError, ValueError):
+            return {}
+
+    def _fill_workspaces(self):
+        menu = self.workspace_menu
+        menu.clear()
+        current = self.settings.value("workspace", "Default")
+        saved = self.saved_workspaces()
+        for name in list(WORKSPACES) + ([None] if saved else []) + sorted(saved):
+            if name is None:
+                menu.addSeparator()
+                continue
+            act = menu.addAction(name, lambda n=name: self.use_workspace(n))
+            act.setCheckable(True)
+            act.setChecked(name == current)
+        menu.addSeparator()
+        menu.addAction("Save Workspace…", self.save_workspace)
+        if saved:
+            delete = menu.addMenu("Delete Workspace")
+            for name in sorted(saved):
+                delete.addAction(name, lambda n=name: self.delete_workspace(n))
+        menu.addAction("Reset to Default", lambda: self.use_workspace("Default"))
+
+    def workspace_now(self):
+        """What a saved workspace keeps: the panels and their sizes, the page, the network
+        shown and the filters."""
+        import base64
+        return {"state": base64.b64encode(bytes(self.saveState(STATE_VERSION))).decode(),
+                "status": self.status_dock.isVisible(),
+                "details": self.details_dock.isVisible(),
+                "page": self.tabs.currentIndex(), "network": self.network_view,
+                "audio_only": self.act_audio.isChecked(),
+                "labels": self.act_labels.isChecked()}
+
+    def save_workspace(self):
+        name, ok = QInputDialog.getText(self, "Save Workspace", "Name this workspace:",
+                                        QLineEdit.Normal, "")
+        name = name.strip()
+        if not ok or not name:
+            return
+        if name in WORKSPACES:
+            QMessageBox.information(self, APP_NAME, "“%s” is a built-in workspace: choose "
+                                    "another name." % name)
+            return
+        saved = self.saved_workspaces()
+        saved[name] = self.workspace_now()
+        self.settings.setValue("workspaces", json.dumps(saved))
+        self.settings.setValue("workspace", name)
+
+    def delete_workspace(self, name):
+        saved = self.saved_workspaces()
+        saved.pop(name, None)
+        self.settings.setValue("workspaces", json.dumps(saved))
+        if self.settings.value("workspace") == name:
+            self.settings.setValue("workspace", "Default")
+
+    def use_workspace(self, name):
+        import base64
+        space = WORKSPACES.get(name) or self.saved_workspaces().get(name)
+        if not space:
+            return
+        if space.get("state"):
+            try:
+                self.restoreState(base64.b64decode(space["state"]), STATE_VERSION)
+            except (ValueError, TypeError):
+                pass
+        self.status_dock.setVisible(space.get("status", True))
+        self.details_dock.setVisible(space.get("details", True))
+        for dock in (self.status_dock, self.details_dock):
+            dock.setFloating(False)
+        self.tabs.setCurrentIndex(space.get("page", 0))
+        if "network" in space and space["network"] != self.network_view:
+            self.show_network(space["network"])
+        if "audio_only" in space and space["audio_only"] != self.act_audio.isChecked():
+            self.act_audio.setChecked(space["audio_only"])
+            self._audio_only()
+        if "labels" in space and space["labels"] != self.act_labels.isChecked():
+            self.act_labels.setChecked(space["labels"])
+            self._redraw()
+        self.settings.setValue("workspace", name)
+
     def _add_recent(self, path):
         recent = [p for p in self._recent() if p != path]
         self.settings.setValue("recent", json.dumps([path] + recent[:9]))
@@ -1700,7 +1797,7 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, event):
         self.settings.setValue("geometry", self.saveGeometry())
-        self.settings.setValue("windowState", self.saveState())
+        self.settings.setValue("windowState", self.saveState(STATE_VERSION))
         if self.engine:
             self.engine.close()
         super().closeEvent(event)

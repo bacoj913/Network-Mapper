@@ -123,6 +123,33 @@ def _try_rename(app, win, report):
     return problems
 
 
+def _try_workspaces(app, win, report):
+    """Map Only hides the panels; selecting a device brings Details back; a saved workspace
+    comes back as it was."""
+    problems = []
+    win.use_workspace("Map Only")
+    app.processEvents()
+    if win.status_dock.isVisible() or win.details_dock.isVisible():
+        problems.append("Map Only left a panel showing")
+    device = next(d for d in win.model["devices"] if d["name"] == "AMP-SUB")
+    win.select("device", device["id"])
+    app.processEvents()
+    if not win.details_dock.isVisible():
+        problems.append("selecting a device didn't show Details")
+    saved = dict(win.workspace_now(), page=3)
+    win.settings.setValue("workspaces", json.dumps({"Mine": saved}))
+    win.use_workspace("Default")
+    win.use_workspace("Mine")
+    app.processEvents()
+    report["workspace"] = [win.tabs.currentIndex(), win.status_dock.isVisible(),
+                           win.details_dock.isVisible()]
+    if report["workspace"] != [3, False, True]:
+        problems.append("saved workspace came back as %s" % report["workspace"])
+    win.use_workspace("Default")
+    app.processEvents()
+    return problems
+
+
 def _try_routing(app, win, report, png):
     """The Flows page: a routing grid; opening a device shows its channels."""
     problems = []
@@ -314,6 +341,7 @@ def run(app, options, png):
         problems += _try_toolbar_and_sorting(app, win, report)
         problems += _try_placing(app, win, report)
         problems += _try_routing(app, win, report, png)
+        problems += _try_workspaces(app, win, report)
         win.grab().save(png.replace(".png", "-find.png"))
         win.search_field.clear()
         win.view.fit()
