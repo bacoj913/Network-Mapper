@@ -75,6 +75,7 @@ Getting around the map:
 | **Zoom to Fit** | The whole network (the buttons at the top right of the map, View menu, or Ctrl+0; ⌘0 on a Mac) |
 | **Zoom** | Pinch on a trackpad, or Ctrl + scroll (⌘ + scroll on a Mac): it zooms around the pointer. Or **−** / **+** |
 | **Move around** | Drag the map, scroll (two fingers on a trackpad; Shift + scroll for sideways), or the arrow keys |
+| **Right-click** | A device: rename, flash, copy its name / IP / MAC, open its web page, show it on the map, in Devices or on its switch's ports. A switch: its ports and VLANs, copy its address, open its web page. The map: zoom, find, rescan, export. Status: copy |
 | **Rename a device** | Right-click it on the map or in Devices, **Rename…** in Details, or F2: your own label, kept by the device's MAC address so it survives rescans and new IPs. Its own name stays in Details and Find; an empty label goes back to it |
 | **Find a device** | Ctrl+F (⌘F on a Mac): type part of a name, IP, MAC, model, maker or port; it jumps to the first match and tints the others. Enter for the next, Shift+Enter for the one before, Esc to close |
 

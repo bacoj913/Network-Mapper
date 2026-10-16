@@ -5,7 +5,7 @@ Read-only, like the rest of the app: it shows what the switch reported over SNMP
 
 import re
 
-from PySide6.QtCore import QEvent, QSortFilterProxyModel, Qt, Signal
+from PySide6.QtCore import QEvent, QPoint, QSortFilterProxyModel, Qt, Signal
 from PySide6.QtGui import QColor, QStandardItem, QStandardItemModel
 from PySide6.QtWidgets import (QAbstractItemView, QAbstractScrollArea, QComboBox, QFrame,
                                QHBoxLayout, QLabel, QScrollArea, QVBoxLayout, QWidget)
@@ -69,6 +69,7 @@ class _Item(QStandardItem):
 
 class SwitchesPage(QWidget):
     deviceActivated = Signal(str)
+    deviceMenu = Signal(str, QPoint)  # right-click on a port with a device on it
 
     def __init__(self, table_factory):
         super().__init__()
@@ -94,6 +95,8 @@ class SwitchesPage(QWidget):
         proxy.setSourceModel(self.ports_model)
         self.ports_table = table_factory(proxy)
         self.ports_table.doubleClicked.connect(self._port_double_clicked)
+        self.ports_table.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.ports_table.customContextMenuRequested.connect(self._port_menu)
         self.vlans_model = QStandardItemModel()
         proxy = QSortFilterProxyModel()
         proxy.setSortRole(SORT_ROLE)
@@ -320,6 +323,11 @@ class SwitchesPage(QWidget):
                 and event.size().width() != event.oldSize().width():
             self._fit()
         return False
+
+    def _port_menu(self, pos):
+        device = self.ports_table.indexAt(pos).data(Qt.UserRole)
+        if device:
+            self.deviceMenu.emit(device, self.ports_table.viewport().mapToGlobal(pos))
 
     def _port_double_clicked(self, index):
         device = index.data(Qt.UserRole)

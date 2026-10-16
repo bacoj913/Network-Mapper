@@ -349,6 +349,8 @@ class MapView(QGraphicsView):
     reshaped = Signal()  # the window's shape changed enough to lay the map out again
     deviceClicked = Signal(str)
     deviceMenu = Signal(str, QPoint)  # right-click on a device: its id, where (on screen)
+    hubMenu = Signal(str, QPoint)  # ... on a switch
+    backgroundMenu = Signal(QPoint)  # ... on the map's background
     hubClicked = Signal(str)
     backgroundClicked = Signal()
 
@@ -531,6 +533,10 @@ class MapView(QGraphicsView):
             if isinstance(item, RowItem):
                 self.deviceMenu.emit(item.device["id"], event.globalPos())
                 return
+            if isinstance(item, HubItem):
+                self.hubMenu.emit(item.hub.id, event.globalPos())
+                return
+        self.backgroundMenu.emit(event.globalPos())
 
     def mousePressEvent(self, event):
         self._press = event.position()

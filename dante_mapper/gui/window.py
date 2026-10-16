@@ -16,9 +16,10 @@ import sys
 import threading
 import time
 
-from PySide6.QtCore import QEvent, QSettings, QSize, QSortFilterProxyModel, Qt, QTimer, Signal
-from PySide6.QtGui import (QAction, QColor, QIcon, QImage, QKeySequence, QPainter, QPixmap,
-                           QStandardItem, QStandardItemModel)
+from PySide6.QtCore import (QEvent, QSettings, QSize, QSortFilterProxyModel, Qt, QTimer, QUrl,
+                            Signal)
+from PySide6.QtGui import (QAction, QColor, QDesktopServices, QIcon, QImage, QKeySequence,
+                           QPainter, QPixmap, QStandardItem, QStandardItemModel)
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QButtonGroup, QCheckBox,
                                QDialog,
                                QDialogButtonBox, QDockWidget, QDoubleSpinBox, QFileDialog,
@@ -286,6 +287,8 @@ class MainWindow(QMainWindow):
         self.view.hubClicked.connect(lambda i: self.select("hub", i))
         self.view.backgroundClicked.connect(lambda: self.select(None, None))
         self.view.deviceMenu.connect(self._device_menu)
+        self.view.hubMenu.connect(self._hub_menu)
+        self.view.backgroundMenu.connect(self._background_menu)
         self.view.reshaped.connect(self._redraw)  # the window changed shape: fill it again
         self.find_bar = FindBar(self.view)
         self.find_bar.changed.connect(self._find)
@@ -350,6 +353,7 @@ class MainWindow(QMainWindow):
         self.flows_table.clicked.connect(self._flow_row_clicked)
 
         self.switches_page = switches.SwitchesPage(self._table)
+        self.switches_page.deviceMenu.connect(self._device_menu)
         self.switches_page.deviceActivated.connect(
             lambda i: (self.tabs.setCurrentWidget(self.view), self.select("device", i, True)))
 
@@ -365,6 +369,8 @@ class MainWindow(QMainWindow):
         self.issues.setWordWrap(True)
         self.issues.setAlternatingRowColors(True)
         self.issues.itemClicked.connect(self._issue_clicked)
+        self.issues.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.issues.customContextMenuRequested.connect(self._issues_menu)
         dock = QDockWidget("Status", self)
         dock.setObjectName("status")
         dock.setWidget(self.issues)
@@ -924,7 +930,17 @@ class MainWindow(QMainWindow):
         self.settings.setValue("labels", json.dumps(labels))
         self.set_model(self.raw_model)
 
-    def _device_menu(self, device_id, pos):
+    # --- right-click menus ------------------------------------------------------------------
+
+    @staticmethod
+    def _copy(text):
+        QApplication.clipboard().setText(text)
+
+    @staticmethod
+    def _open_web(ip):
+        QDesktopServices.openUrl(QUrl("http://%s/" % ip))
+
+    def _device_menu(self, device_id, pos, show=True):
         d = self._device(device_id)
         if not d:
             return
@@ -933,9 +949,78 @@ class MainWindow(QMainWindow):
         menu.addAction("Rename…", lambda: self.rename(device_id))
         if d.get("original_name"):
             menu.addAction("Back to “%s”" % d["original_name"], lambda: self.set_label(d, ""))
-        flash = menu.addAction("Flash front panel", self.flash)
+        flash = menu.addAction("Flash Front Panel", self.flash)
         flash.setEnabled(bool(d.get("identify")))
-        menu.exec(pos)
+        menu.addSeparator()
+        menu.addAction("Copy Name", lambda: self._copy(d["name"]))
+        ips, macs = d.get("ips") or [], d.get("macs") or []
+        if ips:
+            menu.addAction("Copy IP Address" + ("es" if len(ips) > 1 else ""),
+                           lambda: self._copy(", ".join(ips)))
+        if macs:
+            menu.addAction("Copy MAC Address" + ("es" if len(macs) > 1 else ""),
+                           lambda: self._copy(", ".join(macs)))
+        if ips:
+            menu.addSeparator()
+            for ip in ips:
+                menu.addAction("Open Web Page (%s)" % ip, lambda ip=ip: self._open_web(ip))
+        menu.addSeparator()
+        on_map = menu.addAction("Show on Map", lambda: (self.tabs.setCurrentWidget(self.view),
+                                                        self.select("device", device_id, True)))
+        on_map.setEnabled(device_id in self.view.map.rows)
+        menu.addAction("Show in Devices", lambda: self._show_in_devices(device_id))
+        if d["attachments"]:
+            menu.addAction("Show Its Switch Port", lambda: self.show_switch(
+                topology.primary_attachment(d)["switch"]))
+        return menu.exec(pos) if show else menu
+
+    def _show_in_devices(self, device_id):
+        self.tabs.setCurrentIndex(1)
+        self.search.clear()
+        for row in range(self.devices_proxy.rowCount()):
+            index = self.devices_proxy.index(row, 0)
+            if index.data(Qt.UserRole) == device_id:
+                self.devices_table.selectRow(row)
+                self.devices_table.scrollTo(index)
+                break
+
+    def _hub_menu(self, hub_id, pos, show=True):
+        if hub_id == "__net":
+            return self._background_menu(pos, show)
+        s = next((x for x in self.model["switches"] if x["id"] == hub_id), None)
+        if not s:
+            return
+        self.select("hub", hub_id)
+        menu = QMenu(self)
+        menu.addAction("Ports and VLANs…", lambda: self.show_switch(hub_id))
+        menu.addSeparator()
+        menu.addAction("Copy Name", lambda: self._copy(s["name"]))
+        menu.addAction("Copy IP Address", lambda: self._copy(s["ip"]))
+        if s.get("mac"):
+            menu.addAction("Copy MAC Address", lambda: self._copy(s["mac"]))
+        menu.addSeparator()
+        menu.addAction("Open Web Page (%s)" % s["ip"], lambda: self._open_web(s["ip"]))
+        return menu.exec(pos) if show else menu
+
+    def _background_menu(self, pos, show=True):
+        menu = QMenu(self)
+        for act in (self.act_fit, self.act_zoom_in, self.act_zoom_out):
+            menu.addAction(act)
+        menu.addSeparator()
+        menu.addAction(self.act_find)
+        menu.addAction(self.act_rescan)
+        menu.addSeparator()
+        menu.addAction(self.act_export)
+        return menu.exec(pos) if show else menu
+
+    def _issues_menu(self, pos):
+        item = self.issues.itemAt(pos)
+        menu = QMenu(self)
+        if item:
+            menu.addAction("Copy", lambda: self._copy(item.text()))
+        menu.addAction("Copy All", lambda: self._copy("\n".join(
+            self.issues.item(i).text() for i in range(self.issues.count()))))
+        menu.exec(self.issues.viewport().mapToGlobal(pos))
 
     def _link_clicked(self, link):
         if link.startswith("rename:"):

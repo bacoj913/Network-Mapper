@@ -112,6 +112,27 @@ def _try_rename(app, win, report):
     return problems
 
 
+def _try_menus(win, report):
+    """The right-click menus: what's in them."""
+    from PySide6.QtCore import QPoint
+    def items(menu):
+        return [a.text() for a in menu.actions() if a.text()]
+    d = next(x for x in win.model["devices"] if x["name"] == "AMP-MAIN-L")
+    device = items(win._device_menu(d["id"], QPoint(), show=False))
+    hub = items(win._hub_menu(win.model["switches"][0]["id"], QPoint(), show=False))
+    background = items(win._background_menu(QPoint(), show=False))
+    report["menus"] = {"device": device, "switch": hub, "map": background}
+    problems = []
+    for menu, want in ((device, ["Rename…", "Flash Front Panel", "Copy IP Address",
+                                 "Show on Map"]),
+                       (hub, ["Ports and VLANs…", "Copy IP Address"]),
+                       (background, ["Zoom to Fit", "Find Device…", "Rescan"])):
+        missing = [w for w in want if not any(t.startswith(w) for t in menu)]
+        if missing:
+            problems.append("right-click menu without %s" % missing)
+    return problems
+
+
 _OUT = []  # everything printed, also written next to the pictures (a windowed app has no console)
 
 
@@ -177,6 +198,7 @@ def run(app, options, png):
         _preview(win, "demo")
         problems += _try_navigation(app, win, report)
         problems += _try_rename(app, win, report)
+        problems += _try_menus(win, report)
         win.grab().save(png.replace(".png", "-find.png"))
         win.find_bar.close_bar()
         win.view.fit()
