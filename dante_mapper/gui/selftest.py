@@ -11,7 +11,7 @@ from PySide6.QtCore import QCoreApplication, QSettings, Qt
 from PySide6.QtGui import QFontDatabase
 
 from .. import demo, engine, layout, topology
-from . import mapview, window as W
+from . import mapview, routing, window as W
 
 
 def _wait(app, condition, seconds):
@@ -162,19 +162,46 @@ def _try_routing(app, win, report, png):
     count, worst, _ = grid.cell(rows["FOH-CONSOLE"], cols["STAGEBOX-1"])
     if count != 16 or worst != "ok":
         problems.append("routing grid: FOH-CONSOLE from STAGEBOX-1 shows %s %s" % (count, worst))
-    grid.toggle(Qt.Vertical, rows["AMP-FILL"])
+    if grid.data(grid.index(rows["FOH-CONSOLE"], cols["STAGEBOX-1"]), Qt.DisplayRole):
+        problems.append("routing grid: a crosspoint shows text (a count) instead of a mark")
     opened = [ch for d, ch in grid.rows if grid.names[d] == "AMP-FILL" and ch]
-    fill = {grid.names[d]: i for i, (d, ch) in enumerate(grid.rows)}
     if not opened:
-        problems.append("routing grid: AMP-FILL didn't open into its channels")
+        problems.append("routing grid: AMP-FILL isn't open into its channels")
     else:
         row = next(i for i, (d, ch) in enumerate(grid.rows)
                    if grid.names[d] == "AMP-FILL" and ch == "In 1")
-        if grid.cell(row, cols["FOH-CONSOLE"])[1] != "error":
+        col = next(i for i, (d, ch) in enumerate(grid.cols)
+                   if grid.names[d] == "FOH-CONSOLE" and ch)
+        marks = [grid.data(grid.index(row, c), routing.MARK_ROLE)
+                 for c in range(len(grid.cols)) if grid.cols[c][0] == grid.cols[col][0]]
+        if ("error", False) not in marks:
             problems.append("routing grid: AMP-FILL In 1 isn't shown failing")
-    del fill
+    grid.toggle(Qt.Vertical, rows["AMP-FILL"])
+    if [ch for d, ch in grid.rows if grid.names[d] == "AMP-FILL" and ch]:
+        problems.append("routing grid: AMP-FILL didn't close to one row")
+    grid.set_all(True)
     win.grab().save(png.replace(".png", "-flows.png"))
     win.tabs.setCurrentIndex(0)
+    return problems
+
+
+def _try_networks(app, win, report):
+    """The View menu's networks: choosing one shows it once, and only it is ticked."""
+    problems = []
+    calls = []
+    show = win.show_network
+    win.show_network = lambda k: (calls.append(k), show(k))
+    try:
+        for key in ("both", "secondary", "primary"):
+            calls.clear()
+            win.net_actions[key].trigger()
+            app.processEvents()
+            ticked = [k for k, act in win.net_actions.items() if act.isChecked()]
+            if calls != [key] or ticked != [key] or win.network_view != key:
+                problems.append("View > %s network: shown %s, ticked %s" % (key, calls, ticked))
+    finally:
+        del win.show_network
+    report["networks_menu"] = not problems
     return problems
 
 
@@ -339,6 +366,7 @@ def run(app, options, png):
         problems += _try_menus(win, report)
         problems += _try_audio_only(app, win, report)
         problems += _try_toolbar_and_sorting(app, win, report)
+        problems += _try_networks(app, win, report)
         problems += _try_placing(app, win, report)
         problems += _try_routing(app, win, report, png)
         problems += _try_workspaces(app, win, report)

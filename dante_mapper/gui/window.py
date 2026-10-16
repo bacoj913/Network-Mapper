@@ -18,7 +18,7 @@ import time
 
 from PySide6.QtCore import (QEvent, QSettings, QSize, QSortFilterProxyModel, Qt, QTimer, QUrl,
                             Signal)
-from PySide6.QtGui import (QAction, QColor, QDesktopServices, QIcon, QImage, QKeySequence,
+from PySide6.QtGui import (QAction, QActionGroup, QColor, QDesktopServices, QIcon, QImage, QKeySequence,
                            QPainter, QPixmap, QStandardItem, QStandardItemModel)
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QButtonGroup, QCheckBox,
                                QDialog,
@@ -356,7 +356,7 @@ class MainWindow(QMainWindow):
         self.tabs.currentChanged.connect(self._page_changed)
         self.tabs.addTab(self.view, "Network")
         self.tabs.addTab(self.devices_table, "Devices")
-        self.tabs.addTab(self.routing_view, "Flows")
+        self.tabs.addTab(routing.RoutingPage(self.routing_view), "Flows")
         self.tabs.addTab(self.switches_page, "Switches")
         self.setCentralWidget(self.tabs)
 
@@ -559,10 +559,13 @@ class MainWindow(QMainWindow):
             self.tab_actions.append(act)
         m.addSeparator()
         self.net_actions = {}
+        networks = QActionGroup(self)  # one at a time, like radio buttons
         for key, text in (("primary", "Primary Network"), ("secondary", "Secondary Network"),
                           ("both", "Both Networks")):
-            act = a(text, lambda _=False, k=key: self.show_network(k), checkable=True,
+            # Only the one turned on: the others turning off mustn't call back in.
+            act = a(text, lambda on, k=key: on and self.show_network(k), checkable=True,
                     checked=key == self.settings.value("network_view", "primary"))
+            networks.addAction(act)
             m.addAction(act)
             self.net_actions[key] = act
         m.addSeparator()
@@ -1283,7 +1286,9 @@ class MainWindow(QMainWindow):
         for key, button in self.net_buttons.items():
             button.setChecked(key == network)
         for key, act in self.net_actions.items():
+            act.blockSignals(True)
             act.setChecked(key == network)
+            act.blockSignals(False)
         self._redraw(fit=True)
 
     # --- find (Ctrl/Cmd+F) -----------------------------------------------------------------
@@ -1308,7 +1313,7 @@ class MainWindow(QMainWindow):
         self.routing_view.set_filter(text if page == 2 else "")
         if page in (1, 2):
             shown = self.devices_proxy.rowCount() if page == 1 else \
-                len(self.routing_view.routing.rows)
+                sum(1 for _, ch in self.routing_view.routing.rows if ch is None)
             self.search_count.setText("%d shown" % shown if text else "")
             if self.find_matches:
                 self.find_matches, self.find_at = [], -1
