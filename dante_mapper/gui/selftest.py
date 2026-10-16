@@ -123,6 +123,25 @@ def _try_rename(app, win, report):
     return problems
 
 
+def _try_toolbar_and_sorting(app, win, report):
+    """The page switcher in the middle of the window; IPs sorted as numbers."""
+    import ipaddress
+    problems = []
+    centre = win.pages.mapTo(win, win.pages.rect().center()).x()
+    report["pages_off_centre"] = centre - win.width() // 2
+    if abs(report["pages_off_centre"]) > 4:
+        problems.append("page switcher %d px off centre" % report["pages_off_centre"])
+    ip_column = 3
+    win.devices_table.sortByColumn(ip_column, Qt.AscendingOrder)
+    proxy = win.devices_proxy
+    ips = [proxy.index(r, ip_column).data() for r in range(proxy.rowCount())]
+    ips = [ip.split(",")[0] for ip in ips if ip]
+    if ips != sorted(ips, key=lambda ip: ipaddress.ip_address(ip)):
+        problems.append("IPs not in number order: %s" % ips[:6])
+    win.devices_table.sortByColumn(0, Qt.AscendingOrder)
+    return problems
+
+
 def _try_audio_only(app, win, report):
     """Audio Only: no computer, router or printer left on the map or in Devices."""
     problems = []
@@ -243,6 +262,7 @@ def run(app, options, png):
         problems += _try_rename(app, win, report)
         problems += _try_menus(win, report)
         problems += _try_audio_only(app, win, report)
+        problems += _try_toolbar_and_sorting(app, win, report)
         win.grab().save(png.replace(".png", "-find.png"))
         win.search_field.clear()
         win.view.fit()

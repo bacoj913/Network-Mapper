@@ -42,10 +42,11 @@ Not sure which Mac? Apple menu → About This Mac: "Chip: Apple M…" is Apple S
 
 ## Using it
 
-At the top: **Rescan**, then the four pages (Network, Devices, Flows, Switches; Ctrl/⌘ 1-4),
-then **Audio Only**, **Flash** and the search field (Ctrl/⌘+F): on the map it finds a device,
-in Devices and Flows it filters the table. Settings is in the app menu (⌘,; on Windows under
-Scan), Link Labels and zoom under View.
+At the top left, icon buttons (hover for their names): **Rescan**, **Scan Settings**,
+**Audio Only**, **Flash**. In the middle, the four pages (Network, Devices, Flows, Switches;
+Ctrl/⌘ 1-4). At the right, the search field (Ctrl/⌘+F): on the map it finds a device, in
+Devices and Flows it filters the table. Link Labels and zoom are under View. Tables sort
+numbers as numbers (IP addresses, ports).
 
 The pages:
 

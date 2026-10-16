@@ -23,7 +23,8 @@ from PySide6.QtGui import (QAction, QColor, QDesktopServices, QIcon, QImage, QKe
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QButtonGroup, QCheckBox,
                                QDialog,
                                QDialogButtonBox, QDockWidget, QDoubleSpinBox, QFileDialog,
-                               QFormLayout, QFrame, QHBoxLayout, QInputDialog, QLabel,
+                               QFormLayout, QFrame, QGridLayout, QHBoxLayout, QInputDialog,
+                               QLabel,
                                QLineEdit, QMenu,
                                QListWidget, QListWidgetItem, QMainWindow, QMessageBox,
                                QPlainTextEdit, QProgressBar, QPushButton, QComboBox,
@@ -179,10 +180,13 @@ class DockTitle(QLabel):
         dock.windowTitleChanged.connect(lambda title: self.setText(title.upper()))
 
 
-def _spacer():
-    widget = QWidget()
-    widget.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
-    return widget
+SORT_ROLE = Qt.UserRole + 5
+
+
+def natural_key(text):
+    """Sorts text with numbers in number order: 10.0.0.9 before 10.0.0.22, Gi1/0/2 before
+    Gi1/0/10, 8 x 8 before 64 x 64."""
+    return re.sub(r"\d+", lambda m: m.group().zfill(12), str(text or "").lower())
 
 
 def device_text(device, switch_names):
@@ -280,6 +284,7 @@ class MainWindow(QMainWindow):
         self.devices_model = QStandardItemModel()
         self.devices_proxy = QSortFilterProxyModel()
         self.devices_proxy.setSourceModel(self.devices_model)
+        self.devices_proxy.setSortRole(SORT_ROLE)
         self.devices_proxy.setFilterCaseSensitivity(Qt.CaseInsensitive)
         self.devices_proxy.setFilterKeyColumn(-1)
         self.devices_table = self._table(self.devices_proxy)
@@ -294,6 +299,7 @@ class MainWindow(QMainWindow):
         self.flows_model = QStandardItemModel()
         self.flows_proxy = QSortFilterProxyModel()
         self.flows_proxy.setSourceModel(self.flows_model)
+        self.flows_proxy.setSortRole(SORT_ROLE)
         self.flows_proxy.setFilterCaseSensitivity(Qt.CaseInsensitive)
         self.flows_proxy.setFilterKeyColumn(-1)
         self.flows_table = self._table(self.flows_proxy)
@@ -414,7 +420,8 @@ class MainWindow(QMainWindow):
     def _actions(self):
         a = self._action
         self.act_rescan = a("Rescan", self.rescan, QKeySequence.Refresh, tip="Scan again (F5)")
-        self.act_settings = a("Scan Settings…", self.edit_settings, "Ctrl+,")
+        self.act_settings = a("Scan Settings…", self.edit_settings, "Ctrl+,",
+                              tip="Scan Settings: network cards, switches, what to look for")
         self.act_open = a("Open Map…", self.open_map, QKeySequence.Open)
         self.act_save = a("Save Map…", self.save_map, QKeySequence.Save)
         self.act_export = a("Export Picture…", self.export_picture, "Ctrl+E")
@@ -550,14 +557,35 @@ class MainWindow(QMainWindow):
         tb.setObjectName("toolbar")
         tb.setMovable(False)
         tb.setFloatable(False)
-        tb.setIconSize(QSize(20, 20))
-        tb.setToolButtonStyle(Qt.ToolButtonTextUnderIcon)
-        f = QApplication.font()
-        f.setPointSizeF(max(f.pointSizeF() * 0.85, 9))
-        tb.setFont(f)
-        tb.layout().setSpacing(4)
-        tb.addAction(self.act_rescan)
-        tb.addWidget(_spacer())
+        big = QApplication.font()
+        big.setPointSizeF(max(big.pointSizeF() * 1.1, 13))  # easy to read at a glance
+        # Three columns: icon buttons at the left (like Dante Controller's), the pages in the
+        # middle of the window, search at the right. The two sides are kept the same width,
+        # so the middle really is the middle.
+        bar = QWidget()
+        bar.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
+        grid = QGridLayout(bar)
+        grid.setContentsMargins(6, 4, 6, 4)
+        grid.setHorizontalSpacing(12)
+        self.tool_left = QWidget()
+        row = QHBoxLayout(self.tool_left)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(4)
+        self.tool_buttons = []
+        for act in (self.act_rescan, self.act_settings, None, self.act_audio, self.act_flash):
+            if act is None:
+                row.addSpacing(10)
+                continue
+            button = QToolButton()
+            button.setDefaultAction(act)
+            button.setToolButtonStyle(Qt.ToolButtonIconOnly)
+            button.setIconSize(QSize(22, 22))
+            button.setFixedSize(36, 32)
+            button.setFocusPolicy(Qt.NoFocus)
+            button.setObjectName("tool")
+            row.addWidget(button)
+            self.tool_buttons.append(button)
+        row.addStretch(1)
         self.pages = QWidget()
         self.pages.setObjectName("pages")
         row = QHBoxLayout(self.pages)
@@ -568,6 +596,7 @@ class MainWindow(QMainWindow):
         for i, name in enumerate(("Network", "Devices", "Flows", "Switches")):
             button = QToolButton()
             button.setText(name)
+            button.setFont(big)
             button.setCheckable(True)
             button.setChecked(i == 0)
             button.setFocusPolicy(Qt.NoFocus)
@@ -578,21 +607,32 @@ class MainWindow(QMainWindow):
             row.addWidget(button)
             self.page_buttons.append(button)
         self.page_group.idClicked.connect(self.tabs.setCurrentIndex)
-        tb.addWidget(self.pages)
-        tb.addWidget(_spacer())
-        tb.addAction(self.act_audio)
-        tb.addAction(self.act_flash)
+        self.tool_right = QWidget()
+        row = QHBoxLayout(self.tool_right)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(6)
+        row.addStretch(1)
         self.search_count = QLabel()
         self.search_count.setObjectName("searchCount")
-        tb.addWidget(self.search_count)
+        row.addWidget(self.search_count)
         self.search_field = QLineEdit()
         self.search_field.setObjectName("search")
+        self.search_field.setFont(big)
         self.search_field.setClearButtonEnabled(True)
-        self.search_field.setFixedWidth(230)
+        self.search_field.setFixedWidth(240)
         self.search_field.textChanged.connect(self._search_changed)
         self.search_field.installEventFilter(self)
         self.search_icon = self.search_field.addAction(QIcon(), QLineEdit.LeadingPosition)
-        tb.addWidget(self.search_field)
+        row.addWidget(self.search_field)
+        grid.addWidget(self.tool_left, 0, 0)
+        grid.addWidget(self.pages, 0, 1, Qt.AlignCenter)
+        grid.addWidget(self.tool_right, 0, 2)
+        grid.setColumnStretch(0, 1)
+        grid.setColumnStretch(2, 1)
+        side = max(self.tool_left.sizeHint().width(), self.tool_right.sizeHint().width())
+        self.tool_left.setMinimumWidth(side)
+        self.tool_right.setMinimumWidth(side)
+        tb.addWidget(bar)
         self.addToolBar(Qt.TopToolBarArea, tb)
         self.toolbar = tb
         self.setUnifiedTitleAndToolBarOnMac(True)
@@ -609,20 +649,26 @@ class MainWindow(QMainWindow):
         c = {k: v.name() for k, v in self.colors.items()}
         text = c["text"]
         self.act_rescan.setIcon(icons.icon("refresh", text))
+        self.act_settings.setIcon(icons.icon("settings", text))
         self.act_flash.setIcon(icons.icon("flash", text))
         self.act_audio.setIcon(icons.icon("audio", text))
+        for button in self.tool_buttons:
+            button.setStyleSheet(
+                "QToolButton#tool { border: none; border-radius: 6px; }"
+                "QToolButton#tool:hover { background: %(row_hover)s; }"
+                "QToolButton#tool:checked { background: %(row_selected)s; }" % c)
         self.search_icon.setIcon(icons.icon("search", c["muted"], 16))
         # The segmented control and search field, in the theme's colours.
         segmented = (
             "QToolButton { border: 1px solid %(border)s; background: %(panel)s; color: %(text)s;"
-            " padding: 3px 14px; margin: 0; border-left-width: 0; }"
+            " padding: 4px 16px; margin: 0; border-left-width: 0; }"
             "QToolButton#first { border-left-width: 1px; border-top-left-radius: 6px;"
             " border-bottom-left-radius: 6px; }"
             "QToolButton#last { border-top-right-radius: 6px; border-bottom-right-radius: 6px; }"
             "QToolButton:checked { background: %(accent)s; color: %(accent_text)s;"
             " border-color: %(accent)s; }" % c)
         self.pages.setStyleSheet(segmented)
-        self.net_switch.setStyleSheet(segmented.replace("padding: 3px 14px", "padding: 2px 10px"))
+        self.net_switch.setStyleSheet(segmented.replace("padding: 4px 16px", "padding: 2px 10px"))
         self.search_field.setStyleSheet(
             "QLineEdit#search { border: 1px solid %(border)s; border-radius: 6px;"
             " padding: 3px 6px; background: %(base)s; color: %(text)s; }"
@@ -834,6 +880,7 @@ class MainWindow(QMainWindow):
             for v in values:
                 item = QStandardItem(v)
                 item.setData(d["id"], Qt.UserRole)
+                item.setData(natural_key(v), SORT_ROLE)
                 row.append(item)
             sev = severity.get(d["id"])
             if sev:
@@ -856,6 +903,7 @@ class MainWindow(QMainWindow):
                                               status)]
             for item in row:
                 item.setData(i, Qt.UserRole)
+                item.setData(natural_key(item.text()), SORT_ROLE)
             if f["severity"] in ("error", "warning"):
                 row[4].setIcon(dot_icon(theme.STATUS[f["severity"]]))
             m.appendRow(row)
