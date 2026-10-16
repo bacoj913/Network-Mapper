@@ -1,0 +1,113 @@
+# Builds the apps on real Windows and macOS machines, tests them there, and uploads them.
+# Push a tag like v1.0.0 to publish them as a GitHub release.
+name: Build apps
+
+on:
+  push:
+    branches: [main, "claude/**"]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Windows x64
+            os: windows-latest
+            file: NetworkMapper-Windows.exe
+          - name: macOS Apple Silicon
+            os: macos-15
+            file: NetworkMapper-macOS-AppleSilicon.dmg
+          - name: macOS Intel
+            os: macos-15-intel
+            file: NetworkMapper-macOS-Intel.dmg
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install PyInstaller
+        run: python -m pip install pyinstaller==6.11.1 pillow==11.0.0
+      - name: Network cards this machine sees
+        run: python -c "from dante_mapper import netif; print(netif.interfaces())"
+      - name: Tests
+        run: python -m unittest discover tests -v
+      - name: Build
+        run: pyinstaller --noconfirm packaging/network_mapper.spec
+
+      - name: Try the app (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          set -e
+          APP="dist/Network Mapper.app/Contents/MacOS/Network Mapper"
+          lipo -archs "$APP"
+          codesign --verify --deep "dist/Network Mapper.app" && echo "signature OK (ad hoc)"
+          "$APP" --demo --no-browser --port 8480 &
+          for i in $(seq 30); do curl -sf http://localhost:8480/ >/dev/null && break; sleep 1; done
+          curl -sf http://localhost:8480/ | grep -q "Dante Network Map"
+          curl -sf http://localhost:8480/api/topology | python -c "import json,sys; m=json.load(sys.stdin)['model']; assert len(m['devices']) > 5; print(len(m['devices']), 'demo devices')"
+          curl -sf -X POST -H 'Content-Type: application/json' -d '{}' http://localhost:8480/api/quit
+          sleep 2; ! curl -sf http://localhost:8480/ >/dev/null && echo "quit OK"
+          # A real scan, as root like the double-clicked app: AVB goes through libpcap.
+          sudo "$APP" --json scan.json --duration 2
+          python -c "import json; m=json.load(open('scan.json')); print([d['name'] for d in m['devices']]); print(m['issues']); assert not [i for i in m['issues'] if 'AVB' in i['text']], 'AVB failed'"
+
+      - name: Try the app (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath dist\NetworkMapper.exe -ArgumentList "--demo","--no-browser","--port","8480" -PassThru
+          for ($i = 0; $i -lt 30; $i++) { try { Invoke-WebRequest http://localhost:8480/ -UseBasicParsing | Out-Null; break } catch { Start-Sleep 1 } }
+          $page = Invoke-WebRequest http://localhost:8480/ -UseBasicParsing
+          if ($page.Content -notmatch "Dante Network Map") { throw "page missing" }
+          $t = Invoke-RestMethod http://localhost:8480/api/topology
+          "$($t.model.devices.Count) demo devices"
+          if ($t.model.devices.Count -lt 5) { throw "demo map missing" }
+          Invoke-RestMethod -Method Post -ContentType "application/json" -Body "{}" http://localhost:8480/api/quit
+          Start-Sleep 3
+          if (-not $p.HasExited) { throw "did not quit" }
+          "quit OK"
+          dist\NetworkMapper.exe --json scan.json --duration 2
+          if ($LASTEXITCODE -ne 0) { throw "scan failed" }
+          python -c "import json; m=json.load(open('scan.json')); print([d['name'] for d in m['devices']]); print(m['issues'])"
+
+      - name: Package (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          mkdir dmg
+          cp -R "dist/Network Mapper.app" dmg/
+          ln -s /Applications dmg/Applications
+          hdiutil create -volname "Network Mapper" -srcfolder dmg -ov -format UDZO "${{ matrix.file }}"
+      - name: Package (Windows)
+        if: runner.os == 'Windows'
+        run: copy dist\NetworkMapper.exe ${{ matrix.file }}
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.file }}
+          path: ${{ matrix.file }}
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: out
+          merge-multiple: true
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" out/* --repo "$GITHUB_REPOSITORY" --title "Network Mapper $GITHUB_REF_NAME" --generate-notes

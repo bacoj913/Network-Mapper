@@ -17,7 +17,8 @@ from http.server import ThreadingHTTPServer
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 sys.path.insert(0, os.path.dirname(__file__))
 
-from dante_mapper import __main__ as app  # noqa: E402
+from dante_mapper import app as app_launcher  # noqa: E402
+from dante_mapper import cli as app  # noqa: E402
 from dante_mapper import arc, avb, demo, hosts, mdns, netif, topology, unica  # noqa: E402
 
 CAN_RAW = sys.platform.startswith("linux") and hasattr(os, "geteuid") and os.geteuid() == 0
@@ -259,6 +260,30 @@ class MacTest(unittest.TestCase):
         self.assertEqual(topology.parse_arp(out), {"192.168.1.1": "00:11:22:33:44:55"})
 
 
+class WindowsPowershellTest(unittest.TestCase):
+    def test_parse(self):
+        text = json.dumps({
+            "a": [{"ifIndex": 7, "InterfaceGuid": "{1234ABCD-0000-0000-0000-000000000000}",
+                   "MacAddress": "A4-83-E7-00-00-99", "Name": "Ethernet 2"},
+                  {"ifIndex": 9, "InterfaceGuid": "{99}", "MacAddress": "", "Name": "VPN"}],
+            "i": [{"InterfaceIndex": 7, "IPAddress": "169.254.20.30", "PrefixLength": 16},
+                  {"InterfaceIndex": 1, "IPAddress": "127.0.0.1", "PrefixLength": 8}],
+        })
+        found = netif.parse_powershell(text)
+        self.assertEqual(len(found), 1)
+        self.assertEqual(found[0].name, "\\Device\\NPF_{1234ABCD-0000-0000-0000-000000000000}")
+        self.assertEqual((found[0].ip, found[0].netmask, found[0].mac),
+                         ("169.254.20.30", "255.255.0.0", "a4:83:e7:00:00:99"))
+
+    def test_single_items_and_garbage(self):
+        # ConvertTo-Json writes a lone item as an object, not a list.
+        text = json.dumps({"a": {"ifIndex": 3, "InterfaceGuid": "{G}",
+                                 "MacAddress": "00-11-22-33-44-55", "Name": "Ethernet"},
+                           "i": {"InterfaceIndex": 3, "IPAddress": "10.0.0.5", "PrefixLength": 24}})
+        self.assertEqual([i.ip for i in netif.parse_powershell(text)], ["10.0.0.5"])
+        self.assertEqual(netif.parse_powershell("not json"), [])
+
+
 class MdnsHostsTest(unittest.TestCase):
     def test_hosts_and_types(self):
         cache = mdns.RecordCache()
@@ -358,6 +383,59 @@ class ServerTest(unittest.TestCase):
     def test_other_sites_cant_post(self):
         status, _ = self.post("/api/identify", {"device": "dev-foh-console"}, "text/plain")
         self.assertEqual(status, 415)
+
+
+class MacLauncherTest(unittest.TestCase):
+    """The double-clicked macOS app, with the password dialog and the browser faked."""
+
+    def setUp(self):
+        from unittest import mock
+        self.mock = mock
+        self.opened = []
+        self.patches = [
+            mock.patch.object(app_launcher.webbrowser, "open", self.opened.append),
+            mock.patch.object(app_launcher, "LOG", os.devnull),
+            mock.patch.object(app_launcher, "free_port", lambda: (8999, False)),
+            mock.patch.object(app_launcher.cli, "is_running", lambda url, timeout=1: True),
+        ]
+        for p in self.patches:
+            p.start()
+
+    def tearDown(self):
+        for p in self.patches:
+            p.stop()
+
+    def test_password_given(self):
+        with self.mock.patch.object(app_launcher.subprocess, "run") as run, \
+                self.mock.patch.object(app_launcher.subprocess, "Popen") as popen:
+            run.return_value.returncode = 0
+            self.assertEqual(app_launcher.run_as_admin_mac(), 0)
+        script = run.call_args[0][0][2]
+        self.assertIn("with administrator privileges", script)
+        self.assertIn("--idle-quit 600", script)
+        self.assertIn("--port 8999", script)
+        self.assertIn("2>&1 &", script)  # in the background, so the dialog returns at once
+        popen.assert_not_called()
+        self.assertEqual(self.opened, ["http://localhost:8999/"])
+
+    def test_password_cancelled_runs_without_root(self):
+        with self.mock.patch.object(app_launcher.subprocess, "run") as run, \
+                self.mock.patch.object(app_launcher.subprocess, "Popen") as popen:
+            run.return_value.returncode = 1
+            app_launcher.run_as_admin_mac()
+        command = popen.call_args[0][0]
+        self.assertEqual(command[1:], ["--no-browser", "--port", "8999", "--idle-quit", "600"])
+        self.assertEqual(self.opened, ["http://localhost:8999/"])
+
+    def test_already_running_just_opens_the_map(self):
+        with self.mock.patch.object(app_launcher, "free_port", lambda: (8471, True)), \
+                self.mock.patch.object(app_launcher.subprocess, "run") as run:
+            app_launcher.run_as_admin_mac()
+        run.assert_not_called()
+        self.assertEqual(self.opened, ["http://localhost:8471/"])
+
+    def test_applescript_quoting(self):
+        self.assertEqual(app_launcher.applescript_string('a "b" \\c'), '"a \\"b\\" \\\\c"')
 
 
 # --- The map ---------------------------------------------------------------------------

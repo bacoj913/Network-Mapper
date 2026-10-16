@@ -5,6 +5,7 @@ Linux reads them straight from the kernel. macOS parses `ifconfig`. Windows pars
 """
 
 import ipaddress
+import json
 import re
 import socket
 import struct
@@ -124,6 +125,39 @@ def parse_windows(getmac_csv, ipconfig_text):
     return found
 
 
+POWERSHELL = (
+    "ConvertTo-Json -Compress -Depth 3 @{"
+    "a=@(Get-NetAdapter | Select-Object ifIndex,InterfaceGuid,MacAddress,Name);"
+    "i=@(Get-NetIPAddress -AddressFamily IPv4 | "
+    "Select-Object InterfaceIndex,IPAddress,PrefixLength)}"
+)
+
+
+def parse_powershell(text):
+    """Interfaces from the POWERSHELL command's JSON (Get-NetAdapter + Get-NetIPAddress).
+    Unlike ipconfig's, this output is the same in every Windows language."""
+    try:
+        data = json.loads(text)
+    except ValueError:
+        return []
+    def items(value):
+        return value if isinstance(value, list) else [value] if value else []
+    adapters = {a.get("ifIndex"): a for a in items(data.get("a"))}
+    found = []
+    for entry in items(data.get("i")):
+        adapter = adapters.get(entry.get("InterfaceIndex"))
+        ip = entry.get("IPAddress")
+        if not adapter or not ip:
+            continue  # loopback and tunnels have no adapter
+        prefix = int(entry.get("PrefixLength") or 24)
+        mask = str(ipaddress.IPv4Network("0.0.0.0/%d" % prefix).netmask)
+        mac = (adapter.get("MacAddress") or "").replace("-", ":").lower() or None
+        guid = adapter.get("InterfaceGuid")
+        name = "\\Device\\NPF_" + guid if guid else adapter.get("Name")
+        found.append(Interface(name, ip, mask, mac))
+    return found
+
+
 def run_command(cmd):
     """A command's output, or "". Tries /sbin and /usr/sbin too: sudo can leave them off PATH."""
     for program in (cmd[0], "/sbin/" + cmd[0], "/usr/sbin/" + cmd[0]):
@@ -145,8 +179,11 @@ def interfaces():
         except (ImportError, OSError):
             found = []
     elif sys.platform == "win32":
-        found = parse_windows(run_command(["getmac", "/v", "/fo", "csv"]),
-                              run_command(["ipconfig"]))
+        found = parse_powershell(run_command(
+            ["powershell", "-NoProfile", "-NonInteractive", "-Command", POWERSHELL]))
+        if not found:
+            found = parse_windows(run_command(["getmac", "/v", "/fo", "csv"]),
+                                  run_command(["ipconfig"]))
     else:
         found = parse_ifconfig(run_command(["ifconfig"]))
     return [i for i in found if not ipaddress.ip_address(i.ip).is_loopback]

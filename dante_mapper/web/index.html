@@ -161,6 +161,7 @@ tbody tr { cursor: pointer; }
     accept=".json,application/json" hidden></label>
   <button id="save">Save</button>
   <button id="rescan" class="primary">Rescan</button>
+  <button id="quit" title="Stop Network Mapper">Quit</button>
 </header>
 <main>
   <div id="stage">
@@ -212,6 +213,7 @@ const SVGNS = "http://www.w3.org/2000/svg";
 const CARD_W = 178, CARD_H = 86, CARD_GAP = 22, PORT_W = 15, PORT_GAP = 4;
 const SW_H = 74, TIER_GAP = 120, DEV_DROP = 86, SUBTREE_GAP = 60, TRUNK_GAP = 56;
 
+let stopped = false;
 let model = null, selected = null, view = {x: 0, y: 0, k: 1}, layout = null, polling = null;
 const $ = (id) => document.getElementById(id);
 const el = (tag, attrs = {}, parent) => {
@@ -226,6 +228,7 @@ const trunc = (s, n) => (s && s.length > n ? s.slice(0, n - 1) + "…" : s || ""
 
 // ---------------------------------------------------------------- data
 async function poll() {
+  if (stopped) return;
   try {
     const r = await fetch("api/topology", {cache: "no-store"});
     const data = await r.json();
@@ -852,6 +855,14 @@ $("show-other").onchange = () => { render(true); renderTable(); if (selected) se
 $("rescan").onclick = async () => {
   try { await fetch("api/rescan", {method: "POST", headers: {"Content-Type": "application/json"}, body: "{}"}); } catch (e) { $("status").textContent = "Rescan needs the mapper running."; return; }
   clearTimeout(polling); setTimeout(poll, 300);
+};
+$("quit").onclick = async () => {
+  if (!confirm("Stop Network Mapper?")) return;
+  try { await fetch("api/quit", {method: "POST", headers: {"Content-Type": "application/json"}, body: "{}"}); } catch (e) { /* already gone */ }
+  clearTimeout(polling);
+  stopped = true;
+  $("status").textContent = "Network Mapper has stopped. You can close this tab.";
+  ["rescan", "quit"].forEach((id) => $(id).disabled = true);
 };
 $("save").onclick = () => {
   if (!model) return;

@@ -6,8 +6,50 @@ flows between devices, and every other device on the network. It finds **Dante**
 **Milan** devices, and Powersoft Unica amplifiers with their on/standby state. It can **flash a
 device's front panel** so you can find it in the rack.
 
-It runs on a laptop on the network and shows the map in your browser. Python 3.8 or newer;
-nothing to install.
+It runs on a laptop on the network and shows the map in your browser.
+
+## Download
+
+From the [Releases](../../releases) page (or the latest run under **Actions → Build apps**):
+
+| Computer | File |
+|---|---|
+| Mac with Apple Silicon (M1 and later) | `NetworkMapper-macOS-AppleSilicon.dmg` |
+| Mac with an Intel processor | `NetworkMapper-macOS-Intel.dmg` |
+| Windows 10 / 11 (also runs on Windows on ARM) | `NetworkMapper-Windows.exe` |
+
+Not sure which Mac? Apple menu → About This Mac: "Chip: Apple M…" is Apple Silicon.
+
+### Mac
+
+1. Open the `.dmg` and drag **Network Mapper** to **Applications**.
+2. Open it. The first time, macOS says it can't check the app for malicious software, because
+   the app isn't signed with a paid Apple developer certificate. Click **Done**, then go to
+   **System Settings → Privacy & Security**, scroll down, and click **Open Anyway** next to
+   "Network Mapper". You only do this once.
+3. It asks for your Mac password. That's what lets it find AVB and Milan devices (they use raw
+   Ethernet, which needs administrator rights). **Cancel** maps everything else without them.
+4. The map opens in your browser. The app has no Dock icon: it *is* the page. **Quit** in the
+   page stops it; so does closing the page, after 10 minutes. Opening the app again while it
+   runs just shows the map again.
+
+If macOS asks to let Network Mapper find devices on your local network, click **Allow**.
+What it's doing is logged to `~/Library/Logs/Network Mapper.log`.
+
+### Windows
+
+1. For AVB and Milan devices, install [Npcap](https://npcap.com/#download) first (free; the
+   default options are right). Without it, everything else works.
+2. Run `NetworkMapper-Windows.exe`. Windows SmartScreen says it "protected your PC", because the
+   app isn't signed: click **More info → Run anyway**.
+3. If Windows Firewall asks, allow it on **private networks**. It needs to hear the devices'
+   announcements.
+4. A console window shows what it's doing, and the map opens in your browser. Close the window,
+   or **Quit** in the page, to stop it.
+
+### From the source code
+
+Python 3.8 or newer; nothing to install.
 
 ```
 cd Network-Mapper
@@ -15,22 +57,12 @@ python3 -m dante_mapper --demo                  # try it with a made-up network
 sudo python3 -m dante_mapper --switch 192.168.10.2 --switch 192.168.10.3
 ```
 
-The map opens at <http://localhost:8470/>.
-
-### On a Mac
-
-macOS has everything it needs; nothing to install. If `python3` isn't there yet, macOS offers to
-install it the first time you type it (or run `xcode-select --install`).
-
-```
-cd Network-Mapper
-sudo python3 -m dante_mapper
-```
-
-`sudo` asks for your Mac password. It's what lets the mapper find AVB / Milan devices, which use
-raw Ethernet (through macOS's built-in libpcap). Without it, everything else works. Every network
+The map opens at <http://localhost:8470/>. `sudo` (administrator on Windows) is what lets it find
+AVB / Milan devices and the Dante clock leader; without it, everything else works. Every network
 card is scanned, Wi-Fi included; to use only the wired one, add `--interface en7` (the name
-`ifconfig` shows for your USB or Thunderbolt Ethernet adapter).
+`ifconfig` or `ipconfig` shows for your Ethernet adapter). The app takes the same options:
+`"/Applications/Network Mapper.app/Contents/MacOS/Network Mapper" --switch 192.168.10.2`, or
+`NetworkMapper-Windows.exe --switch 192.168.10.2`.
 
 ![The map of the demo network, with the console selected](docs/screenshot.png)
 
@@ -160,4 +192,16 @@ send raw frames on the loopback interface, so they run only on Linux as root:
 ```
 cd Network-Mapper
 python3 -m unittest discover tests
+```
+
+### Building the apps
+
+GitHub Actions builds them (`.github/workflows/build.yml`) on Windows, an Apple Silicon Mac and an
+Intel Mac, runs the tests there, tries each app (the demo map, Quit, and a real scan), and uploads
+the results. Pushing a tag like `v1.0.0` publishes them as a release. To build one yourself on the
+machine you're on:
+
+```
+python3 -m pip install pyinstaller pillow
+pyinstaller --noconfirm packaging/network_mapper.spec
 ```
