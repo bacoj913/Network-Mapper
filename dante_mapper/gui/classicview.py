@@ -142,6 +142,8 @@ class CardItem(MV.RowItem):
         fill = c["row_selected"] if self.state == "selected" else c["row_related"] \
             if self.state == "related" else c["row_hover"] if self.hover else c["node_body"]
         p.fillPath(path, fill)
+        if self.severity in ("error", "warning") and self.state != "selected":
+            p.fillPath(path, self._flash())  # the whole card flashes, not just its light
         p.setPen(QPen(c["accent"] if self.state == "selected" else c["node_border"],
                       2 if self.state == "selected" else 1))
         p.drawPath(path)
