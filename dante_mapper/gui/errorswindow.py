@@ -2,10 +2,11 @@
 Errors Window, or from the sidebar). It stays open beside the map and follows each scan;
 click a problem to go to its device or switch."""
 
+import html
+
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QBrush, QColor, QFont
-from PySide6.QtWidgets import (QAbstractItemView, QApplication, QDialog, QHBoxLayout, QHeaderView,
-                               QLabel, QPushButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout)
+from PySide6.QtWidgets import (QApplication, QDialog, QHBoxLayout, QLabel, QPushButton,
+                               QTextBrowser, QVBoxLayout)
 
 from . import theme
 
@@ -20,20 +21,13 @@ class ErrorsWindow(QDialog):
     def __init__(self, parent=None):
         super().__init__(parent, Qt.Window)
         self.setWindowTitle("Errors")
-        self.resize(760, 420)
-        self.list = QTreeWidget()
-        self.list.setHeaderLabels(["Severity", "Where", "Problem"])
-        self.list.setRootIsDecorated(False)
-        self.list.setWordWrap(True)
-        self.list.setUniformRowHeights(False)
-        self.list.setSelectionMode(QAbstractItemView.SingleSelection)
-        self.list.setTextElideMode(Qt.ElideNone)
-        head = self.list.header()
-        head.setSectionResizeMode(0, QHeaderView.ResizeToContents)
-        head.setSectionResizeMode(1, QHeaderView.ResizeToContents)
-        head.setSectionResizeMode(2, QHeaderView.Stretch)
-        self.list.itemActivated.connect(self._go)
-        self.list.itemClicked.connect(self._go)
+        self.resize(760, 440)
+        # A page, not a list: every problem wraps onto as many lines as it needs, and the
+        # device or switch it's about is a link to it.
+        self.list = QTextBrowser()
+        self.list.setOpenLinks(False)
+        self.list.anchorClicked.connect(self._go)
+        self.lines = []  # the problems as text, for Copy All
         self.summary = QLabel()
         log = QPushButton("Show in Log")
         log.clicked.connect(self.showInLog)
@@ -48,28 +42,37 @@ class ErrorsWindow(QDialog):
         box.addLayout(bar)
         box.addWidget(self.list, 1)
 
+    def count(self):
+        return len(self.lines)
+
     def show_model(self, model):
         """The problems of a map, worst first."""
-        self.list.clear()
+        self.lines = []
         if not model:
+            self.list.clear()
             return
         names = {d["id"]: d["name"] for d in model["devices"]}
         names.update({s["id"]: s["name"] for s in model["switches"]})
         issues = sorted(model["issues"], key=lambda i: ORDER.get(i["severity"], 3))
-        bold = QFont()
-        bold.setBold(True)
+        rows = []
         for issue in issues:
             where = names.get(issue.get("device")) or names.get(issue.get("switch")) or \
                 "Network"
-            item = QTreeWidgetItem([LABELS.get(issue["severity"], issue["severity"]), where,
-                                    issue["text"]])
-            if issue["severity"] in ("error", "warning"):
-                color = QBrush(QColor(theme.STATUS[issue["severity"]]))
-                for column in range(3):
-                    item.setForeground(column, color)
-                item.setFont(0, bold)
-            item.setData(0, Qt.UserRole, (issue.get("device"), issue.get("switch")))
-            self.list.addTopLevelItem(item)
+            label = LABELS.get(issue["severity"], issue["severity"])
+            color = theme.STATUS[issue["severity"]] \
+                if issue["severity"] in ("error", "warning") else None
+            style = " style='color:%s'" % color if color else ""
+            target = "go:%s:%s" % (issue.get("device") or "", issue.get("switch") or "")
+            link = "<a href='%s'%s>%s</a>" % (target, style, html.escape(where)) \
+                if (issue.get("device") or issue.get("switch")) else html.escape(where)
+            rows.append("<tr><td valign=top nowrap%s><b>%s</b></td><td valign=top nowrap>%s"
+                        "</td><td valign=top%s>%s</td></tr>" % (
+                            style, label, link, style, html.escape(issue["text"])))
+            self.lines.append("%s\t%s\t%s" % (label, where, issue["text"]))
+        self.list.setHtml("<table cellpadding=5 cellspacing=0 width='100%%'>"
+                          "<tr><th align=left nowrap>Severity</th><th align=left nowrap>Where"
+                          "</th><th align=left>Problem</th></tr>%s</table>"
+                          % "".join(rows) if rows else "<p>No errors.</p>")
         errors = sum(1 for i in issues if i["severity"] == "error")
         warnings = sum(1 for i in issues if i["severity"] == "warning")
         parts = ["<span style='color:%s'>%d error%s</span>" % (
@@ -79,14 +82,10 @@ class ErrorsWindow(QDialog):
                 theme.STATUS["warning"], warnings, "" if warnings == 1 else "s"))
         self.summary.setText("  ·  ".join(parts) or "No errors")
 
-    def _go(self, item, _column=0):
-        device, switch = item.data(0, Qt.UserRole) or (None, None)
+    def _go(self, url):
+        _, device, switch = (url.toString().split(":", 2) + ["", ""])[:3]
         if device or switch:
-            self.activated.emit(device, switch)
+            self.activated.emit(device or None, switch or None)
 
     def _copy(self):
-        lines = []
-        for i in range(self.list.topLevelItemCount()):
-            item = self.list.topLevelItem(i)
-            lines.append("%s\t%s\t%s" % (item.text(0), item.text(1), item.text(2)))
-        QApplication.clipboard().setText("\n".join(lines))
+        QApplication.clipboard().setText("\n".join(self.lines))

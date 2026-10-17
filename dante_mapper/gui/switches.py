@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QAbstractScrollArea, QComboBox
 
 from .. import layout as L, topology
 from . import theme
+from .widgets import EmptyState
 
 PORT_COLUMNS = ["Port", "Connected to", "Link", "Mode", "Native", "Tagged", "LAG", "PoE",
                 "Cable", "Flow ctl", "Errors", "Drops"]
@@ -81,7 +82,8 @@ class SwitchesPage(QWidget):
         box = QVBoxLayout(self)
         box.setContentsMargins(8, 8, 8, 8)
         top = QHBoxLayout()
-        top.addWidget(QLabel("Switch"))
+        self.picker_label = QLabel("Switch")
+        top.addWidget(self.picker_label)
         self.picker = QComboBox()
         self.picker.setMinimumContentsLength(24)
         self.picker.currentIndexChanged.connect(self._picked)
@@ -133,10 +135,12 @@ class SwitchesPage(QWidget):
         self.scroll.setFrameShape(QFrame.NoFrame)
         self.scroll.viewport().installEventFilter(self)
         box.addWidget(self.scroll, 1)
-        self.empty = QLabel("No managed switches. Add your switches in <b>Scan → Scan "
-                            "Settings</b> (SNMP v2c) to see their ports and VLANs.")
-        self.empty.setWordWrap(True)
-        box.addWidget(self.empty)
+        self.empty = EmptyState(
+            "No managed switches",
+            "Add your switches in Scan → Scan Settings (SNMP v2c, read-only community) to see "
+            "their ports, VLANs and front panel here. Switches that can't be read still show "
+            "on the map.")
+        box.addWidget(self.empty, 1)
 
     # -----------------------------------------------------------------------------------
 
@@ -155,6 +159,8 @@ class SwitchesPage(QWidget):
         self.picker.setCurrentIndex(index if index >= 0 else 0)
         self.picker.blockSignals(False)
         self.empty.setVisible(not model["switches"])
+        for widget in (self.scroll, self.picker, self.summary, self.picker_label):
+            widget.setVisible(bool(model["switches"]))
         self._picked()
 
     def show_switch(self, switch_id):

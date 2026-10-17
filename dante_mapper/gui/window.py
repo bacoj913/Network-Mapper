@@ -1124,8 +1124,11 @@ class MainWindow(QMainWindow):
             sev = severity.get(d["id"])
             if sev:
                 row[0].setIcon(dot_icon(theme.STATUS[sev]))
-            row[1].setIcon(dot_icon(theme.STATUS[sev or "ok"]))
-            row[1].setForeground(QColor(theme.STATUS[sev or "ok"]))
+            if sev:  # only a problem gets a colour and a light; "OK" stays quiet
+                row[1].setIcon(dot_icon(theme.STATUS[sev]))
+                row[1].setForeground(QColor(theme.STATUS[sev]))
+            else:
+                row[1].setForeground(self.colors["muted"])
             row[1].setData("%d %s" % ({"error": 0, "warning": 1}.get(sev, 2), status), SORT_ROLE)
             if mine:
                 row[1].setToolTip(issue_lines(mine))

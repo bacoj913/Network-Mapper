@@ -461,13 +461,15 @@ def _try_errors_window(app, win, report):
     win.act_errors.trigger()
     app.processEvents()
     box = win.errors_window
-    rows = box.list.topLevelItemCount() if box else 0
+    rows = box.count() if box else 0
     report["errors_window"] = rows
     if not box or not box.isVisible() or rows != len(win.model["issues"]):
         problems.append("Errors window: %d rows for %d problems" % (rows,
                                                                    len(win.model["issues"])))
-    elif box.list.topLevelItem(0).text(0) != "Error":
+    elif not box.lines[0].startswith("Error"):
         problems.append("Errors window: errors aren't first")
+    elif "it doesn't cross that link" not in box.list.toPlainText():
+        problems.append("Errors window: a problem isn't there in full")
     if box:
         box.close()
     saved = list(win.log_page.entries)
