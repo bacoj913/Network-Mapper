@@ -266,7 +266,7 @@ def _try_sidebar(app, win, report):
     problems = []
     bar = win.sidebar
     titles = [bar.topLevelItem(i).text(0).split("  ")[0] for i in range(bar.topLevelItemCount())]
-    if titles != ["PROBLEMS", "GROUPS", "DEVICES", "SWITCHES AND ROUTERS"]:
+    if titles != ["ERRORS", "GROUPS", "DEVICES", "SWITCHES AND ROUTERS"]:
         problems.append("sidebar sections: %s" % titles)
     devices = bar.sections["devices"]
     items = [devices.child(i).child(j) for i in range(devices.childCount())

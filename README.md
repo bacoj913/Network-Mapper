@@ -63,7 +63,7 @@ On the left, the **sidebar**, for getting around (like Finder's or Mail's). Each
 away with a click on its heading, and the whole sidebar hides with the toolbar's sidebar button
 or View → Sidebar (⌃⌘S on a Mac, Ctrl+Alt+S on Windows):
 
-- **Problems**: what's worth a look, each in its severity's colour; click one to go to it.
+- **Errors**: what's worth a look, each in its severity's colour; click one to go to it.
 - **Groups**: your quick-select groups. Pick one and every page (the map, Devices, Flows) shows
   only its devices; **All Devices** shows everything again. Make a group with a right-click here
   (**New Group…**) or on a device (**Groups → New Group with This Device…**), and add or take
