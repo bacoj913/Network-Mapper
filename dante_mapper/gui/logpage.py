@@ -168,16 +168,20 @@ class LogPage(QWidget):
         self._count()
 
     def _count(self):
+        """"● 2 errors  ● 5 warnings  ·  34 entries": the ones that matter in their colour,
+        then how many there are in all (and how many the filters show)."""
         tally = {}
         for e in self.entries:
             tally[e["severity"]] = tally.get(e["severity"], 0) + 1
-        parts = ["<span style='color:%s'>●</span> %d %s" % (
-            theme.STATUS[s], tally[s], eventlog.LABELS[s].lower() + (
-                "s" if tally[s] != 1 and s in ("error", "warning") else ""))
-            for s in eventlog.SEVERITIES if tally.get(s)]
+        parts = ["<span style='color:%s'>●</span> %d %s%s" % (
+            theme.STATUS[s], tally[s], s, "" if tally[s] == 1 else "s")
+            for s in ("error", "warning") if tally.get(s)]
+        total = len(self.entries)
+        parts.append("%d entr%s" % (total, "y" if total == 1 else "ies"))
         shown = self.proxy.rowCount()
-        self.counts.setText("&nbsp;&nbsp;".join(parts) + (
-            "&nbsp;&nbsp;·&nbsp;&nbsp;%d shown" % shown if shown != len(self.entries) else ""))
+        if shown != total:
+            parts.append("%d shown" % shown)
+        self.counts.setText("&nbsp;&nbsp;·&nbsp;&nbsp;".join(parts))
 
     def _clicked(self, index):
         device, switch = index.data(Qt.UserRole) or (None, None)

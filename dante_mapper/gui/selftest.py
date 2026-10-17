@@ -9,7 +9,8 @@ import os
 import tempfile
 import time
 
-from PySide6.QtCore import QCoreApplication, QPointF, QSettings, Qt
+from PySide6.QtCore import QCoreApplication, QPoint, QPointF, QSettings, Qt
+from PySide6.QtTest import QTest
 from PySide6.QtGui import QColor, QFontDatabase, QMouseEvent
 
 from .. import demo, engine, layout, routes, topology
@@ -142,6 +143,27 @@ def _try_workspaces(app, win, report):
     app.processEvents()
     if win.details_dock.isVisible() or win.selected:
         problems.append("clicking off the device left Details showing")
+    # The same on every page: a click on an empty part of a table, the grid or Connections.
+    for page, view in ((1, win.devices_table), (2, win.routing_view)):
+        win.tabs.setCurrentIndex(page)
+        if view is win.routing_view:
+            view.routing.set_all(False)  # devices only: room round the grid to click on
+        win.select("device", device["id"])
+        app.processEvents()
+        corner = view.viewport().rect().bottomRight() - QPoint(3, 3)
+        QTest.mouseClick(view.viewport(), Qt.LeftButton, Qt.NoModifier, corner)
+        app.processEvents()
+        if win.details_dock.isVisible() or win.selected:
+            problems.append("clicking off on page %s left Details showing" % W.PAGES[page])
+        if view is win.routing_view:
+            view.routing.set_all(True)
+    win.tabs.setCurrentIndex(W.PAGES.index("Connections"))
+    win.select("device", device["id"])
+    win.connections_page.canvas.backgroundClicked.emit()
+    app.processEvents()
+    if win.details_dock.isVisible():
+        problems.append("clicking off on Connections left Details showing")
+    win.tabs.setCurrentIndex(0)
     win.select("device", device["id"])
     app.processEvents()
     saved = dict(win.workspace_now(), page="Switches")
@@ -332,6 +354,34 @@ def _try_zoom_buttons(app, win, report):
     app.processEvents()
     if not win.view.auto_fit:
         problems.append("the fit button didn't fit the map")
+    return problems
+
+
+def _try_network_switch_without_secondary(app, win, report):
+    """No secondary network: the switch still shows, Secondary and Both greyed out, and the
+    map on the primary even if Secondary was picked before."""
+    problems = []
+    model = topology.build(demo.raw())
+    model["switches"] = [s for s in model["switches"] if s.get("network") != "secondary"]
+    for d in model["devices"]:
+        d["networks"] = ["primary"]
+        d["attachments"] = [a for a in d["attachments"] if a.get("network") != "secondary"]
+    saved = win.raw_model
+    win.network_view = "secondary"
+    win.set_model(model)
+    app.processEvents()
+    buttons = win.net_buttons
+    report["network_switch_alone"] = [win.net_switch.isVisible(),
+                                      [k for k, b in buttons.items() if b.isEnabled()],
+                                      [k for k, b in buttons.items() if b.isChecked()]]
+    if report["network_switch_alone"] != [True, ["primary"], ["primary"]]:
+        problems.append("network switch without a secondary network: %s"
+                        % report["network_switch_alone"])
+    if not win.view.map.rows:
+        problems.append("map empty with Secondary picked and no secondary network")
+    win.network_view = "primary"
+    win.set_model(saved)
+    app.processEvents()
     return problems
 
 
@@ -645,6 +695,7 @@ def run(app, options, png):
         problems += _try_gear_colors(win, report)
         problems += _try_sidebar(app, win, report)
         problems += _try_zoom_buttons(app, win, report)
+        problems += _try_network_switch_without_secondary(app, win, report)
         problems += _try_networks(app, win, report)
         problems += _try_log(app, win, report, png)
         problems += _try_placing(app, win, report)

@@ -309,6 +309,7 @@ class MainWindow(QMainWindow):
         self.setWindowTitle(APP_NAME)
         self.resize(1440, 900)
         self._build()
+        self._click_off_everywhere()
         self.engineReady.connect(self._engine_ready)
         self.flashDone.connect(self._flash_done)
         self.routeDone.connect(self._route_done)
@@ -361,7 +362,6 @@ class MainWindow(QMainWindow):
             group.addButton(button)
             row.addWidget(button)
             self.net_buttons[key] = button
-        self.net_switch.hide()
         self.view.set_overlay_left(self.net_switch)
         self.find_matches, self.find_at = [], -1
 
@@ -802,7 +802,8 @@ class MainWindow(QMainWindow):
             " border-bottom-left-radius: 6px; }"
             "QToolButton#last { border-top-right-radius: 6px; border-bottom-right-radius: 6px; }"
             "QToolButton:checked { background: %(accent)s; color: %(accent_text)s;"
-            " border-color: %(accent)s; }" % c)
+            " border-color: %(accent)s; }"
+            "QToolButton:disabled { color: %(faint)s; background: %(window)s; }" % c)
         self.pages.setStyleSheet(segmented)
         self.net_switch.setStyleSheet(segmented.replace("padding: 4px 16px", "padding: 2px 10px"))
         self.connections_page.canvas.colors = self.colors
@@ -1032,9 +1033,8 @@ class MainWindow(QMainWindow):
         self.settings.setValue("audio_only", self.act_audio.isChecked())
         self.settings.setValue("show_labels", self.act_labels.isChecked())
         aspect = self.view.aspect()
-        self.net_switch.setVisible(topology.has_secondary(self.model))
-        self.view.map.show_model(self._grouped(topology.network_model(self.model,
-                                                                       self.network_view)),
+        view = self._network_switch()
+        self.view.map.show_model(self._grouped(topology.network_model(self.model, view)),
                                  self.colors, show_other=not self.act_audio.isChecked(),
                                  show_labels=self.act_labels.isChecked(), aspect=aspect)
         self.view.laid_out_for = aspect
@@ -1729,6 +1729,31 @@ class MainWindow(QMainWindow):
         """True if Audio Only hides this device."""
         return self.act_audio.isChecked() and device["kind"] in L.HIDDEN_KINDS
 
+    NO_SECONDARY = ("No secondary network found. Dante and Milan redundancy use a second "
+                    "network card (Dante's usually on 172.31.x.x): connect it, or pick it in "
+                    "Scan Settings")
+
+    def _network_switch(self):
+        """Primary / Secondary / Both, always there like Dante Controller's. Without a
+        secondary network, Secondary and Both are greyed out (saying why) and the map shows
+        the primary. Returns the network to draw."""
+        redundant = bool(self.model) and topology.has_secondary(self.model)
+        view = self.network_view if redundant else "primary"
+        tips = {"primary": "The primary network",
+                "secondary": "The secondary (redundant) network",
+                "both": "Both networks, each device once"}
+        for key, button in self.net_buttons.items():
+            button.setEnabled(redundant or key == "primary")
+            button.setToolTip(tips[key] if redundant or key == "primary" else
+                              self.NO_SECONDARY)
+            button.setChecked(key == view)
+        for key, act in getattr(self, "net_actions", {}).items():
+            act.setEnabled(redundant or key == "primary")
+            act.blockSignals(True)
+            act.setChecked(key == view)
+            act.blockSignals(False)
+        return view
+
     def show_network(self, network):
         """Show the primary or the secondary network on the map, or both."""
         self.network_view = network
@@ -1778,7 +1803,23 @@ class MainWindow(QMainWindow):
             return
         self._find(text)
 
+    def _click_off_everywhere(self):
+        """A click on nothing (an empty part of a table, the grid or Connections) puts Details
+        away on every page, as on the map."""
+        self.connections_page.canvas.backgroundClicked.connect(self._clicked_off)
+        self.click_off_views = [self.devices_table, self.routing_view]
+        for page in (self.switches_page, self.log_page):
+            self.click_off_views += page.findChildren(QTableView)
+        for view in self.click_off_views:
+            view.viewport().installEventFilter(self)
+
     def eventFilter(self, watched, event):
+        if event.type() == QEvent.MouseButtonPress and event.button() == Qt.LeftButton and \
+                any(watched is v.viewport() for v in getattr(self, "click_off_views", ())):
+            view = next(v for v in self.click_off_views if watched is v.viewport())
+            if not view.indexAt(event.position().toPoint()).isValid():
+                view.clearSelection()
+                self._clicked_off()
         # In the search field: Enter for the next match, Shift+Enter the one before, Esc clears.
         if watched is getattr(self, "search_field", None) and event.type() == QEvent.KeyPress:
             if event.key() in (Qt.Key_Return, Qt.Key_Enter):

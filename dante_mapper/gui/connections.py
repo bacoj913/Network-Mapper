@@ -51,6 +51,7 @@ class ConnectionsCanvas(QWidget):
     flowClicked = Signal(int)
     routeRequested = Signal(str, str, str, str, bool)  # rx, rx channel, tx, tx channel, on
     built = Signal()  # the devices shown changed
+    backgroundClicked = Signal()  # a click on nothing
 
     def __init__(self):
         super().__init__()
@@ -334,6 +335,8 @@ class ConnectionsCanvas(QWidget):
         line = self._line_at(pos)
         if line:
             self.flowClicked.emit(line[1])
+        elif event.button() == Qt.LeftButton:
+            self.backgroundClicked.emit()
 
     def mouseReleaseEvent(self, event):
         if not self.drag:
