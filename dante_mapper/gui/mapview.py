@@ -201,9 +201,10 @@ class RowItem(QGraphicsItem):
             pass
 
     def _flash(self):
-        """The row's flashing tint: its severity's colour, strong on the beat, faint off it."""
+        """The row's flashing tint: its severity's colour, opposite the light (the row lights
+        while the light dims, then the light while the row fades)."""
         tint = QColor(self.c[self.severity])
-        tint.setAlpha(110 if Blinker.shared().on else 25)
+        tint.setAlpha(25 if Blinker.shared().on else 110)
         return tint
 
     def _light(self):

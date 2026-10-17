@@ -208,7 +208,7 @@ class Sidebar(QTreeWidget):
             dim = QColor(color)
             dim.setAlpha(255 if on else 60)
             tint = QColor(color)
-            tint.setAlpha(90 if on else 20)  # the whole row flashes, not just its light
+            tint.setAlpha(20 if on else 90)  # the row lights while the light dims, and back
             try:
                 item.setIcon(0, self.dot_icon(dim))
                 item.setBackground(0, QBrush(tint))
