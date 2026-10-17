@@ -21,6 +21,7 @@ from .widgets import Blinker, issue_lines
 KIND_ROLE = Qt.UserRole + 1  # "issue", "group", "device", "switch" or "section"
 ID_ROLE = Qt.UserRole + 2
 SWITCH_ROLE = Qt.UserRole + 3
+OFFLINE_ROLE = Qt.UserRole + 4  # a device that went offline: its id
 SECTIONS = ("problems", "groups", "devices", "switches")
 TITLES = {"problems": "Errors", "groups": "Groups", "devices": "Devices",
           "switches": "Switches and Routers"}
@@ -31,6 +32,7 @@ class Sidebar(QTreeWidget):
     issueActivated = Signal(object, object)  # device id, switch id
     openErrors = Signal()  # every error in full, in a window of its own
     errorsInLog = Signal()
+    dismissOffline = Signal(object)  # a device that went offline (None: all of them)
     deviceActivated = Signal(str)
     switchActivated = Signal(str)
     groupChosen = Signal(object)  # a group's name, or None for every device
@@ -123,6 +125,7 @@ class Sidebar(QTreeWidget):
             item.setData(0, KIND_ROLE, "issue")
             item.setData(0, ID_ROLE, issue.get("device"))
             item.setData(0, SWITCH_ROLE, issue.get("switch"))
+            item.setData(0, OFFLINE_ROLE, issue.get("offline"))
             section.addChild(item)
 
     def _fill_groups(self, groups):
@@ -239,6 +242,14 @@ class Sidebar(QTreeWidget):
             menu = QMenu(self)
             menu.addAction("Open Errors Window", self.openErrors)
             menu.addAction("Show in Log", self.errorsInLog)
+            menu.addSeparator()
+            if kind == "issue" and item.data(0, OFFLINE_ROLE):
+                menu.addAction("Dismiss (It Was Meant to Go)",
+                               lambda: self.dismissOffline.emit(item.data(0, OFFLINE_ROLE)))
+            if any(section.child(i).data(0, OFFLINE_ROLE) for section in [
+                    self.sections["problems"]] for i in range(section.childCount())):
+                menu.addAction("Dismiss Every Offline Device",
+                               lambda: self.dismissOffline.emit(None))
             menu.addSeparator()
             if kind == "issue":
                 menu.addAction("Copy", lambda: self._copy(item.text(0)))

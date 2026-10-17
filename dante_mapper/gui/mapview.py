@@ -99,8 +99,9 @@ class HubItem(QGraphicsItem):
         head = QPainterPath()
         head.addRoundedRect(hr, 6, 6)
         kind = self._gear_color()
-        # A plain header, so its text reads clearly; the kind's colour is its stripe.
         fill = c["node_head"]
+        if kind:  # routers, switches and access points: the whole bar in their colour
+            fill = head_fill(c, kind)
         p.fillPath(head, fill)
         if self.hub.devices:
             p.fillRect(QRectF(hr.x(), hr.bottom() - 8, hr.width(), 8), fill)
@@ -118,7 +119,7 @@ class HubItem(QGraphicsItem):
         x = hr.x() + 12
         width = hr.width() - 24
         if kind:  # its kind's colour, like a device row's stripe
-            p.fillRect(QRectF(hr.x() + 3, hr.y() + 6, 4, hr.height() - 12), c[kind])
+            p.fillRect(QRectF(hr.x() + 1, hr.y() + 6, 3, hr.height() - 12), c[kind])
         if self.gm:
             f = QFont()
             f.setPixelSize(13)
@@ -142,7 +143,7 @@ class HubItem(QGraphicsItem):
                                           Qt.ElideRight, int(width))
         p.drawText(QRectF(x, top, width, h1), Qt.AlignLeft | Qt.AlignVCenter, name)
         p.setFont(f2)
-        p.setPen(c["muted"])
+        p.setPen(c["text"] if kind else c["muted"])  # on a coloured bar, full strength
         sub = QFontMetrics(f2).elidedText(self.subtitle, Qt.ElideRight, int(width))
         p.drawText(QRectF(x, top + h1, width, h2), Qt.AlignLeft | Qt.AlignVCenter, sub)
 
@@ -162,6 +163,15 @@ class HubItem(QGraphicsItem):
         text = fm.elidedText(self.title, Qt.ElideRight, int(hr.width() - 16))
         p.drawText(QRectF(hr.x() + 8, hr.y(), hr.width() - 16, hr.height()),
                    Qt.AlignLeft | Qt.AlignVCenter, text)
+
+
+def head_fill(c, kind):
+    """A gear node's header bar: the theme's header, tinted with its kind's colour, enough to
+    tell routers from switches at a glance yet keep its text clear."""
+    base, tint = c["node_head"], c[kind]
+    mix = 0.3 if base.lightness() < 128 else 0.22
+    return QColor(*(round(a * (1 - mix) + b * mix) for a, b in (
+        (base.red(), tint.red()), (base.green(), tint.green()), (base.blue(), tint.blue()))))
 
 
 class RowItem(QGraphicsItem):
