@@ -9,7 +9,7 @@ connect them, and again to disconnect (Dante subscriptions, AVB / Milan stream c
 """
 
 from PySide6.QtCore import QAbstractTableModel, QModelIndex, QPointF, QRect, QRectF, QSize, Qt
-from PySide6.QtGui import QColor, QFont, QPainterPath, QPen
+from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import (QAbstractItemView, QHeaderView, QStackedWidget,
                                QStyledItemDelegate, QTableView, QVBoxLayout, QWidget)
 
@@ -19,6 +19,12 @@ from .widgets import EmptyState, PageBar, Segmented
 RANK = {"ok": 0, "none": 0, "progress": 1, "warning": 2, "error": 3}
 MARK_ROLE = Qt.UserRole + 1  # (severity, whole device or channel) of a crosspoint, or None
 DEVICE_ROLE = Qt.UserRole + 2  # True on a device's own row or column
+
+
+def natural(text):
+    """Channel and device names in number order: 2 before 10, In 9 before In 10."""
+    import re
+    return re.sub(r"\d+", lambda m: m.group().zfill(8), str(text).lower())
 
 
 def status_color(severity):
@@ -35,48 +41,70 @@ class RoutingModel(QAbstractTableModel):
         self.filter = ""
         self.rows, self.cols = [], []  # [(device id, channel or None)]
         self.names = {}
+        self.domain = "dante"  # or "avb"
+        self.extra_tx, self.extra_rx = {}, {}  # channels flows named, kept between scans
 
     # --- data -------------------------------------------------------------------------
 
     def load(self, model):
+        """A map's routing, for the domain chosen (Dante, or Milan / AVB: they can't route to
+        each other without a bridge, so each has its own grid). Devices in name order and
+        channels in their own order, always: a change of routing never moves a row or
+        column, and a channel once shown keeps its place."""
         self.beginResetModel()
+        avb_domain = self.domain == "avb"
         tx_channels, rx_channels = {}, {}
         self.names = {d["id"]: d["name"] for d in model["devices"]}
         for d in model["devices"]:
-            if d.get("dante"):
+            avb = d.get("avb") or {}
+            if avb_domain:
+                if avb.get("talker_streams"):
+                    tx_channels[d["id"]] = ["Stream out %d" % i
+                                            for i in range(avb["talker_streams"])]
+                if avb.get("listener_streams"):
+                    rx_channels[d["id"]] = ["Stream in %d" % i
+                                            for i in range(avb["listener_streams"])]
+            elif d.get("dante"):
                 tx_channels[d["id"]] = list(d.get("tx_channels") or [])
                 rx_channels[d["id"]] = [c["name"] for c in d.get("rx_channels") or []]
-            avb = d.get("avb") or {}
-            if avb.get("talker_streams"):
-                tx_channels.setdefault(d["id"], []).extend(
-                    "Stream out %d" % i for i in range(avb["talker_streams"]))
-            if avb.get("listener_streams"):
-                rx_channels.setdefault(d["id"], []).extend(
-                    "Stream in %d" % i for i in range(avb["listener_streams"]))
         self.links = {}
         for flow in model["flows"]:
+            if (flow.get("transport") == "avb") != avb_domain:
+                continue
             self.names.setdefault(flow["tx"], flow["tx_name"])
             self.names.setdefault(flow["rx"], flow["rx_name"])
             for ch in flow["channels"]:
                 self.links[(flow["rx"], ch["rx"], flow["tx"], ch["tx"])] = (
                     "%s ← %s %s: %s" % (ch["rx"], flow["tx_name"], ch["tx"], ch["status"]),
                     ch["severity"])
-                if ch["tx"] not in tx_channels.setdefault(flow["tx"], []):
-                    tx_channels[flow["tx"]].append(ch["tx"])
-                if ch["rx"] not in rx_channels.setdefault(flow["rx"], []):
-                    rx_channels[flow["rx"]].append(ch["rx"])
+                self.extra_tx.setdefault(flow["tx"], set()).add(ch["tx"])
+                self.extra_rx.setdefault(flow["rx"], set()).add(ch["rx"])
 
-        routed_tx = {k[2] for k in self.links}
-        routed_rx = {k[0] for k in self.links}
+        def channels(own, extra, dev):
+            # Its own channels in its order, then any a subscription named that it didn't
+            # list (kept from earlier scans too, so they don't come and go).
+            listed = own.get(dev, [])
+            more = sorted((c for c in extra.get(dev, ()) if c not in listed), key=natural)
+            return listed + more
 
-        def order(ids, routed):  # devices with routing first, then by name
-            return sorted(ids, key=lambda i: (i not in routed, self.names.get(i, i).lower()))
-        self.tx_devices = [(i, self.names.get(i, i), tx_channels[i])
-                           for i in order(tx_channels, routed_tx) if tx_channels[i]]
-        self.rx_devices = [(i, self.names.get(i, i), rx_channels[i])
-                           for i in order(rx_channels, routed_rx) if rx_channels[i]]
+        def order(ids):
+            return sorted(ids, key=lambda i: natural(self.names.get(i, i)))
+        tx_ids = set(tx_channels) | {i for i in self.extra_tx if i in self.names}
+        rx_ids = set(rx_channels) | {i for i in self.extra_rx if i in self.names}
+        self.tx_devices = [(i, self.names.get(i, i), channels(tx_channels, self.extra_tx, i))
+                           for i in order(tx_ids)]
+        self.rx_devices = [(i, self.names.get(i, i), channels(rx_channels, self.extra_rx, i))
+                           for i in order(rx_ids)]
+        self.tx_devices = [t for t in self.tx_devices if t[2]]
+        self.rx_devices = [r for r in self.rx_devices if r[2]]
         self._rebuild()
         self.endResetModel()
+
+    def set_domain(self, domain, model):
+        self.domain = domain
+        self.extra_tx, self.extra_rx = {}, {}
+        if model:
+            self.load(model)
 
     def _rebuild(self):
         words = self.filter.lower().split()
@@ -286,6 +314,35 @@ class SideHeader(QHeaderView):
         painter.restore()
 
 
+class CornerLabels(QWidget):
+    """The grid's top-left corner: which way the outputs and inputs run, like Dante
+    Controller's "Dante Transmitters" / "Dante Receivers"."""
+
+    def __init__(self, view):
+        super().__init__(view)
+        self.view = view
+        self.setAttribute(Qt.WA_TransparentForMouseEvents)
+
+    def paintEvent(self, _event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        palette = self.view.palette()
+        p.fillRect(self.rect(), palette.window())
+        p.setPen(palette.mid().color())
+        p.drawLine(self.rect().topRight(), self.rect().bottomRight())
+        p.drawLine(self.rect().bottomLeft(), self.rect().bottomRight())
+        avb = self.view.routing.domain == "avb"
+        out = "Talkers  (stream outputs)  →" if avb else "Transmitters  (outputs)  →"
+        into = "↓  Listeners  (stream inputs)" if avb else "↓  Receivers  (inputs)"
+        f = QFont()
+        f.setBold(True)
+        p.setFont(f)
+        p.setPen(palette.windowText().color())
+        r = self.rect().adjusted(10, 8, -10, -8)
+        p.drawText(r, Qt.AlignRight | Qt.AlignTop, out)
+        p.drawText(r, Qt.AlignLeft | Qt.AlignBottom, into)
+
+
 class RoutingView(QTableView):
     def __init__(self):
         super().__init__()
@@ -308,26 +365,49 @@ class RoutingView(QTableView):
         self.setCornerButtonEnabled(False)
         self.setItemDelegate(MarkDelegate(self))
         self.setMouseTracking(True)
+        self.corner = CornerLabels(self)
+        self.model_shown = None
 
     def show_model(self, model):
+        """A map's routing; where you'd scrolled to stays put (a rescan or a routing change
+        doesn't move the grid)."""
+        self.model_shown = model
+        h, v = self.horizontalScrollBar().value(), self.verticalScrollBar().value()
         self.routing.load(model)
+        self.horizontalScrollBar().setValue(h)
+        self.verticalScrollBar().setValue(v)
+
+    def set_domain(self, domain):
+        self.routing.set_domain(domain, self.model_shown)
+        self.corner.update()
+
+    def updateGeometries(self):
+        super().updateGeometries()
+        if not hasattr(self, "corner"):  # while it's being made
+            return
+        # The corner over the receivers' names and under the transmitters' names.
+        self.corner.setGeometry(0, 0, self.verticalHeader().width() + self.frameWidth(),
+                                self.horizontalHeader().height() + self.frameWidth())
+        self.corner.raise_()
 
     def set_filter(self, text):
         self.routing.set_filter(text)
 
 
 class RoutingPage(QWidget):
-    """The Flows page: a thin bar (Channels / Devices) over the grid, or what to expect when
-    there's no audio routing to show."""
+    """The Flows page: a thin bar (Dante / Milan · AVB) over the grid, or what to expect when
+    there's no audio routing to show. Dante and Milan / AVB each have their own grid: they
+    can't route to each other without a bridge."""
 
     def __init__(self, view):
         super().__init__()
         self.view = view
         bar = PageBar()
-        self.show_mode = Segmented((("Channels", "Every device opened into its channels"),
-                                    ("Devices", "One row and column per device")))
-        self.show_mode.changed.connect(lambda i: view.routing.set_all(i == 0))
-        bar.row.addWidget(self.show_mode)
+        self.domain = Segmented((("Dante", "Dante transmitters and receivers"),
+                                 ("Milan / AVB", "Milan and AVB talkers and listeners")))
+        self.domain.changed.connect(
+            lambda i: (view.set_domain(("dante", "avb")[i]), self._update()))
+        bar.row.addWidget(self.domain)
         bar.row.addStretch(1)
         self.empty = EmptyState(
             "No audio routing to show",
@@ -343,7 +423,28 @@ class RoutingPage(QWidget):
         box.addWidget(self.stack, 1)
         self._update()
 
+    def has(self, domain):
+        model = self.view.model_shown
+        if not model:
+            return False
+        if domain == "avb":
+            return any((d.get("avb") or {}).get("talker_streams") or
+                       (d.get("avb") or {}).get("listener_streams") for d in model["devices"])
+        return any(d.get("dante") for d in model["devices"])
+
     def _update(self):
+        dante, avb = self.has("dante"), self.has("avb")
+        for button, there in zip(self.domain.buttons, (dante, avb)):
+            button.setEnabled(there)
+        # Show the domain there is, if the one picked has nothing.
+        if self.view.routing.domain == "dante" and not dante and avb:
+            self.domain.buttons[1].setChecked(True)
+            self.view.set_domain("avb")
+            return
+        if self.view.routing.domain == "avb" and not avb and dante:
+            self.domain.buttons[0].setChecked(True)
+            self.view.set_domain("dante")
+            return
         grid = self.view.routing
         nothing = not grid.tx_devices and not grid.rx_devices
         self.stack.setCurrentWidget(self.empty if nothing else self.view)
