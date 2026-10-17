@@ -7,32 +7,123 @@ from . import icons
 
 DARK = {
     "window": "#1e2127", "base": "#16181d", "alt": "#1b1e24", "panel": "#23272e",
-    "text": "#eef0f4", "muted": "#b2b9c5", "faint": "#7d8696", "border": "#3a404b",
+    "text": "#f2f4f7", "muted": "#ccd2dc", "faint": "#a3acba", "border": "#3a404b",
     "accent": "#4c8dff", "accent_text": "#ffffff",
     "map_bg": "#14161a", "grid": "#1a1d22",
     "node_head": "#2b313b", "node_body": "#20242b", "node_border": "#3c4452",
-    "row_hover": "#2a303a", "row_selected": "#2c4a7c", "row_related": "#26364f",
-    "line": "#6f7a8c", "link": "#93a1b8", "label": "#bcc4d0",
+    "row_hover": "#2a303a", "row_selected": "#264577", "row_related": "#24334a",
+    "line": "#7d889a", "link": "#a3afc2", "label": "#d0d6df",
 }
 LIGHT = {
     "window": "#eef0f3", "base": "#ffffff", "alt": "#f6f7f9", "panel": "#ffffff",
-    "text": "#141923", "muted": "#4a5262", "faint": "#7a8291", "border": "#cdd2da",
+    "text": "#10141c", "muted": "#3e4655", "faint": "#596170", "border": "#cdd2da",
     "accent": "#2f6fe0", "accent_text": "#ffffff",
     "map_bg": "#f4f5f7", "grid": "#eceef1",
     "node_head": "#e4e8ee", "node_body": "#ffffff", "node_border": "#b9c0cb",
     "row_hover": "#eef2f8", "row_selected": "#cfe0ff", "row_related": "#e3ecfb",
-    "line": "#8a95a7", "link": "#5c6a80", "label": "#4a5262",
+    "line": "#7a8597", "link": "#4d5a6e", "label": "#3e4655",
 }
-# Status colours, the same in both themes.
-STATUS = {
-    "ok": "#22a861", "warning": "#e09a1a", "error": "#e24b4b", "info": "#4c8dff",
-    "dante": "#4c8dff", "amplifier": "#f06a2c", "avb": "#18b0a0", "other": "#8892a2",
-    "group": "#8892a2", "network": "#e0709a", "self": "#22a861", "leader": "#e8b923",
-    "unicast": "#4c8dff", "multicast": "#a368e8",
-    # Network gear, each kind its own colour: routers pink, switches steel blue, access
-    # points terracotta (the rest keep "network").
-    "router": "#e0709a", "switch": "#6fa8c8", "access_point": "#d98b5f",
+# Status and kind colours: clear, saturated hues (no pastels). set_mode() fits them to the
+# theme, so each reads as text on its background, and swaps in the colour-blind set.
+NORMAL = {
+    "ok": "#22b35e", "warning": "#e09a1a", "error": "#e24b4b", "info": "#3b82f6",
+    "dante": "#3b82f6", "amplifier": "#f97316", "avb": "#14b8a6", "other": "#94a3b8",
+    "group": "#94a3b8", "network": "#ec4899", "self": "#22b35e", "leader": "#facc15",
+    "unicast": "#3b82f6", "multicast": "#c026d3",
+    # Network gear, each kind its own colour: routers pink, switches violet, access points
+    # lime (the rest keep "network").
+    "router": "#ec4899", "switch": "#8b5cf6", "access_point": "#84cc16",
 }
+# Colour-blind safe (Okabe and Ito's palette, told apart with any kind of colour blindness):
+# no red against green; errors vermillion, warnings yellow, all well bluish green.
+COLORBLIND = {
+    "ok": "#009e73", "warning": "#f0e442", "error": "#d55e00", "info": "#0072b2",
+    "dante": "#0072b2", "amplifier": "#e69f00", "avb": "#cc79a7", "other": "#999999",
+    "group": "#999999", "network": "#aa4499", "self": "#009e73", "leader": "#f0e442",
+    "unicast": "#0072b2", "multicast": "#aa4499",
+    "router": "#aa4499", "switch": "#56b4e9", "access_point": "#999933",
+}
+STATUS = dict(NORMAL)  # the colours in use now (set_mode changes them in place)
+MODE = {"dark": True, "colorblind": False}
+READABLE = 4.5  # the contrast every status colour keeps with its theme's backgrounds
+KEEP = ("error", "warning")  # left exactly as they are (outside colour-blind mode)
+
+
+def luminance(color):
+    def channel(v):
+        v /= 255
+        return v / 12.92 if v <= 0.03928 else ((v + 0.055) / 1.055) ** 2.4
+    c = QColor(color)
+    return 0.2126 * channel(c.red()) + 0.7152 * channel(c.green()) + \
+        0.0722 * channel(c.blue())
+
+
+def contrast(a, b):
+    la, lb = sorted((luminance(a), luminance(b)), reverse=True)
+    return (la + 0.05) / (lb + 0.05)
+
+
+def readable(color, backgrounds, ratio=READABLE):
+    """`color`, lightened (on dark backgrounds) or darkened (on light ones) just enough to
+    read on every one of them; its hue stays."""
+    c = QColor(color)
+    dark = luminance(backgrounds[0]) < 0.2
+    h, s, l, _ = c.getHslF()
+    h = max(h, 0)
+    for _ in range(100):
+        if all(contrast(c, bg) >= ratio for bg in backgrounds):
+            break
+        l = min(1, l + 0.01) if dark else max(0, l - 0.01)
+        c = QColor.fromHslF(h, s, l)
+    return c.name()
+
+
+def fitted(dark, colorblind):
+    """The status colours for a theme, each readable on its backgrounds."""
+    base = DARK if dark else LIGHT
+    backgrounds = [base[k] for k in ("base", "window", "panel", "node_body", "node_head",
+                                           "row_hover", "row_related")]
+    source = COLORBLIND if colorblind else NORMAL
+    return {k: v if k in KEEP and not colorblind else readable(v, backgrounds)
+            for k, v in source.items()}
+
+
+def set_mode(dark, colorblind=None):
+    """Fit the status colours to a theme (and to colour-blind mode, if given)."""
+    MODE["dark"] = dark
+    if colorblind is not None:
+        MODE["colorblind"] = bool(colorblind)
+    STATUS.update(fitted(dark, MODE["colorblind"]))
+
+
+def shape(color):
+    """In colour-blind mode an error's mark is a square and a warning's a triangle, so they
+    differ by more than colour; otherwise every mark is a round dot."""
+    if not MODE["colorblind"]:
+        return "circle"
+    rgb = QColor(color).name()
+    return {QColor(STATUS["error"]).name(): "square",
+            QColor(STATUS["warning"]).name(): "triangle"}.get(rgb, "circle")
+
+
+def draw_mark(p, center, radius, color):
+    """A status mark (see shape) in `color`, with the painter's current pen."""
+    from PySide6.QtCore import QPointF, QRectF
+    from PySide6.QtGui import QPolygonF
+    kind = shape(color)
+    if kind == "square":
+        r = radius * 0.9
+        p.drawRect(QRectF(center.x() - r, center.y() - r, 2 * r, 2 * r))
+    elif kind == "triangle":
+        r = radius * 1.15
+        p.drawPolygon(QPolygonF([QPointF(center.x(), center.y() - r),
+                                 QPointF(center.x() + r, center.y() + r * 0.8),
+                                 QPointF(center.x() - r, center.y() + r * 0.8)]))
+    else:
+        p.drawEllipse(center, radius, radius)
+
+
+set_mode(True)
 GEAR_COLORS = {"Router": "router", "Firewall": "router", "Switch": "switch",
                "Wi-Fi access point": "access_point"}
 
@@ -44,7 +135,7 @@ def gear_color_key(role):
 
 def colors(dark):
     c = dict(DARK if dark else LIGHT)
-    c.update(STATUS)
+    c.update(STATUS if dark == MODE["dark"] else fitted(dark, MODE["colorblind"]))
     return {k: QColor(v) for k, v in c.items()}
 
 

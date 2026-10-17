@@ -131,7 +131,12 @@ the selected device (Ctrl+I; ⌘I on a Mac). **File** saves a map, opens a saved
 **Audio Only** (toolbar, View menu, Ctrl/⌘+Shift+A) shows the audio devices and the network's
 own gear (routers, access points, switches), hiding computers, printers, phones and the rest,
 on the map, in Devices and in Find; **Dark Theme** switches
-between dark and light.
+between dark and light. Every colour is checked to read clearly on its background in both.
+
+**Colour-blind mode** (Scan Settings → Display) swaps the colours for a set anyone can tell
+apart, whatever their colour blindness (Okabe and Ito's: no red against green). Errors turn
+vermillion and warnings yellow, and their marks change shape too: errors are squares and
+warnings triangles, everywhere a status light shows.
 
 ### Flash a device's front panel
 

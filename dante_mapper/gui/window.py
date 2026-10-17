@@ -17,7 +17,7 @@ import sys
 import threading
 import time
 
-from PySide6.QtCore import (QEvent, QSettings, QSize, QSortFilterProxyModel, Qt, QTimer, QUrl,
+from PySide6.QtCore import (QEvent, QPointF, QSettings, QSize, QSortFilterProxyModel, Qt, QTimer, QUrl,
                             Signal)
 from PySide6.QtGui import (QAction, QActionGroup, QBrush, QColor, QDesktopServices, QIcon,
                            QImage, QKeySequence, QPainter, QPixmap, QStandardItem,
@@ -76,7 +76,7 @@ def dot_icon(color, size=10):
     p.setRenderHint(QPainter.Antialiasing)
     p.setBrush(QColor(color))
     p.setPen(Qt.NoPen)
-    p.drawEllipse(1, 1, size - 2, size - 2)
+    theme.draw_mark(p, QPointF(size / 2, size / 2), size / 2 - 1, color)
     p.end()
     return QIcon(pix)
 
@@ -185,6 +185,13 @@ class SettingsDialog(QDialog):
         form.addRow("", self.cable)
         form.addRow("Test", self.cable_scope)
         form.addRow("SNMP write community", self.write_community)
+        # How the app looks: colours anyone can tell apart.
+        self.colorblind = QCheckBox("Colour-blind mode")
+        self.colorblind.setToolTip(
+            "Colours told apart with any kind of colour blindness (no red against green), "
+            "and errors marked with squares and warnings with triangles, not only by colour")
+        self.colorblind.setChecked(bool(options.get("colorblind")))
+        form.addRow("Display", self.colorblind)
         buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         buttons.button(QDialogButtonBox.Ok).setText("Scan")
         buttons.accepted.connect(self.accept)
@@ -304,6 +311,8 @@ class MainWindow(QMainWindow):
             if value not in (None, "", [], False) or key in ("demo", "load"):
                 self.options[key] = value
         self.dark = self.settings.value("dark", True, type=bool)
+        self.colorblind = self.settings.value("colorblind", False, type=bool)
+        theme.set_mode(self.dark, self.colorblind)
         self.engine = None
         self.model = self.raw_model = None
         self.generation = -1
@@ -800,6 +809,7 @@ class MainWindow(QMainWindow):
 
     def apply_theme(self):
         app = QApplication.instance()
+        theme.set_mode(self.dark, self.colorblind)
         app.setPalette(theme.palette(self.dark))
         self.colors = theme.colors(self.dark)
         self.view.setBackgroundBrush(self.colors["map_bg"])
@@ -847,6 +857,25 @@ class MainWindow(QMainWindow):
             dock.titleBarWidget().setStyleSheet(
                 "color: %(muted)s; font-weight: 600; padding: 8px 10px 4px 10px;" % c)
         self._redraw()
+        if self.model and hasattr(self, "clock_page"):
+            # Every page in the new colours (the map is redrawn above).
+            self._fill_devices()
+            self._fill_flows()
+            self.switches_page.show_model(self.model, self.colors)
+            self.clock_page.show_model(self.model, self.colors)
+            self._fill_issues()
+        if all(hasattr(self, a) for a in ("engine_error", "interfaces", "scanning")):
+            self._show_connection()
+
+    def set_colorblind(self, on):
+        """Colour-blind mode (Settings): colours anyone can tell apart, errors and warnings
+        marked by shape as well."""
+        self.colorblind = on
+        self.settings.setValue("colorblind", on)
+        self.log_page.add([eventlog.entry("info", "Settings", "Colour-blind mode %s"
+                                          % ("on" if on else "off"))])
+        self.apply_theme()
+        self.log_page.recolor()
 
     def _toggle_theme(self, dark):
         self.dark = dark
@@ -2162,8 +2191,10 @@ class MainWindow(QMainWindow):
         threading.Thread(target=work, daemon=True).start()
 
     def edit_settings(self):
-        dialog = SettingsDialog(self.options, self)
+        dialog = SettingsDialog(dict(self.options, colorblind=self.colorblind), self)
         if dialog.exec() == QDialog.Accepted:
+            if dialog.colorblind.isChecked() != self.colorblind:
+                self.set_colorblind(dialog.colorblind.isChecked())
             self.options.update(dialog.options())
             self.options["demo"] = False
             self.options["load"] = None

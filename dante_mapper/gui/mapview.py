@@ -100,12 +100,8 @@ class HubItem(QGraphicsItem):
         head = QPainterPath()
         head.addRoundedRect(hr, 6, 6)
         kind = self._gear_color()
+        # A plain header, so its text reads clearly; the kind's colour is its stripe.
         fill = c["node_head"]
-        if kind:  # routers, switches and access points each tinted their own colour
-            tint = c[kind]
-            fill = QColor(*(round(a * 0.8 + b * 0.2) for a, b in (
-                (fill.red(), tint.red()), (fill.green(), tint.green()),
-                (fill.blue(), tint.blue()))))
         p.fillPath(head, fill)
         if self.hub.devices:
             p.fillRect(QRectF(hr.x(), hr.bottom() - 8, hr.width(), 8), fill)
@@ -123,7 +119,7 @@ class HubItem(QGraphicsItem):
         x = hr.x() + 12
         width = hr.width() - 24
         if kind:  # its kind's colour, like a device row's stripe
-            p.fillRect(QRectF(hr.x() + 1, hr.y() + 6, 3, hr.height() - 12), c[kind])
+            p.fillRect(QRectF(hr.x() + 3, hr.y() + 6, 4, hr.height() - 12), c[kind])
         if self.gm:
             f = QFont()
             f.setPixelSize(13)
@@ -277,7 +273,7 @@ class RowItem(QGraphicsItem):
         if self.severity in ("error", "warning"):
             p.setBrush(self._light())
             p.setPen(Qt.NoPen)
-            p.drawEllipse(QPointF(right - 4, r.center().y()), 4, 4)
+            theme.draw_mark(p, QPointF(right - 4, r.center().y()), 4, self.c[self.severity])
             right -= 12
         u = d.get("unica")
         if u:
