@@ -10,6 +10,7 @@ from PySide6.QtWidgets import QGraphicsPathItem
 
 from .. import classic as C
 from . import mapview as MV
+from . import theme
 
 GIGABIT = 1000
 ZOOMED_OUT = 0.3  # the cards are big: keep their text down to this scale
@@ -220,7 +221,7 @@ class CardItem(MV.RowItem):
         if self.severity in ("error", "warning"):
             p.setPen(Qt.NoPen)
             p.setBrush(self._light())  # flashes, with every other error light
-            p.drawEllipse(QPointF(r.right() - 12, r.bottom() - 30), 5, 5)
+            theme.draw_mark(p, QPointF(r.right() - 12, r.bottom() - 30), 5, c[self.severity])
 
 
 def draw(scene, model, colors, show_other=True, show_labels=True, show_flows=True):
