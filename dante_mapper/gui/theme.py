@@ -96,6 +96,16 @@ def set_mode(dark, colorblind=None):
     STATUS.update(fitted(dark, MODE["colorblind"]))
 
 
+def bar_colors(kind):
+    """A router's, switch's or access point's header bar: its kind's colour at full strength,
+    and the text that reads best on it (white, or near-black on the light ones)."""
+    vivid = QColor((COLORBLIND if MODE["colorblind"] else NORMAL)[kind])
+    deeper = QColor(readable(vivid, ["#ffffff"]))
+    if vivid.lightnessF() - deeper.lightnessF() <= 0.12:  # still vivid with white text on it
+        return deeper, QColor("#ffffff")
+    return vivid, QColor("#111418")
+
+
 def shape(color):
     """In colour-blind mode an error's mark is a square and a warning's a triangle, so they
     differ by more than colour; otherwise every mark is a round dot."""

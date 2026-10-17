@@ -99,9 +99,9 @@ class HubItem(QGraphicsItem):
         head = QPainterPath()
         head.addRoundedRect(hr, 6, 6)
         kind = self._gear_color()
-        fill = c["node_head"]
+        fill, ink = c["node_head"], c["text"]
         if kind:  # routers, switches and access points: the whole bar in their colour
-            fill = head_fill(c, kind)
+            fill, ink = theme.bar_colors(kind)
         p.fillPath(head, fill)
         if self.hub.devices:
             p.fillRect(QRectF(hr.x(), hr.bottom() - 8, hr.width(), 8), fill)
@@ -113,19 +113,18 @@ class HubItem(QGraphicsItem):
             p.setPen(QPen(c["node_border"], 1))
             p.drawLine(QPointF(hr.x(), hr.bottom()), QPointF(hr.right(), hr.bottom()))
         if lod < ZOOMED_OUT:
-            self._paint_overview_title(p, hr, lod)
+            self._paint_overview_title(p, hr, lod, ink)
             return
         # Title and subtitle.
         x = hr.x() + 12
         width = hr.width() - 24
-        if kind:  # its kind's colour, like a device row's stripe
-            p.fillRect(QRectF(hr.x() + 1, hr.y() + 6, 3, hr.height() - 12), c[kind])
         if self.gm:
             f = QFont()
             f.setPixelSize(13)
             f.setBold(True)
             p.setFont(f)
-            p.setPen(c["leader"])
+            # The grandmaster's gold star, unless the bar's colour drowns it.
+            p.setPen(c["leader"] if theme.contrast(c["leader"], fill) >= 2 else ink)
             p.drawText(QRectF(hr.right() - 26, hr.y() + 4, 18, 18), Qt.AlignCenter, "★")
             width -= 18
         # Two lines, spaced by the fonts' real heights (fonts differ between systems) and
@@ -138,17 +137,17 @@ class HubItem(QGraphicsItem):
         h1, h2 = QFontMetrics(f).height(), QFontMetrics(f2).height()
         top = hr.y() + max(2, (hr.height() - h1 - h2) / 2)
         p.setFont(f)
-        p.setPen(c["text"])
+        p.setPen(ink)
         name = QFontMetrics(f).elidedText(("☁  " if self.hub.cloud else "") + self.title,
                                           Qt.ElideRight, int(width))
         p.drawText(QRectF(x, top, width, h1), Qt.AlignLeft | Qt.AlignVCenter, name)
         p.setFont(f2)
-        p.setPen(c["text"] if kind else c["muted"])  # on a coloured bar, full strength
+        p.setPen(ink if kind else c["muted"])  # on a coloured bar, full strength
         sub = QFontMetrics(f2).elidedText(self.subtitle, Qt.ElideRight, int(width))
         p.drawText(QRectF(x, top + h1, width, h2), Qt.AlignLeft | Qt.AlignVCenter, sub)
 
 
-    def _paint_overview_title(self, p, hr, lod):
+    def _paint_overview_title(self, p, hr, lod, ink):
         """Zoomed out: the switch's name, as big as fits, so the overview stays readable."""
         f = QFont()
         f.setBold(True)
@@ -159,19 +158,10 @@ class HubItem(QGraphicsItem):
             f.setPixelSize(f.pixelSize() - 1)
             fm = QFontMetrics(f)
         p.setFont(f)
-        p.setPen(self.c["leader"] if self.gm else self.c["text"])
+        p.setPen(self.c["leader"] if self.gm and ink == self.c["text"] else ink)
         text = fm.elidedText(self.title, Qt.ElideRight, int(hr.width() - 16))
         p.drawText(QRectF(hr.x() + 8, hr.y(), hr.width() - 16, hr.height()),
                    Qt.AlignLeft | Qt.AlignVCenter, text)
-
-
-def head_fill(c, kind):
-    """A gear node's header bar: the theme's header, tinted with its kind's colour, enough to
-    tell routers from switches at a glance yet keep its text clear."""
-    base, tint = c["node_head"], c[kind]
-    mix = 0.3 if base.lightness() < 128 else 0.22
-    return QColor(*(round(a * (1 - mix) + b * mix) for a, b in (
-        (base.red(), tint.red()), (base.green(), tint.green()), (base.blue(), tint.blue()))))
 
 
 class RowItem(QGraphicsItem):
