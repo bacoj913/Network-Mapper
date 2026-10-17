@@ -1,8 +1,8 @@
 """The Log page: every error and event since the app started watching, newest first.
 
-Each severity has its colour, on the row and on the event itself: red for errors, amber for
-warnings, blue for information, green for a problem that cleared. Errors and warnings get a
-tinted row too, so they stand out in a long log.
+Errors and warnings stand out: the whole line in red or amber, on a tinted row. Everything
+else (information, a problem that cleared) is plain text, so they're easy to spot in a long
+log.
 """
 
 import time
@@ -21,6 +21,7 @@ SHOW = (("All Events", ("error", "warning", "info", "ok")),
         ("Errors and Warnings", ("error", "warning")),
         ("Errors Only", ("error",)))
 TINT = {"error": 46, "warning": 30}  # row tint (alpha of the severity colour)
+COLOURED = ("error", "warning")  # the lines drawn in their severity's colour
 
 
 def severity_color(severity):
@@ -145,7 +146,7 @@ class LogPage(QWidget):
         bold = QFont()
         bold.setBold(True)
         values = [time.strftime("%d %b %H:%M:%S", time.localtime(e["time"])),
-                  "●  " + eventlog.LABELS.get(severity, severity), e["source"], e["text"]]
+                  eventlog.LABELS.get(severity, severity), e["source"], e["text"]]
         row = []
         for column, value in enumerate(values):
             item = QStandardItem(value)
@@ -153,10 +154,10 @@ class LogPage(QWidget):
             item.setData(e, Qt.UserRole + 4)
             item.setData((e.get("device"), e.get("switch")), Qt.UserRole)
             item.setToolTip(e["text"] if column == 3 else value)
-            if column:  # the time stays plain; severity, source and the event take its colour
+            if severity in COLOURED:  # the whole line, time to event, in its colour
                 item.setForeground(QBrush(color))
-            if column == 1:
-                item.setFont(bold)
+                if column == 1:
+                    item.setFont(bold)
             if tint.alpha():
                 item.setBackground(QBrush(tint))
             row.append(item)
@@ -173,7 +174,7 @@ class LogPage(QWidget):
         tally = {}
         for e in self.entries:
             tally[e["severity"]] = tally.get(e["severity"], 0) + 1
-        parts = ["<span style='color:%s'>●</span> %d %s%s" % (
+        parts = ["<span style='color:%s'>%d %s%s</span>" % (
             theme.STATUS[s], tally[s], s, "" if tally[s] == 1 else "s")
             for s in ("error", "warning") if tally.get(s)]
         total = len(self.entries)

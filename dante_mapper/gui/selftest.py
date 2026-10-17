@@ -254,11 +254,15 @@ def _try_log(app, win, report, png):
     win.tabs.setCurrentWidget(page)
     app.processEvents()
     model = page.model
-    for row in range(model.rowCount()):
+    for row in range(model.rowCount()):  # errors and warnings: the whole line in colour
         severity = model.index(row, 0).data(logpage.SEVERITY_ROLE)
-        event = model.index(row, 3)
-        if event.data(Qt.ForegroundRole).color() != QColor(theme.STATUS[severity]):
-            problems.append("log: a %s isn't in its colour" % severity)
+        brushes = [model.index(row, c).data(Qt.ForegroundRole) for c in range(4)]
+        if severity in ("error", "warning"):
+            if any(b is None or b.color() != QColor(theme.STATUS[severity]) for b in brushes):
+                problems.append("log: a %s line isn't all in its colour" % severity)
+                break
+        elif any(b is not None for b in brushes):
+            problems.append("log: a %s line is coloured" % severity)
             break
     page.show_box.setCurrentIndex(2)  # errors only
     shown = {page.proxy.index(r, 0).data(logpage.SEVERITY_ROLE)
