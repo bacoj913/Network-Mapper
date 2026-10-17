@@ -12,6 +12,7 @@ import time
 from PySide6.QtCore import QCoreApplication, QPoint, QPointF, QSettings, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtGui import QColor, QFontDatabase, QMouseEvent
+from PySide6.QtWidgets import QLabel
 
 from .. import classic, demo, engine, layout, routes, topology
 from . import logpage, mapview, routing, theme, window as W
@@ -128,8 +129,9 @@ def _try_rename(app, win, report):
 
 
 def _try_workspaces(app, win, report):
-    """Map Only hides the panels; selecting a device brings Details back; a saved workspace
-    comes back as it was."""
+    """Map Only hides the panels: what you select shows in the Details window instead, until a
+    click off it. With the pane (Default), selecting shows it and a click off puts it away,
+    on every page. A saved workspace comes back as it was."""
     problems = []
     win.use_workspace("Map Only")
     app.processEvents()
@@ -138,9 +140,20 @@ def _try_workspaces(app, win, report):
     device = next(d for d in win.model["devices"] if d["name"] == "AMP-SUB")
     win.select("device", device["id"])
     app.processEvents()
-    if not win.details_dock.isVisible():
-        problems.append("selecting a device didn't show Details")
+    popup = win.details_popup
+    report["details_popout"] = bool(popup and popup.isVisible())
+    if win.details_dock.isVisible() or not report["details_popout"]:
+        problems.append("Map Only: selecting a device didn't show its details in a window")
     win.view.backgroundClicked.emit()  # a click off it
+    app.processEvents()
+    if popup and popup.isVisible():
+        problems.append("Map Only: clicking off left the Details window open")
+    win.use_workspace("Default")
+    win.select("device", device["id"])
+    app.processEvents()
+    if not win.details_dock.isVisible() or win.details_dock.widget() is not win.details:
+        problems.append("Default: Details didn't come back to the pane")
+    win.view.backgroundClicked.emit()
     app.processEvents()
     if win.details_dock.isVisible() or win.selected:
         problems.append("clicking off the device left Details showing")
@@ -174,7 +187,7 @@ def _try_workspaces(app, win, report):
     app.processEvents()
     report["workspace"] = [W.PAGES[win.tabs.currentIndex()], win.status_dock.isVisible(),
                            win.details_dock.isVisible()]
-    if report["workspace"] != ["Switches", False, True]:
+    if report["workspace"] != ["Switches", True, True]:
         problems.append("saved workspace came back as %s" % report["workspace"])
     win.use_workspace("Default")
     app.processEvents()
@@ -255,11 +268,15 @@ def _try_log(app, win, report, png):
     win.tabs.setCurrentWidget(page)
     app.processEvents()
     model = page.model
-    for row in range(model.rowCount()):
+    for row in range(model.rowCount()):  # errors and warnings: the whole line in colour
         severity = model.index(row, 0).data(logpage.SEVERITY_ROLE)
-        event = model.index(row, 3)
-        if event.data(Qt.ForegroundRole).color() != QColor(theme.STATUS[severity]):
-            problems.append("log: a %s isn't in its colour" % severity)
+        brushes = [model.index(row, c).data(Qt.ForegroundRole) for c in range(4)]
+        if severity in ("error", "warning"):
+            if any(b is None or b.color() != QColor(theme.STATUS[severity]) for b in brushes):
+                problems.append("log: a %s line isn't all in its colour" % severity)
+                break
+        elif any(b is not None for b in brushes):
+            problems.append("log: a %s line is coloured" % severity)
             break
     page.show_box.setCurrentIndex(2)  # errors only
     shown = {page.proxy.index(r, 0).data(logpage.SEVERITY_ROLE)
@@ -388,6 +405,84 @@ def _try_network_switch_without_secondary(app, win, report):
     win.network_view = "primary"
     win.set_model(saved)
     app.processEvents()
+    return problems
+
+
+def _try_clock(app, win, report, png):
+    """The Clock page: a card for the Dante PTP domain and the gPTP one, the leader starred,
+    TALKBACK's odd sample rate flagged."""
+    problems = []
+    page = win.clock_page
+    win.tabs.setCurrentWidget(page)
+    app.processEvents()
+    titles = [page.cards.itemAt(i).widget().findChildren(QLabel)[0].text()
+              for i in range(page.cards.count()) if page.cards.itemAt(i).widget()]
+    report["clock_cards"] = titles
+    if not any(t.startswith("DANTE") for t in titles) or not any("GPTP" in t for t in titles):
+        problems.append("Clock: cards %s" % titles)
+    model = page.table_model
+    rows = {model.item(r, 0).text(): r for r in range(model.rowCount())}
+    if model.item(rows.get("FOH-CONSOLE", 0), 2).text() != "★ Leader":
+        problems.append("Clock: FOH-CONSOLE isn't shown as the leader")
+    talkback = rows.get("TALKBACK")
+    if talkback is None or model.item(talkback, 5).foreground().color() != \
+            QColor(theme.STATUS["warning"]):
+        problems.append("Clock: TALKBACK's 44.1 kHz isn't flagged")
+    win.grab().save(png.replace(".png", "-clock.png"))
+    win.tabs.setCurrentIndex(0)
+    return problems
+
+
+def _try_lights(app, win, report):
+    """Error and warning lights flash together; hovering a device shows its problems."""
+    from .widgets import Blinker
+    problems = []
+    fill = next(d for d in win.model["devices"] if d["name"] == "AMP-FILL")
+    row = win.view.map.rows.get(fill["id"])
+    if row is None:
+        return ["map: AMP-FILL isn't drawn"]
+    beat = Blinker.shared()
+    seen = set()
+    for _ in range(2):
+        beat._beat()
+        app.processEvents()
+        seen.add(row._light().alpha())
+    report["light_alphas"] = sorted(seen)
+    if len(seen) != 2:
+        problems.append("AMP-FILL's error light doesn't flash: %s" % sorted(seen))
+    if "transmitter not found" not in row.toolTip():
+        problems.append("hovering AMP-FILL on the map doesn't show its error")
+    items = [win.sidebar.sections["devices"].child(i).child(j)
+             for i in range(win.sidebar.sections["devices"].childCount())
+             for j in range(win.sidebar.sections["devices"].child(i).childCount())]
+    side = next((i for i in items if i.text(0) == "AMP-FILL"), None)
+    if side is None or "transmitter not found" not in side.toolTip(0):
+        problems.append("hovering AMP-FILL in the sidebar doesn't show its error")
+    return problems
+
+
+def _try_errors_window(app, win, report):
+    """View → Errors Window: every problem in full, errors in their colour; Clear Log."""
+    problems = []
+    win.act_errors.trigger()
+    app.processEvents()
+    box = win.errors_window
+    rows = box.count() if box else 0
+    report["errors_window"] = rows
+    if not box or not box.isVisible() or rows != len(win.model["issues"]):
+        problems.append("Errors window: %d rows for %d problems" % (rows,
+                                                                   len(win.model["issues"])))
+    elif not box.lines[0].startswith("Error"):
+        problems.append("Errors window: errors aren't first")
+    elif "it doesn't cross that link" not in box.list.toPlainText():
+        problems.append("Errors window: a problem isn't there in full")
+    if box:
+        box.close()
+    saved = list(win.log_page.entries)
+    win.act_clear_log.trigger()
+    if win.log_page.entries:
+        problems.append("Edit → Clear Log left %d entries" % len(win.log_page.entries))
+    win.log_page.set_entries(saved)
     return problems
 
 
@@ -704,6 +799,9 @@ def run(app, options, png):
         problems += _try_sidebar(app, win, report)
         problems += _try_zoom_buttons(app, win, report)
         problems += _try_network_switch_without_secondary(app, win, report)
+        problems += _try_lights(app, win, report)
+        problems += _try_clock(app, win, report, png)
+        problems += _try_errors_window(app, win, report)
         problems += _try_networks(app, win, report)
         problems += _try_log(app, win, report, png)
         problems += _try_placing(app, win, report)
@@ -723,6 +821,25 @@ def run(app, options, png):
         if report["switch_ports"] != len(foh["ports"]) or report["switch_vlans"] != 4:
             problems.append("switch tab: %d ports, %d VLANs" % (report["switch_ports"],
                                                                report["switch_vlans"]))
+        plate = page.faceplate
+        report["faceplate"] = len(plate.ports)
+        if len(plate.ports) != len(foh["ports"]):
+            problems.append("front panel: %d ports of %d" % (len(plate.ports), len(foh["ports"])))
+        five = next((e for e in plate.ports if e[0] == "5"), None)
+        if five:
+            QTest.mouseClick(plate, Qt.LeftButton, Qt.NoModifier, five[3].center().toPoint())
+            app.processEvents()
+            rows = page.ports_table.selectionModel().selectedRows()
+            if not rows or rows[0].data() != "Port 5":
+                problems.append("clicking port 5 on the front panel didn't select its row")
+        win.show_switch(foh["id"], 1)  # Show Its Switch Port: FOH-CONSOLE's
+        app.processEvents()
+        rows = page.ports_table.selectionModel().selectedRows()
+        if not rows or rows[0].data() != "Port 1" or plate.selected != "1":
+            problems.append("Show Its Switch Port didn't pick out Port 1: %s %s" % (
+                [r.data() for r in rows], plate.selected))
+        if page.ports_model.horizontalHeaderItem(1).text() != "Connected to":
+            problems.append("switch tab: a Description column is back")
         win.grab().save(png.replace(".png", "-switch.png"))
         _preview(win, "switch")
         win.tabs.setCurrentWidget(win.view)

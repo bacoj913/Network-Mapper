@@ -115,16 +115,11 @@ class ConnectionsCanvas(QWidget):
                                              d.get("role")) if x).lower()
             return all(w in text for w in words)
 
-        sending = {f["tx"] for f in self.model["flows"]}
-        receiving = {f["rx"] for f in self.model["flows"]}
-
-        def order(ids, connected):  # devices with connections first, then by name
+        def order(ids):  # by name, always: a connection made or broken moves nothing
             return sorted((i for i in ids if i in by_id and shown(by_id[i])),
-                          key=lambda i: (i not in connected, by_id[i]["name"].lower()))
-        self.talkers = [Card(by_id[i], "tx", tx_channels[i])
-                        for i in order(tx_channels, sending)]
-        self.listeners = [Card(by_id[i], "rx", rx_channels[i])
-                          for i in order(rx_channels, receiving)]
+                          key=lambda i: by_id[i]["name"].lower())
+        self.talkers = [Card(by_id[i], "tx", tx_channels[i]) for i in order(tx_channels)]
+        self.listeners = [Card(by_id[i], "rx", rx_channels[i]) for i in order(rx_channels)]
         self._place()
         self.built.emit()
 

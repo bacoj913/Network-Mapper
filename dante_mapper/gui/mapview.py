@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (QFrame, QGraphicsItem, QGraphicsScene, QGraphicsS
 
 from .. import layout as L
 from . import theme
+from .widgets import Blinker, issue_lines
 
 GIGABIT = 1000
 ZOOMED_OUT = 0.5  # below this scale, text is too small to read: draw the overview instead
@@ -21,7 +22,7 @@ ROLE_TAGS = {"Router": "Router", "Wi-Fi access point": "Wi-Fi AP", "Switch": "Sw
              "Firewall": "Firewall"}  # the tag on a network device's row
 
 
-def device_tooltip(d, port_text):
+def device_tooltip(d, port_text, issues=()):
     lines = ["<b>%s</b>" % _esc(d["name"])]
     if d.get("role"):
         lines.append(_esc(d["role"]))
@@ -34,6 +35,9 @@ def device_tooltip(d, port_text):
         lines.append("Port " + _esc(port_text))
     if d.get("protocols"):
         lines.append(_esc(", ".join(d["protocols"])))
+    if issues:  # what's wrong with it, in its colour
+        lines.append("")
+        lines.append(issue_lines(issues))
     return "<br>".join(lines)
 
 
@@ -168,7 +172,7 @@ class HubItem(QGraphicsItem):
 class RowItem(QGraphicsItem):
     """One device in a switch node's list."""
 
-    def __init__(self, device, rect, port_key, attachment, colors, severity):
+    def __init__(self, device, rect, port_key, attachment, colors, severity, issues=()):
         super().__init__()
         self.device = device
         self.c = colors
@@ -187,7 +191,22 @@ class RowItem(QGraphicsItem):
             tip_port += " · " + L.speed_text(attachment["speed"])
         if attachment and attachment.get("in_errors"):
             tip_port += " · %d input errors" % attachment["in_errors"]
-        self.setToolTip(device_tooltip(device, tip_port))
+        self.setToolTip(device_tooltip(device, tip_port, issues))
+        if severity in ("error", "warning"):  # its light flashes, with every other
+            Blinker.shared().tick.connect(self._blink)
+
+    def _blink(self, _on):
+        try:
+            self.update(QRectF(self.rect.right() - 90, self.rect.y(), 90, self.rect.height()))
+        except RuntimeError:  # removed with the last map
+            pass
+
+    def _light(self):
+        """The error / warning light's colour now: full, or dimmed between flashes."""
+        color = QColor(self.c[self.severity])
+        if not Blinker.shared().on:
+            color.setAlpha(60)
+        return color
         self.setAcceptHoverEvents(True)
         self.setCursor(Qt.PointingHandCursor)
 
@@ -221,7 +240,7 @@ class RowItem(QGraphicsItem):
             p.fillRect(QRectF(r.x() + 16, r.center().y() - 2, r.width() * 0.5, 4), bar)
             if self.severity in ("error", "warning"):
                 p.fillRect(QRectF(r.right() - 22, r.y() + 4, 14, r.height() - 8),
-                           c[self.severity])
+                           self._light())
             return
         f = QFont()
         f.setPixelSize(12)
@@ -243,9 +262,9 @@ class RowItem(QGraphicsItem):
             right -= w + 8
         p.setRenderHint(QPainter.Antialiasing)
         if self.severity in ("error", "warning"):
-            p.setBrush(c[self.severity])
+            p.setBrush(self._light())
             p.setPen(Qt.NoPen)
-            p.drawEllipse(QPointF(right - 4, r.center().y()), 3.5, 3.5)
+            p.drawEllipse(QPointF(right - 4, r.center().y()), 4, 4)
             right -= 12
         u = d.get("unica")
         if u:
@@ -521,6 +540,30 @@ class MapView(QGraphicsView):
                 self.scale(0.9, 0.9)
                 self.make_room()
             self.centerOn(row.rect.center())
+
+    def pulse(self, device_id):
+        """Point something out: a ring round it that flashes three times (Show on Map)."""
+        row = self.map.rows.get(device_id) or self.map.hubs.get(device_id)
+        if not row:
+            return
+        ring = self.map.addRect(row.rect.adjusted(-4, -3, 4, 3),
+                                QPen(self.map.colors["accent"], 3), QBrush(Qt.NoBrush))
+        ring.setZValue(20)
+        steps = iter(range(6))
+
+        def step():
+            try:
+                n = next(steps)
+            except StopIteration:
+                timer.stop()
+                if ring.scene() is not None:
+                    self.map.removeItem(ring)
+                return
+            if ring.scene() is not None:
+                ring.setVisible(n % 2 == 0)
+        timer = QTimer(self)
+        timer.timeout.connect(step)
+        timer.start(260)
 
     def contextMenuEvent(self, event):
         scene_pos = self.mapToScene(event.pos())

@@ -481,7 +481,7 @@ class SnmpTest(unittest.TestCase):
         model = topology.build({"devices": {}, "switches": [switch]})
         texts = [i["text"] for i in model["issues"]]
         self.assertTrue(any("VLAN 20 (CONTROL) has IGMP snooping on" in t for t in texts))
-        self.assertTrue(any("ge-0/0/2 runs at half duplex" in t for t in texts))
+        self.assertTrue(any("Port 2 runs at half duplex" in t for t in texts))
         sw = model["switches"][0]
         self.assertEqual((sw["ports"]["9"]["mode"], sw["ports"]["1"]["mode"]),
                          ("trunk", "access"))
@@ -519,8 +519,8 @@ class TopologyTest(unittest.TestCase):
 
     def test_switch_config_checks(self):
         texts = [i["text"] for i in self.model["issues"]]
-        self.assertIn("VLAN 99 (OFFICE) is tagged on SW-FOH Gi1/0/9 but not on SW-STAGE "
-                      "Gi1/0/9: it doesn't cross that link", texts)
+        self.assertIn("VLAN 99 (OFFICE) is tagged on SW-FOH Port 9 but not on SW-STAGE "
+                      "Port 9: it doesn't cross that link", texts)
         self.assertTrue(any(t.startswith("VLAN 20 (CONTROL) has IGMP snooping on") for t in texts))
         self.assertFalse(any(t.startswith("VLAN 10 (DANTE) has IGMP") for t in texts))
         self.assertTrue(any(t.startswith("Dante devices are on 2 VLANs") and "TALKBACK" in t
@@ -868,7 +868,7 @@ class CableTest(unittest.TestCase):
 
     def test_demo_cable_warning(self):
         texts = [i["text"] for i in topology.build(demo.raw())["issues"]]
-        self.assertIn("SW-STAGE Gi1/0/6: cable test found a short 23 m along", texts)
+        self.assertIn("SW-STAGE Port 6: cable test found a short 23 m along", texts)
 
 
 class CatalogueTest(unittest.TestCase):
@@ -954,7 +954,7 @@ class EventLogTest(unittest.TestCase):
         self.assertEqual(by_text["Cleared: " + fixed["text"]]["severity"], "ok")
         port = next(t for t in by_text if "new input errors" in t)
         self.assertEqual(port, "10 new input errors (1352 in all) · AMP-FILL")
-        self.assertEqual(by_text[port]["source"], "SW-STAGE Gi1/0/6")
+        self.assertEqual(by_text[port]["source"], "SW-STAGE Port 6")
         clock = next(t for t in by_text if t.startswith("Clock leader is now"))
         self.assertIn("STAGEBOX-1", clock)
         self.assertIn("was FOH-CONSOLE", clock)
@@ -1113,3 +1113,20 @@ class MacAvbAccessTest(unittest.TestCase):
             self.assertTrue(engine.bpf_ready())
         with mock.patch("glob.glob", return_value=[]):
             self.assertFalse(engine.bpf_ready())
+
+
+class PortLabelTest(unittest.TestCase):
+    def test_port_names_as_people_say_them(self):
+        for name, label in (("Gi1/0/6", "Port 6"), ("1/0/6", "Port 6"), ("g6", "Port 6"),
+                            ("GigabitEthernet0/6", "Port 6"), ("ge-0/0/6", "Port 6"),
+                            ("port6", "Port 6"), ("6", "Port 6"), ("2/0/6", "Port 2/6"),
+                            ("Po1", "LAG 1"), ("lag 1", "LAG 1"), ("vlan 10", "vlan 10"),
+                            ("Uplink FOH", "Uplink FOH"), ("mgmt0", "mgmt0"), ("", "Port 3")):
+            self.assertEqual(topology.port_label(name, 3), label, name)
+
+    def test_switch_keeps_its_own_name(self):
+        model = topology.build(demo.raw())
+        foh = next(s for s in model["switches"] if s["name"] == "SW-FOH")
+        self.assertEqual((foh["ports"]["5"]["name"], foh["ports"]["5"]["ifname"]),
+                         ("Port 5", "Gi1/0/5"))
+        self.assertEqual(len(model["links"]), 2)  # LLDP still matches ports by their own name

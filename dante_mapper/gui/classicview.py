@@ -152,7 +152,7 @@ class CardItem(MV.RowItem):
             bar = c["faint"] if d["kind"] in ("other", "group") else c["muted"]
             p.fillRect(QRectF(r.x() + 14, r.y() + 16, r.width() * 0.6, 8), bar)
             if self.severity in ("error", "warning"):
-                p.fillRect(QRectF(r.right() - 24, r.bottom() - 30, 14, 14), c[self.severity])
+                p.fillRect(QRectF(r.right() - 24, r.bottom() - 30, 14, 14), self._light())
             return
         x = r.x() + 14
         f = QFont()
@@ -217,7 +217,7 @@ class CardItem(MV.RowItem):
                        Qt.AlignRight | Qt.AlignVCenter, " · ".join(protocols))
         if self.severity in ("error", "warning"):
             p.setPen(Qt.NoPen)
-            p.setBrush(c[self.severity])
+            p.setBrush(self._light())  # flashes, with every other error light
             p.drawEllipse(QPointF(r.right() - 12, r.bottom() - 30), 5, 5)
 
 
@@ -225,8 +225,10 @@ def draw(scene, model, colors, show_other=True, show_labels=True, show_flows=Tru
     """Fill `scene` (a MapScene) with the map in the original style."""
     lay = C.build(model, show_other=show_other)
     scene.layout = lay
-    severity = {}
+    severity, issues = {}, {}
     for issue in model["issues"]:
+        if issue.get("device"):
+            issues.setdefault(issue["device"], []).append(issue)
         if issue.get("device") and issue["severity"] in ("error", "warning"):
             if severity.get(issue["device"]) != "error":
                 severity[issue["device"]] = issue["severity"]
@@ -261,7 +263,7 @@ def draw(scene, model, colors, show_other=True, show_labels=True, show_flows=Tru
         for d, port in hub.devices:
             attachment = next((a for a in d["attachments"] if a["switch"] == hub.id), None)
             card = CardItem(d, lay.rows[d["id"]], port, attachment, colors,
-                            severity.get(d["id"]))
+                            severity.get(d["id"]), issues.get(d["id"], ()))
             scene.addItem(card)
             scene.rows[d["id"]] = card
     if show_labels:

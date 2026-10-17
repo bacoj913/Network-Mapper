@@ -325,6 +325,31 @@ def _avb_counters(counters):
             "clock": dict(counters["clock"]) if counters.get("clock") else None}
 
 
+
+PORT_NAME = re.compile(r"(?i)\s*([a-z][a-z \-]*?)?[\s\-]*((?:\d+[/:])*)(\d+)\s*")
+LAG_PREFIXES = ("po", "port-channel", "portchannel", "lag", "ch", "trk", "ae", "bond")
+
+
+def port_label(name, index=None):
+    """A switch port as people say it: "Port 6" for Gi1/0/6, 1/0/6, g6, GigabitEthernet0/6,
+    ge-0/0/6, port6 or 6; "Port 2/6" for unit 2 of a stack; "LAG 1" for Po1, lag 1, ae1.
+    Anything else (a VLAN interface, a name a person gave) stays as the switch says it."""
+    text = (name or "").strip()
+    m = PORT_NAME.fullmatch(text)
+    if not m:
+        return text or ("Port %s" % index if index is not None else "")
+    prefix = (m.group(1) or "").strip().lower()
+    path = [p for p in re.split(r"[/:]", m.group(2)) if p]
+    number = m.group(3)
+    if prefix.startswith(("vlan", "loopback", "mgmt", "management", "cpu")) or prefix == "lo":
+        return text
+    if prefix in LAG_PREFIXES:
+        return "LAG %s" % number
+    unit = next((p for p in path if p not in ("0", "1")), None)
+    if unit and path and path[0] not in ("0", "1"):
+        return "Port %s/%s" % (int(path[0]), int(number))
+    return "Port %d" % int(number)
+
 def build(raw):
     issues = []
     nets = Networks(raw)
@@ -613,8 +638,8 @@ def build(raw):
             "name": s["name"],
             "descr": s["descr"],
             "mac": s.get("mac"),
-            "ports": {str(k): v for k, v in sorted(s["ports"].items(),
-                                                   key=lambda kv: int(kv[0]))},
+            "ports": {str(k): dict(v, ifname=v.get("name"), name=port_label(v.get("name"), k))
+                      for k, v in sorted(s["ports"].items(), key=lambda kv: int(kv[0]))},
             "info": s.get("info") or {},
             "vlans": s.get("vlans") or {},
             "igmp": s.get("igmp"),
@@ -665,7 +690,7 @@ def build(raw):
                     if find_switch(m) is sw:
                         other_if = m["local_if"]
                         if n.get("port") and other["ports"].get(str(other_if), {}).get(
-                                "name") == n["port"]:
+                                "ifname") == n["port"]:
                             break
                 add_link(sw, n["local_if"], other, other_if, "lldp")
             else:

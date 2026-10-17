@@ -16,6 +16,7 @@ from PySide6.QtGui import QBrush, QColor, QFont
 from PySide6.QtWidgets import QAbstractItemView, QMenu, QTreeWidget, QTreeWidgetItem
 
 from . import theme
+from .widgets import Blinker, issue_lines
 
 KIND_ROLE = Qt.UserRole + 1  # "issue", "group", "device", "switch" or "section"
 ID_ROLE = Qt.UserRole + 2
@@ -28,6 +29,8 @@ ALL = "All Devices"
 
 class Sidebar(QTreeWidget):
     issueActivated = Signal(object, object)  # device id, switch id
+    openErrors = Signal()  # every error in full, in a window of its own
+    errorsInLog = Signal()
     deviceActivated = Signal(str)
     switchActivated = Signal(str)
     groupChosen = Signal(object)  # a group's name, or None for every device
@@ -51,6 +54,8 @@ class Sidebar(QTreeWidget):
         self.setContextMenuPolicy(Qt.CustomContextMenu)
         self.customContextMenuRequested.connect(self._menu)
         self.itemClicked.connect(self._clicked)
+        self.itemDoubleClicked.connect(  # an error in full: the Errors window
+            lambda item, _c: item.data(0, KIND_ROLE) == "issue" and self.openErrors.emit())
         self.itemExpanded.connect(self._remember)
         self.itemCollapsed.connect(self._remember)
         self.settings = QSettings()
@@ -59,6 +64,8 @@ class Sidebar(QTreeWidget):
         except ValueError:
             self.folded = set()
         self.group = None  # the group picked, or None
+        self.issues, self.blinking = {}, []  # problems by device; (item, colour) that flash
+        Blinker.shared().tick.connect(self._blink)
         self.sections = {}
         bold = QFont()
         bold.setBold(True)
@@ -86,6 +93,11 @@ class Sidebar(QTreeWidget):
             item.takeChildren()
         self._fill_problems(model["issues"])
         self._fill_groups(groups)
+        self.issues = {}
+        for issue in model["issues"]:
+            if issue.get("device"):
+                self.issues.setdefault(issue["device"], []).append(issue)
+        self.blinking = []
         self._fill_devices([d for d in model["devices"] if shown(d) and d["kind"] != "network"],
                            severity, category)
         self._fill_switches(model)
@@ -146,8 +158,12 @@ class Sidebar(QTreeWidget):
                 sev = severity.get(d["id"])
                 item.setIcon(0, self.dot_icon(theme.STATUS[sev] if sev else
                                               theme.STATUS.get(d["kind"], "#888")))
-                item.setToolTip(0, "  ·  ".join(x for x in (
-                    d["name"], d.get("role"), ", ".join(d.get("ips") or [])) if x))
+                if sev:  # its light flashes, with every other
+                    self.blinking.append((item, theme.STATUS[sev]))
+                about = "  ·  ".join(x for x in (
+                    d["name"], d.get("role"), ", ".join(d.get("ips") or [])) if x)
+                mine = self.issues.get(d["id"])
+                item.setToolTip(0, about + ("<br>" + issue_lines(mine) if mine else ""))
                 item.setData(0, KIND_ROLE, "device")
                 item.setData(0, ID_ROLE, d["id"])
                 folder.addChild(item)
@@ -187,6 +203,15 @@ class Sidebar(QTreeWidget):
             self.group = item.data(0, ID_ROLE)
             self.groupChosen.emit(self.group)
 
+    def _blink(self, on):
+        for item, color in self.blinking:
+            dim = QColor(color)
+            dim.setAlpha(255 if on else 60)
+            try:
+                item.setIcon(0, self.dot_icon(dim))
+            except RuntimeError:  # gone with the last fill
+                pass
+
     def _remember(self, item):
         key = item.data(0, ID_ROLE)
         if item.data(0, KIND_ROLE) != "section" or not key:
@@ -205,9 +230,13 @@ class Sidebar(QTreeWidget):
             self.groupMenu.emit(item.data(0, ID_ROLE) if kind == "group" else None, where)
         elif kind == "device":
             self.deviceMenu.emit(item.data(0, ID_ROLE), where)
-        elif kind == "issue":
+        elif kind == "issue" or (kind == "section" and item.data(0, ID_ROLE) == "problems"):
             menu = QMenu(self)
-            menu.addAction("Copy", lambda: self._copy(item.text(0)))
+            menu.addAction("Open Errors Window", self.openErrors)
+            menu.addAction("Show in Log", self.errorsInLog)
+            menu.addSeparator()
+            if kind == "issue":
+                menu.addAction("Copy", lambda: self._copy(item.text(0)))
             menu.addAction("Copy All Errors", lambda: self._copy("\n".join(
                 self.sections["problems"].child(i).text(0)
                 for i in range(self.sections["problems"].childCount()))))

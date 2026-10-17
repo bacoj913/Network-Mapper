@@ -9,6 +9,7 @@ On the left, Status lists what's worth a look; on the right, Details shows the s
 switch or flow, with Flash front panel. The scanner runs behind it (engine.py).
 """
 
+import html
 import json
 import os
 import re
@@ -34,12 +35,15 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QButtonGroup, QC
                                QWidget)
 
 from .. import __version__, engine, eventlog, layout as L, netif, routes, topology
-from . import connections, icons, logpage, mapview, routing, sidebar, switches, theme
+from . import (clockpage, connections, errorswindow, icons, logpage, mapview, routing, sidebar,
+               switches, theme)
+from .widgets import Blinker, issue_lines
 
 APP_NAME = "Network Mapper"
-PAGES = ("Network", "Devices", "Flows", "Connections", "Switches", "Log")
+PAGES = ("Network", "Devices", "Flows", "Connections", "Clock", "Switches", "Log")
 PLACEHOLDERS = {"Network": "Find a device", "Devices": "Filter devices", "Flows": "Filter flows",
-                "Connections": "Filter devices", "Switches": "Find a device",
+                "Connections": "Filter devices", "Clock": "Filter devices",
+                "Switches": "Find a device",
                 "Log": "Filter the log"}
 HELP_URL = "https://github.com/bacoj913/Network-Mapper"
 KIND_NAMES = {"dante": "Dante", "amplifier": "Amplifier", "avb": "AVB", "other": "Other",
@@ -310,6 +314,7 @@ class MainWindow(QMainWindow):
         self.resize(1440, 900)
         self._build()
         self._click_off_everywhere()
+        Blinker.shared().tick.connect(self._blink_rows)
         self.engineReady.connect(self._engine_ready)
         self.flashDone.connect(self._flash_done)
         self.routeDone.connect(self._route_done)
@@ -391,6 +396,10 @@ class MainWindow(QMainWindow):
         canvas.flowClicked.connect(self._connection_clicked)
         canvas.routeRequested.connect(self.route)
 
+        # Clock: PTP leaders, gPTP grandmasters, who follows them, sample rates, lock.
+        self.clock_page = clockpage.ClockPage(self._table)
+        self.clock_page.deviceActivated.connect(lambda i: self.select("device", i))
+
         self.switches_page = switches.SwitchesPage(self._table)
         self.switches_page.deviceMenu.connect(self._device_menu)
         self.switches_page.deviceActivated.connect(
@@ -418,6 +427,7 @@ class MainWindow(QMainWindow):
         self.tabs.addTab(self.devices_table, "Devices")
         self.tabs.addTab(routing.RoutingPage(self.routing_view), "Flows")
         self.tabs.addTab(self.connections_page, "Connections")
+        self.tabs.addTab(self.clock_page, "Clock")
         self.tabs.addTab(self.switches_page, "Switches")
         self.tabs.addTab(self.log_page, "Log")
         self.setCentralWidget(self.tabs)
@@ -429,6 +439,9 @@ class MainWindow(QMainWindow):
             lambda i: (self.tabs.setCurrentWidget(self.view), self.select("device", i, True)))
         self.sidebar.switchActivated.connect(self.show_switch)
         self.sidebar.groupChosen.connect(self.use_group)
+        self.sidebar.openErrors.connect(self.show_errors)
+        self.sidebar.errorsInLog.connect(self.errors_in_log)
+        self.errors_window = None
         self.sidebar.groupMenu.connect(self._group_menu)
         self.sidebar.deviceMenu.connect(self._device_menu)
         self.group = None  # the quick-select group shown, or None for every device
@@ -451,6 +464,8 @@ class MainWindow(QMainWindow):
         dock.setFeatures(QDockWidget.DockWidgetClosable)  # no floating off where it's lost
         self.addDockWidget(Qt.RightDockWidgetArea, dock)
         self.details_dock = dock
+        self.details_user_hidden = False  # you closed the pane (View → Details, Map Only)
+        self.details_popup = None
         self.resizeDocks([self.status_dock, self.details_dock], [260, 340], Qt.Horizontal)
 
         self._actions()
@@ -568,6 +583,9 @@ class MainWindow(QMainWindow):
                             tip="Give the selected device your own label (F2)")
         self.act_rename.setEnabled(False)
         self.act_log = a("Scan Log", self.show_log)
+        self.act_errors = a("Errors Window", self.show_errors, "Ctrl+Shift+E",
+                            tip="Every error in full, in a window of its own")
+        self.act_clear_log = a("Clear Log", lambda: self.log_page.clear())
         self.act_about = a("About Network Mapper", self.about)
         self.act_about.setMenuRole(QAction.AboutRole)
 
@@ -628,6 +646,7 @@ class MainWindow(QMainWindow):
             find.addAction(act)
         m.addSeparator()
         m.addAction(self.act_rename)
+        m.addAction(self.act_clear_log)
         m = bar.addMenu("&Scan")
         m.addAction(self.act_rescan)
         m.addAction(self.act_settings)
@@ -666,6 +685,8 @@ class MainWindow(QMainWindow):
         self.panels_menu = m
         m.addAction(self.act_sidebar)
         m.addAction(self.details_dock.toggleViewAction())
+        self.details_dock.toggleViewAction().triggered.connect(self._details_by_user)
+        m.addAction(self.act_errors)
         self.toolbar_slot = m.addSeparator()
         m.addAction(self.act_full)
         m = bar.addMenu("&Window")
@@ -1026,6 +1047,7 @@ class MainWindow(QMainWindow):
         self._fill_devices()
         self._fill_flows()
         self.switches_page.show_model(self.model, self.colors)
+        self.clock_page.show_model(self.model, self.colors)
         self._fill_issues()
         if self.selected:
             self.select(*self.selected, center=False)
@@ -1059,6 +1081,7 @@ class MainWindow(QMainWindow):
                                     ["Channels", "Rate", "Clock", "Power"])
         switches = {s["id"]: s["name"] for s in self.model["switches"]}
         severity = self._severity()
+        self.blinking_rows = []
         problems = {}
         for issue in self.model["issues"]:
             if issue.get("device") and issue["severity"] in ("error", "warning"):
@@ -1106,13 +1129,32 @@ class MainWindow(QMainWindow):
             sev = severity.get(d["id"])
             if sev:
                 row[0].setIcon(dot_icon(theme.STATUS[sev]))
-            row[1].setIcon(dot_icon(theme.STATUS[sev or "ok"]))
-            row[1].setForeground(QColor(theme.STATUS[sev or "ok"]))
+            if sev:  # only a problem gets a colour and a light; "OK" stays quiet
+                row[1].setIcon(dot_icon(theme.STATUS[sev]))
+                row[1].setForeground(QColor(theme.STATUS[sev]))
+            else:
+                row[1].setForeground(self.colors["muted"])
             row[1].setData("%d %s" % ({"error": 0, "warning": 1}.get(sev, 2), status), SORT_ROLE)
             if mine:
-                row[1].setToolTip("\n".join(i["text"] for i in mine))
+                row[1].setToolTip(issue_lines(mine))
+                row[0].setToolTip("<b>%s</b><br>%s" % (html.escape(d["name"]),
+                                                      issue_lines(mine)))
+            if sev:  # the Status light flashes, with every other
+                self.blinking_rows.append((row[1], theme.STATUS[sev]))
             m.appendRow(row)
         self.devices_table.resizeColumnsToContents()
+        # A new scan: the device you'd selected stays selected.
+        if self.selected and self.selected[0] == "device":
+            for row in range(self.devices_proxy.rowCount()):
+                if self.devices_proxy.index(row, 0).data(Qt.UserRole) == self.selected[1]:
+                    self.devices_table.selectRow(row)
+                    break
+
+    def _blink_rows(self, on):
+        for item, color in getattr(self, "blinking_rows", []):
+            dim = QColor(color)
+            dim.setAlpha(255 if on else 60)
+            item.setIcon(dot_icon(dim))
 
     def _fill_flows(self):
         self.routing_view.show_model(self._grouped(self.model))
@@ -1126,7 +1168,10 @@ class MainWindow(QMainWindow):
                 return self.select("flow", i)
 
     def _fill_issues(self):
-        """The sidebar: problems, groups, devices by type, switches."""
+        """The sidebar: problems, groups, devices by type, switches (and the Errors window,
+        if it's open)."""
+        if self.errors_window is not None and self.errors_window.isVisible():
+            self.errors_window.show_model(self.model)
         self.sidebar.show_model(
             self.model, self._severity(),
             lambda d: d.get("role") or KIND_NAMES.get(d["kind"], "Other"),
@@ -1149,7 +1194,9 @@ class MainWindow(QMainWindow):
                 self._device(item_id):
             kind = "device"  # a router / access point / switch drawn as a node of its own
         self.selected = (kind, item_id) if kind else None
-        if kind and not self.details_dock.isVisible():
+        if kind and self.details_user_hidden:
+            self._details_popout()  # you closed the pane: its details in a window instead
+        elif kind and not self.details_dock.isVisible():
             self.details_dock.show()  # something selected: show its details
         self.act_flash.setEnabled(False)
         self.act_rename.setEnabled(False)
@@ -1178,11 +1225,35 @@ class MainWindow(QMainWindow):
             self.details.show_html("%s → %s" % (f["tx_name"], f["rx_name"]), self._flow_html(f))
         self._highlight()
 
+    def _details_by_user(self, shown):
+        """View → Details: you showing or closing the pane yourself. Closed, what you select
+        shows in a small window instead; shown again, Details goes back in the pane."""
+        self.details_user_hidden = not shown
+        if shown:
+            if self.details_dock.widget() is not self.details:
+                self.details_dock.setWidget(self.details)
+            if self.details_popup is not None:
+                self.details_popup.hide()
+
+    def _details_popout(self):
+        if self.details_popup is None:
+            self.details_popup = QDialog(self, Qt.Tool)
+            self.details_popup.setWindowTitle("Details")
+            self.details_popup.resize(340, 460)
+            QVBoxLayout(self.details_popup).setContentsMargins(6, 6, 6, 6)
+            top_right = self.mapToGlobal(self.rect().topRight())
+            self.details_popup.move(top_right.x() - 360, top_right.y() + 90)
+        if self.details.parent() is not self.details_popup:
+            self.details_popup.layout().addWidget(self.details)  # moves it out of the pane
+        self.details_popup.show()
+
     def _clicked_off(self):
         """A click on the map's background: nothing selected, and Details put away (it comes
         back with the next thing you select)."""
         self.select(None, None)
         self.details_dock.hide()
+        if self.details_popup is not None:
+            self.details_popup.hide()
 
     def _highlight(self):
         if not self.selected or not self.model:
@@ -1394,11 +1465,14 @@ class MainWindow(QMainWindow):
             except OSError as err:
                 QMessageBox.warning(self, APP_NAME, "Couldn't save %s:\n%s" % (path, err))
 
-    def show_switch(self, switch_id):
-        """The Switches tab, on this switch's ports and VLANs."""
+    def show_switch(self, switch_id, port=None):
+        """The Switches tab, on this switch's ports and VLANs (and on one port, picked out in
+        the table and on the front panel)."""
         self.switches_page.show_switch(switch_id)
         self.tabs.setCurrentWidget(self.switches_page)
         self.select("hub", switch_id)
+        if port is not None:
+            QTimer.singleShot(0, lambda: self.switches_page.select_port(port))
 
     # --- your own labels for devices -------------------------------------------------------
 
@@ -1549,13 +1623,13 @@ class MainWindow(QMainWindow):
             for ip in ips:
                 menu.addAction("Open Web Page (%s)" % ip, lambda ip=ip: self._open_web(ip))
         menu.addSeparator()
-        on_map = menu.addAction("Show on Map", lambda: (self.tabs.setCurrentWidget(self.view),
-                                                        self.select("device", device_id, True)))
+        on_map = menu.addAction("Show on Map", lambda: self.show_on_map(device_id))
         on_map.setEnabled(device_id in self.view.map.rows or device_id in self.view.map.hubs)
         menu.addAction("Show in Devices", lambda: self._show_in_devices(device_id))
         if d["attachments"]:
             menu.addAction("Show Its Switch Port", lambda: self.show_switch(
-                topology.primary_attachment(d)["switch"]))
+                topology.primary_attachment(d)["switch"],
+                topology.primary_attachment(d).get("if")))
         return menu.exec(pos) if show else menu
 
     def _device_dropped(self, device_id, hub_id):
@@ -1569,14 +1643,24 @@ class MainWindow(QMainWindow):
             self.mode_label.setText("Drop a device on a router, access point or unmanaged "
                                     "switch to put it there")
 
+    def show_on_map(self, device_id):
+        """The map, centred on the device, which is selected and flashes a ring to be seen."""
+        self.tabs.setCurrentWidget(self.view)
+        self.select("device", device_id, True)
+        QTimer.singleShot(50, lambda: self.view.pulse(device_id))
+
     def _show_in_devices(self, device_id):
+        """Devices, with the device's row selected, in view, and the table focused (so the
+        selection shows at full strength)."""
         self.search_field.clear()
         self.tabs.setCurrentIndex(1)
         for row in range(self.devices_proxy.rowCount()):
             index = self.devices_proxy.index(row, 0)
             if index.data(Qt.UserRole) == device_id:
                 self.devices_table.selectRow(row)
-                self.devices_table.scrollTo(index)
+                self.devices_table.scrollTo(index, QAbstractItemView.PositionAtCenter)
+                self.devices_table.setFocus()
+                self.select("device", device_id)
                 break
 
     def _hub_menu(self, hub_id, pos, show=True):
@@ -1793,7 +1877,8 @@ class MainWindow(QMainWindow):
         self.routing_view.set_filter(text if page == "Flows" else "")
         self.connections_page.canvas.set_filter(text if page == "Connections" else "")
         self.log_page.set_filter(text if page == "Log" else "")
-        if page == "Log":
+        self.clock_page.set_filter(text if page == "Clock" else "")
+        if page in ("Log", "Clock"):
             self.search_count.setText("")
             return
         if page in ("Devices", "Flows", "Connections"):
@@ -1814,7 +1899,7 @@ class MainWindow(QMainWindow):
         away on every page, as on the map."""
         self.connections_page.canvas.backgroundClicked.connect(self._clicked_off)
         self.click_off_views = [self.devices_table, self.routing_view]
-        for page in (self.switches_page, self.log_page):
+        for page in (self.switches_page, self.log_page, self.clock_page):
             self.click_off_views += page.findChildren(QTableView)
         for view in self.click_off_views:
             view.viewport().installEventFilter(self)
@@ -2158,7 +2243,7 @@ class MainWindow(QMainWindow):
         import base64
         return {"state": base64.b64encode(bytes(self.saveState(STATE_VERSION))).decode(),
                 "status": self.status_dock.isVisible(),
-                "details": self.details_dock.isVisible(),
+                "details": not self.details_user_hidden,
                 "page": PAGES[self.tabs.currentIndex()], "network": self.network_view,
                 "audio_only": self.act_audio.isChecked(),
                 "labels": self.act_labels.isChecked()}
@@ -2197,6 +2282,7 @@ class MainWindow(QMainWindow):
                 pass
         self.status_dock.setVisible(space.get("status", True))
         self.details_dock.setVisible(space.get("details", True))
+        self._details_by_user(space.get("details", True))
         for dock in (self.status_dock, self.details_dock):
             dock.setFloating(False)
         page = space.get("page", 0)  # a page's name (older workspaces: its number)
@@ -2301,6 +2387,22 @@ class MainWindow(QMainWindow):
                                               "PNG pictures (*.png)")
         if path:
             render_scene(self.view.map).save(path)
+
+    def show_errors(self):
+        """The Errors window: every problem in full, beside the map; it follows each scan."""
+        if self.errors_window is None:
+            self.errors_window = errorswindow.ErrorsWindow(self)
+            self.errors_window.activated.connect(self._issue_clicked)
+            self.errors_window.showInLog.connect(self.errors_in_log)
+        self.errors_window.show_model(self.model)
+        self.errors_window.show()
+        self.errors_window.raise_()
+        self.errors_window.activateWindow()
+
+    def errors_in_log(self):
+        """The Log, showing errors and warnings only."""
+        self.tabs.setCurrentWidget(self.log_page)
+        self.log_page.show_box.setCurrentIndex(1)
 
     def show_log(self):
         dialog = QDialog(self)
