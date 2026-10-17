@@ -109,20 +109,14 @@ class LogPage(QWidget):
     def set_entries(self, entries):
         self.entries = list(entries)
         self.model.removeRows(0, self.model.rowCount())
-        for e in reversed(self.entries):  # newest first
-            self.model.appendRow(self._row(e))
+        # Newest first; what one scan logged stays in its own order (a heading over its lines).
+        for i in sorted(range(len(self.entries)), key=lambda i: (-self.entries[i]["time"], i)):
+            self.model.appendRow(self._row(self.entries[i]))
         self._fit()
 
     def add(self, new):
-        """New entries (oldest first): shown at the top."""
-        for e in new:
-            self.entries.append(e)
-            self.model.insertRow(0, self._row(e))
-        extra = len(self.entries) - eventlog.LIMIT
-        if extra > 0:
-            self.entries = self.entries[extra:]
-            self.model.removeRows(self.model.rowCount() - extra, extra)
-        self._fit()
+        """New entries (in the order they happened or read)."""
+        self.set_entries(eventlog.keep(self.entries + list(new)))
 
     def clear(self):
         self.set_entries([])

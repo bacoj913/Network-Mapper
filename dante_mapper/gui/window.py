@@ -310,7 +310,7 @@ class MainWindow(QMainWindow):
         self.resize(1440, 900)
         self._build()
         self.engineReady.connect(self._engine_ready)
-        self.flashDone.connect(lambda message: self.details.show_note(message))
+        self.flashDone.connect(self._flash_done)
         self.routeDone.connect(self._route_done)
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.poll)
@@ -406,6 +406,8 @@ class MainWindow(QMainWindow):
             saved = []
         self.log_page.set_entries(saved if isinstance(saved, list) else [])
         self.log_last = None  # the map the log last compared with
+        self.scanner_seen = set()  # the scanner's warnings logged this session
+        self.log_rescan = False
 
         # The pages; the toolbar's segmented control switches between them (no tab bar).
         self.tabs = QTabWidget()
@@ -523,7 +525,8 @@ class MainWindow(QMainWindow):
 
     def _actions(self):
         a = self._action
-        self.act_rescan = a("Rescan", self.rescan, QKeySequence.Refresh, tip="Scan again (F5)")
+        self.act_rescan = a("Rescan", self.manual_rescan, QKeySequence.Refresh,
+                            tip="Scan again (F5)")
         # The sidebar, shown and hidden like Finder's and Mail's (⌃⌘S on a Mac).
         self.act_sidebar = self.status_dock.toggleViewAction()
         self.act_sidebar.setText("Sidebar")
@@ -888,6 +891,16 @@ class MainWindow(QMainWindow):
         self.act_avb_setup.setEnabled(not engine.bpf_ready())
         self.act_avb_remove.setVisible(installed)
 
+    def manual_rescan(self):
+        """Rescan, asked for (the button, F5): the Log says so, and what it found."""
+        self.log_rescan = True
+        self.rescan()
+
+    def _flash_done(self, message):
+        self.details.show_note(message)
+        self.log_page.add([eventlog.entry("info", "Flash", message)])
+        self._save_event_log()
+
     def rescan(self):
         if not self.engine:
             return
@@ -924,7 +937,7 @@ class MainWindow(QMainWindow):
             self.scan_label.setText(self._summary(status["model"]))
         if status.get("generation") != self.generation and status.get("model"):
             self.generation = status["generation"]
-            self.log_scan(status["model"])
+            self.log_scan(status["model"], status.get("log") or [])
             self.set_model(status["model"])
 
     # --- network card and connection (bottom left) ------------------------------------------
@@ -1331,13 +1344,34 @@ class MainWindow(QMainWindow):
 
     # --- the event log -----------------------------------------------------------------------
 
-    def log_scan(self, model):
-        """A new scan: what changed since the last one, into the Log."""
+    def log_scan(self, model, scanner_lines=()):
+        """A new scan into the Log: what changed since the scan before (on the first scan
+        since the app started, since the last one it saw, even in an earlier session), the
+        scanner's own warnings, and a line for a rescan you asked for."""
         if self.log_last is not None and \
                 self.log_last.get("generated") == model.get("generated"):
             return
-        new = eventlog.changes(self.log_last, model)
+        new = eventlog.scanner_entries(scanner_lines, self.scanner_seen, model.get("generated"))
+        before = self.log_last
+        if before is None:  # the first scan this session: compare with the last session's
+            try:
+                before = json.loads(self.settings.value("log_last_model", "") or "null")
+            except ValueError:
+                before = None
+            if before:
+                new.append(eventlog.entry(
+                    "info", "Scan", "Scanned: %s. Since %s:" % (
+                        eventlog.summary(model), time.strftime(
+                            "%d %b %H:%M", time.localtime(before.get("generated") or 0))),
+                    when=model.get("generated")))
+        elif getattr(self, "log_rescan", False):
+            new.append(eventlog.entry("info", "Scan", "Rescanned: %s" % eventlog.summary(model),
+                                      when=model.get("generated")))
+        self.log_rescan = False
+        new += eventlog.changes(before, model)
         self.log_last = model
+        if not self.source:  # a live scan: what the next session compares with
+            self.settings.setValue("log_last_model", json.dumps(eventlog.compact(model)))
         if new:
             self.log_page.add(new)
             self._save_event_log()
@@ -1995,6 +2029,8 @@ class MainWindow(QMainWindow):
             self.options["load"] = None
             saved = {k: v for k, v in self.options.items() if k not in ("demo", "load")}
             self.settings.setValue("options", json.dumps(saved))
+            self.log_page.add([eventlog.entry("info", "Settings", "Scan settings changed")])
+            self._save_event_log()
             self.iface_box.clear()  # show the card chosen there
             self._refresh_interfaces()
             self.rescan()

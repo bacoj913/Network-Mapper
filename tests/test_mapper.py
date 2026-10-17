@@ -1,6 +1,7 @@
 """Tests for the Dante mapper: cd dante-mapper && python3 -m unittest discover tests"""
 
 import copy
+import json
 import os
 import socket
 import struct
@@ -912,9 +913,30 @@ class EventLogTest(unittest.TestCase):
 
     def test_first_scan_lists_the_problems(self):
         entries = eventlog.changes(None, self.before)
-        self.assertTrue(entries[0]["text"].startswith("First scan: 19 devices"))
-        self.assertEqual(len(entries), 1 + len(self.before["issues"]))
+        self.assertTrue(entries[0]["text"].startswith("Scanned: 19 devices"))
+        found = [e for e in entries if e["text"].startswith("Found")]
+        self.assertEqual(len(found), 18)  # every device but this computer
+        self.assertIn("Found (Amplifier · 192.168.10.34)",
+                      [e["text"] for e in found if e["source"] == "AMP-FILL"])
         self.assertIn("error", [e["severity"] for e in entries])
+
+    def test_since_last_session(self):
+        # Kept between runs as compact(): the next session's first scan compares with it.
+        saved = json.loads(json.dumps(eventlog.compact(self.before)))
+        self.assertEqual(eventlog.changes(saved, self.copy(self.before)), [])
+        after = self.copy(self.before)
+        after["devices"] = [d for d in after["devices"] if d["name"] != "TALKBACK"]
+        texts = [e["text"] for e in eventlog.changes(saved, after)]
+        self.assertEqual(texts, ["Went offline (Adapter · 192.168.10.60)"])
+
+    def test_scanner_warnings_once(self):
+        seen = set()
+        lines = ["Scanning on en0", "  Switch 10.0.0.2: no answer", "  Dante devices: 4",
+                 "  AVB: en0: pcap: permission denied"]
+        texts = [e["text"] for e in eventlog.scanner_entries(lines, seen)]
+        self.assertEqual(texts, ["Switch 10.0.0.2: no answer",
+                                 "AVB: en0: pcap: permission denied"])
+        self.assertEqual(eventlog.scanner_entries(lines, seen), [])
 
     def test_nothing_changed_nothing_logged(self):
         self.assertEqual(eventlog.changes(self.before, self.copy(self.before)), [])
@@ -927,7 +949,8 @@ class EventLogTest(unittest.TestCase):
         fixed = after["issues"].pop(0)
         after["clock"]["leaders"] = [dict(after["clock"]["leaders"][0], device="dev-stagebox-1")]
         by_text = {e["text"]: e for e in eventlog.changes(self.before, after)}
-        self.assertEqual(by_text["Went offline"]["source"], "RECORD-PC")
+        offline = next(t for t in by_text if t.startswith("Went offline"))
+        self.assertEqual(by_text[offline]["source"], "RECORD-PC")
         self.assertEqual(by_text["Cleared: " + fixed["text"]]["severity"], "ok")
         port = next(t for t in by_text if "new input errors" in t)
         self.assertEqual(port, "10 new input errors (1352 in all) · AMP-FILL")

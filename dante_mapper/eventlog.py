@@ -129,6 +129,50 @@ def _avb_changes(old_device, device, add):
             device=device["id"])
 
 
+def summary(model):
+    return "%d devices, %d switches, %d flows" % (len(model["devices"]), len(model["switches"]),
+                                                  len(model["flows"]))
+
+
+def _about(device):
+    """" (Amplifier, 192.168.10.31)": what a device is and where, for a log entry."""
+    parts = [x for x in (device.get("role"), ", ".join(device.get("ips") or [])) if x]
+    return " (%s)" % " · ".join(parts) if parts else ""
+
+
+def compact(model):
+    """What changes() needs of a map to compare a later one with: kept between runs, so the
+    first scan after starting the app logs what changed while it was closed."""
+    return {
+        "generated": model.get("generated"),
+        "devices": [{k: d.get(k) for k in ("id", "name", "kind", "role", "ips")} |
+                    ({"avb": {"counters": (d.get("avb") or {}).get("counters")}}
+                     if d.get("avb") else {}) for d in model["devices"]],
+        "switches": [{"id": s["id"], "name": s["name"], "ip": s.get("ip"), "ports": {
+            key: {k: p.get(k) for k in ("name", "in_errors", "out_discards")}
+            for key, p in (s.get("ports") or {}).items()}} for s in model["switches"]],
+        "issues": model["issues"],
+        "clock": {"leaders": (model.get("clock") or {}).get("leaders") or []},
+        "flows": [],
+    }
+
+
+SCANNER_TROUBLE = re.compile(r"failed|error|not searched|timed? ?out|denied|no answer|"
+                             r"refused|unreachable|^\s*AVB: |^\s*Switch [^:]+: |names: ", re.I)
+
+
+def scanner_entries(lines, seen, when=None):
+    """The scanner's own warnings (a switch not answering, AVB not searched, a cable test
+    failing) among its progress lines, each once: `seen` is the set of lines logged before."""
+    out = []
+    for line in lines:
+        text = line.strip()
+        if text and text not in seen and SCANNER_TROUBLE.search(text):
+            seen.add(text)
+            out.append(entry("warning", "Scanner", text, when=when))
+    return out
+
+
 def changes(old, new, when=None):
     """The entries for going from map `old` (None for the first scan) to map `new`."""
     when = when if when is not None else (new.get("generated") or time.time())
@@ -138,9 +182,14 @@ def changes(old, new, when=None):
     def add(*args, **kwargs):
         out.append(entry(*args, when=when, **kwargs))
 
-    if old is None:
-        add("info", "Scan", "First scan: %d devices, %d switches, %d flows"
-            % (len(new["devices"]), len(new["switches"]), len(new["flows"])))
+    if old is None:  # nothing to compare with: what's there, device by device
+        add("info", "Scan", "Scanned: %s" % summary(new))
+        for d in sorted(new["devices"], key=lambda d: d["name"].lower()):
+            if d["kind"] != "self":
+                add("info", d["name"], "Found%s" % _about(d), device=d["id"])
+        for sw in sorted(new["switches"], key=lambda s: s["name"].lower()):
+            add("info", sw["name"], "Switch answering (%s)" % (sw.get("ip") or "?"),
+                switch=sw["id"])
         for issue in new["issues"]:
             add(issue["severity"], _source(issue, devices, switches), issue["text"],
                 device=issue.get("device"), switch=issue.get("switch"))
@@ -149,12 +198,14 @@ def changes(old, new, when=None):
     old_devices, old_switches = _names(old)
 
     # Devices and switches gone, and back
+    old_by = {d["id"]: d for d in old["devices"]}
+    new_by = {d["id"]: d for d in new["devices"]}
     for dev_id, name in old_devices.items():
-        if dev_id not in devices:
-            add("warning", name, "Went offline", device=dev_id)
+        if dev_id not in devices and old_by[dev_id].get("kind") != "self":
+            add("warning", name, "Went offline%s" % _about(old_by[dev_id]), device=dev_id)
     for dev_id, name in devices.items():
-        if dev_id not in old_devices:
-            add("info", name, "Online", device=dev_id)
+        if dev_id not in old_devices and new_by[dev_id].get("kind") != "self":
+            add("info", name, "Online%s" % _about(new_by[dev_id]), device=dev_id)
     for sw_id, name in old_switches.items():
         if sw_id not in switches:
             add("error", name, "Switch stopped answering", switch=sw_id)
