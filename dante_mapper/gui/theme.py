@@ -165,6 +165,7 @@ QToolButton[segment="true"]#last { border-top-right-radius: 5px;
 QToolButton[segment="true"]:hover { background: %(row_hover)s; }
 QToolButton[segment="true"]:checked { background: %(accent)s; color: %(accent_text)s;
     border-color: %(accent)s; }
+QToolButton[segment="true"]:disabled { color: %(faint)s; background: %(window)s; }
 QLabel#emptyTitle { color: %(text)s; font-size: 17px; font-weight: 600; }
 QLabel#emptyDetail { color: %(muted)s; }
 """ % dict(c, down_arrow=icons.image_file("down", c["muted"]),

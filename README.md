@@ -201,7 +201,8 @@ setting, an amplifier or a switch's configuration.
 - **Redundant networks (Dante and Milan primary / secondary):** give the laptop a network card
   on each network, and add both networks' switches. The secondary is the card on 172.31.x
   (Dante's default secondary range), or the one chosen in Scan Settings (`--secondary`). The
-  map then has **Primary | Secondary | Both** at its top left; Devices gets a Secondary column
+  map has **Primary | Secondary | Both** at its top left (always there: without a secondary
+  network, Secondary and Both are greyed out and say why); Devices gets a Secondary column
   and Details shows each port's network. Status warns when the two networks are cabled
   together or meet on one switch (on the same VLAN), when a Milan device with redundancy is
   seen on one network only, when a device is on the secondary only, and lists the devices on
