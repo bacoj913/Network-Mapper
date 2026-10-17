@@ -722,8 +722,7 @@ class MainWindow(QMainWindow):
             button.setCheckable(True)
             button.setChecked(i == 0)
             button.setFocusPolicy(Qt.NoFocus)
-            button.setToolTip("%s (%s+%d)" % (name, "⌘" if sys.platform == "darwin" else
-                                              "Ctrl", i + 1))
+            # No tooltip: it pops up over the page; View lists the ⌘1–6 shortcuts.
             button.setObjectName(("first" if i == 0 else "last" if i == len(PAGES) - 1
                                   else "middle"))
             self.page_group.addButton(button, i)
