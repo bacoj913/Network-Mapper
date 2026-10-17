@@ -109,7 +109,8 @@ class LogPage(QWidget):
 
     def set_entries(self, entries):
         self.entries = list(entries)
-        self.model.removeRows(0, self.model.rowCount())
+        while self.model.rowCount():  # (see widgets.empty_model)
+            self.model.takeRow(self.model.rowCount() - 1)
         # Newest first; what one scan logged stays in its own order (a heading over its lines).
         for i in sorted(range(len(self.entries)), key=lambda i: (-self.entries[i]["time"], i)):
             self.model.appendRow(self._row(self.entries[i]))

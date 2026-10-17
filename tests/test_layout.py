@@ -123,9 +123,10 @@ class LayoutTest(unittest.TestCase):
 
     def test_switch_links_are_labelled(self):
         lay = layout.build(topology.build(demo.raw()))  # a link on each network
-        # Switch to switch, on each network; and the port the router is on.
+        # Switch to switch, on each network (and SW-STAGE to SW-MON); and the router's port.
         self.assertEqual(sorted(lb["text"] for lb in lay.labels),
-                         ["Port 8  ·  1 Gb/s"] + ["Port 9 ↔ Port 9  ·  1 Gb/s"] * 2)
+                         ["Port 10 ↔ Port 10  ·  1 Gb/s", "Port 8  ·  1 Gb/s"] +
+                         ["Port 9 ↔ Port 9  ·  1 Gb/s"] * 2)
 
     def test_empty(self):
         model = topology.build(demo.raw())

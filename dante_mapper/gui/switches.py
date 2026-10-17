@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QAbstractScrollArea, QComboBox
 
 from .. import layout as L, topology
 from . import theme
-from .widgets import EmptyState
+from .widgets import EmptyState, empty_model
 
 PORT_COLUMNS = ["Port", "Connected to", "Link", "Mode", "Native", "Tagged", "LAG", "PoE",
                 "Cable", "Flow ctl", "Errors", "Drops"]
@@ -176,8 +176,8 @@ class SwitchesPage(QWidget):
 
     def _picked(self, *_args):
         sw = self.current()
-        self.ports_model.clear()
-        self.vlans_model.clear()
+        empty_model(self.ports_model)
+        empty_model(self.vlans_model)
         self.ports_model.setHorizontalHeaderLabels(PORT_COLUMNS)
         self.vlans_model.setHorizontalHeaderLabels(VLAN_COLUMNS)
         if not sw:

@@ -32,7 +32,8 @@ def _rx(names_and_sources, status=0x0009):
     return channels
 
 
-def _device(name, ip, mac, mf, model, tx, rx, rx_channels=(), rate=48000):
+# The demo show runs at 96 kHz (TALKBACK, at 44.1, is the odd one out).
+def _device(name, ip, mac, mf, model, tx, rx, rx_channels=(), rate=96000):
     dante_id = mac.replace(":", "")
     dante_id = dante_id[:6] + "fffe" + dante_id[6:]
     return {
@@ -51,6 +52,29 @@ def _device(name, ip, mac, mf, model, tx, rx, rx_channels=(), rate=48000):
 
 
 VLAN_NAMES = {1: "default", 10: "DANTE", 20: "CONTROL", 99: "OFFICE"}
+
+# SW-MON's ports: monitor world and delays, Dante (Audinate's MAC prefix, as on most Dante
+# cards) and Milan / AVB (each maker's own prefix).
+SHOWCASE_PORTS = {
+    1: "00:1d:c1:11:00:11",  # MON-DESK (Allen & Heath dLive)
+    2: "00:1d:c1:21:00:21",  # RIO-SR (Yamaha Rio1608-D2)
+    3: "00:1d:c1:22:00:22",  # REDNET-A16R (Focusrite)
+    4: "00:1d:c1:35:00:35",  # DS10-DELAYS (d&b DS10)
+    5: "00:1d:c1:40:00:40",  # ULXD-RX (Shure)
+    6: "00:1d:c1:41:00:41",  # EW-DX-RX (Sennheiser)
+    7: "00:1b:92:00:00:73",  # LA12X-SIDEFILL (L-Acoustics, Milan)
+    8: "00:1b:92:00:00:74",  # LA7.16-FRONTFILL (L-Acoustics, Milan)
+    9: "00:1b:92:00:00:75",  # P1-PROCESSOR (L-Acoustics, Milan)
+    11: "3c:c0:c6:00:00:76",  # D80-DELAY (d&b audiotechnik, Milan)
+    12: "00:1c:ab:00:00:77",  # GALAXY-816 (Meyer Sound, Milan)
+    13: "00:01:f2:00:00:78",  # MOTU-8A (MOTU, AVB)
+}
+
+
+def _bound(listener, talker, talker_uid):
+    """An AVB listener stream bound to a talker's stream."""
+    return {"listener_unique_id": listener, "talker": talker, "talker_unique_id": talker_uid,
+            "connected": True, "status": 0}
 
 
 def _config(switch, model, access, trunk, querier, poe):
@@ -91,7 +115,8 @@ def _config(switch, model, access, trunk, querier, poe):
     switch["igmp"] = {"snooping": True, "proxy_querier": True, "querier": bool(querier),
                       "querier_version": 2, "querier_address": address}
     switch["poe"] = {"power_w": poe[0], "used_w": poe[1]}
-    location = {"SW-FOH": "FOH rack", "SW-STAGE": "Stage left rack"}.get(switch["name"], "")
+    location = {"SW-FOH": "FOH rack", "SW-STAGE": "Stage left rack",
+                "SW-MON": "Monitor world"}.get(switch["name"], "")
     switch["info"] = {"uptime": "12d 4h 31m", "location": location, "contact": "",
                       "vendor": "Netgear", "model": model, "firmware": "13.0.5.16"}
 
@@ -122,6 +147,23 @@ def raw():
     }
     for name, device in amps:
         devices[name.lower() + ".local"] = device
+    # Monitor world and delays, on SW-MON: common Dante gear (Yamaha, Focusrite, d&b, Shure,
+    # Sennheiser, Allen & Heath), each recognised by its maker and model.
+    for name, ip, mac, mf, model, tx, rx, rx_channels in [
+        ("MON-DESK", "192.168.10.11", "00:1d:c1:11:00:11", "Allen & Heath", "dLive S5000", 64,
+         64, _rx([("Ch %d" % i, "%02d@STAGEBOX-1" % i) for i in range(1, 9)])),
+        ("RIO-SR", "192.168.10.21", "00:1d:c1:21:00:21", "Yamaha", "Rio1608-D2", 16, 8,
+         _rx([("Out %d" % i, "MON%d@FOH-CONSOLE" % i) for i in range(1, 5)])),
+        ("REDNET-A16R", "192.168.10.22", "00:1d:c1:22:00:22", "Focusrite", "RedNet A16R MkII",
+         16, 16, _rx([("Out %d" % i, "%02d@STAGEBOX-1" % i) for i in range(1, 5)])),
+        ("DS10-DELAYS", "192.168.10.35", "00:1d:c1:35:00:35", "d&b audiotechnik", "DS10", 0, 4,
+         _rx([("In 1", "L@FOH-CONSOLE"), ("In 2", "R@FOH-CONSOLE")])),
+        ("ULXD-RX", "192.168.10.40", "00:1d:c1:40:00:40", "Shure", "ULXD4Q", 4, 0, ()),
+        ("EW-DX-RX", "192.168.10.41", "00:1d:c1:41:00:41", "Sennheiser", "EW-DX EM 4 DANTE",
+         4, 0, ()),
+    ]:
+        devices[name.lower() + ".local"] = _device(name, ip, mac, mf, model, tx, rx,
+                                                   rx_channels)
 
     def ports(n, speed=1000, slow=()):
         return {i: {"name": "Gi1/0/%d" % i, "speed": 100 if i in slow else speed, "up": True,
@@ -152,12 +194,30 @@ def raw():
         "lldp": [{"local_if": 9, "chassis": "00:11:22:00:00:02", "port": "Gi1/0/9",
                   "sys_name": "SW-FOH", "addresses": ["192.168.10.2"]}],
     }
+    mon = {
+        "ip": "192.168.10.4", "name": "SW-MON", "descr": "Managed gigabit switch",
+        "mac": "00:11:22:00:00:04", "ports": ports(16), "fdb": {
+            **{mac: port for port, mac in SHOWCASE_PORTS.items()},
+            "00:11:22:00:00:03": 10, "00:11:22:00:00:02": 10, SELF_MAC: 10,
+            "00:1d:c1:10:00:10": 10, "00:1d:c1:20:00:20": 10,
+        },
+        "lldp": [{"local_if": 10, "chassis": "00:11:22:00:00:03", "port": "Gi1/0/10",
+                  "sys_name": "SW-STAGE", "addresses": ["192.168.10.3"]}],
+    }
+    stage["lldp"].append({"local_if": 10, "chassis": "00:11:22:00:00:04", "port": "Gi1/0/10",
+                          "sys_name": "SW-MON", "addresses": ["192.168.10.4"]})
+    for mac in list(SHOWCASE_PORTS.values()) + ["00:11:22:00:00:04"]:
+        stage["fdb"][mac] = 10
+        foh["fdb"][mac] = 9
     stage["ports"][6]["in_errors"] = 1342
     # Their configuration: Netgear M4250s with Dante on VLAN 10, control on 20, office on 99.
     _config(foh, "M4250-10G2F-PoE+", access={10: (1, 2, 3, 4, 5, 6, 7), 20: (10,), 99: (8,)},
             trunk={9: (10, 20, 99)}, querier=(10,), poe=(125, 38))
     _config(stage, "M4250-10G2XF-PoE+", access={10: (1, 2, 3, 4, 5, 6, 7, 8)},
-            trunk={9: (10, 20)}, querier=(), poe=(240, 61))
+            trunk={9: (10, 20), 10: (10, 20)}, querier=(), poe=(240, 61))
+    _config(mon, "M4250-16G2F-PoE+", access={10: (1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 13)},
+            trunk={10: (10, 20)}, querier=(), poe=(125, 22))
+    mon["ports"][10]["alias"] = stage["ports"][10]["alias"] = "Uplink STAGE-MON"
     foh["ports"][10]["alias"] = "Talkback (moved to control VLAN)"
     foh["ports"][9]["alias"] = stage["ports"][9]["alias"] = "Uplink FOH-STAGE"
     foh["ports"][5]["out_discards"] = 214
@@ -187,7 +247,8 @@ def raw():
                      "boundary": False, "preferred": True, "stratum": 2, "steps_removed": 0}],
         "followers": {mac: {"version": 1, "domain": "_DFLT", "ip": None} for mac in (
             "00:1d:c1:20:00:20", "00:1d:c1:31:00:01", "00:1d:c1:31:00:02", "00:1d:c1:31:00:03",
-            "00:1d:c1:31:00:04", "00:1d:c1:50:00:50", "00:1d:c1:60:00:60")},
+            "00:1d:c1:31:00:04", "00:1d:c1:50:00:50", "00:1d:c1:60:00:60",
+            *[m for m in SHOWCASE_PORTS.values() if m.startswith("00:1d:c1")])},
     }
     gm = "001122fffe000003"  # SW-STAGE is an AVB switch and the gPTP grandmaster
 
@@ -206,18 +267,20 @@ def raw():
                 "interfaces": {i: dict(link) for i in range(2 if redundant else 1)},
                 "clock": {"locked": 1, "unlocked": 0}}
 
-    def entity(entity_id, mac, name, talkers, listeners, milan, rx=(), **errors):
+    def entity(entity_id, mac, name, talkers, listeners, milan, rx=(), vendor=None, model=None,
+               redundant=False, **errors):
         return {
-            "entity_id": entity_id, "entity_model_id": "001b920000000001", "mac": mac,
+            "entity_id": entity_id, "entity_model_id": mac.replace(":", "")[:6] + "0000000001",
+            "mac": mac, "vendor_name": vendor, "model_name": model,
             "capabilities": 0xC588, "talker_streams": talkers, "listener_streams": listeners,
             "controller": False, "gptp_grandmaster": gm,
             "gptp_grandmaster_mac": "00:11:22:00:00:03", "gptp_domain": 0,
             "identify_control_index": 0, "entity_name": name, "firmware_version": "3.1.4",
             "group_name": "STAGE", "serial_number": "SN" + entity_id[-4:],
-            "milan": {"protocol_version": 1, "features": 1, "redundancy": True,
+            "milan": {"protocol_version": 1, "features": 1, "redundancy": redundant,
                       "certification": "1.2.0.0"} if milan else None,
             "rx_streams": list(rx), "errors": [], "interface": "en0",
-            "counters": counters(listeners, milan, **errors),
+            "counters": counters(listeners, redundant, **errors),
         }
 
     avb = {"entities": [
@@ -226,14 +289,28 @@ def raw():
              "connected": True, "status": 0},
             {"listener_unique_id": 1, "talker": "001b92fffe000072", "talker_unique_id": 1,
              "connected": True, "status": 0}],
-            stream1={"seq_num_mismatch": 14, "late_timestamp": 3}),
-        entity("001b92fffe000072", "00:1b:92:00:00:72", "AVB-STAGEBOX", 2, 1, False),
+            vendor="L-Acoustics", model="LA4X", redundant=True, stream1={"seq_num_mismatch": 14, "late_timestamp": 3}),
+        entity("001b92fffe000072", "00:1b:92:00:00:72", "AVB-STAGEBOX", 2, 1, False,
+               vendor="PreSonus", model="NSB 16.8"),
+        # Monitor world and delays on SW-MON: common Milan / AVB gear.
+        entity("001b92fffe000073", "00:1b:92:00:00:73", "LA12X-SIDEFILL", 0, 1, True, [
+            _bound(0, "001b92fffe000072", 0)], vendor="L-Acoustics", model="LA12X"),
+        entity("001b92fffe000074", "00:1b:92:00:00:74", "LA7.16-FRONTFILL", 0, 1, True, [
+            _bound(0, "001b92fffe000075", 0)], vendor="L-Acoustics", model="LA7.16i"),
+        entity("001b92fffe000075", "00:1b:92:00:00:75", "P1-PROCESSOR", 2, 1, True, [
+            _bound(0, "001b92fffe000072", 1)], vendor="L-Acoustics", model="P1"),
+        entity("3cc0c6fffe000076", "3c:c0:c6:00:00:76", "D80-DELAY", 0, 1, True, [
+            _bound(0, "001b92fffe000075", 1)], vendor="d&b audiotechnik", model="D80"),
+        entity("001cabfffe000077", "00:1c:ab:00:00:77", "GALAXY-816", 2, 1, True, [
+            _bound(0, "001b92fffe000072", 0)], vendor="Meyer Sound", model="GALAXY 816"),
+        entity("0001f2fffe000078", "00:01:f2:00:00:78", "MOTU-8A", 1, 1, False,
+               vendor="MOTU", model="8A"),
     ], "errors": []}
     arp = {"192.168.10.70": "00:50:c2:70:00:70"}
     arp.update({"192.168.1.%d" % (20 + n): "00:0c:29:00:00:%02x" % n for n in range(1, 8)})
     now = time.time()
     raw = {"interface": "192.168.10.99", "started": now, "finished": now, "devices": devices,
-            "unica": unica, "switches": [foh, stage], "switch_errors": {}, "clock": clock,
+            "unica": unica, "switches": [foh, stage, mon], "switch_errors": {}, "clock": clock,
             "arp": arp, "avb": avb,
             "interfaces": [{"name": "en0", "ip": "192.168.10.99", "netmask": "255.255.255.0",
                             "mac": SELF_MAC}],

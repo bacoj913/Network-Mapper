@@ -111,6 +111,8 @@ class AvbLoopbackTest(unittest.TestCase):
         self.assertEqual(amp["milan"]["certification"], "1.2.0.0")
         self.assertIsNone(entities["STAGEBOX-AVB"]["milan"])
         self.assertEqual((amp["firmware_version"], amp["serial_number"]), ("2.1.0", "SN1234"))
+        # Its maker and model, from its localized strings (LOCALE, then STRINGS).
+        self.assertEqual((amp["vendor_name"], amp["model_name"]), ("L-Acoustics", "LA7.16i"))
         self.assertEqual(amp["rx_streams"][0]["talker"], "001b92fffe0a0b0c")
         self.assertTrue(amp["rx_streams"][0]["connected"])
         self.assertIsNone(amp["rx_streams"][1]["talker"])
@@ -398,7 +400,7 @@ class HelperTest(unittest.TestCase):
     def test_scan_and_status(self):
         self.assertTrue(self.helper.alive())
         status = self.scanned()
-        self.assertEqual(len(status["model"]["devices"]), 19)
+        self.assertEqual(len(status["model"]["devices"]), 31)
         self.assertEqual(status["generation"], 1)
 
     def test_settings_reach_the_scanner(self):

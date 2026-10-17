@@ -17,7 +17,7 @@ from PySide6.QtWidgets import (QFrame, QGridLayout, QHBoxLayout, QLabel, QScroll
                                QVBoxLayout, QWidget)
 
 from . import theme
-from .widgets import EmptyState
+from .widgets import EmptyState, empty_model
 
 COLUMNS = ["Device", "Protocol", "Role", "Domain", "Leader / grandmaster", "Sample rate",
            "Media clock"]
@@ -91,7 +91,7 @@ class ClockPage(QWidget):
             if widget:
                 widget.hide()  # off the page now, not at the next idle
                 widget.deleteLater()
-        self.table_model.clear()
+        empty_model(self.table_model)
         self.table_model.setHorizontalHeaderLabels(COLUMNS)
         if not devices:
             self.problems.clear()

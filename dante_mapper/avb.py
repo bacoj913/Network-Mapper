@@ -51,6 +51,9 @@ CMD_SET_CONTROL = 0x0018
 CMD_GET_COUNTERS = 0x0029
 DESCRIPTOR_ENTITY = 0x0000
 DESCRIPTOR_STREAM_INPUT = 0x0005
+DESCRIPTOR_LOCALE = 0x000B
+DESCRIPTOR_STRINGS = 0x000C
+NO_STRING = 0xFFFF  # a localized string reference that names no string
 DESCRIPTOR_AVB_INTERFACE = 0x0009
 DESCRIPTOR_CONTROL = 0x001A
 DESCRIPTOR_CLOCK_DOMAIN = 0x0024
@@ -200,6 +203,9 @@ def parse_entity_descriptor(descriptor):
         raise AvbError("short ENTITY descriptor")
     return {
         "entity_name": _text(descriptor[48:112]),
+        # The maker's and model's names are references into the STRINGS descriptors.
+        "vendor_name_ref": struct.unpack(">H", descriptor[112:114])[0],
+        "model_name_ref": struct.unpack(">H", descriptor[114:116])[0],
         "firmware_version": _text(descriptor[116:180]),
         "group_name": _text(descriptor[180:244]),
         "serial_number": _text(descriptor[244:308]),
@@ -484,6 +490,43 @@ class Controller:
         # body: command_type(2) configuration(2) reserved(2) descriptor...
         return parse_entity_descriptor(body[6:])
 
+    def read_descriptor(self, entity, descriptor_type, index=0, configuration=0):
+        """A descriptor's bytes (after the read header), or None if the entity hasn't one."""
+        seq = self._next()
+        status, body = self._aecp(entity, read_descriptor_command(
+            bytes.fromhex(entity["entity_id"]), self.entity_id, seq, descriptor_type, index,
+            configuration), AECP_AEM_RESPONSE, seq)
+        return body[6:] if status == STATUS_SUCCESS else None
+
+    def read_string(self, entity, ref, configuration=0, base=None):
+        """A localized string (IEEE 1722.1 7.3.6): its reference picks one of the 7 strings in
+        a STRINGS descriptor, counted from the first locale's base. None if there's none."""
+        if ref is None or ref == NO_STRING:
+            return None
+        if base is None:
+            locale = self.read_descriptor(entity, DESCRIPTOR_LOCALE, 0, configuration)
+            base = struct.unpack(">H", locale[68:70])[0] if locale and len(locale) >= 70 \
+                else 0
+        strings = self.read_descriptor(entity, DESCRIPTOR_STRINGS, base + (ref >> 3),
+                                       configuration)
+        offset = 4 + (ref & 7) * 64
+        if not strings or len(strings) < offset + 64:
+            return None
+        return _text(strings[offset:offset + 64]) or None
+
+    def read_names(self, entity):
+        """The maker's and model's names the entity gives itself: {"vendor_name",
+        "model_name"} (either may be None)."""
+        configuration = entity.get("current_configuration", 0)
+        out = {}
+        for key, ref in (("vendor_name", entity.get("vendor_name_ref")),
+                         ("model_name", entity.get("model_name_ref"))):
+            try:
+                out[key] = self.read_string(entity, ref, configuration)
+            except AvbError:
+                out[key] = None
+        return out
+
     def milan_info(self, entity):
         seq = self._next()
         status, body = self._aecp(entity, milan_info_command(
@@ -587,6 +630,7 @@ def scan(interface, duration=3.0, log=None):
             if entity["capabilities"] & CAP_AEM_SUPPORTED:
                 try:
                     entity.update(controller.read_entity(entity))
+                    entity.update(controller.read_names(entity))
                 except AvbError as err:
                     entity["errors"].append(str(err))
             try:

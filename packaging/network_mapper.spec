@@ -22,6 +22,8 @@ a = Analysis(
         "__future__", "inspect", "typing", "textwrap", "keyword", "enum", "functools",
     ],
     excludes=["tkinter"],
+    # The makers' MAC prefixes (hosts.py reads it beside the package).
+    datas=[(os.path.join(ROOT, "dante_mapper", "data", "oui.txt.gz"), "dante_mapper/data")],
 )
 pyz = PYZ(a.pure)
 
