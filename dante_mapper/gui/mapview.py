@@ -194,6 +194,8 @@ class RowItem(QGraphicsItem):
         self.setToolTip(device_tooltip(device, tip_port, issues))
         if severity in ("error", "warning"):  # its light flashes, with every other
             Blinker.shared().tick.connect(self._blink)
+        self.setAcceptHoverEvents(True)
+        self.setCursor(Qt.PointingHandCursor)
 
     def _blink(self, _on):
         try:
@@ -218,8 +220,6 @@ class RowItem(QGraphicsItem):
         if self.severity == "warning" and not Blinker.shared().on:
             color.setAlpha(60)
         return color
-        self.setAcceptHoverEvents(True)
-        self.setCursor(Qt.PointingHandCursor)
 
     def boundingRect(self):
         return self.rect
