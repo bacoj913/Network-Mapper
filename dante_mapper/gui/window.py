@@ -34,7 +34,8 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QButtonGroup, QC
                                QWidget)
 
 from .. import __version__, engine, eventlog, layout as L, netif, routes, topology
-from . import connections, icons, logpage, mapview, routing, sidebar, switches, theme
+from . import (connections, errorswindow, icons, logpage, mapview, routing, sidebar, switches,
+               theme)
 
 APP_NAME = "Network Mapper"
 PAGES = ("Network", "Devices", "Flows", "Connections", "Switches", "Log")
@@ -429,6 +430,9 @@ class MainWindow(QMainWindow):
             lambda i: (self.tabs.setCurrentWidget(self.view), self.select("device", i, True)))
         self.sidebar.switchActivated.connect(self.show_switch)
         self.sidebar.groupChosen.connect(self.use_group)
+        self.sidebar.openErrors.connect(self.show_errors)
+        self.sidebar.errorsInLog.connect(self.errors_in_log)
+        self.errors_window = None
         self.sidebar.groupMenu.connect(self._group_menu)
         self.sidebar.deviceMenu.connect(self._device_menu)
         self.group = None  # the quick-select group shown, or None for every device
@@ -565,6 +569,9 @@ class MainWindow(QMainWindow):
                             tip="Give the selected device your own label (F2)")
         self.act_rename.setEnabled(False)
         self.act_log = a("Scan Log", self.show_log)
+        self.act_errors = a("Errors Window", self.show_errors, "Ctrl+Shift+E",
+                            tip="Every error in full, in a window of its own")
+        self.act_clear_log = a("Clear Log", lambda: self.log_page.clear())
         self.act_about = a("About Network Mapper", self.about)
         self.act_about.setMenuRole(QAction.AboutRole)
 
@@ -625,6 +632,7 @@ class MainWindow(QMainWindow):
             find.addAction(act)
         m.addSeparator()
         m.addAction(self.act_rename)
+        m.addAction(self.act_clear_log)
         m = bar.addMenu("&Scan")
         m.addAction(self.act_rescan)
         m.addAction(self.act_settings)
@@ -663,6 +671,7 @@ class MainWindow(QMainWindow):
         self.panels_menu = m
         m.addAction(self.act_sidebar)
         m.addAction(self.details_dock.toggleViewAction())
+        m.addAction(self.act_errors)
         self.toolbar_slot = m.addSeparator()
         m.addAction(self.act_full)
         m = bar.addMenu("&Window")
@@ -1121,7 +1130,10 @@ class MainWindow(QMainWindow):
                 return self.select("flow", i)
 
     def _fill_issues(self):
-        """The sidebar: problems, groups, devices by type, switches."""
+        """The sidebar: problems, groups, devices by type, switches (and the Errors window,
+        if it's open)."""
+        if self.errors_window is not None and self.errors_window.isVisible():
+            self.errors_window.show_model(self.model)
         self.sidebar.show_model(
             self.model, self._severity(),
             lambda d: d.get("role") or KIND_NAMES.get(d["kind"], "Other"),
@@ -2295,6 +2307,22 @@ class MainWindow(QMainWindow):
                                               "PNG pictures (*.png)")
         if path:
             render_scene(self.view.map).save(path)
+
+    def show_errors(self):
+        """The Errors window: every problem in full, beside the map; it follows each scan."""
+        if self.errors_window is None:
+            self.errors_window = errorswindow.ErrorsWindow(self)
+            self.errors_window.activated.connect(self._issue_clicked)
+            self.errors_window.showInLog.connect(self.errors_in_log)
+        self.errors_window.show_model(self.model)
+        self.errors_window.show()
+        self.errors_window.raise_()
+        self.errors_window.activateWindow()
+
+    def errors_in_log(self):
+        """The Log, showing errors and warnings only."""
+        self.tabs.setCurrentWidget(self.log_page)
+        self.log_page.show_box.setCurrentIndex(1)
 
     def show_log(self):
         dialog = QDialog(self)

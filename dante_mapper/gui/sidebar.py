@@ -28,6 +28,8 @@ ALL = "All Devices"
 
 class Sidebar(QTreeWidget):
     issueActivated = Signal(object, object)  # device id, switch id
+    openErrors = Signal()  # every error in full, in a window of its own
+    errorsInLog = Signal()
     deviceActivated = Signal(str)
     switchActivated = Signal(str)
     groupChosen = Signal(object)  # a group's name, or None for every device
@@ -51,6 +53,8 @@ class Sidebar(QTreeWidget):
         self.setContextMenuPolicy(Qt.CustomContextMenu)
         self.customContextMenuRequested.connect(self._menu)
         self.itemClicked.connect(self._clicked)
+        self.itemDoubleClicked.connect(  # an error in full: the Errors window
+            lambda item, _c: item.data(0, KIND_ROLE) == "issue" and self.openErrors.emit())
         self.itemExpanded.connect(self._remember)
         self.itemCollapsed.connect(self._remember)
         self.settings = QSettings()
@@ -205,9 +209,13 @@ class Sidebar(QTreeWidget):
             self.groupMenu.emit(item.data(0, ID_ROLE) if kind == "group" else None, where)
         elif kind == "device":
             self.deviceMenu.emit(item.data(0, ID_ROLE), where)
-        elif kind == "issue":
+        elif kind == "issue" or (kind == "section" and item.data(0, ID_ROLE) == "problems"):
             menu = QMenu(self)
-            menu.addAction("Copy", lambda: self._copy(item.text(0)))
+            menu.addAction("Open Errors Window", self.openErrors)
+            menu.addAction("Show in Log", self.errorsInLog)
+            menu.addSeparator()
+            if kind == "issue":
+                menu.addAction("Copy", lambda: self._copy(item.text(0)))
             menu.addAction("Copy All Errors", lambda: self._copy("\n".join(
                 self.sections["problems"].child(i).text(0)
                 for i in range(self.sections["problems"].childCount()))))

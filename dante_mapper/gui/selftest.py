@@ -389,6 +389,29 @@ def _try_network_switch_without_secondary(app, win, report):
     return problems
 
 
+def _try_errors_window(app, win, report):
+    """View → Errors Window: every problem in full, errors in their colour; Clear Log."""
+    problems = []
+    win.act_errors.trigger()
+    app.processEvents()
+    box = win.errors_window
+    rows = box.list.topLevelItemCount() if box else 0
+    report["errors_window"] = rows
+    if not box or not box.isVisible() or rows != len(win.model["issues"]):
+        problems.append("Errors window: %d rows for %d problems" % (rows,
+                                                                   len(win.model["issues"])))
+    elif box.list.topLevelItem(0).text(0) != "Error":
+        problems.append("Errors window: errors aren't first")
+    if box:
+        box.close()
+    saved = list(win.log_page.entries)
+    win.act_clear_log.trigger()
+    if win.log_page.entries:
+        problems.append("Edit → Clear Log left %d entries" % len(win.log_page.entries))
+    win.log_page.set_entries(saved)
+    return problems
+
+
 def _try_networks(app, win, report):
     """The View menu's networks: choosing one shows it once, and only it is ticked."""
     problems = []
@@ -700,6 +723,7 @@ def run(app, options, png):
         problems += _try_sidebar(app, win, report)
         problems += _try_zoom_buttons(app, win, report)
         problems += _try_network_switch_without_secondary(app, win, report)
+        problems += _try_errors_window(app, win, report)
         problems += _try_networks(app, win, report)
         problems += _try_log(app, win, report, png)
         problems += _try_placing(app, win, report)

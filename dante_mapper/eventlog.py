@@ -202,7 +202,7 @@ def changes(old, new, when=None):
     new_by = {d["id"]: d for d in new["devices"]}
     for dev_id, name in old_devices.items():
         if dev_id not in devices and old_by[dev_id].get("kind") != "self":
-            add("warning", name, "Went offline%s" % _about(old_by[dev_id]), device=dev_id)
+            add("error", name, "Went offline%s" % _about(old_by[dev_id]), device=dev_id)
     for dev_id, name in devices.items():
         if dev_id not in old_devices and new_by[dev_id].get("kind") != "self":
             add("info", name, "Online%s" % _about(new_by[dev_id]), device=dev_id)
