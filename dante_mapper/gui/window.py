@@ -9,6 +9,7 @@ On the left, Status lists what's worth a look; on the right, Details shows the s
 switch or flow, with Flash front panel. The scanner runs behind it (engine.py).
 """
 
+import html
 import json
 import os
 import re
@@ -36,6 +37,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QButtonGroup, QC
 from .. import __version__, engine, eventlog, layout as L, netif, routes, topology
 from . import (connections, errorswindow, icons, logpage, mapview, routing, sidebar, switches,
                theme)
+from .widgets import Blinker, issue_lines
 
 APP_NAME = "Network Mapper"
 PAGES = ("Network", "Devices", "Flows", "Connections", "Switches", "Log")
@@ -311,6 +313,7 @@ class MainWindow(QMainWindow):
         self.resize(1440, 900)
         self._build()
         self._click_off_everywhere()
+        Blinker.shared().tick.connect(self._blink_rows)
         self.engineReady.connect(self._engine_ready)
         self.flashDone.connect(self._flash_done)
         self.routeDone.connect(self._route_done)
@@ -1063,6 +1066,7 @@ class MainWindow(QMainWindow):
                                     ["Channels", "Rate", "Clock", "Power"])
         switches = {s["id"]: s["name"] for s in self.model["switches"]}
         severity = self._severity()
+        self.blinking_rows = []
         problems = {}
         for issue in self.model["issues"]:
             if issue.get("device") and issue["severity"] in ("error", "warning"):
@@ -1114,9 +1118,19 @@ class MainWindow(QMainWindow):
             row[1].setForeground(QColor(theme.STATUS[sev or "ok"]))
             row[1].setData("%d %s" % ({"error": 0, "warning": 1}.get(sev, 2), status), SORT_ROLE)
             if mine:
-                row[1].setToolTip("\n".join(i["text"] for i in mine))
+                row[1].setToolTip(issue_lines(mine))
+                row[0].setToolTip("<b>%s</b><br>%s" % (html.escape(d["name"]),
+                                                      issue_lines(mine)))
+            if sev:  # the Status light flashes, with every other
+                self.blinking_rows.append((row[1], theme.STATUS[sev]))
             m.appendRow(row)
         self.devices_table.resizeColumnsToContents()
+
+    def _blink_rows(self, on):
+        for item, color in getattr(self, "blinking_rows", []):
+            dim = QColor(color)
+            dim.setAlpha(255 if on else 60)
+            item.setIcon(dot_icon(dim))
 
     def _fill_flows(self):
         self.routing_view.show_model(self._grouped(self.model))

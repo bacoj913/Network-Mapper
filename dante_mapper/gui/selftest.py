@@ -389,6 +389,34 @@ def _try_network_switch_without_secondary(app, win, report):
     return problems
 
 
+def _try_lights(app, win, report):
+    """Error and warning lights flash together; hovering a device shows its problems."""
+    from .widgets import Blinker
+    problems = []
+    fill = next(d for d in win.model["devices"] if d["name"] == "AMP-FILL")
+    row = win.view.map.rows.get(fill["id"])
+    if row is None:
+        return ["map: AMP-FILL isn't drawn"]
+    beat = Blinker.shared()
+    seen = set()
+    for _ in range(2):
+        beat._beat()
+        app.processEvents()
+        seen.add(row._light().alpha())
+    report["light_alphas"] = sorted(seen)
+    if len(seen) != 2:
+        problems.append("AMP-FILL's error light doesn't flash: %s" % sorted(seen))
+    if "transmitter not found" not in row.toolTip():
+        problems.append("hovering AMP-FILL on the map doesn't show its error")
+    items = [win.sidebar.sections["devices"].child(i).child(j)
+             for i in range(win.sidebar.sections["devices"].childCount())
+             for j in range(win.sidebar.sections["devices"].child(i).childCount())]
+    side = next((i for i in items if i.text(0) == "AMP-FILL"), None)
+    if side is None or "transmitter not found" not in side.toolTip(0):
+        problems.append("hovering AMP-FILL in the sidebar doesn't show its error")
+    return problems
+
+
 def _try_errors_window(app, win, report):
     """View → Errors Window: every problem in full, errors in their colour; Clear Log."""
     problems = []
@@ -723,6 +751,7 @@ def run(app, options, png):
         problems += _try_sidebar(app, win, report)
         problems += _try_zoom_buttons(app, win, report)
         problems += _try_network_switch_without_secondary(app, win, report)
+        problems += _try_lights(app, win, report)
         problems += _try_errors_window(app, win, report)
         problems += _try_networks(app, win, report)
         problems += _try_log(app, win, report, png)

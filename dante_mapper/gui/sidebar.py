@@ -16,6 +16,7 @@ from PySide6.QtGui import QBrush, QColor, QFont
 from PySide6.QtWidgets import QAbstractItemView, QMenu, QTreeWidget, QTreeWidgetItem
 
 from . import theme
+from .widgets import Blinker, issue_lines
 
 KIND_ROLE = Qt.UserRole + 1  # "issue", "group", "device", "switch" or "section"
 ID_ROLE = Qt.UserRole + 2
@@ -63,6 +64,8 @@ class Sidebar(QTreeWidget):
         except ValueError:
             self.folded = set()
         self.group = None  # the group picked, or None
+        self.issues, self.blinking = {}, []  # problems by device; (item, colour) that flash
+        Blinker.shared().tick.connect(self._blink)
         self.sections = {}
         bold = QFont()
         bold.setBold(True)
@@ -90,6 +93,11 @@ class Sidebar(QTreeWidget):
             item.takeChildren()
         self._fill_problems(model["issues"])
         self._fill_groups(groups)
+        self.issues = {}
+        for issue in model["issues"]:
+            if issue.get("device"):
+                self.issues.setdefault(issue["device"], []).append(issue)
+        self.blinking = []
         self._fill_devices([d for d in model["devices"] if shown(d) and d["kind"] != "network"],
                            severity, category)
         self._fill_switches(model)
@@ -150,8 +158,12 @@ class Sidebar(QTreeWidget):
                 sev = severity.get(d["id"])
                 item.setIcon(0, self.dot_icon(theme.STATUS[sev] if sev else
                                               theme.STATUS.get(d["kind"], "#888")))
-                item.setToolTip(0, "  ·  ".join(x for x in (
-                    d["name"], d.get("role"), ", ".join(d.get("ips") or [])) if x))
+                if sev:  # its light flashes, with every other
+                    self.blinking.append((item, theme.STATUS[sev]))
+                about = "  ·  ".join(x for x in (
+                    d["name"], d.get("role"), ", ".join(d.get("ips") or [])) if x)
+                mine = self.issues.get(d["id"])
+                item.setToolTip(0, about + ("<br>" + issue_lines(mine) if mine else ""))
                 item.setData(0, KIND_ROLE, "device")
                 item.setData(0, ID_ROLE, d["id"])
                 folder.addChild(item)
@@ -190,6 +202,15 @@ class Sidebar(QTreeWidget):
         elif kind == "group":
             self.group = item.data(0, ID_ROLE)
             self.groupChosen.emit(self.group)
+
+    def _blink(self, on):
+        for item, color in self.blinking:
+            dim = QColor(color)
+            dim.setAlpha(255 if on else 60)
+            try:
+                item.setIcon(0, self.dot_icon(dim))
+            except RuntimeError:  # gone with the last fill
+                pass
 
     def _remember(self, item):
         key = item.data(0, ID_ROLE)

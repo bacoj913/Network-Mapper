@@ -1,7 +1,7 @@
 """Small pieces the pages share: the thin bar over a page, its segmented control, and what a
 page shows when it has nothing to show."""
 
-from PySide6.QtCore import QEvent, Qt, Signal
+from PySide6.QtCore import QEvent, QObject, Qt, QTimer, Signal
 from PySide6.QtWidgets import (QButtonGroup, QHBoxLayout, QLabel, QToolButton, QVBoxLayout,
                                QWidget)
 
@@ -80,3 +80,39 @@ class EmptyState(QWidget):
     def showEvent(self, event):
         super().showEvent(event)
         self._fit()
+
+
+class Blinker(QObject):
+    """One beat for every error and warning light in the app, so they all flash together:
+    `tick(on)` every 0.6 s. Lights draw full when on, dimmed when off."""
+
+    tick = Signal(bool)
+    _one = None
+
+    def __init__(self):
+        super().__init__()
+        self.on = True
+        self.timer = QTimer(self)
+        self.timer.timeout.connect(self._beat)
+        self.timer.start(600)
+
+    def _beat(self):
+        self.on = not self.on
+        self.tick.emit(self.on)
+
+    @classmethod
+    def shared(cls):
+        if cls._one is None:
+            cls._one = cls()
+        return cls._one
+
+
+def issue_lines(issues, colors=None):
+    """A device's problems for a tooltip: each on its own line, in its colour."""
+    from . import theme
+    lines = []
+    for issue in issues:
+        color = theme.STATUS.get(issue["severity"], theme.STATUS["info"])
+        text = str(issue["text"]).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+        lines.append("<span style='color:%s'>● %s</span>" % (color, text))
+    return "<br>".join(lines)
