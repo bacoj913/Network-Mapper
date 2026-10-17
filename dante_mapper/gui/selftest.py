@@ -772,6 +772,19 @@ def run(app, options, png):
         if report["switch_ports"] != len(foh["ports"]) or report["switch_vlans"] != 4:
             problems.append("switch tab: %d ports, %d VLANs" % (report["switch_ports"],
                                                                report["switch_vlans"]))
+        plate = page.faceplate
+        report["faceplate"] = len(plate.ports)
+        if len(plate.ports) != len(foh["ports"]):
+            problems.append("front panel: %d ports of %d" % (len(plate.ports), len(foh["ports"])))
+        five = next((e for e in plate.ports if e[0] == "5"), None)
+        if five:
+            QTest.mouseClick(plate, Qt.LeftButton, Qt.NoModifier, five[3].center().toPoint())
+            app.processEvents()
+            rows = page.ports_table.selectionModel().selectedRows()
+            if not rows or rows[0].data() != "Port 5":
+                problems.append("clicking port 5 on the front panel didn't select its row")
+        if page.ports_model.horizontalHeaderItem(1).text() != "Connected to":
+            problems.append("switch tab: a Description column is back")
         win.grab().save(png.replace(".png", "-switch.png"))
         _preview(win, "switch")
         win.tabs.setCurrentWidget(win.view)
