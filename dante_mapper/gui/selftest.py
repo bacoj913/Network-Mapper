@@ -180,6 +180,10 @@ def _try_workspaces(app, win, report):
     win.tabs.setCurrentIndex(0)
     win.select("device", device["id"])
     app.processEvents()
+    titles = [a.text().replace("&", "") for a in win.menuBar().actions()]
+    report["menu_bar"] = titles
+    if "Workspace" not in titles or titles.index("Workspace") != titles.index("View") + 1:
+        problems.append("menu bar: no Workspace menu after View (%s)" % titles)
     saved = dict(win.workspace_now(), page="Switches")
     win.settings.setValue("workspaces", json.dumps({"Mine": saved}))
     win.use_workspace("Default")
@@ -462,6 +466,27 @@ def _try_readable(app, win, report, png):
         for fg in ("text", "muted"):
             if theme.contrast(base[fg], base["node_head"]) < 4.5:
                 problems.append("a map card's %s is hard to read on its header" % fg)
+    for on in (False, True):  # Vibrant Colours: full-colour bars, or a quieter tint
+        win.act_vibrant.setChecked(on)
+        app.processEvents()
+        fill, ink = theme.bar_colors("switch", win.colors)
+        vivid = fill.hslSaturationF() > 0.6
+        if vivid != on or theme.contrast(fill, ink) < 4.5:
+            problems.append("Vibrant Colours %s: switch bar %s, text %s" % (
+                "on" if on else "off", fill.name(), ink.name()))
+    dialog = W.SettingsDialog(dict(win.options, dark=win.dark, vibrant=win.vibrant,
+                                   colorblind=win.colorblind), win)
+    if not all(hasattr(dialog, k) for k in ("dark", "vibrant", "colorblind")):
+        problems.append("Settings has no Display toggles")
+    tabs = [dialog.tabs.tabText(i) for i in range(dialog.tabs.count())]
+    spaces = [dialog.workspace.itemText(i) for i in range(dialog.workspace.count())]
+    report["settings_tabs"] = [tabs, spaces]
+    if tabs != ["Scan", "Display", "Workspace"] or not {"Default", "Map Only"} <= set(spaces):
+        problems.append("Settings: tabs %s, workspaces %s" % (tabs, spaces))
+    dialog.workspace.setCurrentIndex(dialog.workspace.findData("Map Only"))
+    if dialog.workspace_chosen() != "Map Only" or dialog.delete_workspace.isEnabled():
+        problems.append("Settings: picking Map Only doesn't take (or it could be deleted)")
+    dialog.deleteLater()
     normal_error = theme.STATUS["error"]
     win.set_colorblind(True)
     app.processEvents()
@@ -779,7 +804,8 @@ def _try_menus(win, report):
         missing = [w for w in want if not any(t.startswith(w) for t in menu)]
         if missing:
             problems.append("right-click menu without %s" % missing)
-    if list(bar) != ["File", "Edit", "Scan", "View", "Window", "Help"]:
+    if list(bar) != ["File", "Edit", "Scan", "View", "Workspace", "Window",
+                         "Help"]:
         problems.append("menu bar: %s" % list(bar))
     for menu, want in (("File", ["Open Map…", "Open Recent", "Close Window", "Save Map",
                                  "Save Map As…"]),

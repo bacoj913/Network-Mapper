@@ -72,10 +72,10 @@ class SwitchItem(MV.HubItem):
             p.drawText(QRectF(r.x(), r.y() + 38, r.width(), 18), Qt.AlignCenter,
                        "Not seen on a managed switch port" if self.links is not None and
                        self.hub.data["name"] != "Network" else
-                       "Add your switches in Scan Settings to see ports")
+                       "Add your switches in Settings → Scan to see ports")
             return
         if lod < ZOOMED_OUT:
-            self._paint_overview_title(p, QRectF(r.x(), r.y(), r.width(), 40), lod)
+            self._paint_overview_title(p, QRectF(r.x(), r.y(), r.width(), 40), lod, c["text"])
         else:
             p.setFont(f)
             p.setPen(c["leader"] if self.gm else c["text"])

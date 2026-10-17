@@ -45,7 +45,7 @@ Not sure which Mac? Apple menu → About This Mac: "Chip: Apple M…" is Apple S
 
 ## Using it
 
-At the top left, icon buttons (hover for their names): **Scan Settings**, **Rescan**,
+At the top left, icon buttons (hover for their names): **Settings**, **Rescan**,
 **Audio Only**, **Flash**. In the middle, the seven pages (Network, Devices, Flows, Connections, Clock,
 Switches, Log; Ctrl/⌘ 1-7). At the right, the search field (Ctrl/⌘+F): on the map it finds a device, in
 Devices, Flows, Connections and Log it filters what's shown. Link Labels and zoom are under View. Tables sort
@@ -119,7 +119,7 @@ Getting around the map:
 | **Move around** | Drag the map, scroll (two fingers on a trackpad; Shift + scroll for sideways), or the arrow keys |
 | **Right-click** | A device: rename, flash, copy its name / IP / MAC, open its web page, show it on the map, in Devices or on its switch's ports. A switch: its ports and VLANs, copy its address, open its web page. The map: zoom, find, rescan, export. Status: copy |
 | **Put a device under a switch** | Drag it onto an unmanaged switch, access point or router on the map, or right-click → **Move Under**. For switches the app can't read (no SNMP), so it can't know their ports. Kept by MAC; **Back to Where It Was Found** undoes it. Devices whose port nobody knows are listed in the router |
-| **Workspaces** | Window → Workspace: **Default** (both side panels), **Map Only** (no side panels), **Troubleshooting** (both, on Devices), and your own: **Save Workspace…** keeps which panels show and their sizes, the page, Primary / Secondary / Both and the filters. Details opens by itself when you select something |
+| **Workspaces** | The **Workspace** menu (or Settings → Workspace): **Default** (both side panels), **Map Only** (no side panels), **Troubleshooting** (both, on Devices), and your own: **Save Workspace…** keeps which panels show and their sizes, the page, Primary / Secondary / Both and the filters. Details opens by itself when you select something |
 | **Rename a device** | Right-click it on the map or in Devices, **Rename…** in Details, or F2: your own label, kept by the device's MAC address so it survives rescans and new IPs. Its own name stays in Details and Find; an empty label goes back to it |
 | **Find a device** | Ctrl+F (⌘F on a Mac): type part of a name, IP, MAC, model, maker or port; it jumps to the first match and tints the others. Enter for the next, Shift+Enter for the one before, Esc to close |
 
@@ -127,15 +127,15 @@ At the bottom left: the **network card** being scanned (pick another there to sc
 **…** for all the scan settings), then whether it's connected (green), scanning (amber) or not
 connected (red).
 
-**Scan → Scan Settings** chooses the network card, the managed switches to read, and what to
+**Scan → Settings** (⌘, on a Mac) has three tabs. **Scan** chooses the network card, the managed switches to read, and what to
 look for; the app remembers them. **Rescan** scans again (F5; ⌘R on a Mac). **Flash** flashes
 the selected device (Ctrl+I; ⌘I on a Mac). **File** saves a map, opens a saved one, or exports a picture of the network.
 **Audio Only** (toolbar, View menu, Ctrl/⌘+Shift+A) shows the audio devices and the network's
 own gear (routers, access points, switches), hiding computers, printers, phones and the rest,
 on the map, in Devices and in Find; **Dark Theme** switches
-between dark and light. Every colour is checked to read clearly on its background in both.
+between dark and light (also in Settings → Display, with **Vibrant Colours**: routers, switches and access points with header bars in their full colour, or off for a quieter tint, also in the View menu). Every colour is checked to read clearly on its background in both.
 
-**Colour-blind mode** (Scan Settings → Display) swaps the colours for a set anyone can tell
+**Colour-blind mode** (Settings → Display) swaps the colours for a set anyone can tell
 apart, whatever their colour blindness (Okabe and Ito's: no red against green). Errors turn
 vermillion and warnings yellow, and their marks change shape too: errors are squares and
 warnings triangles, everywhere a status light shows.
@@ -198,7 +198,7 @@ setting, an amplifier or a switch's configuration.
 
 ## Getting the most out of it
 
-- **Turn on SNMP (read-only, v2c) and LLDP on the switches**, and add them in Scan Settings.
+- **Turn on SNMP (read-only, v2c) and LLDP on the switches**, and add them in Settings → Scan.
   Without switches the devices are listed under one "Network" node, with flows and clock, but no
   ports.
 - **AVB / Milan** need raw Ethernet: on a Mac, the one-time Milan / AVB access setup (above); on
@@ -206,7 +206,7 @@ setting, an amplifier or a switch's configuration.
 - **Netgear M4250:** in the switch's web UI, add a read-only SNMP v1/v2 community (SNMP →
   Community Configuration) that allows the laptop's address, and keep LLDP on (the default). The VLANs, trunks and IGMP querier then show up in the Switches tab. Netgear doesn't
   publish an API for the M4250, so SNMP is how it's read; QoS / DSCP trust and EEE aren't shown.
-- **Cable lengths:** Scan Settings → **Measure cable lengths** uses the switches' own cable
+- **Cable lengths:** Settings → Scan → **Measure cable lengths** uses the switches' own cable
   tester (Netgear M4250, M4300 and other FASTPATH switches) for each cable's length and any open
   or short, shown in Switches (Cable) and Details. It needs the switches' SNMP write community
   (Netgear's default is "private"). By default it tests only ports with no link, which is safe
@@ -216,7 +216,7 @@ setting, an amplifier or a switch's configuration.
   opens, shorts and cables over 90 m.
 - **Redundant networks (Dante and Milan primary / secondary):** give the laptop a network card
   on each network, and add both networks' switches. The secondary is the card on 172.31.x
-  (Dante's default secondary range), or the one chosen in Scan Settings (`--secondary`). The
+  (Dante's default secondary range), or the one chosen in Settings → Scan (`--secondary`). The
   map has **Primary | Secondary | Both** at its top left (always there: without a secondary
   network, Secondary and Both are greyed out and say why); Devices gets a Secondary column
   and Details shows each port's network. Status warns when the two networks are cabled

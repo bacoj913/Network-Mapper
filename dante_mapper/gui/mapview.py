@@ -102,7 +102,7 @@ class HubItem(QGraphicsItem):
         kind = self._gear_color()
         fill, ink = c["node_head"], c["text"]
         if kind:  # routers, switches and access points: the whole bar in their colour
-            fill, ink = theme.bar_colors(kind)
+            fill, ink = theme.bar_colors(kind, c)
         p.fillPath(head, fill)
         if self.hub.devices:
             p.fillRect(QRectF(hr.x(), hr.bottom() - 8, hr.width(), 8), fill)

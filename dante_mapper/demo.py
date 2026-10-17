@@ -161,7 +161,7 @@ def raw():
     foh["ports"][10]["alias"] = "Talkback (moved to control VLAN)"
     foh["ports"][9]["alias"] = stage["ports"][9]["alias"] = "Uplink FOH-STAGE"
     foh["ports"][5]["out_discards"] = 214
-    # Cable tests (Scan Settings > Measure cable lengths): lengths, and a short on the cable
+    # Cable tests (Settings > Scan > Measure cable lengths): lengths, and a short on the cable
     # with input errors.
     for switch, lengths in ((foh, {1: (2, 3), 2: (1, 2), 5: (34, 37), 10: (6, 8)}),
                             (stage, {1: (3, 4), 3: (47, 51), 4: (48, 52), 5: (12, 14)})):

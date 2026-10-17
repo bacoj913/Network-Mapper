@@ -44,7 +44,7 @@ COLORBLIND = {
     "router": "#aa4499", "switch": "#56b4e9", "access_point": "#999933",
 }
 STATUS = dict(NORMAL)  # the colours in use now (set_mode changes them in place)
-MODE = {"dark": True, "colorblind": False}
+MODE = {"dark": True, "colorblind": False, "vibrant": True}
 READABLE = 4.5  # the contrast every status colour keeps with its theme's backgrounds
 KEEP = ("error", "warning")  # left exactly as they are (outside colour-blind mode)
 
@@ -88,17 +88,28 @@ def fitted(dark, colorblind):
             for k, v in source.items()}
 
 
-def set_mode(dark, colorblind=None):
-    """Fit the status colours to a theme (and to colour-blind mode, if given)."""
+def set_mode(dark, colorblind=None, vibrant=None):
+    """Fit the status colours to a theme (and to colour-blind mode and vibrant bars, if
+    given)."""
     MODE["dark"] = dark
     if colorblind is not None:
         MODE["colorblind"] = bool(colorblind)
+    if vibrant is not None:
+        MODE["vibrant"] = bool(vibrant)
     STATUS.update(fitted(dark, MODE["colorblind"]))
 
 
-def bar_colors(kind):
-    """A router's, switch's or access point's header bar: its kind's colour at full strength,
-    and the text that reads best on it (white, or near-black on the light ones)."""
+def bar_colors(kind, c):
+    """A router's, switch's or access point's header bar, and its text. Vibrant (the
+    default): its kind's colour at full strength, with the text that reads best on it (white,
+    or near-black on the light ones). Otherwise: the theme's header, tinted with that colour,
+    and the theme's text. `c` is colors()."""
+    if not MODE["vibrant"]:
+        base, tint = c["node_head"], c[kind]
+        mix = 0.3 if base.lightness() < 128 else 0.22
+        return QColor(*(round(a * (1 - mix) + b * mix) for a, b in (
+            (base.red(), tint.red()), (base.green(), tint.green()),
+            (base.blue(), tint.blue())))), c["text"]
     vivid = QColor((COLORBLIND if MODE["colorblind"] else NORMAL)[kind])
     deeper = QColor(readable(vivid, ["#ffffff"]))
     if vivid.lightnessF() - deeper.lightnessF() <= 0.12:  # still vivid with white text on it
