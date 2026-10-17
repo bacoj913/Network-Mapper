@@ -5,7 +5,7 @@ switches, and audio flows as arrows. Positions come from classic.py."""
 import math
 
 from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import QBrush, QFont, QFontMetrics, QPainter, QPainterPath, QPen, QPolygonF
+from PySide6.QtGui import QBrush, QColor, QFont, QFontMetrics, QPainter, QPainterPath, QPen, QPolygonF
 from PySide6.QtWidgets import QGraphicsPathItem
 
 from .. import classic as C
@@ -308,6 +308,7 @@ def _draw_flows(scene, model, lay, colors):
             color = colors[flow["transport"]] if flow["transport"] in colors else colors["avb"]
         else:
             color = colors["unicast"]
+        color = QColor(color)  # a copy: the colours are shared
         color.setAlpha(200)
         width = 1.5 + 3.5 * math.sqrt(len(flow["channels"]) / most)
         path = QPainterPath(QPointF(x1, y1))
