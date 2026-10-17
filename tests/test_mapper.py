@@ -552,10 +552,12 @@ class TopologyTest(unittest.TestCase):
                          [("sw-192-168-10-2", 1), ("sw-172-31-10-2", 1)])
 
     def test_one_switch_link_from_lldp(self):
-        self.assertEqual(len(self.model["links"]), 2)  # one on each network
+        # FOH to STAGE on each network, and STAGE to MON on the primary.
+        self.assertEqual(len(self.model["links"]), 3)
         for link in self.model["links"]:
             self.assertEqual(link["source"], "lldp")
-            self.assertEqual((link["a"]["if"], link["b"]["if"]), (9, 9))
+        self.assertEqual(sorted((link["a"]["if"], link["b"]["if"]) for link in
+                                self.model["links"]), [(9, 9), (9, 9), (10, 10)])
 
     def test_clock_and_unica(self):
         self.assertEqual(self.devices["FOH-CONSOLE"]["clock"]["role"], "leader")
@@ -596,7 +598,13 @@ class TopologyTest(unittest.TestCase):
         for s in raw["switches"]:
             s["lldp"] = []
         model = topology.build(raw)
-        self.assertEqual([link["source"] for link in model["links"]], ["fdb", "fdb"])
+        self.assertEqual([link["source"] for link in model["links"]], ["fdb"] * 3)
+        # A chain (FOH -> STAGE -> MON): FOH learns both on one port, and is cabled to STAGE.
+        names = {sw["id"]: sw["name"] for sw in model["switches"]}
+        self.assertEqual(sorted(tuple(sorted((names[x["a"]["switch"]], names[x["b"]["switch"]])))
+                                for x in model["links"]),
+                         [("SW-FOH", "SW-STAGE"), ("SW-FOH-B", "SW-STAGE-B"),
+                          ("SW-MON", "SW-STAGE")])
         console = {d["name"]: d for d in model["devices"]}["FOH-CONSOLE"]
         self.assertEqual([a["if"] for a in console["attachments"]], [1, 1])
 
@@ -665,7 +673,7 @@ class RedundancyTest(unittest.TestCase):
     def test_networks(self):
         model = topology.build(demo.raw())
         nets = {s["name"]: s["network"] for s in model["switches"]}
-        self.assertEqual(nets, {"SW-FOH": "primary", "SW-STAGE": "primary",
+        self.assertEqual(nets, {"SW-FOH": "primary", "SW-STAGE": "primary", "SW-MON": "primary",
                                 "SW-FOH-B": "secondary", "SW-STAGE-B": "secondary"})
         devices = {d["name"]: d for d in model["devices"]}
         self.assertEqual(devices["AMP-MAIN-L"]["networks"], ["primary", "secondary"])
@@ -686,7 +694,8 @@ class RedundancyTest(unittest.TestCase):
 
     def test_networks_cabled_together(self):
         raw = demo.raw()
-        foh, foh_b = raw["switches"][0], raw["switches"][2]
+        switches = {s["name"]: s for s in raw["switches"]}
+        foh, foh_b = switches["SW-FOH"], switches["SW-FOH-B"]
         foh["lldp"].append({"local_if": 7, "chassis": foh_b["mac"], "port": "Gi1/0/10",
                             "sys_name": "SW-FOH-B", "addresses": []})
         self.assertTrue(any(t.startswith("Primary and secondary networks are cabled together")
@@ -695,11 +704,11 @@ class RedundancyTest(unittest.TestCase):
     def test_networks_meet_on_one_switch(self):
         raw = demo.raw()
         stage = raw["switches"][1]
-        stage["fdb"]["00:1d:c1:31:01:03"] = 10  # AMP-SUB's secondary port on SW-STAGE ...
-        stage["ports"][10]["pvid"] = 10  # ... on the primary's VLAN
+        stage["fdb"]["00:1d:c1:31:01:03"] = 2  # AMP-SUB's secondary port on SW-STAGE ...
+        stage["ports"][2]["pvid"] = 10  # ... on the primary's VLAN
         self.assertTrue(any(t.startswith("Primary and secondary networks meet on SW-STAGE")
                             for t in self.texts(raw)))
-        stage["ports"][10]["pvid"] = 30  # ... on a VLAN of its own: fine
+        stage["ports"][2]["pvid"] = 30  # ... on a VLAN of its own: fine
         self.assertFalse(any("meet on" in t for t in self.texts(raw)))
 
     def test_milan_seen_on_one_network(self):
@@ -719,7 +728,8 @@ class RedundancyTest(unittest.TestCase):
         for d in second["devices"]:
             self.assertTrue(all(a["network"] == "secondary" for a in d["attachments"]))
         first = topology.network_model(model, "primary")
-        self.assertEqual(sorted(s["name"] for s in first["switches"]), ["SW-FOH", "SW-STAGE"])
+        self.assertEqual(sorted(s["name"] for s in first["switches"]),
+                         ["SW-FOH", "SW-MON", "SW-STAGE"])
         self.assertIs(topology.network_model(model, "both"), model)
 
 
@@ -889,6 +899,37 @@ class CatalogueTest(unittest.TestCase):
             (("Shure", "MXA910", "x"), ("Microphone", None)),
             (("QSC", "Core 110f", "x"), ("DSP / processor", None)),
             (("Focusrite", "RedNet A16R", "x"), ("Stagebox / I/O", None)),
+            # Yamaha, L-Acoustics, d&b and Focusrite, across what they make
+            (("Yamaha", "RIVAGE PM10", "x"), ("Console", None)),
+            (("Yamaha", "TF-RACK", "x"), ("Console", None)),
+            (("Yamaha", "Tio1608-D2", "x"), ("Stagebox / I/O", None)),
+            (("Yamaha", "RSio64-D", "x"), ("Stagebox / I/O", None)),
+            (("Yamaha", "PC412-DI", "x"), ("Amplifier", None)),
+            (("Yamaha", "XMV8280-D", "x"), ("Amplifier", None)),
+            (("Yamaha", "MRX7-D", "x"), ("DSP / processor", None)),
+            (("Yamaha", "RM-CG", "x"), ("Microphone", None)),
+            (("Yamaha", "DZR315-D", "x"), ("Loudspeaker", None)),
+            (("L-Acoustics", "LA7.16i", "x"), ("Amplifier", None)),
+            (("L-Acoustics", "LA12X", "x"), ("Amplifier", None)),
+            (("L-Acoustics", "LA2Xi", "x"), ("Amplifier", None)),
+            (("L-Acoustics", "P1", "x"), ("DSP / processor", None)),
+            (("L-Acoustics", "L-ISA Processor II", "x"), ("DSP / processor", None)),
+            (("d&b audiotechnik", "D80", "x"), ("Amplifier", None)),
+            (("d&b audiotechnik", "40D", "x"), ("Amplifier", None)),
+            (("d&b audiotechnik", "DS100", "x"), ("DSP / processor", None)),
+            (("d&b audiotechnik", "DS10", "x"), ("DSP / processor", None)),
+            (("Focusrite", "RedNet D64R", "x"), ("Stagebox / I/O", None)),
+            (("Focusrite", "RedNet PCIeNX", "x"), ("Audio interface", None)),
+            (("Focusrite", "Red 16Line", "x"), ("Audio interface", None)),
+            # Milan / AVB makers
+            (("Meyer Sound", "Galaxy 816", "x"), ("DSP / processor", None)),
+            (("Adamson", "CS10", "x"), ("Amplifier", None)),
+            (("MOTU", "8A", "x"), ("Audio interface", None)),
+            (("PreSonus", "StudioLive 32SX", "x"), ("Console", None)),
+            (("PreSonus", "NSB 16.8", "x"), ("Stagebox / I/O", None)),
+            (("RME", "M-32 AD Pro II", "x"), ("Audio interface", None)),
+            (("Avid", "Stage 64", "x"), ("Stagebox / I/O", None)),
+            (("Hermes Ltd", "Thing", "x"), (None, None)),  # "rme" inside a word: not RME
             (("Riedel", "Bolero", "x"), ("Intercom", None)),
             ((None, None, "MILAN-AMP-1"), ("Amplifier", None)),  # by its name
             (("Acme", "Widget", "THING"), (None, None)),
@@ -913,9 +954,9 @@ class EventLogTest(unittest.TestCase):
 
     def test_first_scan_lists_the_problems(self):
         entries = eventlog.changes(None, self.before)
-        self.assertTrue(entries[0]["text"].startswith("Scanned: 19 devices"))
+        self.assertTrue(entries[0]["text"].startswith("Scanned: 31 devices"))
         found = [e for e in entries if e["text"].startswith("Found")]
-        self.assertEqual(len(found), 18)  # every device but this computer
+        self.assertEqual(len(found), 30)  # every device but this computer
         self.assertIn("Found (Amplifier · 192.168.10.34)",
                       [e["text"] for e in found if e["source"] == "AMP-FILL"])
         self.assertIn("error", [e["severity"] for e in entries])
@@ -1129,4 +1170,4 @@ class PortLabelTest(unittest.TestCase):
         foh = next(s for s in model["switches"] if s["name"] == "SW-FOH")
         self.assertEqual((foh["ports"]["5"]["name"], foh["ports"]["5"]["ifname"]),
                          ("Port 5", "Gi1/0/5"))
-        self.assertEqual(len(model["links"]), 2)  # LLDP still matches ports by their own name
+        self.assertEqual(len(model["links"]), 3)  # LLDP still matches ports by their own name

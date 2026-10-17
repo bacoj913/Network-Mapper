@@ -107,6 +107,16 @@ class Blinker(QObject):
         return cls._one
 
 
+def empty_model(model):
+    """Empty a QStandardItemModel safely. Its clear() deletes the items in C++ behind PySide's
+    back: the Python wrappers of items made in Python outlive them, and a later object at the
+    same address (a map line, say) can come back as one of them. Taking the rows out hands the
+    items back to Python, which deletes them properly."""
+    while model.rowCount():
+        model.takeRow(model.rowCount() - 1)
+    model.clear()
+
+
 def issue_lines(issues, colors=None):
     """A device's problems for a tooltip: each on its own line, in its colour."""
     from . import theme

@@ -38,7 +38,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QButtonGroup, QC
 from .. import __version__, engine, eventlog, layout as L, netif, routes, topology
 from . import (clockpage, connections, errorswindow, icons, logpage, mapview, routing, sidebar,
                switches, theme)
-from .widgets import Blinker, issue_lines
+from .widgets import Blinker, empty_model, issue_lines
 
 APP_NAME = "Network Mapper"
 PAGES = ("Network", "Devices", "Flows", "Connections", "Clock", "Switches", "Log")
@@ -1194,7 +1194,7 @@ class MainWindow(QMainWindow):
 
     def _fill_devices(self):
         m = self.devices_model
-        m.clear()
+        empty_model(m)
         redundant = topology.has_secondary(self.model)
         m.setHorizontalHeaderLabels(["Name", "Status", "Type", "Model", "IP", "MAC", "Switch",
                                      "Port",

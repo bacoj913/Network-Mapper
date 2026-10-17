@@ -265,6 +265,14 @@ def _slug(text):
     return re.sub(r"[^a-z0-9]+", "-", (text or "").lower()).strip("-") or "x"
 
 
+def unnamed(maker, ip=None, mac=None):
+    """A name for a device that gives none: "Ubiquiti (192.168.1.23)" from its MAC's maker and
+    its address, "Ubiquiti device" with no address, else the address or MAC alone."""
+    if maker and "random" not in maker.lower():
+        return "%s (%s)" % (maker, ip) if ip else "%s device" % maker
+    return ip or mac
+
+
 def _blank(device_id, name, kind, **fields):
     device = {
         "id": device_id, "name": name, "kind": kind, "host": None, "ips": [], "macs": [],
@@ -493,8 +501,15 @@ def build(raw):
                 device_id += "-2"
             used_ids.add(device_id)
             ip = ip_of_mac.get(mac)
+            # Its maker: what it calls itself, else the maker its model ID is registered to
+            # (the ID's first 3 bytes are the maker's OUI), else its MAC's.
+            model_oui = (e.get("entity_model_id") or "")[:6]
+            maker = e.get("vendor_name") or (
+                hosts.vendor(":".join(model_oui[i:i + 2] for i in (0, 2, 4)))
+                if len(model_oui) == 6 and int(model_oui, 16) else None) or hosts.vendor(mac)
             device = _blank(device_id, name, "avb", macs=[mac] if mac else [],
-                            ips=[ip] if ip else [], manufacturer=hosts.vendor(mac), avb=info,
+                            ips=[ip] if ip else [], manufacturer=maker,
+                            model=e.get("model_name"), avb=info,
                             protocols=[protocol], tx_count=info["talker_streams"],
                             rx_count=info["listener_streams"], errors=e.get("errors", []))
             devices.append(device)
@@ -572,11 +587,13 @@ def build(raw):
             called += [("instance", n) for n in (h["names"] if h else [])]
             called += [("netbios", raw.get("netbios", {}).get(ip)), ("host", h and h["host"]),
                        ("dns", dns.get(ip))]
-            name = naming.best(called) or ip
+            name = naming.best(called)
             kind = "other"
         txt = (h or {}).get("txt", {})
         maker = upnp.get("manufacturer") or txt.get("usb_mfg") or txt.get("manufacturer") or \
             hosts.vendor(mac)
+        if not name:  # it gives no name: its maker (from its MAC) and address
+            name = unnamed(maker, ip)
         model = upnp.get("model") or txt.get("md") or txt.get("am") or txt.get("model") or \
             txt.get("usb_mdl") or txt.get("ty") or txt.get("product")
         device = _blank("self" if kind == "self" else "host-" + _slug(ip), name, kind,
@@ -700,16 +717,29 @@ def build(raw):
                         device = device or by_ip.get(addr)
                 if device:
                     direct.setdefault(device["id"], []).append((sw, n["local_if"]))
-    # Without LLDP: a port where this switch has learned another switch's MAC leads to it.
+    # Without LLDP: a port where this switch has learned another switch's MAC leads to it. A
+    # port can lead to several (a chain: FOH -> STAGE -> MON learns both on its uplink): it's
+    # cabled to the nearest, the one that has the others on ports away from this switch.
     for sw in switches:
+        behind = {}  # port -> switches learned on it
         for other in switches:
-            if other is sw or not other["mac"]:
+            if other is not sw and other["mac"]:
+                port = sw["_raw"]["fdb"].get(other["mac"])
+                if port is not None:
+                    behind.setdefault(port, []).append(other)
+        for port, others in sorted(behind.items()):
+            if port in uplinks[sw["id"]]:
                 continue
-            port = sw["_raw"]["fdb"].get(other["mac"])
-            if port is not None and port not in uplinks[sw["id"]]:
-                uplinks[sw["id"]][port] = other["id"]
-                back = other["_raw"]["fdb"].get(sw["mac"]) if sw["mac"] else None
-                add_link(sw, port, other, back, "fdb")
+
+            def toward_sw(candidate):  # the port on `candidate` that leads back to sw
+                return candidate["_raw"]["fdb"].get(sw["mac"]) if sw["mac"] else None
+
+            nearest = [c for c in others
+                       if all(d is c or toward_sw(c) is None or
+                              c["_raw"]["fdb"].get(d["mac"]) != toward_sw(c) for d in others)]
+            other = nearest[0] if len(nearest) == 1 else others[0]
+            uplinks[sw["id"]][port] = other["id"]
+            add_link(sw, port, other, toward_sw(other), "fdb")
 
     # MACs the switches learned on edge ports that nothing else accounts for.
     known_macs = set(by_mac) | {sw["mac"] for sw in switches if sw["mac"]}
@@ -720,8 +750,8 @@ def build(raw):
             known_macs.add(mac)
             ip = ip_of_mac.get(mac)
             label = hosts.vendor(mac)
-            device = _blank("mac-" + mac.replace(":", ""), dns.get(ip) or ip or (
-                "%s device" % label if label and "random" not in label else mac), "other",
+            device = _blank("mac-" + mac.replace(":", ""), dns.get(ip) or unnamed(label, ip, mac),
+                            "other",
                 macs=[mac], ips=[ip] if ip else [], manufacturer=label)
             devices.append(device)
             index(device)

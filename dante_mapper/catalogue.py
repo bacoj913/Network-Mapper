@@ -27,68 +27,107 @@ AUDINATE = [
 ]
 
 # (maker pattern, model-or-name pattern, type). The first match wins; "" matches anything.
+# Dante devices report their maker and model in mDNS; Milan / AVB devices in their entity
+# model (read by the AVB scan), else their maker comes from the MAC's registered owner.
+YAMAHA = r"yamaha"
+L_ACOUSTICS = r"l-?\s?acoustics"
+D_AND_B = r"d\s?&\s?b|d\s?and\s?b|dbaudio|audiotechnik"
+FOCUSRITE = r"focusrite"
 RULES = [
-    # Consoles
-    (r"yamaha", r"\b(cl[135]|ql[15]|tf[135]|tf-?rack|rivage|pm\d+|dm7|dm3|cs-r\d|dsp-r\d)\b",
+    # --- Yamaha (Dante) --------------------------------------------------------------------
+    (YAMAHA, r"\b(cl[135]|ql[15]|tf[135]|tf-?rack|rivage|pm\d+|dm7|dm3|cs-r\d+|dsp-r\d+|"
+     r"dsp-rx)", "Console"),
+    (YAMAHA, r"\b(rio\d+|ri8|ro8|rpio\d*|tio\d+|rsio\d*|ruio\d*|rup8|ri8-d|ro8-d)",
+     "Stagebox / I/O"),
+    (YAMAHA, r"\b(pc\d+-?di?|pc-d|xmv\d+|xmv\d+-d|ma2030|pa2030)", "Amplifier"),
+    (YAMAHA, r"\b(mrx\d*|dme\d*|mtx\d*|vxc|qmx)", "DSP / processor"),
+    (YAMAHA, r"\b(adecia|rm-c[gr]|rm-tt|rm-wap|rm-cr)", "Microphone"),
+    (YAMAHA, r"\b(dzr\d*|dxs\d*|vxl\d*|vxc\d*f?|dzr-d|dxs-xlf-d)", "Loudspeaker"),
+    (YAMAHA, r"\b(ny64-d|my16|dante-my16|hy144|hy256|ny64)", "Console card"),
+    (YAMAHA, r"\b(ur\w*-?d|steinberg|nuendo)", "Audio interface"),
+    # --- L-Acoustics (Milan / AVB) ---------------------------------------------------------
+    (L_ACOUSTICS, r"\b(la\d+(\.\d+)?x?i?|la-?rak\w*|la4x|la8|la12x|la7\.16i?|la2xi)",
+     "Amplifier"),
+    (L_ACOUSTICS, r"\b(p1|lm44|l-?isa|processor)", "DSP / processor"),
+    (L_ACOUSTICS, r"\b(ls10)", "Network switch"),
+    (L_ACOUSTICS, r"", "Amplifier"),  # most of what L-Acoustics puts on a network
+    # --- d&b audiotechnik (Dante and Milan) ------------------------------------------------
+    (D_AND_B, r"\b(ds10|ds100|ds20|ds-?\d+|soundscape|en-?scene)", "DSP / processor"),
+    (D_AND_B, r"\b(d\d+|\d+d|d80|d40|d20|d12|d6|10d|30d|40d|5d)\b", "Amplifier"),
+    (D_AND_B, r"", "Amplifier"),
+    # --- Focusrite (RedNet, Red: Dante) ----------------------------------------------------
+    (FOCUSRITE, r"\b(pcie(r|nx)?|rednet pcie\w*|red ?\d+\s?(pre|line)|red ?16line|"
+     r"red ?8pre|red ?4pre)", "Audio interface"),
+    (FOCUSRITE, r"\b(a16r|a8r|mp8r|d16r|d64r|hd32r|d16|a16|x2p|am2|r1|mp1|"
+     r"rednet ?[0-9]+|rednet)", "Stagebox / I/O"),
+    (FOCUSRITE, r"", "Stagebox / I/O"),
+    # --- Consoles --------------------------------------------------------------------------
+    (r"allen|a&h|heath", r"\b(dlive|sq-?[567]|avantis|dm\d{2}|c\d{4}|ahm|ilive|qu-?\d+)\b",
      "Console"),
-    (r"allen|a&h|heath", r"\b(dlive|sq-?[567]|avantis|dm\d{2}|c\d{4}|ahm|ilive)\b", "Console"),
-    (r"digico", r"\b(sd\d+|quantum|s21|s31|q\d+)\b", "Console"),
-    (r"midas", r"\b(pro\d|hd96|heritage)\b", "Console"),
+    (r"digico", r"\b(sd\d+|quantum|s21|s31|q\d+|t\b)", "Console"),
+    (r"midas|behringer|music tribe", r"\b(pro\d|hd96|heritage|m32|x32|wing)\b", "Console"),
     (r"soundcraft", r"\b(vi\d+|vi\s?series|si)\b", "Console"),
     (r"avid", r"\b(s6l|venue|e6l)\b", "Console"),
     (r"solid state|ssl", r"\b(live|l\d{3}|system t)\b", "Console"),
     (r"lawo", r"\b(mc2|mc\d+|diamond|crystal)\b", "Console"),
-    # Stageboxes and I/O
-    (r"yamaha", r"\b(rio\d+|ri8|ro8|rpio|tio\d+|rsio|ri8-d|ro8-d|rup8)\b", "Stagebox / I/O"),
+    (r"calrec", r"", "Console"),
+    (r"presonus", r"\b(studiolive|sl\d+|32r|32sx|32sc|64s)\b", "Console"),
+    (r"roland", r"\b(m-?5000|m-?\d{3}|v-?mixer)", "Console"),
+    # --- Stageboxes and I/O ----------------------------------------------------------------
     (r"allen|a&h|heath", r"\b(dx\d+|gx\d+|ar\d+|ab\d+|dt\d+|dx168|dx32)\b", "Stagebox / I/O"),
     (r"digico", r"\b(sd-?rack|d2-?rack|sd-?mini|orange box|mini-?rack)\b", "Stagebox / I/O"),
-    (r"focusrite", r"\b(a16r|a8r|mp8r|d16r|d64r|hd32r|d16|a16|x2p|am2|rednet [0-9]|r1)\b",
-     "Stagebox / I/O"),
+    (r"midas|behringer|music tribe", r"\b(dl\d+|s16|s32|sd\d+|dn32|dn9680)", "Stagebox / I/O"),
+    (r"avid", r"\b(stage ?\d+|mtrx|pro ?mon)", "Stagebox / I/O"),
+    (r"presonus", r"\b(nsb|ns\d+)", "Stagebox / I/O"),
     (r"direct ?out|ferrofish|appsys|ross|riedel", r"\b(prodigy|exbox|a32|pulse|mediornet)\b",
      "Stagebox / I/O"),
-    (r"glensound", r"", "Stagebox / I/O"),
-    # Amplifiers (Powersoft is found by its own discovery too)
+    (r"glensound|sonifex|studio technologies", r"", "Stagebox / I/O"),
+    # --- Amplifiers (Powersoft is found by its own discovery too) ---------------------------
     (r"powersoft", r"", "Amplifier"),
     (r"lab\.?\s?gruppen", r"", "Amplifier"),
     (r"crown|harman", r"\b(dci|i-?tech|cdi|xti)\b", "Amplifier"),
-    (r"d&b|d ?& ?b|dbaudio", r"\b(d\d+|\d+d|30d|40d|d80|d20|d40)\b", "Amplifier"),
-    (r"l-?acoustics", r"\b(la\d+|la\d+x|la7\.16|la12x|la4x)\b", "Amplifier"),
+    (r"adamson", r"", "Amplifier"),  # CS7p, CS10 and the like (Milan)
+    (r"coda", r"\b(linus|lf)\w*", "Amplifier"),
+    (r"meyer", r"\b(mdm|ultra|panther|leopard|lyon|lina|ula|2100)", "Loudspeaker"),
     (r"qsc", r"\b(cxd|pld|dpa|cx-q|spa)", "Amplifier"),
-    (r"yamaha", r"\b(pc\d+-?d|xmv\d+|px\d+|ma2030)\b", "Amplifier"),
     (r"bose", r"\b(powermatch|powershare|pm\d+|ps\d+)\b", "Amplifier"),
+    (r"nexo", r"\b(nxamp|dtd)", "Amplifier"),
+    (r"martin audio|outline|rcf|electro-?voice", r"\b(ik\d+|ia\d+|dsp|tg-?\d+|amp)",
+     "Amplifier"),
     (r"linea research|dynacord|crest|camco|mc2|lea professional|ashly", r"", "Amplifier"),
-    # Wireless
+    # --- Wireless --------------------------------------------------------------------------
     (r"shure", r"\b(ulxd\w*|qlxd\w*|slxd\w*|ad4\w*|axient|ad600|ulx-d)", "Wireless receiver"),
     (r"sennheiser", r"\b(ew-?dx|ew-?d|em ?\d+|6000|em6000|em9046|spectera|speechline)\b",
      "Wireless receiver"),
     (r"audio-?technica", r"\b(atw|3000|5000|atw-?r)", "Wireless receiver"),
     (r"lectrosonics|wisycom|sony|zaxcom", r"", "Wireless receiver"),
-    # Microphones and conferencing
-    (r"shure", r"\b(mxa\d+|mxw|mxn|mxcw|ani\d+)\b", "Microphone"),
+    # --- Microphones and conferencing -------------------------------------------------------
+    (r"shure", r"\b(mxa\d+|mxw|mxn|mxcw|ani\d+|p300|imx)", "Microphone"),
     (r"sennheiser", r"\b(teamconnect|tcc ?2|tcc ?m)\b", "Microphone"),
     (r"audio-?technica", r"\b(atnd|es9|atuc)\b", "Microphone"),
+    (r"clearone", r"", "Microphone"),
     (r"", r"\b(ceiling mic|mic array|microphone)\b", "Microphone"),
-    # Processors
+    # --- Processors ------------------------------------------------------------------------
     (r"qsc", r"\b(core|q-?sys|i/o-?frame|qio)\b", "DSP / processor"),
-    (r"biamp", r"\b(tesira|forte|server)\b", "DSP / processor"),
+    (r"biamp", r"\b(tesira|forte|server|parl[eé])\b", "DSP / processor"),
     (r"bss|harman", r"\b(soundweb|blu-?\d+)\b", "DSP / processor"),
-    (r"symetrix|xilica|attero|lake|galileo|meyer", r"\b(prism|radius|edge|solaris|neutrino|"
+    (r"meyer", r"\b(galaxy|spacemap|d-?mitri|compass)", "DSP / processor"),
+    (r"symetrix|xilica|attero|lake|galileo", r"\b(prism|radius|edge|solaris|neutrino|"
      r"galaxy|lm ?\d+|lake)\b", "DSP / processor"),
-    (r"yamaha", r"\b(mrx|dme|mtx)\b", "DSP / processor"),
-    (r"l-?acoustics", r"\b(p1|lm44)\b", "DSP / processor"),
-    (r"d&b|d ?& ?b|dbaudio", r"\b(ds10|ds100|ds20)\b", "DSP / processor"),
-    # Intercom
+    (r"symetrix|xilica|attero|ateis", r"", "DSP / processor"),
+    # --- Intercom --------------------------------------------------------------------------
     (r"riedel", r"\b(bolero|artist|smartpanel|1200|2300)\b", "Intercom"),
     (r"clear-?com", r"", "Intercom"),
-    (r"green-?go|unity|pliant|asl", r"", "Intercom"),
-    # Loudspeakers and ceiling speakers
-    (r"genelec|atlas|fohhn|tannoy|k-?array", r"", "Loudspeaker"),
+    (r"green-?go|unity intercom|pliant|\basl\b|\brts\b|bosch", r"", "Intercom"),
+    # --- Loudspeakers and ceiling speakers ---------------------------------------------------
+    (r"genelec|atlas|fohhn|tannoy|k-?array|jbl", r"", "Loudspeaker"),
     (r"bose", r"\b(edgemax|arenamatch|designmax)\b", "Loudspeaker"),
     (r"", r"\b(ceiling speaker|speaker|loudspeaker|soundbar)\b", "Loudspeaker"),
-    # Recording, interfaces, computers
+    # --- Recording, interfaces, computers -----------------------------------------------------
     (r"joeco|tascam|sound devices|merging|jo-?co", r"", "Recorder / interface"),
-    (r"focusrite", r"\b(pcie|pcier|rednet pcie|red \d+)\b", "Audio interface"),
-    (r"rme|motu|universal audio|presonus|antelope", r"", "Audio interface"),
+    (r"\brme\b", r"\b(m-?32|m-?1610|m-?16|12mic|digiface|avb ?tool|madiface|hdspe|fireface)",
+     "Audio interface"),
+    (r"\brme\b|motu|universal audio|presonus|antelope|digigram|apogee", r"", "Audio interface"),
     (r"apple", r"", "Computer"),
 ]
 

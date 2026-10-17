@@ -22,11 +22,73 @@ HEARTBEAT_GROUP = "224.0.0.233"
 HEARTBEAT_PORT = 8708
 MAX_SWEEP = 1024
 
-# Used when the system has no OUI list. Only prefixes registered to pro-audio makers.
+# Used before the system's OUI list (and when there is none): the pro-audio makers' own MAC
+# prefixes, from the IEEE registry, with their everyday names. (Some makers, RME and Allen &
+# Heath among them, have none of their own: their devices are known by what they report.)
 _BUILTIN_OUI = {
+    "c0a8f0": "Adamson",
+    "7c6c8f": "AMS Neve",
+    "001ce2": "Attero Tech",
     "001dc1": "Audinate",
-    "00a0de": "Yamaha",
+    "000a45": "Audio-Technica",
+    "00a07e": "Avid",
+    "001564": "Behringer",
+    "784501": "Biamp",
+    "000b7c": "Bosch (RTS, EV, Dynacord)",
+    "000c8a": "Bose",
+    "0452c7": "Bose",
+    "08df1f": "Bose",
+    "2811a5": "Bose",
+    "2c41a1": "Bose",
+    "4c875d": "Bose",
+    "60abd2": "Bose",
+    "782b64": "Bose",
+    "acbf71": "Bose",
+    "bc87fa": "Bose",
+    "c87b23": "Bose",
+    "000d07": "Calrec",
+    "000e98": "Clear-Com",
+    "00c068": "Clear-Com",
+    "009079": "ClearOne",
+    "00107f": "Crestron",
+    "c44268": "Crestron",
+    "3cc0c6": "d&b audiotechnik",
+    "00d062": "Digigram",
+    "00130e": "Focusrite",
+    "08fae0": "Fohhn",
+    "ac4723": "Genelec",
+    "002203": "Glensound",
+    "000fd4": "Harman (Soundcraft, BSS, Crown, JBL)",
+    "000fd7": "Harman (Soundcraft, BSS, Crown, JBL)",
+    "00165a": "Harman (Soundcraft, BSS, Crown, JBL)",
+    "001b92": "L-Acoustics",
+    "000b72": "Lawo",
+    "002434": "Lectrosonics",
+    "d0699e": "Luminex",
+    "30d659": "Merging Technologies",
+    "001cab": "Meyer Sound",
+    "10c73f": "Midas",
+    "0001f2": "MOTU",
+    "002184": "Powersoft",
+    "000a92": "PreSonus",
+    "006074": "QSC",
+    "58856e": "QSC",
+    "d41c1c": "RCF",
+    "00197c": "Riedel",
+    "000f9b": "Ross Video",
+    "001694": "Sennheiser",
+    "001b66": "Sennheiser",
     "000edd": "Shure",
+    "d834ee": "Shure",
+    "d0a4b1": "Sonifex",
+    "00121b": "Sound Devices",
+    "000422": "Studio Technologies",
+    "000cd0": "Symetrix",
+    "00022e": "TASCAM",
+    "fc4463": "Universal Audio",
+    "00a0de": "Yamaha",
+    "ac44f2": "Yamaha",
+    "f4d580": "Yamaha",
 }
 
 _OUI_FILES = (
@@ -42,9 +104,23 @@ _OUI_FILES = (
 _oui = None
 
 
+# Every maker in the IEEE registry, shipped with the app (macOS and Windows have no list of
+# their own): "prefix<TAB>maker" lines, gzipped.
+_BUNDLED_OUI = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "oui.txt.gz")
+
+
 def _load_oui():
     table = dict(_BUILTIN_OUI)
-    for path in _OUI_FILES:
+    try:
+        import gzip
+        with gzip.open(_BUNDLED_OUI, "rt", encoding="utf-8") as f:
+            for line in f:
+                prefix, _, name = line.rstrip("\n").partition("\t")
+                if name and not prefix.startswith("#"):
+                    table.setdefault(prefix, name)
+    except OSError:
+        pass
+    for path in _OUI_FILES:  # the system's (newer prefixes than the bundled list)
         if not os.path.exists(path):
             continue
         try:

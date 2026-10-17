@@ -186,7 +186,7 @@ device.
 | **AVB and Milan devices**: name, firmware, serial, streams, Milan version | IEEE 1722.1 over raw Ethernet: ADP discovery, AECP descriptors, Milan's `GET_MILAN_INFO` |
 | **Powersoft amplifiers** and their on / standby state | Unica discovery on UDP 8004 and Powersoft's third-party HTTPS API on 4843 |
 | **What each other device is**: router, Wi-Fi access point, switch, printer, NAS, smart home, TV, phone, computer | The default gateway; the services it advertises over mDNS; its host name; the maker in its MAC address |
-| **What each audio device is**: console, stagebox / I/O, amplifier, wireless receiver, microphone, DSP, intercom, loudspeaker, adapter, computer | Its maker and model as it reports them, matched against a list of common Dante and Milan gear (Yamaha, Allen & Heath, DiGiCo, Midas, Avid, Shure, Sennheiser, Focusrite, QSC, Biamp, d&b, L-Acoustics, Powersoft, Lab.gruppen, Riedel, Clear-Com, …); Audinate's AVIO adapters and Dante Virtual Soundcard get their product names. Otherwise its name ("STAGEBOX-2", "FOH-CONSOLE") |
+| **What each audio device is**: console, stagebox / I/O, amplifier, wireless receiver, microphone, DSP, intercom, loudspeaker, adapter, computer | Its maker and model as it reports them (Dante devices in mDNS; Milan / AVB devices in their own entity model, read over AVB), matched against a list of common Dante and Milan gear. Yamaha (CL, QL, TF, RIVAGE, DM, Rio / Tio / RSio, PC-D amps, MRX / MTX, ADECIA, DZR), L-Acoustics (LA4X, LA12X, LA7.16i, LA2Xi, P1, L-ISA), d&b audiotechnik (D20 / D40 / D80, 5D / 10D / 30D / 40D, DS10, DS100), Focusrite (RedNet A16R, D64R, MP8R, PCIeNX, Red interfaces) and Allen & Heath, DiGiCo, Midas / Behringer, Avid, PreSonus, Meyer Sound, Adamson, MOTU, RME, Shure, Sennheiser, QSC, Biamp, Powersoft, Lab.gruppen, Riedel, Clear-Com, …; Audinate's AVIO adapters and Dante Virtual Soundcard get their product names. Otherwise its name ("STAGEBOX-2", "FOH-CONSOLE") |
 | **Names of other devices** | The best of: the friendly name in its mDNS record (a Chromecast's "Living Room TV"), its UPnP / SSDP description (TVs, speakers, routers, Amazon and Sonos devices; also maker and model), its service names, its NetBIOS name (Windows PCs, NAS), its host name and reverse DNS. Names that are only an ID are used last |
 | **Every other device**: computers, desks, printers, … | Every mDNS service on the network, a sweep of each subnet, the switches' MAC tables, reverse DNS |
 | **Audio flows** | Dante receive subscriptions, and AVB listener stream bindings (ACMP `GET_RX_STATE`) |
@@ -225,8 +225,12 @@ setting, an amplifier or a switch's configuration.
   the primary only.
 - **Unmanaged switches** between managed ones: the devices behind one show on the managed port
   it's plugged into, each in its own row.
-- **Device makers** come from the MAC address. With Wireshark or nmap installed the app uses
-  their full list; otherwise it knows only a few audio makers.
+- **Device makers** come from the MAC address: the app carries the IEEE's whole list of makers'
+  MAC prefixes (with Wireshark or nmap installed, their newer list too). A device that gives no
+  name of its own shows its maker and address, "Ubiquiti (192.168.1.23)". (A MAC address holds
+  only the maker, not a name: names come from mDNS, DNS, NetBIOS and Dante itself.) Some
+  makers, RME and Allen & Heath among them, have no MAC prefix of their own; their devices are
+  known by the maker and model they report.
 - **Nothing found?** mDNS and AVB stay inside one subnet and VLAN, so the laptop must be on the
   audio network itself. Every network card is scanned, so a second card on the secondary Dante
   network works too.
@@ -240,7 +244,7 @@ Python 3.10 or newer, and Qt for Python:
 ```
 cd Network-Mapper
 python3 -m pip install -r requirements.txt
-python3 -m dante_mapper --demo              # the app, on a made-up network
+python3 -m dante_mapper --demo              # the app, on a made-up 96 kHz show network
 python3 -m dante_mapper                     # the app, scanning (on a Mac it asks for your
                                             # password, for AVB / Milan and the clock)
 python3 -m dante_mapper --json map.json     # scan once and save the map, no window

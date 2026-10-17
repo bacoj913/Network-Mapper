@@ -14,7 +14,7 @@ class FakeEntity:
 
     def __init__(self, ifname="lo", entity_id="001b92fffe010203", mac="00:1b:92:01:02:03",
                  name="AMP-AVB", bound_to=None, milan=True, grandmaster="001b92fffe0000aa",
-                 counters=None):
+                 counters=None, vendor="L-Acoustics", model="LA7.16i"):
         self.entity_id = bytes.fromhex(entity_id)
         self.mac = avb.mac_bytes(mac)
         self.name = name
@@ -24,6 +24,7 @@ class FakeEntity:
         self.identify_values = []
         self.connects = []  # (connect?, listener uid) as asked
         self.counters = counters if counters is not None else {}
+        self.vendor, self.model = vendor, model
         self.sock = socket.socket(socket.AF_PACKET, socket.SOCK_RAW, socket.htons(avb.ETHERTYPE))
         self.sock.bind((ifname, avb.ETHERTYPE))
         self.sock.settimeout(0.2)
@@ -46,10 +47,29 @@ class FakeEntity:
         d = bytearray(312)
         d[4:12] = self.entity_id
         d[48:48 + len(self.name)] = self.name.encode()
+        d[112:116] = struct.pack(">HH", 0, 1)  # vendor: strings[0][0], model: strings[0][1]
         d[116:121] = b"2.1.0"
         d[244:250] = b"SN1234"
         d[308:310] = b"\x00\x01"
         return bytes(d)
+
+    def descriptor(self, kind, index):
+        """ENTITY, the one LOCALE (its strings from STRINGS 0) and STRINGS 0; else None."""
+        if kind == avb.DESCRIPTOR_ENTITY:
+            return self.entity_descriptor()
+        if kind == avb.DESCRIPTOR_LOCALE and index == 0:
+            d = bytearray(70)
+            d[0:2] = struct.pack(">H", kind)
+            d[4:9] = b"en-US"
+            d[66:70] = struct.pack(">HH", 1, 0)  # 1 STRINGS descriptor, from index 0
+            return bytes(d)
+        if kind == avb.DESCRIPTOR_STRINGS and index == 0:
+            d = bytearray(4 + 7 * 64)
+            d[0:2] = struct.pack(">H", kind)
+            for i, text in enumerate((self.vendor, self.model)):
+                d[4 + i * 64:4 + i * 64 + len(text)] = text.encode()
+            return bytes(d)
+        return None
 
     def counters_body(self, head):
         """command type, descriptor type and index, counters_valid, 32 counters."""
@@ -82,7 +102,11 @@ class FakeEntity:
                 if mtype == avb.AECP_AEM_COMMAND:
                     command = struct.unpack(">H", pdu[22:24])[0]
                     if command == avb.CMD_READ_DESCRIPTOR:
-                        body = pdu[22:28] + self.entity_descriptor()
+                        kind, index = struct.unpack(">HH", pdu[28:32])
+                        descriptor = self.descriptor(kind, index)
+                        if descriptor is None:
+                            continue
+                        body = pdu[22:28] + descriptor
                     elif command == avb.CMD_GET_COUNTERS:
                         body = self.counters_body(pdu[22:28])
                         if body is None:
