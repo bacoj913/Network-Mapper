@@ -207,8 +207,11 @@ class Sidebar(QTreeWidget):
         for item, color in self.blinking:
             dim = QColor(color)
             dim.setAlpha(255 if on else 60)
+            tint = QColor(color)
+            tint.setAlpha(90 if on else 20)  # the whole row flashes, not just its light
             try:
                 item.setIcon(0, self.dot_icon(dim))
+                item.setBackground(0, QBrush(tint))
             except RuntimeError:  # gone with the last fill
                 pass
 
