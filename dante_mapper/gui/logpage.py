@@ -9,11 +9,12 @@ import time
 
 from PySide6.QtCore import QSortFilterProxyModel, Qt, Signal
 from PySide6.QtGui import QBrush, QColor, QFont, QStandardItem, QStandardItemModel
-from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QHBoxLayout, QHeaderView, QLabel,
+from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QHeaderView, QLabel,
                                QPushButton, QTableView, QVBoxLayout, QWidget)
 
 from .. import eventlog
 from . import theme
+from .widgets import PageBar
 
 SEVERITY_ROLE = Qt.UserRole + 3
 SHOW = (("All Events", ("error", "warning", "info", "ok")),
@@ -64,9 +65,9 @@ class LogPage(QWidget):
         self.proxy = LogFilter()
         self.proxy.setSourceModel(self.model)
 
-        bar = QHBoxLayout()
-        bar.setContentsMargins(10, 6, 10, 6)
-        bar.setSpacing(6)
+        strip = PageBar()
+        bar = strip.row
+        bar.setSpacing(8)
         self.show_box = QComboBox()
         for text, _ in SHOW:
             self.show_box.addItem(text)
@@ -100,7 +101,7 @@ class LogPage(QWidget):
         box = QVBoxLayout(self)
         box.setContentsMargins(0, 0, 0, 0)
         box.setSpacing(0)
-        box.addLayout(bar)
+        box.addWidget(strip)
         box.addWidget(self.table, 1)
 
     # --- entries --------------------------------------------------------------------------

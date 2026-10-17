@@ -796,8 +796,6 @@ class MainWindow(QMainWindow):
             " border-color: %(accent)s; }" % c)
         self.pages.setStyleSheet(segmented)
         self.net_switch.setStyleSheet(segmented.replace("padding: 4px 16px", "padding: 2px 10px"))
-        for button in self.connections_page.mode_buttons:
-            button.setStyleSheet(segmented.replace("padding: 4px 16px", "padding: 2px 12px"))
         self.connections_page.canvas.colors = self.colors
         self.connections_page.canvas.update()
         self.search_field.setStyleSheet(
