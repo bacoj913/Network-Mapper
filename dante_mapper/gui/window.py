@@ -1157,7 +1157,7 @@ class MainWindow(QMainWindow):
             dim = QColor(color)
             dim.setAlpha(255 if on else 60)
             tint = QColor(color)
-            tint.setAlpha(90 if on else 20)
+            tint.setAlpha(20 if on else 90)  # the row lights while the light dims, and back
             row[1].setIcon(dot_icon(dim))
             for item in row:
                 item.setBackground(QBrush(tint))

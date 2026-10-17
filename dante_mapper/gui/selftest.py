@@ -457,6 +457,8 @@ def _try_lights(app, win, report):
         problems.append("AMP-FILL's error light doesn't flash: %s" % sorted(seen))
     if len(tints) != 2:
         problems.append("AMP-FILL's row on the map doesn't flash: %s" % sorted(tints))
+    if (row._light().alpha() == 255) == (row._flash().alpha() > 50):
+        problems.append("AMP-FILL's light and row flash together instead of in turn")
     if len(table) != 2:
         problems.append("AMP-FILL's whole row in Devices doesn't flash: %s" % sorted(table))
     if "transmitter not found" not in row.toolTip():
