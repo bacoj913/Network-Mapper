@@ -100,6 +100,15 @@ class Blinker(QObject):
         self.on = not self.on
         self.tick.emit(self.on)
 
+    def set_enabled(self, enabled):
+        """Settings > Appearance > Flash error and warning lights: off, every light stays on."""
+        if enabled and not self.timer.isActive():
+            self.timer.start(600)
+        elif not enabled and self.timer.isActive():
+            self.timer.stop()
+            self.on = True
+            self.tick.emit(True)
+
     @classmethod
     def shared(cls):
         if cls._one is None:

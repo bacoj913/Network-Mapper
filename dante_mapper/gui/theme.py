@@ -278,6 +278,13 @@ QToolButton[segment="true"]:hover { background: %(row_hover)s; }
 QToolButton[segment="true"]:checked { background: %(accent)s; color: %(accent_text)s;
     border-color: %(accent)s; }
 QToolButton[segment="true"]:disabled { color: %(faint)s; background: %(window)s; }
+QListWidget#settingsList { background: %(window)s; border: none;
+    border-right: 1px solid %(border)s; padding: 6px 0; outline: none; }
+QListWidget#settingsList::item { padding: 0 12px; margin: 1px 8px; border-radius: 6px; }
+QListWidget#settingsList::item:selected { background: %(accent)s; color: %(accent_text)s; }
+QComboBox:disabled, QLineEdit:disabled, QSpinBox:disabled, QDoubleSpinBox:disabled,
+QPlainTextEdit:disabled { color: %(faint)s; background: %(window)s; }
+QCheckBox:disabled, QLabel:disabled { color: %(faint)s; }
 QLabel#emptyTitle { color: %(text)s; font-size: 17px; font-weight: 600; }
 QLabel#emptyDetail { color: %(muted)s; }
 """ % dict(c, down_arrow=icons.image_file("down", c["muted"]),
