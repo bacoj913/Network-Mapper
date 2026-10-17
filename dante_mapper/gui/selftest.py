@@ -437,13 +437,22 @@ def _try_lights(app, win, report):
         return ["map: AMP-FILL isn't drawn"]
     beat = Blinker.shared()
     seen = set()
+    tints, table = set(), set()
+    fill_row = next(r for r in range(win.devices_model.rowCount())
+                    if win.devices_model.item(r, 0).text() == "AMP-FILL")
     for _ in range(2):
         beat._beat()
         app.processEvents()
         seen.add(row._light().alpha())
+        tints.add(row._flash().alpha())
+        table.add(win.devices_model.item(fill_row, 4).background().color().alpha())
     report["light_alphas"] = sorted(seen)
     if len(seen) != 2:
         problems.append("AMP-FILL's error light doesn't flash: %s" % sorted(seen))
+    if len(tints) != 2:
+        problems.append("AMP-FILL's row on the map doesn't flash: %s" % sorted(tints))
+    if len(table) != 2:
+        problems.append("AMP-FILL's whole row in Devices doesn't flash: %s" % sorted(table))
     if "transmitter not found" not in row.toolTip():
         problems.append("hovering AMP-FILL on the map doesn't show its error")
     items = [win.sidebar.sections["devices"].child(i).child(j)

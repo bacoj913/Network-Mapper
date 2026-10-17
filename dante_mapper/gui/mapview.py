@@ -196,9 +196,15 @@ class RowItem(QGraphicsItem):
 
     def _blink(self, _on):
         try:
-            self.update(QRectF(self.rect.right() - 90, self.rect.y(), 90, self.rect.height()))
+            self.update()  # the whole row flashes, not just its light
         except RuntimeError:  # removed with the last map
             pass
+
+    def _flash(self):
+        """The row's flashing tint: its severity's colour, strong on the beat, faint off it."""
+        tint = QColor(self.c[self.severity])
+        tint.setAlpha(110 if Blinker.shared().on else 25)
+        return tint
 
     def _light(self):
         """The error / warning light's colour now: full, or dimmed between flashes."""
@@ -225,6 +231,8 @@ class RowItem(QGraphicsItem):
         d = self.device
         r = self.rect
         lod = option.levelOfDetailFromTransform(p.worldTransform())
+        if self.severity in ("error", "warning") and self.state != "selected":
+            p.fillRect(r.adjusted(1, 0, -1, 0), self._flash())  # the whole row flashes
         if self.state == "selected":
             p.fillRect(r.adjusted(1, 0, -1, 0), c["row_selected"])
         elif self.state == "related":

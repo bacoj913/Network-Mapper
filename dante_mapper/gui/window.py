@@ -19,8 +19,9 @@ import time
 
 from PySide6.QtCore import (QEvent, QSettings, QSize, QSortFilterProxyModel, Qt, QTimer, QUrl,
                             Signal)
-from PySide6.QtGui import (QAction, QActionGroup, QColor, QDesktopServices, QIcon, QImage,
-                           QKeySequence, QPainter, QPixmap, QStandardItem, QStandardItemModel)
+from PySide6.QtGui import (QAction, QActionGroup, QBrush, QColor, QDesktopServices, QIcon,
+                           QImage, QKeySequence, QPainter, QPixmap, QStandardItem,
+                           QStandardItemModel)
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QButtonGroup, QCheckBox,
                                QDialog,
                                QDialogButtonBox, QDockWidget, QDoubleSpinBox, QFileDialog,
@@ -1135,7 +1136,7 @@ class MainWindow(QMainWindow):
                 row[0].setToolTip("<b>%s</b><br>%s" % (html.escape(d["name"]),
                                                       issue_lines(mine)))
             if sev:  # the Status light flashes, with every other
-                self.blinking_rows.append((row[1], theme.STATUS[sev]))
+                self.blinking_rows.append((row, theme.STATUS[sev]))
             m.appendRow(row)
         self.devices_table.resizeColumnsToContents()
         # A new scan: the device you'd selected stays selected.
@@ -1146,10 +1147,15 @@ class MainWindow(QMainWindow):
                     break
 
     def _blink_rows(self, on):
-        for item, color in getattr(self, "blinking_rows", []):
+        """Devices with an error or warning: the whole row flashes, its Status light too."""
+        for row, color in getattr(self, "blinking_rows", []):
             dim = QColor(color)
             dim.setAlpha(255 if on else 60)
-            item.setIcon(dot_icon(dim))
+            tint = QColor(color)
+            tint.setAlpha(90 if on else 20)
+            row[1].setIcon(dot_icon(dim))
+            for item in row:
+                item.setBackground(QBrush(tint))
 
     def _fill_flows(self):
         self.routing_view.show_model(self._grouped(self.model))
