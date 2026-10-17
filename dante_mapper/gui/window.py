@@ -115,12 +115,14 @@ def _avb_error_counts(counters):
 
 
 class SettingsDialog(QDialog):
-    """Scan settings: which network card, which switches, and what to look for."""
+    """Settings, in three tabs: Scan (which network card, which switches, what to look for),
+    Display (dark theme, vibrant colours, colour-blind mode) and Workspace (which panels and
+    page: pick one, save the current one, delete your own)."""
 
-    def __init__(self, options, parent=None):
+    def __init__(self, options, parent=None, page="Scan"):
         super().__init__(parent)
-        self.setWindowTitle("Scan Settings")
-        self.setMinimumWidth(480)
+        self.setWindowTitle("Settings")
+        self.setMinimumWidth(520)
         form = QFormLayout()
         self.interface = QComboBox()
         self.interface.addItem("Every network card", "")
@@ -185,20 +187,98 @@ class SettingsDialog(QDialog):
         form.addRow("", self.cable)
         form.addRow("Test", self.cable_scope)
         form.addRow("SNMP write community", self.write_community)
-        # How the app looks: colours anyone can tell apart.
+        # How the app looks.
+        self.dark = QCheckBox("Dark theme")
+        self.dark.setChecked(bool(options.get("dark", True)))
+        self.vibrant = QCheckBox("Vibrant colours")
+        self.vibrant.setToolTip("Routers, switches and access points with header bars in "
+                                "their full colour; off, a quieter tint")
+        self.vibrant.setChecked(bool(options.get("vibrant", True)))
         self.colorblind = QCheckBox("Colour-blind mode")
         self.colorblind.setToolTip(
             "Colours told apart with any kind of colour blindness (no red against green), "
             "and errors marked with squares and warnings with triangles, not only by colour")
         self.colorblind.setChecked(bool(options.get("colorblind")))
-        form.addRow("Display", self.colorblind)
+        display = QFormLayout()
+        display.addRow("Appearance", self.dark)
+        display.addRow("", self.vibrant)
+        display.addRow("", self.colorblind)
+        # Workspaces: the panels shown, their sizes, the page and filters.
+        self.workspace = QComboBox()
+        self.workspace_note = QLabel()
+        self.workspace_note.setWordWrap(True)
+        self.workspace_note.setObjectName("emptyDetail")
+        save = QPushButton("Save Current Layout As…")
+        save.clicked.connect(self._save_workspace)
+        self.delete_workspace = QPushButton("Delete")
+        self.delete_workspace.clicked.connect(self._delete_workspace)
+        self.workspace.currentIndexChanged.connect(self._workspace_picked)
+        buttons_row = QHBoxLayout()
+        buttons_row.addWidget(save)
+        buttons_row.addWidget(self.delete_workspace)
+        buttons_row.addStretch(1)
+        spaces = QFormLayout()
+        spaces.addRow("Workspace", self.workspace)
+        spaces.addRow("", self.workspace_note)
+        spaces.addRow("", buttons_row)
+        self._fill_workspaces(options.get("workspace") or "Default")
+        self.tabs = QTabWidget()
+        self.tabs.setDocumentMode(True)
+        for name, layout in (("Scan", form), ("Display", display), ("Workspace", spaces)):
+            tab = QWidget()
+            outer = QVBoxLayout(tab)
+            outer.addLayout(layout)
+            outer.addStretch(1)
+            self.tabs.addTab(tab, name)
+        self.tabs.setCurrentIndex(max(0, ["Scan", "Display", "Workspace"].index(page)))
         buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
-        buttons.button(QDialogButtonBox.Ok).setText("Scan")
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         box = QVBoxLayout(self)
-        box.addLayout(form)
+        box.addWidget(self.tabs)
         box.addWidget(buttons)
+
+    # --- the Workspace tab ------------------------------------------------------------------
+
+    def _main(self):
+        return self.parent() if hasattr(self.parent(), "saved_workspaces") else None
+
+    def _fill_workspaces(self, current):
+        main = self._main()
+        saved = sorted(main.saved_workspaces()) if main else []
+        self.workspace.blockSignals(True)
+        self.workspace.clear()
+        for name in list(WORKSPACES) + saved:
+            self.workspace.addItem(name, name)
+        if saved:
+            self.workspace.insertSeparator(len(WORKSPACES))
+        index = self.workspace.findData(current)
+        self.workspace.setCurrentIndex(max(0, index))
+        self.workspace.blockSignals(False)
+        self._workspace_picked()
+
+    def _workspace_picked(self, *_args):
+        name = self.workspace.currentData()
+        notes = {"Default": "The sidebar and Details beside the map.",
+                 "Map Only": "Just the map: no side panels; Details opens in a small window.",
+                 "Troubleshooting": "The sidebar and Details, on the Devices page."}
+        self.workspace_note.setText(notes.get(name, "Your own: its panels and their sizes, "
+                                              "the page, the network shown and the filters."))
+        self.delete_workspace.setEnabled(name not in WORKSPACES)
+
+    def workspace_chosen(self):
+        return self.workspace.currentData()
+
+    def _save_workspace(self):
+        main = self._main()
+        if main and main.save_workspace():
+            self._fill_workspaces(main.settings.value("workspace", "Default"))
+
+    def _delete_workspace(self):
+        main, name = self._main(), self.workspace.currentData()
+        if main and name not in WORKSPACES:
+            main.delete_workspace(name)
+            self._fill_workspaces("Default")
 
     def options(self):
         switches = [s.strip() for s in self.switches.toPlainText().replace(",", "\n").split()
@@ -316,7 +396,8 @@ class MainWindow(QMainWindow):
         except ValueError:
             self.offline = {}
         self.colorblind = self.settings.value("colorblind", False, type=bool)
-        theme.set_mode(self.dark, self.colorblind)
+        self.vibrant = self.settings.value("vibrant", True, type=bool)
+        theme.set_mode(self.dark, self.colorblind, self.vibrant)
         self.engine = None
         self.model = self.raw_model = None
         self.generation = -1
@@ -492,7 +573,7 @@ class MainWindow(QMainWindow):
         self.busy.setMaximumHeight(12)
         self.busy.hide()
         # Bottom left: the network card the scan uses (pick another to scan that one; …
-        # opens Scan Settings), then the connection.
+        # opens Settings), then the connection.
         self.conn_dot = QLabel()
         self.conn_label = QLabel()
         self.iface_box = QComboBox()
@@ -501,7 +582,7 @@ class MainWindow(QMainWindow):
         self.iface_box.activated.connect(self._interface_picked)
         more = QToolButton()
         more.setText("…")
-        more.setToolTip("Scan Settings")
+        more.setToolTip("Settings")
         more.setAutoRaise(True)
         more.clicked.connect(self.edit_settings)
         self.statusBar().addWidget(QLabel(" Network card:"))
@@ -564,8 +645,8 @@ class MainWindow(QMainWindow):
                                                   else "Ctrl+Alt+S"))
         self.act_sidebar.setToolTip("Show or hide the sidebar (%s)" % (
             "⌃⌘S" if sys.platform == "darwin" else "Ctrl+Alt+S"))
-        self.act_settings = a("Scan Settings…", self.edit_settings, "Ctrl+,",
-                              tip="Scan Settings: network cards, switches, what to look for")
+        self.act_settings = a("Settings…", lambda: self.edit_settings(), "Ctrl+,",
+                              tip="Settings: what to scan, display and workspace")
         self.act_open = a("Open Map…", self.open_map, QKeySequence.Open)
         self.act_save = a("Save Map…", self.save_map, QKeySequence.Save)
         self.act_export = a("Export Picture…", self.export_picture, "Ctrl+E")
@@ -588,6 +669,9 @@ class MainWindow(QMainWindow):
                             checked=self.settings.value("show_labels", True, type=bool),
                             tip="Show the ports and speed of the links between switches")
         self.act_dark = a("Dark Theme", self._toggle_theme, checkable=True, checked=self.dark)
+        self.act_vibrant = a("Vibrant Colours", self.set_vibrant, checkable=True,
+                             checked=self.vibrant,
+                             tip="Routers, switches and access points in their full colour")
         self.act_flash = a("Flash", self.flash, "Ctrl+I",
                            tip="Flash the selected device's front panel (Ctrl+I)")
         self.act_flash.setEnabled(False)
@@ -691,7 +775,7 @@ class MainWindow(QMainWindow):
         for act in (self.act_fit, self.act_zoom_in, self.act_zoom_out):
             m.addAction(act)
         m.addSeparator()
-        for act in (self.act_audio, self.act_labels, self.act_dark):
+        for act in (self.act_audio, self.act_labels, self.act_dark, self.act_vibrant):
             m.addAction(act)
         m.addSeparator()
         self.panels_menu = m
@@ -701,12 +785,13 @@ class MainWindow(QMainWindow):
         m.addAction(self.act_errors)
         self.toolbar_slot = m.addSeparator()
         m.addAction(self.act_full)
+        # Workspaces: a menu of their own, between View and Window.
+        self.workspace_menu = bar.addMenu("Wor&kspace")
+        self.workspace_menu.aboutToShow.connect(self._fill_workspaces)
+        self._fill_workspaces()
         m = bar.addMenu("&Window")
         for act in (self.act_minimize, self.act_zoom_window):
             m.addAction(act)
-        m.addSeparator()
-        self.workspace_menu = m.addMenu("Workspace")
-        self.workspace_menu.aboutToShow.connect(self._fill_workspaces)
         m.addSeparator()
         m.addAction(self.act_front)
         m = bar.addMenu("&Help")
@@ -811,7 +896,7 @@ class MainWindow(QMainWindow):
 
     def apply_theme(self):
         app = QApplication.instance()
-        theme.set_mode(self.dark, self.colorblind)
+        theme.set_mode(self.dark, self.colorblind, self.vibrant)
         app.setPalette(theme.palette(self.dark))
         self.colors = theme.colors(self.dark)
         self.view.setBackgroundBrush(self.colors["map_bg"])
@@ -878,6 +963,12 @@ class MainWindow(QMainWindow):
                                           % ("on" if on else "off"))])
         self.apply_theme()
         self.log_page.recolor()
+
+    def set_vibrant(self, on):
+        """Vibrant colours (Settings, View): gear header bars in their full colour."""
+        self.vibrant = on
+        self.settings.setValue("vibrant", on)
+        self.apply_theme()
 
     def _toggle_theme(self, dark):
         self.dark = dark
@@ -1903,7 +1994,7 @@ class MainWindow(QMainWindow):
 
     NO_SECONDARY = ("No secondary network found. Dante and Milan redundancy use a second "
                     "network card (Dante's usually on 172.31.x.x): connect it, or pick it in "
-                    "Scan Settings")
+                    "Settings → Scan")
 
     def _network_switch(self):
         """Primary / Secondary / Both, always there like Dante Controller's. Without a
@@ -2164,7 +2255,7 @@ class MainWindow(QMainWindow):
         if hub_id == "__net":
             n = sum(1 for d in self.model["devices"] if not d["attachments"])
             return ("Network", "<p>%d devices not placed on a managed switch port.</p><p>Add "
-                    "your managed switches in <b>Scan → Scan Settings</b> (SNMP v2c, with LLDP) "
+                    "your managed switches in <b>Scan → Settings</b> (SNMP v2c, with LLDP) "
                     "to see which port each device is on.</p>" % n)
         s = next(x for x in self.model["switches"] if x["id"] == hub_id)
         info = s.get("info") or {}
@@ -2235,12 +2326,23 @@ class MainWindow(QMainWindow):
 
         threading.Thread(target=work, daemon=True).start()
 
-    def edit_settings(self):
-        dialog = SettingsDialog(dict(self.options, colorblind=self.colorblind), self)
+    def edit_settings(self, page="Scan"):
+        dialog = SettingsDialog(dict(self.options, colorblind=self.colorblind, dark=self.dark,
+                                     vibrant=self.vibrant,
+                                     workspace=self.settings.value("workspace", "Default")),
+                                self, page)
         if dialog.exec() == QDialog.Accepted:
+            if dialog.workspace_chosen() != self.settings.value("workspace", "Default"):
+                self.use_workspace(dialog.workspace_chosen())
+            # The View menu's toggles, so menu and Settings agree (their change applies it).
+            self.act_dark.setChecked(dialog.dark.isChecked())
+            self.act_vibrant.setChecked(dialog.vibrant.isChecked())
             if dialog.colorblind.isChecked() != self.colorblind:
                 self.set_colorblind(dialog.colorblind.isChecked())
-            self.options.update(dialog.options())
+            chosen = dialog.options()
+            if all(self.options.get(k) == v for k, v in chosen.items()):
+                return  # only the display changed: no need to scan again
+            self.options.update(chosen)
             self.options["demo"] = False
             self.options["load"] = None
             saved = {k: v for k, v in self.options.items() if k not in ("demo", "load")}
@@ -2293,7 +2395,7 @@ class MainWindow(QMainWindow):
 
     # --- recent maps, edit commands, window ----------------------------------------------
 
-    # --- workspaces (Window > Workspace) -----------------------------------------------------
+    # --- workspaces (the Workspace menu) -----------------------------------------------------
 
     def saved_workspaces(self):
         try:
@@ -2320,6 +2422,8 @@ class MainWindow(QMainWindow):
             for name in sorted(saved):
                 delete.addAction(name, lambda n=name: self.delete_workspace(n))
         menu.addAction("Reset to Default", lambda: self.use_workspace("Default"))
+        menu.addSeparator()
+        menu.addAction("Workspace Settings…", lambda: self.edit_settings("Workspace"))
 
     def workspace_now(self):
         """What a saved workspace keeps: the panels and their sizes, the page, the network
@@ -2346,6 +2450,7 @@ class MainWindow(QMainWindow):
         saved[name] = self.workspace_now()
         self.settings.setValue("workspaces", json.dumps(saved))
         self.settings.setValue("workspace", name)
+        return True
 
     def delete_workspace(self, name):
         saved = self.saved_workspaces()

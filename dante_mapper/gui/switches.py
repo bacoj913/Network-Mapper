@@ -137,7 +137,7 @@ class SwitchesPage(QWidget):
         box.addWidget(self.scroll, 1)
         self.empty = EmptyState(
             "No managed switches",
-            "Add your switches in Scan → Scan Settings (SNMP v2c, read-only community) to see "
+            "Add your switches in Scan → Settings (SNMP v2c, read-only community) to see "
             "their ports, VLANs and front panel here. Switches that can't be read still show "
             "on the map.")
         box.addWidget(self.empty, 1)
