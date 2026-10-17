@@ -205,10 +205,12 @@ class Sidebar(QTreeWidget):
 
     def _blink(self, on):
         for item, color in self.blinking:
+            # An error (it stops audio) flashes its whole row; a warning, only its light.
+            error = color == theme.STATUS["error"]
             dim = QColor(color)
-            dim.setAlpha(255 if on else 60)
+            dim.setAlpha(255 if on or error else 60)
             tint = QColor(color)
-            tint.setAlpha(20 if on else 90)  # the row lights while the light dims, and back
+            tint.setAlpha((90 if on else 20) if error else 0)
             try:
                 item.setIcon(0, self.dot_icon(dim))
                 item.setBackground(0, QBrush(tint))

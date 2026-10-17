@@ -201,16 +201,20 @@ class RowItem(QGraphicsItem):
             pass
 
     def _flash(self):
-        """The row's flashing tint: its severity's colour, opposite the light (the row lights
-        while the light dims, then the light while the row fades)."""
+        """An error (it stops audio: fix it now) flashes the whole row; a warning (it won't)
+        leaves the row still and flashes only its light."""
         tint = QColor(self.c[self.severity])
-        tint.setAlpha(25 if Blinker.shared().on else 110)
+        if self.severity != "error":
+            tint.setAlpha(0)
+        else:
+            tint.setAlpha(110 if Blinker.shared().on else 20)
         return tint
 
     def _light(self):
-        """The error / warning light's colour now: full, or dimmed between flashes."""
+        """The light: a warning's flashes (full, then dimmed); an error's stays lit, its whole
+        row flashing instead."""
         color = QColor(self.c[self.severity])
-        if not Blinker.shared().on:
+        if self.severity == "warning" and not Blinker.shared().on:
             color.setAlpha(60)
         return color
         self.setAcceptHoverEvents(True)
