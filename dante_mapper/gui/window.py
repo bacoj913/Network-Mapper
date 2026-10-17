@@ -82,6 +82,14 @@ def dot_icon(color, size=10):
     return QIcon(pix)
 
 
+def _main_ip(device):
+    """The address to show for a device: its primary network's (all of them in the tooltip
+    and in Details)."""
+    ips = device.get("ips") or []
+    primary = [ip for ip in ips if not ip.startswith("172.31.")]  # Dante's secondary range
+    return (primary or ips or [""])[0]
+
+
 def _media_clock(device):
     """An AVB / Milan device's media clock: "Locked" or "Unlocked", from its clock domain's
     counters (locked more often than unlocked: locked now), as Hive shows it; "" if unknown."""
@@ -344,6 +352,11 @@ class DockTitle(QLabel):
 
 
 SORT_ROLE = Qt.UserRole + 5
+# The Devices table's columns: what you look for first at the left (Name and Status stay the
+# first two), the network details after.
+DEVICE_COLUMNS = ["Name", "Status", "Type", "IP", "Switch", "Model", "Rate", "Clock",
+                  "Channels", "Power", "Speed", "VLAN", "Secondary", "MAC"]
+MAX_COLUMN = 180  # px: wider text is cut short, the whole of it in the cell's tooltip
 STATE_VERSION = 2  # of the saved window layout
 # Built-in workspaces: which panels, and which page.
 WORKSPACES = {
@@ -1219,10 +1232,8 @@ class MainWindow(QMainWindow):
         m = self.devices_model
         empty_model(m)
         redundant = topology.has_secondary(self.model)
-        m.setHorizontalHeaderLabels(["Name", "Status", "Type", "Model", "IP", "MAC", "Switch",
-                                     "Port",
-                                     "VLAN", "Speed"] + (["Secondary"] if redundant else []) +
-                                    ["Channels", "Rate", "Clock", "Power"])
+        columns = [c for c in DEVICE_COLUMNS if redundant or c != "Secondary"]
+        m.setHorizontalHeaderLabels(columns)
         switches = {s["id"]: s["name"] for s in self.model["switches"]}
         severity = self._severity()
         self.blinking_rows = []
@@ -1246,30 +1257,36 @@ class MainWindow(QMainWindow):
                 "%d error%s" % (errors, "" if errors == 1 else "s") if errors else "",
                 "%d warning%s" % (warnings, "" if warnings == 1 else "s") if warnings else "")
                 if x) or "OK"
-            values = [
-                d["name"], status, "  ·  ".join(x for x in (d.get("role"), ", ".join(
-                    d.get("protocols") or [])) if x) or KIND_NAMES.get(d["kind"], ""),
-                " ".join(x for x in (d.get("manufacturer"), d.get("model")) if x),
-                ", ".join(d.get("ips") or []), ", ".join(d.get("macs") or []),
-                switches.get(a.get("switch"), ""), a.get("port") or "",
-                _vlan_text(a), L.speed_text(a.get("speed")),
-            ] + ([("%s %s" % (switches.get(second["switch"], ""), second["port"])) if second
-                  else ("seen" if "secondary" in (d.get("networks") or []) else "")]
-                 if redundant else []) + [
-                "%s × %s" % (d["tx_count"], d["rx_count"]) if d.get("tx_count") is not None
-                else "",
-                str(d["sample_rate"]) if d.get("sample_rate") else "",
-                " · ".join(x for x in (
+            by_column = {
+                "Name": d["name"], "Status": status,
+                "Type": "  ·  ".join(x for x in (d.get("role"), ", ".join(
+                    p for p in d.get("protocols") or [] if p in ("Dante", "Milan", "AVB")))
+                    if x) or KIND_NAMES.get(d["kind"], ""),
+                "Model": " ".join(x for x in (d.get("manufacturer"), d.get("model")) if x),
+                "IP": _main_ip(d), "MAC": ", ".join(d.get("macs") or []),
+                "Switch": "  ".join(x for x in (switches.get(a.get("switch"), ""),
+                                                a.get("port") or "") if x),
+                "VLAN": _vlan_text(a), "Speed": L.speed_text(a.get("speed")),
+                "Secondary": ("%s %s" % (switches.get(second["switch"], ""), second["port"]))
+                if second else ("seen" if "secondary" in (d.get("networks") or []) else ""),
+                "Channels": "%s × %s" % (d["tx_count"], d["rx_count"])
+                if d.get("tx_count") is not None else "",
+                "Rate": str(d["sample_rate"]) if d.get("sample_rate") else "",
+                "Clock": " · ".join(x for x in (
                     ("★ Leader" if clock.get("role") == "leader" else "Follower") if clock
                     else "", _media_clock(d)) if x),
-                power,
-            ]
+                "Power": power,
+            }
+            values = [by_column[c] for c in columns]
             row = []
             for v in values:
                 item = QStandardItem(v)
                 item.setData(d["id"], Qt.UserRole)
                 item.setData(natural_key(v), SORT_ROLE)
+                if v:
+                    item.setToolTip(v)  # all of it, if the column cuts it short
                 row.append(item)
+            row[columns.index("IP")].setToolTip(", ".join(d.get("ips") or []))
             sev = severity.get(d["id"])
             if sev:
                 row[0].setIcon(dot_icon(theme.STATUS[sev]))
@@ -1287,6 +1304,9 @@ class MainWindow(QMainWindow):
                 self.blinking_rows.append((row, theme.STATUS[sev]))
             m.appendRow(row)
         self.devices_table.resizeColumnsToContents()
+        for column in range(m.columnCount()):  # a long model or type mustn't push the rest off
+            if self.devices_table.columnWidth(column) > MAX_COLUMN:
+                self.devices_table.setColumnWidth(column, MAX_COLUMN)
         # A new scan: the device you'd selected stays selected.
         if self.selected and self.selected[0] == "device":
             for row in range(self.devices_proxy.rowCount()):

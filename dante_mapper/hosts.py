@@ -139,7 +139,8 @@ def _load_oui():
                         name = parts[-1] if len(parts) > 2 else parts[1]
                         if "/" in key:
                             continue  # longer prefixes (/28, /36)
-                    if len(key) == 6:
+                    # (The IEEE's own blocks are shared out to many makers: no maker.)
+                    if len(key) == 6 and "registration authority" not in name.lower():
                         table.setdefault(key, name.strip())
         except OSError:
             continue

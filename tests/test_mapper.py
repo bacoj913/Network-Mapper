@@ -1214,7 +1214,7 @@ class OfflineTest(unittest.TestCase):
         self.offline.remove_device(self.design, self.ids["ULXD-RX"])
         rio = next(d for d in self.design["devices"] if d["name"] == "RIO-SR")
         rio["model"] = "Rio3224-D2"
-        routes.apply(self.design, routes.plan(self.design, self.ids["RIO-SR"], "Out 1",
+        routes.apply(self.design, routes.plan(self.design, self.ids["RIO-SR"], "01",
                                               self.ids["FOH-CONSOLE"], "MON2"))
         result = self.offline.compare(self.design, self.live)
         self.assertEqual(result["missing"], ["CL5-MON"])
@@ -1222,7 +1222,7 @@ class OfflineTest(unittest.TestCase):
         self.assertEqual(len(result["different"]), 1)
         self.assertIn("RIO-SR: Yamaha Rio3224-D2 in the design", result["different"][0])
         self.assertEqual(result["routing"],
-                         [(self.ids["RIO-SR"], "Out 1", self.ids["FOH-CONSOLE"], "MON2", True)])
+                         [(self.ids["RIO-SR"], "01", self.ids["FOH-CONSOLE"], "MON2", True)])
         self.assertEqual(self.offline.compare(self.live, self.live)["routing"], [])
         self.assertEqual(self.offline.summary(self.offline.compare(self.live, self.live)),
                          ["The network matches the design."])

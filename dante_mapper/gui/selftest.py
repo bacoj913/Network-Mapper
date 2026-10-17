@@ -499,6 +499,29 @@ def _try_readable(app, win, report, png):
     return problems
 
 
+def _try_device_columns(app, win, report, png):
+    """Devices: what matters first (name, status, type, IP, switch port, model), in view
+    without scrolling beside the sidebar and Details; rate, clock and channels next."""
+    problems = []
+    win.tabs.setCurrentWidget(win.devices_table)
+    app.processEvents()
+    model = win.devices_model
+    headers = [model.horizontalHeaderItem(c).text() for c in range(model.columnCount())]
+    report["device_columns"] = headers
+    key = ["Name", "Status", "Type", "IP", "Switch", "Model"]
+    if headers[:len(key)] != key:
+        problems.append("Devices: columns %s" % headers)
+    # (Name to Switch must fit: other systems' fonts are wider than this one's.)
+    width = sum(win.devices_table.columnWidth(c) for c in range(len(key) - 1))
+    report["device_key_width"] = [width, win.devices_table.viewport().width()]
+    if width > win.devices_table.viewport().width():
+        problems.append("Devices: the key columns need %d px, the table shows %d" % (
+            width, win.devices_table.viewport().width()))
+    win.grab().save(png.replace(".png", "-devices.png"))
+    win.tabs.setCurrentIndex(0)
+    return problems
+
+
 def _try_offline(app, win, report, png):
     """Offline mode: go offline, add a virtual device through its dialog, route it, take a
     device out; back online, the scan is compared with the design."""
@@ -945,6 +968,7 @@ def run(app, options, png):
         problems += _try_connections(app, win, report, png)
         problems += _try_routing_file(app, win, report)
         problems += _try_workspaces(app, win, report)
+        problems += _try_device_columns(app, win, report, png)
         problems += _try_offline(app, win, report, png)
         win.grab().save(png.replace(".png", "-find.png"))
         win.search_field.clear()
