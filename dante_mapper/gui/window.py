@@ -311,6 +311,10 @@ class MainWindow(QMainWindow):
             if value not in (None, "", [], False) or key in ("demo", "load"):
                 self.options[key] = value
         self.dark = self.settings.value("dark", True, type=bool)
+        try:  # devices that went offline, still in Errors until they're back
+            self.offline = json.loads(self.settings.value("offline_devices", "{}") or "{}")
+        except ValueError:
+            self.offline = {}
         self.colorblind = self.settings.value("colorblind", False, type=bool)
         theme.set_mode(self.dark, self.colorblind)
         self.engine = None
@@ -451,6 +455,7 @@ class MainWindow(QMainWindow):
         self.sidebar.groupChosen.connect(self.use_group)
         self.sidebar.openErrors.connect(self.show_errors)
         self.sidebar.errorsInLog.connect(self.errors_in_log)
+        self.sidebar.dismissOffline.connect(self.dismiss_offline)
         self.errors_window = None
         self.sidebar.groupMenu.connect(self._group_menu)
         self.sidebar.deviceMenu.connect(self._device_menu)
@@ -1208,9 +1213,9 @@ class MainWindow(QMainWindow):
         """The sidebar: problems, groups, devices by type, switches (and the Errors window,
         if it's open)."""
         if self.errors_window is not None and self.errors_window.isVisible():
-            self.errors_window.show_model(self.model)
+            self.errors_window.show_model(self._with_offline(self.model))
         self.sidebar.show_model(
-            self.model, self._severity(),
+            self._with_offline(self.model), self._severity(),
             lambda d: d.get("role") or KIND_NAMES.get(d["kind"], "Other"),
             lambda d: not self.audio_only(d) and d["kind"] != "self",
             {name: sorted(self.group_ids(name)) for name in self.groups()})
@@ -1482,12 +1487,58 @@ class MainWindow(QMainWindow):
                                       when=model.get("generated")))
         self.log_rescan = False
         new += eventlog.changes(before, model)
+        self._track_offline(before, model)
         self.log_last = model
         if not self.source:  # a live scan: what the next session compares with
             self.settings.setValue("log_last_model", json.dumps(eventlog.compact(model)))
         if new:
             self.log_page.add(new)
             self._save_event_log()
+
+    def _track_offline(self, before, model):
+        """Devices that went offline stay in Errors (sidebar and Errors window) until they're
+        back or you dismiss them: they're gone from the map, but not forgotten."""
+        now = {d["id"] for d in model["devices"]}
+        changed = False
+        for dev_id in list(self.offline):
+            if dev_id in now:  # back
+                del self.offline[dev_id]
+                changed = True
+        for d in (before or {}).get("devices") or []:
+            if d["id"] not in now and d.get("kind") != "self" and d["id"] not in self.offline:
+                self.offline[d["id"]] = {
+                    "name": d["name"], "about": eventlog._about(d),
+                    "since": model.get("generated") or time.time()}
+                changed = True
+        if changed:
+            self._save_offline()
+
+    def _save_offline(self):
+        self.settings.setValue("offline_devices", json.dumps(self.offline))
+
+    def offline_issues(self):
+        """An error for each device that went offline (see _track_offline)."""
+        return [{"severity": "error", "offline": dev_id,
+                 "text": "%s went offline%s, at %s" % (
+                     o["name"], o["about"], time.strftime("%d %b %H:%M",
+                                                          time.localtime(o["since"])))}
+                for dev_id, o in sorted(self.offline.items(), key=lambda x: -x[1]["since"])]
+
+    def dismiss_offline(self, dev_id=None):
+        """Stop showing a device (or every device, None) that went offline: it was meant to."""
+        if dev_id is None:
+            self.offline.clear()
+        else:
+            self.offline.pop(dev_id, None)
+        self._save_offline()
+        if self.model:
+            self._fill_issues()
+
+    def _with_offline(self, model):
+        """The map, its issues led by the devices that went offline."""
+        if not self.offline:
+            return model
+        return dict(model, issues=self.offline_issues() + list(model["issues"]))
 
     def _save_event_log(self):
         self.settings.setValue("event_log", json.dumps(eventlog.keep(self.log_page.entries)))
@@ -2433,7 +2484,7 @@ class MainWindow(QMainWindow):
             self.errors_window = errorswindow.ErrorsWindow(self)
             self.errors_window.activated.connect(self._issue_clicked)
             self.errors_window.showInLog.connect(self.errors_in_log)
-        self.errors_window.show_model(self.model)
+        self.errors_window.show_model(self._with_offline(self.model))
         self.errors_window.show()
         self.errors_window.raise_()
         self.errors_window.activateWindow()

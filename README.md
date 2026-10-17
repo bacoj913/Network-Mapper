@@ -74,6 +74,8 @@ or View → Sidebar (⌃⌘S on a Mac, Ctrl+Alt+S on Windows):
   light.
   Double-click one (or View → **Errors Window**, ⇧⌘E) for every error in full in a window of
   its own, which follows each scan; right-click → **Show in Log** for them in the Log.
+  A device that **went offline** is an error here and in the Errors window, though it's gone
+  from the map, until it's back; if it was meant to go, right-click → **Dismiss**.
 - **Groups**: your quick-select groups. Pick one and every page (the map, Devices, Flows) shows
   only its devices; **All Devices** shows everything again. Make a group with a right-click here
   (**New Group…**) or on a device (**Groups → New Group with This Device…**), and add or take

@@ -260,6 +260,16 @@ def _try_log(app, win, report, png):
                  "Stream in 0: lost media lock once"):
         if not any(want in t for t in texts):
             problems.append("log: nothing says %r after a changed scan (%s)" % (want, texts))
+    gone = [d["name"] for d in win.raw_model["devices"]
+            if d["id"] not in {x["id"] for x in later["devices"]} and d["kind"] != "self"]
+    win._fill_issues()
+    errors = win.sidebar.problem_texts()
+    for name in gone:  # still in Errors, though they're no longer on the map
+        if not any(name in t and "went offline" in t for t in errors):
+            problems.append("Errors: %s went offline but isn't listed (%s)" % (name, errors))
+    win.dismiss_offline()
+    if any("went offline" in t for t in win.sidebar.problem_texts()):
+        problems.append("Errors: Dismiss Every Offline Device leaves them listed")
     win.log_last = win.raw_model  # back to the map on screen
     amp = next(d for d in win.model["devices"] if d["name"] == "MILAN-AMP-1")
     html = win._device_html(amp)
