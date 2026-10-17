@@ -149,6 +149,117 @@ class HelperEngine:
             pass
 
 
+# --- Milan / AVB on a Mac without a password each time ---------------------------------------
+#
+# Milan and AVB devices talk raw Ethernet (AVDECC), not IP. On a Mac raw Ethernet goes through
+# the packet filter devices, /dev/bpf*, which only root may open. Wireshark, Hive and Milan
+# Manager get round that once, when they're installed: a small job at every start-up lets the
+# group access_bpf use those devices, and you're put in that group. The same here: set it up
+# once (one password), and from your next login the app scans everything as you.
+
+BPF_GROUP = "access_bpf"  # the group Wireshark's ChmodBPF uses too
+BPF_LABEL = "com.networkmapper.chmodbpf"
+BPF_PLIST = "/Library/LaunchDaemons/%s.plist" % BPF_LABEL
+BPF_SCRIPT = "/Library/Application Support/Network Mapper/ChmodBPF"
+CHMOD_BPF = """#!/bin/sh
+# Network Mapper: let the access_bpf group use the packet filter devices (raw Ethernet for
+# Milan / AVB), as Wireshark's ChmodBPF does. Run at start-up by %(label)s.
+MAX=256
+SYSCTL_MAX=$(sysctl -n debug.bpf_maxdevices 2>/dev/null || echo 256)
+[ "$SYSCTL_MAX" -lt "$MAX" ] && MAX=$SYSCTL_MAX
+i=0
+while [ "$i" -lt "$MAX" ]; do
+    # Opening a device makes the next one: make them all now, so all get the group.
+    read -r -n 0 < /dev/bpf$i > /dev/null 2>&1
+    i=$((i + 1))
+done
+chgrp %(group)s /dev/bpf*
+chmod g+rw /dev/bpf*
+""" % {"label": BPF_LABEL, "group": BPF_GROUP}
+BPF_DAEMON = """<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key><string>%s</string>
+    <key>ProgramArguments</key>
+    <array><string>/bin/sh</string><string>%s</string></array>
+    <key>RunAtLoad</key><true/>
+</dict>
+</plist>
+""" % (BPF_LABEL, BPF_SCRIPT)
+
+
+def bpf_ready():
+    """True if this user can already open the Mac's packet filter devices (set up by this app,
+    by Wireshark, or running as root): Milan / AVB without a password."""
+    import glob
+    devices = sorted(glob.glob("/dev/bpf*"))
+    return bool(devices) and all(os.access(d, os.R_OK | os.W_OK) for d in devices[:4])
+
+
+def bpf_installed():
+    """True if this app's start-up job is installed."""
+    return os.path.exists(BPF_PLIST)
+
+
+def setup_mac_bpf(timeout=30):
+    """One password, once: install the start-up job, put this user in access_bpf, and (as
+    group membership only counts from the next login) start the scanner as root for this
+    session. Returns a HelperEngine, or None if the dialog was cancelled."""
+    import getpass
+    import tempfile
+    folder = tempfile.mkdtemp()  # only this user can write in it
+    script, plist = os.path.join(folder, "ChmodBPF"), os.path.join(folder, "daemon.plist")
+    with open(script, "w") as f:
+        f.write(CHMOD_BPF)
+    with open(plist, "w") as f:
+        f.write(BPF_DAEMON)
+    q = shlex.quote
+    install = " && ".join((
+        "mkdir -p %s" % q(os.path.dirname(BPF_SCRIPT)),
+        "install -o root -g wheel -m 755 %s %s" % (q(script), q(BPF_SCRIPT)),
+        "install -o root -g wheel -m 644 %s %s" % (q(plist), q(BPF_PLIST)),
+        "(dseditgroup -o read %s >/dev/null 2>&1 || dseditgroup -o create %s)" % (
+            BPF_GROUP, BPF_GROUP),
+        "dseditgroup -o edit -a %s -t user %s" % (q(getpass.getuser()), BPF_GROUP),
+        "(launchctl bootstrap system %s 2>/dev/null || launchctl load -w %s)" % (
+            q(BPF_PLIST), q(BPF_PLIST)),
+        "/bin/sh %s" % q(BPF_SCRIPT),
+    ))
+    try:
+        return start_mac_helper(timeout, before=install,
+                                prompt="Network Mapper needs your password once to let you "
+                                       "find Milan and AVB devices (like Wireshark). You "
+                                       "won't be asked again.")
+    finally:
+        for path in (script, plist):
+            try:
+                os.remove(path)
+            except OSError:
+                pass
+        try:
+            os.rmdir(folder)
+        except OSError:
+            pass
+
+
+def remove_mac_bpf():
+    """Undo setup_mac_bpf: stop and remove the start-up job (the group stays: Wireshark may use
+    it). Returns True if it was done."""
+    q = shlex.quote
+    command = "; ".join((
+        "launchctl bootout system/%s 2>/dev/null || launchctl unload %s 2>/dev/null" % (
+            BPF_LABEL, q(BPF_PLIST)),
+        "rm -f %s %s" % (q(BPF_PLIST), q(BPF_SCRIPT)),
+        "rmdir %s 2>/dev/null; true" % q(os.path.dirname(BPF_SCRIPT)),
+    ))
+    script = "do shell script %s with prompt %s with administrator privileges" % (
+        applescript_string(command), applescript_string(
+            "Network Mapper needs your password to remove its Milan / AVB access."))
+    return subprocess.run(["/usr/bin/osascript", "-e", script], stdout=subprocess.DEVNULL,
+                          stderr=subprocess.DEVNULL).returncode == 0
+
+
 LOG = os.path.expanduser("~/Library/Logs/Network Mapper.log")
 PROMPT = ("Network Mapper needs your password to find AVB and Milan devices. "
           "Cancel to map without them.")
@@ -166,16 +277,18 @@ def free_port():
     return port
 
 
-def scanner_command():
+def scanner_command(env=""):
     """The command that runs this program: the app itself, or (run from the source code, e.g.
-    in VS Code) Python with the package, from the folder it's in."""
+    in VS Code) Python with the package, from the folder it's in. `env` ("NAME=value ") goes
+    right in front of the program, so the program gets it (not a cd before it)."""
     if getattr(sys, "frozen", False):
-        return shlex.quote(sys.executable)
+        return env + shlex.quote(sys.executable)
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    return "cd %s && %s -m dante_mapper" % (shlex.quote(root), shlex.quote(sys.executable))
+    return "cd %s && %s%s -m dante_mapper" % (shlex.quote(root), env,
+                                              shlex.quote(sys.executable))
 
 
-def start_mac_helper(timeout=30):
+def start_mac_helper(timeout=30, before=None, prompt=PROMPT):
     """Ask for the administrator password (the standard macOS dialog) and start the scanner as
     root. Returns a HelperEngine, or None if the dialog was cancelled or the helper didn't
     start."""
@@ -188,10 +301,12 @@ def start_mac_helper(timeout=30):
     except OSError:
         pass
     # The key goes in the environment: another user's process can't read a root process's.
-    command = "NM_TOKEN=%s %s --helper --port %d --idle-quit 20 >> %s 2>&1 &" % (
-        token, scanner_command(), port, shlex.quote(LOG))
+    command = "(%s --helper --port %d --idle-quit 20 >> %s 2>&1 &)" % (
+        scanner_command("NM_TOKEN=%s " % token), port, shlex.quote(LOG))
+    if before:  # more to do as administrator first, under the same password (and if it
+        command = "%s && %s" % (before, command)  # fails, the dialog's call fails)
     script = "do shell script %s with prompt %s with administrator privileges" % (
-        applescript_string(command), applescript_string(PROMPT))
+        applescript_string(command), applescript_string(prompt))
     asked = subprocess.run(["/usr/bin/osascript", "-e", script], stdout=subprocess.DEVNULL,
                            stderr=subprocess.DEVNULL)
     if asked.returncode != 0:

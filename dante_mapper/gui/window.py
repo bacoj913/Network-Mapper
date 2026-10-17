@@ -27,7 +27,8 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QButtonGroup, QC
                                QLabel,
                                QLineEdit, QMenu,
                                QListWidget, QListWidgetItem, QMainWindow, QMessageBox,
-                               QPlainTextEdit, QProgressBar, QPushButton, QComboBox,
+                               QPlainTextEdit, QProgressBar, QProxyStyle, QPushButton,
+                               QComboBox, QStyle,
                                QSizePolicy, QTabWidget,
                                QTableView, QTextBrowser, QToolBar, QToolButton, QVBoxLayout,
                                QWidget)
@@ -627,6 +628,11 @@ class MainWindow(QMainWindow):
         m.addSeparator()
         m.addAction(self.act_flash)
         m.addAction(self.act_log)
+        if sys.platform == "darwin":
+            m.addSeparator()
+            self.act_avb_setup = m.addAction("Set Up Milan / AVB Access…", self.setup_avb)
+            self.act_avb_remove = m.addAction("Remove Milan / AVB Access…", self.remove_avb)
+            m.aboutToShow.connect(self._avb_menu)
         m = bar.addMenu("&View")
         self.tab_actions = []
         for i, name in enumerate(PAGES):
@@ -722,7 +728,8 @@ class MainWindow(QMainWindow):
             button.setCheckable(True)
             button.setChecked(i == 0)
             button.setFocusPolicy(Qt.NoFocus)
-            # No tooltip: it pops up over the page; View lists the ⌘1–6 shortcuts.
+            button.setToolTip("%s (%s%d)" % (name, "⌘" if sys.platform == "darwin" else
+                                             "Ctrl+", i + 1))
             button.setObjectName(("first" if i == 0 else "last" if i == len(PAGES) - 1
                                   else "middle"))
             self.page_group.addButton(button, i)
@@ -830,6 +837,56 @@ class MainWindow(QMainWindow):
             self.show_file(self.options["load"])
         else:
             self.rescan()
+
+    # --- Milan / AVB access on a Mac ------------------------------------------------------------
+
+    def offer_avb_setup(self):
+        """First start on a Mac without access to raw Ethernet: offer the one-time setup."""
+        box = QMessageBox(self)
+        box.setWindowTitle("Milan and AVB devices")
+        box.setText("Find Milan and AVB devices too?")
+        box.setInformativeText(
+            "They talk raw Ethernet, which macOS keeps for administrators. Set it up once, as "
+            "Wireshark does, and you won't be asked for your password again. Dante, switches "
+            "and every other device are found either way.")
+        setup = box.addButton("Set Up…", QMessageBox.AcceptRole)
+        box.addButton("Not Now", QMessageBox.RejectRole)
+        box.setDefaultButton(setup)
+        box.exec()
+        if box.clickedButton() is setup:
+            self.setup_avb()
+        else:
+            self.settings.setValue("avb_setup", "declined")
+            self.set_engine(engine.LocalEngine(), "No AVB / Milan: Scan → Set Up Milan / AVB "
+                                                  "Access")
+
+    def setup_avb(self):
+        """The one-time setup (one password); this session scans everything straight away."""
+        self.mode_label.setText("Waiting for the administrator password…")
+
+        def work():
+            helper = engine.setup_mac_bpf()
+            if helper:
+                self.settings.setValue("avb_setup", "done")
+                self.set_engine(helper, "Full scan (AVB / Milan included)")
+            elif not self.engine:
+                self.set_engine(engine.LocalEngine(), "No AVB / Milan: Scan → Set Up Milan / "
+                                                      "AVB Access")
+            else:
+                self.mode_label.setText("Milan / AVB access wasn't set up")
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def remove_avb(self):
+        if engine.remove_mac_bpf():
+            self.settings.setValue("avb_setup", "declined")
+            self.mode_label.setText("Milan / AVB access removed (it ends at the next restart)")
+
+    def _avb_menu(self):
+        installed = engine.bpf_installed()
+        self.act_avb_setup.setVisible(not engine.bpf_ready() or not installed)
+        self.act_avb_setup.setEnabled(not engine.bpf_ready())
+        self.act_avb_remove.setVisible(installed)
 
     def rescan(self):
         if not self.engine:
@@ -2184,6 +2241,18 @@ class MainWindow(QMainWindow):
         super().closeEvent(event)
 
 
+class CalmStyle(QProxyStyle):
+    """Fusion, with tooltips that wait until you rest on something (1.5 s, not Qt's 0.7 s):
+    still there when you want them, not popping up over the page as the pointer passes."""
+
+    def styleHint(self, hint, option=None, widget=None, data=None):
+        if hint == QStyle.SH_ToolTip_WakeUpDelay:
+            return 1500
+        if hint == QStyle.SH_ToolTip_FallAsleepDelay:
+            return 600
+        return super().styleHint(hint, option, widget, data)
+
+
 def render_scene(scene, scale=1.0):
     rect = scene.sceneRect()
     image = QImage(max(1, int(rect.width() * scale)), max(1, int(rect.height() * scale)),
@@ -2197,23 +2266,23 @@ def render_scene(scene, scale=1.0):
 
 
 def _start_engine(window, options):
-    """Pick the scanner: on a Mac (the app, or run from the source), ask for the administrator
-    password first."""
+    """Pick the scanner. On a Mac, Milan / AVB needs the packet filter devices: if you can open
+    them already (set up once by this app, or by Wireshark), everything is scanned as you, no
+    password; if not, the app offers that one-time setup (once: "Not Now" is remembered, and
+    Scan → Set Up Milan / AVB Access does it later)."""
     if options.get("demo") or options.get("load"):
         window.set_engine(engine.LocalEngine(), "Demo network" if options.get("demo")
                           else "Saved map")
         return
     if sys.platform == "darwin" and os.geteuid() != 0:
-        window.mode_label.setText("Waiting for the administrator password…")
-
-        def ask():
-            helper = engine.start_mac_helper()
-            if helper:
-                window.set_engine(helper, "Full scan (AVB / Milan included)")
-            else:
-                window.set_engine(engine.LocalEngine(),
-                                  "Without administrator rights: no AVB / Milan")
-        threading.Thread(target=ask, daemon=True).start()
+        if engine.bpf_ready():
+            window.set_engine(engine.LocalEngine(), "Full scan (AVB / Milan included)")
+            return
+        if window.settings.value("avb_setup") != "declined":
+            QTimer.singleShot(300, window.offer_avb_setup)
+            return
+        window.set_engine(engine.LocalEngine(), "No AVB / Milan: Scan → Set Up Milan / AVB "
+                                                "Access")
         return
     admin = (os.geteuid() == 0) if hasattr(os, "geteuid") else True
     window.set_engine(engine.LocalEngine(), "Full scan" if admin else
@@ -2224,7 +2293,7 @@ def run(options, selftest=None):
     app = QApplication.instance() or QApplication(sys.argv[:1])
     app.setApplicationName(APP_NAME)
     app.setOrganizationName("NetworkMapper")
-    app.setStyle("Fusion")
+    app.setStyle(CalmStyle("Fusion"))
     if selftest:
         from . import selftest as st
         return st.run(app, options, selftest)

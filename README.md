@@ -27,8 +27,11 @@ Not sure which Mac? Apple menu → About This Mac: "Chip: Apple M…" is Apple S
    the app isn't signed with a paid Apple developer certificate. Click **Done**, then go to
    **System Settings → Privacy & Security**, scroll down, and click **Open Anyway** next to
    "Network Mapper". You only do this once.
-3. It asks for your Mac password. That's what lets it find AVB and Milan devices (they use raw
-   Ethernet, which needs administrator rights). **Cancel** maps everything else without them.
+3. The first time, it offers to set up **Milan / AVB access**. Those devices use raw Ethernet,
+   which macOS keeps for administrators, so (like Wireshark) the app asks for your password
+   **once** to let you use it, and never again. If Wireshark is installed, that's already done
+   and it doesn't ask at all. **Not Now** maps everything else; **Scan → Set Up Milan / AVB
+   Access** does it later, and **Scan → Remove Milan / AVB Access** undoes it.
 4. If macOS asks to let Network Mapper find devices on your local network, click **Allow**.
 
 ### Windows
@@ -182,8 +185,8 @@ setting, an amplifier or a switch's configuration.
 - **Turn on SNMP (read-only, v2c) and LLDP on the switches**, and add them in Scan Settings.
   Without switches the devices are listed under one "Network" node, with flows and clock, but no
   ports.
-- **Administrator rights** are what let it find AVB / Milan devices and the Dante clock leader:
-  the Mac app asks for your password; on Windows, Npcap is enough for AVB.
+- **AVB / Milan** need raw Ethernet: on a Mac, the one-time Milan / AVB access setup (above); on
+  Windows, Npcap.
 - **Netgear M4250:** in the switch's web UI, add a read-only SNMP v1/v2 community (SNMP →
   Community Configuration) that allows the laptop's address, and keep LLDP on (the default). The VLANs, trunks and IGMP querier then show up in the Switches tab. Netgear doesn't
   publish an API for the M4250, so SNMP is how it's read; QoS / DSCP trust and EEE aren't shown.
@@ -257,8 +260,7 @@ python3 -m dante_mapper --json map.json     # scan once and save the map, no win
    | **Scan once to scan.json** | A scan without the window, written to `scan.json` |
    | **Tests** | The tests, in the terminal (they're also in the **Testing** panel) |
 
-   On a Mac the app asks for your password, for AVB / Milan and the clock leader, just as the
-   built app does. On Windows, run VS Code as administrator for those (and install
+   On a Mac the app offers the one-time Milan / AVB access setup, just as the built app does. On Windows, run VS Code as administrator for those (and install
    [Npcap](https://npcap.com) for AVB).
 5. **Terminal → Run Task… → Build the app** makes the Mac app or Windows `.exe` in `dist/`
    (**Open the built app** runs it). It's the same build as **Run workflow** on GitHub, without
@@ -283,9 +285,13 @@ python3 -m dante_mapper --json map.json     # scan once and save the map, no win
 | `dante_mapper/unica.py` | Powersoft Unica discovery, standby state, and blink |
 | `dante_mapper/demo.py` | The made-up networks: the demo, and big ones for testing |
 
-On macOS, AVB needs root but a window shouldn't run as root. So the app asks for the password and
-starts its scanner as a separate root process, which only answers the app (on 127.0.0.1, with a
-random key it's given at start). It stops when the app quits.
+On macOS, raw Ethernet (AVB / Milan) goes through the packet filter devices, `/dev/bpf*`, which only
+root may open. The one-time setup does what Wireshark's ChmodBPF does: it puts you in the
+`access_bpf` group and installs a start-up job (`/Library/LaunchDaemons/com.networkmapper.chmodbpf.plist`,
+running `/Library/Application Support/Network Mapper/ChmodBPF`) that lets that group use those
+devices. From your next login the app scans everything as you. For the session you set it up in,
+it also starts its scanner as a separate root process, which only answers the app (on 127.0.0.1,
+with a random key it's given at start) and stops when the app quits.
 
 Dante's control protocol isn't published. The packet layouts come from the public-domain
 [network-audio-controller](https://github.com/chris-ritsen/network-audio-controller) project.

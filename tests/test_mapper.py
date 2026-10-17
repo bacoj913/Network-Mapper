@@ -1047,3 +1047,46 @@ class RoutesTest(unittest.TestCase):
         self.assertEqual(missing, [])
         with self.assertRaises(routes.RouteError):
             routes.changes_to_load(self.model, {"routes": []})
+
+
+class MacAvbAccessTest(unittest.TestCase):
+    """The one-time Milan / AVB setup on a Mac: what it asks macOS to run as administrator."""
+
+    def test_setup_command(self):
+        from unittest import mock
+        from dante_mapper import engine
+        ran = []
+
+        def fake_run(args, **_):
+            ran.append(args)
+            # The files to install exist while the command runs.
+            command = args[-1]
+            for path in __import__("re").findall(r"install -o root -g wheel -m \d+ (\S+)",
+                                                 command):
+                self.assertTrue(os.path.exists(path.strip("'\\\\")), path)
+            return mock.Mock(returncode=1)  # the password dialog cancelled
+
+        with mock.patch.object(engine.subprocess, "run", fake_run), \
+                mock.patch("getpass.getuser", return_value="jacob"):
+            self.assertIsNone(engine.setup_mac_bpf())
+        script = ran[0][-1]
+        self.assertEqual(ran[0][:2], ["/usr/bin/osascript", "-e"])
+        self.assertIn("with administrator privileges", script)
+        for part in ("dseditgroup -o edit -a jacob -t user access_bpf",
+                     engine.BPF_PLIST, "launchctl bootstrap system", "--helper",
+                     "/bin/sh '/Library/Application Support/Network Mapper/ChmodBPF'"):
+            self.assertIn(part, script.replace("\\\\", "").replace('\\"', '"'))
+        self.assertIn("chgrp access_bpf /dev/bpf*", engine.CHMOD_BPF)
+        self.assertIn("<string>%s</string>" % engine.BPF_SCRIPT, engine.BPF_DAEMON)
+
+    def test_ready_needs_every_device_open_to_us(self):
+        from unittest import mock
+        from dante_mapper import engine
+        with mock.patch("glob.glob", return_value=["/dev/bpf0", "/dev/bpf1"]), \
+                mock.patch.object(engine.os, "access", side_effect=[True, False]):
+            self.assertFalse(engine.bpf_ready())
+        with mock.patch("glob.glob", return_value=["/dev/bpf0", "/dev/bpf1"]), \
+                mock.patch.object(engine.os, "access", return_value=True):
+            self.assertTrue(engine.bpf_ready())
+        with mock.patch("glob.glob", return_value=[]):
+            self.assertFalse(engine.bpf_ready())
