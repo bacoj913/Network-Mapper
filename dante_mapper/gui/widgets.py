@@ -1,0 +1,82 @@
+"""Small pieces the pages share: the thin bar over a page, its segmented control, and what a
+page shows when it has nothing to show."""
+
+from PySide6.QtCore import QEvent, Qt, Signal
+from PySide6.QtWidgets import (QButtonGroup, QHBoxLayout, QLabel, QToolButton, QVBoxLayout,
+                               QWidget)
+
+
+class PageBar(QWidget):
+    """A thin strip over a page for its few controls (styled by theme.stylesheet as
+    #pagebar): no headline text, so the page itself stays what you see."""
+
+    def __init__(self):
+        super().__init__()
+        self.setObjectName("pagebar")
+        self.setAttribute(Qt.WA_StyledBackground, True)
+        self.row = QHBoxLayout(self)
+        self.row.setContentsMargins(12, 5, 12, 5)
+        self.row.setSpacing(0)
+
+
+class Segmented(QWidget):
+    """A small segmented control: one of a few choices. `changed(index)` when one is picked."""
+
+    changed = Signal(int)
+
+    def __init__(self, choices, current=0):
+        super().__init__()
+        row = QHBoxLayout(self)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(0)
+        self.group = QButtonGroup(self)
+        self.buttons = []
+        for i, (text, tip) in enumerate(choices):
+            button = QToolButton()
+            button.setText(text)
+            button.setToolTip(tip)
+            button.setCheckable(True)
+            button.setChecked(i == current)
+            button.setFocusPolicy(Qt.NoFocus)
+            button.setObjectName("first" if i == 0 else "last" if i == len(choices) - 1
+                                 else "middle")
+            button.setProperty("segment", True)
+            self.group.addButton(button, i)
+            row.addWidget(button)
+            self.buttons.append(button)
+        self.group.idClicked.connect(self.changed)
+
+
+class EmptyState(QWidget):
+    """A page with nothing on it: what would be here, and why it isn't, in the middle."""
+
+    def __init__(self, title, detail=""):
+        super().__init__()
+        box = QVBoxLayout(self)
+        box.addStretch(2)
+        self.title = QLabel(title)
+        self.title.setObjectName("emptyTitle")
+        self.title.setAlignment(Qt.AlignCenter)
+        self.detail = QLabel(detail)
+        self.detail.setObjectName("emptyDetail")
+        self.detail.setAlignment(Qt.AlignCenter)
+        self.detail.setWordWrap(True)
+        self.detail.setFixedWidth(420)  # wraps to a few even lines
+        box.addWidget(self.title)
+        box.addSpacing(6)
+        box.addWidget(self.detail, 0, Qt.AlignHCenter)
+        box.addStretch(3)
+        self._fit()
+
+    def _fit(self):
+        # A wrapped label in an aligned layout item isn't given the height its lines need.
+        self.detail.setFixedHeight(self.detail.heightForWidth(self.detail.width()) + 2)
+
+    def changeEvent(self, event):
+        super().changeEvent(event)
+        if event.type() in (QEvent.FontChange, QEvent.StyleChange):
+            self._fit()
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self._fit()

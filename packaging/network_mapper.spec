@@ -41,9 +41,14 @@ if sys.platform == "darwin":
             "LSMinimumSystemVersion": "14.0",  # Qt 6.12's oldest macOS
             "NSHighResolutionCapable": True,
             "NSRequiresAquaSystemAppearance": False,  # follow dark mode in dialogs
+            # macOS asks "Allow Network Mapper to find devices on local networks?" the first
+            # time, with this text (like Dante Controller does).
             "NSLocalNetworkUsageDescription":
                 "Network Mapper finds the audio devices, switches and computers on your "
-                "network to draw the map.",
+                "network to draw the map, and changes their audio routing when you ask.",
+            "NSBonjourServices": ["_netaudio-arc._udp", "_netaudio-cmc._udp",
+                                  "_netaudio-dbc._udp", "_netaudio-chan._udp",
+                                  "_services._dns-sd._udp"],
         },
     )
 else:

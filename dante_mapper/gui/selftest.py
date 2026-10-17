@@ -203,8 +203,10 @@ def _try_log(app, win, report, png):
     if win.log_last is None:  # the demo came from a file, not a scan: log it as one
         win.log_scan(win.raw_model)
     first = len(page.entries)
-    if not any(e["text"].startswith("First scan") for e in page.entries):
-        problems.append("log: no first scan entry")
+    if not any(e["text"].startswith("Scanned: ") for e in page.entries):
+        problems.append("log: no entry for the first scan")
+    if not any(e["text"].startswith("Found (Amplifier") for e in page.entries):
+        problems.append("log: the first scan didn't list the devices it found")
     later = copy.deepcopy(win.raw_model)
     later["generated"] = (later.get("generated") or 0) + 60
     gone = next(d for d in later["devices"] if d["name"] == "RECORD-PC")
@@ -272,7 +274,7 @@ def _try_sidebar(app, win, report):
     problems = []
     bar = win.sidebar
     titles = [bar.topLevelItem(i).text(0).split("  ")[0] for i in range(bar.topLevelItemCount())]
-    if titles != ["PROBLEMS", "GROUPS", "DEVICES", "SWITCHES AND ROUTERS"]:
+    if titles != ["ERRORS", "GROUPS", "DEVICES", "SWITCHES AND ROUTERS"]:
         problems.append("sidebar sections: %s" % titles)
     devices = bar.sections["devices"]
     items = [devices.child(i).child(j) for i in range(devices.childCount())

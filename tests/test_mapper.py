@@ -1,6 +1,7 @@
 """Tests for the Dante mapper: cd dante-mapper && python3 -m unittest discover tests"""
 
 import copy
+import json
 import os
 import socket
 import struct
@@ -912,9 +913,30 @@ class EventLogTest(unittest.TestCase):
 
     def test_first_scan_lists_the_problems(self):
         entries = eventlog.changes(None, self.before)
-        self.assertTrue(entries[0]["text"].startswith("First scan: 19 devices"))
-        self.assertEqual(len(entries), 1 + len(self.before["issues"]))
+        self.assertTrue(entries[0]["text"].startswith("Scanned: 19 devices"))
+        found = [e for e in entries if e["text"].startswith("Found")]
+        self.assertEqual(len(found), 18)  # every device but this computer
+        self.assertIn("Found (Amplifier · 192.168.10.34)",
+                      [e["text"] for e in found if e["source"] == "AMP-FILL"])
         self.assertIn("error", [e["severity"] for e in entries])
+
+    def test_since_last_session(self):
+        # Kept between runs as compact(): the next session's first scan compares with it.
+        saved = json.loads(json.dumps(eventlog.compact(self.before)))
+        self.assertEqual(eventlog.changes(saved, self.copy(self.before)), [])
+        after = self.copy(self.before)
+        after["devices"] = [d for d in after["devices"] if d["name"] != "TALKBACK"]
+        texts = [e["text"] for e in eventlog.changes(saved, after)]
+        self.assertEqual(texts, ["Went offline (Adapter · 192.168.10.60)"])
+
+    def test_scanner_warnings_once(self):
+        seen = set()
+        lines = ["Scanning on en0", "  Switch 10.0.0.2: no answer", "  Dante devices: 4",
+                 "  AVB: en0: pcap: permission denied"]
+        texts = [e["text"] for e in eventlog.scanner_entries(lines, seen)]
+        self.assertEqual(texts, ["Switch 10.0.0.2: no answer",
+                                 "AVB: en0: pcap: permission denied"])
+        self.assertEqual(eventlog.scanner_entries(lines, seen), [])
 
     def test_nothing_changed_nothing_logged(self):
         self.assertEqual(eventlog.changes(self.before, self.copy(self.before)), [])
@@ -927,7 +949,8 @@ class EventLogTest(unittest.TestCase):
         fixed = after["issues"].pop(0)
         after["clock"]["leaders"] = [dict(after["clock"]["leaders"][0], device="dev-stagebox-1")]
         by_text = {e["text"]: e for e in eventlog.changes(self.before, after)}
-        self.assertEqual(by_text["Went offline"]["source"], "RECORD-PC")
+        offline = next(t for t in by_text if t.startswith("Went offline"))
+        self.assertEqual(by_text[offline]["source"], "RECORD-PC")
         self.assertEqual(by_text["Cleared: " + fixed["text"]]["severity"], "ok")
         port = next(t for t in by_text if "new input errors" in t)
         self.assertEqual(port, "10 new input errors (1352 in all) · AMP-FILL")
@@ -1047,3 +1070,46 @@ class RoutesTest(unittest.TestCase):
         self.assertEqual(missing, [])
         with self.assertRaises(routes.RouteError):
             routes.changes_to_load(self.model, {"routes": []})
+
+
+class MacAvbAccessTest(unittest.TestCase):
+    """The one-time Milan / AVB setup on a Mac: what it asks macOS to run as administrator."""
+
+    def test_setup_command(self):
+        from unittest import mock
+        from dante_mapper import engine
+        ran = []
+
+        def fake_run(args, **_):
+            ran.append(args)
+            # The files to install exist while the command runs.
+            command = args[-1]
+            for path in __import__("re").findall(r"install -o root -g wheel -m \d+ (\S+)",
+                                                 command):
+                self.assertTrue(os.path.exists(path.strip("'\\\\")), path)
+            return mock.Mock(returncode=1)  # the password dialog cancelled
+
+        with mock.patch.object(engine.subprocess, "run", fake_run), \
+                mock.patch("getpass.getuser", return_value="jacob"):
+            self.assertIsNone(engine.setup_mac_bpf())
+        script = ran[0][-1]
+        self.assertEqual(ran[0][:2], ["/usr/bin/osascript", "-e"])
+        self.assertIn("with administrator privileges", script)
+        for part in ("dseditgroup -o edit -a jacob -t user access_bpf",
+                     engine.BPF_PLIST, "launchctl bootstrap system", "--helper",
+                     "/bin/sh '/Library/Application Support/Network Mapper/ChmodBPF'"):
+            self.assertIn(part, script.replace("\\\\", "").replace('\\"', '"'))
+        self.assertIn("chgrp access_bpf /dev/bpf*", engine.CHMOD_BPF)
+        self.assertIn("<string>%s</string>" % engine.BPF_SCRIPT, engine.BPF_DAEMON)
+
+    def test_ready_needs_every_device_open_to_us(self):
+        from unittest import mock
+        from dante_mapper import engine
+        with mock.patch("glob.glob", return_value=["/dev/bpf0", "/dev/bpf1"]), \
+                mock.patch.object(engine.os, "access", side_effect=[True, False]):
+            self.assertFalse(engine.bpf_ready())
+        with mock.patch("glob.glob", return_value=["/dev/bpf0", "/dev/bpf1"]), \
+                mock.patch.object(engine.os, "access", return_value=True):
+            self.assertTrue(engine.bpf_ready())
+        with mock.patch("glob.glob", return_value=[]):
+            self.assertFalse(engine.bpf_ready())

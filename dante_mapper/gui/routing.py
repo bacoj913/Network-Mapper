@@ -10,10 +10,11 @@ connect them, and again to disconnect (Dante subscriptions, AVB / Milan stream c
 
 from PySide6.QtCore import QAbstractTableModel, QModelIndex, QPointF, QRect, QRectF, QSize, Qt
 from PySide6.QtGui import QColor, QFont, QPainterPath, QPen
-from PySide6.QtWidgets import (QAbstractItemView, QHBoxLayout, QHeaderView, QLabel, QPushButton,
+from PySide6.QtWidgets import (QAbstractItemView, QHeaderView, QStackedWidget,
                                QStyledItemDelegate, QTableView, QVBoxLayout, QWidget)
 
 from . import theme
+from .widgets import EmptyState, PageBar, Segmented
 
 RANK = {"ok": 0, "none": 0, "progress": 1, "warning": 2, "error": 3}
 MARK_ROLE = Qt.UserRole + 1  # (severity, whole device or channel) of a crosspoint, or None
@@ -316,25 +317,33 @@ class RoutingView(QTableView):
 
 
 class RoutingPage(QWidget):
-    """The Flows page: a bar (what the grid shows, Show All / Hide All channels) over the grid."""
+    """The Flows page: a thin bar (Channels / Devices) over the grid, or what to expect when
+    there's no audio routing to show."""
 
     def __init__(self, view):
         super().__init__()
         self.view = view
-        bar = QHBoxLayout()
-        bar.setContentsMargins(10, 6, 10, 6)
-        bar.setSpacing(6)
-        hint = QLabel("Transmitters across the top, receivers down the side. Click where two "
-                      "channels meet to connect or disconnect them")
-        hint.setEnabled(False)
-        bar.addWidget(hint)
-        bar.addStretch(1)
-        for text, opened in (("Show All Channels", True), ("Devices Only", False)):
-            button = QPushButton(text)
-            button.clicked.connect(lambda _=False, o=opened: view.routing.set_all(o))
-            bar.addWidget(button)
+        bar = PageBar()
+        self.show_mode = Segmented((("Channels", "Every device opened into its channels"),
+                                    ("Devices", "One row and column per device")))
+        self.show_mode.changed.connect(lambda i: view.routing.set_all(i == 0))
+        bar.row.addWidget(self.show_mode)
+        bar.row.addStretch(1)
+        self.empty = EmptyState(
+            "No audio routing to show",
+            "Dante, Milan and AVB devices and their routing show here once a scan finds them.")
+        self.stack = QStackedWidget()
+        self.stack.addWidget(view)
+        self.stack.addWidget(self.empty)
+        view.routing.modelReset.connect(self._update)
         box = QVBoxLayout(self)
         box.setContentsMargins(0, 0, 0, 0)
         box.setSpacing(0)
-        box.addLayout(bar)
-        box.addWidget(view, 1)
+        box.addWidget(bar)
+        box.addWidget(self.stack, 1)
+        self._update()
+
+    def _update(self):
+        grid = self.view.routing
+        nothing = not grid.tx_devices and not grid.rx_devices
+        self.stack.setCurrentWidget(self.empty if nothing else self.view)

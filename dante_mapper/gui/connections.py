@@ -18,10 +18,10 @@ import math
 
 from PySide6.QtCore import QEvent, QPointF, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPainterPath, QPen
-from PySide6.QtWidgets import (QButtonGroup, QHBoxLayout, QLabel, QMenu, QScrollArea,
-                               QToolButton, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import QMenu, QScrollArea, QStackedWidget, QVBoxLayout, QWidget
 
 from . import theme
+from .widgets import EmptyState, PageBar, Segmented
 
 CARD_W = 270
 HEAD_H = 46
@@ -50,6 +50,7 @@ class ConnectionsCanvas(QWidget):
     deviceClicked = Signal(str)
     flowClicked = Signal(int)
     routeRequested = Signal(str, str, str, str, bool)  # rx, rx channel, tx, tx channel, on
+    built = Signal()  # the devices shown changed
 
     def __init__(self):
         super().__init__()
@@ -84,6 +85,7 @@ class ConnectionsCanvas(QWidget):
         self.talkers, self.listeners = [], []
         if not self.model:
             self.update()
+            self.built.emit()
             return
         tx_channels, rx_channels = {}, {}
         for d in self.model["devices"]:
@@ -123,6 +125,7 @@ class ConnectionsCanvas(QWidget):
         self.listeners = [Card(by_id[i], "rx", rx_channels[i])
                           for i in order(rx_channels, receiving)]
         self._place()
+        self.built.emit()
 
     def _card_h(self, card):
         return HEAD_H + (len(card.channels) * CHANNEL_H if self.channels_mode else 0)
@@ -183,8 +186,9 @@ class ConnectionsCanvas(QWidget):
                    "TALKERS (%d)" % len(self.talkers))
         p.drawText(QRectF(right_x, 8, CARD_W, 20), Qt.AlignLeft | Qt.AlignVCenter,
                    "LISTENERS (%d)" % len(self.listeners))
-        if not self.model or (not self.talkers and not self.listeners):
-            p.drawText(self.rect(), Qt.AlignCenter, "No audio devices to show")
+        if not self.talkers and not self.listeners:
+            p.drawText(self.rect().adjusted(0, TITLE_H, 0, 0), Qt.AlignHCenter | Qt.AlignTop,
+                       "Nothing matches the filter")
             return
         # Lines under the cards; the hovered device's on top, the rest faded.
         for path, _, _, severity, tx, rx in sorted(
@@ -345,47 +349,46 @@ class ConnectionsCanvas(QWidget):
 
 
 class ConnectionsPage(QWidget):
-    """The canvas in a scroll area, under a bar: Streams / Channels."""
+    """The canvas in a scroll area, under a thin bar (Streams / Channels), or what to expect
+    when there are no audio devices."""
 
     def __init__(self):
         super().__init__()
         self.canvas = ConnectionsCanvas()
-        bar = QHBoxLayout()
-        bar.setContentsMargins(10, 6, 10, 6)
-        bar.setSpacing(0)
-        self.mode_buttons = []
-        group = QButtonGroup(self)
-        for i, (text, tip) in enumerate((
-                ("Streams", "One line for each pair of devices"),
-                ("Channels", "Every channel; drag a talker's channel onto a listener's to "
-                             "connect them"))):
-            button = QToolButton()
-            button.setText(text)
-            button.setToolTip(tip)
-            button.setCheckable(True)
-            button.setChecked(i == 0)
-            button.setObjectName("first" if i == 0 else "last")
-            button.setFocusPolicy(Qt.NoFocus)
-            group.addButton(button, i)
-            bar.addWidget(button)
-            self.mode_buttons.append(button)
-        group.idClicked.connect(lambda i: self.canvas.set_channels_mode(i == 1))
-        bar.addSpacing(12)
-        hint = QLabel("Hover a device to pick out its connections; click for details")
-        hint.setEnabled(False)
-        bar.addWidget(hint)
-        bar.addStretch(1)
+        bar = PageBar()
+        self.mode = Segmented((
+            ("Streams", "One line for each pair of devices"),
+            ("Channels", "Every channel; drag a talker's channel onto a listener's to connect "
+                         "them, right-click a line to disconnect")))
+        self.mode.changed.connect(lambda i: self.canvas.set_channels_mode(i == 1))
+        self.mode_buttons = self.mode.buttons
+        bar.row.addWidget(self.mode)
+        bar.row.addStretch(1)
         self.scroll = QScrollArea()
         self.scroll.setWidget(self.canvas)
         self.scroll.setWidgetResizable(False)
         self.scroll.setFrameShape(QScrollArea.NoFrame)
         self.scroll.setAlignment(Qt.AlignHCenter | Qt.AlignTop)
         self.scroll.viewport().installEventFilter(self)  # fit its width as it changes
+        self.empty = EmptyState(
+            "No audio devices to show",
+            "Dante, Milan and AVB devices and the connections between them show here once a "
+            "scan finds them.")
+        self.stack = QStackedWidget()
+        self.stack.addWidget(self.scroll)
+        self.stack.addWidget(self.empty)
+        self.canvas.built.connect(self._update)
         box = QVBoxLayout(self)
         box.setContentsMargins(0, 0, 0, 0)
         box.setSpacing(0)
-        box.addLayout(bar)
-        box.addWidget(self.scroll, 1)
+        box.addWidget(bar)
+        box.addWidget(self.stack, 1)
+        self._update()
+
+    def _update(self):
+        nothing = not self.canvas.talkers and not self.canvas.listeners and \
+            not self.canvas.filter
+        self.stack.setCurrentWidget(self.empty if nothing else self.scroll)
 
     def eventFilter(self, watched, event):
         if watched is self.scroll.viewport() and event.type() == QEvent.Resize:

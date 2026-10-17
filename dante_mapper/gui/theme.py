@@ -7,21 +7,21 @@ from . import icons
 
 DARK = {
     "window": "#1e2127", "base": "#16181d", "alt": "#1b1e24", "panel": "#23272e",
-    "text": "#e3e6eb", "muted": "#8f97a6", "faint": "#5d6472", "border": "#343a45",
+    "text": "#eef0f4", "muted": "#b2b9c5", "faint": "#7d8696", "border": "#3a404b",
     "accent": "#4c8dff", "accent_text": "#ffffff",
     "map_bg": "#14161a", "grid": "#1a1d22",
     "node_head": "#2b313b", "node_body": "#20242b", "node_border": "#3c4452",
     "row_hover": "#2a303a", "row_selected": "#2c4a7c", "row_related": "#26364f",
-    "line": "#5c6676", "link": "#7d8ba3", "label": "#9aa3b2",
+    "line": "#6f7a8c", "link": "#93a1b8", "label": "#bcc4d0",
 }
 LIGHT = {
     "window": "#eef0f3", "base": "#ffffff", "alt": "#f6f7f9", "panel": "#ffffff",
-    "text": "#1d2330", "muted": "#5f6878", "faint": "#9aa1ad", "border": "#d3d8df",
+    "text": "#141923", "muted": "#4a5262", "faint": "#7a8291", "border": "#cdd2da",
     "accent": "#2f6fe0", "accent_text": "#ffffff",
     "map_bg": "#f4f5f7", "grid": "#eceef1",
     "node_head": "#e4e8ee", "node_body": "#ffffff", "node_border": "#b9c0cb",
     "row_hover": "#eef2f8", "row_selected": "#cfe0ff", "row_related": "#e3ecfb",
-    "line": "#98a2b3", "link": "#6d7a90", "label": "#5f6878",
+    "line": "#8a95a7", "link": "#5c6a80", "label": "#4a5262",
 }
 # Status colours, the same in both themes.
 STATUS = {
@@ -154,5 +154,18 @@ QGroupBox { border: 1px solid %(border)s; border-radius: 8px; margin-top: 14px;
             padding: 10px 8px 8px 8px; }
 QGroupBox::title { subcontrol-origin: margin; left: 10px; color: %(muted)s; }
 QDockWidget { border: none; }
+
+QWidget#pagebar { background: %(window)s; border-bottom: 1px solid %(border)s; }
+QToolButton[segment="true"] { border: 1px solid %(border)s; background: %(panel)s;
+    color: %(text)s; padding: 2px 12px; border-left-width: 0; }
+QToolButton[segment="true"]#first { border-left-width: 1px; border-top-left-radius: 5px;
+    border-bottom-left-radius: 5px; }
+QToolButton[segment="true"]#last { border-top-right-radius: 5px;
+    border-bottom-right-radius: 5px; }
+QToolButton[segment="true"]:hover { background: %(row_hover)s; }
+QToolButton[segment="true"]:checked { background: %(accent)s; color: %(accent_text)s;
+    border-color: %(accent)s; }
+QLabel#emptyTitle { color: %(text)s; font-size: 17px; font-weight: 600; }
+QLabel#emptyDetail { color: %(muted)s; }
 """ % dict(c, down_arrow=icons.image_file("down", c["muted"]),
            up_arrow=icons.image_file("up", c["muted"]))

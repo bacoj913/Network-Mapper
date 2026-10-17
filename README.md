@@ -27,8 +27,11 @@ Not sure which Mac? Apple menu → About This Mac: "Chip: Apple M…" is Apple S
    the app isn't signed with a paid Apple developer certificate. Click **Done**, then go to
    **System Settings → Privacy & Security**, scroll down, and click **Open Anyway** next to
    "Network Mapper". You only do this once.
-3. It asks for your Mac password. That's what lets it find AVB and Milan devices (they use raw
-   Ethernet, which needs administrator rights). **Cancel** maps everything else without them.
+3. The first time, it offers to set up **Milan / AVB access**. Those devices use raw Ethernet,
+   which macOS keeps for administrators, so (like Wireshark) the app asks for your password
+   **once** to let you use it, and never again. If Wireshark is installed, that's already done
+   and it doesn't ask at all. **Not Now** maps everything else; **Scan → Set Up Milan / AVB
+   Access** does it later, and **Scan → Remove Milan / AVB Access** undoes it.
 4. If macOS asks to let Network Mapper find devices on your local network, click **Allow**.
 
 ### Windows
@@ -56,14 +59,14 @@ The pages:
 | **Devices** | Every device in one table: **status** (its errors and warnings, coloured, each one on hover; sort by it to see the worst first), type, model, IP, MAC, switch and port, speed, channels, sample rate, clock (leader or follower, and an AVB / Milan device's media clock locked or unlocked, as Hive shows it), power. The search field filters it; click a column to sort |
 | **Flows** | The routing grid, as in Dante Controller and Milan Manager: transmitters across the top, receivers down the side, each device opened into its channels (or AVB streams). A tick where a receive channel is subscribed to a transmit channel, green when the audio flows, amber or red when not; a dot where two devices' own rows meet says something is routed between them. Devices with routing come first. Click where a receive channel meets a transmit channel to connect them, and again to disconnect, like Dante Controller and Milan Manager: a Dante subscription (ARC, to the receiver) or an AVB / Milan stream connection (ACMP `CONNECT_RX` / `DISCONNECT_RX`, to the listener). Each change goes in the Log. On a saved map it edits the map (offline editing; Save Map keeps it). Click a device's name to close it to one row (or **Devices Only** for all of them); click where two devices meet for the details |
 | **Connections** | Who sends to whom, like Milan Manager's overview: talkers down the left, listeners down the right, a line for each connection in its status colour, and two dots on each device for the primary and secondary network. **Streams** draws one line per pair of devices; **Channels** opens every device into its channels, one line each. In Channels, drag a talker's channel onto a listener's channel to connect them, and right-click a line to disconnect it. Hover a device to pick out its connections; click it, or a line, for the details |
-| **Log** | Every error and event, scan to scan: problems appearing and clearing (including what the devices report themselves), devices and switches going offline and coming back, the clock leader changing, switch ports' input errors and output discards going up, and Milan / AVB devices' own error counters going up (lost media lock, lost packets, late timestamps, link down, …). Each severity has its colour, on the row and on the event itself: red errors, amber warnings, blue information, green when a problem clears. Show all events, errors and warnings, or errors only; the search field filters it; click an entry to go to its device or switch. Export CSV saves what's shown. The last 1000 entries are kept between runs |
+| **Log** | A history of the network: the first scan lists every device and switch it found and every problem; after that, every change. Starting the app compares with the last scan it saw, even in an earlier session, so it says what changed while it was closed. Then: problems appearing and clearing (including what the devices report themselves), devices and switches going offline and coming back, the clock leader changing, switch ports' input errors and output discards going up, and Milan / AVB devices' own error counters going up (lost media lock, lost packets, late timestamps, link down, …). Also the scanner's own warnings (a switch not answering, AVB not searched, a cable test failing) and what you did: rescans, routing changes, flashes, settings. Each severity has its colour, on the row and on the event itself: red errors, amber warnings, blue information, green when a problem clears. Show all events, errors and warnings, or errors only; the search field filters it; click an entry to go to its device or switch. Export CSV saves what's shown. The last 1000 entries are kept between runs |
 | **Switches** | One switch at a time, sized to fit the window (a column nothing fills is hidden; long names shorten, with the full text on hover): every port with its description, what's plugged in, link and speed (half duplex flagged), **access or trunk**, **native (untagged) VLAN and tagged VLANs**, LAG, PoE, flow control, errors and drops; below, every VLAN with its untagged and tagged ports, IGMP snooping and querier |
 
 On the left, the **sidebar**, for getting around (like Finder's or Mail's). Each section folds
 away with a click on its heading, and the whole sidebar hides with the toolbar's sidebar button
 or View → Sidebar (⌃⌘S on a Mac, Ctrl+Alt+S on Windows):
 
-- **Problems**: what's worth a look, each in its severity's colour; click one to go to it.
+- **Errors**: what's worth a look, each in its severity's colour; click one to go to it.
 - **Groups**: your quick-select groups. Pick one and every page (the map, Devices, Flows) shows
   only its devices; **All Devices** shows everything again. Make a group with a right-click here
   (**New Group…**) or on a device (**Groups → New Group with This Device…**), and add or take
@@ -182,8 +185,8 @@ setting, an amplifier or a switch's configuration.
 - **Turn on SNMP (read-only, v2c) and LLDP on the switches**, and add them in Scan Settings.
   Without switches the devices are listed under one "Network" node, with flows and clock, but no
   ports.
-- **Administrator rights** are what let it find AVB / Milan devices and the Dante clock leader:
-  the Mac app asks for your password; on Windows, Npcap is enough for AVB.
+- **AVB / Milan** need raw Ethernet: on a Mac, the one-time Milan / AVB access setup (above); on
+  Windows, Npcap.
 - **Netgear M4250:** in the switch's web UI, add a read-only SNMP v1/v2 community (SNMP →
   Community Configuration) that allows the laptop's address, and keep LLDP on (the default). The VLANs, trunks and IGMP querier then show up in the Switches tab. Netgear doesn't
   publish an API for the M4250, so SNMP is how it's read; QoS / DSCP trust and EEE aren't shown.
@@ -257,8 +260,7 @@ python3 -m dante_mapper --json map.json     # scan once and save the map, no win
    | **Scan once to scan.json** | A scan without the window, written to `scan.json` |
    | **Tests** | The tests, in the terminal (they're also in the **Testing** panel) |
 
-   On a Mac the app asks for your password, for AVB / Milan and the clock leader, just as the
-   built app does. On Windows, run VS Code as administrator for those (and install
+   On a Mac the app offers the one-time Milan / AVB access setup, just as the built app does. On Windows, run VS Code as administrator for those (and install
    [Npcap](https://npcap.com) for AVB).
 5. **Terminal → Run Task… → Build the app** makes the Mac app or Windows `.exe` in `dist/`
    (**Open the built app** runs it). It's the same build as **Run workflow** on GitHub, without
@@ -283,9 +285,13 @@ python3 -m dante_mapper --json map.json     # scan once and save the map, no win
 | `dante_mapper/unica.py` | Powersoft Unica discovery, standby state, and blink |
 | `dante_mapper/demo.py` | The made-up networks: the demo, and big ones for testing |
 
-On macOS, AVB needs root but a window shouldn't run as root. So the app asks for the password and
-starts its scanner as a separate root process, which only answers the app (on 127.0.0.1, with a
-random key it's given at start). It stops when the app quits.
+On macOS, raw Ethernet (AVB / Milan) goes through the packet filter devices, `/dev/bpf*`, which only
+root may open. The one-time setup does what Wireshark's ChmodBPF does: it puts you in the
+`access_bpf` group and installs a start-up job (`/Library/LaunchDaemons/com.networkmapper.chmodbpf.plist`,
+running `/Library/Application Support/Network Mapper/ChmodBPF`) that lets that group use those
+devices. From your next login the app scans everything as you. For the session you set it up in,
+it also starts its scanner as a separate root process, which only answers the app (on 127.0.0.1,
+with a random key it's given at start) and stops when the app quits.
 
 Dante's control protocol isn't published. The packet layouts come from the public-domain
 [network-audio-controller](https://github.com/chris-ritsen/network-audio-controller) project.

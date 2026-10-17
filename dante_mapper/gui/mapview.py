@@ -282,7 +282,7 @@ class RowItem(QGraphicsItem):
             right -= w + 6
         # Name.
         left = r.x() + 16
-        p.setPen(c["text"] if d["kind"] not in ("other", "group") else c["muted"])
+        p.setPen(c["text"])  # every name readable; the grey stripe marks the non-audio ones
         name = fm.elidedText(d["name"], Qt.ElideRight, int(right - left - 4))
         p.drawText(QRectF(left, r.y(), right - left, r.height()), Qt.AlignVCenter, name)
 

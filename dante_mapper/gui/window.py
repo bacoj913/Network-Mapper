@@ -27,7 +27,8 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QButtonGroup, QC
                                QLabel,
                                QLineEdit, QMenu,
                                QListWidget, QListWidgetItem, QMainWindow, QMessageBox,
-                               QPlainTextEdit, QProgressBar, QPushButton, QComboBox,
+                               QPlainTextEdit, QProgressBar, QProxyStyle, QPushButton,
+                               QComboBox, QStyle,
                                QSizePolicy, QTabWidget,
                                QTableView, QTextBrowser, QToolBar, QToolButton, QVBoxLayout,
                                QWidget)
@@ -309,7 +310,7 @@ class MainWindow(QMainWindow):
         self.resize(1440, 900)
         self._build()
         self.engineReady.connect(self._engine_ready)
-        self.flashDone.connect(lambda message: self.details.show_note(message))
+        self.flashDone.connect(self._flash_done)
         self.routeDone.connect(self._route_done)
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.poll)
@@ -405,6 +406,8 @@ class MainWindow(QMainWindow):
             saved = []
         self.log_page.set_entries(saved if isinstance(saved, list) else [])
         self.log_last = None  # the map the log last compared with
+        self.scanner_seen = set()  # the scanner's warnings logged this session
+        self.log_rescan = False
 
         # The pages; the toolbar's segmented control switches between them (no tab bar).
         self.tabs = QTabWidget()
@@ -522,7 +525,8 @@ class MainWindow(QMainWindow):
 
     def _actions(self):
         a = self._action
-        self.act_rescan = a("Rescan", self.rescan, QKeySequence.Refresh, tip="Scan again (F5)")
+        self.act_rescan = a("Rescan", self.manual_rescan, QKeySequence.Refresh,
+                            tip="Scan again (F5)")
         # The sidebar, shown and hidden like Finder's and Mail's (⌃⌘S on a Mac).
         self.act_sidebar = self.status_dock.toggleViewAction()
         self.act_sidebar.setText("Sidebar")
@@ -630,6 +634,11 @@ class MainWindow(QMainWindow):
         m.addSeparator()
         m.addAction(self.act_flash)
         m.addAction(self.act_log)
+        if sys.platform == "darwin":
+            m.addSeparator()
+            self.act_avb_setup = m.addAction("Set Up Milan / AVB Access…", self.setup_avb)
+            self.act_avb_remove = m.addAction("Remove Milan / AVB Access…", self.remove_avb)
+            m.aboutToShow.connect(self._avb_menu)
         m = bar.addMenu("&View")
         self.tab_actions = []
         for i, name in enumerate(PAGES):
@@ -725,8 +734,8 @@ class MainWindow(QMainWindow):
             button.setCheckable(True)
             button.setChecked(i == 0)
             button.setFocusPolicy(Qt.NoFocus)
-            button.setToolTip("%s (%s+%d)" % (name, "⌘" if sys.platform == "darwin" else
-                                              "Ctrl", i + 1))
+            button.setToolTip("%s (%s%d)" % (name, "⌘" if sys.platform == "darwin" else
+                                             "Ctrl+", i + 1))
             button.setObjectName(("first" if i == 0 else "last" if i == len(PAGES) - 1
                                   else "middle"))
             self.page_group.addButton(button, i)
@@ -799,8 +808,6 @@ class MainWindow(QMainWindow):
             " border-color: %(accent)s; }" % c)
         self.pages.setStyleSheet(segmented)
         self.net_switch.setStyleSheet(segmented.replace("padding: 4px 16px", "padding: 2px 10px"))
-        for button in self.connections_page.mode_buttons:
-            button.setStyleSheet(segmented.replace("padding: 4px 16px", "padding: 2px 12px"))
         self.connections_page.canvas.colors = self.colors
         self.connections_page.canvas.update()
         self.search_field.setStyleSheet(
@@ -836,6 +843,66 @@ class MainWindow(QMainWindow):
             self.show_file(self.options["load"])
         else:
             self.rescan()
+
+    # --- Milan / AVB access on a Mac ------------------------------------------------------------
+
+    def offer_avb_setup(self):
+        """First start on a Mac without access to raw Ethernet: offer the one-time setup."""
+        box = QMessageBox(self)
+        box.setWindowTitle("Milan and AVB devices")
+        box.setText("Find Milan and AVB devices too?")
+        box.setInformativeText(
+            "They talk raw Ethernet, which macOS keeps for administrators. Set it up once, as "
+            "Wireshark does, and you won't be asked for your password again. Dante, switches "
+            "and every other device are found either way.")
+        setup = box.addButton("Set Up…", QMessageBox.AcceptRole)
+        box.addButton("Not Now", QMessageBox.RejectRole)
+        box.setDefaultButton(setup)
+        box.exec()
+        if box.clickedButton() is setup:
+            self.setup_avb()
+        else:
+            self.settings.setValue("avb_setup", "declined")
+            self.set_engine(engine.LocalEngine(), "No AVB / Milan: Scan → Set Up Milan / AVB "
+                                                  "Access")
+
+    def setup_avb(self):
+        """The one-time setup (one password); this session scans everything straight away."""
+        self.mode_label.setText("Waiting for the administrator password…")
+
+        def work():
+            helper = engine.setup_mac_bpf()
+            if helper:
+                self.settings.setValue("avb_setup", "done")
+                self.set_engine(helper, "Full scan (AVB / Milan included)")
+            elif not self.engine:
+                self.set_engine(engine.LocalEngine(), "No AVB / Milan: Scan → Set Up Milan / "
+                                                      "AVB Access")
+            else:
+                self.mode_label.setText("Milan / AVB access wasn't set up")
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def remove_avb(self):
+        if engine.remove_mac_bpf():
+            self.settings.setValue("avb_setup", "declined")
+            self.mode_label.setText("Milan / AVB access removed (it ends at the next restart)")
+
+    def _avb_menu(self):
+        installed = engine.bpf_installed()
+        self.act_avb_setup.setVisible(not engine.bpf_ready() or not installed)
+        self.act_avb_setup.setEnabled(not engine.bpf_ready())
+        self.act_avb_remove.setVisible(installed)
+
+    def manual_rescan(self):
+        """Rescan, asked for (the button, F5): the Log says so, and what it found."""
+        self.log_rescan = True
+        self.rescan()
+
+    def _flash_done(self, message):
+        self.details.show_note(message)
+        self.log_page.add([eventlog.entry("info", "Flash", message)])
+        self._save_event_log()
 
     def rescan(self):
         if not self.engine:
@@ -873,7 +940,7 @@ class MainWindow(QMainWindow):
             self.scan_label.setText(self._summary(status["model"]))
         if status.get("generation") != self.generation and status.get("model"):
             self.generation = status["generation"]
-            self.log_scan(status["model"])
+            self.log_scan(status["model"], status.get("log") or [])
             self.set_model(status["model"])
 
     # --- network card and connection (bottom left) ------------------------------------------
@@ -1282,13 +1349,34 @@ class MainWindow(QMainWindow):
 
     # --- the event log -----------------------------------------------------------------------
 
-    def log_scan(self, model):
-        """A new scan: what changed since the last one, into the Log."""
+    def log_scan(self, model, scanner_lines=()):
+        """A new scan into the Log: what changed since the scan before (on the first scan
+        since the app started, since the last one it saw, even in an earlier session), the
+        scanner's own warnings, and a line for a rescan you asked for."""
         if self.log_last is not None and \
                 self.log_last.get("generated") == model.get("generated"):
             return
-        new = eventlog.changes(self.log_last, model)
+        new = eventlog.scanner_entries(scanner_lines, self.scanner_seen, model.get("generated"))
+        before = self.log_last
+        if before is None:  # the first scan this session: compare with the last session's
+            try:
+                before = json.loads(self.settings.value("log_last_model", "") or "null")
+            except ValueError:
+                before = None
+            if before:
+                new.append(eventlog.entry(
+                    "info", "Scan", "Scanned: %s. Since %s:" % (
+                        eventlog.summary(model), time.strftime(
+                            "%d %b %H:%M", time.localtime(before.get("generated") or 0))),
+                    when=model.get("generated")))
+        elif getattr(self, "log_rescan", False):
+            new.append(eventlog.entry("info", "Scan", "Rescanned: %s" % eventlog.summary(model),
+                                      when=model.get("generated")))
+        self.log_rescan = False
+        new += eventlog.changes(before, model)
         self.log_last = model
+        if not self.source:  # a live scan: what the next session compares with
+            self.settings.setValue("log_last_model", json.dumps(eventlog.compact(model)))
         if new:
             self.log_page.add(new)
             self._save_event_log()
@@ -1947,6 +2035,8 @@ class MainWindow(QMainWindow):
             self.options["load"] = None
             saved = {k: v for k, v in self.options.items() if k not in ("demo", "load")}
             self.settings.setValue("options", json.dumps(saved))
+            self.log_page.add([eventlog.entry("info", "Settings", "Scan settings changed")])
+            self._save_event_log()
             self.iface_box.clear()  # show the card chosen there
             self._refresh_interfaces()
             self.rescan()
@@ -2193,6 +2283,18 @@ class MainWindow(QMainWindow):
         super().closeEvent(event)
 
 
+class CalmStyle(QProxyStyle):
+    """Fusion, with tooltips that wait until you rest on something (1.5 s, not Qt's 0.7 s):
+    still there when you want them, not popping up over the page as the pointer passes."""
+
+    def styleHint(self, hint, option=None, widget=None, data=None):
+        if hint == QStyle.SH_ToolTip_WakeUpDelay:
+            return 1500
+        if hint == QStyle.SH_ToolTip_FallAsleepDelay:
+            return 600
+        return super().styleHint(hint, option, widget, data)
+
+
 def render_scene(scene, scale=1.0):
     rect = scene.sceneRect()
     image = QImage(max(1, int(rect.width() * scale)), max(1, int(rect.height() * scale)),
@@ -2206,23 +2308,23 @@ def render_scene(scene, scale=1.0):
 
 
 def _start_engine(window, options):
-    """Pick the scanner: on a Mac (the app, or run from the source), ask for the administrator
-    password first."""
+    """Pick the scanner. On a Mac, Milan / AVB needs the packet filter devices: if you can open
+    them already (set up once by this app, or by Wireshark), everything is scanned as you, no
+    password; if not, the app offers that one-time setup (once: "Not Now" is remembered, and
+    Scan → Set Up Milan / AVB Access does it later)."""
     if options.get("demo") or options.get("load"):
         window.set_engine(engine.LocalEngine(), "Demo network" if options.get("demo")
                           else "Saved map")
         return
     if sys.platform == "darwin" and os.geteuid() != 0:
-        window.mode_label.setText("Waiting for the administrator password…")
-
-        def ask():
-            helper = engine.start_mac_helper()
-            if helper:
-                window.set_engine(helper, "Full scan (AVB / Milan included)")
-            else:
-                window.set_engine(engine.LocalEngine(),
-                                  "Without administrator rights: no AVB / Milan")
-        threading.Thread(target=ask, daemon=True).start()
+        if engine.bpf_ready():
+            window.set_engine(engine.LocalEngine(), "Full scan (AVB / Milan included)")
+            return
+        if window.settings.value("avb_setup") != "declined":
+            QTimer.singleShot(300, window.offer_avb_setup)
+            return
+        window.set_engine(engine.LocalEngine(), "No AVB / Milan: Scan → Set Up Milan / AVB "
+                                                "Access")
         return
     admin = (os.geteuid() == 0) if hasattr(os, "geteuid") else True
     window.set_engine(engine.LocalEngine(), "Full scan" if admin else
@@ -2233,7 +2335,7 @@ def run(options, selftest=None):
     app = QApplication.instance() or QApplication(sys.argv[:1])
     app.setApplicationName(APP_NAME)
     app.setOrganizationName("NetworkMapper")
-    app.setStyle("Fusion")
+    app.setStyle(CalmStyle("Fusion"))
     if selftest:
         from . import selftest as st
         return st.run(app, options, selftest)

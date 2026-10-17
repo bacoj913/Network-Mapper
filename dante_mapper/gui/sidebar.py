@@ -1,6 +1,6 @@
 """The sidebar: a source list for getting around, like Finder's or Mail's.
 
-    PROBLEMS    what's wrong now, each in its severity's colour; click one to go to it
+    ERRORS      what's wrong now, each in its severity's colour; click one to go to it
     GROUPS      your quick-select groups: pick one and every page shows only those devices
     DEVICES     every device, by type; click one to find it on the map
     SWITCHES    the switches (and routers, access points): a switch opens its ports
@@ -21,7 +21,7 @@ KIND_ROLE = Qt.UserRole + 1  # "issue", "group", "device", "switch" or "section"
 ID_ROLE = Qt.UserRole + 2
 SWITCH_ROLE = Qt.UserRole + 3
 SECTIONS = ("problems", "groups", "devices", "switches")
-TITLES = {"problems": "Problems", "groups": "Groups", "devices": "Devices",
+TITLES = {"problems": "Errors", "groups": "Groups", "devices": "Devices",
           "switches": "Switches and Routers"}
 ALL = "All Devices"
 
@@ -96,9 +96,9 @@ class Sidebar(QTreeWidget):
     def _fill_problems(self, issues):
         section = self.sections["problems"]
         count = sum(1 for i in issues if i["severity"] in ("error", "warning"))
-        section.setText(0, "PROBLEMS" + ("  (%d)" % count if count else ""))
+        section.setText(0, "ERRORS" + ("  (%d)" % count if count else ""))
         if not issues:
-            item = QTreeWidgetItem(["No problems found"])
+            item = QTreeWidgetItem(["No errors"])
             item.setIcon(0, self.dot_icon(theme.STATUS["ok"]))
             item.setData(0, KIND_ROLE, "issue")
             section.addChild(item)
@@ -208,7 +208,7 @@ class Sidebar(QTreeWidget):
         elif kind == "issue":
             menu = QMenu(self)
             menu.addAction("Copy", lambda: self._copy(item.text(0)))
-            menu.addAction("Copy All Problems", lambda: self._copy("\n".join(
+            menu.addAction("Copy All Errors", lambda: self._copy("\n".join(
                 self.sections["problems"].child(i).text(0)
                 for i in range(self.sections["problems"].childCount()))))
             menu.exec(where)
