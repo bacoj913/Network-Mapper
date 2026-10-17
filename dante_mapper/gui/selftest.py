@@ -427,6 +427,43 @@ def _try_clock(app, win, report, png):
     return problems
 
 
+def _try_readable(app, win, report, png):
+    """Every colour reads on its background, in both themes and in colour-blind mode; colour-
+    blind mode (Settings) swaps the colours and marks errors and warnings by shape too."""
+    problems = []
+    for dark in (True, False):
+        base = theme.DARK if dark else theme.LIGHT
+        for colorblind in (False, True):
+            for key, value in theme.fitted(dark, colorblind).items():
+                if key in theme.KEEP and not colorblind:
+                    continue  # the error and warning colours stay as they are
+                worst = min(theme.contrast(value, base[b]) for b in (
+                    "base", "window", "panel", "node_head", "node_body", "row_hover"))
+                if worst < 4.5:
+                    problems.append("%s %s%s is hard to read (%.1f:1)" % (
+                        "dark" if dark else "light", key, " (colour-blind)" if colorblind
+                        else "", worst))
+        for fg in ("text", "muted"):
+            if theme.contrast(base[fg], base["node_head"]) < 4.5:
+                problems.append("a map card's %s is hard to read on its header" % fg)
+    normal_error = theme.STATUS["error"]
+    win.set_colorblind(True)
+    app.processEvents()
+    report["colorblind_status"] = dict(theme.STATUS)
+    if theme.STATUS["error"] == normal_error or win.colors["error"].name() != theme.STATUS[
+            "error"]:
+        problems.append("colour-blind mode doesn't change the error colour")
+    if (theme.shape(theme.STATUS["error"]), theme.shape(theme.STATUS["warning"])) != (
+            "square", "triangle"):
+        problems.append("colour-blind mode doesn't mark errors and warnings by shape")
+    win.grab().save(png.replace(".png", "-colorblind.png"))
+    win.set_colorblind(False)
+    app.processEvents()
+    if theme.STATUS["error"] != normal_error or theme.shape(normal_error) != "circle":
+        problems.append("turning colour-blind mode off doesn't bring the colours back")
+    return problems
+
+
 def _try_lights(app, win, report):
     """Error and warning lights flash together; hovering a device shows its problems."""
     from .widgets import Blinker
@@ -810,6 +847,7 @@ def run(app, options, png):
         problems += _try_zoom_buttons(app, win, report)
         problems += _try_network_switch_without_secondary(app, win, report)
         problems += _try_lights(app, win, report)
+        problems += _try_readable(app, win, report, png)
         problems += _try_clock(app, win, report, png)
         problems += _try_errors_window(app, win, report)
         problems += _try_networks(app, win, report)
