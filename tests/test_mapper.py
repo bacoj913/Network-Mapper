@@ -1171,3 +1171,66 @@ class PortLabelTest(unittest.TestCase):
         self.assertEqual((foh["ports"]["5"]["name"], foh["ports"]["5"]["ifname"]),
                          ("Port 5", "Gi1/0/5"))
         self.assertEqual(len(model["links"]), 3)  # LLDP still matches ports by their own name
+
+
+class OfflineTest(unittest.TestCase):
+    """Offline mode: virtual devices in a design, and the design beside the network."""
+
+    def setUp(self):
+        import copy
+        from dante_mapper import offline
+        self.offline = offline
+        self.live = topology.build(demo.raw())
+        self.design = copy.deepcopy(self.live)
+        self.ids = {d["name"]: d["id"] for d in self.design["devices"]}
+
+    def test_virtual_devices(self):
+        mon = next(s for s in self.design["switches"] if s["name"] == "SW-MON")
+        cl5 = self.offline.add_device(self.design, "CL5-MON", "Dante", "Yamaha", "CL5", 64, 64,
+                                      mon["id"], 14)
+        self.assertEqual((cl5["role"], cl5["attachments"][0]["port"], len(cl5["rx_channels"])),
+                         ("Console", "Port 14", 64))
+        self.assertTrue(cl5["macs"][0].startswith("02:"))  # locally administered
+        la = self.offline.add_device(self.design, "LA2XI", "Milan", "L-Acoustics", "LA2Xi", 0, 2)
+        self.assertEqual((la["role"], la["avb"]["listener_streams"]), ("Amplifier", 2))
+        with self.assertRaises(ValueError):  # names are unique
+            self.offline.add_device(self.design, "cl5-mon")
+        # Routed like any device, though it has no IP address.
+        routes.apply(self.design, routes.plan(self.design, cl5["id"], "01",
+                                              self.ids["STAGEBOX-1"], "01"))
+        routes.apply(self.design, routes.plan(self.design, la["id"], "Stream in 0",
+                                              self.ids["P1-PROCESSOR"], "Stream out 0"))
+        self.assertTrue(routes.connected(self.design, la["id"], "Stream in 0",
+                                         self.ids["P1-PROCESSOR"], "Stream out 0"))
+        # Taking a device out clears what others took from it.
+        self.assertTrue(self.offline.remove_device(self.design, self.ids["FOH-CONSOLE"]))
+        rio = next(d for d in self.design["devices"] if d["name"] == "RIO-SR")
+        self.assertFalse(any(c["tx_device"] == "FOH-CONSOLE" for c in rio["rx_channels"]))
+        self.assertFalse(any("dev-foh-console" in (f["rx"], f["tx"])
+                             for f in self.design["flows"]))
+
+    def test_compare(self):
+        self.offline.add_device(self.design, "CL5-MON", "Dante", "Yamaha", "CL5", 8, 8)
+        self.offline.remove_device(self.design, self.ids["ULXD-RX"])
+        rio = next(d for d in self.design["devices"] if d["name"] == "RIO-SR")
+        rio["model"] = "Rio3224-D2"
+        routes.apply(self.design, routes.plan(self.design, self.ids["RIO-SR"], "Out 1",
+                                              self.ids["FOH-CONSOLE"], "MON2"))
+        result = self.offline.compare(self.design, self.live)
+        self.assertEqual(result["missing"], ["CL5-MON"])
+        self.assertEqual(result["extra"], ["ULXD-RX"])
+        self.assertEqual(len(result["different"]), 1)
+        self.assertIn("RIO-SR: Yamaha Rio3224-D2 in the design", result["different"][0])
+        self.assertEqual(result["routing"],
+                         [(self.ids["RIO-SR"], "Out 1", self.ids["FOH-CONSOLE"], "MON2", True)])
+        self.assertEqual(self.offline.compare(self.live, self.live)["routing"], [])
+        self.assertEqual(self.offline.summary(self.offline.compare(self.live, self.live)),
+                         ["The network matches the design."])
+
+    def test_empty_design(self):
+        design = self.offline.empty_design()
+        self.assertEqual((design["devices"], design["switches"], design["offline"]),
+                         ([], [], True))
+        self.offline.add_device(design, "STAGEBOX", "AVB", tx=2, rx=2)
+        from dante_mapper import layout
+        self.assertEqual(layout.check(layout.build(design)), [])

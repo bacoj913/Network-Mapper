@@ -288,7 +288,9 @@ class RowItem(QGraphicsItem):
             p.drawText(QRectF(right - 12, r.y(), 12, r.height()), Qt.AlignCenter, "★")
             right -= 14
         tag = None
-        if any(x in ("Milan", "AVB") for x in d.get("protocols") or []):
+        if d.get("virtual"):  # added offline: not on the network yet
+            tag, color = "NEW", c["info"]
+        elif any(x in ("Milan", "AVB") for x in d.get("protocols") or []):
             tag, color = ("M" if "Milan" in d["protocols"] else "AVB"), c["avb"]
         elif d["kind"] == "network":
             tag, color = ROLE_TAGS.get(d.get("role"), "Net"), c[theme.gear_color_key(

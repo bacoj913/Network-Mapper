@@ -15,7 +15,7 @@ from PySide6.QtGui import QColor, QFontDatabase, QMouseEvent
 from PySide6.QtWidgets import QLabel
 
 from .. import demo, engine, layout, routes, topology
-from . import logpage, mapview, routing, theme, window as W
+from . import logpage, mapview, offlinedialogs, routing, theme, window as W
 
 
 def _wait(app, condition, seconds):
@@ -499,6 +499,58 @@ def _try_readable(app, win, report, png):
     return problems
 
 
+def _try_offline(app, win, report, png):
+    """Offline mode: go offline, add a virtual device through its dialog, route it, take a
+    device out; back online, the scan is compared with the design."""
+    from .. import offline
+    problems = []
+    win.act_offline.setChecked(True)
+    app.processEvents()
+    if not win.offline_mode or win.connection()[0] != "offline":
+        problems.append("Work Offline: still online (%s)" % (win.connection(),))
+    mon = next(s for s in win.raw_model["switches"] if s["name"] == "SW-MON")
+    dialog = offlinedialogs.AddDeviceDialog(win.raw_model, mon["id"], win)
+    dialog.preset.setCurrentIndex(1)  # Yamaha CL5
+    dialog.port.setValue(14)
+    dialog._add()
+    added = dialog.device
+    dialog.deleteLater()
+    if not added or (added["name"], added.get("role"), added["tx_count"]) != (
+            "CL5-1", "Console", 64):
+        return problems + ["Add Virtual Device: %s" % (added and (added["name"],
+                                                                   added.get("role")),)]
+    win.design_dirty = True
+    win.set_model(win.raw_model)
+    app.processEvents()
+    if added["id"] not in win.view.map.rows:
+        problems.append("the virtual CL5-1 isn't on the map")
+    ids = {d["name"]: d["id"] for d in win.model["devices"]}
+    win.route(added["id"], "01", ids["STAGEBOX-1"], "01", True)
+    win.remove_virtual(ids["ULXD-RX"])
+    if not routes.connected(win.model, added["id"], "01", ids["STAGEBOX-1"], "01"):
+        problems.append("offline routing to the virtual CL5-1 didn't take")
+    win.tabs.setCurrentIndex(0)
+    win.select("device", added["id"], True)
+    app.processEvents()
+    win.grab().save(png.replace(".png", "-offline.png"))
+    # Back online: the compare dialog (answered here, not shown).
+    seen = []
+    shown = offlinedialogs.CompareDialog.exec
+    offlinedialogs.CompareDialog.exec = lambda self: seen.append(offline.summary(self.result))
+    generation = win.generation
+    try:
+        win.act_offline.setChecked(False)
+        _wait(app, lambda: seen or (win.generation != generation and not win.scanning), 30)
+        _wait(app, lambda: bool(seen), 3)
+    finally:
+        offlinedialogs.CompareDialog.exec = shown
+    report["offline_compare"] = seen
+    want = ["Not on the network: CL5-1", "On the network, not in the design: ULXD-RX"]
+    if win.offline_mode or not seen or not all(w in seen[0] for w in want):
+        problems.append("back online: compare said %s" % seen)
+    return problems
+
+
 def _try_lights(app, win, report):
     """Error and warning lights flash together; hovering a device shows its problems."""
     from .widgets import Blinker
@@ -893,6 +945,7 @@ def run(app, options, png):
         problems += _try_connections(app, win, report, png)
         problems += _try_routing_file(app, win, report)
         problems += _try_workspaces(app, win, report)
+        problems += _try_offline(app, win, report, png)
         win.grab().save(png.replace(".png", "-find.png"))
         win.search_field.clear()
         win.view.fit()

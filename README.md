@@ -140,6 +140,27 @@ apart, whatever their colour blindness (Okabe and Ito's: no red against green). 
 vermillion and warnings yellow, and their marks change shape too: errors are squares and
 warnings triangles, everywhere a status light shows.
 
+### Offline mode
+
+Like Dante Controller's and Milan Manager's: work on the system with no devices connected,
+or change a live one without touching it.
+
+- **Scan → Work Offline** (⇧⌘O; Ctrl+Shift+O on Windows) turns the map on screen into a
+  design. Routing changes (Flows, Connections) go to the design, not the devices; nothing is
+  sent and the network isn't scanned. An opened saved map is always offline.
+- **File → New Offline Design** (⇧⌘N) starts from nothing.
+- **Edit → Add Virtual Device…** (⇧⌘D, or right-click a switch → **Add Virtual Device
+  Here…**) adds a device that isn't on the network yet: pick common gear (a Yamaha CL5,
+  Rio3224-D2, RedNet A16R, L-Acoustics LA12X, …) or set the maker, model, Dante or Milan /
+  AVB, its channels or streams, and the switch port it plugs into. It shows **NEW** on the map
+  and is routed like any other device. Right-click a device → **Remove from Design** takes one
+  out.
+- **File → Save Map** keeps the design; open it again another day.
+- **Going back online** (Work Offline again, or Rescan) scans, then sets the design beside
+  the network: devices missing, extra or a different model, and the routing that differs.
+  **Send the Design's Routing** connects and clears channels and streams to match the design
+  (skipping devices that aren't there); **Back to the Design** returns to it.
+
 ### Flash a device's front panel
 
 | Device | How |
