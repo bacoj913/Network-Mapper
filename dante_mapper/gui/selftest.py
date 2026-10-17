@@ -443,24 +443,31 @@ def _try_lights(app, win, report):
         return ["map: AMP-FILL isn't drawn"]
     beat = Blinker.shared()
     seen = set()
-    tints, table = set(), set()
+    # AMP-FILL has an error (audio stopped): its whole row flashes, its light stays lit.
+    # RECORD-PC has warnings only: its light flashes, its row stays still.
+    record = next(d for d in win.model["devices"] if d["name"] == "RECORD-PC")
+    warn = win.view.map.rows.get(record["id"])
     fill_row = next(r for r in range(win.devices_model.rowCount())
                     if win.devices_model.item(r, 0).text() == "AMP-FILL")
+    tints, table, warn_lights, warn_tints = set(), set(), set(), set()
     for _ in range(2):
         beat._beat()
         app.processEvents()
         seen.add(row._light().alpha())
         tints.add(row._flash().alpha())
         table.add(win.devices_model.item(fill_row, 4).background().color().alpha())
-    report["light_alphas"] = sorted(seen)
-    if len(seen) != 2:
-        problems.append("AMP-FILL's error light doesn't flash: %s" % sorted(seen))
-    if len(tints) != 2:
-        problems.append("AMP-FILL's row on the map doesn't flash: %s" % sorted(tints))
-    if (row._light().alpha() == 255) == (row._flash().alpha() > 50):
-        problems.append("AMP-FILL's light and row flash together instead of in turn")
-    if len(table) != 2:
-        problems.append("AMP-FILL's whole row in Devices doesn't flash: %s" % sorted(table))
+        warn_lights.add(warn._light().alpha())
+        warn_tints.add(warn._flash().alpha())
+    report["light_alphas"] = [sorted(seen), sorted(tints), sorted(warn_lights),
+                              sorted(warn_tints)]
+    if len(tints) != 2 or len(table) != 2:
+        problems.append("AMP-FILL's error doesn't flash its whole row: map %s, Devices %s"
+                        % (sorted(tints), sorted(table)))
+    if seen != {255}:
+        problems.append("AMP-FILL's error light should stay lit: %s" % sorted(seen))
+    if len(warn_lights) != 2 or warn_tints != {0}:
+        problems.append("RECORD-PC's warning: light %s, row %s (the light should flash, the "
+                        "row stay still)" % (sorted(warn_lights), sorted(warn_tints)))
     if "transmitter not found" not in row.toolTip():
         problems.append("hovering AMP-FILL on the map doesn't show its error")
     items = [win.sidebar.sections["devices"].child(i).child(j)

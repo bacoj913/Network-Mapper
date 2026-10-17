@@ -68,6 +68,10 @@ away with a click on its heading, and the whole sidebar hides with the toolbar's
 or View → Sidebar (⌃⌘S on a Mac, Ctrl+Alt+S on Windows):
 
 - **Errors**: what's worth a look, each in its severity's colour; click one to go to it.
+  A device with an **error** (something that stops audio now: a failed subscription, no clock
+  leader, a device offline) flashes its whole row, on the map, here and in Devices; one with
+  only **warnings** (it won't stop audio: a slow link, input errors, drops) flashes just its
+  light.
   Double-click one (or View → **Errors Window**, ⇧⌘E) for every error in full in a window of
   its own, which follows each scan; right-click → **Show in Log** for them in the Log.
 - **Groups**: your quick-select groups. Pick one and every page (the map, Devices, Flows) shows

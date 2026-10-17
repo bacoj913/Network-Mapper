@@ -1152,12 +1152,14 @@ class MainWindow(QMainWindow):
                     break
 
     def _blink_rows(self, on):
-        """Devices with an error or warning: the whole row flashes, its Status light too."""
+        """Devices with an error (it stops audio: fix it now) flash their whole row; with a
+        warning (it won't), only their Status light."""
         for row, color in getattr(self, "blinking_rows", []):
+            error = color == theme.STATUS["error"]
             dim = QColor(color)
-            dim.setAlpha(255 if on else 60)
+            dim.setAlpha(255 if on or error else 60)
             tint = QColor(color)
-            tint.setAlpha(20 if on else 90)  # the row lights while the light dims, and back
+            tint.setAlpha((90 if on else 20) if error else 0)
             row[1].setIcon(dot_icon(dim))
             for item in row:
                 item.setBackground(QBrush(tint))
