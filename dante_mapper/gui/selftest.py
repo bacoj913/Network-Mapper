@@ -15,7 +15,9 @@ from PySide6.QtGui import QColor, QFontDatabase, QMouseEvent
 from PySide6.QtWidgets import QLabel
 
 from .. import classic, demo, engine, layout, routes, topology
-from . import logpage, mapview, offlinedialogs, routing, theme, window as W
+from .widgets import Blinker
+from . import (logpage, mapview, offlinedialogs, routing, settingsdialog, theme,
+               window as W)
 
 
 def _wait(app, condition, seconds):
@@ -474,15 +476,15 @@ def _try_readable(app, win, report, png):
         if vivid != on or theme.contrast(fill, ink) < 4.5:
             problems.append("Vibrant Colours %s: switch bar %s, text %s" % (
                 "on" if on else "off", fill.name(), ink.name()))
-    dialog = W.SettingsDialog(dict(win.options, dark=win.dark, vibrant=win.vibrant,
-                                   colorblind=win.colorblind), win)
+    dialog = W.SettingsDialog(dict(win.options, **win.prefs_now()), win, "Appearance",
+                              list(W.WORKSPACES))
     if not all(hasattr(dialog, k) for k in ("dark", "vibrant", "colorblind")):
         problems.append("Settings has no Display toggles")
-    tabs = [dialog.tabs.tabText(i) for i in range(dialog.tabs.count())]
+    tabs = dialog.page_names()
     spaces = [dialog.workspace.itemText(i) for i in range(dialog.workspace.count())]
     report["settings_tabs"] = [tabs, spaces]
-    if tabs != ["Scan", "Display", "Workspace"] or not {"Default", "Map Only"} <= set(spaces):
-        problems.append("Settings: tabs %s, workspaces %s" % (tabs, spaces))
+    if tabs != list(settingsdialog.PAGES) or not {"Default", "Map Only"} <= set(spaces):
+        problems.append("Settings: pages %s, workspaces %s" % (tabs, spaces))
     dialog.workspace.setCurrentIndex(dialog.workspace.findData("Map Only"))
     if dialog.workspace_chosen() != "Map Only" or dialog.delete_workspace.isEnabled():
         problems.append("Settings: picking Map Only doesn't take (or it could be deleted)")
@@ -502,6 +504,66 @@ def _try_readable(app, win, report, png):
     app.processEvents()
     if theme.STATUS["error"] != normal_error or theme.shape(normal_error) != "circle":
         problems.append("turning colour-blind mode off doesn't bring the colours back")
+    return problems
+
+
+def _try_settings(app, win, report, png):
+    """Settings: every page there; its values take effect; Beta's lock keeps routing and
+    cable tests off the network until changing devices is allowed (flashing still works)."""
+    from PySide6.QtWidgets import QMessageBox
+    problems = []
+    dialog = W.SettingsDialog(dict(win.options, **win.prefs_now()), win, "Beta",
+                              list(W.WORKSPACES))
+    dialog.show()
+    app.processEvents()
+    dialog.grab().save(png.replace(".png", "-settings.png"))
+    # The lock: off, the cable test can't be chosen.
+    dialog.beta.setChecked(False)
+    if dialog.allow_changes.isEnabled() or dialog.cable.isEnabled():
+        problems.append("Settings: with Beta off, changing devices could still be turned on")
+    values = dialog.values()
+    if values["allow_changes"]:
+        problems.append("Settings: Beta off but changes allowed")
+    dialog.text_size.setCurrentIndex(dialog.text_size.findData("large"))
+    dialog.blink.setChecked(False)
+    dialog.show_page("Switches")
+    app.processEvents()
+    dialog.grab().save(png.replace(".png", "-settings-switches.png"))
+    win.apply_prefs(dialog.values())
+    dialog.close()
+    dialog.deleteLater()
+    app.processEvents()
+    if Blinker.shared().timer.isActive() or not Blinker.shared().on:
+        problems.append("Settings: lights still flash with flashing off")
+    if win.changes_allowed():
+        problems.append("Settings: changes still allowed after turning Beta off")
+    # Locked: a routing click is refused, and nothing is sent.
+    sent = []
+    real_route = win.engine.route
+    win.engine.route = lambda request: sent.append(request) or "sent"
+    told = []
+    real_exec = QMessageBox.exec
+    QMessageBox.exec = lambda self: told.append(self.text()) or 0
+    try:
+        ids = {d["name"]: d["id"] for d in win.model["devices"]}
+        win._told_locked = False
+        win.route(ids["AMP-SUB"], "In 2", ids["FOH-CONSOLE"], "L", True)
+        win.route_batch([(ids["AMP-SUB"], "In 2", ids["FOH-CONSOLE"], "L", True)])
+        _wait(app, lambda: False, 0.3)
+    finally:
+        QMessageBox.exec = real_exec
+        win.engine.route = real_route
+    report["locked"] = [len(sent), len(told), win.mode_label.text()]
+    if sent or len(told) != 1 or "Settings" not in win.mode_label.text():
+        problems.append("Beta lock: sent %s, told %d times, status %r" % (
+            sent, len(told), win.mode_label.text()))
+    # Flash (the "ping") still works with changes locked.
+    win.select("device", ids["AMP-SUB"])
+    if "Working offline" in win.details.note.text() or not win.act_flash.isEnabled():
+        problems.append("Flash is locked too")
+    # Back as it was.
+    win.apply_prefs({"beta": True, "allow_changes": True, "text_size": "default",
+                     "blink": True})
     return problems
 
 
@@ -933,6 +995,8 @@ def run(app, options, png):
     win = W.MainWindow({"demo": True})
     win.resize(1440, 900)
     win.show()
+    # The routing checks change (demo) devices: allowed here, as Settings > Beta would.
+    win.apply_prefs({"beta": True, "allow_changes": True}, initial=True)
     win.set_engine(engine.LocalEngine(), "Self-test")
     ok = _wait(app, lambda: win.model is not None, 20)
     report["demo_loaded"] = ok
@@ -977,6 +1041,7 @@ def run(app, options, png):
         problems += _try_routing_file(app, win, report)
         problems += _try_workspaces(app, win, report)
         problems += _try_device_columns(app, win, report, png)
+        problems += _try_settings(app, win, report, png)
         problems += _try_offline(app, win, report, png)
         win.grab().save(png.replace(".png", "-find.png"))
         win.search_field.clear()

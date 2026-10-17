@@ -265,9 +265,9 @@ def changes(old, new, when=None):
     return out
 
 
-def keep(entries, limit=LIMIT):
-    """The newest `limit` entries, oldest first."""
-    return entries[-limit:]
+def keep(entries, limit=None):
+    """The newest `limit` entries (LIMIT: Settings > Errors & Log), oldest first."""
+    return entries[-(limit or LIMIT):]
 
 
 def to_csv(entries):

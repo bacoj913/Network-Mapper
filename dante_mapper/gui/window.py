@@ -23,22 +23,18 @@ from PySide6.QtCore import (QEvent, QPointF, QSettings, QSize, QSortFilterProxyM
 from PySide6.QtGui import (QAction, QActionGroup, QBrush, QColor, QDesktopServices, QIcon,
                            QImage, QKeySequence, QPainter, QPixmap, QStandardItem,
                            QStandardItemModel)
-from PySide6.QtWidgets import (QAbstractItemView, QApplication, QButtonGroup, QCheckBox,
-                               QDialog,
-                               QDialogButtonBox, QDockWidget, QDoubleSpinBox, QFileDialog,
-                               QFormLayout, QFrame, QGridLayout, QHBoxLayout, QInputDialog,
-                               QLabel,
-                               QLineEdit, QMenu,
-                               QListWidget, QListWidgetItem, QMainWindow, QMessageBox,
-                               QPlainTextEdit, QProgressBar, QProxyStyle, QPushButton,
-                               QComboBox, QStyle,
-                               QSizePolicy, QTabWidget,
-                               QTableView, QTextBrowser, QToolBar, QToolButton, QVBoxLayout,
-                               QWidget)
+from PySide6.QtWidgets import (QAbstractItemView, QApplication, QButtonGroup, QDialog,
+                               QDockWidget, QFileDialog, QFrame, QGridLayout, QHBoxLayout,
+                               QInputDialog, QLabel, QLineEdit, QMenu, QListWidget,
+                               QListWidgetItem, QMainWindow, QMessageBox, QPlainTextEdit,
+                               QProgressBar, QProxyStyle, QPushButton, QComboBox, QStyle,
+                               QSizePolicy, QTabWidget, QTableView, QTextBrowser, QToolBar,
+                               QToolButton, QVBoxLayout, QWidget)
 
 from .. import __version__, engine, eventlog, layout as L, netif, offline, routes, topology
 from . import (clockpage, connections, errorswindow, icons, logpage, mapview, offlinedialogs,
-               routing, sidebar, switches, theme)
+               routing, settingsdialog, sidebar, switches, theme)
+from .settingsdialog import SettingsDialog
 from .widgets import Blinker, empty_model, issue_lines
 
 APP_NAME = "Network Mapper"
@@ -121,184 +117,6 @@ def _avb_error_counts(counters):
                 out.append((severity, "%s: %s" % (where, what.format(
                     n=n, times=eventlog.times(n)))))
     return out
-
-
-class SettingsDialog(QDialog):
-    """Settings, in three tabs: Scan (which network card, which switches, what to look for),
-    Display (dark theme, vibrant colours, colour-blind mode) and Workspace (which panels and
-    page: pick one, save the current one, delete your own)."""
-
-    def __init__(self, options, parent=None, page="Scan"):
-        super().__init__(parent)
-        self.setWindowTitle("Settings")
-        self.setMinimumWidth(520)
-        form = QFormLayout()
-        self.interface = QComboBox()
-        self.interface.addItem("Every network card", "")
-        for i in netif.interfaces():
-            self.interface.addItem("%s  (%s)" % (i.name, i.ip), i.name)
-        if options.get("interface"):
-            index = self.interface.findData(options["interface"])
-            if index < 0:
-                self.interface.addItem(options["interface"], options["interface"])
-                index = self.interface.count() - 1
-            self.interface.setCurrentIndex(index)
-        form.addRow("Network card", self.interface)
-        self.secondary = QComboBox()
-        self.secondary.addItem("Automatic (the card on 172.31.x)", "")
-        for i in netif.interfaces():
-            self.secondary.addItem("%s  (%s)" % (i.name, i.ip), i.name)
-        if options.get("secondary"):
-            index = self.secondary.findData(options["secondary"])
-            if index < 0:
-                self.secondary.addItem(options["secondary"], options["secondary"])
-                index = self.secondary.count() - 1
-            self.secondary.setCurrentIndex(index)
-        form.addRow("Secondary network", self.secondary)
-        self.switches = QPlainTextEdit("\n".join(options.get("switches") or []))
-        self.switches.setPlaceholderText("One per line: 192.168.10.2  or  192.168.10.2@community")
-        self.switches.setFixedHeight(96)
-        form.addRow("Managed switches\n(SNMP v2c)", self.switches)
-        self.duration = QDoubleSpinBox()
-        self.duration.setRange(1, 30)
-        self.duration.setDecimals(1)
-        self.duration.setSuffix(" s")
-        self.duration.setValue(float(options.get("duration", 4)))
-        form.addRow("Listen for", self.duration)
-        self.avb = QCheckBox("Find AVB and Milan devices")
-        self.avb.setChecked(options.get("avb", True))
-        self.sweep = QCheckBox("Probe every address on the subnet (finds every device)")
-        self.sweep.setChecked(options.get("sweep", True))
-        self.unica_state = QCheckBox("Ask Powersoft amplifiers whether they're on or in standby")
-        self.unica_state.setChecked(options.get("unica_state", True))
-        for box in (self.avb, self.sweep, self.unica_state):
-            form.addRow("", box)
-        self.unica_user = QLineEdit(options.get("unica_user", "powersoft"))
-        self.unica_password = QLineEdit(options.get("unica_password", "powersoft"))
-        self.unica_password.setEchoMode(QLineEdit.Password)
-        form.addRow("Powersoft login", self.unica_user)
-        form.addRow("Powersoft password", self.unica_password)
-        # Cable length: the switches' cable tester (Netgear M4250 / M4300 and similar).
-        self.cable = QCheckBox("Measure cable lengths (switches' cable tester)")
-        self.cable.setToolTip("Asks managed switches that have a cable tester (Netgear M4250, "
-                              "M4300, …) for each cable's length and any open or short.")
-        self.cable.setChecked(options.get("cable_test", "off") != "off")
-        self.cable_scope = QComboBox()
-        self.cable_scope.addItem("Ports with no link only (safe during a show)", "unused")
-        self.cable_scope.addItem("Every port: each device's link drops for ~2 s", "all")
-        self.cable_scope.setCurrentIndex(1 if options.get("cable_test") == "all" else 0)
-        self.write_community = QLineEdit(options.get("write_community") or "private")
-        self.write_community.setToolTip("Starting a cable test needs the switches' SNMP write "
-                                        "community")
-        for widget in (self.cable_scope, self.write_community):
-            widget.setEnabled(self.cable.isChecked())
-            self.cable.toggled.connect(widget.setEnabled)
-        form.addRow("", self.cable)
-        form.addRow("Test", self.cable_scope)
-        form.addRow("SNMP write community", self.write_community)
-        # How the app looks.
-        self.dark = QCheckBox("Dark theme")
-        self.dark.setChecked(bool(options.get("dark", True)))
-        self.vibrant = QCheckBox("Vibrant colours")
-        self.vibrant.setToolTip("Routers, switches and access points with header bars in "
-                                "their full colour; off, a quieter tint")
-        self.vibrant.setChecked(bool(options.get("vibrant", True)))
-        self.colorblind = QCheckBox("Colour-blind mode")
-        self.colorblind.setToolTip(
-            "Colours told apart with any kind of colour blindness (no red against green), "
-            "and errors marked with squares and warnings with triangles, not only by colour")
-        self.colorblind.setChecked(bool(options.get("colorblind")))
-        display = QFormLayout()
-        display.addRow("Appearance", self.dark)
-        display.addRow("", self.vibrant)
-        display.addRow("", self.colorblind)
-        # Workspaces: the panels shown, their sizes, the page and filters.
-        self.workspace = QComboBox()
-        self.workspace_note = QLabel()
-        self.workspace_note.setWordWrap(True)
-        self.workspace_note.setObjectName("emptyDetail")
-        save = QPushButton("Save Current Layout As…")
-        save.clicked.connect(self._save_workspace)
-        self.delete_workspace = QPushButton("Delete")
-        self.delete_workspace.clicked.connect(self._delete_workspace)
-        self.workspace.currentIndexChanged.connect(self._workspace_picked)
-        buttons_row = QHBoxLayout()
-        buttons_row.addWidget(save)
-        buttons_row.addWidget(self.delete_workspace)
-        buttons_row.addStretch(1)
-        spaces = QFormLayout()
-        spaces.addRow("Workspace", self.workspace)
-        spaces.addRow("", self.workspace_note)
-        spaces.addRow("", buttons_row)
-        self._fill_workspaces(options.get("workspace") or "Default")
-        self.tabs = QTabWidget()
-        self.tabs.setDocumentMode(True)
-        for name, layout in (("Scan", form), ("Display", display), ("Workspace", spaces)):
-            tab = QWidget()
-            outer = QVBoxLayout(tab)
-            outer.addLayout(layout)
-            outer.addStretch(1)
-            self.tabs.addTab(tab, name)
-        self.tabs.setCurrentIndex(max(0, ["Scan", "Display", "Workspace"].index(page)))
-        buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
-        buttons.accepted.connect(self.accept)
-        buttons.rejected.connect(self.reject)
-        box = QVBoxLayout(self)
-        box.addWidget(self.tabs)
-        box.addWidget(buttons)
-
-    # --- the Workspace tab ------------------------------------------------------------------
-
-    def _main(self):
-        return self.parent() if hasattr(self.parent(), "saved_workspaces") else None
-
-    def _fill_workspaces(self, current):
-        main = self._main()
-        saved = sorted(main.saved_workspaces()) if main else []
-        self.workspace.blockSignals(True)
-        self.workspace.clear()
-        for name in list(WORKSPACES) + saved:
-            self.workspace.addItem(name, name)
-        if saved:
-            self.workspace.insertSeparator(len(WORKSPACES))
-        index = self.workspace.findData(current)
-        self.workspace.setCurrentIndex(max(0, index))
-        self.workspace.blockSignals(False)
-        self._workspace_picked()
-
-    def _workspace_picked(self, *_args):
-        name = self.workspace.currentData()
-        notes = {"Default": "The sidebar and Details beside the map.",
-                 "Map Only": "Just the map: no side panels; Details opens in a small window.",
-                 "Troubleshooting": "The sidebar and Details, on the Devices page."}
-        self.workspace_note.setText(notes.get(name, "Your own: its panels and their sizes, "
-                                              "the page, the network shown and the filters."))
-        self.delete_workspace.setEnabled(name not in WORKSPACES)
-
-    def workspace_chosen(self):
-        return self.workspace.currentData()
-
-    def _save_workspace(self):
-        main = self._main()
-        if main and main.save_workspace():
-            self._fill_workspaces(main.settings.value("workspace", "Default"))
-
-    def _delete_workspace(self):
-        main, name = self._main(), self.workspace.currentData()
-        if main and name not in WORKSPACES:
-            main.delete_workspace(name)
-            self._fill_workspaces("Default")
-
-    def options(self):
-        switches = [s.strip() for s in self.switches.toPlainText().replace(",", "\n").split()
-                    if s.strip()]
-        return {"interface": self.interface.currentData() or "",
-                "secondary": self.secondary.currentData() or "", "switches": switches,
-                "cable_test": self.cable_scope.currentData() if self.cable.isChecked() else "off",
-                "write_community": self.write_community.text().strip() or "private",
-                "duration": self.duration.value(), "avb": self.avb.isChecked(),
-                "sweep": self.sweep.isChecked(), "unica_state": self.unica_state.isChecked(),
-                "unica_user": self.unica_user.text(), "unica_password": self.unica_password.text()}
 
 
 class DetailsPanel(QWidget):
@@ -405,6 +223,8 @@ class MainWindow(QMainWindow):
             if value not in (None, "", [], False) or key in ("demo", "load"):
                 self.options[key] = value
         self.dark = self.settings.value("dark", True, type=bool)
+        self.prefs = self._load_prefs()
+        eventlog.LIMIT = int(self.prefs["log_limit"])
         try:  # devices that went offline, still in Errors until they're back
             self.offline = json.loads(self.settings.value("offline_devices", "{}") or "{}")
         except ValueError:
@@ -434,6 +254,9 @@ class MainWindow(QMainWindow):
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.poll)
         self.timer.start(700)
+        self.auto_timer = QTimer(self)  # Settings → General → Rescan automatically
+        self.auto_timer.timeout.connect(self._auto_rescan)
+        self.apply_prefs(self.prefs, initial=True)
         geometry = self.settings.value("geometry")
         if geometry is not None:
             self.restoreGeometry(geometry)
@@ -1016,8 +839,15 @@ class MainWindow(QMainWindow):
         self.engine = eng
         self.mode_label.setText(mode)
         self._show_connection()
+        startup = self.prefs["startup"]
+        last = (self._recent() or [""])[0]
         if self.options.get("load"):
             self.show_file(self.options["load"])
+        elif startup == "design" and not self.options.get("demo"):
+            self.new_design()
+        elif startup == "last" and last and os.path.exists(last) and \
+                not self.options.get("demo"):
+            self.show_file(last)
         else:
             self.rescan()
 
@@ -1090,6 +920,8 @@ class MainWindow(QMainWindow):
         self.source = None
         options = dict(self.options)
         options["load"] = None
+        if not self.changes_allowed():
+            options["cable_test"] = "off"  # it writes to the switches (Settings > Beta)
         if not options.get("demo"):
             options["demo"] = False
         self.engine.scan(options)
@@ -1490,6 +1322,8 @@ class MainWindow(QMainWindow):
             self.design_dirty = True
             self.set_model(self.raw_model)
             return self._route_done(True, action["text"] + " (offline: Save Map to keep it)")
+        if not self._may_change("Routing: %s" % action["text"]):
+            return
         self.mode_label.setText("Routing: %s…" % action["text"])
         request = {"rx": rx, "rx_channel": rx_channel, "tx": tx, "tx_channel": tx_channel,
                    "on": on}
@@ -1592,7 +1426,7 @@ class MainWindow(QMainWindow):
             return
         result = offline.compare(design, self.model)
         dialog = offlinedialogs.CompareDialog(result, getattr(self, "pending_name", "The design"),
-                                              self)
+                                              self, self.changes_allowed())
         dialog.exec()
         if dialog.choice == "apply":
             self.log_page.add([eventlog.entry("info", "Offline", "Sending the design's routing: "
@@ -1664,6 +1498,9 @@ class MainWindow(QMainWindow):
         if self.offline_mode or not self.engine:
             for change in todo:
                 self.route(*change)
+            return
+        if not self._may_change("%d routing change%s" % (len(todo),
+                                                          "" if len(todo) == 1 else "s")):
             return
 
         def work():
@@ -1737,6 +1574,8 @@ class MainWindow(QMainWindow):
     def _track_offline(self, before, model):
         """Devices that went offline stay in Errors (sidebar and Errors window) until they're
         back or you dismiss them: they're gone from the map, but not forgotten."""
+        if not self.prefs.get("track_offline", True):  # Settings > Errors & Log
+            return
         now = {d["id"] for d in model["devices"]}
         changed = False
         for dev_id in list(self.offline):
@@ -1775,9 +1614,10 @@ class MainWindow(QMainWindow):
 
     def _with_offline(self, model):
         """The map, its issues led by the devices that went offline."""
-        if not self.offline:
-            return model
-        return dict(model, issues=self.offline_issues() + list(model["issues"]))
+        issues = self.offline_issues() + list(model["issues"])
+        if not self.prefs.get("show_notes", True):  # Settings > Errors & Log
+            issues = [i for i in issues if i["severity"] in ("error", "warning")]
+        return dict(model, issues=issues)
 
     def _save_event_log(self):
         self.settings.setValue("event_log", json.dumps(eventlog.keep(self.log_page.entries)))
@@ -2492,32 +2332,151 @@ class MainWindow(QMainWindow):
 
         threading.Thread(target=work, daemon=True).start()
 
-    def edit_settings(self, page="Scan"):
-        dialog = SettingsDialog(dict(self.options, colorblind=self.colorblind, dark=self.dark,
-                                     vibrant=self.vibrant,
-                                     workspace=self.settings.value("workspace", "Default")),
-                                self, page)
-        if dialog.exec() == QDialog.Accepted:
-            if dialog.workspace_chosen() != self.settings.value("workspace", "Default"):
-                self.use_workspace(dialog.workspace_chosen())
-            # The View menu's toggles, so menu and Settings agree (their change applies it).
-            self.act_dark.setChecked(dialog.dark.isChecked())
-            self.act_vibrant.setChecked(dialog.vibrant.isChecked())
-            if dialog.colorblind.isChecked() != self.colorblind:
-                self.set_colorblind(dialog.colorblind.isChecked())
-            chosen = dialog.options()
-            if all(self.options.get(k) == v for k, v in chosen.items()):
-                return  # only the display changed: no need to scan again
-            self.options.update(chosen)
-            self.options["demo"] = False
-            self.options["load"] = None
-            saved = {k: v for k, v in self.options.items() if k not in ("demo", "load")}
-            self.settings.setValue("options", json.dumps(saved))
-            self.log_page.add([eventlog.entry("info", "Settings", "Scan settings changed")])
+    # --- Settings ---------------------------------------------------------------------------
+
+    def _load_prefs(self):
+        """Settings' own values (settingsdialog.PREFS), as kept, over their defaults. Some were
+        kept under older names before Settings had them all."""
+        prefs = dict(settingsdialog.PREFS)
+        older = {"dark": "dark", "vibrant": "vibrant", "colorblind": "colorblind",
+                 "audio_only": "audio_only", "link_labels": "show_labels",
+                 "network_view": "network_view", "workspace": "workspace"}
+        for key, default in settingsdialog.PREFS.items():
+            name = older.get(key, "pref_" + key)
+            value = self.settings.value(name)
+            if value is None:
+                continue
+            if isinstance(default, bool):
+                prefs[key] = value in (True, "true", "1", 1)
+            elif isinstance(default, int):
+                try:
+                    prefs[key] = int(value)
+                except (TypeError, ValueError):
+                    pass
+            else:
+                prefs[key] = str(value)
+        return prefs
+
+    def apply_prefs(self, values, initial=False):
+        """Settings' values into effect (and kept)."""
+        old = dict(self.prefs)
+        self.prefs.update(values)
+        p = self.prefs
+        for key in ("startup", "auto_rescan", "text_size", "blink", "tooltip_delay",
+                    "track_offline", "log_limit", "show_notes", "beta", "allow_changes",
+                    "confirm_changes"):
+            self.settings.setValue("pref_" + key, p[key])
+        app = QApplication.instance()
+        # Text size: the app's font, from the size it started with.
+        if not hasattr(MainWindow, "_base_font_size"):
+            MainWindow._base_font_size = app.font().pointSizeF()
+        font = app.font()
+        font.setPointSizeF(MainWindow._base_font_size * settingsdialog.text_scale(
+            p["text_size"]))
+        app.setFont(font)
+        CalmStyle.wake_ms = settingsdialog.tooltip_ms(p["tooltip_delay"])
+        Blinker.shared().set_enabled(bool(p["blink"]))
+        eventlog.LIMIT = int(p["log_limit"])
+        self.auto_timer.stop()
+        if int(p["auto_rescan"]) > 0:
+            self.auto_timer.start(int(p["auto_rescan"]) * 1000)
+        if not p["track_offline"] and self.offline:
+            self.dismiss_offline()
+        if initial:
+            return
+        # The ones the menus also have: through their actions, so menus and Settings agree.
+        self.act_dark.setChecked(bool(p["dark"]))
+        self.act_vibrant.setChecked(bool(p["vibrant"]))
+        if bool(p["colorblind"]) != self.colorblind:
+            self.set_colorblind(bool(p["colorblind"]))
+        self.act_labels.setChecked(bool(p["link_labels"]))
+        if self.act_audio.isChecked() != bool(p["audio_only"]):
+            self.act_audio.setChecked(bool(p["audio_only"]))
+            self._audio_only()
+        if p["network_view"] in self.net_actions:
+            self.net_actions[p["network_view"]].setChecked(True)
+        if p["workspace"] != self.settings.value("workspace", "Default"):
+            self.use_workspace(p["workspace"])
+        if self.model and (old.get("show_notes") != p["show_notes"] or
+                           old.get("text_size") != p["text_size"]):
+            self._fill_issues()
+            self._fill_devices()
+        changed = [k for k in ("beta", "allow_changes") if old.get(k) != p[k]]
+        if changed:
+            self.log_page.add([eventlog.entry(
+                "warning" if p["allow_changes"] else "info", "Settings",
+                "Changes to devices allowed (beta)" if p["allow_changes"] else
+                "Changes to devices off: the app only reads the network")])
             self._save_event_log()
-            self.iface_box.clear()  # show the card chosen there
-            self._refresh_interfaces()
+
+    def prefs_now(self):
+        """Settings' values as they are now (the menus can change some of them)."""
+        p = dict(self.prefs)
+        p.update(dark=self.dark, vibrant=self.vibrant, colorblind=self.colorblind,
+                 link_labels=self.act_labels.isChecked(), audio_only=self.act_audio.isChecked(),
+                 network_view=self.network_view,
+                 workspace=self.settings.value("workspace", "Default"))
+        return p
+
+    def edit_settings(self, page="General"):
+        dialog = SettingsDialog(dict(self.options, **self.prefs_now()), self, page,
+                                list(WORKSPACES))
+        if dialog.exec() != QDialog.Accepted:
+            return
+        self.apply_prefs(dialog.values())
+        chosen = dialog.options()
+        if not self.changes_allowed():
+            chosen["cable_test"] = "off"  # it writes to the switches
+        if all(self.options.get(k) == v for k, v in chosen.items()):
+            return  # nothing about the scan changed: no need to scan again
+        self.options.update(chosen)
+        self.options["demo"] = False
+        self.options["load"] = None
+        saved = {k: v for k, v in self.options.items() if k not in ("demo", "load")}
+        self.settings.setValue("options", json.dumps(saved))
+        self.log_page.add([eventlog.entry("info", "Settings", "Scan settings changed")])
+        self._save_event_log()
+        self.iface_box.clear()  # show the card chosen there
+        self._refresh_interfaces()
+        if not self.offline_mode:
             self.rescan()
+
+    def _auto_rescan(self):
+        if self.engine and not self.offline_mode and not self.scanning and not self.source:
+            self.rescan()
+
+    # --- changing devices (Settings > Beta) -------------------------------------------------
+
+    def changes_allowed(self):
+        """Whether the app may change devices: Settings → Beta → Allow changes to devices.
+        (Flashing a device's lights is always allowed: it changes nothing.)"""
+        return bool(self.prefs.get("beta") and self.prefs.get("allow_changes"))
+
+    def _may_change(self, what):
+        """True if `what` may be sent to the network now; if not, say why (once, with a way
+        to Settings) and log it."""
+        if not self.changes_allowed():
+            self.mode_label.setText("%s: changing devices is off (Settings → Beta)" % what)
+            self.log_page.add([eventlog.entry("info", "Settings", "Not sent (changing devices "
+                                              "is off): %s" % what)])
+            self._save_event_log()
+            if not getattr(self, "_told_locked", False):
+                self._told_locked = True
+                box = QMessageBox(QMessageBox.Information, APP_NAME,
+                                  "Changing devices is off.\n\n%s would change a device on "
+                                  "the network. Turn on Settings → Beta → Allow changes to "
+                                  "devices to do it, or work offline to change a design "
+                                  "instead." % what, QMessageBox.Close, self)
+                open_settings = box.addButton("Open Beta Settings", QMessageBox.AcceptRole)
+                box.exec()
+                if box.clickedButton() is open_settings:
+                    self.edit_settings("Beta")
+            return False
+        if self.prefs.get("confirm_changes"):
+            return QMessageBox.question(self, APP_NAME, "%s?" % what,
+                                        QMessageBox.Yes | QMessageBox.Cancel,
+                                        QMessageBox.Yes) == QMessageBox.Yes
+        return True
 
     def open_map(self):
         path, _ = QFileDialog.getOpenFileName(self, "Open Map", "", "Network maps (*.json)")
@@ -2786,9 +2745,11 @@ class CalmStyle(QProxyStyle):
     """Fusion, with tooltips that wait until you rest on something (1.5 s, not Qt's 0.7 s):
     still there when you want them, not popping up over the page as the pointer passes."""
 
+    wake_ms = 1500  # Settings > Appearance > Show tooltips; -1: never
+
     def styleHint(self, hint, option=None, widget=None, data=None):
         if hint == QStyle.SH_ToolTip_WakeUpDelay:
-            return 1500
+            return CalmStyle.wake_ms if CalmStyle.wake_ms >= 0 else 10 ** 8
         if hint == QStyle.SH_ToolTip_FallAsleepDelay:
             return 600
         return super().styleHint(hint, option, widget, data)

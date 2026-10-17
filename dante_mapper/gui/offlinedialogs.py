@@ -141,7 +141,7 @@ class AddDeviceDialog(QDialog):
 class CompareDialog(QDialog):
     """Back online: the design beside the network, and a button to send the design's routing."""
 
-    def __init__(self, result, name, parent=None):
+    def __init__(self, result, name, parent=None, allowed=True):
         super().__init__(parent)
         self.setWindowTitle("Design and Network")
         self.setMinimumSize(560, 340)
@@ -153,9 +153,11 @@ class CompareDialog(QDialog):
             html.escape(name), "".join("<li>%s</li>" % html.escape(line) for line in lines)))
         apply = QPushButton("Send the Design's Routing")
         apply.setDefault(True)
-        apply.setEnabled(bool(result["routing"]))
+        apply.setEnabled(bool(result["routing"]) and allowed)
         apply.setToolTip("Connect and clear channels and streams so the network's routing "
-                         "matches the design (devices that aren't on the network are skipped)")
+                         "matches the design (devices that aren't on the network are skipped)"
+                         if allowed else "Changing devices is off: Settings → Beta → Allow "
+                         "changes to devices")
         apply.clicked.connect(lambda: self._done("apply"))
         back = QPushButton("Back to the Design")
         back.setToolTip("Work offline on the design again")
