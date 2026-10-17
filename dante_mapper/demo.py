@@ -137,7 +137,7 @@ def raw():
             _rx([("Ch %d" % i, "%02d@STAGEBOX-1" % i) for i in range(1, 17)])),
         "stagebox-1.local": _device(
             "STAGEBOX-1", "192.168.10.20", "00:1d:c1:20:00:20", "Yamaha", "Rio3224-D2", 32, 16,
-            _rx([("Out %d" % i, "MON%d@FOH-CONSOLE" % i) for i in range(1, 5)])),
+            _rx([("%02d" % i, "MON%d@FOH-CONSOLE" % i) for i in range(1, 5)])),
         "record-pc.local": _device(
             "RECORD-PC", "192.168.10.50", "00:1d:c1:50:00:50", "Audinate", "DVS", 64, 64,
             _rx([("%02d" % i, "%02d@STAGEBOX-1" % i) for i in range(1, 33)], status=0x000A)),
@@ -153,9 +153,9 @@ def raw():
         ("MON-DESK", "192.168.10.11", "00:1d:c1:11:00:11", "Allen & Heath", "dLive S5000", 64,
          64, _rx([("Ch %d" % i, "%02d@STAGEBOX-1" % i) for i in range(1, 9)])),
         ("RIO-SR", "192.168.10.21", "00:1d:c1:21:00:21", "Yamaha", "Rio1608-D2", 16, 8,
-         _rx([("Out %d" % i, "MON%d@FOH-CONSOLE" % i) for i in range(1, 5)])),
+         _rx([("%02d" % i, "MON%d@FOH-CONSOLE" % i) for i in range(1, 5)])),
         ("REDNET-A16R", "192.168.10.22", "00:1d:c1:22:00:22", "Focusrite", "RedNet A16R MkII",
-         16, 16, _rx([("Out %d" % i, "%02d@STAGEBOX-1" % i) for i in range(1, 5)])),
+         16, 16, _rx([("%02d" % i, "%02d@STAGEBOX-1" % i) for i in range(1, 5)])),
         ("DS10-DELAYS", "192.168.10.35", "00:1d:c1:35:00:35", "d&b audiotechnik", "DS10", 0, 4,
          _rx([("In 1", "L@FOH-CONSOLE"), ("In 2", "R@FOH-CONSOLE")])),
         ("ULXD-RX", "192.168.10.40", "00:1d:c1:40:00:40", "Shure", "ULXD4Q", 4, 0, ()),

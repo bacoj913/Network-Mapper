@@ -1,0 +1,163 @@
+"""Offline mode: design a system, or change one, with no network (Dante Controller's and Milan
+Manager's offline mode).
+
+A design is an ordinary map (what topology.build makes, saved as JSON): its routing is edited
+the way the live network's is (routes.apply), and devices that aren't on the network yet are
+added as virtual ones. Back online, compare() sets the design beside the network as scanned:
+which devices are missing, extra or a different model, and what it takes to make the
+network's routing match the design's.
+"""
+
+import hashlib
+import re
+import time
+
+from . import catalogue, routes, topology
+
+PROTOCOLS = ("Dante", "Milan", "AVB")
+
+
+def empty_design():
+    """A design with nothing in it yet."""
+    model = topology.build({"devices": {}, "switches": [], "interfaces": []})
+    model["generated"] = time.time()
+    model["offline"] = True
+    return model
+
+
+def _virtual_mac(name):
+    """A locally administered MAC (02:…) made from the name: a virtual device's own, so labels
+    and groups (kept by MAC) work for it too."""
+    digest = hashlib.sha1(name.lower().encode()).hexdigest()
+    return "02:" + ":".join(digest[i:i + 2] for i in range(0, 10, 2))
+
+
+def _slug(text):
+    return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-") or "device"
+
+
+def add_device(model, name, protocol="Dante", maker=None, model_name=None, tx=0, rx=0,
+               switch=None, port=None):
+    """Add a virtual device to a design, and return it. `tx` and `rx` count Dante channels or
+    AVB streams; `switch` (an id on the map) and `port` (a number) say where it plugs in."""
+    name = (name or "").strip()
+    if not name:
+        raise ValueError("a device needs a name")
+    if any(routes.dante_name(d).lower() == name.lower() for d in model["devices"]):
+        raise ValueError("there's already a device called %s" % name)
+    if protocol not in PROTOCOLS:
+        raise ValueError("protocol: one of %s" % ", ".join(PROTOCOLS))
+    tx, rx = max(0, int(tx)), max(0, int(rx))
+    mac = _virtual_mac(name)
+    used = {d["id"] for d in model["devices"]}
+    device_id = "virtual-" + _slug(name)
+    while device_id in used:
+        device_id += "-2"
+    device = {
+        "id": device_id, "name": name, "host": None, "ips": [], "macs": [mac],
+        "manufacturer": maker or None, "model": model_name or None, "sample_rate": None,
+        "latency_ms": None, "tx_count": tx, "rx_count": rx, "tx_channels": [],
+        "rx_channels": [], "attachments": [], "clock": None, "unica": None, "avb": None,
+        "errors": [], "protocols": [protocol], "services": [], "dante": protocol == "Dante",
+        "kind": "dante" if protocol == "Dante" else "avb", "networks": ["primary"],
+        "identify": [], "virtual": True,
+    }
+    if protocol == "Dante":
+        device["tx_channels"] = ["%02d" % i for i in range(1, tx + 1)]
+        device["rx_channels"] = [
+            {"number": i, "name": "%02d" % i, "tx_channel": None, "tx_device": None,
+             "self": False, "status": 0, "severity": "none", "status_text": "Not subscribed",
+             "transport": None} for i in range(1, rx + 1)]
+    else:
+        device["avb"] = {
+            "entity_id": mac.replace(":", "")[:6] + "fffe" + mac.replace(":", "")[6:],
+            "entity_model_id": None, "interface": None, "mac": mac, "talker_streams": tx,
+            "listener_streams": rx, "interfaces": [],
+            "milan": {"certification": None, "redundancy": False} if protocol == "Milan"
+            else None}
+    if switch:
+        sw = next((s for s in model["switches"] if s["id"] == switch), None)
+        if sw is None:
+            raise ValueError("that switch isn't on the map")
+        port = int(port) if port else None
+        info = (sw.get("ports") or {}).get(str(port)) or {}
+        device["attachments"] = [{
+            "switch": sw["id"], "if": port, "port": info.get("name") or (
+                "Port %d" % port if port else ""), "speed": None, "up": True, "in_errors": 0,
+            "mac": mac, "network": sw.get("network") or "primary", "vlan": None, "tagged": [],
+            "mode": "access"}]
+        device["networks"] = [sw.get("network") or "primary"]
+    kind, product = catalogue.identify(device)
+    if kind:
+        device["role"] = kind
+    if product:
+        device["model"] = product
+    model["devices"].append(device)
+    return device
+
+
+def remove_device(model, device_id):
+    """Take a device out of a design: its flows go, and what other devices took from it."""
+    device = next((d for d in model["devices"] if d["id"] == device_id), None)
+    if device is None:
+        return False
+    model["devices"].remove(device)
+    model["flows"] = [f for f in model["flows"] if device_id not in (f["rx"], f["tx"])]
+    name = routes.dante_name(device)
+    for d in model["devices"]:
+        for channel in d.get("rx_channels") or []:
+            if channel.get("tx_device") == name:
+                channel.update(tx_channel=None, tx_device=None, self=False, status=0,
+                               severity="none", status_text="Not subscribed", transport=None)
+    model["issues"] = [i for i in model["issues"] if i.get("device") != device_id]
+    return True
+
+
+def _audio(model):
+    return {routes.dante_name(d).lower(): d for d in model["devices"]
+            if d.get("dante") or d.get("avb") or d.get("kind") in topology.AUDIO_KINDS}
+
+
+def _what(device):
+    return " ".join(x for x in (device.get("manufacturer"), device.get("model")) if x)
+
+
+def compare(design, live):
+    """The design beside the network as scanned: {"missing": names in the design and not on
+    the network, "extra": audio devices on the network and not in the design, "different":
+    ["NAME: design's model, network's model"], "routing": the changes that make the network's
+    routing the design's (as routes.changes_to_load), "unroutable": routes the network can't
+    take (a device missing)}."""
+    want, have = _audio(design), _audio(live)
+    different = []
+    for key in sorted(set(want) & set(have)):
+        a, b = want[key], have[key]
+        if a.get("model") and b.get("model") and a["model"].lower() != b["model"].lower():
+            different.append("%s: %s in the design, %s on the network" % (
+                b["name"], _what(a), _what(b)))
+        elif bool(a.get("dante")) != bool(b.get("dante")):
+            different.append("%s: %s in the design, %s on the network" % (
+                b["name"], "/".join(a.get("protocols") or []) or "?",
+                "/".join(b.get("protocols") or []) or "?"))
+    todo, unroutable = routes.changes_to_load(live, routes.snapshot(design))
+    return {"missing": sorted(want[k]["name"] for k in set(want) - set(have)),
+            "extra": sorted(have[k]["name"] for k in set(have) - set(want)),
+            "different": different, "routing": todo, "unroutable": unroutable}
+
+
+def summary(result):
+    """compare()'s result as lines of text."""
+    lines = []
+    if result["missing"]:
+        lines.append("Not on the network: " + ", ".join(result["missing"]))
+    if result["extra"]:
+        lines.append("On the network, not in the design: " + ", ".join(result["extra"]))
+    lines += result["different"]
+    connect = sum(1 for change in result["routing"] if change[4])
+    clear = len(result["routing"]) - connect
+    if result["routing"]:
+        lines.append("Routing: %d to connect, %d to clear" % (connect, clear))
+    if result["unroutable"]:
+        lines.append("Routes the network can't take yet (a device is missing): %d"
+                     % len(result["unroutable"]))
+    return lines or ["The network matches the design."]

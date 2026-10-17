@@ -64,11 +64,10 @@ def plan(model, rx_id, rx_channel, tx_id, tx_channel, on=True):
     channel = next((c for c in rx.get("rx_channels") or [] if c["name"] == rx_channel), None)
     if not channel:
         raise RouteError("%s has no receive channel %s" % (rx["name"], rx_channel))
-    if not rx.get("ips"):
-        raise RouteError("%s has no IP address" % rx["name"])
     action = {"kind": "dante", "on": on, "rx_id": rx_id, "rx_channel": rx_channel,
               "tx_id": tx_id if on else None, "tx_channel": None,
-              "ip": rx["ips"][0], "rx_number": channel["number"],
+              "ip": (rx.get("ips") or [None])[0], "rx_number": channel["number"],
+              "rx_name": rx["name"],
               "text": _text(model, rx_id, rx_channel, tx_id, tx_channel, on)}
     if on:
         tx = _device(model, tx_id)
@@ -91,6 +90,8 @@ def send(action, find_interface, timeout=1.0):
     """Send a planned change to the device. `find_interface(name)` gives the netif.Interface
     an AVB listener was found on."""
     if action["kind"] == "dante":
+        if not action.get("ip"):  # (a virtual device in an offline design has none)
+            raise RouteError("%s has no IP address" % action.get("rx_name", "the receiver"))
         client = arc.ArcClient(action["ip"], timeout=timeout)
         if action["on"]:
             client.subscribe([(action["rx_number"], action["tx_channel"], action["tx_device"])])

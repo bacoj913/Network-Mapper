@@ -315,8 +315,9 @@ class SideHeader(QHeaderView):
 
 
 class CornerLabels(QWidget):
-    """The grid's top-left corner: which way the outputs and inputs run, like Dante
-    Controller's "Dante Transmitters" / "Dante Receivers"."""
+    """The grid's top-left corner: transmitters across, receivers down (for Dante and for
+    Milan / AVB alike). A receiver's channels are what it takes from the network: a
+    stagebox's receive channels feed its outputs, an amplifier's its inputs."""
 
     def __init__(self, view):
         super().__init__(view)
@@ -331,9 +332,7 @@ class CornerLabels(QWidget):
         p.setPen(palette.mid().color())
         p.drawLine(self.rect().topRight(), self.rect().bottomRight())
         p.drawLine(self.rect().bottomLeft(), self.rect().bottomRight())
-        avb = self.view.routing.domain == "avb"
-        out = "Talkers  (stream outputs)  →" if avb else "Transmitters  (outputs)  →"
-        into = "↓  Listeners  (stream inputs)" if avb else "↓  Receivers  (inputs)"
+        out, into = "Transmitters  →", "↓  Receivers"
         f = QFont()
         f.setBold(True)
         p.setFont(f)

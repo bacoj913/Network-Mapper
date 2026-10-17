@@ -9,6 +9,7 @@ On the left, Status lists what's worth a look; on the right, Details shows the s
 switch or flow, with Flash front panel. The scanner runs behind it (engine.py).
 """
 
+import copy
 import html
 import json
 import os
@@ -35,9 +36,9 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QButtonGroup, QC
                                QTableView, QTextBrowser, QToolBar, QToolButton, QVBoxLayout,
                                QWidget)
 
-from .. import __version__, engine, eventlog, layout as L, netif, routes, topology
-from . import (clockpage, connections, errorswindow, icons, logpage, mapview, routing, sidebar,
-               switches, theme)
+from .. import __version__, engine, eventlog, layout as L, netif, offline, routes, topology
+from . import (clockpage, connections, errorswindow, icons, logpage, mapview, offlinedialogs,
+               routing, sidebar, switches, theme)
 from .widgets import Blinker, empty_model, issue_lines
 
 APP_NAME = "Network Mapper"
@@ -79,6 +80,14 @@ def dot_icon(color, size=10):
     theme.draw_mark(p, QPointF(size / 2, size / 2), size / 2 - 1, color)
     p.end()
     return QIcon(pix)
+
+
+def _main_ip(device):
+    """The address to show for a device: its primary network's (all of them in the tooltip
+    and in Details)."""
+    ips = device.get("ips") or []
+    primary = [ip for ip in ips if not ip.startswith("172.31.")]  # Dante's secondary range
+    return (primary or ips or [""])[0]
 
 
 def _media_clock(device):
@@ -343,6 +352,11 @@ class DockTitle(QLabel):
 
 
 SORT_ROLE = Qt.UserRole + 5
+# The Devices table's columns: what you look for first at the left (Name and Status stay the
+# first two), the network details after.
+DEVICE_COLUMNS = ["Name", "Status", "Type", "IP", "Switch", "Model", "Rate", "Clock",
+                  "Channels", "Power", "Speed", "VLAN", "Secondary", "MAC"]
+MAX_COLUMN = 180  # px: wider text is cut short, the whole of it in the cell's tooltip
 STATE_VERSION = 2  # of the saved window layout
 # Built-in workspaces: which panels, and which page.
 WORKSPACES = {
@@ -403,6 +417,10 @@ class MainWindow(QMainWindow):
         self.generation = -1
         self.selected = None  # ("device"|"hub"|"flow", id)
         self.source = None  # path of an opened map, when showing one
+        # Offline mode: changes go to the map on screen (a design), not to the network.
+        self.offline_mode = False
+        self.design_dirty = False  # changed since going offline
+        self.pending_design = None  # going back online: the design, to compare with the scan
         self.saved_path = None  # where Save writes: the map opened or last saved
         self.first_fit = True
         self.setWindowTitle(APP_NAME)
@@ -650,6 +668,13 @@ class MainWindow(QMainWindow):
         self.act_open = a("Open Map…", self.open_map, QKeySequence.Open)
         self.act_save = a("Save Map…", self.save_map, QKeySequence.Save)
         self.act_export = a("Export Picture…", self.export_picture, "Ctrl+E")
+        self.act_offline = a("Work Offline", self.set_offline, "Ctrl+Shift+O", checkable=True,
+                             tip="Change the map, not the network: design a system or edit one "
+                                 "with no devices connected; go back online to compare and "
+                                 "send the routing")
+        self.act_new_design = a("New Offline Design", self.new_design, "Ctrl+Shift+N")
+        self.act_add_virtual = a("Add Virtual Device…", lambda: self.add_virtual(), "Ctrl+Shift+D",
+                                 tip="Add a device that isn't on the network (offline mode)")
         self.act_save_routing = a("Save Routing…", self.save_routing, "Ctrl+Shift+R")
         self.act_load_routing = a("Load Routing…", self.load_routing, "Ctrl+Shift+L")
         self.act_quit = a("Quit", self.close, QKeySequence.Quit)
@@ -719,6 +744,7 @@ class MainWindow(QMainWindow):
 
         bar = self.menuBar()
         m = bar.addMenu("&File")
+        m.addAction(self.act_new_design)
         m.addAction(self.act_open)
         self.recent_menu = m.addMenu("Open Recent")
         self.recent_menu.aboutToShow.connect(self._fill_recent)
@@ -745,9 +771,11 @@ class MainWindow(QMainWindow):
             find.addAction(act)
         m.addSeparator()
         m.addAction(self.act_rename)
+        m.addAction(self.act_add_virtual)
         m.addAction(self.act_clear_log)
         m = bar.addMenu("&Scan")
         m.addAction(self.act_rescan)
+        m.addAction(self.act_offline)
         m.addAction(self.act_settings)
         m.addSeparator()
         m.addAction(self.act_flash)
@@ -1054,6 +1082,9 @@ class MainWindow(QMainWindow):
         self._save_event_log()
 
     def rescan(self):
+        if self.offline_mode:  # Rescan while offline: go back online (and compare)
+            self.act_offline.setChecked(False)
+            return
         if not self.engine:
             return
         self.source = None
@@ -1065,7 +1096,7 @@ class MainWindow(QMainWindow):
         self.poll()
 
     def poll(self):
-        if not self.engine or self.source:
+        if not self.engine or self.source or self.offline_mode:
             return
         try:
             status = self.engine.status()
@@ -1091,6 +1122,8 @@ class MainWindow(QMainWindow):
             self.generation = status["generation"]
             self.log_scan(status["model"], status.get("log") or [])
             self.set_model(status["model"])
+            if self.pending_design is not None:  # back online from a design: compare
+                QTimer.singleShot(0, self._compare_design)
 
     # --- network card and connection (bottom left) ------------------------------------------
 
@@ -1131,7 +1164,10 @@ class MainWindow(QMainWindow):
         self.rescan()
 
     def connection(self):
-        """(state, text) for the bottom left: "ok", "busy" or "error"."""
+        """(state, text) for the bottom left: "ok", "busy", "error" or "offline"."""
+        if self.offline_mode:
+            return "offline", "Working offline" + (
+                "  ·  %s" % os.path.basename(self.saved_path) if self.saved_path else "")
         if self.engine_error:
             return "error", "Scanner not answering"
         if self.options.get("demo"):
@@ -1152,7 +1188,7 @@ class MainWindow(QMainWindow):
     def _show_connection(self):
         state, text = self.connection()
         color = {"ok": theme.STATUS["ok"], "busy": theme.STATUS["warning"],
-                 "error": theme.STATUS["error"]}[state]
+                 "error": theme.STATUS["error"], "offline": theme.STATUS["info"]}[state]
         self.conn_dot.setPixmap(dot_icon(color, 12).pixmap(12, 12))
         self.conn_label.setText(text)
 
@@ -1202,10 +1238,8 @@ class MainWindow(QMainWindow):
         m = self.devices_model
         empty_model(m)
         redundant = topology.has_secondary(self.model)
-        m.setHorizontalHeaderLabels(["Name", "Status", "Type", "Model", "IP", "MAC", "Switch",
-                                     "Port",
-                                     "VLAN", "Speed"] + (["Secondary"] if redundant else []) +
-                                    ["Channels", "Rate", "Clock", "Power"])
+        columns = [c for c in DEVICE_COLUMNS if redundant or c != "Secondary"]
+        m.setHorizontalHeaderLabels(columns)
         switches = {s["id"]: s["name"] for s in self.model["switches"]}
         severity = self._severity()
         self.blinking_rows = []
@@ -1229,30 +1263,36 @@ class MainWindow(QMainWindow):
                 "%d error%s" % (errors, "" if errors == 1 else "s") if errors else "",
                 "%d warning%s" % (warnings, "" if warnings == 1 else "s") if warnings else "")
                 if x) or "OK"
-            values = [
-                d["name"], status, "  ·  ".join(x for x in (d.get("role"), ", ".join(
-                    d.get("protocols") or [])) if x) or KIND_NAMES.get(d["kind"], ""),
-                " ".join(x for x in (d.get("manufacturer"), d.get("model")) if x),
-                ", ".join(d.get("ips") or []), ", ".join(d.get("macs") or []),
-                switches.get(a.get("switch"), ""), a.get("port") or "",
-                _vlan_text(a), L.speed_text(a.get("speed")),
-            ] + ([("%s %s" % (switches.get(second["switch"], ""), second["port"])) if second
-                  else ("seen" if "secondary" in (d.get("networks") or []) else "")]
-                 if redundant else []) + [
-                "%s × %s" % (d["tx_count"], d["rx_count"]) if d.get("tx_count") is not None
-                else "",
-                str(d["sample_rate"]) if d.get("sample_rate") else "",
-                " · ".join(x for x in (
+            by_column = {
+                "Name": d["name"], "Status": status,
+                "Type": "  ·  ".join(x for x in (d.get("role"), ", ".join(
+                    p for p in d.get("protocols") or [] if p in ("Dante", "Milan", "AVB")))
+                    if x) or KIND_NAMES.get(d["kind"], ""),
+                "Model": " ".join(x for x in (d.get("manufacturer"), d.get("model")) if x),
+                "IP": _main_ip(d), "MAC": ", ".join(d.get("macs") or []),
+                "Switch": "  ".join(x for x in (switches.get(a.get("switch"), ""),
+                                                a.get("port") or "") if x),
+                "VLAN": _vlan_text(a), "Speed": L.speed_text(a.get("speed")),
+                "Secondary": ("%s %s" % (switches.get(second["switch"], ""), second["port"]))
+                if second else ("seen" if "secondary" in (d.get("networks") or []) else ""),
+                "Channels": "%s × %s" % (d["tx_count"], d["rx_count"])
+                if d.get("tx_count") is not None else "",
+                "Rate": str(d["sample_rate"]) if d.get("sample_rate") else "",
+                "Clock": " · ".join(x for x in (
                     ("★ Leader" if clock.get("role") == "leader" else "Follower") if clock
                     else "", _media_clock(d)) if x),
-                power,
-            ]
+                "Power": power,
+            }
+            values = [by_column[c] for c in columns]
             row = []
             for v in values:
                 item = QStandardItem(v)
                 item.setData(d["id"], Qt.UserRole)
                 item.setData(natural_key(v), SORT_ROLE)
+                if v:
+                    item.setToolTip(v)  # all of it, if the column cuts it short
                 row.append(item)
+            row[columns.index("IP")].setToolTip(", ".join(d.get("ips") or []))
             sev = severity.get(d["id"])
             if sev:
                 row[0].setIcon(dot_icon(theme.STATUS[sev]))
@@ -1270,6 +1310,9 @@ class MainWindow(QMainWindow):
                 self.blinking_rows.append((row, theme.STATUS[sev]))
             m.appendRow(row)
         self.devices_table.resizeColumnsToContents()
+        for column in range(m.columnCount()):  # a long model or type mustn't push the rest off
+            if self.devices_table.columnWidth(column) > MAX_COLUMN:
+                self.devices_table.setColumnWidth(column, MAX_COLUMN)
         # A new scan: the device you'd selected stays selected.
         if self.selected and self.selected[0] == "device":
             for row in range(self.devices_proxy.rowCount()):
@@ -1442,8 +1485,9 @@ class MainWindow(QMainWindow):
             action = routes.plan(self.model, rx, rx_channel, tx, tx_channel, on)
         except routes.RouteError as err:
             return self._route_done(False, str(err))
-        if self.source or not self.engine:
+        if self.offline_mode or not self.engine:
             routes.apply(self.raw_model, action)
+            self.design_dirty = True
             self.set_model(self.raw_model)
             return self._route_done(True, action["text"] + " (offline: Save Map to keep it)")
         self.mode_label.setText("Routing: %s…" % action["text"])
@@ -1457,6 +1501,109 @@ class MainWindow(QMainWindow):
                 self.routeDone.emit(False, "%s: %s" % (action["text"], err))
 
         threading.Thread(target=work, daemon=True).start()
+
+    # --- offline mode (Scan > Work Offline) ------------------------------------------------
+
+    def set_offline(self, on):
+        """Work offline: routing changes, virtual devices and removals go to the map on screen
+        (a design to save), not to the network. Back online: scan, and compare the design with
+        the network, offering to send its routing."""
+        on = bool(on)
+        if on == self.offline_mode:
+            return
+        if on:
+            self._go_offline_quietly()
+            self.design_dirty = False
+            if self.model is None:
+                self.set_model(offline.empty_design())
+            self.scan_label.setText("Working offline: changes go to this map, not the network")
+            self.log_page.add([eventlog.entry("info", "Offline", "Working offline")])
+        else:
+            changed = self.design_dirty or any(d.get("virtual") for d in
+                                               (self.raw_model or {}).get("devices", []))
+            self.pending_design = copy.deepcopy(self.raw_model) if changed else None
+            self.pending_name = os.path.basename(self.saved_path) if self.saved_path else \
+                "The design"
+            self.offline_mode = False
+            self.source = None
+            self._sync_offline()
+            self.log_page.add([eventlog.entry("info", "Offline", "Back online: scanning")])
+            self.rescan()
+        self._save_event_log()
+
+    def _go_offline_quietly(self):
+        """Into offline mode without asking or logging (an opened map, a new design)."""
+        self.offline_mode = True
+        self.busy.hide()
+        self._sync_offline()
+
+    def _sync_offline(self):
+        self.act_offline.blockSignals(True)
+        self.act_offline.setChecked(self.offline_mode)
+        self.act_offline.blockSignals(False)
+        self.act_rescan.setToolTip("Go back online and scan" if self.offline_mode else
+                                   "Scan again (F5)")
+        if all(hasattr(self, a) for a in ("engine_error", "interfaces", "scanning")):
+            self._show_connection()
+
+    def new_design(self):
+        """Start a design from nothing, offline: add virtual devices, route them, save it."""
+        self.saved_path = None
+        self.source = None
+        self._go_offline_quietly()
+        self.design_dirty = True
+        self.first_fit = True
+        self.set_model(offline.empty_design())
+        self.scan_label.setText("New design: add devices with Edit → Add Virtual Device")
+        self.log_page.add([eventlog.entry("info", "Offline", "New offline design")])
+        self._sync_offline()
+
+    def add_virtual(self, switch=None):
+        """Add a virtual device to the design (going offline first, if online)."""
+        if not self.offline_mode:
+            if QMessageBox.question(
+                    self, "Add Virtual Device", "Virtual devices are added offline: the map "
+                    "becomes a design you can change and save, and the network isn't touched "
+                    "until you go back online.\n\nWork offline now?",
+                    QMessageBox.Yes | QMessageBox.Cancel, QMessageBox.Yes) != QMessageBox.Yes:
+                return
+            self.set_offline(True)
+        dialog = offlinedialogs.AddDeviceDialog(self.raw_model, switch, self)
+        if dialog.exec() != QDialog.Accepted or not dialog.device:
+            return
+        self.design_dirty = True
+        self.set_model(self.raw_model)
+        self.log_page.add([eventlog.entry("info", "Offline", "Added virtual device %s" %
+                                          dialog.device["name"], device=dialog.device["id"])])
+        self.select("device", dialog.device["id"], True)
+
+    def remove_virtual(self, device_id):
+        d = self._device(device_id)
+        if d and offline.remove_device(self.raw_model, device_id):
+            self.design_dirty = True
+            self.set_model(self.raw_model)
+            self.log_page.add([eventlog.entry("info", "Offline", "Removed %s from the design"
+                                              % d["name"])])
+
+    def _compare_design(self):
+        """Back online: the design beside the network as scanned."""
+        design, self.pending_design = self.pending_design, None
+        if design is None or not self.model:
+            return
+        result = offline.compare(design, self.model)
+        dialog = offlinedialogs.CompareDialog(result, getattr(self, "pending_name", "The design"),
+                                              self)
+        dialog.exec()
+        if dialog.choice == "apply":
+            self.log_page.add([eventlog.entry("info", "Offline", "Sending the design's routing: "
+                                              "%d changes" % len(result["routing"]))])
+            self.route_batch(result["routing"])
+        elif dialog.choice == "back":
+            self.raw_model = None
+            self._go_offline_quietly()
+            self.design_dirty = True
+            self.set_model(design)
+        self._save_event_log()
 
     # --- saving and loading the routing -------------------------------------------------
 
@@ -1514,7 +1661,7 @@ class MainWindow(QMainWindow):
 
     def route_batch(self, todo):
         """Several changes one after another (a loaded routing)."""
-        if self.source or not self.engine:
+        if self.offline_mode or not self.engine:
             for change in todo:
                 self.route(*change)
             return
@@ -1806,6 +1953,9 @@ class MainWindow(QMainWindow):
         on_map = menu.addAction("Show on Map", lambda: self.show_on_map(device_id))
         on_map.setEnabled(device_id in self.view.map.rows or device_id in self.view.map.hubs)
         menu.addAction("Show in Devices", lambda: self._show_in_devices(device_id))
+        if self.offline_mode:
+            menu.addSeparator()
+            menu.addAction("Remove from Design", lambda: self.remove_virtual(device_id))
         if d["attachments"]:
             menu.addAction("Show Its Switch Port", lambda: self.show_switch(
                 topology.primary_attachment(d)["switch"],
@@ -1854,6 +2004,8 @@ class MainWindow(QMainWindow):
         self.select("hub", hub_id)
         menu = QMenu(self)
         menu.addAction("Ports and VLANs…", lambda: self.show_switch(hub_id))
+        if self.offline_mode:
+            menu.addAction("Add Virtual Device Here…", lambda: self.add_virtual(hub_id))
         menu.addSeparator()
         menu.addAction("Copy Name", lambda: self._copy(s["name"]))
         menu.addAction("Copy IP Address", lambda: self._copy(s["ip"]))
@@ -1870,6 +2022,9 @@ class MainWindow(QMainWindow):
         menu.addSeparator()
         menu.addAction(self.act_find)
         menu.addAction(self.act_rescan)
+        menu.addSeparator()
+        menu.addAction(self.act_add_virtual)
+        menu.addAction(self.act_offline)
         menu.addSeparator()
         menu.addAction(self.act_export)
         return menu.exec(pos) if show else menu
@@ -2166,7 +2321,8 @@ class MainWindow(QMainWindow):
             if p in ("Milan", "AVB"):
                 cert = d.get("avb") and d["avb"].get("milan")
                 chips.append(self._chip(p + (" " + re.sub(r"(\.0)+$", "", cert["certification"]) if
-                                             p == "Milan" and cert else ""), S["avb"]))
+                                             p == "Milan" and cert and cert.get("certification")
+                                             else ""), S["avb"]))
             elif p == "Dante":
                 chips.append(self._chip("Dante", S["dante"]))
         u = d.get("unica")
@@ -2178,6 +2334,9 @@ class MainWindow(QMainWindow):
                                     S["warning"] if u.get("standby") else S["ok"]))
         if d["kind"] == "self":
             chips.append(self._chip("The computer running this map", S["self"]))
+        if d.get("virtual"):
+            chips.append(self._chip("Virtual: added offline, not on the network yet",
+                                    S["info"]))
         switches = {s["id"]: s["name"] for s in self.model["switches"]}
         redundant = topology.has_secondary(self.model)
         cables = {(s["id"], str(i)): p.get("cable") for s in self.model["switches"]
@@ -2319,8 +2478,8 @@ class MainWindow(QMainWindow):
         if not self.selected or self.selected[0] != "device" or not self.engine:
             return
         device_id = self.selected[1]
-        if self.source:
-            self.details.show_note("This is a saved map: rescan to flash devices.")
+        if self.offline_mode:
+            self.details.show_note("Working offline: go back online to flash devices.")
             return
         self.details.show_note("Sending…")
 
@@ -2376,6 +2535,7 @@ class MainWindow(QMainWindow):
             return
         self.source = path
         self.saved_path = path
+        self._go_offline_quietly()  # a saved map is changed offline
         self._add_recent(path)
         self.first_fit = True
         self.log_last = None  # a saved map: the next scan's log starts afresh
