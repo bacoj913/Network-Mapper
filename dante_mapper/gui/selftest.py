@@ -12,6 +12,7 @@ import time
 from PySide6.QtCore import QCoreApplication, QPoint, QPointF, QSettings, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtGui import QColor, QFontDatabase, QMouseEvent
+from PySide6.QtWidgets import QLabel
 
 from .. import demo, engine, layout, routes, topology
 from . import logpage, mapview, routing, theme, window as W
@@ -401,6 +402,31 @@ def _try_network_switch_without_secondary(app, win, report):
     return problems
 
 
+def _try_clock(app, win, report, png):
+    """The Clock page: a card for the Dante PTP domain and the gPTP one, the leader starred,
+    TALKBACK's odd sample rate flagged."""
+    problems = []
+    page = win.clock_page
+    win.tabs.setCurrentWidget(page)
+    app.processEvents()
+    titles = [page.cards.itemAt(i).widget().findChildren(QLabel)[0].text()
+              for i in range(page.cards.count()) if page.cards.itemAt(i).widget()]
+    report["clock_cards"] = titles
+    if not any(t.startswith("DANTE") for t in titles) or not any("GPTP" in t for t in titles):
+        problems.append("Clock: cards %s" % titles)
+    model = page.table_model
+    rows = {model.item(r, 0).text(): r for r in range(model.rowCount())}
+    if model.item(rows.get("FOH-CONSOLE", 0), 2).text() != "★ Leader":
+        problems.append("Clock: FOH-CONSOLE isn't shown as the leader")
+    talkback = rows.get("TALKBACK")
+    if talkback is None or model.item(talkback, 5).foreground().color() != \
+            QColor(theme.STATUS["warning"]):
+        problems.append("Clock: TALKBACK's 44.1 kHz isn't flagged")
+    win.grab().save(png.replace(".png", "-clock.png"))
+    win.tabs.setCurrentIndex(0)
+    return problems
+
+
 def _try_lights(app, win, report):
     """Error and warning lights flash together; hovering a device shows its problems."""
     from .widgets import Blinker
@@ -764,6 +790,7 @@ def run(app, options, png):
         problems += _try_zoom_buttons(app, win, report)
         problems += _try_network_switch_without_secondary(app, win, report)
         problems += _try_lights(app, win, report)
+        problems += _try_clock(app, win, report, png)
         problems += _try_errors_window(app, win, report)
         problems += _try_networks(app, win, report)
         problems += _try_log(app, win, report, png)

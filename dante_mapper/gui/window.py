@@ -35,14 +35,15 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QButtonGroup, QC
                                QWidget)
 
 from .. import __version__, engine, eventlog, layout as L, netif, routes, topology
-from . import (connections, errorswindow, icons, logpage, mapview, routing, sidebar, switches,
-               theme)
+from . import (clockpage, connections, errorswindow, icons, logpage, mapview, routing, sidebar,
+               switches, theme)
 from .widgets import Blinker, issue_lines
 
 APP_NAME = "Network Mapper"
-PAGES = ("Network", "Devices", "Flows", "Connections", "Switches", "Log")
+PAGES = ("Network", "Devices", "Flows", "Connections", "Clock", "Switches", "Log")
 PLACEHOLDERS = {"Network": "Find a device", "Devices": "Filter devices", "Flows": "Filter flows",
-                "Connections": "Filter devices", "Switches": "Find a device",
+                "Connections": "Filter devices", "Clock": "Filter devices",
+                "Switches": "Find a device",
                 "Log": "Filter the log"}
 HELP_URL = "https://github.com/bacoj913/Network-Mapper"
 KIND_NAMES = {"dante": "Dante", "amplifier": "Amplifier", "avb": "AVB", "other": "Other",
@@ -395,6 +396,10 @@ class MainWindow(QMainWindow):
         canvas.flowClicked.connect(self._connection_clicked)
         canvas.routeRequested.connect(self.route)
 
+        # Clock: PTP leaders, gPTP grandmasters, who follows them, sample rates, lock.
+        self.clock_page = clockpage.ClockPage(self._table)
+        self.clock_page.deviceActivated.connect(lambda i: self.select("device", i))
+
         self.switches_page = switches.SwitchesPage(self._table)
         self.switches_page.deviceMenu.connect(self._device_menu)
         self.switches_page.deviceActivated.connect(
@@ -422,6 +427,7 @@ class MainWindow(QMainWindow):
         self.tabs.addTab(self.devices_table, "Devices")
         self.tabs.addTab(routing.RoutingPage(self.routing_view), "Flows")
         self.tabs.addTab(self.connections_page, "Connections")
+        self.tabs.addTab(self.clock_page, "Clock")
         self.tabs.addTab(self.switches_page, "Switches")
         self.tabs.addTab(self.log_page, "Log")
         self.setCentralWidget(self.tabs)
@@ -1038,6 +1044,7 @@ class MainWindow(QMainWindow):
         self._fill_devices()
         self._fill_flows()
         self.switches_page.show_model(self.model, self.colors)
+        self.clock_page.show_model(self.model, self.colors)
         self._fill_issues()
         if self.selected:
             self.select(*self.selected, center=False)
@@ -1861,7 +1868,8 @@ class MainWindow(QMainWindow):
         self.routing_view.set_filter(text if page == "Flows" else "")
         self.connections_page.canvas.set_filter(text if page == "Connections" else "")
         self.log_page.set_filter(text if page == "Log" else "")
-        if page == "Log":
+        self.clock_page.set_filter(text if page == "Clock" else "")
+        if page in ("Log", "Clock"):
             self.search_count.setText("")
             return
         if page in ("Devices", "Flows", "Connections"):
@@ -1882,7 +1890,7 @@ class MainWindow(QMainWindow):
         away on every page, as on the map."""
         self.connections_page.canvas.backgroundClicked.connect(self._clicked_off)
         self.click_off_views = [self.devices_table, self.routing_view]
-        for page in (self.switches_page, self.log_page):
+        for page in (self.switches_page, self.log_page, self.clock_page):
             self.click_off_views += page.findChildren(QTableView)
         for view in self.click_off_views:
             view.viewport().installEventFilter(self)
