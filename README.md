@@ -80,7 +80,8 @@ or View → Sidebar (⌃⌘S on a Mac, Ctrl+Alt+S on Windows):
 On the right, **Details** shows whatever you select: a device (with every subscription), a switch
 (model, firmware, VLANs, trunks, every port in use with its VLANs, and a link to its Switches
 tab) or a flow. Selecting a device also tints the devices it sends to and receives from; a click
-on the map's background puts Details away again.
+on an empty part of any page puts Details away again. If you close the Details pane yourself
+(View → Details, or the Map Only workspace), what you select shows in a small Details window instead.
 
 **Save Routing** and **Load Routing** (File menu) keep every connection in a file, like
 Milan Manager's network state: load it on another day, or after someone has changed things,
@@ -105,6 +106,7 @@ Getting around the map:
 
 | | |
 |---|---|
+| **Show on Map / in Devices / Its Switch Port** | From a device's right-click menu: the page opens on it and picks it out (on the map a ring flashes round it; in Devices its row is selected; in Switches its port is selected in the table and on the front panel). What you'd selected stays selected through each new scan |
 | **Zoom to Fit** | The whole network: the four-corners button at the top right of the map (beside − and +), View menu, or Ctrl+0 (⌘0 on a Mac) |
 | **Zoom** | Pinch on a trackpad, or Ctrl + scroll (⌘ + scroll on a Mac): it zooms around the pointer. Or **−** / **+** |
 | **Move around** | Drag the map, scroll (two fingers on a trackpad; Shift + scroll for sideways), or the arrow keys |

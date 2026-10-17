@@ -127,8 +127,9 @@ def _try_rename(app, win, report):
 
 
 def _try_workspaces(app, win, report):
-    """Map Only hides the panels; selecting a device brings Details back; a saved workspace
-    comes back as it was."""
+    """Map Only hides the panels: what you select shows in the Details window instead, until a
+    click off it. With the pane (Default), selecting shows it and a click off puts it away,
+    on every page. A saved workspace comes back as it was."""
     problems = []
     win.use_workspace("Map Only")
     app.processEvents()
@@ -137,9 +138,20 @@ def _try_workspaces(app, win, report):
     device = next(d for d in win.model["devices"] if d["name"] == "AMP-SUB")
     win.select("device", device["id"])
     app.processEvents()
-    if not win.details_dock.isVisible():
-        problems.append("selecting a device didn't show Details")
+    popup = win.details_popup
+    report["details_popout"] = bool(popup and popup.isVisible())
+    if win.details_dock.isVisible() or not report["details_popout"]:
+        problems.append("Map Only: selecting a device didn't show its details in a window")
     win.view.backgroundClicked.emit()  # a click off it
+    app.processEvents()
+    if popup and popup.isVisible():
+        problems.append("Map Only: clicking off left the Details window open")
+    win.use_workspace("Default")
+    win.select("device", device["id"])
+    app.processEvents()
+    if not win.details_dock.isVisible() or win.details_dock.widget() is not win.details:
+        problems.append("Default: Details didn't come back to the pane")
+    win.view.backgroundClicked.emit()
     app.processEvents()
     if win.details_dock.isVisible() or win.selected:
         problems.append("clicking off the device left Details showing")
@@ -173,7 +185,7 @@ def _try_workspaces(app, win, report):
     app.processEvents()
     report["workspace"] = [W.PAGES[win.tabs.currentIndex()], win.status_dock.isVisible(),
                            win.details_dock.isVisible()]
-    if report["workspace"] != ["Switches", False, True]:
+    if report["workspace"] != ["Switches", True, True]:
         problems.append("saved workspace came back as %s" % report["workspace"])
     win.use_workspace("Default")
     app.processEvents()
@@ -783,6 +795,12 @@ def run(app, options, png):
             rows = page.ports_table.selectionModel().selectedRows()
             if not rows or rows[0].data() != "Port 5":
                 problems.append("clicking port 5 on the front panel didn't select its row")
+        win.show_switch(foh["id"], 1)  # Show Its Switch Port: FOH-CONSOLE's
+        app.processEvents()
+        rows = page.ports_table.selectionModel().selectedRows()
+        if not rows or rows[0].data() != "Port 1" or plate.selected != "1":
+            problems.append("Show Its Switch Port didn't pick out Port 1: %s %s" % (
+                [r.data() for r in rows], plate.selected))
         if page.ports_model.horizontalHeaderItem(1).text() != "Connected to":
             problems.append("switch tab: a Description column is back")
         win.grab().save(png.replace(".png", "-switch.png"))

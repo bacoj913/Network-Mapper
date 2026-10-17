@@ -77,6 +77,7 @@ class SwitchesPage(QWidget):
         super().__init__()
         self.model = None
         self.colors = None
+        self.picked_port = None  # (switch id, ifIndex) picked out, kept across scans
         box = QVBoxLayout(self)
         box.setContentsMargins(8, 8, 8, 8)
         top = QHBoxLayout()
@@ -181,11 +182,18 @@ class SwitchesPage(QWidget):
         self._fill_vlans(sw)
         self.faceplate.show_switch(sw, self._connected(sw), self.colors)
         self._fit()
+        # The same switch again (a new scan): the port you'd picked stays picked.
+        if self.picked_port and self.picked_port[0] == sw["id"]:
+            self.select_port(self.picked_port[1])
+        else:
+            self.picked_port = None
 
     def select_port(self, index):
         """A port picked (on the front panel, or by Show Its Switch Port): its row selected
         and in view, and the port picked out on the front panel."""
         index = str(index)
+        sw = self.current()
+        self.picked_port = (sw["id"], index) if sw else None
         model = self.ports_table.model()
         for row in range(model.rowCount()):
             if str(model.index(row, 0).data(PORT_ROLE)) == index:

@@ -458,6 +458,8 @@ class MainWindow(QMainWindow):
         dock.setFeatures(QDockWidget.DockWidgetClosable)  # no floating off where it's lost
         self.addDockWidget(Qt.RightDockWidgetArea, dock)
         self.details_dock = dock
+        self.details_user_hidden = False  # you closed the pane (View → Details, Map Only)
+        self.details_popup = None
         self.resizeDocks([self.status_dock, self.details_dock], [260, 340], Qt.Horizontal)
 
         self._actions()
@@ -674,6 +676,7 @@ class MainWindow(QMainWindow):
         self.panels_menu = m
         m.addAction(self.act_sidebar)
         m.addAction(self.details_dock.toggleViewAction())
+        self.details_dock.toggleViewAction().triggered.connect(self._details_by_user)
         m.addAction(self.act_errors)
         self.toolbar_slot = m.addSeparator()
         m.addAction(self.act_full)
@@ -1125,6 +1128,12 @@ class MainWindow(QMainWindow):
                 self.blinking_rows.append((row[1], theme.STATUS[sev]))
             m.appendRow(row)
         self.devices_table.resizeColumnsToContents()
+        # A new scan: the device you'd selected stays selected.
+        if self.selected and self.selected[0] == "device":
+            for row in range(self.devices_proxy.rowCount()):
+                if self.devices_proxy.index(row, 0).data(Qt.UserRole) == self.selected[1]:
+                    self.devices_table.selectRow(row)
+                    break
 
     def _blink_rows(self, on):
         for item, color in getattr(self, "blinking_rows", []):
@@ -1170,7 +1179,9 @@ class MainWindow(QMainWindow):
                 self._device(item_id):
             kind = "device"  # a router / access point / switch drawn as a node of its own
         self.selected = (kind, item_id) if kind else None
-        if kind and not self.details_dock.isVisible():
+        if kind and self.details_user_hidden:
+            self._details_popout()  # you closed the pane: its details in a window instead
+        elif kind and not self.details_dock.isVisible():
             self.details_dock.show()  # something selected: show its details
         self.act_flash.setEnabled(False)
         self.act_rename.setEnabled(False)
@@ -1199,11 +1210,35 @@ class MainWindow(QMainWindow):
             self.details.show_html("%s → %s" % (f["tx_name"], f["rx_name"]), self._flow_html(f))
         self._highlight()
 
+    def _details_by_user(self, shown):
+        """View → Details: you showing or closing the pane yourself. Closed, what you select
+        shows in a small window instead; shown again, Details goes back in the pane."""
+        self.details_user_hidden = not shown
+        if shown:
+            if self.details_dock.widget() is not self.details:
+                self.details_dock.setWidget(self.details)
+            if self.details_popup is not None:
+                self.details_popup.hide()
+
+    def _details_popout(self):
+        if self.details_popup is None:
+            self.details_popup = QDialog(self, Qt.Tool)
+            self.details_popup.setWindowTitle("Details")
+            self.details_popup.resize(340, 460)
+            QVBoxLayout(self.details_popup).setContentsMargins(6, 6, 6, 6)
+            top_right = self.mapToGlobal(self.rect().topRight())
+            self.details_popup.move(top_right.x() - 360, top_right.y() + 90)
+        if self.details.parent() is not self.details_popup:
+            self.details_popup.layout().addWidget(self.details)  # moves it out of the pane
+        self.details_popup.show()
+
     def _clicked_off(self):
         """A click on the map's background: nothing selected, and Details put away (it comes
         back with the next thing you select)."""
         self.select(None, None)
         self.details_dock.hide()
+        if self.details_popup is not None:
+            self.details_popup.hide()
 
     def _highlight(self):
         if not self.selected or not self.model:
@@ -1415,11 +1450,14 @@ class MainWindow(QMainWindow):
             except OSError as err:
                 QMessageBox.warning(self, APP_NAME, "Couldn't save %s:\n%s" % (path, err))
 
-    def show_switch(self, switch_id):
-        """The Switches tab, on this switch's ports and VLANs."""
+    def show_switch(self, switch_id, port=None):
+        """The Switches tab, on this switch's ports and VLANs (and on one port, picked out in
+        the table and on the front panel)."""
         self.switches_page.show_switch(switch_id)
         self.tabs.setCurrentWidget(self.switches_page)
         self.select("hub", switch_id)
+        if port is not None:
+            QTimer.singleShot(0, lambda: self.switches_page.select_port(port))
 
     # --- your own labels for devices -------------------------------------------------------
 
@@ -1569,13 +1607,13 @@ class MainWindow(QMainWindow):
             for ip in ips:
                 menu.addAction("Open Web Page (%s)" % ip, lambda ip=ip: self._open_web(ip))
         menu.addSeparator()
-        on_map = menu.addAction("Show on Map", lambda: (self.tabs.setCurrentWidget(self.view),
-                                                        self.select("device", device_id, True)))
+        on_map = menu.addAction("Show on Map", lambda: self.show_on_map(device_id))
         on_map.setEnabled(device_id in self.view.map.rows or device_id in self.view.map.hubs)
         menu.addAction("Show in Devices", lambda: self._show_in_devices(device_id))
         if d["attachments"]:
             menu.addAction("Show Its Switch Port", lambda: self.show_switch(
-                topology.primary_attachment(d)["switch"]))
+                topology.primary_attachment(d)["switch"],
+                topology.primary_attachment(d).get("if")))
         return menu.exec(pos) if show else menu
 
     def _device_dropped(self, device_id, hub_id):
@@ -1589,14 +1627,24 @@ class MainWindow(QMainWindow):
             self.mode_label.setText("Drop a device on a router, access point or unmanaged "
                                     "switch to put it there")
 
+    def show_on_map(self, device_id):
+        """The map, centred on the device, which is selected and flashes a ring to be seen."""
+        self.tabs.setCurrentWidget(self.view)
+        self.select("device", device_id, True)
+        QTimer.singleShot(50, lambda: self.view.pulse(device_id))
+
     def _show_in_devices(self, device_id):
+        """Devices, with the device's row selected, in view, and the table focused (so the
+        selection shows at full strength)."""
         self.search_field.clear()
         self.tabs.setCurrentIndex(1)
         for row in range(self.devices_proxy.rowCount()):
             index = self.devices_proxy.index(row, 0)
             if index.data(Qt.UserRole) == device_id:
                 self.devices_table.selectRow(row)
-                self.devices_table.scrollTo(index)
+                self.devices_table.scrollTo(index, QAbstractItemView.PositionAtCenter)
+                self.devices_table.setFocus()
+                self.select("device", device_id)
                 break
 
     def _hub_menu(self, hub_id, pos, show=True):
@@ -2178,7 +2226,7 @@ class MainWindow(QMainWindow):
         import base64
         return {"state": base64.b64encode(bytes(self.saveState(STATE_VERSION))).decode(),
                 "status": self.status_dock.isVisible(),
-                "details": self.details_dock.isVisible(),
+                "details": not self.details_user_hidden,
                 "page": PAGES[self.tabs.currentIndex()], "network": self.network_view,
                 "audio_only": self.act_audio.isChecked(),
                 "labels": self.act_labels.isChecked()}
@@ -2217,6 +2265,7 @@ class MainWindow(QMainWindow):
                 pass
         self.status_dock.setVisible(space.get("status", True))
         self.details_dock.setVisible(space.get("details", True))
+        self._details_by_user(space.get("details", True))
         for dock in (self.status_dock, self.details_dock):
             dock.setFloating(False)
         page = space.get("page", 0)  # a page's name (older workspaces: its number)

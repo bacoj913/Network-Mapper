@@ -571,6 +571,30 @@ class MapView(QGraphicsView):
                 self.make_room()
             self.centerOn(row.rect.center())
 
+    def pulse(self, device_id):
+        """Point something out: a ring round it that flashes three times (Show on Map)."""
+        row = self.map.rows.get(device_id) or self.map.hubs.get(device_id)
+        if not row:
+            return
+        ring = self.map.addRect(row.rect.adjusted(-4, -3, 4, 3),
+                                QPen(self.map.colors["accent"], 3), QBrush(Qt.NoBrush))
+        ring.setZValue(20)
+        steps = iter(range(6))
+
+        def step():
+            try:
+                n = next(steps)
+            except StopIteration:
+                timer.stop()
+                if ring.scene() is not None:
+                    self.map.removeItem(ring)
+                return
+            if ring.scene() is not None:
+                ring.setVisible(n % 2 == 0)
+        timer = QTimer(self)
+        timer.timeout.connect(step)
+        timer.start(260)
+
     def contextMenuEvent(self, event):
         scene_pos = self.mapToScene(event.pos())
         for item in self.map.items(scene_pos):
