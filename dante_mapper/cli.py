@@ -22,9 +22,10 @@ import os
 import sys
 import threading
 import time
+import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from . import arc, avb, demo, logins, netif, routes, topology, unica
+from . import arc, avb, demo, logins, monitor, netif, routes, topology, unica
 
 IDENTIFY_SECONDS = 10
 
@@ -48,6 +49,8 @@ class State:
         self.log = []
         self.server = None
         self.last_seen = time.monotonic()  # when the app window last asked for anything
+        # Watching between scans (like Dante Controller's event log): see monitor.py.
+        self.monitor = monitor.Monitor(lambda line: self.say(line))
 
     def say(self, line):
         out(line)
@@ -125,6 +128,16 @@ class State:
         self.say("Routing: %s" % action["text"])
         return action["text"]
 
+    def _watch(self):
+        """Keep listening between scans (heartbeats, clock, AVB), with this map's names."""
+        try:
+            interfaces = topology.pick_interfaces(self.args.interface)
+            ips = [i.ip for i in interfaces if i.name != "default"] or None
+            avb_interfaces = [i for i in interfaces if i.mac] if not self.args.no_avb else []
+            self.monitor.watch(self.model, ips, avb_interfaces)
+        except Exception as err:  # watching is extra: never let it spoil a scan
+            self.say("Watching: %s" % err)
+
     def _quietly(self, call, *args):
         try:
             call(*args)
@@ -160,6 +173,7 @@ class State:
             self.say("Map ready: %d devices, %d switches, %d flows, %d issues" % (
                 len(self.model["devices"]), len(self.model["switches"]),
                 len(self.model["flows"]), len(self.model["issues"])))
+            self._watch()
         finally:
             self.scanning = False
 
@@ -201,8 +215,13 @@ def make_handler(state, token=None):
                 return
             state.last_seen = time.monotonic()
             if self.path.split("?", 1)[0] == "/api/topology":
+                query = urllib.parse.parse_qs(self.path.partition("?")[2])
+                try:
+                    since = int((query.get("since") or ["0"])[0])
+                except ValueError:
+                    since = 0
                 self._json({"app": APP_ID, "scanning": state.scanning, "model": state.model,
-                            "log": state.log[-200:]})
+                            "log": state.log[-200:], "events": state.monitor.events(since)})
             else:
                 self._send(404, b"not found", "text/plain")
 
