@@ -1288,3 +1288,59 @@ class LoginsTest(unittest.TestCase):
                                             "powersoft"), ("powersoft", "y"))
         self.assertEqual(logins.credentials(resolved, "snmp", "192.168.10.33", "public",
                                             "private"), ("public", "private"))
+
+
+class ExportsTest(unittest.TestCase):
+    """File → Export: the network as tables, to CSV and Excel."""
+
+    def setUp(self):
+        from dante_mapper import exports
+        self.exports = exports
+        self.model = topology.build(demo.raw())
+
+    def test_routing_table(self):
+        headers, rows = self.exports.routing(self.model)
+        self.assertEqual(headers[:4], ["Receiver", "Receive channel", "Transmitter",
+                                       "Transmit channel"])
+        by = {(r[0], r[1]): r for r in rows}
+        self.assertEqual(by[("AMP-FILL", "In 1")][2:7],
+                         ["FOH-CONSOLE", "FILL", "Dante", "Unresolved: transmitter not found",
+                          "error"])
+        self.assertEqual(by[("AMP-FILL", "In 3")][2:6], ["", "", "Dante", "Not subscribed"])
+        self.assertEqual(by[("LA12X-SIDEFILL", "Stream in 0")][2:5],
+                         ["AVB-STAGEBOX", "Stream out 0", "Milan / AVB"])
+        # In name order, channels in number order.
+        amp = [r[1] for r in rows if r[0] == "AMP-FILL"]
+        self.assertEqual(amp, ["In 1", "In 2", "In 3", "In 4"])
+
+    def test_tables(self):
+        tables = dict(self.exports.all_tables(self.model))
+        self.assertEqual(list(tables), list(self.exports.TABLES))
+        ports = {(r[0], r[1]): r for r in tables["Switch Ports"][1]}
+        self.assertEqual(ports[("SW-STAGE", "Port 9")][-1], "Switch: SW-FOH")
+        self.assertIn("AMP-FILL", ports[("SW-STAGE", "Port 6")][-1])
+        self.assertIn("short", ports[("SW-STAGE", "Port 6")][12])
+        vlans = {(r[0], r[1]): r for r in tables["VLANs"][1]}
+        self.assertEqual(vlans[("SW-FOH", 10)][2], "DANTE")
+        self.assertEqual(len(tables["Errors"][1]), len(self.model["issues"]))
+        csv_text = self.exports.to_csv(*tables["Devices"])
+        self.assertTrue(csv_text.startswith("Name,Type,Protocols,Maker,Model,"))
+
+    def test_xlsx(self):
+        import io
+        import xml.etree.ElementTree as ET
+        import zipfile
+        data = self.exports.to_xlsx(self.exports.all_tables(self.model))
+        z = zipfile.ZipFile(io.BytesIO(data))
+        ns = {"m": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
+        book = ET.fromstring(z.read("xl/workbook.xml"))
+        self.assertEqual([s.get("name") for s in book.find("m:sheets", ns)],
+                         list(self.exports.TABLES))
+        sheet = ET.fromstring(z.read("xl/worksheets/sheet1.xml"))
+        rows = sheet.find("m:sheetData", ns)
+        first = ["".join(c.itertext()) for c in rows[0]]
+        self.assertEqual(first[:2], ["Receiver", "Receive channel"])
+        self.assertEqual(rows[0][0].get("s"), "1")  # the header row's bold style
+        cells = {c.get("r"): "".join(c.itertext()) for row in rows for c in row}
+        self.assertEqual((cells["A2"], cells["B2"]), ("AMP-FILL", "In 1"))
+        self.assertIsNotNone(sheet.find("m:autoFilter", ns))

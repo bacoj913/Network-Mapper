@@ -501,6 +501,31 @@ def _try_readable(app, win, report, png):
     return problems
 
 
+def _try_exports(app, win, report):
+    """File → Export: the routing table as CSV, everything as an Excel workbook, from the
+    window's own menu actions' writer."""
+    import zipfile
+    problems = []
+    folder = tempfile.mkdtemp()
+    titles = [a.text() for a in win.export_actions.values()]
+    if "Routing Table…" not in titles:
+        problems.append("File → Export has no Routing Table (%s)" % titles)
+    path = win.write_export(os.path.join(folder, "routing.csv"), "Routing")
+    with open(path, encoding="utf-8-sig") as f:
+        head = f.readline().strip()
+    if head != "Receiver,Receive channel,Transmitter,Transmit channel,Protocol,Status,Severity":
+        problems.append("routing CSV starts %r" % head)
+    path = win.write_export(os.path.join(folder, "network"), None)  # gets its .xlsx
+    try:
+        names = zipfile.ZipFile(path).namelist()
+    except (OSError, zipfile.BadZipFile) as err:
+        return problems + ["Excel export: %s" % err]
+    report["exports"] = [os.path.basename(path), len(names)]
+    if "xl/worksheets/sheet6.xml" not in names:
+        problems.append("Excel export: sheets %s" % names)
+    return problems
+
+
 def _try_clear_log_clears_errors(app, win, report):
     """Clear Log clears the Errors list too; a new problem still shows."""
     problems = []
@@ -1143,6 +1168,7 @@ def run(app, options, png):
         problems += _try_flow_errors(app, win, report, png)
         problems += _try_bridge(app, win, report, png)
         problems += _try_clear_log_clears_errors(app, win, report)
+        problems += _try_exports(app, win, report)
         problems += _try_offline(app, win, report, png)
         win.grab().save(png.replace(".png", "-find.png"))
         win.search_field.clear()

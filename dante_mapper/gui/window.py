@@ -31,8 +31,8 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QButtonGroup, QD
                                QSizePolicy, QTabWidget, QTableView, QTextBrowser, QToolBar,
                                QToolButton, QVBoxLayout, QWidget)
 
-from .. import (__version__, engine, eventlog, layout as L, logins, netif, offline, routes,
-               topology)
+from .. import (__version__, engine, eventlog, exports, layout as L, logins, netif, offline,
+               routes, topology)
 from . import (bridgewindow, clockpage, connections, errorswindow, icons, logpage, mapview,
                offlinedialogs, routing, settingsdialog, sidebar, switches, theme)
 from .settingsdialog import SettingsDialog
@@ -171,6 +171,9 @@ class DockTitle(QLabel):
 
 
 SORT_ROLE = Qt.UserRole + 5
+EXPORT_TITLES = {"Routing": "Routing Table…", "Devices": "Devices…",
+                 "Switch Ports": "Switch Ports…", "VLANs": "VLANs…", "Clocks": "Clocks…",
+                 "Errors": "Errors…"}
 # The Devices table's columns: what you look for first at the left (Name and Status stay the
 # first two), the network details after.
 DEVICE_COLUMNS = ["Name", "Status", "Type", "IP", "Switch", "Model", "Rate", "Clock",
@@ -495,7 +498,12 @@ class MainWindow(QMainWindow):
                               tip="Settings: what to scan, display and workspace")
         self.act_open = a("Open Map…", self.open_map, QKeySequence.Open)
         self.act_save = a("Save Map…", self.save_map, QKeySequence.Save)
-        self.act_export = a("Export Picture…", self.export_picture, "Ctrl+E")
+        self.act_export = a("Picture of the Map…", self.export_picture, "Ctrl+E")
+        self.act_export_all = a("Everything (Excel Workbook)…", lambda: self.export_table(None),
+                                "Ctrl+Shift+X", tip="Routing, devices, switch ports, VLANs, "
+                                "clocks and errors: a sheet each")
+        self.export_actions = {name: a(EXPORT_TITLES[name], lambda _=False, n=name:
+                                       self.export_table(n)) for name in exports.TABLES}
         self.act_offline = a("Work Offline", self.set_offline, "Ctrl+Shift+O", checkable=True,
                              tip="Change the map, not the network: design a system or edit one "
                                  "with no devices connected; go back online to compare and "
@@ -584,7 +592,14 @@ class MainWindow(QMainWindow):
         m.addAction(self.act_save_routing)
         m.addAction(self.act_load_routing)
         m.addSeparator()
-        m.addAction(self.act_export)
+        export = m.addMenu("Export")
+        for name in exports.TABLES:
+            export.addAction(self.export_actions[name])
+        export.addSeparator()
+        export.addAction(self.act_export_all)
+        export.addSeparator()
+        export.addAction("Log…", lambda: self.log_page.export())
+        export.addAction(self.act_export)
         m.addSeparator()
         m.addAction(self.act_quit)
         m = bar.addMenu("&Edit")
@@ -1671,15 +1686,27 @@ class MainWindow(QMainWindow):
     def _save_event_log(self):
         self.settings.setValue("event_log", json.dumps(eventlog.keep(self.log_page.entries)))
 
-    def _save_log_csv(self, text):
-        path, _ = QFileDialog.getSaveFileName(self, "Export Log", "network-log.csv",
-                                              "CSV files (*.csv)")
-        if path:
-            try:
-                with open(path, "w", newline="", encoding="utf-8") as f:
-                    f.write(text)
-            except OSError as err:
-                QMessageBox.warning(self, APP_NAME, "Couldn't save %s:\n%s" % (path, err))
+    def _save_log_csv(self, entries):
+        """The Log (what it shows), to Excel or CSV."""
+        path, chosen = QFileDialog.getSaveFileName(
+            self, "Export Log", "network-log.xlsx",
+            "Excel workbooks (*.xlsx);;CSV files (*.csv)")
+        if not path:
+            return
+        as_csv = path.lower().endswith(".csv") or "CSV" in (chosen or "")
+        if as_csv and not path.lower().endswith(".csv"):
+            path = os.path.splitext(path)[0] + ".csv"
+        try:
+            if as_csv:
+                with open(path, "w", newline="", encoding="utf-8-sig") as f:
+                    f.write(eventlog.to_csv(entries))
+            else:
+                if not path.lower().endswith(".xlsx"):
+                    path += ".xlsx"
+                with open(path, "wb") as f:
+                    f.write(exports.to_xlsx([("Log", eventlog.to_table(entries))]))
+        except OSError as err:
+            QMessageBox.warning(self, APP_NAME, "Couldn't save %s:\n%s" % (path, err))
 
     def show_switch(self, switch_id, port=None):
         """The Switches tab, on this switch's ports and VLANs (and on one port, picked out in
@@ -2776,6 +2803,52 @@ class MainWindow(QMainWindow):
         html += "<p>Zoom: pinch, or %s + scroll. Move around: drag or scroll.</p>" % (
             "⌘" if mac else "Ctrl")
         QMessageBox.information(self, "Keyboard Shortcuts", html)
+
+    def export_table(self, name=None):
+        """Export a table (or, name None, every table as a workbook): Excel or CSV."""
+        if not self.model:
+            return
+        stamp = time.strftime("%Y-%m-%d", time.localtime(self.model.get("generated") or
+                                                        time.time()))
+        base = (name or "network").lower().replace(" ", "-")
+        filters = "Excel workbooks (*.xlsx)" if name is None else \
+            "Excel workbooks (*.xlsx);;CSV files (*.csv)"
+        path, chosen = QFileDialog.getSaveFileName(
+            self, "Export %s" % (EXPORT_TITLES[name].rstrip("…") if name else "Everything"),
+            "%s-%s.xlsx" % (base, stamp), filters)
+        if not path:
+            return
+        self.write_export(path, name, csv_chosen="CSV" in (chosen or ""))
+
+    def write_export(self, path, name=None, csv_chosen=False):
+        """Write an export to `path`: a CSV of one table if `path` ends .csv (or CSV was
+        chosen), else an Excel workbook."""
+        if name is None:
+            sheets = exports.all_tables(self.model)
+        else:
+            sheets = [(name, exports.table(self.model, name))]
+        as_csv = name is not None and (path.lower().endswith(".csv") or csv_chosen)
+        if as_csv and not path.lower().endswith(".csv"):
+            path = os.path.splitext(path)[0] + ".csv"
+        elif not as_csv and not path.lower().endswith(".xlsx"):
+            path = os.path.splitext(path)[0] + ".xlsx"
+        try:
+            if as_csv:
+                with open(path, "w", newline="", encoding="utf-8-sig") as f:  # Excel-friendly
+                    f.write(exports.to_csv(*sheets[0][1]))
+            else:
+                with open(path, "wb") as f:
+                    f.write(exports.to_xlsx(sheets))
+        except OSError as err:
+            QMessageBox.warning(self, APP_NAME, "Couldn't save %s:\n%s" % (path, err))
+            return None
+        rows = sum(len(t[1]) for _, t in sheets)
+        message = "Exported %s (%d rows) to %s" % (name or "everything", rows,
+                                                    os.path.basename(path))
+        self.mode_label.setText(message)
+        self.log_page.add([eventlog.entry("info", "Export", message)])
+        self._save_event_log()
+        return path
 
     def export_picture(self):
         if not self.model:

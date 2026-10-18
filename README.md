@@ -151,7 +151,23 @@ cable tests are refused with a note in the status bar and the Log (and, the firs
 message with a button to the Beta settings). **Flash** always works: it only blinks a device's
 lights. Working offline always works too: it changes your design, not the network. **Ask
 before each change** adds a confirmation to every change. **Rescan** scans again (F5; ⌘R on a Mac). **Flash** flashes
-the selected device (Ctrl+I; ⌘I on a Mac). **File** saves a map, opens a saved one, or exports a picture of the network.
+the selected device (Ctrl+I; ⌘I on a Mac). **File** saves a map, opens a saved one, or exports it.
+
+**File → Export** saves tables for Excel, Numbers or Google Sheets, as an Excel workbook
+(.xlsx) or CSV:
+
+| Export | What's in it |
+|---|---|
+| **Routing Table** | Every receive channel and AVB / Milan stream input: the transmitter and channel it takes (or none), Dante or Milan / AVB, its status |
+| **Devices** | Every device: type, protocols, maker, model, IP and MAC addresses, switch and port, VLAN, speed, sample rate, clock, channels, errors and warnings |
+| **Switch Ports** | Every port: up, speed, access or trunk, its VLANs, PoE, input errors, output discards, the cable test, and what's on it |
+| **VLANs** | Every VLAN on every switch: name, untagged and tagged ports, IGMP snooping and querier |
+| **Clocks** | Every device's clock: Dante PTP or gPTP, leader or follower, domain, media clock lock |
+| **Errors** | Every problem now: severity, where, what |
+| **Everything** | All of the above, a sheet each, in one Excel workbook (⇧⌘X) |
+
+Workbooks have a bold header row that stays in view, with filters. **Log…** exports the Log
+(what it shows, to Excel or CSV) and **Picture of the Map…** a PNG (⌘E).
 **Audio Only** (toolbar, View menu, Ctrl/⌘+Shift+A) shows the audio devices and the network's
 own gear (routers, access points, switches), hiding computers, printers, phones and the rest,
 on the map, in Devices and in Find; **Dark Theme** switches

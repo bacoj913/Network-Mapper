@@ -59,7 +59,7 @@ class LogPage(QWidget):
 
     def __init__(self, save_csv):
         super().__init__()
-        self.save_csv = save_csv  # a function(csv text) that asks where and saves
+        self.save_csv = save_csv  # a function(entries) that asks where (Excel or CSV) and saves
         self.entries = []
         self.model = QStandardItemModel(0, 4)
         self.model.setHorizontalHeaderLabels(["Time", "Severity", "Source", "Event"])
@@ -78,8 +78,9 @@ class LogPage(QWidget):
         self.counts = QLabel()
         bar.addWidget(self.counts)
         bar.addStretch(1)
-        export = QPushButton("Export CSV…")
-        export.clicked.connect(lambda: self.save_csv(eventlog.to_csv(self.shown_entries())))
+        export = QPushButton("Export…")
+        export.setToolTip("What's shown, to Excel or CSV")
+        export.clicked.connect(self.export)
         bar.addWidget(export)
         clear = QPushButton("Clear")
         clear.clicked.connect(self.clear)
@@ -119,6 +120,9 @@ class LogPage(QWidget):
     def add(self, new):
         """New entries (in the order they happened or read)."""
         self.set_entries(eventlog.keep(self.entries + list(new)))
+
+    def export(self):
+        self.save_csv(self.shown_entries())
 
     def clear(self):
         self.set_entries([])

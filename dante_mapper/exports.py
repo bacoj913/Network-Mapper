@@ -1,0 +1,315 @@
+"""Exports (File → Export): the network as tables, for Excel, Numbers, Google Sheets or a show
+file.
+
+    Routing         every receive channel and stream: what it takes, from where, and how
+    Devices         every device: type, maker, model, addresses, switch port, rate, clock
+    Switch Ports    every port: up, speed, its VLANs, PoE, errors, cable, what's on it
+    VLANs           every VLAN on every switch: its ports, tagged and untagged, IGMP
+    Clocks          every device's clock: Dante's PTP, AVB's gPTP, media clock lock
+    Errors          every problem now
+
+Each is a table: (headers, rows). They are written as CSV (one table) or an Excel workbook
+(.xlsx, one sheet each; written here, no extra package needed).
+"""
+
+import csv
+import io
+import time
+import zipfile
+from xml.sax.saxutils import escape
+
+from . import topology
+
+TABLES = ("Routing", "Devices", "Switch Ports", "VLANs", "Clocks", "Errors")
+
+
+def _names(model):
+    names = {d["id"]: d["name"] for d in model["devices"]}
+    names.update({s["id"]: s["name"] for s in model["switches"]})
+    return names
+
+
+def routing(model):
+    """Every receive channel (Dante) and stream input (AVB / Milan): its source, or none."""
+    headers = ["Receiver", "Receive channel", "Transmitter", "Transmit channel", "Protocol",
+               "Status", "Severity"]
+    rows, routed = [], set()
+    names = _names(model)
+    for flow in model["flows"]:
+        protocol = "Milan / AVB" if flow.get("transport") == "avb" else "Dante"
+        for ch in flow["channels"]:
+            routed.add((flow["rx"], ch["rx"]))
+            rows.append([names.get(flow["rx"], flow["rx_name"]), ch["rx"],
+                         names.get(flow["tx"], flow["tx_name"]), ch["tx"], protocol,
+                         ch.get("status") or "", ch.get("severity") or ""])
+    for d in model["devices"]:
+        for ch in d.get("rx_channels") or []:  # Dante channels subscribed to nothing
+            if (d["id"], ch["name"]) not in routed:
+                source = ch.get("tx_device")
+                rows.append([d["name"], ch["name"], source or "", ch.get("tx_channel") or "",
+                             "Dante", ch.get("status_text") or "Not subscribed",
+                             ch.get("severity") if source else ""])
+        avb = d.get("avb") or {}
+        for uid in range(avb.get("listener_streams") or 0):
+            if (d["id"], "Stream in %d" % uid) not in routed:
+                rows.append([d["name"], "Stream in %d" % uid, "", "", "Milan / AVB",
+                             "Not connected", ""])
+    rows.sort(key=lambda r: (_natural(r[0]), _natural(r[1])))
+    return headers, rows
+
+
+def _natural(text):
+    import re
+    return re.sub(r"\d+", lambda m: m.group().zfill(10), str(text or "").lower())
+
+
+def devices(model):
+    headers = ["Name", "Type", "Protocols", "Maker", "Model", "IP addresses", "MAC addresses",
+               "Switch", "Port", "VLAN", "Speed (Mb/s)", "Sample rate", "Clock", "Transmit",
+               "Receive", "Errors", "Warnings"]
+    names = _names(model)
+    problems = {}
+    for issue in model["issues"]:
+        if issue.get("device"):
+            problems.setdefault(issue["device"], []).append(issue["severity"])
+    rows = []
+    for d in sorted(model["devices"], key=lambda d: _natural(d["name"])):
+        a = topology.primary_attachment(d) or {}
+        clock = d.get("clock") or {}
+        mine = problems.get(d["id"], [])
+        rows.append([
+            d["name"], d.get("role") or d.get("kind") or "", ", ".join(d.get("protocols") or []),
+            d.get("manufacturer") or "", d.get("model") or "", ", ".join(d.get("ips") or []),
+            ", ".join(d.get("macs") or []), names.get(a.get("switch"), ""), a.get("port") or "",
+            a.get("vlan") if a.get("vlan") is not None else "", a.get("speed") or "",
+            d.get("sample_rate") or "",
+            ("Leader" if clock.get("role") == "leader" else "Follower") if clock else "",
+            d.get("tx_count") if d.get("tx_count") is not None else "",
+            d.get("rx_count") if d.get("rx_count") is not None else "",
+            mine.count("error"), mine.count("warning")])
+    return headers, rows
+
+
+def switch_ports(model):
+    headers = ["Switch", "Port", "Interface", "Description", "Up", "Speed (Mb/s)", "Mode",
+               "VLAN (untagged)", "Tagged VLANs", "PoE", "Input errors", "Output discards",
+               "Cable", "Connected to"]
+    on_port = {}
+    for d in model["devices"]:
+        for a in d.get("attachments") or []:
+            on_port.setdefault((a.get("switch"), str(a.get("if"))), []).append(d["name"])
+    links = {}
+    names = _names(model)
+    for link in model.get("links") or []:
+        for here, there in ((link["a"], link["b"]), (link["b"], link["a"])):
+            links[(here["switch"], str(here["if"]))] = names.get(there["switch"], "")
+    rows = []
+    for s in sorted(model["switches"], key=lambda s: _natural(s["name"])):
+        for key in sorted(s.get("ports") or {}, key=_natural):
+            p = s["ports"][key]
+            cable = p.get("cable") or {}
+            cable_text = ("%s, %s–%s m" % (cable.get("status"), cable.get("min_m"),
+                                            cable.get("max_m")) if cable.get("min_m") is not None
+                          else "%s at %s m" % (cable.get("status"), cable.get("fault_m"))
+                          if cable.get("fault_m") is not None else cable.get("status") or "")
+            poe = (p.get("poe") or {}).get("status") or ""
+            there = links.get((s["id"], str(key)))
+            rows.append([
+                s["name"], p.get("name") or key, p.get("ifname") or "", p.get("alias") or "",
+                "yes" if p.get("up") else "no", p.get("speed") or "", p.get("mode") or "",
+                p.get("pvid") if p.get("pvid") is not None else "",
+                ", ".join(str(v) for v in p.get("tagged") or []), poe,
+                p.get("in_errors") or 0, p.get("out_discards") or 0, cable_text,
+                ("Switch: %s" % there) if there else ", ".join(
+                    on_port.get((s["id"], str(key)), []))])
+    return headers, rows
+
+
+def vlans(model):
+    headers = ["Switch", "VLAN", "Name", "Untagged ports", "Tagged ports", "IGMP snooping",
+               "IGMP querier"]
+    rows = []
+    for s in sorted(model["switches"], key=lambda s: _natural(s["name"])):
+        for vid in sorted(s.get("vlans") or {}, key=lambda v: int(v)):
+            v = s["vlans"][vid]
+            igmp = v.get("igmp") or {}
+            rows.append([s["name"], int(vid), v.get("name") or "",
+                         ", ".join(str(p) for p in v.get("untagged") or []),
+                         ", ".join(str(p) for p in v.get("tagged") or []),
+                         "on" if igmp.get("snooping") else "off" if igmp else "",
+                         (igmp.get("querier_address") or "this switch") if igmp.get("querier")
+                         else ""])
+    return headers, rows
+
+
+def clocks(model):
+    headers = ["Device", "Clock", "Role", "Domain", "Media clock"]
+    rows = []
+    for d in sorted(model["devices"], key=lambda d: _natural(d["name"])):
+        clock = d.get("clock")
+        if not clock:
+            continue
+        media = ""
+        counters = ((d.get("avb") or {}).get("counters") or {}).get("clock") or {}
+        if counters:
+            media = "Locked" if counters.get("locked", 0) >= counters.get("unlocked", 0) \
+                else "Unlocked"
+        version = clock.get("version")
+        rows.append([d["name"], "gPTP" if version == "gPTP" else "PTPv%s" % version,
+                     "Leader" if clock.get("role") == "leader" else "Follower",
+                     clock.get("domain") if clock.get("domain") is not None else "", media])
+    return headers, rows
+
+
+def errors(model, issues=None):
+    headers = ["Severity", "Where", "Problem"]
+    names = _names(model)
+    order = {"error": 0, "warning": 1, "info": 2}
+    rows = [[i["severity"], names.get(i.get("device")) or names.get(i.get("switch")) or
+             "Network", i["text"]]
+            for i in sorted(issues if issues is not None else model["issues"],
+                            key=lambda i: order.get(i["severity"], 3))]
+    return headers, rows
+
+
+BUILDERS = {"Routing": routing, "Devices": devices, "Switch Ports": switch_ports,
+            "VLANs": vlans, "Clocks": clocks, "Errors": errors}
+
+
+def table(model, name):
+    return BUILDERS[name](model)
+
+
+def all_tables(model):
+    return [(name, table(model, name)) for name in TABLES]
+
+
+# --- writing ---------------------------------------------------------------------------------
+
+def to_csv(headers, rows):
+    out = io.StringIO()
+    writer = csv.writer(out)
+    writer.writerow(headers)
+    writer.writerows(rows)
+    return out.getvalue()
+
+
+def _column(n):
+    name = ""
+    n += 1
+    while n:
+        n, rest = divmod(n - 1, 26)
+        name = chr(65 + rest) + name
+    return name
+
+
+def _cell(ref, value, style=0):
+    s = ' s="%d"' % style if style else ""
+    if isinstance(value, bool):
+        value = "yes" if value else "no"
+    if isinstance(value, (int, float)):
+        return '<c r="%s"%s><v>%s</v></c>' % (ref, s, value)
+    text = escape(str(value))
+    return '<c r="%s" t="inlineStr"%s><is><t xml:space="preserve">%s</t></is></c>' % (ref, s, text)
+
+
+def _sheet(headers, rows):
+    widths = [len(str(h)) for h in headers]
+    for row in rows:
+        for i, value in enumerate(row[:len(widths)]):
+            widths[i] = max(widths[i], min(60, len(str(value))))
+    cols = "".join('<col min="%d" max="%d" width="%d" customWidth="1"/>' % (i + 1, i + 1,
+                                                                            w + 3)
+                   for i, w in enumerate(widths))
+    lines = ['<row r="1">%s</row>' % "".join(_cell("%s1" % _column(i), h, 1)
+                                             for i, h in enumerate(headers))]
+    for r, row in enumerate(rows, 2):
+        lines.append('<row r="%d">%s</row>' % (r, "".join(
+            _cell("%s%d" % (_column(i), r), v) for i, v in enumerate(row) if v != "")))
+    last = "%s%d" % (_column(max(0, len(headers) - 1)), max(1, len(rows) + 1))
+    return ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+            '<sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" '
+            'activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>'
+            '<cols>%s</cols><sheetData>%s</sheetData><autoFilter ref="A1:%s"/></worksheet>'
+            % (cols, "".join(lines), last))
+
+
+def to_xlsx(sheets):
+    """An Excel workbook (bytes) of [(sheet name, (headers, rows))]: a bold, frozen header row
+    with filters on each sheet."""
+    out = io.BytesIO()
+    names = [name[:31] for name, _ in sheets]
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("[Content_Types].xml",
+                   '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+                   '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+                   '<Default Extension="rels" ContentType="application/vnd.openxmlformats-'
+                   'package.relationships+xml"/><Default Extension="xml" ContentType='
+                   '"application/xml"/><Override PartName="/xl/workbook.xml" ContentType='
+                   '"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"'
+                   '/><Override PartName="/xl/styles.xml" ContentType="application/vnd.'
+                   'openxmlformats-officedocument.spreadsheetml.styles+xml"/>' +
+                   "".join('<Override PartName="/xl/worksheets/sheet%d.xml" ContentType='
+                           '"application/vnd.openxmlformats-officedocument.spreadsheetml.'
+                           'worksheet+xml"/>' % (i + 1) for i in range(len(sheets))) +
+                   '<Override PartName="/docProps/core.xml" ContentType="application/vnd.'
+                   'openxmlformats-package.core-properties+xml"/></Types>')
+        z.writestr("_rels/.rels",
+                   '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+                   '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/'
+                   'relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.'
+                   'org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.'
+                   'xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/'
+                   'package/2006/relationships/metadata/core-properties" Target="docProps/'
+                   'core.xml"/></Relationships>')
+        z.writestr("docProps/core.xml",
+                   '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+                   '<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/'
+                   'metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/" '
+                   'xmlns:dcterms="http://purl.org/dc/terms/" xmlns:xsi="http://www.w3.org/2001/'
+                   'XMLSchema-instance"><dc:title>Network Mapper export</dc:title><dc:creator>'
+                   'Network Mapper</dc:creator><dcterms:created xsi:type="dcterms:W3CDTF">%s'
+                   '</dcterms:created></cp:coreProperties>'
+                   % time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))
+        z.writestr("xl/workbook.xml",
+                   '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+                   '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" '
+                   'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/'
+                   'relationships"><sheets>%s</sheets><definedNames>%s</definedNames>'
+                   '</workbook>' % (
+                       "".join('<sheet name="%s" sheetId="%d" r:id="rId%d"/>' % (
+                           escape(n), i + 1, i + 1) for i, n in enumerate(names)),
+                       "".join('<definedName name="_xlnm._FilterDatabase" localSheetId="%d" '
+                               'hidden="1">\'%s\'!$A$1:$%s$%d</definedName>' % (
+                                   i, escape(n), _column(max(0, len(t[0]) - 1)),
+                                   max(1, len(t[1]) + 1))
+                               for i, (n, (_, t)) in enumerate(zip(names, sheets)))))
+        z.writestr("xl/_rels/workbook.xml.rels",
+                   '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+                   '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/'
+                   'relationships">' +
+                   "".join('<Relationship Id="rId%d" Type="http://schemas.openxmlformats.org/'
+                           'officeDocument/2006/relationships/worksheet" Target="worksheets/'
+                           'sheet%d.xml"/>' % (i + 1, i + 1) for i in range(len(sheets))) +
+                   '<Relationship Id="rId%d" Type="http://schemas.openxmlformats.org/'
+                   'officeDocument/2006/relationships/styles" Target="styles.xml"/>'
+                   '</Relationships>' % (len(sheets) + 1))
+        z.writestr("xl/styles.xml",
+                   '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+                   '<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/'
+                   'main"><fonts count="2"><font><sz val="11"/><name val="Calibri"/></font>'
+                   '<font><b/><sz val="11"/><name val="Calibri"/></font></fonts>'
+                   '<fills count="3"><fill><patternFill patternType="none"/></fill><fill>'
+                   '<patternFill patternType="gray125"/></fill><fill><patternFill '
+                   'patternType="solid"><fgColor rgb="FFE4E8EE"/><bgColor indexed="64"/>'
+                   '</patternFill></fill></fills><borders count="1"><border/></borders>'
+                   '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" '
+                   'borderId="0"/></cellStyleXfs><cellXfs count="2"><xf numFmtId="0" '
+                   'fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" '
+                   'fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1"/></cellXfs>'
+                   '<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/>'
+                   '</cellStyles></styleSheet>')
+        for i, (_, (headers, rows)) in enumerate(sheets):
+            z.writestr("xl/worksheets/sheet%d.xml" % (i + 1), _sheet(headers, rows))
+    return out.getvalue()
