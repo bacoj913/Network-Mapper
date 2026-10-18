@@ -1234,3 +1234,113 @@ class OfflineTest(unittest.TestCase):
         self.offline.add_device(design, "STAGEBOX", "AVB", tx=2, rx=2)
         from dante_mapper import layout
         self.assertEqual(layout.check(layout.build(design)), [])
+
+
+class PingTest(unittest.TestCase):
+    """Ping (right-click → Ping): the system's ping, its answers read back."""
+
+    def run_with(self, output):
+        import tempfile
+        from dante_mapper import engine
+        folder = tempfile.mkdtemp()
+        fake = os.path.join(folder, "ping")
+        with open(fake, "w") as f:
+            f.write("#!/bin/sh\ncat <<'END'\n%sEND\n" % output)
+        os.chmod(fake, 0o755)
+        old = os.environ.get("PATH", "")
+        os.environ["PATH"] = folder + os.pathsep + old
+        try:
+            return engine.ping("192.168.10.31")
+        finally:
+            os.environ["PATH"] = old
+
+    @unittest.skipIf(sys.platform.startswith("win"), "a shell script stands in for ping")
+    def test_answers(self):
+        mac = ("PING 192.168.10.31 (192.168.10.31): 56 data bytes\n"
+               "64 bytes from 192.168.10.31: icmp_seq=0 ttl=64 time=0.412 ms\n"
+               "64 bytes from 192.168.10.31: icmp_seq=1 ttl=64 time=0.388 ms\n"
+               "64 bytes from 192.168.10.31: icmp_seq=3 ttl=64 time=1.200 ms\n")
+        self.assertEqual(self.run_with(mac),
+                         (True, "3 of 4 answered · 0.7 ms average, 1.2 ms slowest"))
+        self.assertEqual(self.run_with("Request timeout for icmp_seq 0\n"),
+                         (False, "no answer (0 of 4)"))
+
+
+class LoginsTest(unittest.TestCase):
+    """Settings → Device Logins: defaults, and logins for particular devices."""
+
+    def test_by_name_and_ip(self):
+        from dante_mapper import logins
+        model = topology.build(demo.raw())
+        given = [{"device": "AMP-SUB", "kind": "powersoft", "user": "admin", "password": "x"},
+                 {"device": "SW-MON", "kind": "snmp", "user": "monread", "password": ""},
+                 {"device": "10.9.9.9", "kind": "powersoft", "user": "", "password": "y"},
+                 {"device": "NOT-HERE", "kind": "powersoft", "user": "a", "password": "b"}]
+        resolved = logins.resolve(given, model)
+        self.assertEqual([r.get("ip") for r in resolved],
+                         ["192.168.10.33", "192.168.10.4", "10.9.9.9", None])
+        self.assertEqual(logins.credentials(resolved, "powersoft", "192.168.10.33",
+                                            "powersoft", "powersoft"), ("admin", "x"))
+        # Empty fields take the default; another kind's login doesn't count.
+        self.assertEqual(logins.credentials(resolved, "snmp", "192.168.10.4", "public",
+                                            "private"), ("monread", "private"))
+        self.assertEqual(logins.credentials(resolved, "powersoft", "10.9.9.9", "powersoft",
+                                            "powersoft"), ("powersoft", "y"))
+        self.assertEqual(logins.credentials(resolved, "snmp", "192.168.10.33", "public",
+                                            "private"), ("public", "private"))
+
+
+class ExportsTest(unittest.TestCase):
+    """File → Export: the network as tables, to CSV and Excel."""
+
+    def setUp(self):
+        from dante_mapper import exports
+        self.exports = exports
+        self.model = topology.build(demo.raw())
+
+    def test_routing_table(self):
+        headers, rows = self.exports.routing(self.model)
+        self.assertEqual(headers[:4], ["Receiver", "Receive channel", "Transmitter",
+                                       "Transmit channel"])
+        by = {(r[0], r[1]): r for r in rows}
+        self.assertEqual(by[("AMP-FILL", "In 1")][2:7],
+                         ["FOH-CONSOLE", "FILL", "Dante", "Unresolved: transmitter not found",
+                          "error"])
+        self.assertEqual(by[("AMP-FILL", "In 3")][2:6], ["", "", "Dante", "Not subscribed"])
+        self.assertEqual(by[("LA12X-SIDEFILL", "Stream in 0")][2:5],
+                         ["AVB-STAGEBOX", "Stream out 0", "Milan / AVB"])
+        # In name order, channels in number order.
+        amp = [r[1] for r in rows if r[0] == "AMP-FILL"]
+        self.assertEqual(amp, ["In 1", "In 2", "In 3", "In 4"])
+
+    def test_tables(self):
+        tables = dict(self.exports.all_tables(self.model))
+        self.assertEqual(list(tables), list(self.exports.TABLES))
+        ports = {(r[0], r[1]): r for r in tables["Switch Ports"][1]}
+        self.assertEqual(ports[("SW-STAGE", "Port 9")][-1], "Switch: SW-FOH")
+        self.assertIn("AMP-FILL", ports[("SW-STAGE", "Port 6")][-1])
+        self.assertIn("short", ports[("SW-STAGE", "Port 6")][12])
+        vlans = {(r[0], r[1]): r for r in tables["VLANs"][1]}
+        self.assertEqual(vlans[("SW-FOH", 10)][2], "DANTE")
+        self.assertEqual(len(tables["Errors"][1]), len(self.model["issues"]))
+        csv_text = self.exports.to_csv(*tables["Devices"])
+        self.assertTrue(csv_text.startswith("Name,Type,Protocols,Maker,Model,"))
+
+    def test_xlsx(self):
+        import io
+        import xml.etree.ElementTree as ET
+        import zipfile
+        data = self.exports.to_xlsx(self.exports.all_tables(self.model))
+        z = zipfile.ZipFile(io.BytesIO(data))
+        ns = {"m": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
+        book = ET.fromstring(z.read("xl/workbook.xml"))
+        self.assertEqual([s.get("name") for s in book.find("m:sheets", ns)],
+                         list(self.exports.TABLES))
+        sheet = ET.fromstring(z.read("xl/worksheets/sheet1.xml"))
+        rows = sheet.find("m:sheetData", ns)
+        first = ["".join(c.itertext()) for c in rows[0]]
+        self.assertEqual(first[:2], ["Receiver", "Receive channel"])
+        self.assertEqual(rows[0][0].get("s"), "1")  # the header row's bold style
+        cells = {c.get("r"): "".join(c.itertext()) for row in rows for c in row}
+        self.assertEqual((cells["A2"], cells["B2"]), ("AMP-FILL", "In 1"))
+        self.assertIsNotNone(sheet.find("m:autoFilter", ns))

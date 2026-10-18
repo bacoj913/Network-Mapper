@@ -507,6 +507,128 @@ def _try_readable(app, win, report, png):
     return problems
 
 
+def _try_exports(app, win, report):
+    """File → Export: the routing table as CSV, everything as an Excel workbook, from the
+    window's own menu actions' writer."""
+    import zipfile
+    problems = []
+    folder = tempfile.mkdtemp()
+    titles = [a.text() for a in win.export_actions.values()]
+    if "Routing Table…" not in titles:
+        problems.append("File → Export has no Routing Table (%s)" % titles)
+    path = win.write_export(os.path.join(folder, "routing.csv"), "Routing")
+    with open(path, encoding="utf-8-sig") as f:
+        head = f.readline().strip()
+    if head != "Receiver,Receive channel,Transmitter,Transmit channel,Protocol,Status,Severity":
+        problems.append("routing CSV starts %r" % head)
+    path = win.write_export(os.path.join(folder, "network"), None)  # gets its .xlsx
+    try:
+        names = zipfile.ZipFile(path).namelist()
+    except (OSError, zipfile.BadZipFile) as err:
+        return problems + ["Excel export: %s" % err]
+    report["exports"] = [os.path.basename(path), len(names)]
+    if "xl/worksheets/sheet6.xml" not in names:
+        problems.append("Excel export: sheets %s" % names)
+    return problems
+
+
+def _try_clear_log_clears_errors(app, win, report):
+    """Clear Log clears the Errors list too; a new problem still shows."""
+    problems = []
+    win.cleared_issues = set()  # (an earlier check cleared the Log)
+    win._fill_issues()
+    before = [t for t in win.sidebar.problem_texts() if t != "No errors"]
+    if not before:
+        return ["Errors: nothing listed before clearing"]
+    win.log_page.clear()
+    app.processEvents()
+    after = [t for t in win.sidebar.problem_texts() if t != "No errors"]
+    if after:
+        problems.append("Clear Log left the Errors list: %s" % after[:3])
+    new = {"severity": "error", "text": "SW-MON Port 3: link down (self-test)", "device": None,
+           "switch": None}
+    win.model["issues"].append(new)
+    win._fill_issues()
+    if win.sidebar.problem_texts() != [new["text"]]:
+        problems.append("after Clear Log a new error doesn't show: %s"
+                        % win.sidebar.problem_texts())
+    win.model["issues"].remove(new)
+    win.cleared_issues = set()
+    win._fill_issues()
+    report["clear_log_errors"] = [len(before), after]
+    return problems
+
+
+def _try_bridge(app, win, report, png):
+    """The bridge (beta): only offered with Beta on; its window lists what it's waiting on,
+    its channels and what it would announce, and Start stays off (groundwork)."""
+    problems = []
+    win.apply_prefs({"beta": False})
+    if win.act_bridge.isVisible():
+        problems.append("Bridge: offered with Beta off")
+    win.apply_prefs({"beta": True, "allow_changes": True})
+    if not win.act_bridge.isVisible():
+        return problems + ["Bridge: not offered with Beta on"]
+    win.show_bridge()
+    app.processEvents()
+    w = win.bridge_window
+    if w is None or not w.isVisible():
+        return problems + ["Bridge: its window didn't open"]
+    keys = {c["key"]: c["state"] for c in w.results}
+    report["bridge"] = [w.bridge.config.to_dict(), keys]
+    if w.bridge.config.rate != 96000:  # the demo's Dante devices run at 96 kHz
+        problems.append("Bridge: set to %s, not the network's 96 kHz" % w.bridge.config.rate)
+    if keys.get("dante") != "ok" or keys.get("gptp") != "ok" or keys.get("engine") != "todo":
+        problems.append("Bridge: checklist %s" % keys)
+    if w.start.isEnabled():
+        problems.append("Bridge: Start is on, but the engine isn't built")
+    if w.channels.rowCount() != 16 or "a=rtpmap:96 L24/96000/8" not in \
+            w.announce.toPlainText():
+        problems.append("Bridge: channels %d, announce %r" % (
+            w.channels.rowCount(), w.announce.toPlainText()[:80]))
+    w.to_milan.setValue(16)
+    app.processEvents()
+    if w.channels.rowCount() != 24:
+        problems.append("Bridge: changing the channels didn't update the map")
+    w.grab().save(png.replace(".png", "-bridge.png"))
+    w.close()
+    return problems
+
+
+def _try_flow_errors(app, win, report, png):
+    """Flows: a receive channel with a problem shows it on its row (in its colour, the problem
+    named), and its device's row too."""
+    problems = []
+    win.tabs.setCurrentIndex(W.PAGES.index("Flows"))
+    app.processEvents()
+    model = win.routing_view.routing
+    fill = next(d["id"] for d in win.model["devices"] if d["name"] == "AMP-FILL")
+    rows = {model.rows[i]: i for i in range(len(model.rows))}
+    if (fill, "In 1") not in rows:
+        model.set_open(Qt.Vertical, fill, True) if hasattr(model, "set_open") else None
+        rows = {model.rows[i]: i for i in range(len(model.rows))}
+    channel, device = rows.get((fill, "In 1")), rows.get((fill, None))
+    if channel is None or device is None:
+        return ["Flows: AMP-FILL In 1 isn't a row (%s)" % sorted(rows)[:5]]
+    status = model.headerData(channel, Qt.Vertical, routing.STATUS_ROLE)
+    color = model.headerData(channel, Qt.Vertical, Qt.ForegroundRole)
+    device_color = model.headerData(device, Qt.Vertical, Qt.ForegroundRole)
+    tip = model.headerData(channel, Qt.Vertical, Qt.ToolTipRole) or ""
+    report["flow_row_status"] = [status, tip]
+    red = QColor(theme.STATUS["error"])
+    if not status or status[0] != "error" or "Unresolved" not in status[1] or color != red \
+            or device_color != red or "transmitter not found" not in tip:
+        problems.append("Flows: AMP-FILL In 1 doesn't show its error (%s, %s)" % (status, tip))
+    ok = rows.get((fill, "In 2"))
+    if ok is not None and model.headerData(ok, Qt.Vertical, Qt.ForegroundRole) is not None:
+        problems.append("Flows: a channel with no problem is coloured")
+    win.routing_view.scrollTo(model.index(max(0, device), 0))
+    app.processEvents()
+    win.grab().save(png.replace(".png", "-flow-errors.png"))
+    win.tabs.setCurrentIndex(0)
+    return problems
+
+
 def _try_settings(app, win, report, png):
     """Settings: every page there; its values take effect; Beta's lock keeps routing and
     cable tests off the network until changing devices is allowed (flashing still works)."""
@@ -517,6 +639,15 @@ def _try_settings(app, win, report, png):
     dialog.show()
     app.processEvents()
     dialog.grab().save(png.replace(".png", "-settings.png"))
+    # Device Logins: a login for a particular device comes back in the scan options.
+    dialog._add_login_row({"device": "AMP-SUB", "kind": "powersoft", "user": "admin",
+                           "password": "secret"})
+    dialog.show_page("Device Logins")
+    app.processEvents()
+    dialog.grab().save(png.replace(".png", "-settings-logins.png"))
+    if dialog.options()["logins"][-1:] != [{"device": "AMP-SUB", "kind": "powersoft",
+                                            "user": "admin", "password": "secret"}]:
+        problems.append("Settings: Device Logins gave %s" % dialog.options()["logins"])
     # The lock: off, the cable test can't be chosen.
     dialog.beta.setChecked(False)
     if dialog.allow_changes.isEnabled() or dialog.cable.isEnabled():
@@ -1042,6 +1173,10 @@ def run(app, options, png):
         problems += _try_workspaces(app, win, report)
         problems += _try_device_columns(app, win, report, png)
         problems += _try_settings(app, win, report, png)
+        problems += _try_flow_errors(app, win, report, png)
+        problems += _try_bridge(app, win, report, png)
+        problems += _try_clear_log_clears_errors(app, win, report)
+        problems += _try_exports(app, win, report)
         problems += _try_offline(app, win, report, png)
         win.grab().save(png.replace(".png", "-find.png"))
         win.search_field.clear()

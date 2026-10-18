@@ -31,9 +31,10 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QButtonGroup, QD
                                QSizePolicy, QTabWidget, QTableView, QTextBrowser, QToolBar,
                                QToolButton, QVBoxLayout, QWidget)
 
-from .. import __version__, engine, eventlog, layout as L, netif, offline, routes, topology
-from . import (clockpage, connections, errorswindow, icons, logpage, mapview, offlinedialogs,
-               routing, settingsdialog, sidebar, switches, theme)
+from .. import (__version__, engine, eventlog, exports, layout as L, logins, netif, offline,
+               routes, topology)
+from . import (bridgewindow, clockpage, connections, errorswindow, icons, logpage, mapview,
+               offlinedialogs, routing, settingsdialog, sidebar, switches, theme)
 from .settingsdialog import SettingsDialog
 from .widgets import Blinker, empty_model, issue_lines
 
@@ -170,6 +171,9 @@ class DockTitle(QLabel):
 
 
 SORT_ROLE = Qt.UserRole + 5
+EXPORT_TITLES = {"Routing": "Routing Table…", "Devices": "Devices…",
+                 "Switch Ports": "Switch Ports…", "VLANs": "VLANs…", "Clocks": "Clocks…",
+                 "Errors": "Errors…"}
 # The Devices table's columns: what you look for first at the left (Name and Status stay the
 # first two), the network details after.
 DEVICE_COLUMNS = ["Name", "Status", "Type", "IP", "Switch", "Model", "Rate", "Clock",
@@ -207,6 +211,7 @@ def device_text(device, switch_names):
 class MainWindow(QMainWindow):
     engineReady = Signal(object, str)
     flashDone = Signal(str)  # from the thread that sent the identify
+    pingDone = Signal(str, str, bool)  # name, result, reached (from the ping's thread)
     routeDone = Signal(bool, str)  # from the thread that sent a routing change
 
     def __init__(self, options):
@@ -238,6 +243,8 @@ class MainWindow(QMainWindow):
         self.selected = None  # ("device"|"hub"|"flow", id)
         self.source = None  # path of an opened map, when showing one
         # Offline mode: changes go to the map on screen (a design), not to the network.
+        # Errors cleared with the Log: hidden from the Errors list while they last.
+        self.cleared_issues = set()
         self.offline_mode = False
         self.design_dirty = False  # changed since going offline
         self.pending_design = None  # going back online: the design, to compare with the scan
@@ -250,6 +257,7 @@ class MainWindow(QMainWindow):
         Blinker.shared().tick.connect(self._blink_rows)
         self.engineReady.connect(self._engine_ready)
         self.flashDone.connect(self._flash_done)
+        self.pingDone.connect(self._ping_done)
         self.routeDone.connect(self._route_done)
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.poll)
@@ -344,7 +352,7 @@ class MainWindow(QMainWindow):
         # Log: errors and events, scan to scan.
         self.log_page = logpage.LogPage(self._save_log_csv)
         self.log_page.activated.connect(self._log_clicked)
-        self.log_page.cleared.connect(self._save_event_log)
+        self.log_page.cleared.connect(self._log_cleared)
         try:
             saved = json.loads(self.settings.value("event_log", "[]") or "[]")
         except ValueError:
@@ -490,7 +498,12 @@ class MainWindow(QMainWindow):
                               tip="Settings: what to scan, display and workspace")
         self.act_open = a("Open Map…", self.open_map, QKeySequence.Open)
         self.act_save = a("Save Map…", self.save_map, QKeySequence.Save)
-        self.act_export = a("Export Picture…", self.export_picture, "Ctrl+E")
+        self.act_export = a("Picture of the Map…", self.export_picture, "Ctrl+E")
+        self.act_export_all = a("Everything (Excel Workbook)…", lambda: self.export_table(None),
+                                "Ctrl+Shift+X", tip="Routing, devices, switch ports, VLANs, "
+                                "clocks and errors: a sheet each")
+        self.export_actions = {name: a(EXPORT_TITLES[name], lambda _=False, n=name:
+                                       self.export_table(n)) for name in exports.TABLES}
         self.act_offline = a("Work Offline", self.set_offline, "Ctrl+Shift+O", checkable=True,
                              tip="Change the map, not the network: design a system or edit one "
                                  "with no devices connected; go back online to compare and "
@@ -530,6 +543,9 @@ class MainWindow(QMainWindow):
                             tip="Give the selected device your own label (F2)")
         self.act_rename.setEnabled(False)
         self.act_log = a("Scan Log", self.show_log)
+        self.act_bridge = a("Dante ↔ Milan Bridge (Beta)…", self.show_bridge,
+                            tip="The built-in Dante ↔ Milan / AVB bridge (groundwork)")
+        self.bridge_window = None
         self.act_errors = a("Errors Window", self.show_errors, "Ctrl+Shift+E",
                             tip="Every error in full, in a window of its own")
         self.act_clear_log = a("Clear Log", lambda: self.log_page.clear())
@@ -579,7 +595,14 @@ class MainWindow(QMainWindow):
         m.addAction(self.act_save_routing)
         m.addAction(self.act_load_routing)
         m.addSeparator()
-        m.addAction(self.act_export)
+        export = m.addMenu("Export")
+        for name in exports.TABLES:
+            export.addAction(self.export_actions[name])
+        export.addSeparator()
+        export.addAction(self.act_export_all)
+        export.addSeparator()
+        export.addAction("Log…", lambda: self.log_page.export())
+        export.addAction(self.act_export)
         m.addSeparator()
         m.addAction(self.act_quit)
         m = bar.addMenu("&Edit")
@@ -638,6 +661,7 @@ class MainWindow(QMainWindow):
         m.addAction(self.details_dock.toggleViewAction())
         self.details_dock.toggleViewAction().triggered.connect(self._details_by_user)
         m.addAction(self.act_errors)
+        m.addAction(self.act_bridge)
         self.toolbar_slot = m.addSeparator()
         m.addAction(self.act_full)
         # Workspaces: a menu of their own, between View and Window.
@@ -906,6 +930,28 @@ class MainWindow(QMainWindow):
         self.log_rescan = True
         self.rescan()
 
+    def ping(self, name, ip):
+        """Ping a device (4 echo requests, the system's own ping): whether it answers, and how
+        quickly. Read-only, so it always works (even with changing devices off)."""
+        if self.offline_mode:
+            self.details.show_note("Working offline: go back online to ping devices.")
+            return
+        self.details.show_note("Pinging %s (%s)…" % (name, ip))
+        self.mode_label.setText("Pinging %s…" % name)
+
+        def work():
+            reached, text = engine.ping(ip)
+            self.pingDone.emit(name, text, reached)
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _ping_done(self, name, text, reached):
+        message = "Ping %s: %s" % (name, text)
+        self.details.show_note(message)
+        self.mode_label.setText(message)
+        self.log_page.add([eventlog.entry("info" if reached else "warning", "Ping", message)])
+        self._save_event_log()
+
     def _flash_done(self, message):
         self.details.show_note(message)
         self.log_page.add([eventlog.entry("info", "Flash", message)])
@@ -920,6 +966,8 @@ class MainWindow(QMainWindow):
         self.source = None
         options = dict(self.options)
         options["load"] = None
+        # Logins given by device name: the address that device was found at.
+        options["logins"] = logins.resolve(options.get("logins"), self.model)
         if not self.changes_allowed():
             options["cable_test"] = "off"  # it writes to the switches (Settings > Beta)
         if not options.get("demo"):
@@ -1181,6 +1229,8 @@ class MainWindow(QMainWindow):
         if it's open)."""
         if self.errors_window is not None and self.errors_window.isVisible():
             self.errors_window.show_model(self._with_offline(self.model))
+        if self.bridge_window is not None and self.bridge_window.isVisible():
+            self.bridge_window.set_network(self.model, self.changes_allowed())
         self.sidebar.show_model(
             self._with_offline(self.model), self._severity(),
             lambda d: d.get("role") or KIND_NAMES.get(d["kind"], "Other"),
@@ -1612,9 +1662,29 @@ class MainWindow(QMainWindow):
         if self.model:
             self._fill_issues()
 
+    def _log_cleared(self):
+        """Clear Log clears the Errors list too: what's wrong now is put out of sight (devices
+        that went offline are let go). What's still wrong stays hidden while it lasts; anything
+        new, or anything that clears and comes back, shows again."""
+        self._save_event_log()
+        self.offline.clear()
+        self._save_offline()
+        self.cleared_issues = {self._issue_key(i) for i in (self.model or {}).get("issues", [])}
+        if self.model:
+            self._fill_issues()
+
+    @staticmethod
+    def _issue_key(issue):
+        return (issue.get("severity"), issue.get("text"), issue.get("device"),
+                issue.get("switch"))
+
     def _with_offline(self, model):
-        """The map, its issues led by the devices that went offline."""
-        issues = self.offline_issues() + list(model["issues"])
+        """The map, its issues led by the devices that went offline (less those cleared with
+        the Log)."""
+        now = {self._issue_key(i) for i in model["issues"]}
+        self.cleared_issues &= now  # a problem that's gone may show again if it comes back
+        issues = self.offline_issues() + [i for i in model["issues"]
+                                          if self._issue_key(i) not in self.cleared_issues]
         if not self.prefs.get("show_notes", True):  # Settings > Errors & Log
             issues = [i for i in issues if i["severity"] in ("error", "warning")]
         return dict(model, issues=issues)
@@ -1622,15 +1692,27 @@ class MainWindow(QMainWindow):
     def _save_event_log(self):
         self.settings.setValue("event_log", json.dumps(eventlog.keep(self.log_page.entries)))
 
-    def _save_log_csv(self, text):
-        path, _ = QFileDialog.getSaveFileName(self, "Export Log", "network-log.csv",
-                                              "CSV files (*.csv)")
-        if path:
-            try:
-                with open(path, "w", newline="", encoding="utf-8") as f:
-                    f.write(text)
-            except OSError as err:
-                QMessageBox.warning(self, APP_NAME, "Couldn't save %s:\n%s" % (path, err))
+    def _save_log_csv(self, entries):
+        """The Log (what it shows), to Excel or CSV."""
+        path, chosen = QFileDialog.getSaveFileName(
+            self, "Export Log", "network-log.xlsx",
+            "Excel workbooks (*.xlsx);;CSV files (*.csv)")
+        if not path:
+            return
+        as_csv = path.lower().endswith(".csv") or "CSV" in (chosen or "")
+        if as_csv and not path.lower().endswith(".csv"):
+            path = os.path.splitext(path)[0] + ".csv"
+        try:
+            if as_csv:
+                with open(path, "w", newline="", encoding="utf-8-sig") as f:
+                    f.write(eventlog.to_csv(entries))
+            else:
+                if not path.lower().endswith(".xlsx"):
+                    path += ".xlsx"
+                with open(path, "wb") as f:
+                    f.write(exports.to_xlsx([("Log", eventlog.to_table(entries))]))
+        except OSError as err:
+            QMessageBox.warning(self, APP_NAME, "Couldn't save %s:\n%s" % (path, err))
 
     def show_switch(self, switch_id, port=None):
         """The Switches tab, on this switch's ports and VLANs (and on one port, picked out in
@@ -1755,6 +1837,8 @@ class MainWindow(QMainWindow):
             menu.addAction("Back to “%s”" % d["original_name"], lambda: self.set_label(d, ""))
         flash = menu.addAction("Flash Front Panel", self.flash)
         flash.setEnabled(bool(d.get("identify")))
+        if d.get("ips"):
+            menu.addAction("Ping", lambda: self.ping(d["name"], _main_ip(d)))
         gear = [g for g in self.model["devices"] if g["kind"] == "network" and g["id"] != d["id"]]
         if gear and d["kind"] != "network" and getattr(self.view.map.layout, "hubs", None) \
                 and any(getattr(h, "gear", None) for h in self.view.map.layout.hubs):
@@ -1844,6 +1928,8 @@ class MainWindow(QMainWindow):
         self.select("hub", hub_id)
         menu = QMenu(self)
         menu.addAction("Ports and VLANs…", lambda: self.show_switch(hub_id))
+        if s.get("ip"):
+            menu.addAction("Ping", lambda: self.ping(s["name"], s["ip"]))
         if self.offline_mode:
             menu.addAction("Add Virtual Device Here…", lambda: self.add_virtual(hub_id))
         menu.addSeparator()
@@ -2382,6 +2468,11 @@ class MainWindow(QMainWindow):
             self.auto_timer.start(int(p["auto_rescan"]) * 1000)
         if not p["track_offline"] and self.offline:
             self.dismiss_offline()
+        self.act_bridge.setVisible(bool(p["beta"]))  # a beta feature
+        if self.bridge_window is not None:
+            if not p["beta"]:
+                self.bridge_window.close()
+            self.bridge_window.set_network(self.model, self.changes_allowed())
         if initial:
             return
         # The ones the menus also have: through their actions, so menus and Settings agree.
@@ -2446,6 +2537,31 @@ class MainWindow(QMainWindow):
             self.rescan()
 
     # --- changing devices (Settings > Beta) -------------------------------------------------
+
+    def show_bridge(self):
+        """The built-in Dante ↔ Milan bridge (Settings → Beta)."""
+        if not self.prefs.get("beta"):
+            return
+        if self.bridge_window is None:
+            self.bridge_window = bridgewindow.BridgeWindow(self)
+            self.bridge_window.changed.connect(
+                lambda config: self.settings.setValue("bridge_config", json.dumps(config)))
+            try:
+                config = json.loads(self.settings.value("bridge_config", "") or "null")
+            except ValueError:
+                config = None
+            if not config:  # new: at the Dante devices' sample rate
+                rates = [d.get("sample_rate") for d in (self.model or {}).get("devices", [])
+                         if d.get("dante") and d.get("sample_rate") in (48000, 96000)]
+                config = {"rate": max(set(rates), key=rates.count)} if rates else {}
+            self.bridge_window.show_config(config)
+        me = next((d for d in (self.model or {}).get("devices", []) if d["kind"] == "self"), {})
+        self.bridge_window.set_network(self.model, self.changes_allowed(), {
+            "ip": _main_ip(me) if me else None,
+            "mac": (me.get("macs") or [None])[0] if me else None})
+        self.bridge_window.show()
+        self.bridge_window.raise_()
+        self.bridge_window.activateWindow()
 
     def changes_allowed(self):
         """Whether the app may change devices: Settings → Beta → Allow changes to devices.
@@ -2694,6 +2810,52 @@ class MainWindow(QMainWindow):
         html += "<p>Zoom: pinch, or %s + scroll. Move around: drag or scroll.</p>" % (
             "⌘" if mac else "Ctrl")
         QMessageBox.information(self, "Keyboard Shortcuts", html)
+
+    def export_table(self, name=None):
+        """Export a table (or, name None, every table as a workbook): Excel or CSV."""
+        if not self.model:
+            return
+        stamp = time.strftime("%Y-%m-%d", time.localtime(self.model.get("generated") or
+                                                        time.time()))
+        base = (name or "network").lower().replace(" ", "-")
+        filters = "Excel workbooks (*.xlsx)" if name is None else \
+            "Excel workbooks (*.xlsx);;CSV files (*.csv)"
+        path, chosen = QFileDialog.getSaveFileName(
+            self, "Export %s" % (EXPORT_TITLES[name].rstrip("…") if name else "Everything"),
+            "%s-%s.xlsx" % (base, stamp), filters)
+        if not path:
+            return
+        self.write_export(path, name, csv_chosen="CSV" in (chosen or ""))
+
+    def write_export(self, path, name=None, csv_chosen=False):
+        """Write an export to `path`: a CSV of one table if `path` ends .csv (or CSV was
+        chosen), else an Excel workbook."""
+        if name is None:
+            sheets = exports.all_tables(self.model)
+        else:
+            sheets = [(name, exports.table(self.model, name))]
+        as_csv = name is not None and (path.lower().endswith(".csv") or csv_chosen)
+        if as_csv and not path.lower().endswith(".csv"):
+            path = os.path.splitext(path)[0] + ".csv"
+        elif not as_csv and not path.lower().endswith(".xlsx"):
+            path = os.path.splitext(path)[0] + ".xlsx"
+        try:
+            if as_csv:
+                with open(path, "w", newline="", encoding="utf-8-sig") as f:  # Excel-friendly
+                    f.write(exports.to_csv(*sheets[0][1]))
+            else:
+                with open(path, "wb") as f:
+                    f.write(exports.to_xlsx(sheets))
+        except OSError as err:
+            QMessageBox.warning(self, APP_NAME, "Couldn't save %s:\n%s" % (path, err))
+            return None
+        rows = sum(len(t[1]) for _, t in sheets)
+        message = "Exported %s (%d rows) to %s" % (name or "everything", rows,
+                                                    os.path.basename(path))
+        self.mode_label.setText(message)
+        self.log_page.add([eventlog.entry("info", "Export", message)])
+        self._save_event_log()
+        return path
 
     def export_picture(self):
         if not self.model:

@@ -17,8 +17,8 @@ import socket
 import sys
 import time
 
-from . import (arc, avb, cable, catalogue, hosts, mdns, names as naming, netif, ptp, roles,
-               snmp, unica)
+from . import (arc, avb, cable, catalogue, hosts, logins, mdns, names as naming, netif, ptp,
+               roles, snmp, unica)
 
 GIGABIT = 1000
 UNICAST_FANOUT_WARNING = 4
@@ -123,8 +123,10 @@ def _browse_all(interface, duration, log):
 
 def scan(interface_ip=None, switches=(), duration=4.0, unica_user="powersoft",
          unica_password="powersoft", read_unica_state=True, find_avb=True, sweep=True,
-         log=print, secondary=None, cable_test="off", write_community="private"):
-    """Discover everything and return the raw results for build()."""
+         log=print, secondary=None, cable_test="off", write_community="private",
+         device_logins=()):
+    """Discover everything and return the raw results for build(). `device_logins`: logins for
+    particular devices (see logins.py), over the defaults given."""
     started = time.time()
     ifaces = pick_interfaces(interface_ip)
     ips = [i.ip for i in ifaces if i.name != "default"] or None
@@ -149,9 +151,10 @@ def scan(interface_ip=None, switches=(), duration=4.0, unica_user="powersoft",
         f_switches = {}
         for entry in switches:
             host, _, community = entry.partition("@")
-            client = snmp.SnmpClient(host, community or "public")
-            f_switches[host] = pool.submit(_read_switch, client, log, cable_test,
-                                           write_community)
+            read, write = logins.credentials(device_logins, "snmp", host, community or "public",
+                                             write_community)
+            client = snmp.SnmpClient(host, community or read)
+            f_switches[host] = pool.submit(_read_switch, client, log, cable_test, write)
 
         caches = [f.result() for f in f_mdns]
         devices = {}
@@ -190,8 +193,9 @@ def scan(interface_ip=None, switches=(), duration=4.0, unica_user="powersoft",
             raw["unica"].update(f.result())
         log("  Unica amplifiers: %d" % len(raw["unica"]))
         if read_unica_state:
-            f_state = {ip: pool.submit(unica.read_standby, ip, unica_user, unica_password)
-                       for ip in raw["unica"]}
+            f_state = {ip: pool.submit(unica.read_standby, ip, *logins.credentials(
+                device_logins, "powersoft", ip, unica_user, unica_password))
+                for ip in raw["unica"]}
             for ip, future in f_state.items():
                 try:
                     raw["unica"][ip]["standby"] = future.result()

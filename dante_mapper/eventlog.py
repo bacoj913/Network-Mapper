@@ -270,12 +270,19 @@ def keep(entries, limit=None):
     return entries[-(limit or LIMIT):]
 
 
+def to_table(entries):
+    """The log as a table, (headers, rows): time, severity, source, event."""
+    return (["Time", "Severity", "Source", "Event"],
+            [[time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(e["time"])),
+              LABELS.get(e["severity"], e["severity"]), e["source"], e["text"]]
+             for e in entries])
+
+
 def to_csv(entries):
     """The log as CSV text: time, severity, source, event."""
     out = io.StringIO()
     writer = csv.writer(out)
-    writer.writerow(["Time", "Severity", "Source", "Event"])
-    for e in entries:
-        writer.writerow([time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(e["time"])),
-                         LABELS.get(e["severity"], e["severity"]), e["source"], e["text"]])
+    headers, rows = to_table(entries)
+    writer.writerow(headers)
+    writer.writerows(rows)
     return out.getvalue()

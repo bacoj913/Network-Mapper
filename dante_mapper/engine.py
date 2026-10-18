@@ -26,8 +26,33 @@ DEFAULTS = {
     "interface": "", "secondary": "", "switches": [], "cable_test": "off",
     "write_community": "private", "duration": 4.0, "unica_user": "powersoft",
     "unica_password": "powersoft", "unica_state": True, "avb": True, "sweep": True,
-    "demo": False, "load": None,
+    "demo": False, "load": None, "logins": [],
 }
+
+
+def ping(ip, count=4, timeout=6):
+    """Ping an address with the system's ping: (answered, "4 of 4 answered · 0.4 ms average"
+    or why not). No admin rights needed."""
+    import re
+    import subprocess
+    if sys.platform.startswith("win"):
+        command = ["ping", "-n", str(count), "-w", "1000", ip]
+    else:
+        command = ["ping", "-c", str(count), "-i", "0.2", "-W", "1" if sys.platform.startswith(
+            "linux") else "1000", ip]
+    try:
+        out = subprocess.run(command, capture_output=True, text=True, timeout=timeout,
+                             **({"creationflags": 0x08000000} if sys.platform.startswith("win")
+                                else {})).stdout
+    except FileNotFoundError:
+        return False, "this computer has no ping command"
+    except subprocess.TimeoutExpired:
+        return False, "no answer"
+    times = [float(t) for t in re.findall(r"time[=<]\s*([\d.]+)\s*ms", out)]
+    if not times:
+        return False, "no answer (0 of %d)" % count
+    return True, "%d of %d answered · %.1f ms average, %.1f ms slowest" % (
+        len(times), count, sum(times) / len(times), max(times))
 
 
 def args_from(options):
@@ -41,7 +66,7 @@ def args_from(options):
         duration=float(o["duration"]), unica_user=o["unica_user"],
         unica_password=o["unica_password"], no_unica_state=not o["unica_state"],
         no_avb=not o["avb"], no_sweep=not o["sweep"], demo=bool(o["demo"]),
-        load=o["load"] or None)
+        load=o["load"] or None, logins=list(o.get("logins") or []))
 
 
 class LocalEngine:

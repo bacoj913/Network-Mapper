@@ -199,7 +199,8 @@ QPushButton:hover { background: %(row_hover)s; }
 QPushButton:pressed { background: %(row_selected)s; }
 QPushButton:default { background: %(accent)s; border-color: %(accent)s;
                       color: %(accent_text)s; }
-QPushButton:disabled { color: %(faint)s; }
+QPushButton:disabled, QPushButton:default:disabled { color: %(faint)s;
+    background: %(window)s; border-color: %(border)s; }
 QPushButton:focus { border-color: %(accent)s; }
 
 QLineEdit, QSpinBox, QDoubleSpinBox, QPlainTextEdit, QTextEdit {

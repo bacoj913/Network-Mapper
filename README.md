@@ -57,10 +57,10 @@ The pages:
 |---|---|
 | **Network** | Each switch is a node with its devices listed under it: name, port, status. Switches hang under the switch they connect to, as a tree with the top switch at the top in the middle: each link leaves the side of a switch and goes into the top of the switch under it, labelled with the ports and speed. The map is laid out in the shape of the window and scaled to fill it, and keeps fitting as you resize the window or rescan; once you zoom or move it, it stays where you put it until you press **Zoom to Fit** |
 | **Devices** | Every device in one table: what you look for first at the left: name, **status** (its errors and warnings, coloured, each one on hover; sort by it to see the worst first), type and protocol, IP, switch and port, model; then sample rate, clock (leader or follower, and an AVB / Milan device's media clock locked or unlocked, as Hive shows it), channels and power; the network details (speed, VLAN, secondary, MAC) last. Long text is cut short, all of it on hover. The search field filters it; click a column to sort |
-| **Flows** | The routing grid, as in Dante Controller and Milan Manager, with **Dante** and **Milan / AVB** each in their own grid (they can't route to each other without a bridge): transmitters across the top and receivers down the side. A receiver's channels are what it takes from the network: on a stagebox they feed its outputs, on an amplifier its inputs. Each device opens into its channels (or AVB streams). Devices are in name order and channels in their own order, always: making or breaking a connection never moves a row or column, and the grid stays where you'd scrolled. A tick where a receive channel is subscribed to a transmit channel, green when the audio flows, amber or red when not; a dot where two devices' own rows meet says something is routed between them. Click where a receive channel meets a transmit channel to connect them, and again to disconnect (with Settings → Beta → Allow changes to devices on, or while working offline): a Dante subscription (ARC, to the receiver) or an AVB / Milan stream connection (ACMP `CONNECT_RX` / `DISCONNECT_RX`, to the listener). Each change goes in the Log. On a saved map it edits the map (offline editing; Save Map keeps it). Click a device's name to close it to one row, or open it again; click where two devices meet for the details |
+| **Flows** | The routing grid, as in Dante Controller and Milan Manager, with **Dante** and **Milan / AVB** each in their own grid (they can't route to each other without a bridge): transmitters across the top and receivers down the side. A receiver's channels are what it takes from the network: on a stagebox they feed its outputs, on an amplifier its inputs. Each device opens into its channels (or AVB streams). Devices are in name order and channels in their own order, always: making or breaking a connection never moves a row or column, and the grid stays where you'd scrolled. A tick where a receive channel is subscribed to a transmit channel, green when the audio flows, amber or red when not; a receive channel with a problem shows it on its own row too (the row in amber or red, the problem named at its right, "● Unresolved", and in full on hover), and so does its device's row; a dot where two devices' own rows meet says something is routed between them. Click where a receive channel meets a transmit channel to connect them, and again to disconnect (with Settings → Beta → Allow changes to devices on, or while working offline): a Dante subscription (ARC, to the receiver) or an AVB / Milan stream connection (ACMP `CONNECT_RX` / `DISCONNECT_RX`, to the listener). Each change goes in the Log. On a saved map it edits the map (offline editing; Save Map keeps it). Click a device's name to close it to one row, or open it again; click where two devices meet for the details |
 | **Connections** | Who sends to whom, like Milan Manager's overview: talkers down the left, listeners down the right, a line for each connection in its status colour, and two dots on each device for the primary and secondary network. **Streams** draws one line per pair of devices; **Channels** opens every device into its channels, one line each. In Channels, drag a talker's channel onto a listener's channel to connect them, and right-click a line to disconnect it. Hover a device to pick out its connections; click it, or a line, for the details |
 | **Clock** | Who the audio keeps time by: a card for each clock domain (Dante PTP: its leader, whether it's the preferred leader, how many follow it, the sample rates in use; Milan / AVB gPTP: its grandmaster, often an AVB switch, its followers and how many media clocks are locked), the clock problems in their colours, and every clocked device with its role (★ leader), domain, leader or grandmaster, sample rate (an odd one out in amber) and media clock (unlocked in red). Click a device for its details |
-| **Log** | A history of the network: the first scan lists every device and switch it found and every problem; after that, every change. Starting the app compares with the last scan it saw, even in an earlier session, so it says what changed while it was closed. Then: problems appearing and clearing (including what the devices report themselves), devices and switches going offline and coming back, the clock leader changing, switch ports' input errors and output discards going up, and Milan / AVB devices' own error counters going up (lost media lock, lost packets, late timestamps, link down, …). Also the scanner's own warnings (a switch not answering, AVB not searched, a cable test failing) and what you did: rescans, routing changes, flashes, settings. Each severity has its colour, on the row and on the event itself: red errors, amber warnings, blue information, green when a problem clears. Show all events, errors and warnings, or errors only; the search field filters it; click an entry to go to its device or switch. Export CSV saves what's shown; **Clear** (or Edit → Clear Log) empties it. A device going offline is an error. The last 1000 entries are kept between runs |
+| **Log** | A history of the network: the first scan lists every device and switch it found and every problem; after that, every change. Starting the app compares with the last scan it saw, even in an earlier session, so it says what changed while it was closed. Then: problems appearing and clearing (including what the devices report themselves), devices and switches going offline and coming back, the clock leader changing, switch ports' input errors and output discards going up, and Milan / AVB devices' own error counters going up (lost media lock, lost packets, late timestamps, link down, …). Also the scanner's own warnings (a switch not answering, AVB not searched, a cable test failing) and what you did: rescans, routing changes, flashes, settings. Each severity has its colour, on the row and on the event itself: red errors, amber warnings, blue information, green when a problem clears. Show all events, errors and warnings, or errors only; the search field filters it; click an entry to go to its device or switch. Export CSV saves what's shown; **Clear** (or Edit → Clear Log) empties it, and the sidebar's Errors list (and the Errors window) with it: what's wrong now is put out of sight while it lasts, and anything new, or anything that clears and comes back, shows again (the map's and Devices' lights still show each device's state). A device going offline is an error. The last 1000 entries are kept between runs |
 | **Switches** | One switch at a time, sized to fit the window (a column nothing fills is hidden; long names shorten, with the full text on hover): every port (as **Port 6**; the switch's own name, like Gi1/0/6, and its description are on hover) with what's plugged in, link and speed (half duplex flagged), **access or trunk**, **native (untagged) VLAN and tagged VLANs**, LAG, PoE, cable, flow control, errors and drops; below, every VLAN with its untagged and tagged ports, IGMP snooping and querier; and at the bottom the **front panel**: every port where it is on the switch, green when linked at a gigabit or more, amber when slower, grey with no link, a red frame for errors, a bar for a trunk or LAG, ⚡ for PoE. Hover a port for its details; click it to find it in the table |
 
 On the left, the **sidebar**, for getting around (like Finder's or Mail's). Each section folds
@@ -133,9 +133,9 @@ for each:
 | Page | What it sets |
 |---|---|
 | **General** | What the app does when it opens (scan, open the last map, or start a new offline design); rescanning on its own every 30 s to 15 min |
-| **Scan** | The network card and the secondary network's card, how long to listen, AVB / Milan, probing the whole subnet |
+| **Scan** | The network card and the secondary network's card, how long to listen, AVB / Milan, probing the whole subnet; asking amplifiers whether they're on or in standby (Powersoft; only read) |
 | **Switches** | The managed switches to read (SNMP), and their cable tester (needs Beta → Allow changes to devices) |
-| **Powersoft** | Asking Powersoft amplifiers whether they're on or in standby, and the login for it (only read) |
+| **Device Logins** | The logins the app uses: Powersoft amplifiers' user and password, the switches' SNMP write community, and logins for particular devices (by name or IP: an amplifier's own user and password, a switch's own read and write communities). Kept on this computer, sent only to the device they're for |
 | **Appearance** | Dark theme, Vibrant Colours, Colour-blind mode, text size, flashing lights on or off, how soon tooltips show |
 | **Map** | Link labels, Audio Only, the network shown |
 | **Errors & Log** | Keeping devices that went offline in Errors; notes in the Errors list; how many Log entries to keep |
@@ -151,7 +151,23 @@ cable tests are refused with a note in the status bar and the Log (and, the firs
 message with a button to the Beta settings). **Flash** always works: it only blinks a device's
 lights. Working offline always works too: it changes your design, not the network. **Ask
 before each change** adds a confirmation to every change. **Rescan** scans again (F5; ⌘R on a Mac). **Flash** flashes
-the selected device (Ctrl+I; ⌘I on a Mac). **File** saves a map, opens a saved one, or exports a picture of the network.
+the selected device (Ctrl+I; ⌘I on a Mac). **File** saves a map, opens a saved one, or exports it.
+
+**File → Export** saves tables for Excel, Numbers or Google Sheets, as an Excel workbook
+(.xlsx) or CSV:
+
+| Export | What's in it |
+|---|---|
+| **Routing Table** | Every receive channel and AVB / Milan stream input: the transmitter and channel it takes (or none), Dante or Milan / AVB, its status |
+| **Devices** | Every device: type, protocols, maker, model, IP and MAC addresses, switch and port, VLAN, speed, sample rate, clock, channels, errors and warnings |
+| **Switch Ports** | Every port: up, speed, access or trunk, its VLANs, PoE, input errors, output discards, the cable test, and what's on it |
+| **VLANs** | Every VLAN on every switch: name, untagged and tagged ports, IGMP snooping and querier |
+| **Clocks** | Every device's clock: Dante PTP or gPTP, leader or follower, domain, media clock lock |
+| **Errors** | Every problem now: severity, where, what |
+| **Everything** | All of the above, a sheet each, in one Excel workbook (⇧⌘X) |
+
+Workbooks have a bold header row that stays in view, with filters. **Log…** exports the Log
+(what it shows, to Excel or CSV) and **Picture of the Map…** a PNG (⌘E).
 **Audio Only** (toolbar, View menu, Ctrl/⌘+Shift+A) shows the audio devices and the network's
 own gear (routers, access points, switches), hiding computers, printers, phones and the rest,
 on the map, in Devices and in Find; **Dark Theme** switches
@@ -191,8 +207,30 @@ or change a live one without touching it.
 | Powersoft Unica | The amplifier API's `BLINK`, then `BLINK_OFF` after 10 s |
 | AVB / Milan | `SET_CONTROL` on the entity's IDENTIFY control: on, then off after 10 s |
 
-A Powersoft amplifier with Dante gets both. Flashing is the only thing the app changes on a
-device.
+A Powersoft amplifier with Dante gets both. Flashing only blinks lights, so it always works,
+even with changing devices off.
+
+### Ping a device
+
+Right-click a device or a switch → **Ping**: four pings with the computer's own `ping`, and
+whether it answered and how quickly ("4 of 4 answered · 0.4 ms average, 1.1 ms slowest"), in
+Details, the status bar and the Log. Like Flash, it only reads, so it always works.
+
+### Dante ↔ Milan bridge (beta, groundwork)
+
+With **Settings → Beta** on, **View → Dante ↔ Milan Bridge** sets up a bridge built into the
+app. Dante devices in AES67 mode connect through this computer to Milan / AVB devices, and
+back again. Its window shows:
+
+- the bridge's settings (name, sample rate, channels each way, AES67 addresses);
+- a readiness checklist from the scan (Dante devices and their clock, the sample rate, Milan
+  devices and the gPTP grandmaster, raw Ethernet access);
+- every bridged channel;
+- what it will announce on each side: the AES67 streams' SDP, and the Milan entity.
+
+This is the groundwork. The audio engine, the Milan entity's controller-facing side and the
+clocking between the two sides are still to come, so **Start** stays off. The plan is in
+[docs/bridge.md](docs/bridge.md).
 
 ### Status
 
@@ -348,6 +386,8 @@ python3 -m dante_mapper --json map.json     # scan once and save the map, no win
 | `dante_mapper/snmp.py` | A small SNMP v2c client, and the switch tables it reads |
 | `dante_mapper/switchconfig.py` | A switch's configuration over SNMP: VLANs, trunks, LAGs, PoE, Netgear IGMP |
 | `dante_mapper/unica.py` | Powersoft Unica discovery, standby state, and blink |
+| `dante_mapper/bridge/` | The Dante ↔ Milan bridge (beta): settings, AES67 and Milan packets, readiness |
+| `dante_mapper/offline.py` | Offline mode: virtual devices, and comparing a design with the network |
 | `dante_mapper/demo.py` | The made-up networks: the demo, and big ones for testing |
 
 On macOS, raw Ethernet (AVB / Milan) goes through the packet filter devices, `/dev/bpf*`, which only
