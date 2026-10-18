@@ -1,0 +1,147 @@
+"""Watching between scans (monitor.py): what's heard, turned into the Log's events."""
+
+import os
+import sys
+import unittest
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+
+from dante_mapper import avb, demo, monitor, topology  # noqa: E402
+from dante_mapper.bridge import milan  # noqa: E402
+
+
+class TrackerTest(unittest.TestCase):
+    def setUp(self):
+        self.t = monitor.Tracker()
+        self.model = topology.build(demo.raw())
+        self.t.know(self.model)
+        self.ids = {d["name"]: d["id"] for d in self.model["devices"]}
+
+    def texts(self):
+        return [(e["source"], e["text"], e.get("state")) for e in self.t.events]
+
+    def test_heartbeats(self):
+        for second in range(4):  # AMP-SUB's heartbeats, then silence
+            self.t.heartbeat("192.168.10.33", second)
+            self.t.tick(second)
+        self.assertEqual(self.t.events, [])
+        self.t.tick(3 + monitor.HEARTBEAT_TIMEOUT + 1)
+        self.assertEqual(self.texts(), [("AMP-SUB", "Went offline (no Dante heartbeat for 6 s)",
+                                         "offline")])
+        self.assertEqual(self.t.events[0]["device"], self.ids["AMP-SUB"])
+        self.assertEqual(self.t.events[0]["severity"], "error")
+        self.t.tick(30)  # said once, not every second
+        self.assertEqual(len(self.t.events), 1)
+        self.t.heartbeat("192.168.10.33", 31)
+        self.assertEqual(self.texts()[-1], ("AMP-SUB", "Back online (Dante heartbeat at "
+                                            "192.168.10.33)", "online"))
+        # A device heard once (a stray packet) isn't trusted enough to be "offline".
+        self.t.heartbeat("192.168.10.123", 40)
+        self.assertEqual(self.texts()[-1][1], "New Dante device at 192.168.10.123 (rescan for "
+                                              "its name)")
+        self.t.tick(60)
+        self.assertFalse(any(e["source"] == "192.168.10.123" and "offline" in e["text"]
+                             for e in self.t.events))
+        self.assertEqual(self.texts()[-1][:2], ("AMP-SUB", "Went offline (no Dante heartbeat "
+                                                "for 6 s)"))  # silent again since 31
+        self.assertEqual([e["seq"] for e in self.t.events], [1, 2, 3, 4])
+        self.assertEqual(len(self.t.since(2)), 2)
+
+    def test_clock(self):
+        self.t.clock("PTPv1 _DFLT", "00:1d:c1:10:00:10", 0)
+        self.t.clock("PTPv1 _DFLT", "00:1d:c1:10:00:10", 1)
+        self.assertEqual(self.t.events, [])
+        self.t.clock("PTPv1 _DFLT", "00:1d:c1:20:00:20", 2)
+        self.assertEqual(self.texts(), [("Clock", "Clock leader changed: FOH-CONSOLE → "
+                                         "STAGEBOX-1 (PTPv1 _DFLT)", None)])
+        self.t.tick(2 + monitor.LEADER_TIMEOUT + 1)
+        self.assertIn("No clock leader heard", self.texts()[-1][1])
+        self.t.clock("PTPv1 _DFLT", "00:1d:c1:20:00:20", 20)
+        self.assertEqual(self.texts()[-1][1], "Clock leader heard again: STAGEBOX-1 "
+                                              "(PTPv1 _DFLT)")
+
+
+class AvbTest(unittest.TestCase):
+    """ADP and ACMP, as packets off the wire, through Monitor.handle_avb."""
+
+    def setUp(self):
+        self.m = monitor.Monitor()
+        self.model = topology.build(demo.raw())
+        self.m.tracker.know(self.model)
+        self.amp = "001b92fffe000071"  # MILAN-AMP-1
+
+    def adp(self, index, now, departing=False):
+        pdu = milan.adp_available(self.amp, "001b920000000001", 1, 2, available_index=index)
+        if departing:
+            pdu = bytes([pdu[0], (pdu[1] & 0xF0) | avb.ADP_DEPARTING]) + pdu[2:]
+        self.m.handle_avb(pdu, now)
+
+    def texts(self):
+        return [(e["source"], e["text"], e.get("state")) for e in self.m.tracker.events]
+
+    def test_adp(self):
+        self.adp(5, 0)
+        self.adp(6, 2)
+        self.assertEqual(self.texts(), [])
+        self.adp(1, 4)  # counting from the start again: it rebooted
+        self.assertEqual(self.texts(), [("MILAN-AMP-1", "Restarted (its available index "
+                                         "started again)", None)])
+        self.adp(2, 6, departing=True)
+        self.assertEqual(self.texts()[-1], ("MILAN-AMP-1", "Left the network (AVB entity "
+                                            "departing)", "offline"))
+        self.adp(3, 8)
+        self.assertEqual(self.texts()[-1][2], "online")
+        self.m.tracker.tick(8 + 62 + monitor.ADP_GRACE + 1)  # past its valid time
+        self.assertEqual(self.texts()[-1], ("MILAN-AMP-1", "Went offline (stopped advertising "
+                                            "itself)", "offline"))
+
+    def test_acmp(self):
+        talker = "001b92fffe000072"  # AVB-STAGEBOX
+        pdu = bytearray(avb.acmp_command(avb.ACMP_CONNECT_RX_COMMAND, bytes(8),
+                                         bytes.fromhex(talker), 1, bytes.fromhex(self.amp), 0,
+                                         7))
+        pdu[1] = (pdu[1] & 0xF0) | avb.ACMP_CONNECT_RX_RESPONSE  # the answer, success
+        self.m.handle_avb(bytes(pdu), 0)
+        self.assertEqual(self.texts(), [("MILAN-AMP-1", "Stream in 0 ← AVB-STAGEBOX stream out "
+                                         "1 (connected)", None)])
+
+
+if __name__ == "__main__":
+    unittest.main()
+
+
+class LiveHeartbeatTest(unittest.TestCase):
+    """The real listener, on this computer's own multicast: heard, then silent."""
+
+    def test_heard_then_offline(self):
+        import socket
+        import time
+        m = monitor.Monitor()
+        m.watch({"devices": []}, None, [])
+        try:
+            time.sleep(0.4)
+            sender = socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_UDP)
+            sender.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_LOOP, 1)
+            sender.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_TTL, 1)
+            try:
+                for _ in range(3):
+                    sender.sendto(bytes(32), (monitor.hosts.HEARTBEAT_GROUP,
+                                              monitor.hosts.HEARTBEAT_PORT))
+                    time.sleep(0.2)
+            except OSError as err:
+                self.skipTest("no multicast here: %s" % err)
+            finally:
+                sender.close()
+            deadline = time.monotonic() + 2
+            while not m.tracker.heard and time.monotonic() < deadline:
+                time.sleep(0.1)
+            if not m.tracker.heard:
+                self.skipTest("this computer's multicast doesn't loop back")
+            ip = next(iter(m.tracker.heard))
+            deadline = time.monotonic() + monitor.HEARTBEAT_TIMEOUT + 4
+            while time.monotonic() < deadline and not any(
+                    e.get("state") == "offline" for e in m.events()):
+                time.sleep(0.2)
+            self.assertIn((ip, "offline"), [(e["source"], e.get("state")) for e in m.events()])
+        finally:
+            m.stop()

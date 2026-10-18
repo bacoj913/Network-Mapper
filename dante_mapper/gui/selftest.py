@@ -507,6 +507,44 @@ def _try_readable(app, win, report, png):
     return problems
 
 
+def _try_live_events(app, win, report):
+    """Events heard between scans: into the Log at once, and a device that goes offline shows
+    so (Errors, map, Devices) until it's heard again, with no scan."""
+    problems = []
+    amp = next(d for d in win.model["devices"] if d["name"] == "AMP-MAIN-L")
+    seq = win.event_seq
+    before = len(win.log_page.entries)
+    win.take_events([
+        {"seq": seq + 1, "time": time.time(), "severity": "warning", "source": "Clock",
+         "text": "Clock leader changed: FOH-CONSOLE → STAGEBOX-1 (PTPv1 _DFLT)", "device": None,
+         "switch": None},
+        {"seq": seq + 2, "time": time.time(), "severity": "error", "source": "AMP-MAIN-L",
+         "text": "Went offline (no Dante heartbeat for 6 s)", "device": amp["id"],
+         "switch": None, "state": "offline"}])
+    app.processEvents()
+    texts = [e["text"] for e in win.log_page.entries[before:]]
+    if len(texts) != 2 or "seq" in win.log_page.entries[-1]:
+        problems.append("live events in the Log: %s" % texts)
+    if not any("AMP-MAIN-L: Went offline" in t for t in win.sidebar.problem_texts()):
+        problems.append("live offline isn't in Errors: %s" % win.sidebar.problem_texts()[:3])
+    if win._severity().get(amp["id"]) != "error":
+        problems.append("live offline: AMP-MAIN-L's light isn't red")
+    win.take_events([{"seq": seq + 2, "time": time.time(), "severity": "error",
+                      "source": "AMP-MAIN-L", "text": "again", "device": amp["id"],
+                      "switch": None, "state": "offline"}])  # the same event: taken once
+    if len(win.log_page.entries) != before + 2:
+        problems.append("an event was taken twice")
+    win.take_events([{"seq": seq + 3, "time": time.time(), "severity": "ok",
+                      "source": "AMP-MAIN-L", "text": "Back online (Dante heartbeat at "
+                      "192.168.10.31)", "device": amp["id"], "switch": None,
+                      "state": "online"}])
+    if any("AMP-MAIN-L: Went offline" in t for t in win.sidebar.problem_texts()) or \
+            win._severity().get(amp["id"]):
+        problems.append("back online: AMP-MAIN-L still shows offline")
+    report["live_events"] = texts
+    return problems
+
+
 def _try_exports(app, win, report):
     """File → Export: the routing table as CSV, everything as an Excel workbook, from the
     window's own menu actions' writer."""
@@ -1181,6 +1219,7 @@ def run(app, options, png):
         problems += _try_bridge(app, win, report, png)
         problems += _try_clear_log_clears_errors(app, win, report)
         problems += _try_exports(app, win, report)
+        problems += _try_live_events(app, win, report)
         problems += _try_offline(app, win, report, png)
         win.grab().save(png.replace(".png", "-find.png"))
         win.search_field.clear()

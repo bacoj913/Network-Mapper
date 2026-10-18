@@ -242,6 +242,11 @@ class MainWindow(QMainWindow):
         self.generation = -1
         self.selected = None  # ("device"|"hub"|"flow", id)
         self.source = None  # path of an opened map, when showing one
+        # Events heard between scans (the scanner keeps listening: see monitor.py), and the
+        # live errors they make: a device offline, until it's heard again.
+        self.event_seq = 0
+        self.live_issues = {}  # device id -> issue
+        self.live_reported = {}  # device id -> "offline" / "online": the scan needn't log it
         # Offline mode: changes go to the map on screen (a design), not to the network.
         # Clear Log: each counter's value then (a switch port's input errors, its discards);
         # its error shows again only if the count goes up. Problems that are still true stay.
@@ -1009,6 +1014,7 @@ class MainWindow(QMainWindow):
             self.set_model(status["model"])
             if self.pending_design is not None:  # back online from a design: compare
                 QTimer.singleShot(0, self._compare_design)
+        self.take_events(status.get("events") or [])
 
     # --- network card and connection (bottom left) ------------------------------------------
 
@@ -1085,9 +1091,39 @@ class MainWindow(QMainWindow):
 
     # --- showing a map --------------------------------------------------------------------
 
+    def take_events(self, events):
+        """Events heard since the last ones (in the order they happened): into the Log; a
+        device going offline or coming back changes its state at once (map, Devices, Errors),
+        without waiting for a scan."""
+        new = [e for e in events if e.get("seq", 0) > self.event_seq]
+        if not new or self.offline_mode:
+            return
+        self.event_seq = max(e["seq"] for e in new)
+        self.log_page.add([{k: v for k, v in e.items() if k not in ("seq", "state")}
+                           for e in new])
+        self._save_event_log()
+        changed = False
+        for e in new:
+            device = e.get("device")
+            if not device or e.get("state") not in ("offline", "online"):
+                continue
+            self.live_reported[device] = e["state"]
+            if e["state"] == "offline":
+                self.live_issues[device] = {"severity": "error", "device": device, "live": True,
+                                            "text": "%s: %s" % (e["source"], e["text"])}
+            else:
+                self.live_issues.pop(device, None)
+            changed = True
+        if changed and self.raw_model:
+            self.set_model(self.raw_model)
+
     def set_model(self, model):
         self.raw_model = model  # as scanned; self.model has your own labels on it
         self.model = self._labelled(model)
+        ids = {d["id"] for d in self.model["devices"]}
+        live = [i for device, i in self.live_issues.items() if device in ids]
+        if live:  # heard since the scan: a device offline now
+            self.model = dict(self.model, issues=live + list(self.model["issues"]))
         if self.group:
             self._group_now = self.group_ids(self.group)
         self._redraw(fit=self.first_fit)
@@ -1617,7 +1653,13 @@ class MainWindow(QMainWindow):
             new.append(eventlog.entry("info", "Scan", "Rescanned: %s" % eventlog.summary(model),
                                       when=model.get("generated")))
         self.log_rescan = False
-        new += eventlog.changes(before, model)
+        # What the watching already logged as it happened isn't logged again by the scan.
+        heard = self.live_reported
+        new += [e for e in eventlog.changes(before, model)
+                if not (e.get("device") in heard and (
+                    (heard[e["device"]] == "offline" and e["text"].startswith("Went offline")) or
+                    (heard[e["device"]] == "online" and e["text"].startswith("Online"))))]
+        self.live_reported = {}
         self._track_offline(before, model)
         self.log_last = model
         if not self.source:  # a live scan: what the next session compares with

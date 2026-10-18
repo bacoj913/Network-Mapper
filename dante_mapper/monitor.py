@@ -1,0 +1,304 @@
+"""Watching the network between scans, like Dante Controller's and Milan Manager's event logs:
+the app keeps listening, and logs what happens as it happens. No rescans.
+
+    Dante heartbeats    every Dante device sends one to 224.0.0.233:8708 all the time: when a
+                        device's stop, it's offline (in seconds); when they start again, it's
+                        back; a device not seen before is new
+    PTP                 the clock leader's Sync / Announce on 224.0.1.129: a new leader, or none
+    AVB / Milan ADP     entities say they're available (and, rebooting, start counting again)
+                        or departing; one that stops saying so is offline
+    AVB / Milan ACMP    stream connections and disconnections answered to any controller (Hive,
+                        Milan Manager, this app): all ACMP goes to everyone on the network
+
+Tracker holds the logic (no sockets: it's tested on its own); Monitor runs the listeners.
+Events are the Log's entries (eventlog.entry), each with a "seq" so the app takes each once,
+and a "state" for the ones that change a device's state: "offline" or "online".
+"""
+
+import socket
+import threading
+import time
+
+from . import eventlog, hosts, netif, ptp
+
+HEARTBEAT_TIMEOUT = 6.0  # seconds without a Dante heartbeat: offline
+HEARTBEATS_TO_TRUST = 2  # heard at least this often before its silence means anything
+LEADER_TIMEOUT = 6.0  # seconds without the clock leader
+ADP_GRACE = 2.0  # seconds past an entity's own valid time
+KEEP = 500  # events kept for the app to take
+
+
+class Tracker:
+    """What the listeners heard, turned into events."""
+
+    def __init__(self):
+        self.seq = 0
+        self.events = []
+        self.names = {}  # IP -> (device id, name), from the last map
+        self.entities = {}  # entity id -> (device id, name)
+        self.heard = {}  # IP -> [last time, times heard]
+        self.offline = set()  # IPs now offline
+        self.leaders = {}  # clock key -> (leader MAC, last time)
+        self.leader_names = {}  # MAC -> name
+        self.lost_leader = set()
+        self.advertised = {}  # entity id -> {"last", "valid", "index"}
+        self.adp_offline = set()
+
+    # --- the map: names for what's heard ----------------------------------------------------
+
+    def know(self, model):
+        """The devices on the latest map: their names, for the events."""
+        self.names = {}
+        self.entities = {}
+        self.leader_names = {}
+        for d in (model or {}).get("devices", []):
+            for ip in d.get("ips") or []:
+                self.names[ip] = (d["id"], d["name"])
+            for mac in d.get("macs") or []:
+                self.leader_names[mac] = d["name"]
+            entity = (d.get("avb") or {}).get("entity_id")
+            if entity:
+                self.entities[entity] = (d["id"], d["name"])
+
+    def _name(self, ip):
+        return self.names.get(ip, (None, ip))
+
+    def _add(self, severity, source, text, state=None, **refs):
+        self.seq += 1
+        entry = eventlog.entry(severity, source, text, **refs)
+        entry["seq"] = self.seq
+        if state:
+            entry["state"] = state
+        self.events.append(entry)
+        del self.events[:-KEEP]
+
+    # --- what the listeners hear ------------------------------------------------------------
+
+    def heartbeat(self, ip, now):
+        seen = self.heard.setdefault(ip, [now, 0])
+        seen[0] = now
+        seen[1] += 1
+        device_id, name = self._name(ip)
+        if ip in self.offline:
+            self.offline.discard(ip)
+            self._add("ok", name, "Back online (Dante heartbeat at %s)" % ip, state="online",
+                      device=device_id)
+        elif seen[1] == 1 and ip not in self.names and self.names:
+            self._add("info", ip, "New Dante device at %s (rescan for its name)" % ip)
+
+    def clock(self, key, leader, now):
+        """A Sync / Announce from `leader` (its MAC) in clock domain `key`."""
+        before = self.leaders.get(key)
+        self.leaders[key] = (leader, now)
+        if key in self.lost_leader:
+            self.lost_leader.discard(key)
+            self._add("ok", "Clock", "Clock leader heard again: %s (%s)" % (
+                self.leader_names.get(leader, leader), key))
+        elif before and before[0] != leader:
+            self._add("warning", "Clock", "Clock leader changed: %s → %s (%s)" % (
+                self.leader_names.get(before[0], before[0]),
+                self.leader_names.get(leader, leader), key))
+
+    def adp(self, entity, message_type, available_index, valid_time, now):
+        """An ADP advertisement: available (0) or departing (1)."""
+        device_id, name = self.entities.get(entity, (None, "AVB entity %s" % entity))
+        seen = self.advertised.get(entity)
+        if message_type == 1:  # departing
+            if entity not in self.adp_offline:
+                self.adp_offline.add(entity)
+                self._add("error", name, "Left the network (AVB entity departing)",
+                          state="offline", device=device_id)
+            return
+        self.advertised[entity] = {"last": now, "valid": valid_time, "index": available_index}
+        if entity in self.adp_offline:
+            self.adp_offline.discard(entity)
+            self._add("ok", name, "Back online (AVB entity available)", state="online",
+                      device=device_id)
+        elif seen and available_index < seen["index"]:
+            self._add("warning", name, "Restarted (its available index started again)",
+                      device=device_id)
+        elif seen is None and entity not in self.entities and self.entities:
+            self._add("info", name, "New AVB entity on the network")
+
+    def acmp(self, kind, listener, listener_uid, talker, talker_uid, status):
+        """A CONNECT_RX / DISCONNECT_RX response, from whichever controller asked."""
+        if status != 0:
+            return  # a failed attempt: the controller that asked reports it
+        rx_id, rx_name = self.entities.get(listener, (None, listener))
+        tx_name = self.entities.get(talker, (None, talker))[1]
+        if kind == "connect":
+            text = "Stream in %d ← %s stream out %d (connected)" % (listener_uid, tx_name,
+                                                                   talker_uid)
+        else:
+            text = "Stream in %d disconnected" % listener_uid
+        self._add("info", rx_name, text, device=rx_id)
+
+    # --- time passing -----------------------------------------------------------------------
+
+    def tick(self, now):
+        """What silence means by now: devices offline, a clock leader gone."""
+        for ip, (last, count) in self.heard.items():
+            if ip in self.offline or count < HEARTBEATS_TO_TRUST:
+                continue
+            if now - last > HEARTBEAT_TIMEOUT:
+                self.offline.add(ip)
+                device_id, name = self._name(ip)
+                self._add("error", name, "Went offline (no Dante heartbeat for %d s)"
+                          % HEARTBEAT_TIMEOUT, state="offline", device=device_id)
+        for key, (leader, last) in self.leaders.items():
+            if key not in self.lost_leader and now - last > LEADER_TIMEOUT:
+                self.lost_leader.add(key)
+                self._add("error", "Clock", "No clock leader heard for %d s (%s; last %s)" % (
+                    LEADER_TIMEOUT, key, self.leader_names.get(leader, leader)))
+        for entity, seen in self.advertised.items():
+            if entity not in self.adp_offline and now - seen["last"] > seen["valid"] + \
+                    ADP_GRACE:
+                self.adp_offline.add(entity)
+                device_id, name = self.entities.get(entity, (None, "AVB entity %s" % entity))
+                self._add("error", name, "Went offline (stopped advertising itself)",
+                          state="offline", device=device_id)
+
+    def since(self, seq):
+        return [e for e in self.events if e["seq"] > seq]
+
+
+class Monitor:
+    """The listeners, in threads of their own, feeding a Tracker."""
+
+    def __init__(self, log=None):
+        self.tracker = Tracker()
+        self.lock = threading.Lock()
+        self.running = False
+        self.threads = []
+        self.log = log or (lambda line: None)
+        self.interface_ips = None
+        self.avb_interfaces = []
+
+    def watch(self, model, interface_ips=None, avb_interfaces=()):
+        """Start listening (once), and take the latest map's names."""
+        with self.lock:
+            self.tracker.know(model)
+            if self.running:
+                return
+            self.running = True
+            self.interface_ips = interface_ips
+            self.avb_interfaces = list(avb_interfaces)
+        for target in (self._heartbeats, self._clock, self._ticks):
+            self._thread(target)
+        for interface in self.avb_interfaces:
+            self._thread(self._avb, interface)
+
+    def _thread(self, target, *args):
+        thread = threading.Thread(target=target, args=args, daemon=True)
+        thread.start()
+        self.threads.append(thread)
+
+    def stop(self):
+        self.running = False
+
+    def events(self, since=0):
+        with self.lock:
+            return self.tracker.since(since)
+
+    def _udp(self, port, group):
+        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_UDP)
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        if hasattr(socket, "SO_REUSEPORT"):
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEPORT, 1)
+        sock.bind(("", port))
+        netif.join_group(sock, group, self.interface_ips)
+        sock.settimeout(0.5)
+        return sock
+
+    def _heartbeats(self):
+        try:
+            sock = self._udp(hosts.HEARTBEAT_PORT, hosts.HEARTBEAT_GROUP)
+        except OSError as err:
+            self.log("Watching: Dante heartbeats not heard (%s)" % err)
+            return
+        with sock:
+            while self.running:
+                try:
+                    _, (ip, _) = sock.recvfrom(2048)
+                except (socket.timeout, OSError):
+                    continue
+                with self.lock:
+                    self.tracker.heartbeat(ip, time.monotonic())
+
+    def _clock(self):
+        socks = []
+        for port in ptp.PTP_PORTS:
+            try:
+                socks.append(self._udp(port, ptp.PTP_GROUP))
+            except OSError as err:
+                self.log("Watching: PTP port %d not open (%s)" % (port, err))
+        if not socks:
+            return
+        import select
+        try:
+            while self.running:
+                ready, _, _ = select.select(socks, [], [], 0.5)
+                for sock in ready:
+                    try:
+                        packet, (ip, _) = sock.recvfrom(2048)
+                    except OSError:
+                        continue
+                    msg = ptp.parse(packet)
+                    if not msg:
+                        continue
+                    if msg["version"] == 1 and msg["control"] == ptp.V1_SYNC:
+                        key = "PTPv1 %s" % (msg["subdomain"] or "_DFLT")
+                    elif msg["version"] == 2 and msg["message_type"] == ptp.V2_ANNOUNCE:
+                        key = "PTPv2 domain %d" % msg["domain"]
+                    else:
+                        continue
+                    with self.lock:
+                        self.tracker.clock(key, msg["source"], time.monotonic())
+        finally:
+            for sock in socks:
+                sock.close()
+
+    def _avb(self, interface):
+        from . import avb
+        try:
+            transport = avb.open_transport(interface)
+        except Exception as err:  # no raw Ethernet access: AVB isn't watched
+            self.log("Watching: AVB on %s not heard (%s)" % (interface.name, err))
+            return
+        try:
+            while self.running:
+                frame = transport.recv(0.5)
+                if not frame or len(frame) < 15:
+                    continue
+                pdu = frame[14:]
+                if frame[12:14] == b"\x81\x00":  # VLAN tagged
+                    pdu = frame[18:]
+                self.handle_avb(pdu, time.monotonic())
+        finally:
+            transport.close()
+
+    def handle_avb(self, pdu, now):
+        from . import avb
+        if not pdu:
+            return
+        if pdu[0] == avb.SUBTYPE_ADP:
+            msg = avb.parse_adp(pdu)
+            if msg and msg["message_type"] in (avb.ADP_AVAILABLE, avb.ADP_DEPARTING):
+                with self.lock:
+                    self.tracker.adp(msg["entity_id"], msg["message_type"],
+                                     msg["available_index"], msg["valid_time"], now)
+        elif pdu[0] == avb.SUBTYPE_ACMP:
+            msg = avb.parse_acmp(pdu)
+            kind = msg and {avb.ACMP_CONNECT_RX_RESPONSE: "connect",
+                            avb.ACMP_DISCONNECT_RX_RESPONSE: "disconnect"}.get(
+                                msg["message_type"])
+            if kind:
+                with self.lock:
+                    self.tracker.acmp(kind, msg["listener"], msg["listener_unique_id"],
+                                      msg["talker"], msg["talker_unique_id"], msg["status"])
+
+    def _ticks(self):
+        while self.running:
+            time.sleep(1.0)
+            with self.lock:
+                self.tracker.tick(time.monotonic())

@@ -78,6 +78,7 @@ class LocalEngine:
         self.state.say = self._say
         self.generation = 0
         self._seen = None
+        self._event_seq = 0  # the monitor's events already passed on
 
     def _say(self, line):
         from . import cli
@@ -94,8 +95,11 @@ class LocalEngine:
         if model is not None and model is not self._seen:
             self._seen = model
             self.generation += 1
+        events = self.state.monitor.events(self._event_seq)
+        if events:
+            self._event_seq = events[-1]["seq"]
         return {"scanning": self.state.scanning, "model": model,
-                "log": list(self.state.log), "generation": self.generation}
+                "log": list(self.state.log), "generation": self.generation, "events": events}
 
     def identify(self, device_id):
         return self.state.identify(device_id)
@@ -137,13 +141,16 @@ class HelperEngine:
         self._call("rescan", {"options": options})
 
     def status(self):
-        reply = self._call("topology")
+        reply = self._call("topology?since=%d" % getattr(self, "_event_seq", 0))
+        events = reply.get("events") or []
+        if events:
+            self._event_seq = events[-1]["seq"]
         model = reply.get("model")
         if model and model.get("generated") != self._generated:
             self._generated = model.get("generated")
             self.generation += 1
         return {"scanning": reply.get("scanning"), "model": model, "log": reply.get("log", []),
-                "generation": self.generation}
+                "generation": self.generation, "events": events}
 
     def identify(self, device_id):
         try:
