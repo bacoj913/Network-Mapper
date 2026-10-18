@@ -31,7 +31,8 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QButtonGroup, QD
                                QSizePolicy, QTabWidget, QTableView, QTextBrowser, QToolBar,
                                QToolButton, QVBoxLayout, QWidget)
 
-from .. import __version__, engine, eventlog, layout as L, netif, offline, routes, topology
+from .. import (__version__, engine, eventlog, layout as L, logins, netif, offline, routes,
+               topology)
 from . import (bridgewindow, clockpage, connections, errorswindow, icons, logpage, mapview,
                offlinedialogs, routing, settingsdialog, sidebar, switches, theme)
 from .settingsdialog import SettingsDialog
@@ -239,6 +240,8 @@ class MainWindow(QMainWindow):
         self.selected = None  # ("device"|"hub"|"flow", id)
         self.source = None  # path of an opened map, when showing one
         # Offline mode: changes go to the map on screen (a design), not to the network.
+        # Errors cleared with the Log: hidden from the Errors list while they last.
+        self.cleared_issues = set()
         self.offline_mode = False
         self.design_dirty = False  # changed since going offline
         self.pending_design = None  # going back online: the design, to compare with the scan
@@ -346,7 +349,7 @@ class MainWindow(QMainWindow):
         # Log: errors and events, scan to scan.
         self.log_page = logpage.LogPage(self._save_log_csv)
         self.log_page.activated.connect(self._log_clicked)
-        self.log_page.cleared.connect(self._save_event_log)
+        self.log_page.cleared.connect(self._log_cleared)
         try:
             saved = json.loads(self.settings.value("event_log", "[]") or "[]")
         except ValueError:
@@ -944,6 +947,8 @@ class MainWindow(QMainWindow):
         self.source = None
         options = dict(self.options)
         options["load"] = None
+        # Logins given by device name: the address that device was found at.
+        options["logins"] = logins.resolve(options.get("logins"), self.model)
         if not self.changes_allowed():
             options["cable_test"] = "off"  # it writes to the switches (Settings > Beta)
         if not options.get("demo"):
@@ -1636,9 +1641,29 @@ class MainWindow(QMainWindow):
         if self.model:
             self._fill_issues()
 
+    def _log_cleared(self):
+        """Clear Log clears the Errors list too: what's wrong now is put out of sight (devices
+        that went offline are let go). What's still wrong stays hidden while it lasts; anything
+        new, or anything that clears and comes back, shows again."""
+        self._save_event_log()
+        self.offline.clear()
+        self._save_offline()
+        self.cleared_issues = {self._issue_key(i) for i in (self.model or {}).get("issues", [])}
+        if self.model:
+            self._fill_issues()
+
+    @staticmethod
+    def _issue_key(issue):
+        return (issue.get("severity"), issue.get("text"), issue.get("device"),
+                issue.get("switch"))
+
     def _with_offline(self, model):
-        """The map, its issues led by the devices that went offline."""
-        issues = self.offline_issues() + list(model["issues"])
+        """The map, its issues led by the devices that went offline (less those cleared with
+        the Log)."""
+        now = {self._issue_key(i) for i in model["issues"]}
+        self.cleared_issues &= now  # a problem that's gone may show again if it comes back
+        issues = self.offline_issues() + [i for i in model["issues"]
+                                          if self._issue_key(i) not in self.cleared_issues]
         if not self.prefs.get("show_notes", True):  # Settings > Errors & Log
             issues = [i for i in issues if i["severity"] in ("error", "warning")]
         return dict(model, issues=issues)

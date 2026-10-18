@@ -24,7 +24,7 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from . import arc, avb, demo, netif, routes, topology, unica
+from . import arc, avb, demo, logins, netif, routes, topology, unica
 
 IDENTIFY_SECONDS = 10
 
@@ -83,12 +83,13 @@ class State:
                 errors.append("Dante: %s" % err)
         if "unica" in device["identify"]:
             try:
-                unica.blink(device["ips"][0], True, self.args.unica_user,
-                            self.args.unica_password)
+                user, password = logins.credentials(
+                    getattr(self.args, "logins", None), "powersoft", device["ips"][0],
+                    self.args.unica_user, self.args.unica_password)
+                unica.blink(device["ips"][0], True, user, password)
                 done.append("Unica")
                 threading.Timer(IDENTIFY_SECONDS, self._quietly, (
-                    unica.blink, device["ips"][0], False, self.args.unica_user,
-                    self.args.unica_password)).start()
+                    unica.blink, device["ips"][0], False, user, password)).start()
             except Exception as err:  # HTTP, TLS and JSON errors
                 errors.append("Unica: %s" % err)
         if "avb" in device["identify"]:
@@ -153,7 +154,8 @@ class State:
                     find_avb=not self.args.no_avb, sweep=not self.args.no_sweep, log=self.say,
                     secondary=getattr(self.args, "secondary", None),
                     cable_test=getattr(self.args, "cable_test", "off"),
-                    write_community=getattr(self.args, "write_community", None) or "private")
+                    write_community=getattr(self.args, "write_community", None) or "private",
+                    device_logins=getattr(self.args, "logins", None) or [])
             self.model = topology.build(raw)
             self.say("Map ready: %d devices, %d switches, %d flows, %d issues" % (
                 len(self.model["devices"]), len(self.model["switches"]),

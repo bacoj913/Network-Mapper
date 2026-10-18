@@ -1,9 +1,10 @@
 """Settings, like a Mac's System Settings: the sections down the left, one page each.
 
     General       what the app does when it opens; rescanning on its own
-    Scan          which network cards, how long to listen, what to look for (and asking
-                  amplifiers whether they're on, with the login for it)
+    Scan          which network cards, how long to listen, what to look for
     Switches      the managed switches to read, and their cable tester
+    Device Logins the logins the app uses (amplifiers' API, switches' SNMP communities): the
+                  defaults, and logins for particular devices
     Appearance    theme, colours, colour-blind mode, text size, flashing lights, tooltips
     Map           link labels, Audio Only, the network shown
     Errors & Log  devices that go offline, notes in the Errors list, how much log to keep
@@ -17,14 +18,15 @@ find it (its "ping") changes nothing, and always works.
 
 from PySide6.QtCore import QSize
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox,
-                               QDoubleSpinBox, QFormLayout, QHBoxLayout, QLabel, QLineEdit,
-                               QListWidget, QPlainTextEdit, QPushButton, QSpinBox,
-                               QStackedWidget, QVBoxLayout, QWidget)
+                               QDoubleSpinBox, QFormLayout, QHBoxLayout, QHeaderView,
+                               QInputDialog, QLabel, QLineEdit, QListWidget, QPlainTextEdit,
+                               QPushButton, QSpinBox, QStackedWidget, QTableWidget,
+                               QTableWidgetItem, QVBoxLayout, QWidget)
 
-from .. import engine, netif
+from .. import engine, logins as logins_module, netif
 
-PAGES = ("General", "Scan", "Switches", "Appearance", "Map", "Errors & Log", "Workspace",
-         "Beta")
+PAGES = ("General", "Scan", "Switches", "Device Logins", "Appearance", "Map", "Errors & Log",
+         "Workspace", "Beta")
 
 # Everything Settings keeps that isn't a scan option, with its default.
 PREFS = {
@@ -83,7 +85,7 @@ class SettingsDialog(QDialog):
     def __init__(self, prefs, parent=None, page="General", workspaces=()):
         super().__init__(parent)
         self.setWindowTitle("Settings")
-        self.resize(720, 520)
+        self.resize(800, 560)
         self.builtin_workspaces = list(workspaces)
         p = dict(engine.DEFAULTS)
         p.update(PREFS)
@@ -95,7 +97,7 @@ class SettingsDialog(QDialog):
         self.stack = QStackedWidget()
         self.pages = {}
         for name, build in (("General", self._general), ("Scan", self._scan),
-                            ("Switches", self._switches),
+                            ("Switches", self._switches), ("Device Logins", self._logins),
                             ("Appearance", self._appearance), ("Map", self._map),
                             ("Errors & Log", self._errors), ("Workspace", self._workspace),
                             ("Beta", self._beta)):
@@ -182,8 +184,11 @@ class SettingsDialog(QDialog):
         self.sweep.setChecked(bool(self.prefs.get("sweep", True)))
         form.addRow("Look for", self.avb)
         form.addRow("", self.sweep)
-        # Amplifiers' power state: Powersoft's (the one maker whose state the app can read).
-        self._amplifiers(form)
+        self.unica_state = QCheckBox("Ask amplifiers whether they're on or in standby")
+        self.unica_state.setToolTip("Powersoft amplifiers (X, T and Quattrocanali series, "
+                                    "through their own API; their login: Device Logins)")
+        self.unica_state.setChecked(bool(self.prefs.get("unica_state", True)))
+        form.addRow("", self.unica_state)
 
     def _switches(self, form):
         self.switches = QPlainTextEdit("\n".join(self.prefs.get("switches") or []))
@@ -201,34 +206,100 @@ class SettingsDialog(QDialog):
         self.cable_scope.addItem("Ports with no link only (safe during a show)", "unused")
         self.cable_scope.addItem("Every port: each device's link drops for ~2 s", "all")
         self.cable_scope.setCurrentIndex(1 if self.prefs.get("cable_test") == "all" else 0)
-        self.write_community = QLineEdit(self.prefs.get("write_community") or "private")
-        self.write_community.setToolTip("Starting a cable test needs the switches' SNMP write "
-                                        "community")
         self.cable.toggled.connect(self._beta_toggled)
         form.addRow("Cable tests", self.cable)
         form.addRow("Test", self.cable_scope)
-        form.addRow("SNMP write community", self.write_community)
+        form.addRow("", _note("A cable test uses the switches' SNMP write community: Settings → "
+                              "Device Logins."))
         self.cable_locked = _note("A cable test writes to the switch: turn on Beta → Allow "
                                   "changes to devices to use it.")
         form.addRow("", self.cable_locked)
 
-    def _amplifiers(self, form):
-        self.unica_state = QCheckBox("Ask amplifiers whether they're on or in standby")
-        self.unica_state.setToolTip("Powersoft amplifiers (X, T and Quattrocanali series, "
-                                    "through their own API): on, standby or in ArmoniaPlus DMD")
-        self.unica_state.setChecked(bool(self.prefs.get("unica_state", True)))
+    def _logins(self, form):
+        form.addRow("", _note("The logins the app uses to read devices (and, with Beta → Allow "
+                              "changes to devices, to change them). Kept on this computer, in "
+                              "the app's settings; sent only to the device they're for."))
         self.unica_user = QLineEdit(self.prefs.get("unica_user", "powersoft"))
         self.unica_password = QLineEdit(self.prefs.get("unica_password", "powersoft"))
         self.unica_password.setEchoMode(QLineEdit.Password)
-        self.unica_state.toggled.connect(self.unica_user.setEnabled)
-        self.unica_state.toggled.connect(self.unica_password.setEnabled)
-        self.unica_user.setEnabled(self.unica_state.isChecked())
-        self.unica_password.setEnabled(self.unica_state.isChecked())
-        form.addRow("Amplifiers", self.unica_state)
-        form.addRow("Amplifier login", self.unica_user)
-        form.addRow("Amplifier password", self.unica_password)
-        form.addRow("", _note("For Powersoft amplifiers; only read: the app never turns an "
-                              "amplifier on or off."))
+        form.addRow("Powersoft user", self.unica_user)
+        form.addRow("Powersoft password", self.unica_password)
+        self.write_community = QLineEdit(self.prefs.get("write_community") or "private")
+        self.write_community.setToolTip("For the switches' cable tests (Settings → Switches); "
+                                        "a switch's read community goes with it there "
+                                        "(10.0.0.2@community) or below")
+        form.addRow("Switches: write community", self.write_community)
+        self.logins = QTableWidget(0, 4)
+        self.logins.setHorizontalHeaderLabels(["Device", "Kind", "User", "Password"])
+        for column, tip in enumerate((
+                "Its name or IP address", "What the login is for",
+                "An amplifier's user; a switch's read community",
+                "An amplifier's password; a switch's write community (for cable tests)")):
+            self.logins.horizontalHeaderItem(column).setToolTip(tip)
+        self.logins.verticalHeader().hide()
+        self.logins.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
+        self.logins.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeToContents)
+        self.logins.setMinimumHeight(150)
+        for login in self.prefs.get("logins") or []:
+            self._add_login_row(login)
+        add = QPushButton("Add Login…")
+        add.clicked.connect(self._add_login)
+        remove = QPushButton("Remove")
+        remove.clicked.connect(lambda: self.logins.removeRow(self.logins.currentRow()))
+        row = QHBoxLayout()
+        row.addWidget(add)
+        row.addWidget(remove)
+        row.addStretch(1)
+        heading = QLabel("For particular devices")
+        heading.setStyleSheet("font-weight: 600; margin-top: 8px;")
+        form.addRow(heading)
+        form.addRow(self.logins)  # the whole width
+        form.addRow(row)
+
+    def _known_devices(self):
+        """Devices on the map a login can be for: amplifiers and switches first."""
+        model = getattr(self.parent(), "model", None) or {}
+        amps = sorted(d["name"] for d in model.get("devices", [])
+                      if (d.get("unica") or "Powersoft" in (d.get("manufacturer") or "")))
+        switches = sorted(s["name"] for s in model.get("switches", []))
+        return amps + switches
+
+    def _add_login(self):
+        names = self._known_devices()
+        name, ok = QInputDialog.getItem(self, "Add Login", "Device (pick one, or type its name "
+                                        "or IP address):", names, 0, True)
+        if ok and name.strip():
+            model = getattr(self.parent(), "model", None) or {}
+            switch = any(s["name"] == name for s in model.get("switches", []))
+            self._add_login_row({"device": name.strip(), "kind": "snmp" if switch else
+                                 "powersoft"})
+
+    def _add_login_row(self, login):
+        row = self.logins.rowCount()
+        self.logins.insertRow(row)
+        self.logins.setItem(row, 0, QTableWidgetItem(login.get("device") or login.get("ip")
+                                                     or ""))
+        kind = QComboBox()
+        for key, (text, _, _) in logins_module.KINDS.items():
+            kind.addItem(text, key)
+        kind.setCurrentIndex(max(0, kind.findData(login.get("kind") or "powersoft")))
+        self.logins.setCellWidget(row, 1, kind)
+        self.logins.setItem(row, 2, QTableWidgetItem(login.get("user") or ""))
+        password = QLineEdit(login.get("password") or "")
+        password.setEchoMode(QLineEdit.Password)
+        password.setFrame(False)
+        self.logins.setCellWidget(row, 3, password)
+
+    def login_rows(self):
+        out = []
+        for row in range(self.logins.rowCount()):
+            device = (self.logins.item(row, 0).text() if self.logins.item(row, 0) else "").strip()
+            if not device:
+                continue
+            out.append({"device": device, "kind": self.logins.cellWidget(row, 1).currentData(),
+                        "user": self.logins.item(row, 2).text() if self.logins.item(row, 2)
+                        else "", "password": self.logins.cellWidget(row, 3).text()})
+        return out
 
     def _appearance(self, form):
         self.dark = QCheckBox("Dark theme")
@@ -330,8 +401,7 @@ class SettingsDialog(QDialog):
         self.confirm_changes.setEnabled(allowed)
         self.cable.setEnabled(allowed)
         self.cable_locked.setVisible(not allowed)
-        for widget in (self.cable_scope, self.write_community):
-            widget.setEnabled(allowed and self.cable.isChecked())
+        self.cable_scope.setEnabled(allowed and self.cable.isChecked())
 
     # --- Workspace page helpers ---------------------------------------------------------------
 
@@ -392,12 +462,13 @@ class SettingsDialog(QDialog):
             self.avb.setChecked(d["avb"])
             self.sweep.setChecked(d["sweep"])
             self.unica_state.setChecked(d["unica_state"])
-            self.unica_user.setText(d["unica_user"])
-            self.unica_password.setText(d["unica_password"])
         elif page == "Switches":
             self.switches.setPlainText("")
             self.cable.setChecked(False)
             self.cable_scope.setCurrentIndex(0)
+        elif page == "Device Logins":  # the defaults (logins for particular devices stay)
+            self.unica_user.setText(d["unica_user"])
+            self.unica_password.setText(d["unica_password"])
             self.write_community.setText(d["write_community"])
         elif page == "Appearance":
             for box in ("dark", "vibrant", "colorblind", "blink"):
@@ -430,7 +501,8 @@ class SettingsDialog(QDialog):
                 "write_community": self.write_community.text().strip() or "private",
                 "duration": self.duration.value(), "avb": self.avb.isChecked(),
                 "sweep": self.sweep.isChecked(), "unica_state": self.unica_state.isChecked(),
-                "unica_user": self.unica_user.text(), "unica_password": self.unica_password.text()}
+                "unica_user": self.unica_user.text(), "unica_password": self.unica_password.text(),
+                "logins": self.login_rows()}
 
     def values(self):
         """Everything else Settings keeps (PREFS' keys)."""

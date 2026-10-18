@@ -501,6 +501,33 @@ def _try_readable(app, win, report, png):
     return problems
 
 
+def _try_clear_log_clears_errors(app, win, report):
+    """Clear Log clears the Errors list too; a new problem still shows."""
+    problems = []
+    win.cleared_issues = set()  # (an earlier check cleared the Log)
+    win._fill_issues()
+    before = [t for t in win.sidebar.problem_texts() if t != "No errors"]
+    if not before:
+        return ["Errors: nothing listed before clearing"]
+    win.log_page.clear()
+    app.processEvents()
+    after = [t for t in win.sidebar.problem_texts() if t != "No errors"]
+    if after:
+        problems.append("Clear Log left the Errors list: %s" % after[:3])
+    new = {"severity": "error", "text": "SW-MON Port 3: link down (self-test)", "device": None,
+           "switch": None}
+    win.model["issues"].append(new)
+    win._fill_issues()
+    if win.sidebar.problem_texts() != [new["text"]]:
+        problems.append("after Clear Log a new error doesn't show: %s"
+                        % win.sidebar.problem_texts())
+    win.model["issues"].remove(new)
+    win.cleared_issues = set()
+    win._fill_issues()
+    report["clear_log_errors"] = [len(before), after]
+    return problems
+
+
 def _try_bridge(app, win, report, png):
     """The bridge (beta): only offered with Beta on; its window lists what it's waiting on,
     its channels and what it would announce, and Start stays off (groundwork)."""
@@ -581,6 +608,15 @@ def _try_settings(app, win, report, png):
     dialog.show()
     app.processEvents()
     dialog.grab().save(png.replace(".png", "-settings.png"))
+    # Device Logins: a login for a particular device comes back in the scan options.
+    dialog._add_login_row({"device": "AMP-SUB", "kind": "powersoft", "user": "admin",
+                           "password": "secret"})
+    dialog.show_page("Device Logins")
+    app.processEvents()
+    dialog.grab().save(png.replace(".png", "-settings-logins.png"))
+    if dialog.options()["logins"][-1:] != [{"device": "AMP-SUB", "kind": "powersoft",
+                                            "user": "admin", "password": "secret"}]:
+        problems.append("Settings: Device Logins gave %s" % dialog.options()["logins"])
     # The lock: off, the cable test can't be chosen.
     dialog.beta.setChecked(False)
     if dialog.allow_changes.isEnabled() or dialog.cable.isEnabled():
@@ -1106,6 +1142,7 @@ def run(app, options, png):
         problems += _try_settings(app, win, report, png)
         problems += _try_flow_errors(app, win, report, png)
         problems += _try_bridge(app, win, report, png)
+        problems += _try_clear_log_clears_errors(app, win, report)
         problems += _try_offline(app, win, report, png)
         win.grab().save(png.replace(".png", "-find.png"))
         win.search_field.clear()

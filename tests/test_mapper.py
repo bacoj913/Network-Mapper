@@ -1264,3 +1264,27 @@ class PingTest(unittest.TestCase):
                          (True, "3 of 4 answered · 0.7 ms average, 1.2 ms slowest"))
         self.assertEqual(self.run_with("Request timeout for icmp_seq 0\n"),
                          (False, "no answer (0 of 4)"))
+
+
+class LoginsTest(unittest.TestCase):
+    """Settings → Device Logins: defaults, and logins for particular devices."""
+
+    def test_by_name_and_ip(self):
+        from dante_mapper import logins
+        model = topology.build(demo.raw())
+        given = [{"device": "AMP-SUB", "kind": "powersoft", "user": "admin", "password": "x"},
+                 {"device": "SW-MON", "kind": "snmp", "user": "monread", "password": ""},
+                 {"device": "10.9.9.9", "kind": "powersoft", "user": "", "password": "y"},
+                 {"device": "NOT-HERE", "kind": "powersoft", "user": "a", "password": "b"}]
+        resolved = logins.resolve(given, model)
+        self.assertEqual([r.get("ip") for r in resolved],
+                         ["192.168.10.33", "192.168.10.4", "10.9.9.9", None])
+        self.assertEqual(logins.credentials(resolved, "powersoft", "192.168.10.33",
+                                            "powersoft", "powersoft"), ("admin", "x"))
+        # Empty fields take the default; another kind's login doesn't count.
+        self.assertEqual(logins.credentials(resolved, "snmp", "192.168.10.4", "public",
+                                            "private"), ("monread", "private"))
+        self.assertEqual(logins.credentials(resolved, "powersoft", "10.9.9.9", "powersoft",
+                                            "powersoft"), ("powersoft", "y"))
+        self.assertEqual(logins.credentials(resolved, "snmp", "192.168.10.33", "public",
+                                            "private"), ("public", "private"))
