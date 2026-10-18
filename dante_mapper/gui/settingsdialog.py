@@ -1,9 +1,9 @@
 """Settings, like a Mac's System Settings: the sections down the left, one page each.
 
     General       what the app does when it opens; rescanning on its own
-    Scan          which network cards, how long to listen, what to look for
+    Scan          which network cards, how long to listen, what to look for (and asking
+                  amplifiers whether they're on, with the login for it)
     Switches      the managed switches to read, and their cable tester
-    Powersoft     asking Powersoft amplifiers for their state, and the login for it
     Appearance    theme, colours, colour-blind mode, text size, flashing lights, tooltips
     Map           link labels, Audio Only, the network shown
     Errors & Log  devices that go offline, notes in the Errors list, how much log to keep
@@ -23,8 +23,8 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox,
 
 from .. import engine, netif
 
-PAGES = ("General", "Scan", "Switches", "Powersoft", "Appearance", "Map", "Errors & Log",
-         "Workspace", "Beta")
+PAGES = ("General", "Scan", "Switches", "Appearance", "Map", "Errors & Log", "Workspace",
+         "Beta")
 
 # Everything Settings keeps that isn't a scan option, with its default.
 PREFS = {
@@ -95,7 +95,7 @@ class SettingsDialog(QDialog):
         self.stack = QStackedWidget()
         self.pages = {}
         for name, build in (("General", self._general), ("Scan", self._scan),
-                            ("Switches", self._switches), ("Powersoft", self._powersoft),
+                            ("Switches", self._switches),
                             ("Appearance", self._appearance), ("Map", self._map),
                             ("Errors & Log", self._errors), ("Workspace", self._workspace),
                             ("Beta", self._beta)):
@@ -182,6 +182,8 @@ class SettingsDialog(QDialog):
         self.sweep.setChecked(bool(self.prefs.get("sweep", True)))
         form.addRow("Look for", self.avb)
         form.addRow("", self.sweep)
+        # Amplifiers' power state: Powersoft's (the one maker whose state the app can read).
+        self._amplifiers(form)
 
     def _switches(self, form):
         self.switches = QPlainTextEdit("\n".join(self.prefs.get("switches") or []))
@@ -210,16 +212,23 @@ class SettingsDialog(QDialog):
                                   "changes to devices to use it.")
         form.addRow("", self.cable_locked)
 
-    def _powersoft(self, form):
-        self.unica_state = QCheckBox("Ask Powersoft amplifiers whether they're on or in standby")
+    def _amplifiers(self, form):
+        self.unica_state = QCheckBox("Ask amplifiers whether they're on or in standby")
+        self.unica_state.setToolTip("Powersoft amplifiers (X, T and Quattrocanali series, "
+                                    "through their own API): on, standby or in ArmoniaPlus DMD")
         self.unica_state.setChecked(bool(self.prefs.get("unica_state", True)))
         self.unica_user = QLineEdit(self.prefs.get("unica_user", "powersoft"))
         self.unica_password = QLineEdit(self.prefs.get("unica_password", "powersoft"))
         self.unica_password.setEchoMode(QLineEdit.Password)
-        form.addRow("Power state", self.unica_state)
-        form.addRow("Login", self.unica_user)
-        form.addRow("Password", self.unica_password)
-        form.addRow("", _note("Only read: the app never turns an amplifier on or off."))
+        self.unica_state.toggled.connect(self.unica_user.setEnabled)
+        self.unica_state.toggled.connect(self.unica_password.setEnabled)
+        self.unica_user.setEnabled(self.unica_state.isChecked())
+        self.unica_password.setEnabled(self.unica_state.isChecked())
+        form.addRow("Amplifiers", self.unica_state)
+        form.addRow("Amplifier login", self.unica_user)
+        form.addRow("Amplifier password", self.unica_password)
+        form.addRow("", _note("For Powersoft amplifiers; only read: the app never turns an "
+                              "amplifier on or off."))
 
     def _appearance(self, form):
         self.dark = QCheckBox("Dark theme")
@@ -307,6 +316,10 @@ class SettingsDialog(QDialog):
                               "<br><br>Off, the app only reads the network. Flashing a "
                               "device's lights to find it always works, and working offline "
                               "changes only your design."))
+        form.addRow("Bridge", _note("View → Dante ↔ Milan Bridge: Dante (in AES67 mode) and "
+                                    "Milan / AVB devices connected through this computer. "
+                                    "Groundwork: its settings and checks are there; the audio "
+                                    "engine is still to come."))
         self.confirm_changes = QCheckBox("Ask before each change")
         self.confirm_changes.setChecked(bool(self.prefs["confirm_changes"]))
         form.addRow("", self.confirm_changes)
@@ -378,15 +391,14 @@ class SettingsDialog(QDialog):
             self.duration.setValue(d["duration"])
             self.avb.setChecked(d["avb"])
             self.sweep.setChecked(d["sweep"])
+            self.unica_state.setChecked(d["unica_state"])
+            self.unica_user.setText(d["unica_user"])
+            self.unica_password.setText(d["unica_password"])
         elif page == "Switches":
             self.switches.setPlainText("")
             self.cable.setChecked(False)
             self.cable_scope.setCurrentIndex(0)
             self.write_community.setText(d["write_community"])
-        elif page == "Powersoft":
-            self.unica_state.setChecked(d["unica_state"])
-            self.unica_user.setText(d["unica_user"])
-            self.unica_password.setText(d["unica_password"])
         elif page == "Appearance":
             for box in ("dark", "vibrant", "colorblind", "blink"):
                 getattr(self, box).setChecked(d[box])

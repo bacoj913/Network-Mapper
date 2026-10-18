@@ -133,9 +133,8 @@ for each:
 | Page | What it sets |
 |---|---|
 | **General** | What the app does when it opens (scan, open the last map, or start a new offline design); rescanning on its own every 30 s to 15 min |
-| **Scan** | The network card and the secondary network's card, how long to listen, AVB / Milan, probing the whole subnet |
+| **Scan** | The network card and the secondary network's card, how long to listen, AVB / Milan, probing the whole subnet; asking amplifiers whether they're on or in standby (Powersoft), and the login for it (only read) |
 | **Switches** | The managed switches to read (SNMP), and their cable tester (needs Beta → Allow changes to devices) |
-| **Powersoft** | Asking Powersoft amplifiers whether they're on or in standby, and the login for it (only read) |
 | **Appearance** | Dark theme, Vibrant Colours, Colour-blind mode, text size, flashing lights on or off, how soon tooltips show |
 | **Map** | Link labels, Audio Only, the network shown |
 | **Errors & Log** | Keeping devices that went offline in Errors; notes in the Errors list; how many Log entries to keep |
@@ -191,8 +190,30 @@ or change a live one without touching it.
 | Powersoft Unica | The amplifier API's `BLINK`, then `BLINK_OFF` after 10 s |
 | AVB / Milan | `SET_CONTROL` on the entity's IDENTIFY control: on, then off after 10 s |
 
-A Powersoft amplifier with Dante gets both. Flashing is the only thing the app changes on a
-device.
+A Powersoft amplifier with Dante gets both. Flashing only blinks lights, so it always works,
+even with changing devices off.
+
+### Ping a device
+
+Right-click a device or a switch → **Ping**: four pings with the computer's own `ping`, and
+whether it answered and how quickly ("4 of 4 answered · 0.4 ms average, 1.1 ms slowest"), in
+Details, the status bar and the Log. Like Flash, it only reads, so it always works.
+
+### Dante ↔ Milan bridge (beta, groundwork)
+
+With **Settings → Beta** on, **View → Dante ↔ Milan Bridge** sets up a bridge built into the
+app. Dante devices in AES67 mode connect through this computer to Milan / AVB devices, and
+back again. Its window shows:
+
+- the bridge's settings (name, sample rate, channels each way, AES67 addresses);
+- a readiness checklist from the scan (Dante devices and their clock, the sample rate, Milan
+  devices and the gPTP grandmaster, raw Ethernet access);
+- every bridged channel;
+- what it will announce on each side: the AES67 streams' SDP, and the Milan entity.
+
+This is the groundwork. The audio engine, the Milan entity's controller-facing side and the
+clocking between the two sides are still to come, so **Start** stays off. The plan is in
+[docs/bridge.md](docs/bridge.md).
 
 ### Status
 
@@ -348,6 +369,8 @@ python3 -m dante_mapper --json map.json     # scan once and save the map, no win
 | `dante_mapper/snmp.py` | A small SNMP v2c client, and the switch tables it reads |
 | `dante_mapper/switchconfig.py` | A switch's configuration over SNMP: VLANs, trunks, LAGs, PoE, Netgear IGMP |
 | `dante_mapper/unica.py` | Powersoft Unica discovery, standby state, and blink |
+| `dante_mapper/bridge/` | The Dante ↔ Milan bridge (beta): settings, AES67 and Milan packets, readiness |
+| `dante_mapper/offline.py` | Offline mode: virtual devices, and comparing a design with the network |
 | `dante_mapper/demo.py` | The made-up networks: the demo, and big ones for testing |
 
 On macOS, raw Ethernet (AVB / Milan) goes through the packet filter devices, `/dev/bpf*`, which only

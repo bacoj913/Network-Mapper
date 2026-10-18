@@ -32,8 +32,8 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QButtonGroup, QD
                                QToolButton, QVBoxLayout, QWidget)
 
 from .. import __version__, engine, eventlog, layout as L, netif, offline, routes, topology
-from . import (clockpage, connections, errorswindow, icons, logpage, mapview, offlinedialogs,
-               routing, settingsdialog, sidebar, switches, theme)
+from . import (bridgewindow, clockpage, connections, errorswindow, icons, logpage, mapview,
+               offlinedialogs, routing, settingsdialog, sidebar, switches, theme)
 from .settingsdialog import SettingsDialog
 from .widgets import Blinker, empty_model, issue_lines
 
@@ -207,6 +207,7 @@ def device_text(device, switch_names):
 class MainWindow(QMainWindow):
     engineReady = Signal(object, str)
     flashDone = Signal(str)  # from the thread that sent the identify
+    pingDone = Signal(str, str, bool)  # name, result, reached (from the ping's thread)
     routeDone = Signal(bool, str)  # from the thread that sent a routing change
 
     def __init__(self, options):
@@ -250,6 +251,7 @@ class MainWindow(QMainWindow):
         Blinker.shared().tick.connect(self._blink_rows)
         self.engineReady.connect(self._engine_ready)
         self.flashDone.connect(self._flash_done)
+        self.pingDone.connect(self._ping_done)
         self.routeDone.connect(self._route_done)
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.poll)
@@ -527,6 +529,9 @@ class MainWindow(QMainWindow):
                             tip="Give the selected device your own label (F2)")
         self.act_rename.setEnabled(False)
         self.act_log = a("Scan Log", self.show_log)
+        self.act_bridge = a("Dante ↔ Milan Bridge (Beta)…", self.show_bridge,
+                            tip="The built-in Dante ↔ Milan / AVB bridge (groundwork)")
+        self.bridge_window = None
         self.act_errors = a("Errors Window", self.show_errors, "Ctrl+Shift+E",
                             tip="Every error in full, in a window of its own")
         self.act_clear_log = a("Clear Log", lambda: self.log_page.clear())
@@ -634,6 +639,7 @@ class MainWindow(QMainWindow):
         m.addAction(self.details_dock.toggleViewAction())
         self.details_dock.toggleViewAction().triggered.connect(self._details_by_user)
         m.addAction(self.act_errors)
+        m.addAction(self.act_bridge)
         self.toolbar_slot = m.addSeparator()
         m.addAction(self.act_full)
         # Workspaces: a menu of their own, between View and Window.
@@ -901,6 +907,28 @@ class MainWindow(QMainWindow):
         """Rescan, asked for (the button, F5): the Log says so, and what it found."""
         self.log_rescan = True
         self.rescan()
+
+    def ping(self, name, ip):
+        """Ping a device (4 echo requests, the system's own ping): whether it answers, and how
+        quickly. Read-only, so it always works (even with changing devices off)."""
+        if self.offline_mode:
+            self.details.show_note("Working offline: go back online to ping devices.")
+            return
+        self.details.show_note("Pinging %s (%s)…" % (name, ip))
+        self.mode_label.setText("Pinging %s…" % name)
+
+        def work():
+            reached, text = engine.ping(ip)
+            self.pingDone.emit(name, text, reached)
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _ping_done(self, name, text, reached):
+        message = "Ping %s: %s" % (name, text)
+        self.details.show_note(message)
+        self.mode_label.setText(message)
+        self.log_page.add([eventlog.entry("info" if reached else "warning", "Ping", message)])
+        self._save_event_log()
 
     def _flash_done(self, message):
         self.details.show_note(message)
@@ -1175,6 +1203,8 @@ class MainWindow(QMainWindow):
         if it's open)."""
         if self.errors_window is not None and self.errors_window.isVisible():
             self.errors_window.show_model(self._with_offline(self.model))
+        if self.bridge_window is not None and self.bridge_window.isVisible():
+            self.bridge_window.set_network(self.model, self.changes_allowed())
         self.sidebar.show_model(
             self._with_offline(self.model), self._severity(),
             lambda d: d.get("role") or KIND_NAMES.get(d["kind"], "Other"),
@@ -1749,6 +1779,8 @@ class MainWindow(QMainWindow):
             menu.addAction("Back to “%s”" % d["original_name"], lambda: self.set_label(d, ""))
         flash = menu.addAction("Flash Front Panel", self.flash)
         flash.setEnabled(bool(d.get("identify")))
+        if d.get("ips"):
+            menu.addAction("Ping", lambda: self.ping(d["name"], _main_ip(d)))
         gear = [g for g in self.model["devices"] if g["kind"] == "network" and g["id"] != d["id"]]
         if gear and d["kind"] != "network":
             move = menu.addMenu("Move Under")
@@ -1837,6 +1869,8 @@ class MainWindow(QMainWindow):
         self.select("hub", hub_id)
         menu = QMenu(self)
         menu.addAction("Ports and VLANs…", lambda: self.show_switch(hub_id))
+        if s.get("ip"):
+            menu.addAction("Ping", lambda: self.ping(s["name"], s["ip"]))
         if self.offline_mode:
             menu.addAction("Add Virtual Device Here…", lambda: self.add_virtual(hub_id))
         menu.addSeparator()
@@ -2375,6 +2409,11 @@ class MainWindow(QMainWindow):
             self.auto_timer.start(int(p["auto_rescan"]) * 1000)
         if not p["track_offline"] and self.offline:
             self.dismiss_offline()
+        self.act_bridge.setVisible(bool(p["beta"]))  # a beta feature
+        if self.bridge_window is not None:
+            if not p["beta"]:
+                self.bridge_window.close()
+            self.bridge_window.set_network(self.model, self.changes_allowed())
         if initial:
             return
         # The ones the menus also have: through their actions, so menus and Settings agree.
@@ -2439,6 +2478,31 @@ class MainWindow(QMainWindow):
             self.rescan()
 
     # --- changing devices (Settings > Beta) -------------------------------------------------
+
+    def show_bridge(self):
+        """The built-in Dante ↔ Milan bridge (Settings → Beta)."""
+        if not self.prefs.get("beta"):
+            return
+        if self.bridge_window is None:
+            self.bridge_window = bridgewindow.BridgeWindow(self)
+            self.bridge_window.changed.connect(
+                lambda config: self.settings.setValue("bridge_config", json.dumps(config)))
+            try:
+                config = json.loads(self.settings.value("bridge_config", "") or "null")
+            except ValueError:
+                config = None
+            if not config:  # new: at the Dante devices' sample rate
+                rates = [d.get("sample_rate") for d in (self.model or {}).get("devices", [])
+                         if d.get("dante") and d.get("sample_rate") in (48000, 96000)]
+                config = {"rate": max(set(rates), key=rates.count)} if rates else {}
+            self.bridge_window.show_config(config)
+        me = next((d for d in (self.model or {}).get("devices", []) if d["kind"] == "self"), {})
+        self.bridge_window.set_network(self.model, self.changes_allowed(), {
+            "ip": _main_ip(me) if me else None,
+            "mac": (me.get("macs") or [None])[0] if me else None})
+        self.bridge_window.show()
+        self.bridge_window.raise_()
+        self.bridge_window.activateWindow()
 
     def changes_allowed(self):
         """Whether the app may change devices: Settings → Beta → Allow changes to devices.

@@ -501,6 +501,42 @@ def _try_readable(app, win, report, png):
     return problems
 
 
+def _try_bridge(app, win, report, png):
+    """The bridge (beta): only offered with Beta on; its window lists what it's waiting on,
+    its channels and what it would announce, and Start stays off (groundwork)."""
+    problems = []
+    win.apply_prefs({"beta": False})
+    if win.act_bridge.isVisible():
+        problems.append("Bridge: offered with Beta off")
+    win.apply_prefs({"beta": True, "allow_changes": True})
+    if not win.act_bridge.isVisible():
+        return problems + ["Bridge: not offered with Beta on"]
+    win.show_bridge()
+    app.processEvents()
+    w = win.bridge_window
+    if w is None or not w.isVisible():
+        return problems + ["Bridge: its window didn't open"]
+    keys = {c["key"]: c["state"] for c in w.results}
+    report["bridge"] = [w.bridge.config.to_dict(), keys]
+    if w.bridge.config.rate != 96000:  # the demo's Dante devices run at 96 kHz
+        problems.append("Bridge: set to %s, not the network's 96 kHz" % w.bridge.config.rate)
+    if keys.get("dante") != "ok" or keys.get("gptp") != "ok" or keys.get("engine") != "todo":
+        problems.append("Bridge: checklist %s" % keys)
+    if w.start.isEnabled():
+        problems.append("Bridge: Start is on, but the engine isn't built")
+    if w.channels.rowCount() != 16 or "a=rtpmap:96 L24/96000/8" not in \
+            w.announce.toPlainText():
+        problems.append("Bridge: channels %d, announce %r" % (
+            w.channels.rowCount(), w.announce.toPlainText()[:80]))
+    w.to_milan.setValue(16)
+    app.processEvents()
+    if w.channels.rowCount() != 24:
+        problems.append("Bridge: changing the channels didn't update the map")
+    w.grab().save(png.replace(".png", "-bridge.png"))
+    w.close()
+    return problems
+
+
 def _try_flow_errors(app, win, report, png):
     """Flows: a receive channel with a problem shows it on its row (in its colour, the problem
     named), and its device's row too."""
@@ -1069,6 +1105,7 @@ def run(app, options, png):
         problems += _try_device_columns(app, win, report, png)
         problems += _try_settings(app, win, report, png)
         problems += _try_flow_errors(app, win, report, png)
+        problems += _try_bridge(app, win, report, png)
         problems += _try_offline(app, win, report, png)
         win.grab().save(png.replace(".png", "-find.png"))
         win.search_field.clear()

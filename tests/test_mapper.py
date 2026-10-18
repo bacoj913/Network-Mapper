@@ -1234,3 +1234,33 @@ class OfflineTest(unittest.TestCase):
         self.offline.add_device(design, "STAGEBOX", "AVB", tx=2, rx=2)
         from dante_mapper import layout
         self.assertEqual(layout.check(layout.build(design)), [])
+
+
+class PingTest(unittest.TestCase):
+    """Ping (right-click → Ping): the system's ping, its answers read back."""
+
+    def run_with(self, output):
+        import tempfile
+        from dante_mapper import engine
+        folder = tempfile.mkdtemp()
+        fake = os.path.join(folder, "ping")
+        with open(fake, "w") as f:
+            f.write("#!/bin/sh\ncat <<'END'\n%sEND\n" % output)
+        os.chmod(fake, 0o755)
+        old = os.environ.get("PATH", "")
+        os.environ["PATH"] = folder + os.pathsep + old
+        try:
+            return engine.ping("192.168.10.31")
+        finally:
+            os.environ["PATH"] = old
+
+    @unittest.skipIf(sys.platform.startswith("win"), "a shell script stands in for ping")
+    def test_answers(self):
+        mac = ("PING 192.168.10.31 (192.168.10.31): 56 data bytes\n"
+               "64 bytes from 192.168.10.31: icmp_seq=0 ttl=64 time=0.412 ms\n"
+               "64 bytes from 192.168.10.31: icmp_seq=1 ttl=64 time=0.388 ms\n"
+               "64 bytes from 192.168.10.31: icmp_seq=3 ttl=64 time=1.200 ms\n")
+        self.assertEqual(self.run_with(mac),
+                         (True, "3 of 4 answered · 0.7 ms average, 1.2 ms slowest"))
+        self.assertEqual(self.run_with("Request timeout for icmp_seq 0\n"),
+                         (False, "no answer (0 of 4)"))
