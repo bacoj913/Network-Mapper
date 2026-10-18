@@ -793,7 +793,9 @@ def build(raw):
             if info.get("in_errors"):
                 _issue(issues, "warning", "%s %s has %d input errors (cable?)"
                        % (sw["name"], info.get("name") or port, info["in_errors"]),
-                       device=device["id"])
+                       device=device["id"], counter={
+                           "key": "%s:%s:in_errors" % (sw["id"], port),
+                           "value": info["in_errors"]})
     _networks(nets, switches, links, devices, issues)
     _check_switch_config(switches, links, uplinks, devices, issues)
     for link in links.values():
@@ -1090,7 +1092,9 @@ def _check_switch_config(switches, links, uplinks, devices, issues):
                 _issue(issues, "warning", "%s drops frames going out to %s (%d discards: "
                        "QoS, or the port is too busy)"
                        % (where(sw, port), device["name"], port["out_discards"]),
-                       device=device["id"])
+                       device=device["id"], counter={
+                           "key": "%s:%s:out_discards" % (sw["id"], port.get("name")),
+                           "value": port["out_discards"]})
     if len(dante_vlans) > 1:
         _issue(issues, "warning", "Dante devices are on %d VLANs: %s. Devices only see each "
                "other within one VLAN" % (len(dante_vlans), "; ".join(

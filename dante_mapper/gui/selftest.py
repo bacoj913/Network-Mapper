@@ -527,29 +527,33 @@ def _try_exports(app, win, report):
 
 
 def _try_clear_log_clears_errors(app, win, report):
-    """Clear Log clears the Errors list too; a new problem still shows."""
+    """Clear Log clears the errors that are only counts (input errors, discards); the ones
+    still true stay; a count that goes up again shows again."""
     problems = []
-    win.cleared_issues = set()  # (an earlier check cleared the Log)
+    win.counter_baseline = {}  # (an earlier check cleared the Log)
     win._fill_issues()
-    before = [t for t in win.sidebar.problem_texts() if t != "No errors"]
-    if not before:
-        return ["Errors: nothing listed before clearing"]
+    before = win.sidebar.problem_texts()
+    counted = [t for t in before if "input errors" in t or "discards" in t]
+    if not counted:
+        return ["Errors: no counter errors listed before clearing (%s)" % before[:4]]
     win.log_page.clear()
     app.processEvents()
-    after = [t for t in win.sidebar.problem_texts() if t != "No errors"]
-    if after:
-        problems.append("Clear Log left the Errors list: %s" % after[:3])
-    new = {"severity": "error", "text": "SW-MON Port 3: link down (self-test)", "device": None,
-           "switch": None}
-    win.model["issues"].append(new)
+    after = win.sidebar.problem_texts()
+    gone = [t for t in before if t not in after]
+    report["clear_log_errors"] = [len(before), len(after), gone]
+    if sorted(gone) != sorted(counted):
+        problems.append("Clear Log cleared %s, not just the counts %s" % (gone, counted))
+    if not any("VLAN 99" in t for t in after):
+        problems.append("Clear Log hid an error that's still true (the VLAN mismatch)")
+    # The count goes up again: the error is back.
+    issue = next(i for i in win.model["issues"] if "input errors" in i["text"])
+    issue["counter"] = dict(issue["counter"], value=issue["counter"]["value"] + 5)
     win._fill_issues()
-    if win.sidebar.problem_texts() != [new["text"]]:
-        problems.append("after Clear Log a new error doesn't show: %s"
-                        % win.sidebar.problem_texts())
-    win.model["issues"].remove(new)
-    win.cleared_issues = set()
+    if not any("input errors" in t for t in win.sidebar.problem_texts()):
+        problems.append("a cleared count that went up again doesn't show")
+    issue["counter"] = dict(issue["counter"], value=issue["counter"]["value"] - 5)
+    win.counter_baseline = {}
     win._fill_issues()
-    report["clear_log_errors"] = [len(before), after]
     return problems
 
 

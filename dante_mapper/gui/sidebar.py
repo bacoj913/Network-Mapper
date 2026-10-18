@@ -110,7 +110,7 @@ class Sidebar(QTreeWidget):
     def _fill_problems(self, issues):
         section = self.sections["problems"]
         count = sum(1 for i in issues if i["severity"] in ("error", "warning"))
-        section.setText(0, "ERRORS" + ("  (%d)" % count if count else ""))
+        section.setText(0, "ERRORS  (%d)" % count)  # errors and warnings (not notes)
         if not issues:
             item = QTreeWidgetItem(["No errors"])
             item.setIcon(0, self.dot_icon(theme.STATUS["ok"]))
@@ -130,6 +130,7 @@ class Sidebar(QTreeWidget):
 
     def _fill_groups(self, groups):
         section = self.sections["groups"]
+        section.setText(0, "GROUPS  (%d)" % len(groups))
         for name in [ALL] + sorted(groups, key=str.lower):
             count = "" if name == ALL else "  (%d)" % len(groups[name])
             item = QTreeWidgetItem([name + count])
@@ -175,6 +176,7 @@ class Sidebar(QTreeWidget):
     def _fill_switches(self, model):
         section = self.sections["switches"]
         gear = [d for d in model["devices"] if d["kind"] == "network"]
+        section.setText(0, "SWITCHES AND ROUTERS  (%d)" % (len(model["switches"]) + len(gear)))
         for s in sorted(model["switches"], key=lambda s: s["name"].lower()):
             item = QTreeWidgetItem([s["name"]])
             item.setIcon(0, self.dot_icon(theme.STATUS["switch"]))
