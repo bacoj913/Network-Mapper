@@ -243,8 +243,13 @@ class MainWindow(QMainWindow):
         self.selected = None  # ("device"|"hub"|"flow", id)
         self.source = None  # path of an opened map, when showing one
         # Offline mode: changes go to the map on screen (a design), not to the network.
-        # Errors cleared with the Log: hidden from the Errors list while they last.
-        self.cleared_issues = set()
+        # Clear Log: each counter's value then (a switch port's input errors, its discards);
+        # its error shows again only if the count goes up. Problems that are still true stay.
+        try:
+            self.counter_baseline = json.loads(self.settings.value("counter_baseline", "{}")
+                                               or "{}")
+        except ValueError:
+            self.counter_baseline = {}
         self.offline_mode = False
         self.design_dirty = False  # changed since going offline
         self.pending_design = None  # going back online: the design, to compare with the scan
@@ -1663,28 +1668,29 @@ class MainWindow(QMainWindow):
             self._fill_issues()
 
     def _log_cleared(self):
-        """Clear Log clears the Errors list too: what's wrong now is put out of sight (devices
-        that went offline are let go). What's still wrong stays hidden while it lasts; anything
-        new, or anything that clears and comes back, shows again."""
+        """Clear Log clears the errors that are only counts so far (a port's input errors, its
+        discards: switch counters only ever go up). Each comes back if its count rises again.
+        Problems that are still true (a device offline, an unresolved subscription, a VLAN
+        mismatch, a slow port) stay up until they're put right."""
         self._save_event_log()
-        self.offline.clear()
-        self._save_offline()
-        self.cleared_issues = {self._issue_key(i) for i in (self.model or {}).get("issues", [])}
+        for issue in (self.model or {}).get("issues", []):
+            if issue.get("counter"):
+                self.counter_baseline[issue["counter"]["key"]] = issue["counter"]["value"]
+        self.settings.setValue("counter_baseline", json.dumps(self.counter_baseline))
         if self.model:
             self._fill_issues()
 
-    @staticmethod
-    def _issue_key(issue):
-        return (issue.get("severity"), issue.get("text"), issue.get("device"),
-                issue.get("switch"))
+    def _counted_again(self, issue):
+        """False for a counter's error cleared with the Log and not gone up since."""
+        counter = issue.get("counter")
+        if not counter:
+            return True
+        return counter["value"] > self.counter_baseline.get(counter["key"], -1)
 
     def _with_offline(self, model):
-        """The map, its issues led by the devices that went offline (less those cleared with
-        the Log)."""
-        now = {self._issue_key(i) for i in model["issues"]}
-        self.cleared_issues &= now  # a problem that's gone may show again if it comes back
-        issues = self.offline_issues() + [i for i in model["issues"]
-                                          if self._issue_key(i) not in self.cleared_issues]
+        """The map, its issues led by the devices that went offline (less counts cleared with
+        the Log that haven't gone up)."""
+        issues = self.offline_issues() + [i for i in model["issues"] if self._counted_again(i)]
         if not self.prefs.get("show_notes", True):  # Settings > Errors & Log
             issues = [i for i in issues if i["severity"] in ("error", "warning")]
         return dict(model, issues=issues)
