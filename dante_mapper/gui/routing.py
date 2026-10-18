@@ -9,7 +9,7 @@ connect them, and again to disconnect (Dante subscriptions, AVB / Milan stream c
 """
 
 from PySide6.QtCore import QAbstractTableModel, QModelIndex, QPointF, QRect, QRectF, QSize, Qt
-from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen
+from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import (QAbstractItemView, QHeaderView, QStackedWidget,
                                QStyledItemDelegate, QTableView, QVBoxLayout, QWidget)
 
@@ -19,6 +19,7 @@ from .widgets import EmptyState, PageBar, Segmented
 RANK = {"ok": 0, "none": 0, "progress": 1, "warning": 2, "error": 3}
 MARK_ROLE = Qt.UserRole + 1  # (severity, whole device or channel) of a crosspoint, or None
 DEVICE_ROLE = Qt.UserRole + 2  # True on a device's own row or column
+STATUS_ROLE = Qt.UserRole + 3  # a receive channel's problem: (severity, "Unresolved"), or None
 
 
 def natural(text):
@@ -76,7 +77,7 @@ class RoutingModel(QAbstractTableModel):
             for ch in flow["channels"]:
                 self.links[(flow["rx"], ch["rx"], flow["tx"], ch["tx"])] = (
                     "%s ← %s %s: %s" % (ch["rx"], flow["tx_name"], ch["tx"], ch["status"]),
-                    ch["severity"])
+                    ch["severity"], ch["status"])
                 self.extra_tx.setdefault(flow["tx"], set()).add(ch["tx"])
                 self.extra_rx.setdefault(flow["rx"], set()).add(ch["rx"])
 
@@ -159,7 +160,7 @@ class RoutingModel(QAbstractTableModel):
         rx_dev, rx_ch = self.rows[row]
         tx_dev, tx_ch = self.cols[col]
         count, worst, tips = 0, None, []
-        for (r_dev, r_ch, t_dev, t_ch), (text, severity) in self.links.items():
+        for (r_dev, r_ch, t_dev, t_ch), (text, severity, _) in self.links.items():
             if r_dev != rx_dev or t_dev != tx_dev:
                 continue
             if (rx_ch is not None and r_ch != rx_ch) or (tx_ch is not None and t_ch != tx_ch):
@@ -169,6 +170,29 @@ class RoutingModel(QAbstractTableModel):
             if worst is None or RANK.get(severity, 2) > RANK.get(worst, 0):
                 worst = severity
         return count, worst, tips
+
+    def rx_problem(self, dev, channel):
+        """(worst severity, [what's wrong]) of a receiver's channel (or, channel None, of the
+        whole device): only warnings and errors; (None, []) if it's fine."""
+        worst, lines = None, []
+        for (r_dev, r_ch, _, _), (text, severity, _) in self.links.items():
+            if r_dev != dev or (channel is not None and r_ch != channel):
+                continue
+            if RANK.get(severity, 2) < RANK["progress"]:
+                continue
+            lines.append(text)
+            if worst is None or RANK.get(severity, 2) > RANK.get(worst, 0):
+                worst = severity
+        return worst, lines
+
+    def rx_status(self, dev, channel):
+        """A receive channel's problem in a word or two, for its row: "Unresolved", say."""
+        worst = None
+        for (r_dev, r_ch, _, _), (_, severity, status) in self.links.items():
+            if r_dev == dev and r_ch == channel and RANK.get(severity, 2) >= RANK["progress"]:
+                if worst is None or RANK.get(severity, 2) > RANK.get(worst[0], 0):
+                    worst = (severity, status.split(":")[0].strip())
+        return worst
 
     # --- Qt model -----------------------------------------------------------------------
 
@@ -213,6 +237,17 @@ class RoutingModel(QAbstractTableModel):
             return f
         if role == DEVICE_ROLE:
             return channel is None
+        if orientation == Qt.Vertical and role in (Qt.ForegroundRole, Qt.ToolTipRole,
+                                                   STATUS_ROLE):
+            worst, lines = self.rx_problem(dev, channel)
+            if role == Qt.ForegroundRole:  # a receiver with a problem: its row in its colour
+                return status_color(worst) if worst else None
+            if role == STATUS_ROLE:
+                return self.rx_status(dev, channel) if channel is not None else None
+            head = "%s — click to %s its channels" % (
+                self.names.get(dev, dev), "hide" if opened else "show") \
+                if channel is None else "%s %s" % (self.names.get(dev, dev), channel)
+            return head + ("\n" + "\n".join(lines[:12]) if lines else "")
         if role == Qt.ToolTipRole:
             return "%s — click to %s its channels" % (
                 self.names.get(dev, dev), "hide" if opened else "show") \
@@ -306,9 +341,30 @@ class SideHeader(QHeaderView):
         font = model.headerData(index, Qt.Vertical, Qt.FontRole) if model else None
         if font:
             painter.setFont(font)
-        painter.setPen(self.palette().windowText().color())
+        color = model.headerData(index, Qt.Vertical, Qt.ForegroundRole) if model else None
+        painter.setPen(color or self.palette().windowText().color())
         text = str(model.headerData(index, Qt.Vertical) or "") if model else ""
         inner = rect.adjusted(8, 0, -6, 0)
+        status = model.headerData(index, Qt.Vertical, STATUS_ROLE) if model else None
+        if status:  # what's wrong with this channel, at the right: "● Unresolved"
+            severity, word = status
+            small = QFont(painter.font())
+            small.setPointSizeF(small.pointSizeF() * 0.85)
+            metrics = QFontMetrics(small)
+            word = metrics.elidedText(word, Qt.ElideRight, int(inner.width() * 0.55))
+            width = metrics.horizontalAdvance(word)
+            painter.save()
+            painter.setFont(small)
+            painter.setPen(status_color(severity))
+            painter.drawText(QRect(inner.right() - width, inner.top(), width, inner.height()),
+                             Qt.AlignRight | Qt.AlignVCenter, word)
+            painter.setRenderHint(QPainter.Antialiasing)
+            painter.setBrush(status_color(severity))
+            painter.setPen(Qt.NoPen)
+            painter.drawEllipse(QPointF(inner.right() - width - 8, inner.center().y() + 0.5),
+                                3.5, 3.5)
+            painter.restore()
+            inner.setRight(inner.right() - width - 16)
         painter.drawText(inner, Qt.AlignLeft | Qt.AlignVCenter,
                          painter.fontMetrics().elidedText(text, Qt.ElideRight, inner.width()))
         painter.restore()

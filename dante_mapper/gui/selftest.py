@@ -501,6 +501,40 @@ def _try_readable(app, win, report, png):
     return problems
 
 
+def _try_flow_errors(app, win, report, png):
+    """Flows: a receive channel with a problem shows it on its row (in its colour, the problem
+    named), and its device's row too."""
+    problems = []
+    win.tabs.setCurrentIndex(W.PAGES.index("Flows"))
+    app.processEvents()
+    model = win.routing_view.routing
+    fill = next(d["id"] for d in win.model["devices"] if d["name"] == "AMP-FILL")
+    rows = {model.rows[i]: i for i in range(len(model.rows))}
+    if (fill, "In 1") not in rows:
+        model.set_open(Qt.Vertical, fill, True) if hasattr(model, "set_open") else None
+        rows = {model.rows[i]: i for i in range(len(model.rows))}
+    channel, device = rows.get((fill, "In 1")), rows.get((fill, None))
+    if channel is None or device is None:
+        return ["Flows: AMP-FILL In 1 isn't a row (%s)" % sorted(rows)[:5]]
+    status = model.headerData(channel, Qt.Vertical, routing.STATUS_ROLE)
+    color = model.headerData(channel, Qt.Vertical, Qt.ForegroundRole)
+    device_color = model.headerData(device, Qt.Vertical, Qt.ForegroundRole)
+    tip = model.headerData(channel, Qt.Vertical, Qt.ToolTipRole) or ""
+    report["flow_row_status"] = [status, tip]
+    red = QColor(theme.STATUS["error"])
+    if not status or status[0] != "error" or "Unresolved" not in status[1] or color != red \
+            or device_color != red or "transmitter not found" not in tip:
+        problems.append("Flows: AMP-FILL In 1 doesn't show its error (%s, %s)" % (status, tip))
+    ok = rows.get((fill, "In 2"))
+    if ok is not None and model.headerData(ok, Qt.Vertical, Qt.ForegroundRole) is not None:
+        problems.append("Flows: a channel with no problem is coloured")
+    win.routing_view.scrollTo(model.index(max(0, device), 0))
+    app.processEvents()
+    win.grab().save(png.replace(".png", "-flow-errors.png"))
+    win.tabs.setCurrentIndex(0)
+    return problems
+
+
 def _try_settings(app, win, report, png):
     """Settings: every page there; its values take effect; Beta's lock keeps routing and
     cable tests off the network until changing devices is allowed (flashing still works)."""
@@ -1034,6 +1068,7 @@ def run(app, options, png):
         problems += _try_workspaces(app, win, report)
         problems += _try_device_columns(app, win, report, png)
         problems += _try_settings(app, win, report, png)
+        problems += _try_flow_errors(app, win, report, png)
         problems += _try_offline(app, win, report, png)
         win.grab().save(png.replace(".png", "-find.png"))
         win.search_field.clear()
