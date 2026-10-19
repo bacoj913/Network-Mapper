@@ -598,10 +598,11 @@ class MainWindow(QMainWindow):
         # Audio Only hides computers, printers, phones and the like (not the network's gear).
         self.act_audio = a("Audio Only", self._audio_only, "Ctrl+Shift+A", checkable=True,
                            checked=self.settings.value("audio_only", False, type=bool))
-        # Internet: a node under the router with the public address, provider and ping.
+        # Internet (Settings → Map): a node joined to the router with the public address,
+        # provider and ping. In no menu or toolbar (Settings holds it): ⇧⌘I still toggles it.
         self.act_internet = a("Internet", self._internet_toggled, "Ctrl+Shift+I",
                               checkable=True,
-                              checked=self.settings.value("show_internet", True, type=bool))
+                              checked=self.settings.value("show_internet", False, type=bool))
         self.wan = wan.WanWatch()
         self.wan_shown = None  # the Internet node's (title, subtitle) as drawn
         # Link Labels: the ports and speed on the links between switches.
@@ -779,8 +780,7 @@ class MainWindow(QMainWindow):
             m.addAction(act)
         m.addSeparator()
         # What the map shows.
-        for act in (self.act_audio, self.act_internet):
-            m.addAction(act)
+        m.addAction(self.act_audio)  # (the Internet is in Settings → Map, and the toolbar)
         overlays = m.addMenu("Map Overlays")
         for act in (self.act_ports, self.act_traffic, self.act_load, self.act_ping,
                     self.act_cable, self.act_labels):
@@ -796,8 +796,9 @@ class MainWindow(QMainWindow):
         self.toolbar_slot = m.addSeparator()  # Show Toolbar goes here, once there's a toolbar
         # Dark Theme and Vibrant Colours live in Settings → Appearance (set once, not mid-show).
         # Toolbar icons belong on the toolbar, not in the menu.
-        for act in (self.act_audio, self.act_internet, self.act_sidebar):
+        for act in (self.act_audio, self.act_sidebar):
             act.setIconVisibleInMenu(False)
+        self.addAction(self.act_internet)  # its shortcut works with no menu item
         if sys.platform == "darwin":
             self.addAction(self.act_full)  # macOS adds its own Enter Full Screen to View
         else:
@@ -847,7 +848,7 @@ class MainWindow(QMainWindow):
         row.setSpacing(4)
         self.tool_buttons = []
         for act in (self.act_sidebar, None, self.act_settings, self.act_rescan, None,
-                    self.act_audio, self.act_internet, self.act_flash):
+                    self.act_audio, self.act_flash):
             if act is None:
                 row.addSpacing(10)
                 continue
@@ -860,8 +861,6 @@ class MainWindow(QMainWindow):
             button.setObjectName("tool")
             row.addWidget(button)
             self.tool_buttons.append(button)
-            if act is self.act_internet and not self.view.map.gear_nodes:
-                button.hide()  # the original map style has no router node to hang it on
         row.addStretch(1)
         # Middle: the pages, as a segmented control (first / middle / last for rounded ends).
         self.pages = QWidget()
@@ -938,7 +937,6 @@ class MainWindow(QMainWindow):
         self.act_flash.setIcon(icons.icon("flash", text))
         self.act_audio.setIcon(icons.icon("audio", text))
         self.act_internet.setVisible(self.view.map.gear_nodes)  # (not in the original style)
-        self.act_internet.setIcon(icons.icon("globe", text))
         self.act_sidebar.setIcon(icons.icon("sidebar", text))
         for name, button in self.view.zoom_buttons.items():
             button.setIcon(icons.icon(name, text))
@@ -3081,7 +3079,8 @@ class MainWindow(QMainWindow):
         kept under older names before Settings had them all."""
         prefs = dict(settingsdialog.PREFS)
         older = {"dark": "dark", "vibrant": "vibrant", "colorblind": "colorblind",
-                 "audio_only": "audio_only", "link_labels": "show_link_labels",
+                 "audio_only": "audio_only", "show_internet": "show_internet",
+                 "link_labels": "show_link_labels",
                  "network_view": "network_view", "workspace": "workspace"}
         for key, default in settingsdialog.PREFS.items():
             name = older.get(key, "pref_" + key)
@@ -3149,6 +3148,9 @@ class MainWindow(QMainWindow):
         if self.act_audio.isChecked() != bool(p["audio_only"]):
             self.act_audio.setChecked(bool(p["audio_only"]))
             self._audio_only()
+        if self.act_internet.isChecked() != bool(p["show_internet"]):
+            self.act_internet.setChecked(bool(p["show_internet"]))
+            self._internet_toggled()
         if p["network_view"] in self.net_actions:
             self.net_actions[p["network_view"]].setChecked(True)
         if p["workspace"] != self.settings.value("workspace", "Default"):
@@ -3172,6 +3174,7 @@ class MainWindow(QMainWindow):
         p = dict(self.prefs)
         p.update(dark=self.dark, vibrant=self.vibrant, colorblind=self.colorblind,
                  link_labels=self.act_labels.isChecked(), audio_only=self.act_audio.isChecked(),
+                 show_internet=self.act_internet.isChecked(),
                  network_view=self.network_view,
                  workspace=self.settings.value("workspace", "Default"))
         return p

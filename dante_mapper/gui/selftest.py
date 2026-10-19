@@ -1288,8 +1288,9 @@ def _try_network_tools(app, win, report, png):
 
 
 def _try_internet(app, win, report, png):
-    """View → Internet: a node of its own under the router, with the provider, address and
-    response time; clicking it shows them; turned off, it's gone (and remembered)."""
+    """Settings → Map → Internet (off at first): a node of its own joined to the router, with
+    the provider, address and response time; clicking it shows them; turned off, it's gone
+    (and remembered)."""
     problems = []
     if not win.view.map.gear_nodes:  # the original map style has no router node to hang it on
         return [] if not win.act_internet.isVisible() else ["Internet: offered, can't be shown"]
@@ -1304,10 +1305,10 @@ def _try_internet(app, win, report, png):
     router = next(d["id"] for d in win.model["devices"] if d.get("role") == "Router")
     hubs = {h.id: h for h in (win.view.map.layout.hubs if win.view.map.layout else [])}
     hub = hubs.get(W.INTERNET)
-    # The top of the map, with the router hanging from it.
-    if hub is None or hub.parent is not None or hubs.get(router) is None or \
-            hubs[router].parent is not hub:
-        problems.append("Internet: not at the top with the router under it")
+    # The demo's router hangs off SW-FOH (the venue's office network): the Internet hangs
+    # from it there, and the switch tree keeps its shape (layout tests cover the router on top).
+    if hub is None or hubs.get(router) is None or hub.parent is not hubs[router]:
+        problems.append("Internet: not joined to the router")
     win.select("hub", W.INTERNET)
     if not win.details.title.text().startswith("Internet") or \
             "203.0.113.45" not in win.details.body.toPlainText():
@@ -1317,8 +1318,6 @@ def _try_internet(app, win, report, png):
     app.processEvents()
     if W.INTERNET in win.view.map.hubs or win.settings.value("show_internet", type=bool):
         problems.append("Internet: still shown after turning it off")
-    win.act_internet.trigger()  # back on
-    app.processEvents()
     win.select(None, None)
     return problems
 

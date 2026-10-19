@@ -140,7 +140,7 @@ the command line, run as root / administrator.
 ### The toolbar
 
 - **At the left**, icon buttons (hover for their names): **Sidebar**, **Settings**,
-  **Rescan**, **Audio Only**, **Internet** (the globe) and **Flash**.
+  **Rescan**, **Audio Only** and **Flash**.
 - **In the middle**, the seven pages: Network, Devices, Flows, Connections, Clock, Switches,
   Log (Ctrl/⌘ 1–7).
 - **At the right**, the search field (Ctrl/⌘ F). On the map it finds a device; in Devices,
@@ -191,8 +191,8 @@ Details, or the Map Only workspace), what you select shows in a small Details wi
   on a Mac, Set Up / Remove Milan / AVB Access.
 - **Network Tools**: Ping, Traceroute, Look Up Name, Trace Path. See
   [Network Tools](#network-tools).
-- **View**: the pages; Network (Primary / Secondary / Both); zoom; Audio Only, Internet and
-  Map Overlays; the panels, the Errors window, the Dante ↔ Milan Bridge and Show Toolbar;
+- **View**: the pages; Network (Primary / Secondary / Both); zoom; Audio Only and Map
+  Overlays; the panels, the Errors window, the Dante ↔ Milan Bridge and Show Toolbar;
   full screen. How the app looks (theme, colours, text size) is in Settings → Appearance.
 - **Workspace**: your saved layouts. See [Workspaces](#workspaces).
 - **Help**: this page, Keyboard Shortcuts (every shortcut in one list), Report a Problem.
@@ -490,13 +490,15 @@ work.
 
 ## The Internet node
 
-The network's way out, at the top of the map with the router under it on its WAN link. Its
+The network's way out, joined to the router on its WAN link: at the top of the map when the
+router is the top of the network (the usual case); hanging from the router when that sits off
+a switch further down, so the switches keep their shape. Its
 name shows the provider ("Internet · Comcast Cable", say; the demo shows "Demo ISP"); the line
 under it, the public address and response time ("203.0.113.45 · 9 ms"), or "No answer: the
 internet is down".
 
-- Show or hide it with **View → Internet** (⇧⌘I; Ctrl+Shift+I) or the globe in the toolbar.
-  It's remembered, like Audio Only.
+- It's off at first: turn it on in **Settings → Map → Internet**, or with ⇧⌘I
+  (Ctrl+Shift+I). It's remembered.
 - Click it for the details.
 - The address and provider come from **ipinfo.io**, asked once a scan (one HTTPS request;
   nothing about your network is sent). If that fails (a Python without its certificates

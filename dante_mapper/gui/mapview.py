@@ -14,7 +14,8 @@ from . import theme
 from .widgets import Blinker, issue_lines
 
 GIGABIT = 1000
-ZOOMED_OUT = 0.5  # below this scale, text is too small to read: draw the overview instead
+ZOOMED_OUT = 0.25  # below this scale (12 px names drawn 3 px high) they can't be read at
+# all: draw the overview instead
 MIN_ZOOM, MAX_ZOOM = 0.03, 4.0
 MAX_FIT = 1.6  # fitting a small map to the window grows it up to this scale
 FIT_MARGIN = 24  # pixels round the map when it is fitted

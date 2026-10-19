@@ -143,6 +143,33 @@ class LayoutTest(unittest.TestCase):
                          ["Port 10 ↔ Port 10  ·  1 Gb/s", "Port 8  ·  1 Gb/s"] +
                          ["Port 9 ↔ Port 9  ·  1 Gb/s"] * 2)
 
+    def test_internet_on_top_of_the_router(self):
+        """The Internet is the top of the map when the router is the top anyway; when the
+        router hangs off a switch further down, it hangs from the router and the switches
+        keep their shape."""
+        def internet(model, router_id):
+            node = {"id": "__internet", "name": "Internet", "kind": "network",
+                    "role": "Internet", "ips": [], "attachments": [], "macs": []}
+            link = {"a": {"switch": router_id, "if": None, "port": "WAN"},
+                    "b": {"switch": "__internet", "if": None, "port": None}, "speed": None}
+            return dict(model, devices=model["devices"] + [node],
+                        links=model["links"] + [link])
+        # The demo: the router is on an SW-FOH access port.
+        model = topology.build(demo.raw())
+        router = next(d["id"] for d in model["devices"] if d.get("role") == "Router")
+        hubs = {h.id: h for h in layout.build(internet(model, router)).hubs}
+        self.assertIs(hubs["__internet"].parent, hubs[router])
+        top = [h.id for h in layout.build(model).hubs if h.parent is None]
+        self.assertEqual([h.id for h in hubs.values() if h.parent is None], top)
+        # No managed switches: the router is the top, so the Internet goes above it.
+        raw = demo.raw()
+        raw["switches"] = []
+        model = topology.build(raw)
+        router = next(d["id"] for d in model["devices"] if d.get("role") == "Router")
+        hubs = {h.id: h for h in layout.build(internet(model, router)).hubs}
+        self.assertIsNone(hubs["__internet"].parent)
+        self.assertIs(hubs[router].parent, hubs["__internet"])
+
     def test_empty(self):
         """An empty map lays out with nothing in it, without errors."""
         model = topology.build(demo.raw())
