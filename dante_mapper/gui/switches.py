@@ -31,74 +31,42 @@ VLAN_COLUMNS = ["VLAN", "Name", "Untagged ports", "Tagged ports", "IGMP snooping
 STAT_COLUMNS = ["Port", "Connected to", "Unicast in / out", "Multicast in / out",
                 "Broadcast in / out", "Broadcast", "Discards", "Errors"]
 HEALTH_COLUMNS = ["Sensor", "Kind", "Reading", "State"]
-SECTIONS = (("Ports", "Every port: link, VLANs, PoE, cable, errors, and the front panel"),
-            ("Statistics", "Each port's packets by kind, discards and errors (since the switch "
-                           "started)"),
-            ("VLANs", "Every VLAN: its ports, IGMP snooping and querier"),
-            ("Health", "CPU, uptime, temperatures, fans and SFP optics"))
+SECTIONS = (("Ports", "Link, VLANs, PoE, cable, front panel"),
+            ("Statistics", "Packet counts since the switch started"),
+            ("VLANs", "Member ports, IGMP snooping, querier"),
+            ("Health", "CPU, temperatures, fans, SFP light"))
 SENSOR_KIND_TEXT = {"temperature": "Temperature", "fan": "Fan", "optic_rx": "SFP received",
                     "optic_tx": "SFP sent", "voltage": "Voltage", "current": "Current",
                     "power": "Power", "other": "Other"}
 BROADCAST_SHARE = 0.01  # a port taking in more broadcast than this, of all it takes in
 
-# The hover text on each table's column headers.
+# Hover text for the column headers that need it (abbreviations, colours).
 PORT_TIPS = {
-    "Port": "The port's name on the switch. A coloured dot: a problem with it in Errors",
-    "Connected to": "The devices, or other switches (↔), found plugged into this port",
-    "Link": "The port's speed when linked (amber: slower than 1 Gb/s or half duplex, too slow "
-            "for much audio), else Down or Disabled",
-    "Mode": "Access: one VLAN, untagged. Trunk (blue): several VLANs, tagged. LAG: ports "
-            "bundled together as one link",
-    "Native": "The untagged VLAN: the one a device without VLAN settings is on",
-    "Tagged": "The VLANs the port also carries tagged (802.1Q), usually to another switch",
-    "LAG": "Link aggregation: the bundle this port belongs to, or a bundle's member ports",
-    "PoE": "Power over Ethernet: On (powering a device), Off, Searching (nothing drawing "
-           "power), or Fault",
-    "Cable": "The cable tester's last result (Settings → Beta). Amber: open, short, or over "
-             "90 m (Ethernet's limit is 100 m)",
-    "Flow ctl": "Flow control (pause frames), shown only when on. Usually best off for Dante "
-                "and AVB, as pauses delay audio",
-    "Errors": "Packets received damaged, since the switch started. Red: any at all, often a "
-              "bad cable or connector",
-    "Drops": "Packets the switch threw away going out this port, since it started. Amber: "
-             "any at all, often more traffic than the link can carry",
+    "Link": "Amber: under 1 Gb/s or half duplex",
+    "Mode": "Access, Trunk (blue: several VLANs) or LAG",
+    "Native": "Untagged VLAN",
+    "Tagged": "Tagged (802.1Q) VLANs",
+    "LAG": "Link aggregation group",
+    "PoE": "Power over Ethernet",
+    "Cable": "Cable test; amber: fault or over 90 m",
+    "Flow ctl": "Flow control (pause frames)",
+    "Errors": "Bad packets in; red if any",
+    "Drops": "Packets dropped going out; amber if any",
 }
 VLAN_TIPS = {
-    "VLAN": "The VLAN's number (VID)",
-    "Name": "The VLAN's name, as set in the switch",
-    "Untagged ports": "Ports where this VLAN is the native one, sent without a tag",
-    "Tagged ports": "Ports that carry this VLAN with an 802.1Q tag, usually links to other "
-                    "switches",
-    "IGMP snooping": "Whether the switch sends multicast (most Dante and AES67 audio) only to "
-                     "the ports that asked for it. Fast leave: stops at once when a port leaves",
-    "Querier": "The device asking who wants which multicast. Red: snooping is on but there's "
-               "no querier, so multicast audio can stop after a few minutes",
+    "IGMP snooping": "Multicast only to ports that join",
+    "Querier": "Red: snooping on, but no querier",
 }
 STAT_TIPS = {
-    "Port": "The port's name on the switch",
-    "Connected to": "The devices, or other switches (↔), found plugged into this port",
-    "Unicast in / out": "Packets to a single device, received / sent (k = thousand, M = million, "
-                        "G = billion)",
-    "Multicast in / out": "Packets to a group of devices, received / sent: most Dante and AVB "
-                          "audio and clock (PTP)",
-    "Broadcast in / out": "Packets to every device, received / sent (k = thousand, "
-                          "M = million, G = billion)",
-    "Broadcast": "Broadcast as a share of all packets received. Amber: over 1%, which may mean "
-                 "a network loop or a chatty device",
-    "Discards": "Packets thrown away in or out, usually because the port was too busy. Amber: "
-                "any at all",
-    "Errors": "Damaged packets received plus packets that failed to send. Red: any at all, "
-              "often a bad cable",
+    "Unicast in / out": "Received / sent; k, M, G = thousand, million, billion",
+    "Multicast in / out": "Received / sent; k, M, G = thousand, million, billion",
+    "Broadcast in / out": "Received / sent; k, M, G = thousand, million, billion",
+    "Broadcast": "Share of packets in; amber over 1%",
+    "Discards": "Packets dropped in or out; amber if any",
+    "Errors": "Bad packets in or out; red if any",
 }
 HEALTH_TIPS = {
-    "Sensor": "The sensor's name, as the switch reports it",
-    "Kind": "What it measures. SFP received / sent: the light a fibre module takes in / gives "
-            "out",
-    "Reading": "Its value: °C for temperatures, RPM for fans, dBm for light (0 dBm = 1 mW; more "
-               "negative is weaker), V, A or W",
-    "State": "OK, or what's wrong: Fault (red), Hot (over %d °C), Stopped fan, or Weak light "
-             "(under %g dBm, near the end of the fibre's reach)"
-             % (topology.HOT_C, topology.WEAK_RX_DBM),
+    "Reading": "°C, RPM, V, A, W; light in dBm",
 }
 
 
@@ -186,8 +154,6 @@ class SwitchesPage(QWidget):
         top.addWidget(self.picker_label)
         self.picker = QComboBox()
         self.picker.setMinimumContentsLength(24)
-        self.picker.setToolTip("The switch to show. With a redundant network, each switch's "
-                               "network (primary or secondary) is in brackets")
         self.picker.currentIndexChanged.connect(self._picked)
         top.addWidget(self.picker)
         top.addSpacing(10)
@@ -200,8 +166,6 @@ class SwitchesPage(QWidget):
         self.summary = QLabel()  # the switch: model, firmware, address, uptime, … (own line)
         self.summary.setTextFormat(Qt.RichText)
         self.summary.setWordWrap(True)
-        self.summary.setToolTip("The switch: make and model, firmware, address, location, time "
-                                "since it started, IGMP and PoE power used of its budget")
         box.addWidget(self.summary)
 
         self.ports_model = QStandardItemModel()
@@ -480,32 +444,21 @@ class SwitchesPage(QWidget):
                     item.setForeground(self.colors["muted"] if self.colors else Qt.gray)
             if mode == "trunk":
                 values[3].setForeground(QColor(theme.STATUS["info"]))
-                values[3].setToolTip("Trunk: carries several VLANs, tagged")
             sev = problems.get(index)
             if sev:
                 values[0].setIcon(_dot(theme.STATUS[sev]))
-                kind = {"error": "problem", "warning": "warning"}.get(sev, "note")
                 tip = values[0].toolTip()
-                values[0].setToolTip((tip + "\n" if tip else "")
-                                     + "A %s about this port: see Errors" % kind)
+                values[0].setToolTip((tip + "\n" if tip else "") + "Listed in Errors")
             if port.get("in_errors"):
                 values[10].setForeground(QColor(theme.STATUS["error"]))
-                values[10].setToolTip("Damaged packets received since the switch started: "
-                                      "check the cable and connectors")
             if port.get("out_discards"):
                 values[11].setForeground(QColor(theme.STATUS["warning"]))
-                values[11].setToolTip("Packets dropped going out since the switch started: "
-                                      "often more traffic than the link can carry")
             cable = port.get("cable") or {}
             if cable.get("status") in ("open", "short") or (cable.get("max_m") or 0) > 90:
                 values[8].setForeground(QColor(theme.STATUS["warning"]))
-                values[8].setToolTip("A broken (open), shorted or over-long cable: Ethernet "
-                                     "reaches 100 m at most")
             if status == "Up" and (port.get("duplex") == "half" or
                                    (port.get("speed") or 1000) < 1000):
                 values[2].setForeground(QColor(theme.STATUS["warning"]))
-                values[2].setToolTip("Slower than 1 Gb/s or half duplex: check the cable and "
-                                     "both ends' settings")
             self.ports_model.appendRow(values)
 
     def _fill_vlans(self, sw):
@@ -536,8 +489,7 @@ class SwitchesPage(QWidget):
                       _Item(snoop), _Item(querier)]
             if igmp.get("snooping") and querier == "None":
                 values[5].setForeground(QColor(theme.STATUS["error"]))
-                values[5].setToolTip("Snooping with no querier: multicast audio can stop after "
-                                     "a few minutes. Turn the querier on in one switch")
+                values[5].setToolTip("No IGMP querier on this VLAN")
             self.vlans_model.appendRow(values)
 
     def _fill_stats(self, sw):
@@ -571,15 +523,11 @@ class SwitchesPage(QWidget):
                 item.setData(device, Qt.UserRole)
             if share > BROADCAST_SHARE:
                 values[5].setForeground(QColor(theme.STATUS["warning"]))
-                values[5].setToolTip("More broadcast than usual: a loop, or a chatty device?")
+                values[5].setToolTip("Over 1% broadcast")
             if discards:
                 values[6].setForeground(QColor(theme.STATUS["warning"]))
-                values[6].setToolTip("Packets thrown away, usually because the port was too "
-                                     "busy")
             if errors:
                 values[7].setForeground(QColor(theme.STATUS["error"]))
-                values[7].setToolTip("Damaged or failed packets: check the cable and "
-                                     "connectors")
             self.stats_model.appendRow(values)
         self.stats_note.setText(
             "Packets each port has passed since %s started (%s). Audio is mostly multicast; "
@@ -629,13 +577,10 @@ class SwitchesPage(QWidget):
             if severity:
                 for item in (values[2], values[3]):
                     item.setForeground(QColor(theme.STATUS[severity]))
-                values[3].setToolTip({
-                    "Fault": "The switch reports this sensor as failed",
-                    "Hot": "Hotter than %d °C: check the switch's airflow" % topology.HOT_C,
-                    "Stopped": "The fan isn't turning",
-                    "Weak light": "Less light than %g dBm reaching the SFP: a dirty or "
-                                  "damaged fibre, or near the end of its reach"
-                                  % topology.WEAK_RX_DBM}[state])
+                limit = {"Hot": "Over %d °C" % topology.HOT_C,
+                         "Weak light": "Under %g dBm" % topology.WEAK_RX_DBM}.get(state)
+                if limit:
+                    values[3].setToolTip(limit)
                 values[0].setIcon(_dot(theme.STATUS[severity]))
             self.health_model.appendRow(values)
         if not health.get("sensors"):
@@ -728,12 +673,6 @@ class Faceplate(QWidget):
 
     portClicked = Signal(str)  # ifIndex
 
-    # The hover text away from the ports: what the panel and its colours mean.
-    TIP = ("The switch's front panel: odd ports on top, even below. Green: linked at 1 Gb/s or "
-           "more; amber: slower or half duplex; grey: no link; dark: turned off. Red frame: "
-           "input errors; blue bar: trunk; purple bar: LAG; ⚡: powering a device (PoE). Hover "
-           "a port for its details, click it to find it in the table.")
-
     def __init__(self):
         """An empty panel; show_switch() fills it."""
         super().__init__()
@@ -768,7 +707,7 @@ class Faceplate(QWidget):
                 columns = (len(block) + 1) // 2
                 x += columns * (PORT_W + PORT_GAP) + ((columns - 1) // 4) * GROUP_GAP + 26
         self.setMinimumSize(int(max(x, 300)), 30 + 2 * PORT_H + PORT_GAP + 46)
-        self.setToolTip(self.TIP if self.ports else "")
+        self.setToolTip("")
         self.update()
 
     def select(self, index):
@@ -861,6 +800,8 @@ class Faceplate(QWidget):
             self.hover = index
             self.update()
         if entry:
+            # Facts only, in up to three short lines: "Port 5 · AMP-SUB" /
+            # "1 Gb/s · Trunk · VLAN 10 · PoE on" / "1342 input errors".
             _, port, on, _ = entry
             state = {"up": "Up", "slow": "Up", "down": "No link", "off": "Turned off"}[
                 self._state(port)]
@@ -868,33 +809,23 @@ class Faceplate(QWidget):
                 state = L.speed_text(port["speed"]) + (" half duplex" if port.get("duplex")
                                                        == "half" else "")
             native = topology.native_vlan(port)
-            lines = ["<b>%s</b>%s" % (port.get("name"), " · " + port["alias"]
-                                      if port.get("alias") else ""), state]
-            if on:
-                lines.append(", ".join(on))
-            mode = (port.get("mode") or "").capitalize()
-            vlans = " · ".join(x for x in (mode, "VLAN %s" % native if native else "",
-                                           "tagged %s" % vlan_list(port["tagged"])
-                                           if port.get("tagged") else "") if x)
-            if vlans:
-                lines.append(vlans)
-            if port.get("lag"):
-                lines.append("Part of a LAG (ports bundled into one link)")
-            poe = port.get("poe") or {}
-            if poe.get("status") == "delivering power":
-                lines.append("⚡ Powering a device (PoE)")
-            if port.get("cable"):
-                lines.append("Cable: %s" % topology.cable_text(port["cable"]))
-            if port.get("in_errors"):
-                lines.append("<span style='color:%s'>%d input errors (damaged packets "
-                             "received)</span>" % (theme.STATUS["error"], port["in_errors"]))
-            if port.get("out_discards"):
-                lines.append("<span style='color:%s'>%d packets dropped going out</span>" % (
-                    theme.STATUS["warning"], port["out_discards"]))
-            lines.append("<i>Click to find it in the table</i>")
-            self.setToolTip("<br>".join(lines))
+            alias = [port["alias"]] if port.get("alias") else []
+            first = [port.get("name") or ""] + (on or alias)
+            mode = port.get("mode") or ""
+            second = [state, "LAG" if mode == "lag" else mode.capitalize(),
+                      "VLAN %s" % native if native else "",
+                      "tagged %s" % vlan_list(port["tagged"]) if port.get("tagged") else "",
+                      "LAG" if port.get("lag") and mode != "lag" else "",
+                      "PoE on" if (port.get("poe") or {}).get("status") == "delivering power"
+                      else ""]
+            third = ["%d input errors" % port["in_errors"] if port.get("in_errors") else "",
+                     "%d dropped" % port["out_discards"] if port.get("out_discards") else "",
+                     "cable %s" % topology.cable_text(port["cable"]) if port.get("cable")
+                     else ""]
+            lines = [" · ".join(x for x in part if x) for part in (first, second, third)]
+            self.setToolTip("\n".join(x for x in lines if x))
         else:
-            self.setToolTip(self.TIP if self.ports else "")
+            self.setToolTip("")
 
     def leaveEvent(self, _event):
         """Nothing under the mouse now: drop the hover highlight."""

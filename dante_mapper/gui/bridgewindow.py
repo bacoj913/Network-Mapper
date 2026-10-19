@@ -51,19 +51,10 @@ class BridgeWindow(QDialog):
             box.setSingleStep(B.config.CHANNELS_PER_STREAM)
             box.setSuffix(" channels")
         self.multicast = QLineEdit()
-        self.name.setToolTip("The name the bridge shows as on both networks: in Dante "
-                             "Controller and in Milan / AVB controllers")
-        self.rate.setToolTip("The sample rate both sides run at; every bridged device must use "
-                             "it too")
-        self.to_milan.setToolTip("How many Dante channels to pass to Milan, in streams of %d "
-                                 "(up to %d)" % (B.config.CHANNELS_PER_STREAM,
-                                                 B.config.MAX_CHANNELS))
-        self.to_dante.setToolTip("How many Milan channels to pass to Dante, in streams of %d "
-                                 "(up to %d)" % (B.config.CHANNELS_PER_STREAM,
-                                                 B.config.MAX_CHANNELS))
-        self.multicast.setToolTip("The multicast address of the first AES67 stream sent to "
-                                  "Dante (in 239.69.x.x, Dante's AES67 range); each further "
-                                  "stream takes the next address")
+        self.name.setToolTip("Shown in Dante Controller and Milan controllers")
+        self.to_milan.setToolTip("In streams of %d channels" % B.config.CHANNELS_PER_STREAM)
+        self.to_dante.setToolTip("In streams of %d channels" % B.config.CHANNELS_PER_STREAM)
+        self.multicast.setToolTip("First AES67 stream's address (239.69.x.x)")
         form = QFormLayout()
         form.addRow("Bridge name", self.name)
         form.addRow("Sample rate", self.rate)
@@ -76,40 +67,24 @@ class BridgeWindow(QDialog):
             box.valueChanged.connect(self._edited)
         self.rate.currentIndexChanged.connect(self._edited)
         self.checklist = QTextBrowser()
-        self.checklist.setToolTip("What the bridge needs before it can start. ● green: ready; "
-                                  "● amber: worth a look; ✕ red: to put right; ○ grey: still "
-                                  "to be built")
+        self.checklist.setToolTip("● ready, ● check, ✕ to fix, ○ still to come")
         self.channels = QTableWidget(0, 3)
         self.channels.setHorizontalHeaderLabels(["Channel", "From", "To"])
-        for column, tip in enumerate((
-                "Which way the channel goes, and its number on the bridge",
-                "Where its audio comes from: a Dante (AES67) or Milan stream's channel",
-                "Where it goes: a Milan or Dante (AES67) stream's channel")):
-            self.channels.horizontalHeaderItem(column).setToolTip(tip)
         self.channels.verticalHeader().hide()
         self.channels.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
         self.channels.setEditTriggers(QTableWidget.NoEditTriggers)
         self.announce = QTextBrowser()
-        self.announce.setToolTip("What the bridge will tell each network about itself: SDP "
-                                 "stream descriptions over SAP for Dante, an AVB entity for "
-                                 "Milan")
         self.tabs = QTabWidget()
         self.tabs.setDocumentMode(True)
         self.tabs.addTab(self.checklist, "Readiness")
         self.tabs.addTab(self.channels, "Channels")
         self.tabs.addTab(self.announce, "What It Announces")
-        for index, tip in enumerate(("What the bridge needs before it can start",
-                                     "Every channel the bridge carries, each way",
-                                     "The stream descriptions it will send each network")):
-            self.tabs.setTabToolTip(index, tip)
         self.start = QPushButton("Start Bridge")
         self.start.setEnabled(False)
-        self.start.setToolTip("Start bridging (off until everything in Readiness is ready)")
         self.start.clicked.connect(self._start)
         self.status = QLabel()
         self.status.setWordWrap(True)
         close = QPushButton("Close")
-        close.setToolTip("Close this window; the bridge's settings are kept")
         close.clicked.connect(self.close)
         bottom = QHBoxLayout()
         bottom.addWidget(self.status, 1)
@@ -188,8 +163,8 @@ class BridgeWindow(QDialog):
             "%d to put right, %d still to be built" % (blocked, todo) if blocked else
             "Still to be built: %d parts (see the checklist)" % todo if todo else "Ready")
         self.start.setEnabled(B.readiness.can_start(results))
-        self.start.setToolTip("; ".join(c["title"] for c in B.readiness.blocking(results)) or
-                              "Start bridging")
+        # Start's tip: what's still in the way, if anything.
+        self.start.setToolTip("; ".join(c["title"] for c in B.readiness.blocking(results)))
         # Channels.
         cmap = self.bridge.config.channel_map()
         self.channels.setRowCount(len(cmap))

@@ -87,7 +87,7 @@ class HubItem(QGraphicsItem):
         else:
             kind = (data.get("role") or "Network device") if hub.gear is not None else "Switch"
             lines.append(_esc(" · ".join(x for x in (kind, data.get("ip")) if x)))
-        if data.get("descr"):
+        if data.get("descr") and data["descr"] != data.get("role"):
             lines.append(_esc(data["descr"]))
         if self.gm:
             lines.append("★ gPTP grandmaster")

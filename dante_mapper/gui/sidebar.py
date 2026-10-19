@@ -27,17 +27,7 @@ SECTIONS = ("problems", "groups", "devices", "switches")
 TITLES = {"problems": "Errors", "groups": "Groups", "devices": "Devices",
           "switches": "Switches and Routers"}
 ALL = "All Devices"
-SECTION_TIPS = {
-    "problems": "What's wrong now: red for an error (it stops audio), amber for a warning. "
-                "Click one to go to it, double-click for the Errors window, right-click for "
-                "more. Click this heading to fold the list away.",
-    "groups": "Your quick-select groups: pick one and every page shows only its devices "
-              "(All Devices shows them all). Right-click to make or change groups.",
-    "devices": "Every device, by type; the dot is its kind's colour, or flashes red or amber "
-               "when it has a problem. Click one to find it on the map.",
-    "switches": "The managed switches (click one for its ports and VLANs) and the routers, "
-                "access points and other network devices.",
-}
+SECTION_TIPS = {"problems": "Errors (red) and warnings (amber)"}
 
 
 class Sidebar(QTreeWidget):
@@ -97,7 +87,7 @@ class Sidebar(QTreeWidget):
             item.setFlags(Qt.ItemIsEnabled)
             item.setForeground(0, QBrush(QColor(theme.STATUS["other"])))
             item.setChildIndicatorPolicy(QTreeWidgetItem.ShowIndicator)
-            item.setToolTip(0, SECTION_TIPS[key])
+            item.setToolTip(0, SECTION_TIPS.get(key, ""))
             self.addTopLevelItem(item)
             self.sections[key] = item
         self.setRootIsDecorated(True)
@@ -132,7 +122,6 @@ class Sidebar(QTreeWidget):
         section.setText(0, "ERRORS  (%d)" % count)  # errors and warnings (not notes)
         if not issues:
             item = QTreeWidgetItem(["No errors"])
-            item.setToolTip(0, "The last scan found nothing wrong.")
             item.setIcon(0, self.dot_icon(theme.STATUS["ok"]))
             item.setData(0, KIND_ROLE, "issue")
             section.addChild(item)
@@ -141,9 +130,7 @@ class Sidebar(QTreeWidget):
             item = QTreeWidgetItem([issue["text"]])
             item.setIcon(0, self.dot_icon(color))
             item.setForeground(0, QBrush(QColor(color)))
-            item.setToolTip(0, "%s<br><small>Click to go to it; double-click for the "
-                            "Errors window; right-click to copy it or show it in the "
-                            "log.</small>" % issue_lines([issue]))
+            item.setToolTip(0, issue_lines([issue]))  # in full, however narrow the sidebar
             item.setData(0, KIND_ROLE, "issue")
             item.setData(0, ID_ROLE, issue.get("device"))
             item.setData(0, SWITCH_ROLE, issue.get("switch"))
@@ -160,12 +147,6 @@ class Sidebar(QTreeWidget):
             item = QTreeWidgetItem([name + count])
             item.setData(0, KIND_ROLE, "group")
             item.setData(0, ID_ROLE, None if name == ALL else name)
-            if name == ALL:
-                item.setToolTip(0, "Show every device on every page.")
-            else:
-                size = len(groups[name])
-                item.setToolTip(0, "Show only the %d device%s in %s on every page; right-click "
-                                "to change the group." % (size, "" if size == 1 else "s", name))
             if (name == ALL and self.group is None) or name == self.group:
                 f = item.font(0)
                 f.setBold(True)
@@ -188,7 +169,6 @@ class Sidebar(QTreeWidget):
             folder.setData(0, KIND_ROLE, "section")
             folder.setData(0, ID_ROLE, "devices/" + kind)
             folder.setFlags(Qt.ItemIsEnabled)
-            folder.setToolTip(0, "%s: click to fold or unfold the list." % kind)
             section.addChild(folder)
             for d in sorted(by_type[kind], key=lambda d: natural_key(d["name"])):
                 item = QTreeWidgetItem([d["name"]])
@@ -200,9 +180,7 @@ class Sidebar(QTreeWidget):
                 about = "  ·  ".join(x for x in (
                     d["name"], d.get("role"), ", ".join(d.get("ips") or [])) if x)
                 mine = self.issues.get(d["id"])
-                item.setToolTip(0, about + ("<br>" + issue_lines(mine) if mine else "") +
-                                "<br><small>Click to find it on the map; right-click for "
-                                "more.</small>")
+                item.setToolTip(0, about + ("<br>" + issue_lines(mine) if mine else ""))
                 item.setData(0, KIND_ROLE, "device")
                 item.setData(0, ID_ROLE, d["id"])
                 folder.addChild(item)
@@ -217,17 +195,14 @@ class Sidebar(QTreeWidget):
         for s in sorted(model["switches"], key=lambda s: natural_key(s["name"])):
             item = QTreeWidgetItem([s["name"]])
             item.setIcon(0, self.dot_icon(theme.STATUS["switch"]))
-            item.setToolTip(0, "%s  ·  %s<br><small>Click for its ports and VLANs.</small>"
-                            % (s["name"], s.get("ip") or ""))
+            item.setToolTip(0, "  ·  ".join(x for x in (s["name"], s.get("ip")) if x))
             item.setData(0, KIND_ROLE, "switch")
             item.setData(0, ID_ROLE, s["id"])
             section.addChild(item)
         for d in sorted(gear, key=lambda d: natural_key(d["name"])):
             item = QTreeWidgetItem([d["name"]])
             item.setIcon(0, self.dot_icon(theme.STATUS[theme.gear_color_key(d.get("role"))]))
-            item.setToolTip(0, "%s  ·  %s<br><small>Click to find it on the map; "
-                            "right-click for more.</small>"
-                            % (d["name"], d.get("role") or "Network device"))
+            item.setToolTip(0, "%s  ·  %s" % (d["name"], d.get("role") or "Network device"))
             item.setData(0, KIND_ROLE, "device")
             item.setData(0, ID_ROLE, d["id"])
             section.addChild(item)

@@ -50,32 +50,22 @@ class AddDeviceDialog(QDialog):
         for p in PRESETS:
             self.preset.addItem(p[0])
         self.preset.currentIndexChanged.connect(self._preset)
-        self.preset.setToolTip("Pick common gear to fill in its maker, model, protocol and "
-                               "channels at once (you can still change them), or Custom")
+        self.preset.setToolTip("Fills in maker, model and channels")
         self.name = QLineEdit(self._free_name("DEVICE"))
         self.protocol = QComboBox()
         self.protocol.addItems(list(offline.PROTOCOLS))
         self.protocol.currentTextChanged.connect(self._protocol)
-        self.name.setToolTip("The device's name on the map; it must not be one already in the "
-                             "design")
-        self.protocol.setToolTip("How it carries audio: Dante (channels) or AVB / Milan "
-                                 "(streams)")
         self.maker = QComboBox()
         self.maker.setEditable(True)
         self.maker.addItems([""] + MAKERS)
-        self.maker.setToolTip("Who makes it: pick one, or type any other (optional)")
+        self.maker.setToolTip("Optional")
         self.model_name = QLineEdit()
         self.model_name.setPlaceholderText("CL5, LA12X, …")
-        self.model_name.setToolTip("Its model, as the maker names it (optional)")
         self.tx, self.rx = QSpinBox(), QSpinBox()
         for box in (self.tx, self.rx):
             box.setRange(0, 512)
         self.tx.setValue(2)
         self.rx.setValue(2)
-        self.tx.setToolTip("How many channels it sends (Dante), or streams it sends as a "
-                           "talker (AVB / Milan)")
-        self.rx.setToolTip("How many channels it receives (Dante), or streams it receives as "
-                           "a listener (AVB / Milan)")
         self.switch = QComboBox()
         self.switch.addItem("Not on a switch yet", None)
         for s in sorted(model["switches"], key=lambda s: natural_key(s["name"])):
@@ -86,8 +76,6 @@ class AddDeviceDialog(QDialog):
         self.port.setRange(1, 128)
         self.port.setSpecialValueText("—")
         self.switch.currentIndexChanged.connect(self._switch)
-        self.switch.setToolTip("The switch it plugs into on the map, or none yet")
-        self.port.setToolTip("The switch port it plugs into (only with a switch picked)")
         form = QFormLayout()
         form.addRow("Device", self.preset)
         form.addRow("Name", self.name)
@@ -104,8 +92,6 @@ class AddDeviceDialog(QDialog):
         self.error.hide()
         buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         buttons.button(QDialogButtonBox.Ok).setText("Add")
-        buttons.button(QDialogButtonBox.Ok).setToolTip("Add the device to the design")
-        buttons.button(QDialogButtonBox.Cancel).setToolTip("Close without adding anything")
         buttons.accepted.connect(self._add)
         buttons.rejected.connect(self.reject)
         box = QVBoxLayout(self)
@@ -174,23 +160,18 @@ class CompareDialog(QDialog):
         self.result = result
         self.choice = None
         text = QTextBrowser()
-        text.setToolTip("How the design differs from the network as scanned now")
         lines = offline.summary(result)
         text.setHtml("<p>%s, compared with the network as scanned now:</p><ul>%s</ul>" % (
             html.escape(name), "".join("<li>%s</li>" % html.escape(line) for line in lines)))
         apply = QPushButton("Send the Design's Routing")
         apply.setDefault(True)
         apply.setEnabled(bool(result["routing"]) and allowed)
-        apply.setToolTip("Connect and clear channels and streams so the network's routing "
-                         "matches the design (devices that aren't on the network are skipped)"
-                         if allowed else "Routing changes are off: Settings → Beta → Change "
-                         "routing on the network")
+        if not allowed:
+            apply.setToolTip("Turn on in Settings → Beta → Routing")
         apply.clicked.connect(lambda: self._done("apply"))
         back = QPushButton("Back to the Design")
-        back.setToolTip("Work offline on the design again")
         back.clicked.connect(lambda: self._done("back"))
         keep = QPushButton("Keep the Network as It Is")
-        keep.setToolTip("Go back online without changing the network's routing")
         keep.clicked.connect(lambda: self._done("keep"))
         buttons = QDialogButtonBox()
         buttons.addButton(apply, QDialogButtonBox.AcceptRole)

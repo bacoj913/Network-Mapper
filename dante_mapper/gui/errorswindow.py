@@ -32,20 +32,11 @@ class ErrorsWindow(QDialog):
         self.list = QTextBrowser()
         self.list.setOpenLinks(False)
         self.list.anchorClicked.connect(self._go)
-        self.list.setToolTip("Every problem on the network now, worst first: errors in red, "
-                             "warnings in amber, notes uncoloured. Click a device or switch's "
-                             "name to go to it")
         self.lines = []  # the problems as text, for Copy All
         self.summary = QLabel()
-        self.summary.setToolTip("How many errors (red: something's wrong) and warnings (amber: "
-                                "worth a look) the network has now")
         log = QPushButton("Show in Log")
-        log.setToolTip("Go to the Log page, showing only errors and warnings, with when "
-                       "each happened")
         log.clicked.connect(self.showInLog)
         copy = QPushButton("Copy All")
-        copy.setToolTip("Copy every problem to the clipboard: severity, where and the problem, "
-                        "a line each, separated by tabs (pastes into a spreadsheet)")
         copy.clicked.connect(self._copy)
         bar = QHBoxLayout()
         bar.addWidget(self.summary)

@@ -22,19 +22,11 @@ from .widgets import EmptyState, empty_model
 
 COLUMNS = ["Device", "Protocol", "Role", "Domain", "Leader / grandmaster", "Sample rate",
            "Media clock"]
-# What each column means, on hover over its heading.
-COLUMN_TIPS = [
-    "The device's name. Click a row for its details.",
-    "Its clock protocol: Dante uses PTP (v1, or v2 on newer devices); Milan / AVB uses gPTP.",
-    "★ Leader: the clock the rest of its domain keeps time by (gold). Follower: it follows "
-    "its domain's leader or grandmaster.",
-    "The clock domain: devices only follow a leader in the same domain.",
-    "The leader (Dante) or gPTP grandmaster (Milan / AVB) this device follows.",
-    "The sample rate it runs at. Amber: not the rate most Dante devices use, so audio between "
-    "them won't pass.",
-    "Milan / AVB only: whether its media clock is locked to the stream it recovers time from. "
-    "Green: Locked; red: Unlocked (audio may click or drop out).",
-]
+# Hover text for the headings that need it (the others say what they are).
+COLUMN_TIPS = {2: "★ Leader: the clock its domain follows",
+               3: "PTP / gPTP clock domain",
+               5: "Amber: not the rate most devices use",
+               6: "Milan / AVB media clock lock"}
 SORT_ROLE = Qt.UserRole + 1
 CLOCK_WORDS = re.compile(r"clock|leader|grandmaster|PTP|Hz\b|sample rate|locked", re.I)
 
@@ -73,8 +65,6 @@ class ClockPage(QWidget):
         self.problems = QLabel()
         self.problems.setWordWrap(True)
         self.problems.setTextFormat(Qt.RichText)
-        self.problems.setToolTip("The scan's clock problems, in their colours: red for an "
-                                 "error, amber for a warning.")
         self.table_model = QStandardItemModel()
         proxy = QSortFilterProxyModel()
         proxy.setSortRole(SORT_ROLE)
@@ -120,7 +110,7 @@ class ClockPage(QWidget):
                 widget.deleteLater()
         empty_model(self.table_model)
         self.table_model.setHorizontalHeaderLabels(COLUMNS)
-        for i, tip in enumerate(COLUMN_TIPS):  # (set again with the labels on every fill)
+        for i, tip in COLUMN_TIPS.items():  # (set again with the labels on every fill)
             self.table_model.setHeaderData(i, Qt.Horizontal, tip, Qt.ToolTipRole)
         if not devices:
             self.problems.clear()
@@ -157,10 +147,7 @@ class ClockPage(QWidget):
                 text = ", ".join(_rate(r) for r in mine)
                 lines.append(self._bad(text, "warning") if len(mine) > 1 else text)
             self._card("Dante · PTP v%s · domain %s" % (version or "?", domain or "default"),
-                       lines, "Dante devices on PTP v%s, domain %s: the leader they all keep "
-                       "time by, how many follow it, and the sample rates they use (amber "
-                       "when they differ). Red: no leader, or more than one."
-                       % (version or "?", domain or "default"))
+                       lines)
 
         # Milan / AVB: a card per gPTP domain.
         for g in clock.get("gptp") or []:
@@ -178,10 +165,7 @@ class ClockPage(QWidget):
             if counted:
                 text = "%d of %d media clocks locked" % (len(locked), len(counted))
                 lines.append(text if len(locked) == len(counted) else self._bad(text, "error"))
-            self._card("Milan / AVB · gPTP · domain %s" % g.get("domain", 0), lines,
-                       "Milan / AVB devices on gPTP domain %s: the grandmaster clock they "
-                       "follow (often an AVB switch), how many follow it, and how many media "
-                       "clocks are locked to it (red when some aren't)." % g.get("domain", 0))
+            self._card("Milan / AVB · gPTP · domain %s" % g.get("domain", 0), lines)
         self.cards.addStretch(1)
 
         # The clock problems, in their colours.
@@ -219,19 +203,14 @@ class ClockPage(QWidget):
             ]
             for item in row:
                 item.setData(d["id"], Qt.UserRole)
-            row[2].setToolTip("The clock its whole domain keeps time by" if leader else
-                              "It keeps time by its domain's leader or grandmaster")
             if leader:
                 row[2].setForeground(QColor(theme.STATUS["leader"]))
                 row[2].setFont(bold)
             if usual and d.get("sample_rate") and d["sample_rate"] != usual:
                 row[5].setForeground(QColor(theme.STATUS["warning"]))
-                row[5].setToolTip("Not the %s most Dante devices here use: audio between "
-                                  "them won't pass" % _rate(usual))
+                row[5].setToolTip("Most devices: %s" % _rate(usual))
             if media == "Unlocked":
                 row[6].setForeground(QColor(theme.STATUS["error"]))
-                row[6].setToolTip("Its media clock isn't locked: its audio may click or drop "
-                                  "out")
             elif media == "Locked":
                 row[6].setForeground(QColor(theme.STATUS["ok"]))
             self.table_model.appendRow(row)
@@ -255,9 +234,8 @@ class ClockPage(QWidget):
         return "<span style='color:%s'>%s</span>" % (theme.STATUS.get(severity, "#888"),
                                                      _esc(text))
 
-    def _card(self, title, lines, tip=""):
-        """Add a domain's card: `title` in small capitals over `lines` (rich text), with
-        `tip` as its hover text."""
+    def _card(self, title, lines):
+        """Add a domain's card: `title` in small capitals over `lines` (rich text)."""
         card = QFrame()
         card.setObjectName("clockCard")
         card.setStyleSheet("QFrame#clockCard { background: %s; border: 1px solid %s; "
@@ -274,5 +252,4 @@ class ClockPage(QWidget):
         body.setStyleSheet("border: none; font-size: 14px;")
         grid.addWidget(body, 1, 0)
         card.setMinimumWidth(260)
-        card.setToolTip(tip)
         self.cards.addWidget(card)

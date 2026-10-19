@@ -23,17 +23,6 @@ SHOW = (("All Events", ("error", "warning", "info", "ok")),
 TINT = {"error": 46, "warning": 30}  # row tint (alpha of the severity colour)
 COLOURED = ("error", "warning")  # the lines drawn in their severity's colour
 COLUMNS = ["Time", "Severity", "Source", "Event"]
-COLUMN_TIPS = [
-    "When it happened (newest first).",
-    "Error (red: it stops audio), Warning (amber: audio still flows), Info, or Cleared (a "
-    "problem that has gone).",
-    "The device or switch (and port) it's about.",
-    "What happened. Click a row to go to its device or switch.",
-]
-SEVERITY_TIPS = {"error": "Error: it stops audio (red)",
-                 "warning": "Warning: something to look at; audio still flows (amber)",
-                 "info": "Info: something that happened",
-                 "ok": "Cleared: a problem that has gone"}
 
 
 def severity_color(severity):
@@ -84,8 +73,6 @@ class LogPage(QWidget):
         self.entries = []
         self.model = QStandardItemModel(0, 4)
         self.model.setHorizontalHeaderLabels(COLUMNS)
-        for i, tip in enumerate(COLUMN_TIPS):
-            self.model.setHeaderData(i, Qt.Horizontal, tip, Qt.ToolTipRole)
         self.proxy = LogFilter()
         self.proxy.setSourceModel(self.model)
 
@@ -95,24 +82,17 @@ class LogPage(QWidget):
         self.show_box = QComboBox()
         for text, _ in SHOW:
             self.show_box.addItem(text)
-        self.show_box.setToolTip("Which events to list: all of them, only errors and "
-                                 "warnings, or only errors.")
         self.show_box.currentIndexChanged.connect(
             lambda i: (self.proxy.set_shown(SHOW[i][1]), self._count()))
         bar.addWidget(self.show_box)
         self.counts = QLabel()
-        self.counts.setToolTip("How many errors (red) and warnings (amber) the log holds, how "
-                               "many entries in all, and how many the filters show.")
         bar.addWidget(self.counts)
         bar.addStretch(1)
         export = QPushButton("Export…")
-        export.setToolTip("Save the entries shown (after the filters), oldest first, to an "
-                          "Excel or CSV file.")
+        export.setToolTip("Save what's shown to Excel or CSV")
         export.clicked.connect(self.export)
         bar.addWidget(export)
         clear = QPushButton("Clear")
-        clear.setToolTip("Empty the log. Problems that are still true (a device offline, say) "
-                         "stay in the Errors list until they're put right.")
         clear.clicked.connect(self.clear)
         bar.addWidget(clear)
 
@@ -193,13 +173,7 @@ class LogPage(QWidget):
             item.setData(severity, SEVERITY_ROLE)
             item.setData(e, Qt.UserRole + 4)
             item.setData((e.get("device"), e.get("switch")), Qt.UserRole)
-            if column == 1:
-                tip = SEVERITY_TIPS.get(severity, value)
-            else:
-                tip = e["text"] if column == 3 else value
-            if e.get("device") or e.get("switch"):
-                tip += "\nClick to go to it."
-            item.setToolTip(tip)
+            item.setToolTip(e["text"] if column == 3 else value)
             if severity in COLOURED:  # the whole line, time to event, in its colour
                 item.setForeground(QBrush(color))
                 if column == 1:

@@ -23,17 +23,12 @@ class ToolsWindow(QDialog):
         self.text.setPlaceholderText("Ping, Traceroute, Look Up Name and Trace Path show their "
                                      "results here: Network Tools menu, or right-click a "
                                      "device.")
-        self.text.setToolTip("Each tool's results, with the time it ran; the newest at the "
-                             "bottom")
         copy = QPushButton("Copy")
-        copy.setToolTip("Copy every result here to the clipboard, as text")
         copy.clicked.connect(lambda: QGuiApplication.clipboard().setText(
             self.text.toPlainText()))
         clear = QPushButton("Clear")
-        clear.setToolTip("Clear the results")
         clear.clicked.connect(self.text.clear)
         close = QPushButton("Close")
-        close.setToolTip("Close the window; its results stay for next time")
         close.clicked.connect(self.close)
         buttons = QHBoxLayout()
         buttons.addWidget(copy)

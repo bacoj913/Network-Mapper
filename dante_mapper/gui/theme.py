@@ -198,7 +198,8 @@ QWidget { color: %(text)s; }
 QMainWindow, QDialog { background: %(window)s; }
 QMainWindow::separator { background: %(border)s; width: 1px; height: 1px; }
 QToolTip { background: %(tip_bg)s; color: %(tip_text)s; border: 1px solid %(tip_border)s;
-           border-radius: 3px; padding: 3px 6px; font-size: 12px; font-weight: normal; }
+           border-radius: 2px; padding: 1px 4px; margin: 0px; font-size: 12px;
+           font-weight: normal; }
 
 QPushButton { background: %(panel)s; border: 1px solid %(border)s; border-radius: 6px;
               padding: 4px 14px; min-height: 18px; }
