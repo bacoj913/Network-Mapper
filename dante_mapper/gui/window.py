@@ -603,7 +603,7 @@ class MainWindow(QMainWindow):
                               checkable=True,
                               checked=self.settings.value("show_internet", True, type=bool))
         self.wan = wan.WanWatch()
-        self.wan_shown = None  # the Internet node's subtitle as drawn
+        self.wan_shown = None  # the Internet node's (title, subtitle) as drawn
         # Link Labels: the ports and speed on the links between switches.
         self.act_labels = a("Link Labels", self._redraw, checkable=True,
                             checked=self.settings.value("show_link_labels", False, type=bool))
@@ -2508,12 +2508,16 @@ class MainWindow(QMainWindow):
             return {}
         return self.wan.state()
 
+    def _internet_title(self, state):
+        """The Internet node's name, with the provider: "Internet · Venue Fibre"."""
+        return "Internet · %s" % state["isp"] if state.get("isp") else "Internet"
+
     def _internet_subtitle(self, state):
-        """The Internet node's line under its name: provider, public address and response
-        time, or that it's down."""
+        """The Internet node's line under its name: public address and response time, or
+        that it's down."""
         if state.get("up") is False:
             return "No answer: the internet is down"
-        parts = [state.get("isp"), state.get("ip")]
+        parts = [state.get("ip")]
         if state.get("ms") is not None:
             parts.append("%.0f ms" % state["ms"] + (" · %d%% lost" % round(state["loss"] * 100)
                                                     if state.get("loss") else ""))
@@ -2530,10 +2534,11 @@ class MainWindow(QMainWindow):
         if router is None:
             return model
         state = self._internet_state()
-        self.wan_shown = self._internet_subtitle(state)
-        node = {"id": INTERNET, "name": "Internet", "kind": "network", "role": "Internet",
+        self.wan_shown = (self._internet_title(state), self._internet_subtitle(state))
+        node = {"id": INTERNET, "name": self.wan_shown[0], "kind": "network",
+                "role": "Internet",
                 "ips": [state["ip"]] if state.get("ip") else [], "attachments": [], "macs": [],
-                "subtitle": self.wan_shown,
+                "subtitle": self.wan_shown[1],
                 "descr": "This network's way out, through %s" % router["name"]}
         link = {"a": {"switch": router["id"], "if": None, "port": "WAN"},
                 "b": {"switch": INTERNET, "if": None, "port": None}, "speed": None,
@@ -2568,10 +2573,11 @@ class MainWindow(QMainWindow):
         item = self.view.map.hubs.get(INTERNET)
         if item is None:
             return
-        subtitle = self._internet_subtitle(self._internet_state())
-        if subtitle != self.wan_shown:
-            self.wan_shown = subtitle
-            item.subtitle = subtitle
+        state = self._internet_state()
+        shown = (self._internet_title(state), self._internet_subtitle(state))
+        if shown != self.wan_shown:  # the provider arrives a moment after the map
+            self.wan_shown = shown
+            item.title, item.subtitle = shown
             item.update()
 
     def _internet_html(self):
@@ -3667,6 +3673,13 @@ class CalmStyle(QProxyStyle):
         if hint == QStyle.SH_ToolTip_FallAsleepDelay:
             return 600
         return super().styleHint(hint, option, widget, data)
+
+    def pixelMetric(self, metric, option=None, widget=None):
+        """No extra frame round a tooltip's text (its padding is in the style sheet), so the
+        box sits close to its words; everything else as Fusion has it."""
+        if metric == QStyle.PM_ToolTipLabelFrameWidth:
+            return 0
+        return super().pixelMetric(metric, option, widget)
 
 
 def render_scene(scene, scale=1.0):

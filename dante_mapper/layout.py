@@ -246,7 +246,10 @@ def build(model, show_other=True, aspect=TARGET_ASPECT):
         # The centre is the hub with the smallest eccentricity (fewest hops to the farthest
         # hub), then the most links. After that the clock leader, then the router
         # (ahead of how full a hub is, so hiding devices with Audio Only doesn't move the top).
-        center = min(group, key=lambda i: (max(distances(i).values()), -len(adj[i]),
+        # The Internet (View → Internet), when it's shown, is always the top: a network
+        # map reads from the internet down, through the router, to the switches.
+        center = min(group, key=lambda i: ((by_id[i].data.get("role") or "") != "Internet",
+                                           max(distances(i).values()), -len(adj[i]),
                                            i not in leader_hubs, not _is_router(by_id[i]),
                                            -len(by_id[i].devices),
                                            by_id[i].data["name"]))

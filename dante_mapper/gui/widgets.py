@@ -128,11 +128,17 @@ class Blinker(QObject):
 
 def empty_model(model):
     """Empty a QStandardItemModel safely. Its clear() deletes the items in C++ behind PySide's
-    back: the Python wrappers of items made in Python outlive them, and a later object at the
-    same address (a map line, say) can come back as one of them. Taking the rows out hands the
-    items back to Python, which deletes them properly."""
+    back: the Python wrappers of items outlive them, and a later object at the same address (a
+    map line, say) can come back as one of them. That goes for the header items too, once
+    anything has read one (horizontalHeaderItem gives it a wrapper the model keeps alive).
+    Taking the rows and the headers out hands every item back to Python, which deletes them
+    properly; clear() then has nothing left to delete."""
     while model.rowCount():
         model.takeRow(model.rowCount() - 1)
+    for column in range(model.columnCount()):
+        model.takeHorizontalHeaderItem(column)
+    for row in range(model.rowCount()):
+        model.takeVerticalHeaderItem(row)
     model.clear()
 
 

@@ -1,7 +1,7 @@
 """The Internet node (View → Internet): this network's way out, above its router.
 
     public IP and provider  asked once a scan from ipinfo.io (one HTTPS request; nothing about
-                            the network is sent)
+                            the network is sent), or ip-api.com if that fails
     response time and loss  a ping to two well-known public resolvers every 10 s
     down / back up          when neither has answered three times running, and when one does
                             again: into the Log
@@ -18,25 +18,52 @@ TARGETS = ("1.1.1.1", "8.8.8.8")  # Cloudflare's and Google's resolvers: up when
 INTERVAL = 10.0
 DOWN_AFTER = 3  # rounds with no answer from either
 INFO_URL = "https://ipinfo.io/json"
+FALLBACK_URL = "http://ip-api.com/json/?fields=status,query,isp,org,city,countryCode"
+
+
+def _get_json(url, timeout):
+    """A small JSON answer from `url`."""
+    request = urllib.request.Request(url, headers={"Accept": "application/json",
+                                                   "User-Agent": "NetworkMapper"})
+    with urllib.request.urlopen(request, timeout=timeout) as response:
+        return json.loads(response.read() or b"{}")
+
+
+def _from_ipinfo(data):
+    """ipinfo.io's answer as {"ip", "isp", "place"}. Its "org" is "AS13335 Cloudflare,
+    Inc.": the provider without its AS number."""
+    org = data.get("org") or ""
+    parts = org.split(" ", 1)
+    isp = parts[1] if len(parts) == 2 and parts[0].upper().startswith("AS") else org
+    place = ", ".join(x for x in (data.get("city"), data.get("country")) if x)
+    return {"ip": data.get("ip") or "", "isp": isp, "place": place}
+
+
+def _from_ip_api(data):
+    """ip-api.com's answer as {"ip", "isp", "place"}."""
+    if data.get("status") not in (None, "success"):
+        return {}
+    place = ", ".join(x for x in (data.get("city"), data.get("countryCode")) if x)
+    return {"ip": data.get("query") or "", "isp": data.get("isp") or data.get("org") or "",
+            "place": place}
 
 
 def public_info(timeout=4.0, fetch=None):
-    """{"ip", "isp", "place"} for this network's internet connection, or {} offline."""
-    try:
-        if fetch:
-            data = fetch()
-        else:
-            request = urllib.request.Request(
-                INFO_URL, headers={"Accept": "application/json", "User-Agent": "NetworkMapper"})
-            with urllib.request.urlopen(request, timeout=timeout) as response:
-                data = json.loads(response.read() or b"{}")
-    except Exception:  # offline, blocked, a captive portal: just not known
-        return {}
-    # ipinfo's "org" is "AS13335 Cloudflare, Inc.": the provider without its AS number.
-    isp = (data.get("org") or "").split(" ", 1)
-    isp = isp[1] if len(isp) == 2 and isp[0].upper().startswith("AS") else data.get("org", "")
-    place = ", ".join(x for x in (data.get("city"), data.get("country")) if x)
-    return {"ip": data.get("ip") or "", "isp": isp, "place": place}
+    """{"ip", "isp", "place"} for this network's internet connection, or {} offline. From
+    ipinfo.io over HTTPS; if that fails (a Python without its certificates installed, say,
+    which can't check HTTPS), from ip-api.com over plain HTTP instead. Either is one small
+    request that tells the service only this network's public address."""
+    sources = [(fetch, _from_ipinfo)] if fetch else [
+        (lambda: _get_json(INFO_URL, timeout), _from_ipinfo),
+        (lambda: _get_json(FALLBACK_URL, timeout), _from_ip_api)]
+    for get, read in sources:
+        try:
+            info = read(get())
+        except Exception:  # offline, blocked, a captive portal: try the next, else not known
+            continue
+        if info.get("ip") or info.get("isp"):
+            return info
+    return {}
 
 
 DEMO = {"ip": "203.0.113.45", "isp": "Venue Fibre", "place": "Demo City, GB",

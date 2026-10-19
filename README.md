@@ -490,15 +490,16 @@ work.
 
 ## The Internet node
 
-The network's way out, drawn under the router on its WAN link. It shows the provider, public
-address and response time ("Venue Fibre · 203.0.113.45 · 9 ms"), or "No answer: the internet
-is down".
+The network's way out, at the top of the map with the router under it on its WAN link. Its
+name shows the provider ("Internet · Venue Fibre"); the line under it, the public address and
+response time ("203.0.113.45 · 9 ms"), or "No answer: the internet is down".
 
 - Show or hide it with **View → Internet** (⇧⌘I; Ctrl+Shift+I) or the globe in the toolbar.
   It's remembered, like Audio Only.
 - Click it for the details.
 - The address and provider come from **ipinfo.io**, asked once a scan (one HTTPS request;
-  nothing about your network is sent).
+  nothing about your network is sent). If that fails (a Python without its certificates
+  installed can't check HTTPS), it asks **ip-api.com** over plain HTTP instead.
 - The response time comes from a ping to **1.1.1.1** and **8.8.8.8** every 10 s.
 - The internet going down (no answer three times running) and coming back go in the Log.
 - It isn't offered in the original map style (the `original-map-style` branch), which has no

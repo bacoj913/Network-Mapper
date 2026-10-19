@@ -160,6 +160,33 @@ class LayoutTest(unittest.TestCase):
 
 
 @unittest.skipUnless(HAVE_QT, "PySide6 not installed")
+class EmptyModelTest(unittest.TestCase):
+    """Emptying a table's model never leaves Qt to delete an item Python still has a wrapper
+    for (a later object at the same address would come back as that dead item: a map line
+    turning into a table cell, now and then)."""
+
+    def test_rows_and_read_headers_go_back_to_python(self):
+        """Rows and a header someone has read are handed to Python, not deleted by Qt."""
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        import shiboken6
+        from PySide6.QtGui import QStandardItem, QStandardItemModel
+        from PySide6.QtWidgets import QApplication
+        from dante_mapper.gui.widgets import empty_model
+        QApplication.instance() or QApplication([])
+        model = QStandardItemModel()
+        model.setHorizontalHeaderLabels(["Name", "IP"])
+        model.appendRow([QStandardItem("AMP-SUB"), QStandardItem("192.168.10.33")])
+        header = model.horizontalHeaderItem(0)  # a wrapper the model keeps alive
+        cell = model.item(0, 1)
+        self.assertFalse(shiboken6.ownedByPython(header))
+        empty_model(model)
+        self.assertEqual((model.rowCount(), model.columnCount()), (0, 0))
+        self.assertTrue(shiboken6.ownedByPython(header))
+        self.assertTrue(shiboken6.ownedByPython(cell))
+        self.assertEqual((header.text(), cell.text()), ("Name", "192.168.10.33"))
+
+
+@unittest.skipUnless(HAVE_QT, "PySide6 not installed")
 class AppWindowTest(unittest.TestCase):
     """The real window, drawn off screen: the demo, then 270 devices on 20 switches."""
 

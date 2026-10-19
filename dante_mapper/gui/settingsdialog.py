@@ -17,7 +17,7 @@ cable test, the bridge) is a Beta feature, off until it's turned on there. Flash
 lights to find it (its "ping") changes nothing, and always works.
 """
 
-from PySide6.QtCore import QSize
+from PySide6.QtCore import QSize, Qt
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox,
                                QDoubleSpinBox, QFormLayout, QFrame, QHBoxLayout, QHeaderView,
                                QInputDialog, QLabel, QLineEdit, QListWidget, QPlainTextEdit,
@@ -260,7 +260,9 @@ class SettingsDialog(QDialog):
         self.logins.setHorizontalHeaderLabels(["Device", "Kind", "User", "Password"])
         for column, tip in ((2, "Amp user, or switch's SNMP read community"),
                             (3, "Amp password, or switch's SNMP write community")):
-            self.logins.horizontalHeaderItem(column).setToolTip(tip)
+            # Through the model: horizontalHeaderItem would give the header item a Python
+            # wrapper that outlives it (see widgets.empty_model).
+            self.logins.model().setHeaderData(column, Qt.Horizontal, tip, Qt.ToolTipRole)
         self.logins.verticalHeader().hide()
         self.logins.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
         self.logins.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeToContents)

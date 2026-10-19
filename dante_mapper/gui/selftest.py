@@ -1299,15 +1299,17 @@ def _try_internet(app, win, report, png):
     app.processEvents()
     item = win.view.map.hubs.get(W.INTERNET)
     report["internet"] = item and item.subtitle
-    if not item or "Venue Fibre" not in item.subtitle or "ms" not in item.subtitle:
+    if not item or item.title != "Internet · Venue Fibre" or "ms" not in item.subtitle:
         problems.append("Internet: %s" % (item and item.subtitle))
     router = next(d["id"] for d in win.model["devices"] if d.get("role") == "Router")
-    hub = win.view.map.layout and next((h for h in win.view.map.layout.hubs
-                                        if h.id == W.INTERNET), None)
-    if hub is None or hub.parent is None or hub.parent.id != router:
-        problems.append("Internet: not under the router")
+    hubs = {h.id: h for h in (win.view.map.layout.hubs if win.view.map.layout else [])}
+    hub = hubs.get(W.INTERNET)
+    # The top of the map, with the router hanging from it.
+    if hub is None or hub.parent is not None or hubs.get(router) is None or \
+            hubs[router].parent is not hub:
+        problems.append("Internet: not at the top with the router under it")
     win.select("hub", W.INTERNET)
-    if win.details.title.text() != "Internet" or \
+    if not win.details.title.text().startswith("Internet") or \
             "203.0.113.45" not in win.details.body.toPlainText():
         problems.append("Internet: its details don't show its address")
     win.grab().save(png.replace(".png", "-internet.png"))
