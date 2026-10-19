@@ -25,9 +25,10 @@ import time
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from . import arc, avb, demo, logins, monitor, netif, routes, topology, unica
+from . import arc, avb, demo, hosts, logins, monitor, netif, routes, topology, unica
 
 IDENTIFY_SECONDS = 10
+DISCOVER_SECONDS = 5  # between looks for devices that joined since the scan
 
 APP_ID = "dante-mapper"
 
@@ -52,6 +53,13 @@ class State:
         # Watching between scans (like Dante Controller's event log): see monitor.py.
         self.monitor = monitor.Monitor(lambda line: self.say(line))
         self.switch_reads = []  # (IP, read community) of the switches the last scan read
+        # Between scans, like Dante Controller: devices that join are added to the map (see
+        # discover). The last scan's raw results, what's been tried, and the routing changes
+        # made since (so a map built again keeps them).
+        self.raw = None
+        self.tried = set()
+        self.routed = []
+        self.discovering = False
 
     def say(self, line):
         out(line)
@@ -125,6 +133,7 @@ class State:
         if not self.args.demo:
             routes.send(action, netif.find)
         routes.apply(self.model, action)
+        self.routed.append(action)
         self.model["generated"] = time.time()  # a changed map: the window takes it again
         self.say("Routing: %s" % action["text"])
         return action["text"]
@@ -146,8 +155,69 @@ class State:
             # traffic, every few seconds.
             switches = list(self.switch_reads)
             self.monitor.watch(self.model, ips, avb_interfaces, switches)
+            if not self.discovering and not self.args.demo and not self.args.load:
+                self.discovering = True
+                threading.Thread(target=self._discovering, daemon=True).start()
         except Exception as err:  # watching is extra: never let it spoil a scan
             self.say("Watching: %s" % err)
+
+    def discover(self, arp=None, heard=None, read=None):
+        """Devices that joined since the scan, onto the map without scanning again: a Dante
+        device heard by its heartbeat is read over Dante control (its name, channels), any
+        other new address (from this computer's ARP table) is named by reverse DNS. Returns
+        what joined. `arp`, `heard`, `read`: for tests (the ARP table, the heartbeat IPs, how
+        to read a Dante device)."""
+        raw = self.raw
+        if not raw or not self.model or self.scanning or self.args.demo:
+            return []
+        known = {ip for d in self.model["devices"] for ip in d.get("ips") or []}
+        known |= {s.get("ip") for s in self.model.get("switches", [])}
+        if heard is None:
+            heard = [ip for ip, (_, count) in list(self.monitor.tracker.heard.items())
+                     if count >= monitor.HEARTBEATS_TO_TRUST]
+        read = read or (lambda ip: arc.ArcClient(ip).read_all())
+        joined = []
+        for ip in heard:
+            if ip in known or ip in self.tried:
+                continue
+            self.tried.add(ip)
+            info = read(ip)
+            if "arc_name" in info:  # answers Dante control: a Dante device
+                raw["devices"]["heartbeat-" + ip] = {
+                    "host": ip, "name": None, "ips": [ip], "services": {}, "tx_channels": [],
+                    "heartbeat": True, "arc": info}
+                joined.append(info["arc_name"])
+        table = topology.arp_table() if arp is None else arp
+        new = {ip: mac for ip, mac in table.items()
+               if ip not in known and ip not in raw.get("arp", {}) and ip not in self.tried}
+        if new:
+            self.tried.update(new)
+            raw.setdefault("arp", {}).update(new)
+            names = hosts.dns_names(list(new), timeout=1.5) if arp is None else {}
+            raw.setdefault("names", {}).update(names)
+            joined += [names.get(ip) or ip for ip in sorted(new)]
+        if not joined or self.scanning:
+            return []
+        model = topology.build(raw)
+        for action in self.routed:  # routing changed since the scan stays changed
+            try:
+                routes.apply(model, action)
+            except Exception:  # a device that's gone: that change no longer applies
+                pass
+        model["generated"] = time.time()
+        self.model = model
+        self.monitor.tracker.know(model)
+        self.say("Joined the network: %s" % ", ".join(joined[:8]) +
+                 (" and %d more" % (len(joined) - 8) if len(joined) > 8 else ""))
+        return joined
+
+    def _discovering(self):
+        while self.monitor.running:
+            time.sleep(DISCOVER_SECONDS)
+            try:
+                self.discover()
+            except Exception as err:  # never let watching kill the scanner
+                self.say("Watching for new devices: %s" % err)
 
     def _quietly(self, call, *args):
         try:
@@ -184,6 +254,7 @@ class State:
                     read_community=getattr(self.args, "read_community", None) or "public")
             self.switch_reads = [(s["ip"], s.get("community") or "public")
                                  for s in raw.get("switches", []) if s.get("ip")]
+            self.raw, self.tried, self.routed = raw, set(), []
             self.model = topology.build(raw)
             self.say("Map ready: %d devices, %d switches, %d flows, %d issues" % (
                 len(self.model["devices"]), len(self.model["switches"]),

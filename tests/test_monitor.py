@@ -6,7 +6,7 @@ import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 
-from dante_mapper import avb, demo, monitor, topology  # noqa: E402
+from dante_mapper import avb, cli, demo, engine, monitor, routes, topology  # noqa: E402
 from dante_mapper.bridge import milan  # noqa: E402
 
 
@@ -37,8 +37,8 @@ class TrackerTest(unittest.TestCase):
                                             "192.168.10.33)", "online"))
         # A device heard once (a stray packet) isn't trusted enough to be "offline".
         self.t.heartbeat("192.168.10.123", 40)
-        self.assertEqual(self.texts()[-1][1], "New Dante device at 192.168.10.123 (rescan for "
-                                              "its name)")
+        self.assertEqual(self.texts()[-1][1], "New Dante device at 192.168.10.123 (adding it "
+                                              "to the map)")
         self.t.tick(60)
         self.assertFalse(any(e["source"] == "192.168.10.123" and "offline" in e["text"]
                              for e in self.t.events))
@@ -104,6 +104,42 @@ class AvbTest(unittest.TestCase):
         self.m.handle_avb(bytes(pdu), 0)
         self.assertEqual(self.texts(), [("MILAN-AMP-1", "Stream in 0 ← AVB-STAGEBOX stream out "
                                          "1 (connected)", None)])
+
+
+class DiscoverTest(unittest.TestCase):
+    """Between scans: a device that joins goes onto the map, without scanning again."""
+
+    def test_joins(self):
+        state = cli.State(engine.args_from({}))
+        state.raw = demo.raw()
+        state.model = topology.build(state.raw)
+        # A routing change made after the scan: kept when the map is built again.
+        ids = {d["name"]: d["id"] for d in state.model["devices"]}
+        action = routes.plan(state.model, ids["AMP-SUB"], "In 2", ids["FOH-CONSOLE"], "L")
+        routes.apply(state.model, action)
+        state.routed.append(action)
+        before = len(state.model["devices"])
+        read = []
+
+        def arc_read(ip):
+            read.append(ip)
+            return {"arc_name": "NEW-RIO", "counts": {"tx": 16, "rx": 16}, "errors": []}
+        joined = state.discover(arp={"192.168.10.77": "00:1d:c1:99:00:77",
+                                     "192.168.10.33": "00:1d:c1:31:00:03"},  # AMP-SUB: known
+                                heard=["192.168.10.200", "192.168.10.33"], read=arc_read)
+        self.assertEqual(joined, ["NEW-RIO", "192.168.10.77"])
+        self.assertEqual(read, ["192.168.10.200"])  # known devices aren't asked
+        names = {d["name"]: d for d in state.model["devices"]}
+        self.assertIn("NEW-RIO", names)
+        self.assertTrue(any("192.168.10.77" in d["ips"] for d in state.model["devices"]))
+        self.assertEqual(len(state.model["devices"]), before + 2)
+        sub = next(c for f in state.model["flows"] if f["rx_name"] == "AMP-SUB"
+                   for c in f["channels"] if c["rx"] == "In 2")
+        self.assertEqual(sub["tx"], "L")
+        # Asked once: nothing new, nothing done.
+        self.assertEqual(state.discover(arp={"192.168.10.77": "00:1d:c1:99:00:77"},
+                                        heard=["192.168.10.200"], read=arc_read), [])
+        self.assertEqual(read, ["192.168.10.200"])
 
 
 if __name__ == "__main__":
