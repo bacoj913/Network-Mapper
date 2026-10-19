@@ -128,13 +128,26 @@ class State:
         self.say("Routing: %s" % action["text"])
         return action["text"]
 
+    def rates(self):
+        """Each switch port's traffic now: {switch IP: {port: [in bit/s, out bit/s]}} (the
+        demo's worked out from its routing)."""
+        if self.args.demo and self.model:
+            return monitor.demo_rates(self.model)
+        return self.monitor.rates()
+
     def _watch(self):
         """Keep listening between scans (heartbeats, clock, AVB), with this map's names."""
         try:
             interfaces = topology.pick_interfaces(self.args.interface)
             ips = [i.ip for i in interfaces if i.name != "default"] or None
             avb_interfaces = [i for i in interfaces if i.mac] if not self.args.no_avb else []
-            self.monitor.watch(self.model, ips, avb_interfaces)
+            switches = []  # (IP, read community): for their traffic
+            for entry in self.args.switch or []:
+                host, _, community = entry.partition("@")
+                read = logins.credentials(getattr(self.args, "logins", None), "snmp", host,
+                                          community or "public", "")[0]
+                switches.append((host, community or read))
+            self.monitor.watch(self.model, ips, avb_interfaces, switches)
         except Exception as err:  # watching is extra: never let it spoil a scan
             self.say("Watching: %s" % err)
 
@@ -221,7 +234,8 @@ def make_handler(state, token=None):
                 except ValueError:
                     since = 0
                 self._json({"app": APP_ID, "scanning": state.scanning, "model": state.model,
-                            "log": state.log[-200:], "events": state.monitor.events(since)})
+                            "log": state.log[-200:], "events": state.monitor.events(since),
+                            "rates": state.rates()})
             else:
                 self._send(404, b"not found", "text/plain")
 

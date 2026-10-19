@@ -32,7 +32,7 @@ PAGES = ("General", "Scan", "Switches", "Device Logins", "Appearance", "Map", "E
 PREFS = {
     "startup": "scan", "auto_rescan": 0, "text_size": "default", "blink": True,
     "tooltip_delay": "normal", "link_labels": True, "audio_only": False,
-    "network_view": "primary", "track_offline": True, "log_limit": 1000, "show_notes": True,
+    "network_view": "primary", "card_width": "standard", "track_offline": True, "log_limit": 1000, "show_notes": True,
     "beta": False, "allow_changes": False, "confirm_changes": False, "dark": True,
     "vibrant": True, "colorblind": False, "workspace": "Default",
 }
@@ -45,6 +45,7 @@ TEXT_SIZES = (("small", "Small", 0.9), ("default", "Standard", 1.0), ("large", "
 TOOLTIP_DELAYS = (("quick", "Quickly (0.5 s)", 500), ("normal", "After a moment (1.5 s)", 1500),
                   ("off", "Never", -1))
 NETWORKS = (("primary", "Primary"), ("secondary", "Secondary"), ("both", "Both"))
+CARD_WIDTHS = (("standard", "Standard"), ("wide", "Wide: room for names beside their traffic"))
 # What Allow changes to devices unlocks.
 DEVICE_CHANGES = (
     "Routing on the Flows page: click to subscribe or clear a Dante channel, or connect an "
@@ -334,6 +335,9 @@ class SettingsDialog(QDialog):
         form.addRow("Links", self.link_labels)
         form.addRow("Devices", self.audio_only)
         form.addRow("Network shown", self.network_view)
+        self.card_width = _combo(CARD_WIDTHS, self.prefs["card_width"])
+        self.card_width.setToolTip("How wide each switch's card is on the map")
+        form.addRow("Card width", self.card_width)
 
     def _errors(self, form):
         self.track_offline = QCheckBox("Keep devices that go offline in Errors until they're "
@@ -479,6 +483,7 @@ class SettingsDialog(QDialog):
             self.link_labels.setChecked(d["link_labels"])
             self.audio_only.setChecked(d["audio_only"])
             set_combo(self.network_view, d["network_view"])
+            set_combo(self.card_width, d["card_width"])
         elif page == "Errors & Log":
             self.track_offline.setChecked(d["track_offline"])
             self.show_notes.setChecked(d["show_notes"])
@@ -513,6 +518,7 @@ class SettingsDialog(QDialog):
             "link_labels": self.link_labels.isChecked(),
             "audio_only": self.audio_only.isChecked(),
             "network_view": self.network_view.currentData(),
+            "card_width": self.card_width.currentData(),
             "track_offline": self.track_offline.isChecked(),
             "log_limit": self.log_limit.value(), "show_notes": self.show_notes.isChecked(),
             "beta": self.beta.isChecked(),

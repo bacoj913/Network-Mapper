@@ -539,6 +539,18 @@ class MainWindow(QMainWindow):
         self.act_labels = a("Link Labels", self._redraw, checkable=True,
                             checked=self.settings.value("show_labels", True, type=bool),
                             tip="Show the ports and speed of the links between switches")
+        # Map Overlays (View menu): each on its own, each remembered.
+        def overlay(text, key, default, tip):
+            return a(text, self._overlays_changed, checkable=True,
+                     checked=self.settings.value(key, default, type=bool), tip=tip)
+        self.act_traffic = overlay("Traffic (Up / Down)", "overlay_traffic", True,
+                                   "Each device's traffic, and each switch link's, from the "
+                                   "switches' counters")
+        self.act_load = overlay("Link Load Colours", "overlay_load", True,
+                                "Switch links turn amber past half full, red past 80%")
+        self.act_cable = overlay("Cable Lengths", "overlay_cable", True,
+                                 "Each device's cable, from the switches' cable tests (Beta)")
+        self.rates = {}  # switch id -> {port: [in, out]}: the latest traffic
         self.act_dark = a("Dark Theme", self._toggle_theme, checkable=True, checked=self.dark)
         self.act_vibrant = a("Vibrant Colours", self.set_vibrant, checkable=True,
                              checked=self.vibrant,
@@ -659,7 +671,10 @@ class MainWindow(QMainWindow):
         for act in (self.act_fit, self.act_zoom_in, self.act_zoom_out):
             m.addAction(act)
         m.addSeparator()
-        for act in (self.act_audio, self.act_labels, self.act_dark, self.act_vibrant):
+        overlays = m.addMenu("Map Overlays")
+        for act in (self.act_traffic, self.act_load, self.act_cable, self.act_labels):
+            overlays.addAction(act)
+        for act in (self.act_audio, self.act_dark, self.act_vibrant):
             m.addAction(act)
         m.addSeparator()
         self.panels_menu = m
@@ -1011,6 +1026,7 @@ class MainWindow(QMainWindow):
             if self.pending_design is not None:  # back online from a design: compare
                 QTimer.singleShot(0, self._compare_design)
         self.take_events(status.get("events") or [])
+        self.take_rates(status.get("rates") or {})
 
     # --- network card and connection (bottom left) ------------------------------------------
 
@@ -1087,6 +1103,29 @@ class MainWindow(QMainWindow):
 
     # --- showing a map --------------------------------------------------------------------
 
+    def take_rates(self, rates):
+        """The switches' traffic now ({switch IP: {port: [in, out]}}): onto the map."""
+        if not self.model:
+            return
+        by_ip = {s.get("ip"): s["id"] for s in self.model["switches"]}
+        rates = {by_ip[ip]: ports for ip, ports in rates.items() if ip in by_ip}
+        if rates != self.rates:
+            self.rates = rates
+            self._apply_overlays()
+
+    def _overlays_changed(self, *_args):
+        for key, act in (("overlay_traffic", self.act_traffic), ("overlay_load", self.act_load),
+                         ("overlay_cable", self.act_cable)):
+            self.settings.setValue(key, act.isChecked())
+        self._apply_overlays()
+
+    def _apply_overlays(self):
+        scene = self.view.map
+        if hasattr(scene, "set_overlays"):  # (the map style draws them)
+            scene.set_overlays(self.rates, self.act_traffic.isChecked(),
+                               self.act_load.isChecked(),
+                               self.act_cable.isChecked() and bool(self.prefs.get("beta")))
+
     def take_events(self, events):
         """Events heard since the last ones (in the order they happened): into the Log; a
         device going offline or coming back changes its state at once (map, Devices, Errors),
@@ -1143,6 +1182,7 @@ class MainWindow(QMainWindow):
                                  self.colors, show_other=not self.act_audio.isChecked(),
                                  show_labels=self.act_labels.isChecked(), aspect=aspect)
         self.view.laid_out_for = aspect
+        self._apply_overlays()  # traffic, load and cables onto the map just drawn
         self.view.make_room()  # the map may have changed size
         if fit or self.view.auto_fit:  # a new map, or one kept fitted: fit it again
             QTimer.singleShot(0, self.view.show_start)
@@ -2489,11 +2529,12 @@ class MainWindow(QMainWindow):
         old = dict(self.prefs)
         self.prefs.update(values)
         p = self.prefs
-        for key in ("startup", "auto_rescan", "text_size", "blink", "tooltip_delay",
+        for key in ("startup", "auto_rescan", "card_width", "text_size", "blink", "tooltip_delay",
                     "track_offline", "log_limit", "show_notes", "beta", "allow_changes",
                     "confirm_changes"):
             self.settings.setValue("pref_" + key, p[key])
         app = QApplication.instance()
+        L.set_card_width(p["card_width"])
         # Text size: the app's font, from the size it started with.
         if not hasattr(MainWindow, "_base_font_size"):
             MainWindow._base_font_size = app.font().pointSizeF()
@@ -2509,7 +2550,8 @@ class MainWindow(QMainWindow):
             self.auto_timer.start(int(p["auto_rescan"]) * 1000)
         if not p["track_offline"] and self.offline:
             self.dismiss_offline()
-        self.act_bridge.setVisible(bool(p["beta"]))  # a beta feature
+        self.act_bridge.setVisible(bool(p["beta"]))  # beta features
+        self.act_cable.setVisible(bool(p["beta"]))
         if self.bridge_window is not None:
             if not p["beta"]:
                 self.bridge_window.close()
@@ -2529,6 +2571,8 @@ class MainWindow(QMainWindow):
             self.net_actions[p["network_view"]].setChecked(True)
         if p["workspace"] != self.settings.value("workspace", "Default"):
             self.use_workspace(p["workspace"])
+        if old.get("card_width") != p["card_width"] and self.model:
+            self._redraw()
         if self.model and (old.get("show_notes") != p["show_notes"] or
                            old.get("text_size") != p["text_size"]):
             self._fill_issues()

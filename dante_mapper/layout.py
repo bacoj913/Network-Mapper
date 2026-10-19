@@ -21,7 +21,15 @@ with no known link to the others start new trees, also in rows.
 
 import math
 
-NODE_W = 230
+NODE_W = 230  # a switch card (Settings > Map > Card width: Wide makes it 290)
+CARD_WIDTHS = {"standard": 230, "wide": 290}
+
+
+def set_card_width(name):
+    """Settings > Map > Card width: "standard", or "wide" (room for a name beside its
+    traffic). The next build() lays the map out at it."""
+    global NODE_W
+    NODE_W = CARD_WIDTHS.get(name, CARD_WIDTHS["standard"])
 HEAD_H = 42
 ROW_H = 24
 LIST_PAD = 4  # under the last row

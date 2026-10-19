@@ -99,7 +99,8 @@ class LocalEngine:
         if events:
             self._event_seq = events[-1]["seq"]
         return {"scanning": self.state.scanning, "model": model,
-                "log": list(self.state.log), "generation": self.generation, "events": events}
+                "log": list(self.state.log), "generation": self.generation, "events": events,
+                "rates": self.state.rates()}
 
     def identify(self, device_id):
         return self.state.identify(device_id)
@@ -150,7 +151,8 @@ class HelperEngine:
             self._generated = model.get("generated")
             self.generation += 1
         return {"scanning": reply.get("scanning"), "model": model, "log": reply.get("log", []),
-                "generation": self.generation, "events": events}
+                "generation": self.generation, "events": events,
+                "rates": reply.get("rates") or {}}
 
     def identify(self, device_id):
         try:

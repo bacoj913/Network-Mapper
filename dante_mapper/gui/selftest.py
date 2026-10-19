@@ -539,6 +539,47 @@ def _try_live_events(app, win, report):
     return problems
 
 
+def _try_overlays(app, win, report, png):
+    """Map Overlays: traffic on rows and switch links (the demo's, from its routing), cable
+    lengths (Beta), link load colours; each its own toggle."""
+    problems = []
+    win.tabs.setCurrentIndex(0)
+    _wait(app, lambda: bool(win.rates), 5)
+    rows = win.view.map.rows
+    ids = {d["name"]: d["id"] for d in win.model["devices"]}
+    foh = rows.get(ids["FOH-CONSOLE"])
+    stagebox = rows.get(ids["STAGEBOX-1"])
+    fill = rows.get(ids["AMP-FILL"])
+    report["overlays"] = [foh and foh.traffic, stagebox and stagebox.cable, fill and fill.cable]
+    if not foh or not foh.traffic or foh.traffic[0] < 50e6:
+        problems.append("Traffic: FOH-CONSOLE's isn't shown (%s)" % (foh and foh.traffic,))
+    if not stagebox or stagebox.cable != ("4 m", False) or not fill or \
+            fill.cable != ("short at 23 m", True):
+        problems.append("Cable lengths: %s, %s" % (stagebox and stagebox.cable,
+                                                   fill and fill.cable))
+    labels = [item["label"].text() for item in win.view.map.links.values() if item["label"]]
+    if not any("↓" in t for t in labels):
+        problems.append("Traffic isn't on the switch links: %s" % labels)
+    for act in (win.act_traffic, win.act_cable):  # each off on its own
+        act.setChecked(False)
+    app.processEvents()
+    if foh.traffic or stagebox.cable:
+        problems.append("Map Overlays: turned off, still shown")
+    for act in (win.act_traffic, win.act_cable):
+        act.setChecked(True)
+    # A link nearly full turns red.
+    win.take_rates({sw["ip"]: {"9": [9.5e8, 9.5e8]} for sw in win.model["switches"]
+                    if sw["name"] == "SW-FOH"})
+    stage = next(s["id"] for s in win.model["switches"] if s["name"] == "SW-STAGE")
+    link = win.view.map.links.get(stage)
+    color = link and link["paths"][0].pen().color()
+    if not link or color != win.colors["error"]:
+        problems.append("Link Load Colours: a 95%% full link is %s" % (color and color.name()))
+    win.grab().save(png.replace(".png", "-overlays.png"))
+    win.rates = {}
+    return problems
+
+
 def _try_exports(app, win, report):
     """File → Export: the routing table as CSV, everything as an Excel workbook, from the
     window's own menu actions' writer."""
@@ -1211,6 +1252,7 @@ def run(app, options, png):
         problems += _try_bridge(app, win, report, png)
         problems += _try_clear_log_clears_errors(app, win, report)
         problems += _try_exports(app, win, report)
+        problems += _try_overlays(app, win, report, png)
         problems += _try_live_events(app, win, report)
         problems += _try_offline(app, win, report, png)
         win.grab().save(png.replace(".png", "-find.png"))

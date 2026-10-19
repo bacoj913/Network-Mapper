@@ -164,6 +164,32 @@ class HubItem(QGraphicsItem):
                    Qt.AlignLeft | Qt.AlignVCenter, text)
 
 
+def rate_text(down, up):
+    """"↓12 ↑3.4 Mb/s": a port's traffic in and out, in one unit."""
+    top = max(down, up)
+    unit, div = ("Gb/s", 1e9) if top >= 1e9 else ("Mb/s", 1e6) if top >= 1e6 else \
+        ("kb/s", 1e3)
+
+    def number(v):
+        x = v / div
+        return "0" if x < 0.05 else "%.0f" % x if x >= 10 else "%.1f" % x
+    return "↓%s ↑%s %s" % (number(down), number(up), unit)
+
+
+def cable_text(port):
+    """(text, fault?) for a port's cable test: ("49 m", False), ("short at 23 m", True)."""
+    cable = (port or {}).get("cable") or {}
+    status = cable.get("status")
+    if not status:
+        return None
+    if cable.get("min_m") is not None and status == "normal":
+        low, high = cable["min_m"], cable.get("max_m") or cable["min_m"]
+        return ("%d m" % round((low + high) / 2), False)
+    if cable.get("fault_m") is not None:
+        return ("%s at %d m" % (status, cable["fault_m"]), True)
+    return (status, status != "normal")
+
+
 class RowItem(QGraphicsItem):
     """One device in a switch node's list."""
 
@@ -176,6 +202,8 @@ class RowItem(QGraphicsItem):
         self.hover = False
         self.severity = severity
         self.attachment = attachment
+        self.traffic = None  # (down, up) bit/s, from the device's side (Map Overlays)
+        self.cable = None  # cable_text(...), when Cable Lengths is on
         self.setZValue(3)
         port = ""
         if attachment:
@@ -263,11 +291,31 @@ class RowItem(QGraphicsItem):
                 port_color = c["error"]
             elif a.get("speed") and a["speed"] < GIGABIT:
                 port_color = c["warning"]
+            if self.cable:  # its cable, after the port: "Port 3 · 49 m"
+                small = QFont(f)
+                small.setPixelSize(10)
+                cable, fault = self.cable
+                cw = QFontMetrics(small).horizontalAdvance(cable)
+                p.setFont(small)
+                p.setPen(c["error"] if fault else c["muted"])
+                p.drawText(QRectF(right - cw, r.y(), cw, r.height()), Qt.AlignVCenter, cable)
+                p.setFont(f)
+                right -= cw + 5
             text = fm.elidedText(self.port_text, Qt.ElideLeft, 52)
             w = fm.horizontalAdvance(text)
             p.setPen(port_color)
             p.drawText(QRectF(right - w, r.y(), w, r.height()), Qt.AlignVCenter, text)
             right -= w + 8
+        if self.traffic:  # its traffic: "↓12 ↑3.4 Mb/s", quiet, left of the port
+            small = QFont(f)
+            small.setPixelSize(10)
+            text = rate_text(*self.traffic)
+            tw = QFontMetrics(small).horizontalAdvance(text)
+            p.setFont(small)
+            p.setPen(c["faint"])
+            p.drawText(QRectF(right - tw, r.y(), tw, r.height()), Qt.AlignVCenter, text)
+            p.setFont(f)
+            right -= tw + 8
         p.setRenderHint(QPainter.Antialiasing)
         if self.severity in ("error", "warning"):
             p.setBrush(self._light())
@@ -341,6 +389,9 @@ class MapScene(QGraphicsScene):
             self.layout = None
             return
         self.layout = lay = L.build(model, show_other=show_other, aspect=aspect)
+        self.links = {}  # child hub id -> its link's lines and label (for Map Overlays)
+        self.ports = {(sw["id"], str(key)): port for sw in model.get("switches", [])
+                      for key, port in (sw.get("ports") or {}).items()}  # (cable tests)
         severity, issues = {}, {}
         for issue in model["issues"]:
             if issue.get("device"):
@@ -363,6 +414,10 @@ class MapScene(QGraphicsScene):
                     color = colors["warning"]
             item = self.addPath(path, QPen(color, width, Qt.SolidLine, Qt.FlatCap, Qt.MiterJoin))
             item.setZValue(0)
+            if line["kind"] == "link" and line.get("link"):
+                self.links.setdefault(line.get("child"), {"paths": [], "label": None,
+                                                         "line": line, "color": color,
+                                                         "width": width})["paths"].append(item)
         for hub in lay.hubs:
             item = HubItem(hub, colors, model["issues"])
             self.addItem(item)
@@ -385,8 +440,50 @@ class MapScene(QGraphicsScene):
                 item.setBrush(colors["label"])
                 item.setPos(label["x"], label["y"] - fm.ascent())
                 item.setZValue(1)
+                if label.get("kind") == "link" and label.get("child") in self.links:
+                    self.links[label["child"]].update(label=item, text=label["text"],
+                                                      max_width=label["max_width"])
         b = lay.bounds
         self.setSceneRect(QRectF(b.x, b.y, b.w, b.h))
+
+    def set_overlays(self, rates, traffic=True, load=True, cable=False):
+        """Map Overlays, on the map as drawn (nothing laid out again): each device's traffic
+        and cable, and each switch link's traffic (in its label) and load (its colour).
+        `rates`: {switch id: {port: [in bit/s, out bit/s]}}, as the switches count them."""
+        for row in self.rows.values():
+            a = row.attachment or {}
+            r = (rates.get(a.get("switch")) or {}).get(str(a.get("if")))
+            row.traffic = (r[1], r[0]) if traffic and r else None  # out of the switch: down
+            port = getattr(self, "ports", {}).get((a.get("switch"), str(a.get("if"))))
+            row.cable = cable_text(port) if cable and port else None
+            row.update()
+        colors = getattr(self, "colors", None)
+        for child, item in getattr(self, "links", {}).items():
+            line = item["line"]
+            link = line["link"]
+            parent = line.get("parent")
+            end = next((e for e in (link.get("a"), link.get("b"))
+                        if e and e.get("switch") == parent), None)
+            r = (rates.get(parent) or {}).get(str(end.get("if"))) if end else None
+            color, width = item["color"], item["width"]
+            if load and r and link.get("speed") and colors:
+                used = max(r) / (link["speed"] * 1e6)
+                if used >= 0.8:
+                    color, width = colors["error"], width + 1.2
+                elif used >= 0.5:
+                    color, width = colors["warning"], width + 0.6
+            for path in item["paths"]:
+                pen = path.pen()
+                pen.setColor(color)
+                pen.setWidthF(width)
+                path.setPen(pen)
+            if item["label"] is not None:
+                text = item.get("text", "")
+                if traffic and r:  # out of the upper switch: down, towards this one
+                    text += "  ·  " + rate_text(r[1], r[0])
+                f = item["label"].font()
+                item["label"].setText(QFontMetrics(f).elidedText(
+                    text, Qt.ElideRight, int(item.get("max_width") or 400)))
 
     def highlight(self, device_id=None, related=(), hub_id=None):
         for i, row in self.rows.items():

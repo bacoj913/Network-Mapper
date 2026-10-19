@@ -44,6 +44,12 @@ IF_OPER_STATUS = "1.3.6.1.2.1.2.2.1.8"
 IF_IN_ERRORS = "1.3.6.1.2.1.2.2.1.14"
 IF_NAME = "1.3.6.1.2.1.31.1.1.1.1"
 IF_HIGH_SPEED = "1.3.6.1.2.1.31.1.1.1.15"
+# Traffic: bytes in and out of each port. The 64-bit counters (ifHC*) where the switch has
+# them; the 32-bit ones (which wrap in about 34 s at a gigabit) where it doesn't.
+IF_HC_IN_OCTETS = "1.3.6.1.2.1.31.1.1.1.6"
+IF_HC_OUT_OCTETS = "1.3.6.1.2.1.31.1.1.1.10"
+IF_IN_OCTETS = "1.3.6.1.2.1.2.2.1.10"
+IF_OUT_OCTETS = "1.3.6.1.2.1.2.2.1.16"
 BRIDGE_ADDRESS = "1.3.6.1.2.1.17.1.1.0"
 BASE_PORT_IFINDEX = "1.3.6.1.2.1.17.1.4.1.2"
 DOT1D_FDB_PORT = "1.3.6.1.2.1.17.4.3.1.2"
@@ -267,6 +273,22 @@ def _mac_from_suffix(suffix):
     if len(parts) != 6:
         return None
     return ":".join("%02x" % int(p) for p in parts)
+
+
+def read_octets(client):
+    """Each port's byte counters: ({ifIndex: (in, out)}, counter bits: 64 or 32)."""
+    for in_oid, out_oid, bits in ((IF_HC_IN_OCTETS, IF_HC_OUT_OCTETS, 64),
+                                  (IF_IN_OCTETS, IF_OUT_OCTETS, 32)):
+        try:
+            ins, outs = client.walk(in_oid), client.walk(out_oid)
+        except SnmpError:
+            continue
+        ports = {int(i): (ins[i], outs[i]) for i in ins
+                 if i.isdigit() and i in outs and isinstance(ins[i], int) and
+                 isinstance(outs[i], int)}
+        if ports:
+            return ports, bits
+    return {}, 64
 
 
 def read_switch(client, log=None):
