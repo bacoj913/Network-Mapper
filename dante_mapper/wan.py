@@ -118,12 +118,12 @@ class WanWatch:
                 self.misses += 1
                 if self.misses >= DOWN_AFTER and self.up is not False:
                     self.up = False
-                    self.events.append(("error", "Internet down: no answer from %s for %d s"
+                    self.events.append(("error", "WAN down: no response from %s for %d s"
                                         % (" or ".join(TARGETS), DOWN_AFTER * self.interval)))
             else:
                 self.misses = 0
                 if self.up is False:
-                    self.events.append(("ok", "Internet back (%.0f ms)" % best))
+                    self.events.append(("ok", "WAN up again (%.0f ms)" % best))
                 self.up = True
 
     def state(self):

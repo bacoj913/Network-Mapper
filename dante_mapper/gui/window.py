@@ -34,7 +34,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QButtonGroup, QC
                                QTextBrowser, QToolBar, QToolButton, QVBoxLayout, QWidget)
 
 from .. import (__version__, engine, eventlog, exports, layout as L, logins, netif, nettools,
-                offline, pinger, report, routes, topology, wan)
+                offline, pinger, report, roles, routes, topology, wan)
 from . import (bridgewindow, clockpage, connections, errorswindow, icons, logpage, mapview,
                offlinedialogs, routing, settingsdialog, sidebar, switches, theme, toolswindow)
 from .settingsdialog import SettingsDialog
@@ -627,7 +627,7 @@ class MainWindow(QMainWindow):
                            checked=self.settings.value("audio_only", False, type=bool))
         # Internet (Settings → Map): a node joined to the router with the public address,
         # provider and ping. In no menu or toolbar (Settings holds it): ⇧⌘I still toggles it.
-        self.act_internet = a("Internet", self._internet_toggled, "Ctrl+Shift+I",
+        self.act_internet = a("ISP / WAN", self._internet_toggled, "Ctrl+Shift+I",
                               checkable=True,
                               checked=self.settings.value("show_internet", False, type=bool))
         self.wan = wan.WanWatch()
@@ -1656,7 +1656,7 @@ class MainWindow(QMainWindow):
                 if x) or "OK"
             by_column = {
                 "Name": d["name"], "Status": status,
-                "Type": "  ·  ".join(x for x in (d.get("role"), ", ".join(
+                "Type": "  ·  ".join(x for x in (roles.role_text(d), ", ".join(
                     p for p in d.get("protocols") or [] if p in ("Dante", "Milan", "AVB")))
                     if x) or KIND_NAMES.get(d["kind"], ""),
                 "Model": " ".join(x for x in (d.get("manufacturer"), d.get("model")) if x),
@@ -2576,15 +2576,15 @@ class MainWindow(QMainWindow):
         return self.wan.state()
 
     def _internet_title(self, state):
-        """The Internet node's name, with the provider: "Internet · Demo ISP"."""
-        return "Internet · %s" % state["isp"] if state.get("isp") else "Internet"
+        """The ISP node's name, with the provider: "ISP · Demo ISP"."""
+        return "ISP · %s" % state["isp"] if state.get("isp") else "ISP"
 
     def _internet_subtitle(self, state):
-        """The Internet node's line under its name: public address and response time, or
-        that it's down."""
+        """The ISP node's line under its name: the WAN address and latency, or that the WAN
+        is down."""
         if state.get("up") is False:
-            return "No answer: the internet is down"
-        parts = [state.get("ip")]
+            return "WAN down: no response"
+        parts = ["WAN " + state["ip"] if state.get("ip") else None]
         if state.get("ms") is not None:
             parts.append("%.0f ms" % state["ms"] + (" · %d%% lost" % round(state["loss"] * 100)
                                                     if state.get("loss") else ""))
@@ -2634,7 +2634,7 @@ class MainWindow(QMainWindow):
         """The internet's latest state onto its node, and its going down / coming back into
         the Log (every poll)."""
         for severity, text in self.wan.take_events():
-            self.log_page.add([eventlog.entry(severity, "Internet", text)])
+            self.log_page.add([eventlog.entry(severity, "WAN", text)])
             self._save_event_log()
         item = self.view.map.hubs.get(INTERNET)
         if item is None:
@@ -2651,21 +2651,21 @@ class MainWindow(QMainWindow):
     def _internet_html(self):
         """Details for the Internet node: (title, HTML)."""
         state = self._internet_state()
-        rows = [("Status", "down: no answer" if state.get("up") is False else
-                 "up" if state.get("up") or state.get("ms") is not None else "finding out"),
-                ("Public address", state.get("ip") or "not known"),
-                ("Provider", state.get("isp") or "not known"),
-                ("Where", state.get("place") or ""),
-                ("Response time", "%.0f ms" % state["ms"] if state.get("ms") is not None
+        rows = [("WAN status", "down: no response" if state.get("up") is False else
+                 "up" if state.get("up") or state.get("ms") is not None else "checking"),
+                ("WAN address", state.get("ip") or "unknown"),
+                ("ISP", state.get("isp") or "unknown"),
+                ("Location", state.get("place") or ""),
+                ("Latency", "%.0f ms" % state["ms"] if state.get("ms") is not None
                  else ""),
-                ("Lost", "%d%% of the last pings" % round(state["loss"] * 100)
+                ("Packet loss", "%d%% of recent pings" % round(state["loss"] * 100)
                  if state.get("loss") else "")]
         body = "".join("<tr><td style='color:%s'>%s</td><td>%s</td></tr>" % (
             self.colors["muted"].name(), k, html.escape(str(v))) for k, v in rows if v)
-        note = ("<p style='color:%s'>Its address and provider from ipinfo.io (once a scan); "
-                "its response time from a ping to 1.1.1.1 and 8.8.8.8 every 10 s.</p>"
+        note = ("<p style='color:%s'>WAN address and ISP from ipinfo.io (once per scan); "
+                "latency from a ping to 1.1.1.1 and 8.8.8.8 every 10 s.</p>"
                 % self.colors["muted"].name())
-        return "Internet", "<table>%s</table>%s" % (body, note)
+        return "ISP", "<table>%s</table>%s" % (body, note)
 
     def _audio_only(self, *_args):
         """Audio Devices Only: the map, the Devices table and Find show audio devices alone."""
@@ -2995,7 +2995,7 @@ class MainWindow(QMainWindow):
             if a.get("in_errors") else "") for a in d["attachments"])
         rows = [
             ("Own name", esc(d["original_name"]) if d.get("original_name") else ""),
-            ("Type", esc(d.get("role") or "")),
+            ("Type", esc(roles.role_text(d))),
             ("Model", esc(" ".join(x for x in (d.get("manufacturer"), d.get("model")) if x))),
             ("Host", esc(d.get("host") or "")),
             ("IP", esc(", ".join(d.get("ips") or []))),

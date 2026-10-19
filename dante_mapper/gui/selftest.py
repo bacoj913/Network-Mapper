@@ -1316,7 +1316,7 @@ def _try_internet(app, win, report, png):
     app.processEvents()
     item = win.view.map.hubs.get(W.INTERNET)
     report["internet"] = item and item.subtitle
-    if not item or item.title != "Internet · Demo ISP" or "ms" not in item.subtitle:
+    if not item or item.title != "ISP · Demo ISP" or "ms" not in item.subtitle:
         problems.append("Internet: %s" % (item and item.subtitle))
     router = next(d["id"] for d in win.model["devices"] if d.get("role") == "Router")
     hubs = {h.id: h for h in (win.view.map.layout.hubs if win.view.map.layout else [])}
@@ -1326,7 +1326,7 @@ def _try_internet(app, win, report, png):
     if hub is None or hubs.get(router) is None or hub.parent is not hubs[router]:
         problems.append("Internet: not joined to the router")
     win.select("hub", W.INTERNET)
-    if not win.details.title.text().startswith("Internet") or \
+    if not win.details.title.text().startswith("ISP") or \
             "203.0.113.45" not in win.details.body.toPlainText():
         problems.append("Internet: its details don't show its address")
     win.grab().save(png.replace(".png", "-internet.png"))

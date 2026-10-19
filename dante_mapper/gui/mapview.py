@@ -9,7 +9,7 @@ from PySide6.QtGui import QBrush, QColor, QFont, QFontMetrics, QPainter, QPainte
 from PySide6.QtWidgets import (QFrame, QGraphicsItem, QGraphicsScene, QGraphicsSimpleTextItem,
                                QGraphicsView, QHBoxLayout, QToolButton)
 
-from .. import layout as L
+from .. import layout as L, roles
 from . import theme
 from .widgets import Blinker, issue_lines
 
@@ -67,7 +67,7 @@ class HubItem(QGraphicsItem):
             self.subtitle = data["subtitle"]
         elif hub.gear is not None:  # a router, access point or unmanaged switch
             self.subtitle = "  ·  ".join(x for x in (
-                data.get("role") or "Network device", data.get("ip"),
+                roles.role_text(data) or "Network device", data.get("ip"),
                 "%d devices" % len(hub.devices) if hub.devices else "") if x)
         else:
             used = len({p for _, p in hub.devices if p})
@@ -88,7 +88,8 @@ class HubItem(QGraphicsItem):
         elif data.get("subtitle"):  # the Internet: its address and response time
             lines.append(_esc(data["subtitle"]))
         else:
-            kind = (data.get("role") or "Network device") if hub.gear is not None else "Switch"
+            kind = (roles.role_text(data) or "Network device") if hub.gear is not None \
+                else "Switch"
             lines.append(_esc(" · ".join(x for x in (kind, data.get("ip")) if x)))
         if data.get("descr") and data["descr"] != data.get("role"):
             lines.append(_esc(data["descr"]))

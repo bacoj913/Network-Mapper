@@ -77,8 +77,8 @@ class WanTest(unittest.TestCase):
         answers[0] = 11.0
         w.round()
         self.assertEqual(w.take_events(), [
-            ("error", "Internet down: no answer from 1.1.1.1 or 8.8.8.8 for 30 s"),
-            ("ok", "Internet back (11 ms)")])
+            ("error", "WAN down: no response from 1.1.1.1 or 8.8.8.8 for 30 s"),
+            ("ok", "WAN up again (11 ms)")])
         self.assertEqual(w.take_events(), [])
 
     def test_public_info(self):

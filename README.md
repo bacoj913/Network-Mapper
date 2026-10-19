@@ -17,7 +17,7 @@ features turned on, it can change routing and test cables too.
 [The pages](#the-pages) ·
 [The map](#the-map) ·
 [Network Tools](#network-tools) ·
-[The Internet node](#the-internet-node) ·
+[The ISP node](#the-isp-node) ·
 [Errors and the Log](#errors-and-the-log) ·
 [Settings](#settings) ·
 [Beta features](#beta-features) ·
@@ -392,10 +392,10 @@ The network's history, like Dante Controller's and Milan Manager's event logs. S
 | **D** / **M** / **AVB** | A Dante device / a Milan device / an AVB device |
 | **CTL** | On a control network (a VLAN named control, ctrl, mgmt, …) |
 | **NEW** | A virtual device you added to an offline design |
-| **Router** (pink) | This computer's default gateway |
+| **Router** (pink) | A router. The one this computer uses as its default gateway says "Router (default gateway)" |
 | **Switch** (steel blue) | A switch, managed or not |
 | **Wi-Fi AP** (terracotta) | A wireless access point |
-| **Internet** (sky blue) | This network's way out (see [The Internet node](#the-internet-node)) |
+| **ISP** (sky blue) | The internet service provider beyond the gateway (see [The ISP node](#the-isp-node)) |
 
 Routers, switches and access points are the network's own gear: each has its own colour on
 its node and its tag, and Audio Devices Only keeps them.
@@ -497,23 +497,23 @@ work.
 
 ---
 
-## The Internet node
+## The ISP node
 
-The network's way out, joined to the router on its WAN link: at the top of the map when the
-router is the top of the network (the usual case); hanging from the router when that sits off
-a switch further down, so the switches keep their shape. Its
-name shows the provider ("Internet · Comcast Cable", say; the demo shows "Demo ISP"); the line
-under it, the public address and response time ("203.0.113.45 · 9 ms"), or "No answer: the
-internet is down".
+The internet service provider (ISP) beyond the default gateway, joined to the gateway router on
+its WAN link: at the top of the map when the router is the top of the network (the usual case);
+hanging from the router when that sits off a switch further down, so the switches keep their
+shape. Its name shows the provider ("ISP · Comcast Cable", say; the demo shows "Demo ISP"); the
+line under it, the WAN (public) address and latency ("WAN 203.0.113.45 · 9 ms"), or "WAN down:
+no response".
 
-- It's off at first: turn it on in **Settings → Map → Internet**, or with ⇧⌘I
+- It's off at first: turn it on in **Settings → Map → ISP / WAN**, or with ⇧⌘I
   (Ctrl+Shift+I). It's remembered.
 - Click it for the details.
-- The address and provider come from **ipinfo.io**, asked once a scan (one HTTPS request;
+- The WAN address and ISP come from **ipinfo.io**, asked once a scan (one HTTPS request;
   nothing about your network is sent). If that fails (a Python without its certificates
   installed can't check HTTPS), it asks **ip-api.com** over plain HTTP instead.
-- The response time comes from a ping to **1.1.1.1** and **8.8.8.8** every 10 s.
-- The internet going down (no answer three times running) and coming back go in the Log.
+- The latency comes from a ping to **1.1.1.1** and **8.8.8.8** every 10 s.
+- The WAN going down (no response three times running) and coming back go in the Log.
 - It isn't offered in the original map style (the `original-map-style` branch), which has no
   router node to hang it on.
 
@@ -757,7 +757,7 @@ over or keep with a show file:
 | Zoom to Fit | ⌘0 | Ctrl+0 |
 | Zoom in / out | ⌘+ / ⌘− | Ctrl++ / Ctrl+− |
 | Audio Devices Only | ⇧⌘A | Ctrl+Shift+A |
-| Internet node | ⇧⌘I | Ctrl+Shift+I |
+| ISP node | ⇧⌘I | Ctrl+Shift+I |
 | Sidebar | ⌃⌘S | Ctrl+Alt+S |
 | Errors window | ⇧⌘E | Ctrl+Shift+E |
 | Ping | ⇧⌘P | Ctrl+Shift+P |
@@ -887,7 +887,7 @@ show a device's traffic.
 | **What each other device is** | The default gateway; the services it advertises over mDNS; its host name; the maker in its MAC address |
 | **Names of other devices** | mDNS, UPnP / SSDP, NetBIOS, host name, reverse DNS (see below) |
 | **What each audio device is** | Its maker and model, matched against a list of common gear (see below) |
-| **The Internet node** | ipinfo.io once a scan; pings to 1.1.1.1 and 8.8.8.8 every 10 s |
+| **The ISP node** | ipinfo.io once a scan; pings to 1.1.1.1 and 8.8.8.8 every 10 s |
 
 More detail:
 

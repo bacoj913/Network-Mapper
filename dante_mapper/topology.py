@@ -1020,6 +1020,8 @@ def build(raw):
     for device in devices:
         if device["kind"] == "other":
             device["role"] = roles.classify(device, raw.get("gateways") or [])
+            # The router devices send off-network traffic to: noted beside its role.
+            device["gateway"] = bool(set(device["ips"]) & set(raw.get("gateways") or []))
             if device["role"] in roles.NETWORK_ROLES:
                 device["kind"] = "network"
 

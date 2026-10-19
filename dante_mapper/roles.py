@@ -79,6 +79,12 @@ _MAKERS = [
 ]
 
 
+def role_text(device):
+    """A device's role as shown: "Router (default gateway)" for this network's way out."""
+    role = device.get("role") or ""
+    return "%s (default gateway)" % role if role and device.get("gateway") else role
+
+
 def classify(device, gateways=()):
     """The role of a device the scan found but doesn't know as audio gear, or None."""
     if set(device.get("ips") or []) & set(gateways):
