@@ -1218,6 +1218,8 @@ def _try_internet(app, win, report, png):
     """View → Internet: a node of its own under the router, with the provider, address and
     response time; clicking it shows them; turned off, it's gone (and remembered)."""
     problems = []
+    if not win.view.map.gear_nodes:  # the original map style has no router node to hang it on
+        return [] if not win.act_internet.isVisible() else ["Internet: offered, can't be shown"]
     win.tabs.setCurrentIndex(0)
     if not win.act_internet.isChecked():
         win.act_internet.trigger()

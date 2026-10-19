@@ -454,6 +454,9 @@ class LabelItem(QGraphicsSimpleTextItem):
 
 
 class MapScene(QGraphicsScene):
+    gear_nodes = True  # routers and access points are nodes of their own (the Internet hangs
+    # under the router); the original map style draws them as device cards
+
     def __init__(self):
         super().__init__()
         self.rows = {}

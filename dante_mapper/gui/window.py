@@ -779,6 +779,8 @@ class MainWindow(QMainWindow):
             button.setObjectName("tool")
             row.addWidget(button)
             self.tool_buttons.append(button)
+            if act is self.act_internet and not self.view.map.gear_nodes:
+                button.hide()  # the original map style has no router node to hang it on
         row.addStretch(1)
         self.pages = QWidget()
         self.pages.setObjectName("pages")
@@ -849,6 +851,7 @@ class MainWindow(QMainWindow):
         self.act_settings.setIcon(icons.icon("settings", text))
         self.act_flash.setIcon(icons.icon("flash", text))
         self.act_audio.setIcon(icons.icon("audio", text))
+        self.act_internet.setVisible(self.view.map.gear_nodes)  # (not in the original style)
         self.act_internet.setIcon(icons.icon("globe", text))
         self.act_sidebar.setIcon(icons.icon("sidebar", text))
         for name, button in self.view.zoom_buttons.items():
@@ -2307,7 +2310,8 @@ class MainWindow(QMainWindow):
     def _with_internet(self, model):
         """The map's model with the Internet under the router (View → Internet), when there
         is a router and it's live (or the demo)."""
-        if not model or not self.act_internet.isChecked() or self.offline_mode or self.source:
+        if not model or not self.act_internet.isChecked() or self.offline_mode or \
+                self.source or not self.view.map.gear_nodes:
             return model
         router = next((d for d in model["devices"] if d["kind"] == "network" and
                        (d.get("role") or "") == "Router"), None)
@@ -2334,7 +2338,7 @@ class MainWindow(QMainWindow):
     def _watch_internet(self):
         """Watch the internet while its node is shown on a live network."""
         live = self.act_internet.isChecked() and self.model and not self.offline_mode and \
-            not self.source and not self.options.get("demo")
+            not self.source and not self.options.get("demo") and self.view.map.gear_nodes
         if live:
             if self.wan.running:
                 self.wan.refresh_info()
