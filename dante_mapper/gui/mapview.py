@@ -221,6 +221,7 @@ class RowItem(QGraphicsItem):
         if attachment:
             port = attachment.get("port") or str(port_key or "")
         self.port_text = port
+        self.show_port = False  # Map Overlays → Switch Ports (it's on hover either way)
         tip_port = port
         if attachment and attachment.get("speed"):
             tip_port += " · " + L.speed_text(attachment["speed"])
@@ -249,7 +250,7 @@ class RowItem(QGraphicsItem):
         tag_font.setBold(True)
         tfm = QFontMetrics(tag_font)
         width = 16 + fm.horizontalAdvance(d["name"]) + 6 + 8
-        if self.port_text:
+        if self.port_text and self.show_port:
             width += fm.horizontalAdvance(self.port_text) + 8
         if self.cable:
             width += sfm.horizontalAdvance(self.cable[0]) + 5
@@ -356,11 +357,13 @@ class RowItem(QGraphicsItem):
         # The overlay numbers (traffic, ping time) get what's left once the port, marks, tags
         # and a few letters of the name have their room, shortened if they must be: a name
         # never disappears and nothing spills out of the card (all of it is on hover).
-        port_shown = fm.elidedText(self.port_text, Qt.ElideLeft, 52) if self.port_text else ""
+        port_shown = fm.elidedText(self.port_text, Qt.ElideLeft, 52) \
+            if self.port_text and self.show_port else ""
         fixed = 8 + 16 + 4 + 2
         if port_shown:
             fixed += fm.horizontalAdvance(port_shown) + 8
-            fixed += sfm.horizontalAdvance(self.cable[0]) + 5 if show_cable else 0
+        if show_cable:
+            fixed += sfm.horizontalAdvance(self.cable[0]) + 5
         fixed += 12 if self.severity in ("error", "warning") else 0
         fixed += 12 if d.get("unica") else 0
         fixed += 14 if (d.get("clock") or {}).get("role") == "leader" else 0
@@ -371,23 +374,23 @@ class RowItem(QGraphicsItem):
             numbers.append((rate_text(*self.traffic), c["faint"]))
         if self.ping:
             numbers.append((self.ping[0], c[self.ping[1]] if self.ping[1] else c["faint"]))
-        # Right side: port, then badges to its left.
+        # Right side: cable and port (each if shown), then badges to their left.
         right = r.right() - 8
-        if self.port_text:
+        if show_cable:  # its cable, rightmost: "Port 3 · 49 m", or just "49 m"
+            cable, fault = self.cable
+            cw = sfm.horizontalAdvance(cable)
+            p.setFont(small)
+            p.setPen(c["error"] if fault else c["muted"])
+            p.drawText(QRectF(right - cw, r.y(), cw, r.height()), Qt.AlignVCenter, cable)
+            p.setFont(f)
+            right -= cw + 5
+        if port_shown:
             a = self.attachment or {}
-            port_color = c["muted"]
+            port_color = c["muted"]  # amber: slower than a gigabit; red: input errors
             if a.get("in_errors"):
                 port_color = c["error"]
             elif a.get("speed") and a["speed"] < GIGABIT:
                 port_color = c["warning"]
-            if show_cable:  # its cable, after the port: "Port 3 · 49 m"
-                cable, fault = self.cable
-                cw = QFontMetrics(small).horizontalAdvance(cable)
-                p.setFont(small)
-                p.setPen(c["error"] if fault else c["muted"])
-                p.drawText(QRectF(right - cw, r.y(), cw, r.height()), Qt.AlignVCenter, cable)
-                p.setFont(f)
-                right -= cw + 5
             text = port_shown
             w = fm.horizontalAdvance(text)
             p.setPen(port_color)
@@ -536,12 +539,14 @@ class MapScene(QGraphicsScene):
         b = lay.bounds
         self.setSceneRect(QRectF(b.x, b.y, b.w, b.h))
 
-    def set_overlays(self, rates, traffic=True, load=True, cable=False, pings=None):
+    def set_overlays(self, rates, traffic=True, load=True, cable=False, pings=None,
+                     ports=False):
         """Map Overlays, on the map as drawn (nothing laid out again): each device's traffic,
         cable and ping time, and each switch link's traffic (in its label) and load (its
         colour). `rates`: {switch id: {port: [in bit/s, out bit/s]}}, as the switches count
         them; `pings`: {device id: (text, level)}, or None with Ping Times off."""
         for row in self.rows.values():
+            row.show_port = ports
             a = row.attachment or {}
             r = (rates.get(a.get("switch")) or {}).get(str(a.get("if")))
             row.traffic = (r[1], r[0]) if traffic and r else None  # out of the switch: down

@@ -558,6 +558,10 @@ class MainWindow(QMainWindow):
         def overlay(text, key, default, tip):
             return a(text, self._overlays_changed, checkable=True,
                      checked=self.settings.value(key, default, type=bool), tip=tip)
+        self.act_ports = overlay("Switch Ports", "overlay_ports", False,
+                                 "Each device's switch port on its row (\"Port 5\"; amber when "
+                                 "slower than a gigabit, red with input errors). Off, the port "
+                                 "is still on hover and in Details")
         self.act_traffic = overlay("Traffic (Up / Down)", "overlay_traffic", True,
                                    "Each device's traffic, and each switch link's, from the "
                                    "switches' counters")
@@ -718,8 +722,8 @@ class MainWindow(QMainWindow):
             m.addAction(act)
         m.addSeparator()
         overlays = m.addMenu("Map Overlays")
-        for act in (self.act_traffic, self.act_load, self.act_ping, self.act_cable,
-                    self.act_labels):
+        for act in (self.act_ports, self.act_traffic, self.act_load, self.act_ping,
+                    self.act_cable, self.act_labels):
             overlays.addAction(act)
         for act in (self.act_audio, self.act_internet, self.act_dark, self.act_vibrant):
             m.addAction(act)
@@ -1289,7 +1293,8 @@ class MainWindow(QMainWindow):
 
     def _overlays_changed(self, *_args):
         for key, act in (("overlay_traffic", self.act_traffic), ("overlay_load", self.act_load),
-                         ("overlay_cable", self.act_cable), ("overlay_ping", self.act_ping)):
+                         ("overlay_cable", self.act_cable), ("overlay_ping", self.act_ping),
+                         ("overlay_ports", self.act_ports)):
             self.settings.setValue(key, act.isChecked())
         self._ping_targets()
         self._apply_overlays()
@@ -1312,7 +1317,8 @@ class MainWindow(QMainWindow):
             scene.set_overlays(self.rates, self.act_traffic.isChecked(),
                                self.act_load.isChecked(),
                                self.act_cable.isChecked() and bool(self.prefs.get("beta")),
-                               self.pings if self.act_ping.isChecked() else None)
+                               self.pings if self.act_ping.isChecked() else None,
+                               self.act_ports.isChecked())
             if self.path:  # the traced path stays lit through new traffic
                 scene.show_path(self.path)
 

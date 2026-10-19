@@ -568,6 +568,14 @@ def _try_overlays(app, win, report, png):
         problems.append("Map Overlays: turned off, still shown")
     for act in (win.act_traffic, win.act_cable):
         act.setChecked(True)
+    # Switch Ports: off until turned on (the port is on hover either way).
+    if any(r.show_port for r in rows.values()):
+        problems.append("Switch Ports: shown while off")
+    win.act_ports.setChecked(True)
+    app.processEvents()
+    if not all(r.show_port for r in rows.values()) or "Port 1" not in stagebox.toolTip():
+        problems.append("Switch Ports: not shown when turned on")
+    win.act_ports.setChecked(False)
     # Ping Times: off until turned on; the demo's made-up replies, AMP-FILL dropping some.
     if foh.ping:
         problems.append("Ping Times: shown while off")
@@ -607,7 +615,7 @@ def _try_card_width(app, win, report, png):
     app.processEvents()
     widest = max(row.needed_width() for row in win.view.map.rows.values())
     report["card_width_fit"] = [L.NODE_W, round(widest)]
-    if L.NODE_W < min(widest, 520) or L.NODE_W <= 230:
+    if L.NODE_W < min(widest, 520):
         problems.append("Card width Fit: cards %d wide, fullest row needs %d" % (L.NODE_W,
                                                                                widest))
     win.grab().save(png.replace(".png", "-fit.png"))
