@@ -32,6 +32,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QButtonGroup, QD
                                QToolButton, QVBoxLayout, QWidget)
 
 from .. import (__version__, engine, eventlog, exports, layout as L, logins, netif, offline,
+                report,
                 nettools, pinger, wan,
                routes, topology)
 from . import (bridgewindow, clockpage, connections, errorswindow, icons, logpage, mapview,
@@ -516,6 +517,9 @@ class MainWindow(QMainWindow):
         self.act_export_all = a("Everything (Excel Workbook)…", lambda: self.export_table(None),
                                 "Ctrl+Shift+X", tip="Routing, devices, switch ports, VLANs, "
                                 "clocks and errors: a sheet each")
+        self.act_export_report = a("Network Report (PDF)…", self.export_report,
+                                   tip="The network on a few pages: summary, the map, problems, "
+                                       "switches, devices, routing and VLANs")
         self.export_actions = {name: a(EXPORT_TITLES[name], lambda _=False, n=name:
                                        self.export_table(n)) for name in exports.TABLES}
         self.act_offline = a("Work Offline", self.set_offline, "Ctrl+Shift+O", checkable=True,
@@ -654,6 +658,7 @@ class MainWindow(QMainWindow):
         for name in exports.TABLES:
             export.addAction(self.export_actions[name])
         export.addSeparator()
+        export.addAction(self.act_export_report)
         export.addAction(self.act_export_all)
         export.addSeparator()
         export.addAction("Log…", lambda: self.log_page.export())
@@ -3301,6 +3306,57 @@ class MainWindow(QMainWindow):
         self.log_page.add([eventlog.entry("info", "Export", message)])
         self._save_event_log()
         return path
+
+    def export_report(self):
+        if not self.model:
+            return
+        stamp = time.strftime("%Y-%m-%d", time.localtime(self.model.get("generated") or
+                                                        time.time()))
+        path, _ = QFileDialog.getSaveFileName(self, "Export Network Report",
+                                              "network-report-%s.pdf" % stamp,
+                                              "PDF documents (*.pdf)")
+        if path:
+            self.write_report(path)
+
+    def write_report(self, path):
+        """File → Export → Network Report: the network on a few A4 pages, as a PDF."""
+        from PySide6.QtCore import QMarginsF, QSizeF
+        from PySide6.QtGui import QPageLayout, QPageSize, QPdfWriter, QTextDocument
+        if not path.lower().endswith(".pdf"):
+            path += ".pdf"
+        picture = render_scene(self.view.map)
+        if picture.width() > 2400:  # sharp on paper, not huge
+            picture = picture.scaledToWidth(2400, Qt.SmoothTransformation)
+        writer = QPdfWriter(path)
+        writer.setPageLayout(QPageLayout(QPageSize(QPageSize.A4), QPageLayout.Landscape,
+                                         QMarginsF(12, 12, 12, 12), QPageLayout.Millimeter))
+        writer.setResolution(96)
+        writer.setTitle("Network Report")
+        writer.setCreator(APP_NAME)
+        doc = QTextDocument()
+        doc.addResource(QTextDocument.ImageResource, QUrl("map.png"), picture)
+        page = writer.pageLayout().paintRectPixels(writer.resolution())
+        doc.setPageSize(QSizeF(page.width(), page.height()))
+        width = int(page.width() - 20)
+        if picture.width():  # the picture on the first page, under the summary
+            width = int(min(width, (page.height() - 250) * picture.width() / picture.height()))
+        title = "Network Report%s" % (" — %s" % self.source if self.source else "")
+        doc.setHtml(report.html(self.model, title, issues=self._report_issues()).replace(
+            "width='1000'", "width='%d'" % width))
+        doc.print_(writer)
+        del writer  # finishes the file
+        if not os.path.exists(path):
+            QMessageBox.warning(self, APP_NAME, "Couldn't save %s" % path)
+            return None
+        message = "Exported the network report to %s" % os.path.basename(path)
+        self.mode_label.setText(message)
+        self.log_page.add([eventlog.entry("info", "Export", message)])
+        self._save_event_log()
+        return path
+
+    def _report_issues(self):
+        """The problems as the Errors list has them now (live ones too)."""
+        return list(self.model.get("issues") or [])
 
     def export_picture(self):
         if not self.model:

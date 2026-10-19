@@ -6,6 +6,7 @@ QT_QPA_PLATFORM=offscreen on a machine without a screen."""
 import copy
 import json
 import os
+import shutil
 import tempfile
 import time
 
@@ -620,6 +621,25 @@ def _try_card_width(app, win, report, png):
     app.processEvents()
     if L.NODE_W != 230:
         problems.append("Card width Standard: %d" % L.NODE_W)
+    return problems
+
+
+def _try_report(app, win, report):
+    """File → Export → Network Report: a PDF of a few landscape A4 pages, with the map."""
+    problems = []
+    folder = tempfile.mkdtemp()
+    path = win.write_report(os.path.join(folder, "report"))
+    if not path or not os.path.exists(path):
+        return ["Network Report: no PDF written"]
+    with open(path, "rb") as f:
+        data = f.read()
+    pages = data.count(b"/Type /Page\n") + data.count(b"/Type /Page ") + \
+        data.count(b"/Type/Page") - data.count(b"/Type/Pages")
+    report["network_report"] = [os.path.basename(path), len(data), pages]
+    if not data.startswith(b"%PDF") or len(data) < 20000 or b"/Image" not in data:
+        problems.append("Network Report: %d bytes, %s" % (len(data), data[:8]))
+    shutil.copy(path, os.path.join(os.path.dirname(win.selftest_png), "network-report.pdf")) \
+        if getattr(win, "selftest_png", None) else None
     return problems
 
 
@@ -1256,6 +1276,36 @@ def _try_internet(app, win, report, png):
     return problems
 
 
+def _try_switch_sections(app, win, report, png):
+    """Switches: Statistics (packets by kind per port) and Health (CPU, sensors, a weak SFP),
+    one at a time from the segmented control; picking a port goes back to Ports."""
+    problems = []
+    page = win.switches_page
+    stage = next(s for s in win.model["switches"] if s["name"] == "SW-STAGE")
+    win.show_switch(stage["id"])
+    page.show_section("Statistics")
+    app.processEvents()
+    if not page.parts["Statistics"].isVisible() or page.parts["Ports"].isVisible():
+        problems.append("Switches: Statistics didn't replace Ports")
+    report["switch_stats"] = page.stats_model.rowCount()
+    if page.stats_model.rowCount() < 5 or " / " not in page.stats_model.item(0, 3).text():
+        problems.append("Switches → Statistics: %d rows" % page.stats_model.rowCount())
+    win.grab().save(png.replace(".png", "-switch-stats.png"))
+    page.show_section("Health")
+    app.processEvents()
+    rows = [[page.health_model.item(r, c).text() for c in range(4)]
+            for r in range(page.health_model.rowCount())]
+    report["switch_health"] = [page.health_note.text(), rows]
+    if "CPU" not in page.health_note.text() or \
+            ["SFP 1 Rx Power", "SFP received", "-15.8 dBm", "Weak light"] not in rows:
+        problems.append("Switches → Health: %s" % rows)
+    win.grab().save(png.replace(".png", "-switch-health.png"))
+    page.select_port("1")
+    if page.section != "Ports":
+        problems.append("Switches: picking a port didn't go back to Ports")
+    return problems
+
+
 def _try_menus(win, report):
     """The right-click menus: what's in them."""
     from PySide6.QtCore import QPoint
@@ -1384,6 +1434,8 @@ def run(app, options, png):
         problems += _try_exports(app, win, report)
         problems += _try_overlays(app, win, report, png)
         problems += _try_network_tools(app, win, report, png)
+        win.selftest_png = png
+        problems += _try_report(app, win, report)
         problems += _try_internet(app, win, report, png)
         problems += _try_live_events(app, win, report)
         problems += _try_offline(app, win, report, png)
@@ -1420,6 +1472,7 @@ def run(app, options, png):
             problems.append("switch tab: a Description column is back")
         win.grab().save(png.replace(".png", "-switch.png"))
         _preview(win, "switch")
+        problems += _try_switch_sections(app, win, report, png)
         win.tabs.setCurrentWidget(win.view)
     win.engine = None  # no more polling: show our own map from here on
     large = topology.build(demo.large())

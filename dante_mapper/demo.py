@@ -117,8 +117,29 @@ def _config(switch, model, access, trunk, querier, poe):
     switch["poe"] = {"power_w": poe[0], "used_w": poe[1]}
     location = {"SW-FOH": "FOH rack", "SW-STAGE": "Stage left rack",
                 "SW-MON": "Monitor world"}.get(switch["name"], "")
-    switch["info"] = {"uptime": "12d 4h 31m", "location": location, "contact": "",
-                      "vendor": "Netgear", "model": model, "firmware": "13.0.5.16"}
+    switch["info"] = {"uptime": "12d 4h 31m", "uptime_s": 12 * 86400 + 4 * 3600 + 31 * 60,
+                      "location": location, "contact": "", "vendor": "Netgear", "model": model,
+                      "firmware": "13.0.5.16"}
+    # Statistics: audio is mostly multicast (and the uplinks carry it all); a little broadcast.
+    for index, port in ports.items():
+        if not port.get("up"):
+            continue
+        weight = 9 if port.get("pvid") == 1 else 1  # trunks
+        port["stats"] = {"in_ucast": 410000 * index * weight, "out_ucast": 395000 * index * weight,
+                         "in_mcast": 2100000 * weight, "out_mcast": 8800000 * weight,
+                         "in_bcast": 1200 + 37 * index, "out_bcast": 5100 + 52 * index,
+                         "in_discards": 0, "out_errors": 0}
+    # Health: CPU, temperatures, fans; SW-STAGE's fibre to the stage boxes reads weak light.
+    switch["health"] = {"cpu": {"SW-FOH": 7, "SW-STAGE": 12}.get(switch["name"], 5),
+                        "sensors": [
+        {"kind": "temperature", "name": "System", "value": 41.0, "unit": "°C", "ok": True},
+        {"kind": "temperature", "name": "PoE controller", "value": 48.5, "unit": "°C",
+         "ok": True},
+        {"kind": "fan", "name": "Fan 1", "value": 5400.0, "unit": "rpm", "ok": True},
+        {"kind": "optic_tx", "name": "SFP 1 Tx Power", "value": -5.1, "unit": "dBm", "ok": True},
+        {"kind": "optic_rx", "name": "SFP 1 Rx Power",
+         "value": -15.8 if switch["name"] == "SW-STAGE" else -6.2, "unit": "dBm", "ok": True},
+    ]}
 
 
 def raw():

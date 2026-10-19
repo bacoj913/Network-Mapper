@@ -9,6 +9,11 @@ Standard MIBs, for any managed switch:
     Q-BRIDGE-MIB     VLANs: names, member ports tagged and untagged, each port's native VLAN
     POWER-ETHERNET   PoE: each port's state, and the switch's budget and use
     IEEE8023-LAG     which ports are aggregated together
+    IF-MIB           (Statistics) each port's unicast, multicast and broadcast packets in and
+                     out, discards and errors
+    HOST-RESOURCES   (Health) CPU load
+    ENTITY-SENSOR    (Health) temperatures, fans, SFP optics' transmit and receive power,
+                     voltages, as the switch names them
 
 Netgear's FASTPATH MIBs (M4250, M4300 and other Netgear managed switches), enterprise
 1.3.6.1.4.1.4526.10.1 (fastPathSwitching in NETGEAR-SWITCHING-MIB):
@@ -43,6 +48,23 @@ PSE_PORT_STATUS = "1.3.6.1.2.1.105.1.1.1.6"
 PSE_MAIN_POWER = "1.3.6.1.2.1.105.1.3.1.1.2"  # watts
 PSE_MAIN_CONSUMPTION = "1.3.6.1.2.1.105.1.3.1.1.4"  # watts
 LAG_ATTACHED_AGG = "1.2.840.10006.300.43.1.2.1.1.13"
+# Statistics: packets by kind (64-bit counters), discards and errors.
+STAT_TABLES = (
+    ("in_ucast", "1.3.6.1.2.1.31.1.1.1.7"), ("in_mcast", "1.3.6.1.2.1.31.1.1.1.8"),
+    ("in_bcast", "1.3.6.1.2.1.31.1.1.1.9"), ("out_ucast", "1.3.6.1.2.1.31.1.1.1.11"),
+    ("out_mcast", "1.3.6.1.2.1.31.1.1.1.12"), ("out_bcast", "1.3.6.1.2.1.31.1.1.1.13"),
+    ("in_discards", "1.3.6.1.2.1.2.2.1.13"), ("out_errors", "1.3.6.1.2.1.2.2.1.20"),
+)
+HR_PROCESSOR_LOAD = "1.3.6.1.2.1.25.3.3.1.2"  # % per processor
+ENT_PHYSICAL_NAME = "1.3.6.1.2.1.47.1.1.1.1.7"
+SENSOR_TYPE = "1.3.6.1.2.1.99.1.1.1.1"  # celsius(8) rpm(10) voltsDC(4) watts(6) …
+SENSOR_SCALE = "1.3.6.1.2.1.99.1.1.1.2"  # milli(8) units(9) kilo(10) …
+SENSOR_PRECISION = "1.3.6.1.2.1.99.1.1.1.3"
+SENSOR_VALUE = "1.3.6.1.2.1.99.1.1.1.4"
+SENSOR_STATUS = "1.3.6.1.2.1.99.1.1.1.5"  # ok(1) unavailable(2) nonoperational(3)
+SENSOR_UNITS = "1.3.6.1.2.1.99.1.1.1.6"  # as the switch writes them: "dBm", "C", …
+SENSOR_KINDS = {8: ("temperature", "°C"), 10: ("fan", "rpm"), 3: ("voltage", "V AC"),
+                4: ("voltage", "V"), 5: ("current", "A"), 6: ("power", "W")}
 
 NETGEAR = "1.3.6.1.4.1.4526"
 NG = "1.3.6.1.4.1.4526.10.1"  # fastPathSwitching
@@ -102,6 +124,24 @@ def _text(value):
     return "" if value is None else str(value)
 
 
+def sensor(kind_code, scale, precision, value, units="", name=""):
+    """One ENTITY-SENSOR reading as {"kind", "value", "unit"}: the value scaled and in the
+    unit it's read in. An optic's light (named Rx / Tx power, or in dBm) is "optic_rx" /
+    "optic_tx" in dBm (converted from milliwatts if need be)."""
+    import math
+    if not isinstance(value, int):
+        return None
+    number = value * 10.0 ** ((scale or 9) * 3 - 27) / 10.0 ** (precision or 0)
+    kind, unit = SENSOR_KINDS.get(kind_code, ("other", units or ""))
+    label = (name + " " + units).lower()
+    if "dbm" in label or ("power" in label and ("rx" in label or "tx" in label)):
+        kind = "optic_tx" if "tx" in label else "optic_rx"
+        if "dbm" not in units.lower():  # watts (in milli or micro): to dBm
+            number = 10 * math.log10(number * 1000) if number > 0 else -40.0
+        unit = "dBm"
+    return {"kind": kind, "value": round(number, 2), "unit": unit}
+
+
 def _uptime(ticks):
     if not isinstance(ticks, int):
         return None
@@ -125,7 +165,9 @@ def read(client, switch, bridge_to_if, safe_walk):
     def by_index(table):
         return {int(k): v for k, v in table.items() if k.isdigit()}
 
-    info = {"uptime": _uptime(get(SYS_UPTIME)), "location": _text(get(SYS_LOCATION)),
+    ticks = get(SYS_UPTIME)
+    info = {"uptime": _uptime(ticks), "uptime_s": ticks // 100 if isinstance(ticks, int)
+            else None, "location": _text(get(SYS_LOCATION)),
             "contact": _text(get(SYS_CONTACT)), "vendor": None, "model": "", "firmware": ""}
     object_id = get(SYS_OBJECT_ID)
     model = get(NG_MODEL)
@@ -222,6 +264,36 @@ def read(client, switch, bridge_to_if, safe_walk):
                     "last_querier_version": tables["last_querier_version"].get(vid),
                 }
     switch["vlans"] = {str(k): v for k, v in sorted(vlans.items())}
+
+    # Statistics: each port's packets by kind, discards and errors.
+    for field, table in STAT_TABLES:
+        for index, value in by_index(safe_walk(table)).items():
+            if index in ports and isinstance(value, int):
+                ports[index].setdefault("stats", {})[field] = value
+
+    # Health: CPU, and the switch's sensors as it names them.
+    health = {}
+    loads = [v for v in safe_walk(HR_PROCESSOR_LOAD).values() if isinstance(v, int)]
+    if loads:
+        health["cpu"] = round(sum(loads) / len(loads))
+    kinds = by_index(safe_walk(SENSOR_TYPE))
+    if kinds:
+        scales, precisions = by_index(safe_walk(SENSOR_SCALE)), by_index(
+            safe_walk(SENSOR_PRECISION))
+        values, states = by_index(safe_walk(SENSOR_VALUE)), by_index(safe_walk(SENSOR_STATUS))
+        units, names = by_index(safe_walk(SENSOR_UNITS)), by_index(safe_walk(ENT_PHYSICAL_NAME))
+        sensors = []
+        for index, code in sorted(kinds.items()):
+            name = _text(names.get(index)) or "Sensor %d" % index
+            reading = sensor(code, scales.get(index), precisions.get(index), values.get(index),
+                             _text(units.get(index)), name)
+            if reading:
+                reading.update(name=name, ok=states.get(index, 1) == 1)
+                sensors.append(reading)
+        if sensors:
+            health["sensors"] = sensors
+    if health:
+        switch["health"] = health
 
     # PoE.
     admin = safe_walk(PSE_PORT_ADMIN)
