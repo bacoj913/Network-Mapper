@@ -82,8 +82,10 @@ def classify(device, gateways=()):
         return "Router"
     services = {s.split(".")[0].lower() for s in device.get("services") or []}
     names = " ".join(str(x) for x in (device.get("name"), device.get("host")) if x).lower()
-    # A name naming network gear outright beats services (a router may also offer _smb).
-    for role, pattern in _NAMES[:4]:
+    # A name naming network gear outright beats services (a router may also offer _smb), and
+    # so does one naming a phone or tablet: iPhones and iPads advertise _companion-link, as
+    # Macs do, so their services alone would make them computers.
+    for role, pattern in _NAMES[:4] + [r for r in _NAMES if r[0] == "Phone / tablet"]:
         if re.search(pattern, names):
             return role
     for role, types in _SERVICES:
@@ -96,6 +98,6 @@ def classify(device, gateways=()):
     for role, pattern in _MAKERS:
         if maker and re.search(pattern, maker):
             return role
-    if "apple" in maker:
-        return "Apple device"
+    # An Apple device with nothing else to go on could be a Mac, an iPhone, a TV…: no guess
+    # (it's "Other", named by its maker).
     return None

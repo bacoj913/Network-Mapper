@@ -738,6 +738,16 @@ class RolesTest(unittest.TestCase):
             ({"name": "x", "ips": ["10.0.0.8"], "manufacturer": "Ruckus Wireless"},
              "Wi-Fi access point"),
             ({"name": "Pegher Printer", "services": ["_ipp._tcp"]}, "Printer"),
+            # Apple's phones and tablets advertise _companion-link as Macs do: the name decides.
+            ({"name": "Allan - iPad Pro", "services": ["_companion-link._tcp"],
+              "manufacturer": "Apple"}, "Phone / tablet"),
+            ({"name": "Ivy Chung 的iPhone", "services": ["_companion-link._tcp"]},
+             "Phone / tablet"),
+            ({"name": "iPad di Paolo", "services": ["_companion-link._tcp"]}, "Phone / tablet"),
+            ({"name": "iPad (22)", "services": ["_companion-link._tcp"]}, "Phone / tablet"),
+            ({"name": "Ty's Macbook Pro", "services": ["_companion-link._tcp"]}, "Computer"),
+            # Apple, and nothing else to go on: no guess.
+            ({"name": "Apple (192.168.29.171)", "manufacturer": "Apple, Inc."}, None),
             ({"name": "Hue Bridge - 878F9C", "services": ["_hue._tcp"]}, "Smart home"),
             ({"name": "shelly1-ACF034"}, "Smart home"),
             ({"name": "Living room", "services": ["_googlecast._tcp"]}, "TV / streaming"),
