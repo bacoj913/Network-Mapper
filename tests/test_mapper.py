@@ -413,6 +413,22 @@ def m4250_table():
     t["%s.1.1" % C.PSE_PORT_STATUS] = 3
     t["%s.1" % C.PSE_MAIN_POWER] = (snmp.GAUGE32, 125)
     t["%s.1" % C.PSE_MAIN_CONSUMPTION] = (snmp.GAUGE32, 12)
+    # Statistics (port 2), CPU, a temperature and an optic's received light.
+    for field, oid in C.STAT_TABLES:
+        value = {"in_ucast": 1000, "in_mcast": 52000, "in_bcast": 30, "out_errors": 0}.get(field)
+        if value is not None:
+            t["%s.2" % oid] = (snmp.COUNTER32, value)
+    t["%s.196608" % C.HR_PROCESSOR_LOAD] = 15
+    for index, kind, scale, precision, value, units, name in (
+            (1001, 8, 9, 1, 475, b"C", b"System"),
+            (1009, 1, 9, 1, -156, b"dBm", b"Gi1/0/9 Rx Power")):
+        t["%s.%d" % (C.SENSOR_TYPE, index)] = kind
+        t["%s.%d" % (C.SENSOR_SCALE, index)] = scale
+        t["%s.%d" % (C.SENSOR_PRECISION, index)] = precision
+        t["%s.%d" % (C.SENSOR_VALUE, index)] = value
+        t["%s.%d" % (C.SENSOR_STATUS, index)] = 1
+        t["%s.%d" % (C.SENSOR_UNITS, index)] = units
+        t["%s.%d" % (C.ENT_PHYSICAL_NAME, index)] = name
     return t
 
 
@@ -481,8 +497,17 @@ class SnmpTest(unittest.TestCase):
         finally:
             agent.close()
         self.assertEqual(switch["info"], {
-            "uptime": "2d 3h 4m", "location": "FOH rack", "contact": "", "vendor": "Netgear",
+            "uptime": "2d 3h 4m", "uptime_s": 2 * 86400 + 3 * 3600 + 4 * 60,
+            "location": "FOH rack", "contact": "", "vendor": "Netgear",
             "model": "M4250-10G2F-PoE+", "firmware": "13.0.5.16"})
+        # Statistics and Health.
+        self.assertEqual(switch["ports"][2]["stats"], {"in_ucast": 1000, "in_mcast": 52000,
+                                                       "in_bcast": 30, "out_errors": 0})
+        self.assertEqual(switch["health"]["cpu"], 15)
+        self.assertEqual([(x["kind"], x["name"], x["value"], x["unit"])
+                          for x in switch["health"]["sensors"]],
+                         [("temperature", "System", 47.5, "°C"),
+                          ("optic_rx", "Gi1/0/9 Rx Power", -15.6, "dBm")])
         ports = switch["ports"]
         self.assertEqual((ports[1]["pvid"], ports[1]["untagged"], ports[1]["tagged"]),
                          (10, [10], []))
@@ -977,6 +1002,22 @@ class EventLogTest(unittest.TestCase):
     def setUp(self):
         self.copy = copy.deepcopy
         self.before = topology.build(demo.raw())
+
+    def test_switch_restarted(self):
+        after = self.copy(self.before)
+        sw = next(s for s in after["switches"] if s["name"] == "SW-STAGE")
+        sw["info"]["uptime_s"] = 300
+        entries = eventlog.changes(eventlog.compact(self.before), after)
+        self.assertEqual([(e["source"], e["text"]) for e in entries if "Restarted" in e["text"]],
+                         [("SW-STAGE", "Restarted (up 5 min; it was up 12d 4h)")])
+        self.assertFalse([e for e in eventlog.changes(self.before, self.copy(self.before))
+                          if "Restarted" in e["text"]])
+
+    def test_health_warnings(self):
+        texts = [i["text"] for i in self.before["issues"]]
+        self.assertIn("SW-STAGE SFP 1 Rx Power: weak light (-15.8 dBm received; a dirty or "
+                      "long fibre?)", texts)
+        self.assertFalse([t for t in texts if "SW-FOH SFP" in t])
 
     def test_first_scan_lists_the_problems(self):
         entries = eventlog.changes(None, self.before)

@@ -1,5 +1,11 @@
-"""The Switches tab: one switch's ports (VLANs tagged and untagged, access or trunk, LAG, PoE,
-errors, what's plugged in) and its VLANs (member ports, IGMP snooping and querier).
+"""The Switches tab: one switch at a time, in four parts (a segmented control picks one):
+
+    Ports       VLANs tagged and untagged, access or trunk, LAG, PoE, errors, what's plugged in,
+                and the front panel
+    Statistics  each port's unicast, multicast and broadcast packets in and out, discards and
+                errors (counted since the switch started)
+    VLANs       member ports, IGMP snooping and querier
+    Health      CPU, uptime, temperatures, fans, SFP optics' light, voltages
 
 Read-only, like the rest of the app: it shows what the switch reported over SNMP."""
 
@@ -13,7 +19,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QAbstractScrollArea, QComboBox
 
 from .. import layout as L, topology
 from . import theme
-from .widgets import EmptyState, empty_model
+from .widgets import EmptyState, Segmented, empty_model
 
 PORT_COLUMNS = ["Port", "Connected to", "Link", "Mode", "Native", "Tagged", "LAG", "PoE",
                 "Cable", "Flow ctl", "Errors", "Drops"]
@@ -22,6 +28,28 @@ PORT_COLUMNS = ["Port", "Connected to", "Link", "Mode", "Native", "Tagged", "LAG
 POE_TEXT = {"delivering power": "On", "searching": "Searching", "disabled": "Off",
             "fault": "Fault", "test": "Test"}
 VLAN_COLUMNS = ["VLAN", "Name", "Untagged ports", "Tagged ports", "IGMP snooping", "Querier"]
+STAT_COLUMNS = ["Port", "Connected to", "Unicast in / out", "Multicast in / out",
+                "Broadcast in / out", "Broadcast", "Discards", "Errors"]
+HEALTH_COLUMNS = ["Sensor", "Kind", "Reading", "State"]
+SECTIONS = (("Ports", "Every port: link, VLANs, PoE, cable, errors, and the front panel"),
+            ("Statistics", "Each port's packets by kind, discards and errors (since the switch "
+                           "started)"),
+            ("VLANs", "Every VLAN: its ports, IGMP snooping and querier"),
+            ("Health", "CPU, uptime, temperatures, fans and SFP optics"))
+SENSOR_KIND_TEXT = {"temperature": "Temperature", "fan": "Fan", "optic_rx": "SFP received",
+                    "optic_tx": "SFP sent", "voltage": "Voltage", "current": "Current",
+                    "power": "Power", "other": "Other"}
+BROADCAST_SHARE = 0.01  # a port taking in more broadcast than this, of all it takes in
+
+
+def count_text(n):
+    """A counter, short: 950, 12.4 k, 3.1 M, 2.0 G."""
+    if n is None:
+        return ""
+    for size, unit in ((1e9, "G"), (1e6, "M"), (1e3, "k")):
+        if n >= size:
+            return "%.1f %s" % (n / size, unit)
+    return str(n)
 
 
 def vlan_list(vids):
@@ -88,11 +116,17 @@ class SwitchesPage(QWidget):
         self.picker.setMinimumContentsLength(24)
         self.picker.currentIndexChanged.connect(self._picked)
         top.addWidget(self.picker)
-        self.summary = QLabel()
+        top.addSpacing(10)
+        self.sections = Segmented(SECTIONS)
+        self.sections.changed.connect(self.show_section)
+        top.addWidget(self.sections)
+        top.addSpacing(10)
+        top.addStretch(1)
+        box.addLayout(top)
+        self.summary = QLabel()  # the switch: model, firmware, address, uptime, … (own line)
         self.summary.setTextFormat(Qt.RichText)
         self.summary.setWordWrap(True)
-        top.addWidget(self.summary, 1)
-        box.addLayout(top)
+        box.addWidget(self.summary)
 
         self.ports_model = QStandardItemModel()
         proxy = QSortFilterProxyModel()
@@ -112,23 +146,52 @@ class SwitchesPage(QWidget):
         self.vlans_table.verticalHeader().setSectionResizeMode(
             self.vlans_table.verticalHeader().ResizeMode.ResizeToContents)
 
+        self.stats_model = QStandardItemModel()
+        proxy = QSortFilterProxyModel()
+        proxy.setSortRole(SORT_ROLE)
+        proxy.setSourceModel(self.stats_model)
+        self.stats_table = table_factory(proxy)
+        self.stats_table.doubleClicked.connect(self._port_double_clicked)
+        self.health_model = QStandardItemModel()
+        proxy = QSortFilterProxyModel()
+        proxy.setSortRole(SORT_ROLE)
+        proxy.setSourceModel(self.health_model)
+        self.health_table = table_factory(proxy)
+        self.health_table.setSelectionMode(QAbstractItemView.NoSelection)
+
         # Each table is as big as its rows and columns, no bigger: the page scrolls instead.
+        # One part shown at a time (the segmented control).
         page = QWidget()
         lay = QVBoxLayout(page)
         lay.setContentsMargins(0, 0, 0, 0)
-        for title, table in (("Ports", self.ports_table), ("VLANs", self.vlans_table)):
-            lay.addWidget(QLabel("<b>%s</b>" % title))
-            table.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-            table.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-            table.setSizeAdjustPolicy(QAbstractScrollArea.AdjustIgnored)
-            lay.addWidget(table)
-            lay.addSpacing(10)
-        # The ports as they look on the front of the switch.
-        lay.addWidget(QLabel("<b>Front panel</b>"))
-        self.faceplate = Faceplate()
+        self.parts = {}
+        self.faceplate = Faceplate()  # the ports as they look on the front of the switch
         self.faceplate.portClicked.connect(self.select_port)
-        lay.addWidget(self.faceplate)
+        self.stats_note = QLabel()
+        self.stats_note.setObjectName("emptyDetail")
+        self.stats_note.setWordWrap(True)
+        self.health_note = QLabel()
+        self.health_note.setTextFormat(Qt.RichText)
+        self.health_note.setWordWrap(True)
+        for name, widgets in (
+                ("Ports", [self.ports_table, QLabel("<b>Front panel</b>"), self.faceplate]),
+                ("Statistics", [self.stats_note, self.stats_table]),
+                ("VLANs", [self.vlans_table]),
+                ("Health", [self.health_note, self.health_table])):
+            part = QWidget()
+            part_lay = QVBoxLayout(part)
+            part_lay.setContentsMargins(0, 0, 0, 0)
+            for widget in widgets:
+                if isinstance(widget, QAbstractItemView):
+                    widget.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+                    widget.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+                    widget.setSizeAdjustPolicy(QAbstractScrollArea.AdjustIgnored)
+                part_lay.addWidget(widget)
+                part_lay.addSpacing(8)
+            lay.addWidget(part)
+            self.parts[name] = part
         lay.addStretch(1)
+        self.section = "Ports"
         self.scroll = QScrollArea()
         self.scroll.setWidget(page)
         self.scroll.setWidgetResizable(True)
@@ -136,11 +199,12 @@ class SwitchesPage(QWidget):
         self.scroll.viewport().installEventFilter(self)
         box.addWidget(self.scroll, 1)
         self.empty = EmptyState(
-            "No managed switches",
-            "Add your switches in Scan → Settings (SNMP v2c, read-only community) to see "
-            "their ports, VLANs and front panel here. Switches that can't be read still show "
-            "on the map.")
+            "No managed switches found",
+            "Switches are found on their own when SNMP (v2c, read-only) is on in them: the "
+            "read password is in Settings → Switches. Their ports, statistics, VLANs and "
+            "health then show here. Switches that can't be read still show on the map.")
         box.addWidget(self.empty, 1)
+        self.show_section(0)
 
     # -----------------------------------------------------------------------------------
 
@@ -159,9 +223,20 @@ class SwitchesPage(QWidget):
         self.picker.setCurrentIndex(index if index >= 0 else 0)
         self.picker.blockSignals(False)
         self.empty.setVisible(not model["switches"])
-        for widget in (self.scroll, self.picker, self.summary, self.picker_label):
+        for widget in (self.scroll, self.picker, self.summary, self.picker_label,
+                       self.sections):
             widget.setVisible(bool(model["switches"]))
         self._picked()
+
+    def show_section(self, which):
+        """Ports, Statistics, VLANs or Health (by name or index)."""
+        name = SECTIONS[which][0] if isinstance(which, int) else which
+        self.section = name
+        self.sections.buttons[[n for n, _ in SECTIONS].index(name)].setChecked(True)
+        for key, part in self.parts.items():
+            part.setVisible(key == name)
+        if self.model:
+            self._fit()
 
     def show_switch(self, switch_id):
         index = self.picker.findData(switch_id)
@@ -176,16 +251,20 @@ class SwitchesPage(QWidget):
 
     def _picked(self, *_args):
         sw = self.current()
-        empty_model(self.ports_model)
-        empty_model(self.vlans_model)
-        self.ports_model.setHorizontalHeaderLabels(PORT_COLUMNS)
-        self.vlans_model.setHorizontalHeaderLabels(VLAN_COLUMNS)
+        for model, columns in ((self.ports_model, PORT_COLUMNS),
+                               (self.vlans_model, VLAN_COLUMNS),
+                               (self.stats_model, STAT_COLUMNS),
+                               (self.health_model, HEALTH_COLUMNS)):
+            empty_model(model)
+            model.setHorizontalHeaderLabels(columns)
         if not sw:
             self.summary.setText("")
             return
         self.summary.setText(self._summary(sw))
         self._fill_ports(sw)
         self._fill_vlans(sw)
+        self._fill_stats(sw)
+        self._fill_health(sw)
         self.faceplate.show_switch(sw, self._connected(sw), self.colors)
         self._fit()
         # The same switch again (a new scan): the port you'd picked stays picked.
@@ -200,6 +279,8 @@ class SwitchesPage(QWidget):
         index = str(index)
         sw = self.current()
         self.picked_port = (sw["id"], index) if sw else None
+        if self.section != "Ports":
+            self.show_section("Ports")
         model = self.ports_table.model()
         for row in range(model.rowCount()):
             if str(model.index(row, 0).data(PORT_ROLE)) == index:
@@ -357,10 +438,100 @@ class SwitchesPage(QWidget):
                 values[5].setForeground(QColor(theme.STATUS["error"]))
             self.vlans_model.appendRow(values)
 
+    def _fill_stats(self, sw):
+        connected = self._connected(sw)
+        counted = 0
+        for index, port in sorted(sw["ports"].items(), key=lambda kv: int(kv[0])):
+            st = port.get("stats")
+            if not st:
+                continue
+            counted += 1
+            on = connected.get(index, [])
+            ins = sum(st.get(k) or 0 for k in ("in_ucast", "in_mcast", "in_bcast"))
+            share = (st.get("in_bcast") or 0) / ins if ins else 0
+            discards = (st.get("in_discards") or 0) + (port.get("out_discards") or 0)
+            errors = (port.get("in_errors") or 0) + (st.get("out_errors") or 0)
+            values = [_Item(port.get("name") or index, int(index)),
+                      _Item(", ".join(name for name, _ in on))]
+            for kind in ("ucast", "mcast", "bcast"):
+                rx, tx = st.get("in_" + kind), st.get("out_" + kind)
+                values.append(_Item("%s / %s" % (count_text(rx) or "–", count_text(tx) or "–")
+                                    if rx is not None or tx is not None else "",
+                                    (rx or 0) + (tx or 0)))
+            values += [_Item("%.1f%%" % (share * 100) if ins else "", share),
+                       _Item(str(discards) if discards else "", discards),
+                       _Item(str(errors) if errors else "", errors)]
+            values[0].setData(index, PORT_ROLE)
+            device = next((i for _, i in on if i), None)
+            for item in values:
+                item.setData(device, Qt.UserRole)
+            if share > BROADCAST_SHARE:
+                values[5].setForeground(QColor(theme.STATUS["warning"]))
+                values[5].setToolTip("More broadcast than usual: a loop, or a chatty device?")
+            if discards:
+                values[6].setForeground(QColor(theme.STATUS["warning"]))
+            if errors:
+                values[7].setForeground(QColor(theme.STATUS["error"]))
+            self.stats_model.appendRow(values)
+        self.stats_note.setText(
+            "Packets each port has passed since %s started (%s). Audio is mostly multicast; "
+            "broadcast over 1%% of what a port takes in is worth a look." % (
+                sw["name"], "up %s" % (sw.get("info") or {}).get("uptime")
+                if (sw.get("info") or {}).get("uptime") else "its uptime isn't known")
+            if counted else "%s doesn't report its ports' packet counts over SNMP." % sw["name"])
+
+    def _fill_health(self, sw):
+        health = sw.get("health") or {}
+        info = sw.get("info") or {}
+        muted = self.colors["muted"].name() if self.colors else "#888"
+        parts = []
+        if health.get("cpu") is not None:
+            cpu = health["cpu"]
+            color = theme.STATUS["warning"] if cpu >= topology.BUSY_CPU else None
+            parts.append("CPU <b%s>%d%%</b>" % (" style='color:%s'" % color if color else "",
+                                                cpu))
+        if info.get("uptime"):
+            parts.append("up <b>%s</b>" % info["uptime"])
+        poe = sw.get("poe")
+        if poe and poe.get("power_w"):
+            parts.append("PoE <b>%d of %d W</b>" % (poe.get("used_w") or 0, poe["power_w"]))
+        self.health_note.setText(
+            "  ·  ".join(parts) if parts else
+            "<span style='color:%s'>%s reports no CPU or uptime over SNMP.</span>" % (
+                muted, sw["name"].replace("<", "&lt;")))
+        for reading in health.get("sensors") or []:
+            kind = reading["kind"]
+            unit = reading.get("unit") or ""
+            value = reading["value"]
+            text = ("%d %s" % (value, unit) if kind == "fan" else "%g %s" % (value, unit)).strip()
+            state, severity = "OK", None
+            if not reading.get("ok", True):
+                state, severity = "Fault", "error"
+            elif kind == "temperature" and value > topology.HOT_C:
+                state, severity = "Hot", "warning"
+            elif kind == "fan" and value == 0:
+                state, severity = "Stopped", "warning"
+            elif kind == "optic_rx" and value < topology.WEAK_RX_DBM:
+                state, severity = "Weak light", "warning"
+            values = [_Item(reading.get("name") or ""),
+                      _Item(SENSOR_KIND_TEXT.get(kind, kind.capitalize())),
+                      _Item(text, value), _Item(state)]
+            if severity:
+                for item in (values[2], values[3]):
+                    item.setForeground(QColor(theme.STATUS[severity]))
+                values[0].setIcon(_dot(theme.STATUS[severity]))
+            self.health_model.appendRow(values)
+        if not health.get("sensors"):
+            self.health_table.hide()
+        else:
+            self.health_table.show()
+
     def _fit(self):
         width = self.scroll.viewport().width()
         _fit(self.ports_table, width, elastic=(1,))
         _fit(self.vlans_table, width, elastic=(2, 3, 5))
+        _fit(self.stats_table, width, elastic=(1,))
+        _fit(self.health_table, width, elastic=(0,))
 
     def eventFilter(self, watched, event):
         # Fit to the space really there: the scroll area's viewport, once it has its size.

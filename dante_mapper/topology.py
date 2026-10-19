@@ -305,6 +305,31 @@ def _issue(issues, severity, text, **refs):
     issues.append(entry)
 
 
+HOT_C = 70  # a switch's sensor hotter than this
+WEAK_RX_DBM = -14.0  # an SFP receiving less light than this is near the end of its reach
+BUSY_CPU = 90
+
+
+def _check_health(sw, issues):
+    """Switches > Health's warnings: hot, a fan stopped or a sensor failed, an optic's weak
+    light, a busy CPU."""
+    health = sw.get("health") or {}
+    if (health.get("cpu") or 0) >= BUSY_CPU:
+        _issue(issues, "warning", "%s's CPU is at %d%%" % (sw["name"], health["cpu"]),
+               switch=sw["id"])
+    for s in health.get("sensors") or []:
+        what = "%s %s" % (sw["name"], s["name"])
+        if not s.get("ok", True):
+            _issue(issues, "warning", "%s: the sensor reports a fault" % what, switch=sw["id"])
+        elif s["kind"] == "temperature" and s["value"] > HOT_C:
+            _issue(issues, "warning", "%s is at %g °C" % (what, s["value"]), switch=sw["id"])
+        elif s["kind"] == "fan" and s["value"] == 0:
+            _issue(issues, "warning", "%s has stopped" % what, switch=sw["id"])
+        elif s["kind"] == "optic_rx" and s["value"] < WEAK_RX_DBM:
+            _issue(issues, "warning", "%s: weak light (%g dBm received; a dirty or long "
+                   "fibre?)" % (what, s["value"]), switch=sw["id"])
+
+
 def few(names, limit=5):
     """'A, B, C' or 'A, B, C, D, E and 12 more'."""
     names = list(names)
@@ -713,10 +738,13 @@ def build(raw):
             "vlans": s.get("vlans") or {},
             "igmp": s.get("igmp"),
             "poe": s.get("poe"),
+            "health": s.get("health") or {},
             "_raw": s,
         })
     for host, error in raw.get("switch_errors", {}).items():
         _issue(issues, "warning", "Switch %s didn't answer SNMP: %s" % (host, error))
+    for sw in switches:
+        _check_health(sw, issues)
 
     def find_switch(neighbor):
         for sw in switches:

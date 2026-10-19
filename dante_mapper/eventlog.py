@@ -154,7 +154,8 @@ def compact(model):
         "devices": [{k: d.get(k) for k in ("id", "name", "kind", "role", "ips")} |
                     ({"avb": {"counters": (d.get("avb") or {}).get("counters")}}
                      if d.get("avb") else {}) for d in model["devices"]],
-        "switches": [{"id": s["id"], "name": s["name"], "ip": s.get("ip"), "ports": {
+        "switches": [{"id": s["id"], "name": s["name"], "ip": s.get("ip"),
+                      "info": {"uptime_s": (s.get("info") or {}).get("uptime_s")}, "ports": {
             key: {k: p.get(k) for k in ("name", "in_errors", "out_discards")}
             for key, p in (s.get("ports") or {}).items()}} for s in model["switches"]],
         "issues": model["issues"],
@@ -218,6 +219,13 @@ def changes(old, new, when=None):
     for sw_id, name in switches.items():
         if sw_id not in old_switches:
             add("info", name, "Switch answering", switch=sw_id)
+    # A switch that restarted: up for less time than it was before.
+    old_up = {s["id"]: (s.get("info") or {}).get("uptime_s") for s in old["switches"]}
+    for sw in new["switches"]:
+        now, then = (sw.get("info") or {}).get("uptime_s"), old_up.get(sw["id"])
+        if now is not None and then is not None and now < then:
+            add("warning", sw["name"], "Restarted (up %s; it was up %s)" % (
+                _duration(now), _duration(then)), switch=sw["id"])
 
     # The clock leader
     before, after = _leaders(old), _leaders(new)
@@ -269,6 +277,13 @@ def changes(old, new, when=None):
                                                  " · " + ", ".join(attached) if attached else ""),
                     switch=sw["id"])
     return out
+
+
+def _duration(seconds):
+    days, seconds = divmod(int(seconds), 86400)
+    hours, seconds = divmod(seconds, 3600)
+    return "%dd %dh" % (days, hours) if days else "%dh %dm" % (hours, seconds // 60) if hours \
+        else "%d min" % (seconds // 60)
 
 
 def keep(entries, limit=None):
