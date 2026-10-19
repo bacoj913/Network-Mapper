@@ -18,6 +18,7 @@ from dante_mapper import arc, demo, eventlog, mdns, ptp, routes, snmp, topology,
 # --- mDNS ------------------------------------------------------------------------------
 
 def _rr(name_bytes, rtype, rdata, ttl=120):
+    """One mDNS resource record: its name, type, class IN with cache-flush, TTL and data."""
     return name_bytes + struct.pack(">HHIH", rtype, 0x8001, ttl, len(rdata)) + rdata
 
 
@@ -40,13 +41,16 @@ def dante_reply():
 
 
 class MdnsTest(unittest.TestCase):
+    """Finding Dante devices by mDNS: queries, replies and the record cache."""
     def test_query_names(self):
+        """A query asks once for each service, as a PTR question."""
         query = mdns.build_query([mdns.SERVICE_ARC])
         self.assertEqual(struct.unpack(">H", query[4:6])[0], 1)
         self.assertIn(b"\x0d_netaudio-arc\x04_udp\x05local\x00", query)
         self.assertEqual(query[-4:], struct.pack(">HH", mdns.TYPE_PTR, mdns.CLASS_IN))
 
     def test_parse_reply_with_compression(self):
+        """A reply using name compression reads back its PTR, SRV, TXT and A records."""
         records = mdns.parse_packet(dante_reply())
         types = [r["type"] for r in records]
         self.assertEqual(types, [mdns.TYPE_PTR, mdns.TYPE_SRV, mdns.TYPE_TXT, mdns.TYPE_A])
@@ -57,6 +61,8 @@ class MdnsTest(unittest.TestCase):
         self.assertEqual(records[3]["data"], "192.168.10.31")
 
     def test_cache_builds_device(self):
+        """The cache turns a Dante device's records into one device with its name, IP and
+        services."""
         cache = mdns.RecordCache()
         cache.add(mdns.parse_packet(dante_reply()), "192.168.10.31")
         devices = cache.devices()
@@ -67,6 +73,8 @@ class MdnsTest(unittest.TestCase):
         self.assertEqual(device["services"]["arc"]["txt"]["mf"], "Powersoft")
 
     def test_channel_records_name_the_device(self):
+        """A device found only by its channel records gets its name and transmit channels from
+        them."""
         cache = mdns.RecordCache()
         cache.ptr[mdns.SERVICE_CHAN.lower()] = {"01@STAGEBOX._netaudio-chan._udp.local",
                                                 "02@STAGEBOX._netaudio-chan._udp.local"}
@@ -79,6 +87,7 @@ class MdnsTest(unittest.TestCase):
         self.assertEqual(device["tx_channels"], ["01", "02"])
 
     def test_compression_loop_is_an_error(self):
+        """A compression pointer that points at itself is an error, not an endless loop."""
         packet = struct.pack(">HHHHHH", 0, 0, 0, 1, 0, 0) + b"\xc0\x0c"
         with self.assertRaises(ValueError):
             mdns.parse_packet(packet)
@@ -94,6 +103,7 @@ def rx_page(message_id, channels, more=False):
     records = []
     for number, rx_name, tx_ch, tx_dev, status in channels:
         def put(text):
+            """Add a string to the page's string area and return its offset (0 for none)."""
             if text is None:
                 return 0
             offset = table_end + len(strings)
@@ -112,6 +122,8 @@ class FakeDanteDevice:
     """Answers ARC requests on a localhost UDP port."""
 
     def __init__(self, name="AMP-MAIN", tx=8, rx=20, subscribed=None):
+        """Start answering ARC on a free localhost port: `subscribed` is {rx channel: (tx channel,
+        tx device, status)}."""
         self.name = name
         self.tx, self.rx = tx, rx
         self.subscribed = subscribed or {}
@@ -123,6 +135,7 @@ class FakeDanteDevice:
         self.thread.start()
 
     def _run(self):
+        """Answer device name, channel count and receive channel requests until closed."""
         while True:
             try:
                 data, addr = self.sock.recvfrom(2048)
@@ -149,16 +162,21 @@ class FakeDanteDevice:
                                          opcode, arc.RESULT_SUCCESS) + body, addr)
 
     def close(self):
+        """Stop answering."""
         self.sock.close()
 
 
 class ArcTest(unittest.TestCase):
+    """Reading a Dante device over Dante control (ARC): requests, replies and the client."""
     def test_request_layout(self):
+        """Device name and receive channel requests are byte for byte what Dante devices expect."""
         self.assertEqual(arc.device_name_request(0x0102).hex(), "27ff000a010210020000")
         self.assertEqual(arc.rx_channels_request(17, 5).hex(),
                          "27ff00100005300000000001" "00110000")
 
     def test_parse_rx_page(self):
+        """A page of receive channels reads with each subscription's device, transport and
+        status."""
         page = rx_page(1, [(1, "In 1", "L", "FOH", 0x0009), (2, "In 2", "02", ".", 0x0004),
                            (3, "In 3", None, None, 0), (4, "In 4", "X", "GONE", 0x0001)])
         channels, more = arc.parse_rx_page(page)
@@ -170,12 +188,15 @@ class ArcTest(unittest.TestCase):
         self.assertEqual(channels[3]["severity"], "error")
 
     def test_wrong_opcode_is_rejected(self):
+        """A reply to a different request is refused."""
         page = bytearray(rx_page(1, []))
         page[6:8] = b"\x10\x00"
         with self.assertRaises(arc.ArcError):
             arc.parse_rx_page(bytes(page))
 
     def test_client_reads_a_device(self):
+        """The client reads a device's name, channel counts and all its receive channels (two
+        pages)."""
         device = FakeDanteDevice(subscribed={1: ("L", "FOH", 0x0009), 18: ("SUB", "FOH", 0x000A)})
         try:
             info = arc.ArcClient("127.0.0.1", device.port, timeout=0.5).read_all()
@@ -188,6 +209,7 @@ class ArcTest(unittest.TestCase):
         self.assertEqual(info["errors"], [])
 
     def test_client_reports_silence(self):
+        """A device that never answers gives errors, not a name."""
         sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         sock.bind(("127.0.0.1", 0))
         try:
@@ -202,6 +224,7 @@ class ArcTest(unittest.TestCase):
 # --- PTP -------------------------------------------------------------------------------
 
 def v1_sync(source, grandmaster, boundary=False):
+    """A PTPv1 Sync message from `source` (its MAC) naming `grandmaster`, as Dante devices send."""
     p = bytearray(124)
     p[0:2] = b"\x00\x01"
     p[2:4] = b"\x00\x01"
@@ -217,6 +240,7 @@ def v1_sync(source, grandmaster, boundary=False):
 
 
 def v1_delay_req(source):
+    """A PTPv1 Delay_Req message from `source`: what a clock follower sends."""
     p = bytearray(124)
     p[0:2] = b"\x00\x01"
     p[4:9] = b"_DFLT"
@@ -226,10 +250,12 @@ def v1_delay_req(source):
 
 
 class PtpTest(unittest.TestCase):
+    """Reading PTP messages and finding the clock leader."""
     LEADER = bytes.fromhex("001dc1100010")
     FOLLOWER = bytes.fromhex("001dc1310001")
 
     def test_v1_sync(self):
+        """A PTPv1 Sync reads with its domain, source and grandmaster."""
         msg = ptp.parse(v1_sync(self.LEADER, self.LEADER))
         self.assertEqual(msg["subdomain"], "_DFLT")
         self.assertEqual(msg["source"], "00:1d:c1:10:00:10")
@@ -237,6 +263,8 @@ class PtpTest(unittest.TestCase):
         self.assertTrue(msg["preferred"])
 
     def test_clock_map(self):
+        """The clock map finds the one leader (sending Sync) and its followers (sending
+        Delay_Req)."""
         clocks = ptp.ClockMap()
         clocks.add(ptp.parse(v1_sync(self.LEADER, self.LEADER)), "192.168.10.10")
         clocks.add(ptp.parse(v1_sync(self.LEADER, self.LEADER)), "192.168.10.10")
@@ -247,6 +275,7 @@ class PtpTest(unittest.TestCase):
         self.assertIn("00:1d:c1:31:00:01", summary["followers"])
 
     def test_v2_announce(self):
+        """A PTPv2 Announce reads with its grandmaster and priority."""
         p = bytearray(64)
         p[0] = 0x0B
         p[1] = 0x02
@@ -259,6 +288,7 @@ class PtpTest(unittest.TestCase):
         self.assertEqual(msg["priority1"], 128)
 
     def test_garbage(self):
+        """A packet too short to be PTP gives None."""
         self.assertIsNone(ptp.parse(b"\x00" * 10))
 
 
@@ -268,7 +298,9 @@ class FakeAgent:
     """An SNMP agent on localhost serving a sorted table of OIDs."""
 
     def __init__(self, table):
+        """Serve `table` ({OID: value}) on a free localhost port, read with community "public"."""
         def key(oid):
+            """An OID as a list of numbers, so OIDs sort in SNMP's order."""
             return [int(p) for p in oid.split(".")]
         self.table = sorted(table.items(), key=lambda kv: key(kv[0]))
         self.key = key
@@ -278,6 +310,7 @@ class FakeAgent:
         threading.Thread(target=self._run, daemon=True).start()
 
     def _encode(self, oid, value):
+        """One variable binding for a reply: the OID and its value, encoded by the value's type."""
         if isinstance(value, bytes):
             v = snmp.tlv(snmp.OCTET_STRING, value)
         elif isinstance(value, tuple):  # (tag, int)
@@ -291,6 +324,7 @@ class FakeAgent:
         return snmp.tlv(snmp.SEQUENCE, snmp.encode_oid(oid) + v)
 
     def _run(self):
+        """Answer GET, GETBULK and SET requests until closed."""
         while True:
             try:
                 data, addr = self.sock.recvfrom(4096)
@@ -342,10 +376,13 @@ class FakeAgent:
         return 17  # notWritable
 
     def close(self):
+        """Stop answering."""
         self.sock.close()
 
 
 def switch_table():
+    """What a small switch answers over SNMP: its name, three ports (port 2 at 100 Mb/s with
+    errors), two MACs it has learnt, and an LLDP neighbour (SW-STAGE) on port 9."""
     mac = bytes.fromhex("001dc1310001")
     other = bytes.fromhex("001122000003")
     t = {
@@ -434,6 +471,7 @@ def m4250_table():
 
 
 class SnmpTest(unittest.TestCase):
+    """Reading switches over SNMP, from the BER encoding up."""
     def test_find_switches(self):
         """Switches found by asking: one with bridge ports is; one without isn't, unless it's
         the router; a host that doesn't answer (or not to these communities) isn't."""
@@ -456,21 +494,25 @@ class SnmpTest(unittest.TestCase):
             router.close()
 
     def test_oid_round_trip(self):
+        """OIDs encode and decode back the same, big sub-identifiers too."""
         for oid in ("1.3.6.1.2.1.1.5.0", "1.0.8802.1.1.2.1.4.1.1.9", "1.3.6.1.4.1.99999.300"):
             _, raw, _ = snmp.decode_tlv(snmp.encode_oid(oid))
             self.assertEqual(snmp.decode_oid(raw), oid)
 
     def test_integers(self):
+        """Integers encode and decode back the same, negative and multi-byte ones too."""
         for n in (0, 1, 127, 128, 255, 65535, 2 ** 31 - 1, -1):
             _, raw, _ = snmp.decode_tlv(snmp.encode_int(n))
             self.assertEqual(snmp.decode_value(snmp.INTEGER, raw), n)
 
     def test_long_length(self):
+        """A value over 127 bytes long uses BER's long length form."""
         value = b"x" * 300
         tag, raw, end = snmp.decode_tlv(snmp.tlv(snmp.OCTET_STRING, value))
         self.assertEqual((tag, raw, end), (snmp.OCTET_STRING, value, 304))
 
     def test_read_switch(self):
+        """A switch is read with its name, MAC, ports, learnt MACs and LLDP neighbours."""
         agent = FakeAgent(switch_table())
         try:
             switch = snmp.read_switch(snmp.SnmpClient("127.0.0.1", port=agent.port, timeout=0.5))
@@ -486,12 +528,15 @@ class SnmpTest(unittest.TestCase):
                                            "addresses": ["192.168.10.3"]}])
 
     def test_port_list(self):
+        """A VLAN's port list bitmap gives port numbers (mapped to ifIndexes when asked)."""
         from dante_mapper.switchconfig import port_list
         self.assertEqual(port_list(bytes([0b10000001, 0b01000000]), {}), [1, 8, 10])
         self.assertEqual(port_list(bytes([0b11000000]), {1: 101, 2: 102}), [101, 102])
         self.assertEqual(port_list(None, {}), [])
 
     def test_read_m4250_config(self):
+        """A Netgear M4250's configuration reads in full (info, health, VLANs, IGMP, PoE) and is
+        checked."""
         agent = FakeAgent(m4250_table())
         try:
             switch = snmp.read_switch(snmp.SnmpClient("127.0.0.1", port=agent.port, timeout=0.5))
@@ -539,6 +584,7 @@ class SnmpTest(unittest.TestCase):
                          ("trunk", "access"))
 
     def test_wrong_community_times_out(self):
+        """A switch asked with the wrong community never answers: an error after the timeout."""
         agent = FakeAgent(switch_table())
         try:
             with self.assertRaises(snmp.SnmpError):
@@ -551,12 +597,15 @@ class SnmpTest(unittest.TestCase):
 # --- Unica -----------------------------------------------------------------------------
 
 class UnicaTest(unittest.TestCase):
+    """Finding Powersoft amplifiers (Unica)."""
     def test_discovery_reply(self):
+        """A discovery reply gives model, firmware and serial; anything else gives None."""
         self.assertEqual(unica.parse_discovery_reply(b"@?DX8\x1c1.6.2\x1cX8A001\x1cmore!"),
                          ("X8", "1.6.2", "X8A001"))
         self.assertIsNone(unica.parse_discovery_reply(b"hello"))
 
     def test_request_matches_the_button(self):
+        """The discovery request is what the Armonia power button sends."""
         request = unica.discovery_request("armonia-button")
         self.assertTrue(request.startswith(b"@?\x1c\x1c-----BEGIN PUBLIC KEY-----\n"))
         self.assertTrue(request.endswith(b"\x1carmonia-button!"))
@@ -565,11 +614,14 @@ class UnicaTest(unittest.TestCase):
 # --- Building the map ------------------------------------------------------------------
 
 class TopologyTest(unittest.TestCase):
+    """Building the map from the demo network's raw scan."""
     def setUp(self):
+        """Build the demo map, its devices by name."""
         self.model = topology.build(demo.raw())
         self.devices = {d["name"]: d for d in self.model["devices"]}
 
     def test_switch_config_checks(self):
+        """VLAN and IGMP problems on the switches are found, and ports know what they link to."""
         texts = [i["text"] for i in self.model["issues"]]
         self.assertIn("VLAN 99 (OFFICE) is tagged on SW-FOH Port 9 but not on SW-STAGE "
                       "Port 9: it doesn't cross that link", texts)
@@ -584,18 +636,23 @@ class TopologyTest(unittest.TestCase):
         self.assertEqual(foh["ports"]["9"]["mode"], "trunk")
 
     def test_native_vlan_mismatch(self):
+        """Two ends of a link with different untagged VLANs is a native VLAN mismatch."""
         raw = demo.raw()
         raw["switches"][1]["ports"][9]["pvid"] = 10
         texts = [i["text"] for i in topology.build(raw)["issues"]]
         self.assertTrue(any(t.startswith("Native VLAN mismatch") for t in texts))
 
     def test_mac_from_dante_id(self):
+        """A Dante device id gives its MAC (with or without fffe in the middle); a zero id gives
+        None."""
         self.assertEqual(topology.mac_from_dante_id("001dc1fffe500ab0"), "00:1d:c1:50:0a:b0")
         self.assertEqual(topology.mac_from_dante_id("001DC1500AB00000"), "00:1d:c1:50:0a:b0")
         self.assertIsNone(topology.mac_from_dante_id("0000000000000000"))
         self.assertIsNone(topology.mac_from_dante_id(None))
 
     def test_devices_on_edge_ports_not_uplinks(self):
+        """Devices are placed on the ports they're plugged into, not the uplinks that also see
+        them."""
         amp = self.devices["AMP-MAIN-L"]["attachments"]
         self.assertEqual([(a["switch"], a["if"]) for a in amp],
                          [("sw-192-168-10-3", 3), ("sw-172-31-10-3", 3)])
@@ -604,6 +661,7 @@ class TopologyTest(unittest.TestCase):
                          [("sw-192-168-10-2", 1), ("sw-172-31-10-2", 1)])
 
     def test_one_switch_link_from_lldp(self):
+        """Each switch link is found once from LLDP."""
         # FOH to STAGE on each network, and STAGE to MON on the primary.
         self.assertEqual(len(self.model["links"]), 3)
         for link in self.model["links"]:
@@ -612,6 +670,7 @@ class TopologyTest(unittest.TestCase):
                                 self.model["links"]), [(9, 9), (9, 9), (10, 10)])
 
     def test_clock_and_unica(self):
+        """The clock leader and followers, and the Unica amps' standby and DMD control."""
         self.assertEqual(self.devices["FOH-CONSOLE"]["clock"]["role"], "leader")
         self.assertEqual(self.devices["AMP-SUB"]["clock"]["role"], "follower")
         self.assertTrue(self.devices["AMP-SUB"]["unica"]["standby"])
@@ -619,12 +678,14 @@ class TopologyTest(unittest.TestCase):
         self.assertEqual(self.devices["AMP-FILL"]["kind"], "amplifier")
 
     def test_flows(self):
+        """Subscriptions become flows between devices, with their transport and worst status."""
         flows = {(f["tx_name"], f["rx_name"]): f for f in self.model["flows"]}
         self.assertEqual(len(flows[("STAGEBOX-1", "FOH-CONSOLE")]["channels"]), 16)
         self.assertEqual(flows[("STAGEBOX-1", "RECORD-PC")]["transport"], "multicast")
         self.assertEqual(flows[("FOH-CONSOLE", "AMP-FILL")]["severity"], "error")
 
     def test_issues(self):
+        """The demo's planted problems are found, errors first."""
         text = " | ".join(i["text"] for i in self.model["issues"])
         self.assertIn("RECORD-PC is on a 100 Mb/s port", text)
         self.assertIn("1342 input errors", text)
@@ -632,6 +693,7 @@ class TopologyTest(unittest.TestCase):
         self.assertEqual(self.model["issues"][0]["severity"], "error")
 
     def test_two_leaders_is_an_error(self):
+        """Two clock leaders on one domain is an error."""
         raw = demo.raw()
         raw["clock"]["leaders"].append(dict(raw["clock"]["leaders"][0], mac="00:1d:c1:20:00:20",
                                             ip="192.168.10.20"))
@@ -639,6 +701,7 @@ class TopologyTest(unittest.TestCase):
         self.assertTrue(any("2 clock leaders" in i["text"] for i in model["issues"]))
 
     def test_without_switches_everything_is_unplaced(self):
+        """With no switches, no device is placed and there are no links."""
         raw = demo.raw()
         raw["switches"] = []
         model = topology.build(raw)
@@ -646,6 +709,7 @@ class TopologyTest(unittest.TestCase):
         self.assertEqual(model["links"], [])
 
     def test_link_from_mac_tables_without_lldp(self):
+        """Without LLDP, the switch links are found from the switches' MAC tables."""
         raw = demo.raw()
         for s in raw["switches"]:
             s["lldp"] = []
@@ -666,7 +730,9 @@ if __name__ == "__main__":
 
 
 class RolesTest(unittest.TestCase):
+    """What other devices are (router, switch, printer...) and the network gear they need."""
     def test_classify(self):
+        """Devices are classed by name, maker and services; the default gateway is the router."""
         from dante_mapper import roles
         cases = [
             ({"name": "docsis-gateway", "ips": ["10.0.0.1"]}, "Router"),
@@ -686,6 +752,7 @@ class RolesTest(unittest.TestCase):
                 self.assertEqual(roles.classify(device, ["10.0.0.1"]), role)
 
     def test_audio_only_keeps_network_gear(self):
+        """Audio only still shows the router and access point, but not the printer."""
         from dante_mapper import layout
         model = topology.build(demo.raw())
         kinds = {d["name"]: (d["kind"], d.get("role")) for d in model["devices"]}
@@ -701,6 +768,7 @@ class RolesTest(unittest.TestCase):
         self.assertIn("AMP-MAIN-L", names)
 
     def test_default_gateways(self):
+        """The default gateway is read from Linux, macOS and Windows route tables."""
         from dante_mapper import netif
         linux = ("Iface\tDestination\tGateway \tFlags\n"
                  "eth0\t00000000\t0100000A\t0003\n"
@@ -720,9 +788,11 @@ class RedundancyTest(unittest.TestCase):
     """Primary and secondary (redundant) networks: the demo has both."""
 
     def texts(self, raw):
+        """The issues of the map built from `raw`."""
         return [i["text"] for i in topology.build(raw)["issues"]]
 
     def test_networks(self):
+        """Switches and devices are on the primary, secondary or both networks."""
         model = topology.build(demo.raw())
         nets = {s["name"]: s["network"] for s in model["switches"]}
         self.assertEqual(nets, {"SW-FOH": "primary", "SW-STAGE": "primary", "SW-MON": "primary",
@@ -736,6 +806,7 @@ class RedundancyTest(unittest.TestCase):
         self.assertFalse(any("meet" in t or "cabled together" in t for t in texts))
 
     def test_secondary_card_chosen_in_settings(self):
+        """The secondary network card can be chosen in Settings, outside Dante's 172.31 range."""
         raw = demo.raw()
         raw["interfaces"][1]["ip"] = "10.20.0.99"  # not Dante's 172.31 default
         raw["interfaces"][1]["netmask"] = "255.255.0.0"
@@ -745,6 +816,7 @@ class RedundancyTest(unittest.TestCase):
         self.assertEqual(topology.Networks(raw).of("10.20.3.4"), "primary")
 
     def test_networks_cabled_together(self):
+        """A cable between the primary and secondary networks is found."""
         raw = demo.raw()
         switches = {s["name"]: s for s in raw["switches"]}
         foh, foh_b = switches["SW-FOH"], switches["SW-FOH-B"]
@@ -754,6 +826,7 @@ class RedundancyTest(unittest.TestCase):
                             for t in self.texts(raw)))
 
     def test_networks_meet_on_one_switch(self):
+        """Both networks on one switch is a problem only when they share a VLAN."""
         raw = demo.raw()
         stage = raw["switches"][1]
         stage["fdb"]["00:1d:c1:31:01:03"] = 2  # AMP-SUB's secondary port on SW-STAGE ...
@@ -764,12 +837,14 @@ class RedundancyTest(unittest.TestCase):
         self.assertFalse(any("meet on" in t for t in self.texts(raw)))
 
     def test_milan_seen_on_one_network(self):
+        """A Milan device with redundancy seen on one network only is reported."""
         raw = demo.raw()
         raw["avb"]["entities"].pop()  # the Milan amp's secondary interface
         self.assertTrue(any(t.startswith("Milan redundancy, but seen on one network only: "
                                          "MILAN-AMP-1") for t in self.texts(raw)))
 
     def test_map_shows_one_network(self):
+        """The map can show just one network, or both."""
         model = topology.build(demo.raw())
         second = topology.network_model(model, "secondary")
         self.assertEqual(sorted(s["name"] for s in second["switches"]),
@@ -789,12 +864,14 @@ class NamesTest(unittest.TestCase):
     """Names for non-audio devices, from what they call themselves."""
 
     def test_clean(self):
+        """Numbers and MAC-like prefixes are cleaned off what devices call themselves."""
         from dante_mapper import names
         self.assertEqual(names.clean("70-35-60-63.1 Living Room"), "Living Room")
         self.assertEqual(names.clean("7035606A3B1C@Kitchen"), "Kitchen")
         self.assertEqual(names.clean("iphone-20.local"), "iphone-20")
 
     def test_ids_are_not_names(self):
+        """Ids, hashes, addresses and MACs aren't taken for names; real names are."""
         from dante_mapper import names
         for text in ("0e6d66388e380bae", "D24f-F1-f97192b0ea96453e5740e3e1c5199116",
                      "amzn.dmgr:72D381055F22954CDA5", "10.0.0.22", "a4:83:e7:00:00:99"):
@@ -803,6 +880,8 @@ class NamesTest(unittest.TestCase):
             self.assertFalse(names.is_id(text), text)
 
     def test_best_name(self):
+        """The best name is a real one, whichever way it was found; an id only if nothing's
+        better."""
         from dante_mapper import names
         self.assertEqual(names.best([("instance", "0e6d66388e380bae"), ("host", "Chromecast-1"),
                                      ("friendly", "Living Room TV")]), "Living Room TV")
@@ -813,6 +892,8 @@ class NamesTest(unittest.TestCase):
         self.assertIsNone(names.best([("dns", None)]))
 
     def test_upnp_description(self):
+        """A UPnP description gives the friendly name, maker and model; an SSDP reply its
+        location."""
         from dante_mapper import names
         xml = (b'<?xml version="1.0"?><root xmlns="urn:schemas-upnp-org:device-1-0"><device>'
                b'<friendlyName>Living Room TV</friendlyName><manufacturer>Samsung Electronics'
@@ -826,6 +907,7 @@ class NamesTest(unittest.TestCase):
                          "http://10.0.0.5:8080/desc.xml")
 
     def test_netbios_reply(self):
+        """A NetBIOS name query's reply gives the computer's name."""
         from dante_mapper import names
         query = names.nbstat_query()
         self.assertEqual(len(query), 50)
@@ -835,6 +917,7 @@ class NamesTest(unittest.TestCase):
         self.assertEqual(names.parse_nbstat(reply), "OFFICE-PC")
 
     def test_scan_picks_the_best_name(self):
+        """The scan names devices from mDNS and UPnP, with their models and roles."""
         raw = demo.raw()
         raw["arp"]["192.168.10.80"] = "00:1a:11:00:00:80"
         raw["mdns_hosts"]["Chromecast-abc.local"] = {
@@ -859,6 +942,7 @@ class CableTestAgent(FakeAgent):
     RESULTS = {1: (1, 12, 15, 0), 2: (2, 0, 0, 7)}  # ifIndex: (status, min, max, fault)
 
     def __init__(self, table):
+        """A switch whose cable tester is idle (status 4) until asked."""
         from dante_mapper import cable
         self.cable = cable
         self.port_under_test = None
@@ -867,6 +951,7 @@ class CableTestAgent(FakeAgent):
         super().__init__(table)
 
     def on_set(self, oid, value, community):
+        """Only "private" may SET: choose a port, then start the test, which finishes at once."""
         if community != b"private":
             return 16  # authorizationError
         c = self.cable
@@ -883,7 +968,9 @@ class CableTestAgent(FakeAgent):
 
 
 class CableTest(unittest.TestCase):
+    """Measuring cable lengths with the switches' cable tester."""
     def test_measure_unused_ports(self):
+        """Unused ports are measured (a good cable's length, an open one's fault); uplinks never."""
         from dante_mapper import cable
         table = switch_table()
         table["%s.1" % snmp.IF_OPER_STATUS] = 2  # ports 1 and 2 have no link
@@ -904,6 +991,7 @@ class CableTest(unittest.TestCase):
         self.assertEqual(topology.cable_text(switch["ports"][2]["cable"]), "open at 7 m")
 
     def test_wrong_write_community_is_reported(self):
+        """A wrong write community leaves the cables untested and says why."""
         from dante_mapper import cable
         table = switch_table()
         table["%s.1" % snmp.IF_OPER_STATUS] = 2
@@ -920,6 +1008,7 @@ class CableTest(unittest.TestCase):
         self.assertTrue(any("write community" in line for line in said), said)
 
     def test_ports_to_test(self):
+        """"unused" tests only ports with no link; "all" adds edge ports, never links or LAGs."""
         from dante_mapper import cable
         switch = {"fdb": {"a": 9, "b": 9, "c": 9, "d": 9, "e": 3},
                   "lldp": [{"local_if": 7, "sys_name": "SW-B"}],
@@ -929,6 +1018,7 @@ class CableTest(unittest.TestCase):
         self.assertEqual(cable.ports_to_test(switch, "all"), [3, 5])
 
     def test_demo_cable_warning(self):
+        """The demo's short cable is reported."""
         texts = [i["text"] for i in topology.build(demo.raw())["issues"]]
         self.assertIn("SW-STAGE Port 6: cable test found a short 23 m along", texts)
 
@@ -937,6 +1027,7 @@ class CatalogueTest(unittest.TestCase):
     """What a Dante / Milan device is, from its maker, model and name."""
 
     def test_common_gear(self):
+        """Common Dante and Milan gear is recognised by maker and model (or name)."""
         from dante_mapper import catalogue
         cases = [
             (("Yamaha", "CL5", "FOH"), ("Console", None)),
@@ -992,6 +1083,7 @@ class CatalogueTest(unittest.TestCase):
                                                      "name": name}), want)
 
     def test_in_the_model(self):
+        """The map's devices have their roles and full model names."""
         devices = {d["name"]: d for d in topology.build(demo.raw())["devices"]}
         self.assertEqual(devices["FOH-CONSOLE"]["role"], "Console")
         self.assertEqual((devices["RECORD-PC"]["role"], devices["RECORD-PC"]["model"],
@@ -1000,11 +1092,14 @@ class CatalogueTest(unittest.TestCase):
 
 
 class EventLogTest(unittest.TestCase):
+    """The event log: what changed from one scan to the next."""
     def setUp(self):
+        """The demo map, as the scan before."""
         self.copy = copy.deepcopy
         self.before = topology.build(demo.raw())
 
     def test_switch_restarted(self):
+        """A switch up for less time than before has restarted; the same uptime hasn't."""
         after = self.copy(self.before)
         sw = next(s for s in after["switches"] if s["name"] == "SW-STAGE")
         sw["info"]["uptime_s"] = 300
@@ -1015,12 +1110,14 @@ class EventLogTest(unittest.TestCase):
                           if "Restarted" in e["text"]])
 
     def test_health_warnings(self):
+        """A weak SFP optic is a warning, on that switch only."""
         texts = [i["text"] for i in self.before["issues"]]
         self.assertIn("SW-STAGE SFP 1 Rx Power: weak light (-15.8 dBm received; a dirty or "
                       "long fibre?)", texts)
         self.assertFalse([t for t in texts if "SW-FOH SFP" in t])
 
     def test_first_scan_lists_the_problems(self):
+        """The first scan lists every device found and every problem."""
         entries = eventlog.changes(None, self.before)
         self.assertTrue(entries[0]["text"].startswith("Scanned: 31 devices"))
         found = [e for e in entries if e["text"].startswith("Found")]
@@ -1030,6 +1127,7 @@ class EventLogTest(unittest.TestCase):
         self.assertIn("error", [e["severity"] for e in entries])
 
     def test_since_last_session(self):
+        """A map saved with compact() compares with the next session's first scan."""
         # Kept between runs as compact(): the next session's first scan compares with it.
         saved = json.loads(json.dumps(eventlog.compact(self.before)))
         self.assertEqual(eventlog.changes(saved, self.copy(self.before)), [])
@@ -1039,6 +1137,7 @@ class EventLogTest(unittest.TestCase):
         self.assertEqual(texts, ["Went offline (Adapter · 192.168.10.60)"])
 
     def test_scanner_warnings_once(self):
+        """Each of the scanner's own warnings is logged once, not its progress lines."""
         seen = set()
         lines = ["Scanning on en0", "  Switch 10.0.0.2: no answer", "  Dante devices: 4",
                  "  AVB: en0: pcap: permission denied"]
@@ -1048,9 +1147,12 @@ class EventLogTest(unittest.TestCase):
         self.assertEqual(eventlog.scanner_entries(lines, seen), [])
 
     def test_nothing_changed_nothing_logged(self):
+        """The same map twice logs nothing."""
         self.assertEqual(eventlog.changes(self.before, self.copy(self.before)), [])
 
     def test_changes(self):
+        """A device gone, a problem cleared, port errors rising and a new clock leader are all
+        logged."""
         after = self.copy(self.before)
         after["devices"] = [d for d in after["devices"] if d["name"] != "RECORD-PC"]
         stage = next(s for s in after["switches"] if s["name"] == "SW-STAGE")
@@ -1069,17 +1171,20 @@ class EventLogTest(unittest.TestCase):
         self.assertIn("was FOH-CONSOLE", clock)
 
     def test_counts_in_an_issue_dont_make_it_new(self):
+        """An issue whose counts change isn't a new problem."""
         after = self.copy(self.before)
         for issue in after["issues"]:
             issue["text"] = issue["text"].replace("1342", "1400")
         self.assertEqual(eventlog.changes(self.before, after), [])
 
     def test_csv(self):
+        """The log saves as CSV with its headers."""
         text = eventlog.to_csv(eventlog.changes(None, self.before))
         self.assertTrue(text.startswith("Time,Severity,Source,Event"))
         self.assertIn(",Error,", text)
 
     def test_milan_counters(self):
+        """A Milan device's own error counters going up are each logged, as error or warning."""
         after = self.copy(self.before)
         amp = next(d for d in after["devices"] if d["name"] == "MILAN-AMP-1")
         counters = amp["avb"]["counters"]
@@ -1096,6 +1201,7 @@ class EventLogTest(unittest.TestCase):
             "Media clock: lost lock once (1 in all)": "error"})
 
     def test_milan_restart(self):
+        """Error counters back at 0 mean the device restarted."""
         after = self.copy(self.before)
         amp = next(d for d in after["devices"] if d["name"] == "MILAN-AMP-1")
         for stream in amp["avb"]["counters"]["streams_in"].values():
@@ -1105,11 +1211,14 @@ class EventLogTest(unittest.TestCase):
 
 
 class RoutesTest(unittest.TestCase):
+    """Changing the routing: Dante subscriptions and AVB stream connections."""
     def setUp(self):
+        """Build the demo map, its device ids by name."""
         self.model = topology.build(demo.raw())
         self.ids = {d["name"]: d["id"] for d in self.model["devices"]}
 
     def test_dante_packets_match_dante_controller(self):
+        """Subscribe and unsubscribe packets are byte for byte what Dante Controller sends."""
         # The same bytes network-audio-controller's tests expect.
         packet = arc.subscribe_request([(1, "tx-a", "dev-a"), (2, "tx-b", "dev-b")], 0)
         self.assertEqual(packet[6:8], b"\x30\x10")
@@ -1124,6 +1233,7 @@ class RoutesTest(unittest.TestCase):
             arc.subscribe_request([(257, "01", "dev")], 0)
 
     def test_dante_subscribe(self):
+        """A Dante subscription is planned to the right device and channel and shows on the map."""
         action = routes.plan(self.model, self.ids["AMP-FILL"], "In 2", self.ids["FOH-CONSOLE"],
                              "L")
         self.assertEqual((action["kind"], action["ip"], action["rx_number"],
@@ -1137,6 +1247,8 @@ class RoutesTest(unittest.TestCase):
         self.assertEqual((channel["tx_device"], channel["severity"]), ("FOH-CONSOLE", "ok"))
 
     def test_dante_resubscribe_and_clear(self):
+        """Subscribing a channel again replaces what it had; clearing it removes it from the
+        flows."""
         amp, foh = self.ids["AMP-FILL"], self.ids["FOH-CONSOLE"]
         routes.apply(self.model, routes.plan(self.model, amp, "In 1", foh, "L"))
         self.assertFalse(routes.connected(self.model, amp, "In 1", foh, "FILL"))  # replaced
@@ -1146,6 +1258,7 @@ class RoutesTest(unittest.TestCase):
                              for f in self.model["flows"]))
 
     def test_avb_connect(self):
+        """An AVB connection is planned with the right entities and streams and shows on the map."""
         amp, box = self.ids["MILAN-AMP-1"], self.ids["AVB-STAGEBOX"]
         action = routes.plan(self.model, amp, "Stream in 1", box, "Stream out 0")
         self.assertEqual((action["kind"], action["listener"], action["listener_uid"],
@@ -1156,6 +1269,7 @@ class RoutesTest(unittest.TestCase):
         self.assertFalse(routes.connected(self.model, amp, "Stream in 1", box, "Stream out 1"))
 
     def test_mixing_dante_and_avb_is_refused(self):
+        """A Dante channel can't take an AVB stream, nor the other way round."""
         with self.assertRaises(routes.RouteError):
             routes.plan(self.model, self.ids["MILAN-AMP-1"], "Stream in 0",
                         self.ids["FOH-CONSOLE"], "L")
@@ -1164,6 +1278,8 @@ class RoutesTest(unittest.TestCase):
                         "Stream out 0")
 
     def test_save_and_load_routing(self):
+        """Routing saves and loads back, and loading puts a changed network back; bad files
+        refused."""
         state = routes.snapshot(self.model, when=0)
         self.assertEqual(state["version"], 1)
         self.assertTrue(any(r["rx"] == "MILAN-AMP-1" and r["rx_entity"] == "001b92fffe000071"
@@ -1185,11 +1301,14 @@ class MacAvbAccessTest(unittest.TestCase):
     """The one-time Milan / AVB setup on a Mac: what it asks macOS to run as administrator."""
 
     def test_setup_command(self):
+        """The one password asks macOS to install the start-up job and join access_bpf."""
         from unittest import mock
         from dante_mapper import engine
         ran = []
 
         def fake_run(args, **_):
+            """Stand in for subprocess.run: check the files to install exist, then cancel the
+            dialog."""
             ran.append(args)
             # The files to install exist while the command runs.
             command = args[-1]
@@ -1212,6 +1331,7 @@ class MacAvbAccessTest(unittest.TestCase):
         self.assertIn("<string>%s</string>" % engine.BPF_SCRIPT, engine.BPF_DAEMON)
 
     def test_ready_needs_every_device_open_to_us(self):
+        """Milan / AVB is ready without a password only if every packet filter device opens."""
         from unittest import mock
         from dante_mapper import engine
         with mock.patch("glob.glob", return_value=["/dev/bpf0", "/dev/bpf1"]), \
@@ -1225,7 +1345,9 @@ class MacAvbAccessTest(unittest.TestCase):
 
 
 class PortLabelTest(unittest.TestCase):
+    """Switch port names, shown the way people say them."""
     def test_port_names_as_people_say_them(self):
+        """Each switch maker's port names become "Port 6"; other names stay as they are."""
         for name, label in (("Gi1/0/6", "Port 6"), ("1/0/6", "Port 6"), ("g6", "Port 6"),
                             ("GigabitEthernet0/6", "Port 6"), ("ge-0/0/6", "Port 6"),
                             ("port6", "Port 6"), ("6", "Port 6"), ("2/0/6", "Port 2/6"),
@@ -1234,6 +1356,7 @@ class PortLabelTest(unittest.TestCase):
             self.assertEqual(topology.port_label(name, 3), label, name)
 
     def test_switch_keeps_its_own_name(self):
+        """A switch's own port names are kept beside the labels, and LLDP still matches them."""
         model = topology.build(demo.raw())
         foh = next(s for s in model["switches"] if s["name"] == "SW-FOH")
         self.assertEqual((foh["ports"]["5"]["name"], foh["ports"]["5"]["ifname"]),
@@ -1245,6 +1368,7 @@ class OfflineTest(unittest.TestCase):
     """Offline mode: virtual devices in a design, and the design beside the network."""
 
     def setUp(self):
+        """The demo map as it's scanned, and a copy of it as the design."""
         import copy
         from dante_mapper import offline
         self.offline = offline
@@ -1253,6 +1377,7 @@ class OfflineTest(unittest.TestCase):
         self.ids = {d["name"]: d["id"] for d in self.design["devices"]}
 
     def test_virtual_devices(self):
+        """Virtual devices are added, routed and removed like real ones."""
         mon = next(s for s in self.design["switches"] if s["name"] == "SW-MON")
         cl5 = self.offline.add_device(self.design, "CL5-MON", "Dante", "Yamaha", "CL5", 64, 64,
                                       mon["id"], 14)
@@ -1278,6 +1403,8 @@ class OfflineTest(unittest.TestCase):
                              for f in self.design["flows"]))
 
     def test_compare(self):
+        """Comparing a design with the network: missing, extra and different devices, routing to
+        do."""
         self.offline.add_device(self.design, "CL5-MON", "Dante", "Yamaha", "CL5", 8, 8)
         self.offline.remove_device(self.design, self.ids["ULXD-RX"])
         rio = next(d for d in self.design["devices"] if d["name"] == "RIO-SR")
@@ -1296,6 +1423,7 @@ class OfflineTest(unittest.TestCase):
                          ["The network matches the design."])
 
     def test_empty_design(self):
+        """An empty design takes devices and lays out without problems."""
         design = self.offline.empty_design()
         self.assertEqual((design["devices"], design["switches"], design["offline"]),
                          ([], [], True))
@@ -1308,6 +1436,7 @@ class PingTest(unittest.TestCase):
     """Ping (right-click → Ping): the system's ping, its answers read back."""
 
     def run_with(self, output):
+        """Run engine.ping with a fake ping command that prints `output`. Returns its answer."""
         import tempfile
         from dante_mapper import engine
         folder = tempfile.mkdtemp()
@@ -1324,6 +1453,7 @@ class PingTest(unittest.TestCase):
 
     @unittest.skipIf(sys.platform.startswith("win"), "a shell script stands in for ping")
     def test_answers(self):
+        """The ping output reads as answered count, average and slowest; no replies as no answer."""
         mac = ("PING 192.168.10.31 (192.168.10.31): 56 data bytes\n"
                "64 bytes from 192.168.10.31: icmp_seq=0 ttl=64 time=0.412 ms\n"
                "64 bytes from 192.168.10.31: icmp_seq=1 ttl=64 time=0.388 ms\n"
@@ -1338,6 +1468,8 @@ class LoginsTest(unittest.TestCase):
     """Settings → Device Logins: defaults, and logins for particular devices."""
 
     def test_by_name_and_ip(self):
+        """Logins by name or IP find their device; empty fields and other kinds take the
+        defaults."""
         from dante_mapper import logins
         model = topology.build(demo.raw())
         given = [{"device": "AMP-SUB", "kind": "powersoft", "user": "admin", "password": "x"},
@@ -1362,11 +1494,14 @@ class ExportsTest(unittest.TestCase):
     """File → Export: the network as tables, to CSV and Excel."""
 
     def setUp(self):
+        """The demo map."""
         from dante_mapper import exports
         self.exports = exports
         self.model = topology.build(demo.raw())
 
     def test_routing_table(self):
+        """The routing table lists every receive channel, routed or not, in name and number
+        order."""
         headers, rows = self.exports.routing(self.model)
         self.assertEqual(headers[:4], ["Receiver", "Receive channel", "Transmitter",
                                        "Transmit channel"])
@@ -1382,6 +1517,7 @@ class ExportsTest(unittest.TestCase):
         self.assertEqual(amp, ["In 1", "In 2", "In 3", "In 4"])
 
     def test_tables(self):
+        """Every table is built, with the right contents, and saves as CSV."""
         tables = dict(self.exports.all_tables(self.model))
         self.assertEqual(list(tables), list(self.exports.TABLES))
         ports = {(r[0], r[1]): r for r in tables["Switch Ports"][1]}
@@ -1395,6 +1531,7 @@ class ExportsTest(unittest.TestCase):
         self.assertTrue(csv_text.startswith("Name,Type,Protocols,Maker,Model,"))
 
     def test_xlsx(self):
+        """The Excel workbook opens as a zip with every sheet, a bold header row and filters."""
         import io
         import xml.etree.ElementTree as ET
         import zipfile

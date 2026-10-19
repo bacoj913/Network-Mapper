@@ -1,4 +1,5 @@
-"""Tests for AVB/Milan, finding every device, and identify: python3 -m unittest discover tests"""
+"""Tests for AVB/Milan, finding every device, and identify. From the project folder
+(network-mapper): python -m unittest discover -s tests"""
 
 import ctypes.util
 import json
@@ -26,15 +27,19 @@ CAN_RAW = sys.platform.startswith("linux") and hasattr(os, "geteuid") and os.get
 # --- AVB / Milan frames ----------------------------------------------------------------
 
 class AvbFrameTest(unittest.TestCase):
+    """The AVDECC packets the controller sends, byte by byte, and reading replies."""
     CONTROLLER = bytes.fromhex("0200fe4d00000001")
     TARGET = bytes.fromhex("001b92fffe010203")
 
     def test_discover(self):
+        """An ADP ENTITY_DISCOVER is 68 bytes with the right header."""
         pdu = avb.adp_discover()
         self.assertEqual(len(pdu), 68)
         self.assertEqual(pdu[:4].hex(), "fa020038")  # ADP, ENTITY_DISCOVER, cdl 56
 
     def test_read_descriptor_layout(self):
+        """READ_DESCRIPTOR(ENTITY) has the AECP header, both entity ids and the descriptor asked
+        for."""
         pdu = avb.read_descriptor_command(self.TARGET, self.CONTROLLER, 7, avb.DESCRIPTOR_ENTITY)
         self.assertEqual(pdu[:4].hex(), "fb000014")  # AECP AEM command, cdl 20
         self.assertEqual(pdu[4:12], self.TARGET)
@@ -43,17 +48,21 @@ class AvbFrameTest(unittest.TestCase):
         self.assertEqual(len(pdu), 12 + 20)
 
     def test_identify_layout(self):
+        """SET_CONTROL for identify sets the identify control to 255 (on)."""
         pdu = avb.set_control_command(self.TARGET, self.CONTROLLER, 1, 3, avb.IDENTIFY_ON)
         self.assertEqual(pdu[22:24].hex(), "0018")  # SET_CONTROL
         self.assertEqual(pdu[24:29].hex(), "001a0003ff")  # CONTROL 3 = 255
 
     def test_milan_info_layout(self):
+        """GET_MILAN_INFO is a vendor-unique command carrying Milan's protocol id and the right
+        length."""
         pdu = avb.milan_info_command(self.TARGET, self.CONTROLLER, 9)
         self.assertEqual(pdu[1], avb.AECP_VU_COMMAND)
         self.assertEqual(pdu[22:28], avb.MILAN_PROTOCOL)
         self.assertEqual(struct.unpack(">H", pdu[2:4])[0] & 0x7FF, len(pdu) - 12)
 
     def test_parse_milan_info(self):
+        """A Milan info reply gives the certification version and redundancy; garbage gives None."""
         body = avb.MILAN_PROTOCOL + struct.pack(">HHIII", 0, 0, 1, 1, 0x01020000)
         info = avb.parse_milan_info(body)
         self.assertEqual(info["certification"], "1.2.0.0")
@@ -61,6 +70,8 @@ class AvbFrameTest(unittest.TestCase):
         self.assertIsNone(avb.parse_milan_info(b"\x00" * 22))
 
     def test_parse_adp(self):
+        """An ADP advertisement (the fake entity's) reads back with its streams and gPTP
+        grandmaster."""
         from fake_avb import FakeEntity
         pdu = FakeEntity.adp_available(FakeEntityStub())
         adp = avb.parse_adp(pdu)
@@ -71,6 +82,7 @@ class AvbFrameTest(unittest.TestCase):
         self.assertEqual(adp["valid_time"], 10)
 
     def test_get_rx_state_layout(self):
+        """ACMP GET_RX_STATE is 56 bytes and reads back with its listener, stream and sequence."""
         pdu = avb.acmp_get_rx_state(self.CONTROLLER, self.TARGET, 1, 5)
         self.assertEqual(len(pdu), 56)
         parsed = avb.parse_acmp(pdu)
@@ -79,6 +91,7 @@ class AvbFrameTest(unittest.TestCase):
 
 
 class FakeEntityStub:
+    """Just the attributes FakeEntity.adp_available needs, without opening a raw socket."""
     entity_id = bytes.fromhex("001b92fffe010203")
     grandmaster = bytes.fromhex("001b92fffe0000aa")
 
@@ -90,6 +103,8 @@ class AvbLoopbackTest(unittest.TestCase):
     LO = netif.Interface("lo", "127.0.0.1", "255.0.0.0", "02:00:00:00:00:99")
 
     def setUp(self):
+        """A Milan amp (listener 0 bound to the stagebox, with some error counters) and an AVB
+        stagebox."""
         from fake_avb import FakeEntity
         self.talker = FakeEntity(entity_id="001b92fffe0a0b0c", mac="00:1b:92:0a:0b:0c",
                                  name="STAGEBOX-AVB", milan=False)
@@ -99,10 +114,13 @@ class AvbLoopbackTest(unittest.TestCase):
             (avb.DESCRIPTOR_CLOCK_DOMAIN, 0): {0: 2, 1: 1}})
 
     def tearDown(self):
+        """Stop both fake entities."""
         self.talker.close()
         self.listener.close()
 
     def test_scan(self):
+        """A scan finds both entities, with Milan info, maker, model, firmware and stream
+        bindings."""
         result = avb.scan(self.LO, duration=0.6)
         self.assertIsNone(result["error"])
         entities = {e["entity_name"]: e for e in result["entities"]}
@@ -118,6 +136,8 @@ class AvbLoopbackTest(unittest.TestCase):
         self.assertIsNone(amp["rx_streams"][1]["talker"])
 
     def test_connect_and_disconnect(self):
+        """Connecting and disconnecting a stream reaches the listener; a bad stream number is
+        refused."""
         talker = "001b92fffe0a0b0c"
         avb.connect(self.LO, talker, 0, "001b92fffe010203", 0, on=False)
         self.assertIsNone(self.listener.bound_to)
@@ -128,6 +148,8 @@ class AvbLoopbackTest(unittest.TestCase):
             avb.connect(self.LO, talker, 0, "001b92fffe010203", 5)
 
     def test_counters(self):
+        """A scan reads each entity's counters: streams in, both network links and the media
+        clock."""
         result = avb.scan(self.LO, duration=0.6)
         amp = next(e for e in result["entities"] if e["entity_name"] == "AMP-AVB")
         counters = amp["counters"]
@@ -163,6 +185,7 @@ class AvbLoopbackTest(unittest.TestCase):
             transport.close()
 
     def test_identify_on_then_off(self):
+        """Identify switches the device's identify control on, then off after the time given."""
         entity = {"entity_id": "001b92fffe010203", "mac": "00:1b:92:01:02:03",
                   "identify_control_index": 3}
         avb.identify(self.LO, entity, seconds=0.05)
@@ -172,12 +195,15 @@ class AvbLoopbackTest(unittest.TestCase):
 # --- Every device ----------------------------------------------------------------------
 
 class HostsTest(unittest.TestCase):
+    """Finding every device: makers from MACs, the addresses to sweep, Dante heartbeats."""
     def test_vendor(self):
+        """A MAC's maker comes from its prefix; a random (locally administered) address says so."""
         self.assertEqual(hosts.vendor("00:1D:C1:12:34:56"), "Audinate")
         self.assertEqual(hosts.vendor("02:00:00:00:00:01"), "Private (random) address")
         self.assertIsNone(hosts.vendor(None))
 
     def test_sweep_targets(self):
+        """A sweep covers the card's own /24 except itself, even on a big link-local network."""
         small = netif.Interface("en0", "192.168.10.99", "255.255.255.0")
         targets = hosts.sweep_targets([small])
         self.assertEqual(len(targets), 253)
@@ -186,7 +212,10 @@ class HostsTest(unittest.TestCase):
         self.assertEqual(len(hosts.sweep_targets([link_local])), 253)  # own /24 only
 
     def test_heartbeat_on_loopback(self):
+        """Listening for heartbeats returns only real addresses (multicast loopback may not work
+        here)."""
         def send():
+            """Send a few heartbeats to Dante's heartbeat group, looped back to this computer."""
             sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
             sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_LOOP, 1)
             for _ in range(5):
@@ -204,7 +233,9 @@ class HostsTest(unittest.TestCase):
 
 
 class NetifTest(unittest.TestCase):
+    """Reading this computer's network cards from ifconfig (macOS, Linux) and Windows tools."""
     def test_ifconfig(self):
+        """The network cards in ifconfig's output: address, netmask and MAC."""
         text = (
             "lo0: flags=8049<UP,LOOPBACK,RUNNING,MULTICAST> mtu 16384\n"
             "\tinet 127.0.0.1 netmask 0xff000000\n"
@@ -218,6 +249,7 @@ class NetifTest(unittest.TestCase):
                          ("192.168.10.99", "255.255.255.0", "a4:83:e7:00:00:99"))
 
     def test_windows(self):
+        """On Windows, getmac and ipconfig together give the card's pcap name, MAC and network."""
         getmac = ('"Connection Name","Network Adapter","Physical Address","Transport Name"\n'
                   '"Ethernet","Intel(R) Ethernet","A4-83-E7-00-00-99",'
                   '"\\Device\\Tcpip_{1234ABCD-0000-0000-0000-000000000000}"\n')
@@ -267,6 +299,7 @@ class MacTest(unittest.TestCase):
     )
 
     def test_ifconfig(self):
+        """Only cards with IPv4 are kept, with their addresses, netmasks and MACs."""
         found = {i.name: i for i in netif.parse_ifconfig(self.IFCONFIG)}
         self.assertEqual(set(found), {"lo0", "en0", "en7"})  # only cards with IPv4
         self.assertEqual((found["en0"].ip, found["en0"].netmask, found["en0"].mac),
@@ -275,12 +308,14 @@ class MacTest(unittest.TestCase):
                          ("169.254.20.30", 16, "00:e0:4c:68:00:01"))
 
     def test_arp(self):
+        """macOS's arp output: incomplete, broadcast and multicast entries are left out."""
         self.assertEqual(topology.parse_arp(self.ARP), {
             "192.168.1.1": "00:11:22:33:44:55",
             "169.254.20.31": "00:1d:c1:0a:0b:0c",
         })
 
     def test_windows_arp(self):
+        """Windows' arp output: dashes become colons, broadcast entries are left out."""
         out = ("Interface: 192.168.1.40 --- 0x7\n"
                "  Internet Address      Physical Address      Type\n"
                "  192.168.1.1           00-11-22-33-44-55     dynamic\n"
@@ -289,7 +324,10 @@ class MacTest(unittest.TestCase):
 
 
 class WindowsPowershellTest(unittest.TestCase):
+    """Reading network cards from PowerShell's JSON on Windows."""
     def test_parse(self):
+        """A card with an IPv4 address and a MAC is found with its pcap name; others are left
+        out."""
         text = json.dumps({
             "a": [{"ifIndex": 7, "InterfaceGuid": "{1234ABCD-0000-0000-0000-000000000000}",
                    "MacAddress": "A4-83-E7-00-00-99", "Name": "Ethernet 2"},
@@ -304,6 +342,7 @@ class WindowsPowershellTest(unittest.TestCase):
                          ("169.254.20.30", "255.255.0.0", "a4:83:e7:00:00:99"))
 
     def test_single_items_and_garbage(self):
+        """A lone card (an object, not a list) still reads; text that isn't JSON gives nothing."""
         # ConvertTo-Json writes a lone item as an object, not a list.
         text = json.dumps({"a": {"ifIndex": 3, "InterfaceGuid": "{G}",
                                  "MacAddress": "00-11-22-33-44-55", "Name": "Ethernet"},
@@ -313,7 +352,10 @@ class WindowsPowershellTest(unittest.TestCase):
 
 
 class MdnsHostsTest(unittest.TestCase):
+    """Other devices found by mDNS."""
     def test_hosts_and_types(self):
+        """The mDNS cache gives the service types, each host's names and services, and reverse
+        names."""
         cache = mdns.RecordCache()
         cache.add([
             {"name": mdns.SERVICE_TYPES, "type": mdns.TYPE_PTR, "ttl": 1,
@@ -336,12 +378,15 @@ class MdnsHostsTest(unittest.TestCase):
 # --- Identify --------------------------------------------------------------------------
 
 class IdentifyTest(unittest.TestCase):
+    """Flashing a device's lights, for each kind of device."""
     def test_dante_packet_matches_capture(self):
+        """Dante's identify packet is byte for byte what Dante Controller sends."""
         # The identify packet as captured by network-audio-controller.
         self.assertEqual(arc.identify_request(0x0BC9).hex(),
                          "ffff00200bc900000000000000000000417564696e6174650731006300000064")
 
     def test_dante_identify_sends_to_8700(self):
+        """Dante identify goes to the device's settings port (8700) as a Dante packet."""
         sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         sock.bind(("127.0.0.1", 0))
         sock.settimeout(1)
@@ -357,6 +402,7 @@ class IdentifyTest(unittest.TestCase):
         self.assertIn(b"Audinate\x07\x31", data)
 
     def test_unica_blink_payload(self):
+        """Unica blink and blink-off are DEVICE_MANAGEMENT special actions."""
         sent = []
         original = unica._post
         unica._post = lambda ip, payload, *rest: sent.append((ip, payload))
@@ -376,6 +422,7 @@ class HelperTest(unittest.TestCase):
     TOKEN = "k" * 32
 
     def setUp(self):
+        """Start a helper on a free port with the demo network, and a HelperEngine to talk to it."""
         self.state = app.State(engine.args_from({"demo": True}))
         self.state.say = lambda line: None
         self.server = ThreadingHTTPServer(("127.0.0.1", 0),
@@ -385,10 +432,12 @@ class HelperTest(unittest.TestCase):
         self.helper = engine.HelperEngine(self.port, self.TOKEN)
 
     def tearDown(self):
+        """Stop the helper's web server."""
         self.server.shutdown()
         self.server.server_close()
 
     def scanned(self):
+        """Ask for a scan and wait (up to 5 s) for the map. Returns the status with it."""
         self.helper.scan({"demo": True})
         for _ in range(100):
             status = self.helper.status()
@@ -398,23 +447,27 @@ class HelperTest(unittest.TestCase):
         self.fail("no map")
 
     def test_scan_and_status(self):
+        """The helper answers, scans the demo, and counts it as the first map."""
         self.assertTrue(self.helper.alive())
         status = self.scanned()
         self.assertEqual(len(status["model"]["devices"]), 31)
         self.assertEqual(status["generation"], 1)
 
     def test_settings_reach_the_scanner(self):
+        """The app's scan settings reach the helper's scanner."""
         self.helper.scan({"demo": True, "switches": ["10.0.0.2@secret"], "avb": False})
         self.assertEqual(self.state.args.switch, ["10.0.0.2@secret"])
         self.assertTrue(self.state.args.no_avb)
 
     def test_identify(self):
+        """Identify works through the helper, and a device that can't flash gives an error."""
         self.scanned()
         self.assertIn("MILAN-AMP-1", self.helper.identify("avb-milan-amp-1"))
         with self.assertRaises(ValueError):
             self.helper.identify("host-192-168-10-70")  # nothing to flash
 
     def test_wrong_key_is_refused(self):
+        """A request without the right key is refused (403)."""
         other = engine.HelperEngine(self.port, "wrong")
         self.assertFalse(other.alive())
         with self.assertRaises(urllib.error.HTTPError) as caught:
@@ -422,6 +475,7 @@ class HelperTest(unittest.TestCase):
         self.assertEqual(caught.exception.code, 403)
 
     def test_json_only(self):
+        """A request that isn't JSON is refused (415), so a web page can't send one."""
         request = urllib.request.Request(
             "http://127.0.0.1:%d/api/quit" % self.port, data=b"{}", method="POST",
             headers={"Content-Type": "text/plain", "X-Token": self.TOKEN})
@@ -434,6 +488,8 @@ class MacHelperStartTest(unittest.TestCase):
     """The administrator password step, with the macOS dialog faked."""
 
     def run_with(self, returncode, alive=True):
+        """Start the helper with the macOS dialog faked: `returncode` 0 is the password given,
+        `alive` whether the helper answers. Returns (the helper or None, the command run)."""
         from unittest import mock
         with mock.patch.object(engine, "LOG", os.devnull), \
                 mock.patch.object(engine.subprocess, "run") as run, \
@@ -443,6 +499,7 @@ class MacHelperStartTest(unittest.TestCase):
         return result, run.call_args[0][0]
 
     def test_password_given(self):
+        """With the password, the helper runs as root in the background with its port and key."""
         helper, command = self.run_with(0)
         self.assertIsInstance(helper, engine.HelperEngine)
         script = command[2]
@@ -456,23 +513,29 @@ class MacHelperStartTest(unittest.TestCase):
         self.assertIn("-m dante_mapper --helper", script)
 
     def test_cancelled(self):
+        """Cancelling the dialog gives no helper."""
         self.assertIsNone(self.run_with(1)[0])
 
     def test_helper_never_answers(self):
+        """A helper that never answers gives no helper."""
         self.assertIsNone(self.run_with(0, alive=False)[0])
 
     def test_applescript_quoting(self):
+        """AppleScript strings escape quotes and backslashes."""
         self.assertEqual(engine.applescript_string('a "b" \\c'), '"a \\"b\\" \\\\c"')
 
 
 # --- The map ---------------------------------------------------------------------------
 
 class TopologyAvbTest(unittest.TestCase):
+    """AVB / Milan devices, clocks and every other device on the demo map."""
     def setUp(self):
+        """Build the demo map, its devices by id."""
         self.model = topology.build(demo.raw())
         self.devices = {d["id"]: d for d in self.model["devices"]}
 
     def test_avb_devices_and_stream(self):
+        """A Milan amp with redundancy is one device on both networks, with its AVB stream in."""
         amp = self.devices["avb-milan-amp-1"]
         self.assertEqual(amp["protocols"], ["Milan"])
         self.assertEqual(amp["identify"], ["avb"])
@@ -484,18 +547,22 @@ class TopologyAvbTest(unittest.TestCase):
                          ("AVB-STAGEBOX", "MILAN-AMP-1", 2))
 
     def test_gptp_grandmaster_is_the_avb_switch(self):
+        """The gPTP grandmaster is found to be the AVB switch, SW-STAGE."""
         gm = self.model["clock"]["gptp"][0]
         self.assertTrue(gm["is_switch"])
         stage = [s for s in self.model["switches"] if s["name"] == "SW-STAGE"][0]
         self.assertTrue(stage["gptp_grandmaster"])
 
     def test_two_gptp_islands_is_an_error(self):
+        """Two AVB devices with different gPTP grandmasters is an error."""
         raw = demo.raw()
         raw["avb"]["entities"][1]["gptp_grandmaster"] = "001b92fffe0000ff"
         model = topology.build(raw)
         self.assertTrue(any("different gPTP grandmasters" in i["text"] for i in model["issues"]))
 
     def test_other_devices_and_this_computer(self):
+        """Devices that aren't audio are named from mDNS, and this computer is one device on both
+        cards."""
         desk = self.devices["host-192-168-10-70"]
         self.assertEqual((desk["kind"], desk["name"]), ("other", "LIGHTING-DESK"))
         self.assertEqual(desk["services"], ["_http", "_osc"])
@@ -505,6 +572,7 @@ class TopologyAvbTest(unittest.TestCase):
         self.assertEqual([a["if"] for a in me["attachments"]], [2, 2])
 
     def test_every_device_is_shown_on_its_own(self):
+        """Seven office devices behind one switch port are each shown, not grouped."""
         # The venue's office network behind port 8: seven devices, each with its own row.
         behind = [d for d in self.devices.values()
                   if any(a["switch"] == "sw-192-168-10-2" and a["if"] == 8
@@ -514,10 +582,12 @@ class TopologyAvbTest(unittest.TestCase):
         self.assertFalse([d for d in self.devices.values() if d["kind"] == "group"])
 
     def test_dante_and_unica_identify(self):
+        """Each device can be flashed every way it supports: Dante and Unica, or just Dante."""
         self.assertEqual(self.devices["dev-amp-main-l"]["identify"], ["dante", "unica"])
         self.assertEqual(self.devices["dev-foh-console"]["identify"], ["dante"])
 
     def test_avb_entity_with_same_mac_joins_the_dante_device(self):
+        """An AVB entity with a Dante device's MAC is the same device, with both protocols."""
         raw = demo.raw()
         raw["avb"]["entities"][0]["mac"] = "00:1d:c1:10:00:10"  # FOH-CONSOLE's MAC
         model = topology.build(raw)

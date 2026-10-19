@@ -578,7 +578,8 @@ class MainWindow(QMainWindow):
 
     def _action(self, text, slot, shortcut=None, checkable=False, checked=False, tip=None):
         """A menu / toolbar action that calls `slot` (with the new state, if `checkable`).
-        Returns the QAction."""
+        "{keys}" in `tip` becomes the shortcut as this computer writes it (⌘S on a Mac, Ctrl+S
+        elsewhere). Returns the QAction."""
         action = QAction(text, self)
         if shortcut:
             action.setShortcut(QKeySequence(shortcut))
@@ -589,12 +590,15 @@ class MainWindow(QMainWindow):
         else:
             action.triggered.connect(slot)
         if tip:
-            action.setToolTip(tip)
+            action.setToolTip(tip.replace(
+                "{keys}", action.shortcut().toString(QKeySequence.NativeText)))
         return action
 
     def _actions(self):
         """Make every action, then the menu bar and the toolbar that show them."""
         a = self._action
+
+        # -- the toolbar's actions, and File's --
         self.act_rescan = a("Rescan", self.manual_rescan, QKeySequence.Refresh,
                             tip="Scan again (F5)")
         # The sidebar, shown and hidden like Finder's and Mail's (⌃⌘S on a Mac).
@@ -605,40 +609,58 @@ class MainWindow(QMainWindow):
         self.act_sidebar.setToolTip("Show or hide the sidebar (%s)" % (
             "⌃⌘S" if sys.platform == "darwin" else "Ctrl+Alt+S"))
         self.act_settings = a("Settings…", lambda: self.edit_settings(), "Ctrl+,",
-                              tip="Settings: what to scan, display and workspace")
-        self.act_open = a("Open Map…", self.open_map, QKeySequence.Open)
-        self.act_save = a("Save Map…", self.save_map, QKeySequence.Save)
-        self.act_export = a("Picture of the Map…", self.export_picture, "Ctrl+E")
+                              tip="Settings: what to scan, display and workspace ({keys})")
+        self.act_open = a("Open Map…", self.open_map, QKeySequence.Open,
+                          tip="Open a saved map, to look at or change offline ({keys})")
+        self.act_save = a("Save Map…", self.save_map, QKeySequence.Save,
+                          tip="Save the map to a file, to open again later ({keys})")
+        self.act_export = a("Picture of the Map…", self.export_picture, "Ctrl+E",
+                            tip="The whole map as a PNG picture ({keys})")
         self.act_export_all = a("Everything (Excel Workbook)…", lambda: self.export_table(None),
                                 "Ctrl+Shift+X", tip="Routing, devices, switch ports, VLANs, "
-                                "clocks and errors: a sheet each")
+                                "clocks and errors: a sheet each ({keys})")
         self.act_export_report = a("Network Report (PDF)…", self.export_report,
                                    tip="The network on a few pages: summary, the map, problems, "
                                        "switches, devices, routing and VLANs")
         self.export_actions = {name: a(EXPORT_TITLES[name], lambda _=False, n=name:
-                                       self.export_table(n)) for name in exports.TABLES}
+                                       self.export_table(n), tip=EXPORT_TIPS.get(name))
+                               for name in exports.TABLES}
+
+        # -- offline designs and routing files --
         self.act_offline = a("Work Offline", self.set_offline, "Ctrl+Shift+O", checkable=True,
                              tip="Change the map, not the network: design a system or edit one "
                                  "with no devices connected; go back online to compare and "
-                                 "send the routing")
-        self.act_new_design = a("New Offline Design", self.new_design, "Ctrl+Shift+N")
-        self.act_add_virtual = a("Add Virtual Device…", lambda: self.add_virtual(), "Ctrl+Shift+D",
-                                 tip="Add a device that isn't on the network (offline mode)")
-        self.act_save_routing = a("Save Routing…", self.save_routing, "Ctrl+Shift+R")
-        self.act_load_routing = a("Load Routing…", self.load_routing, "Ctrl+Shift+L")
-        self.act_quit = a("Quit", self.close, QKeySequence.Quit)
+                                 "send the routing ({keys})")
+        self.act_new_design = a("New Offline Design", self.new_design, "Ctrl+Shift+N",
+                                tip="Start an empty design, offline: add virtual devices and "
+                                    "route them ({keys})")
+        self.act_add_virtual = a("Add Virtual Device…", lambda: self.add_virtual(),
+                                 "Ctrl+Shift+D", tip="Add a device that isn't on the network "
+                                                     "(offline mode) ({keys})")
+        self.act_save_routing = a("Save Routing…", self.save_routing, "Ctrl+Shift+R",
+                                  tip="Every connection to a file, to load back another day "
+                                      "({keys})")
+        self.act_load_routing = a("Load Routing…", self.load_routing, "Ctrl+Shift+L",
+                                  tip="Make the routing match a saved file: connects what "
+                                      "differs, clears what shouldn't be there ({keys})")
+        self.act_quit = a("Quit", self.close, QKeySequence.Quit,
+                          tip="Close Network Mapper ({keys})")
         self.act_quit.setMenuRole(QAction.QuitRole)
+
+        # -- the map: zoom, find, and what it shows --
         self.act_fit = a("Zoom to Fit", self.view.fit, "Ctrl+0",
                          tip="Show the whole network (Ctrl/⌘+0)")
         self.act_find = a("Find Device…", self.find, QKeySequence.Find,
                           tip="Find a device on the map (Ctrl/⌘+F)")
-        self.act_zoom_in = a("Zoom In", lambda: self.view.zoom(1.25), QKeySequence.ZoomIn)
-        self.act_zoom_out = a("Zoom Out", lambda: self.view.zoom(0.8), QKeySequence.ZoomOut)
+        self.act_zoom_in = a("Zoom In", lambda: self.view.zoom(1.25), QKeySequence.ZoomIn,
+                             tip="Zoom the map in ({keys}, or Ctrl/⌘ + scroll, or pinch)")
+        self.act_zoom_out = a("Zoom Out", lambda: self.view.zoom(0.8), QKeySequence.ZoomOut,
+                              tip="Zoom the map out ({keys}, or Ctrl/⌘ + scroll, or pinch)")
         self.act_audio = a("Audio Only", self._audio_only, "Ctrl+Shift+A", checkable=True,
                            checked=self.settings.value("audio_only", False, type=bool),
                            tip="Show only audio devices and the network's own gear (routers, "
                                "access points, switches): hide computers, printers, phones and "
-                               "the rest")
+                               "the rest (Ctrl/⌘+Shift+A)")
         self.act_internet = a("Internet", self._internet_toggled, "Ctrl+Shift+I",
                               checkable=True,
                               checked=self.settings.value("show_internet", True, type=bool),
@@ -649,11 +671,13 @@ class MainWindow(QMainWindow):
         self.act_labels = a("Link Labels", self._redraw, checkable=True,
                             checked=self.settings.value("show_labels", True, type=bool),
                             tip="Show the ports and speed of the links between switches")
+
         # Map Overlays (View menu): each on its own, each remembered.
         def overlay(text, key, default, tip):
             """A checkable Map Overlays action, remembered under `key` in the settings."""
             return a(text, self._overlays_changed, checkable=True,
                      checked=self.settings.value(key, default, type=bool), tip=tip)
+
         self.act_ports = overlay("Switch Ports", "overlay_ports", False,
                                  "Each device's switch port on its row (\"Port 5\"; amber when "
                                  "slower than a gigabit, red with input errors). Off, the port "
@@ -669,11 +693,13 @@ class MainWindow(QMainWindow):
                                 "Each device's response time and lost replies: one small ping "
                                 "per device every 10 s, while this is on (ping can't see "
                                 "traffic: that's the switches' counters)")
-        # Network Tools (a menu of their own, and in right-click menus).
+
+        # -- Network Tools (a menu of their own, and in right-click menus) --
         self.path = None  # Trace Path: its hops, lit on the map
         self.tools_window = None
         self.act_tool_ping = a("Ping…", lambda: self.tool("ping"), "Ctrl+Shift+P",
-                               tip="Ping the selected device, or an address you type")
+                               tip="Ping the selected device, or an address you type "
+                                   "({keys})")
         self.act_traceroute = a("Traceroute…", lambda: self.tool("traceroute"),
                                 tip="The routers on the way to the selected device, or an "
                                     "address you type (the internet, say)")
@@ -681,67 +707,106 @@ class MainWindow(QMainWindow):
                             tip="The name for an address, or the address for a name")
         self.act_trace_path = a("Trace Path To…", lambda: self.trace_path(), "Ctrl+Shift+T",
                                 tip="The way from the selected device to another, switch by "
-                                    "switch and port by port, lit on the map")
-        self.act_clear_path = a("Clear Path", self.clear_path)
+                                    "switch and port by port, lit on the map ({keys})")
+        self.act_clear_path = a("Clear Path", self.clear_path,
+                                tip="Stop lighting the traced path on the map")
         self.act_clear_path.setEnabled(False)
-        self.act_tools_window = a("Show Results", lambda: self._tools_window().show_now())
+        self.act_tools_window = a("Show Results", lambda: self._tools_window().show_now(),
+                                  tip="The Network Tools window: every ping, traceroute and "
+                                      "lookup so far")
         self.rates = {}  # switch id -> {port: [in, out]}: the latest traffic
         self.pinger = pinger.Pinger()
         self.pings = {}  # device id -> (text, level): the latest ping times
-        self.act_dark = a("Dark Theme", self._toggle_theme, checkable=True, checked=self.dark)
+
+        # -- appearance, the selected device, and the other windows --
+        self.act_dark = a("Dark Theme", self._toggle_theme, checkable=True, checked=self.dark,
+                          tip="Dark colours when ticked, light ones when not")
         self.act_vibrant = a("Vibrant Colours", self.set_vibrant, checkable=True,
                              checked=self.vibrant,
                              tip="Routers, switches and access points in their full colour")
         self.act_flash = a("Flash", self.flash, "Ctrl+I",
-                           tip="Flash the selected device's front panel (Ctrl+I)")
+                           tip="Flash the selected device's front panel (Ctrl/⌘+I)")
         self.act_flash.setEnabled(False)
         self.act_rename = a("Rename Device…", self.rename, "F2",
                             tip="Give the selected device your own label (F2)")
         self.act_rename.setEnabled(False)
-        self.act_log = a("Scan Log", self.show_log)
+        self.act_log = a("Scan Log", self.show_log,
+                         tip="The scanner's own notes from the last scan: what it asked and "
+                             "what answered")
         self.act_bridge = a("Dante ↔ Milan Bridge (Beta)…", self.show_bridge,
                             tip="The built-in Dante ↔ Milan / AVB bridge (groundwork)")
         self.bridge_window = None
         self.act_errors = a("Errors Window", self.show_errors, "Ctrl+Shift+E",
-                            tip="Every error in full, in a window of its own")
-        self.act_clear_log = a("Clear Log", lambda: self.log_page.clear())
-        self.act_about = a("About Network Mapper", self.about)
+                            tip="Every error in full, in a window of its own ({keys})")
+        self.act_clear_log = a("Clear Log", lambda: self.log_page.clear(),
+                               tip="Empty the Log. Errors that are only counts (a port's input "
+                                   "errors) go too, until the count rises again")
+        self.act_about = a("About Network Mapper", self.about,
+                           tip="The app's version")
         self.act_about.setMenuRole(QAction.AboutRole)
 
         # More actions, for a full menu bar (on a Mac: the app menu gets About, Settings and
         # Quit by their roles, and Hide, Hide Others and Services from the system).
         self.act_settings.setMenuRole(QAction.PreferencesRole)
         self.act_rescan.setShortcuts([QKeySequence.Refresh, QKeySequence("Ctrl+R")])
-        self.act_close = a("Close Window", self.close, QKeySequence.Close)
+        self.act_close = a("Close Window", self.close, QKeySequence.Close,
+                           tip="Close the window, which quits the app ({keys})")
         self.act_save.setText("Save Map")
-        self.act_save_as = a("Save Map As…", lambda: self.save_map(ask=True), QKeySequence.SaveAs)
-        self.act_find_next = a("Find Next", lambda: self._find_again(1), QKeySequence.FindNext)
+        self.act_save_as = a("Save Map As…", lambda: self.save_map(ask=True),
+                             QKeySequence.SaveAs, tip="Save the map to a new file ({keys})")
+        self.act_find_next = a("Find Next", lambda: self._find_again(1), QKeySequence.FindNext,
+                               tip="The next device found ({keys}, or Enter in the search "
+                                   "field)")
         self.act_find_prev = a("Find Previous", lambda: self._find_again(-1),
-                               QKeySequence.FindPrevious)
-        self.act_undo = a("Undo", lambda: self._edit("undo"), QKeySequence.Undo)
-        self.act_redo = a("Redo", lambda: self._edit("redo"), QKeySequence.Redo)
-        self.act_cut = a("Cut", lambda: self._edit("cut"), QKeySequence.Cut)
-        self.act_copy = a("Copy", lambda: self._edit("copy"), QKeySequence.Copy)
-        self.act_paste = a("Paste", lambda: self._edit("paste"), QKeySequence.Paste)
+                               QKeySequence.FindPrevious,
+                               tip="The device found before this one ({keys}, or Shift+Enter "
+                                   "in the search field)")
+        # Edit commands go to whatever has the keyboard (see _edit).
+        self.act_undo = a("Undo", lambda: self._edit("undo"), QKeySequence.Undo,
+                          tip="Undo typing in a text box ({keys})")
+        self.act_redo = a("Redo", lambda: self._edit("redo"), QKeySequence.Redo,
+                          tip="Redo typing in a text box ({keys})")
+        self.act_cut = a("Cut", lambda: self._edit("cut"), QKeySequence.Cut,
+                         tip="Cut the selected text ({keys})")
+        self.act_copy = a("Copy", lambda: self._edit("copy"), QKeySequence.Copy,
+                          tip="Copy the selected text, table row, or the selected device's "
+                              "name, IPs and MACs ({keys})")
+        self.act_paste = a("Paste", lambda: self._edit("paste"), QKeySequence.Paste,
+                           tip="Paste into a text box ({keys})")
         self.act_select_all = a("Select All", lambda: self._edit("selectAll"),
-                                QKeySequence.SelectAll)
-        self.act_full = a("Enter Full Screen", self._toggle_full_screen, QKeySequence.FullScreen)
-        self.act_minimize = a("Minimize", self.showMinimized, "Ctrl+M")
-        self.act_zoom_window = a("Zoom", self._zoom_window)
+                                QKeySequence.SelectAll,
+                                tip="Select all the text or rows ({keys})")
+        self.act_full = a("Enter Full Screen", self._toggle_full_screen,
+                          QKeySequence.FullScreen,
+                          tip="Fill the screen with the window, or go back ({keys})")
+        self.act_minimize = a("Minimize", self.showMinimized, "Ctrl+M",
+                              tip="Put the window in the Dock / taskbar ({keys})")
+        self.act_zoom_window = a("Zoom", self._zoom_window,
+                                 tip="Make the window as big as the screen, or put it back")
         self.act_front = a("Bring All to Front", lambda: (self.showNormal() if
                                                           self.isMinimized() else None,
-                                                          self.raise_(), self.activateWindow()))
-        self.act_help = a("Network Mapper Help", lambda: QDesktopServices.openUrl(QUrl(HELP_URL)),
-                          QKeySequence.HelpContents)
-        self.act_keys = a("Keyboard Shortcuts", self.show_shortcuts)
+                                                          self.raise_(), self.activateWindow()),
+                           tip="Bring the app's windows in front of the others")
+        self.act_help = a("Network Mapper Help",
+                          lambda: QDesktopServices.openUrl(QUrl(HELP_URL)),
+                          QKeySequence.HelpContents,
+                          tip="The app's help pages, in your browser ({keys})")
+        self.act_keys = a("Keyboard Shortcuts", self.show_shortcuts,
+                          tip="Every keyboard shortcut, in a list")
         self.act_report = a("Report a Problem…",
-                            lambda: QDesktopServices.openUrl(QUrl(HELP_URL + "/issues")))
+                            lambda: QDesktopServices.openUrl(QUrl(HELP_URL + "/issues")),
+                            tip="Tell us about a bug or ask for a feature (opens the issue "
+                                "tracker in your browser)")
 
+        # -- the menu bar --
+        # File
         bar = self.menuBar()
         m = bar.addMenu("&File")
+        m.setToolTipsVisible(True)
         m.addAction(self.act_new_design)
         m.addAction(self.act_open)
         self.recent_menu = m.addMenu("Open Recent")
+        self.recent_menu.setToolTipsVisible(True)
         self.recent_menu.aboutToShow.connect(self._fill_recent)
         m.addSeparator()
         m.addAction(self.act_close)
@@ -752,17 +817,21 @@ class MainWindow(QMainWindow):
         m.addAction(self.act_load_routing)
         m.addSeparator()
         export = m.addMenu("Export")
+        export.setToolTipsVisible(True)
         for name in exports.TABLES:
             export.addAction(self.export_actions[name])
         export.addSeparator()
         export.addAction(self.act_export_report)
         export.addAction(self.act_export_all)
         export.addSeparator()
-        export.addAction("Log…", lambda: self.log_page.export())
+        export.addAction("Log…", lambda: self.log_page.export()).setToolTip(
+            "The Log, as the Log page's filters show it, to Excel or CSV")
         export.addAction(self.act_export)
         m.addSeparator()
         m.addAction(self.act_quit)
+        # Edit
         m = bar.addMenu("&Edit")
+        m.setToolTipsVisible(True)
         for act in (self.act_undo, self.act_redo):
             m.addAction(act)
         m.addSeparator()
@@ -770,13 +839,16 @@ class MainWindow(QMainWindow):
             m.addAction(act)
         m.addSeparator()
         find = m.addMenu("Find")
+        find.setToolTipsVisible(True)
         for act in (self.act_find, self.act_find_next, self.act_find_prev):
             find.addAction(act)
         m.addSeparator()
         m.addAction(self.act_rename)
         m.addAction(self.act_add_virtual)
         m.addAction(self.act_clear_log)
+        # Scan (on a Mac, also the one-time Milan / AVB setup)
         m = bar.addMenu("&Scan")
+        m.setToolTipsVisible(True)
         m.addAction(self.act_rescan)
         m.addAction(self.act_offline)
         m.addAction(self.act_settings)
@@ -786,9 +858,14 @@ class MainWindow(QMainWindow):
         if sys.platform == "darwin":
             m.addSeparator()
             self.act_avb_setup = m.addAction("Set Up Milan / AVB Access…", self.setup_avb)
+            self.act_avb_setup.setToolTip("Let the app read raw Ethernet, which Milan and AVB "
+                                          "use: asks for the administrator password once")
             self.act_avb_remove = m.addAction("Remove Milan / AVB Access…", self.remove_avb)
+            self.act_avb_remove.setToolTip("Undo the Milan / AVB setup (from the next restart)")
             m.aboutToShow.connect(self._avb_menu)
+        # Network Tools
         m = bar.addMenu("Network &Tools")
+        m.setToolTipsVisible(True)
         for act in (self.act_tool_ping, self.act_traceroute, self.act_lookup):
             m.addAction(act)
         m.addSeparator()
@@ -796,20 +873,26 @@ class MainWindow(QMainWindow):
         m.addAction(self.act_clear_path)
         m.addSeparator()
         m.addAction(self.act_tools_window)
+        # View: the pages, the network shown, zoom, overlays and the panels
         m = bar.addMenu("&View")
+        m.setToolTipsVisible(True)
         self.tab_actions = []
         for i, name in enumerate(PAGES):
-            act = a(name, lambda _=False, i=i: self.tabs.setCurrentIndex(i), "Ctrl+%d" % (i + 1))
+            act = a(name, lambda _=False, i=i: self.tabs.setCurrentIndex(i), "Ctrl+%d" % (i + 1),
+                    tip=PAGE_TIPS[name] + " ({keys})")
             m.addAction(act)
             self.tab_actions.append(act)
         m.addSeparator()
         self.net_actions = {}
         networks = QActionGroup(self)  # one at a time, like radio buttons
-        for key, text in (("primary", "Primary Network"), ("secondary", "Secondary Network"),
-                          ("both", "Both Networks")):
+        for key, text, tip in (
+                ("primary", "Primary Network", "Show the primary network on the map"),
+                ("secondary", "Secondary Network",
+                 "Show the secondary (redundant) network on the map"),
+                ("both", "Both Networks", "Show both networks on the map, each device once")):
             # Only the one turned on: the others turning off mustn't call back in.
             act = a(text, lambda on, k=key: on and self.show_network(k), checkable=True,
-                    checked=key == self.settings.value("network_view", "primary"))
+                    checked=key == self.settings.value("network_view", "primary"), tip=tip)
             networks.addAction(act)
             m.addAction(act)
             self.net_actions[key] = act
@@ -818,6 +901,7 @@ class MainWindow(QMainWindow):
             m.addAction(act)
         m.addSeparator()
         overlays = m.addMenu("Map Overlays")
+        overlays.setToolTipsVisible(True)
         for act in (self.act_ports, self.act_traffic, self.act_load, self.act_ping,
                     self.act_cable, self.act_labels):
             overlays.addAction(act)
@@ -826,31 +910,40 @@ class MainWindow(QMainWindow):
         m.addSeparator()
         self.panels_menu = m
         m.addAction(self.act_sidebar)
-        m.addAction(self.details_dock.toggleViewAction())
-        self.details_dock.toggleViewAction().triggered.connect(self._details_by_user)
+        details = self.details_dock.toggleViewAction()
+        details.setToolTip("Show or hide the Details panel. Hidden, what you select shows in a "
+                           "small window instead")
+        m.addAction(details)
+        details.triggered.connect(self._details_by_user)
         m.addAction(self.act_errors)
         m.addAction(self.act_bridge)
-        self.toolbar_slot = m.addSeparator()
+        self.toolbar_slot = m.addSeparator()  # Show Toolbar goes here, once there's a toolbar
         m.addAction(self.act_full)
-        # Workspaces: a menu of their own, between View and Window.
+        # Workspaces: a menu of their own, between View and Window (filled as it opens).
         self.workspace_menu = bar.addMenu("Wor&kspace")
+        self.workspace_menu.setToolTipsVisible(True)
         self.workspace_menu.aboutToShow.connect(self._fill_workspaces)
         self._fill_workspaces()
+        # Window
         m = bar.addMenu("&Window")
+        m.setToolTipsVisible(True)
         for act in (self.act_minimize, self.act_zoom_window):
             m.addAction(act)
         m.addSeparator()
         m.addAction(self.act_front)
+        # Help
         m = bar.addMenu("&Help")
+        m.setToolTipsVisible(True)
         m.addAction(self.act_help)
         m.addAction(self.act_keys)
         m.addAction(self.act_report)
         m.addSeparator()
         m.addAction(self.act_about)
 
-        # The toolbar, laid out like a Mac app's (and in the title bar on a Mac): actions at the
-        # left, the pages as a segmented control in the middle, filters and search at the right.
-        # Settings, labels and zoom live in the menus (and zoom on the map).
+        # -- the toolbar --
+        # Laid out like a Mac app's (and in the title bar on a Mac): actions at the left, the
+        # pages as a segmented control in the middle, search at the right. Settings, labels
+        # and zoom live in the menus (and zoom on the map).
         tb = QToolBar("Toolbar")
         tb.setObjectName("toolbar")
         tb.setMovable(False)
@@ -865,6 +958,7 @@ class MainWindow(QMainWindow):
         grid = QGridLayout(bar)
         grid.setContentsMargins(6, 4, 6, 4)
         grid.setHorizontalSpacing(12)
+        # Left: icon buttons, each showing its action (and its action's tooltip); None is a gap.
         self.tool_left = QWidget()
         row = QHBoxLayout(self.tool_left)
         row.setContentsMargins(0, 0, 0, 0)
@@ -887,6 +981,7 @@ class MainWindow(QMainWindow):
             if act is self.act_internet and not self.view.map.gear_nodes:
                 button.hide()  # the original map style has no router node to hang it on
         row.addStretch(1)
+        # Middle: the pages, as a segmented control (first / middle / last for rounded ends).
         self.pages = QWidget()
         self.pages.setObjectName("pages")
         row = QHBoxLayout(self.pages)
@@ -901,14 +996,15 @@ class MainWindow(QMainWindow):
             button.setCheckable(True)
             button.setChecked(i == 0)
             button.setFocusPolicy(Qt.NoFocus)
-            button.setToolTip("%s (%s%d)" % (name, "⌘" if sys.platform == "darwin" else
-                                             "Ctrl+", i + 1))
+            button.setToolTip("%s (%s%d)" % (PAGE_TIPS[name], "⌘" if sys.platform == "darwin"
+                                             else "Ctrl+", i + 1))
             button.setObjectName(("first" if i == 0 else "last" if i == len(PAGES) - 1
                                   else "middle"))
             self.page_group.addButton(button, i)
             row.addWidget(button)
             self.page_buttons.append(button)
         self.page_group.idClicked.connect(self.tabs.setCurrentIndex)
+        # Right: how many found or shown, and the search field (its tooltip follows the page).
         self.tool_right = QWidget()
         row = QHBoxLayout(self.tool_right)
         row.setContentsMargins(0, 0, 0, 0)
@@ -916,6 +1012,8 @@ class MainWindow(QMainWindow):
         row.addStretch(1)
         self.search_count = QLabel()
         self.search_count.setObjectName("searchCount")
+        self.search_count.setToolTip("How many devices the search found (and which one is "
+                                     "shown), or how many rows the filter leaves")
         row.addWidget(self.search_count)
         self.search_field = QLineEdit()
         self.search_field.setObjectName("search")
@@ -923,7 +1021,7 @@ class MainWindow(QMainWindow):
         self.search_field.setClearButtonEnabled(True)
         self.search_field.setFixedWidth(240)
         self.search_field.textChanged.connect(self._search_changed)
-        self.search_field.installEventFilter(self)
+        self.search_field.installEventFilter(self)  # Enter, Shift+Enter and Esc: eventFilter
         self.search_icon = self.search_field.addAction(QIcon(), QLineEdit.LeadingPosition)
         row.addWidget(self.search_field)
         grid.addWidget(self.tool_left, 0, 0)
@@ -941,6 +1039,7 @@ class MainWindow(QMainWindow):
         self._page_changed(0)
         show = tb.toggleViewAction()
         show.setText("Show Toolbar")
+        show.setToolTip("Show or hide the toolbar: the buttons, the pages and search")
         self.panels_menu.insertAction(self.toolbar_slot, show)
 
     def apply_theme(self):

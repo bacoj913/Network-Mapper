@@ -34,7 +34,9 @@ def device_tooltip(d, port_text, issues=()):
     if d.get("ips"):
         lines.append(_esc(", ".join(d["ips"])))
     if port_text:
-        lines.append("Port " + _esc(port_text))
+        # Some switches name their ports "Port 3" already: don't say "Port Port 3".
+        prefix = "" if str(port_text).lower().startswith("port") else "Port "
+        lines.append(prefix + _esc(port_text))
     if d.get("protocols"):
         lines.append(_esc(", ".join(d["protocols"])))
     if issues:  # what's wrong with it, in its colour

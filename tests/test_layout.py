@@ -1,4 +1,5 @@
-"""Tests for the map's layout and the app window: python3 -m unittest discover tests"""
+"""Tests for the map's layout and the app window. From the project folder (network-mapper):
+python -m unittest discover -s tests"""
 
 import os
 import sys

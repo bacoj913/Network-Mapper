@@ -558,9 +558,9 @@ class Controller:
             return None
         if base is None:
             # LOCALE descriptor: type and index (4), locale_identifier (64), number_of_strings
-            # (2), base_strings (2). Note: bytes 68-70 are number_of_strings by that layout.
+            # (2), then base_strings (2): the first STRINGS descriptor of this locale.
             locale = self.read_descriptor(entity, DESCRIPTOR_LOCALE, 0, configuration)
-            base = struct.unpack(">H", locale[68:70])[0] if locale and len(locale) >= 70 \
+            base = struct.unpack(">H", locale[70:72])[0] if locale and len(locale) >= 72 \
                 else 0
         strings = self.read_descriptor(entity, DESCRIPTOR_STRINGS, base + (ref >> 3),
                                        configuration)
