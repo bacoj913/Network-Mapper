@@ -168,6 +168,7 @@ the selected device (Ctrl+I; ⌘I on a Mac). **File** saves a map, opens a saved
 | **Clocks** | Every device's clock: Dante PTP or gPTP, leader or follower, domain, media clock lock |
 | **Errors** | Every problem now: severity, where, what |
 | **Everything** | All of the above, a sheet each, in one Excel workbook (⇧⌘X) |
+| **Network Report (PDF)** | The network on a few landscape A4 pages, to hand over or keep with a show file: a summary (devices by kind, switches, flows, clock leader, sample rates, problems) with a picture of the map, then every problem, the switches (model, firmware, address, uptime, CPU, hottest sensor, SFP optics), the devices, the routing and the VLANs |
 
 Workbooks have a bold header row that stays in view, with filters. **Log…** exports the Log
 (what it shows, to Excel or CSV) and **Picture of the Map…** a PNG (⌘E).

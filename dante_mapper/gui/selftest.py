@@ -6,6 +6,7 @@ QT_QPA_PLATFORM=offscreen on a machine without a screen."""
 import copy
 import json
 import os
+import shutil
 import tempfile
 import time
 
@@ -614,6 +615,25 @@ def _try_card_width(app, win, report, png):
     app.processEvents()
     if L.NODE_W != 230:
         problems.append("Card width Standard: %d" % L.NODE_W)
+    return problems
+
+
+def _try_report(app, win, report):
+    """File → Export → Network Report: a PDF of a few landscape A4 pages, with the map."""
+    problems = []
+    folder = tempfile.mkdtemp()
+    path = win.write_report(os.path.join(folder, "report"))
+    if not path or not os.path.exists(path):
+        return ["Network Report: no PDF written"]
+    with open(path, "rb") as f:
+        data = f.read()
+    pages = data.count(b"/Type /Page\n") + data.count(b"/Type /Page ") + \
+        data.count(b"/Type/Page") - data.count(b"/Type/Pages")
+    report["network_report"] = [os.path.basename(path), len(data), pages]
+    if not data.startswith(b"%PDF") or len(data) < 20000 or b"/Image" not in data:
+        problems.append("Network Report: %d bytes, %s" % (len(data), data[:8]))
+    shutil.copy(path, os.path.join(os.path.dirname(win.selftest_png), "network-report.pdf")) \
+        if getattr(win, "selftest_png", None) else None
     return problems
 
 
@@ -1406,6 +1426,8 @@ def run(app, options, png):
         problems += _try_exports(app, win, report)
         problems += _try_overlays(app, win, report, png)
         problems += _try_network_tools(app, win, report, png)
+        win.selftest_png = png
+        problems += _try_report(app, win, report)
         problems += _try_internet(app, win, report, png)
         problems += _try_live_events(app, win, report)
         problems += _try_offline(app, win, report, png)
