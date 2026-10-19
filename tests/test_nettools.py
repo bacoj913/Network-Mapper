@@ -83,9 +83,9 @@ class WanTest(unittest.TestCase):
 
     def test_public_info(self):
         """The public IP lookup drops the AS number, and gives {} when it fails."""
-        info = wan.public_info(fetch=lambda: {"ip": "203.0.113.9", "org": "AS64500 Venue Fibre",
+        info = wan.public_info(fetch=lambda: {"ip": "203.0.113.9", "org": "AS64500 Demo ISP",
                                               "city": "Leeds", "country": "GB"})
-        self.assertEqual(info, {"ip": "203.0.113.9", "isp": "Venue Fibre", "place": "Leeds, GB"})
+        self.assertEqual(info, {"ip": "203.0.113.9", "isp": "Demo ISP", "place": "Leeds, GB"})
         self.assertEqual(wan.public_info(fetch=lambda: 1 / 0), {})
 
 

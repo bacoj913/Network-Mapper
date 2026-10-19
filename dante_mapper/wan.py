@@ -66,7 +66,7 @@ def public_info(timeout=4.0, fetch=None):
     return {}
 
 
-DEMO = {"ip": "203.0.113.45", "isp": "Venue Fibre", "place": "Demo City, GB",
+DEMO = {"ip": "203.0.113.45", "isp": "Demo ISP", "place": "Demo City, GB",
         "ms": 9.4, "loss": 0.0, "up": True}
 
 

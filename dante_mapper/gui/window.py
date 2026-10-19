@@ -2509,7 +2509,7 @@ class MainWindow(QMainWindow):
         return self.wan.state()
 
     def _internet_title(self, state):
-        """The Internet node's name, with the provider: "Internet · Venue Fibre"."""
+        """The Internet node's name, with the provider: "Internet · Demo ISP"."""
         return "Internet · %s" % state["isp"] if state.get("isp") else "Internet"
 
     def _internet_subtitle(self, state):

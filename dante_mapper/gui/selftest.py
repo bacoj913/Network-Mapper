@@ -1299,7 +1299,7 @@ def _try_internet(app, win, report, png):
     app.processEvents()
     item = win.view.map.hubs.get(W.INTERNET)
     report["internet"] = item and item.subtitle
-    if not item or item.title != "Internet · Venue Fibre" or "ms" not in item.subtitle:
+    if not item or item.title != "Internet · Demo ISP" or "ms" not in item.subtitle:
         problems.append("Internet: %s" % (item and item.subtitle))
     router = next(d["id"] for d in win.model["devices"] if d.get("role") == "Router")
     hubs = {h.id: h for h in (win.view.map.layout.hubs if win.view.map.layout else [])}
