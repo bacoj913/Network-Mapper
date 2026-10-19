@@ -1214,6 +1214,38 @@ def _try_network_tools(app, win, report, png):
     return problems
 
 
+def _try_internet(app, win, report, png):
+    """View → Internet: a node of its own under the router, with the provider, address and
+    response time; clicking it shows them; turned off, it's gone (and remembered)."""
+    problems = []
+    win.tabs.setCurrentIndex(0)
+    if not win.act_internet.isChecked():
+        win.act_internet.trigger()
+    app.processEvents()
+    item = win.view.map.hubs.get(W.INTERNET)
+    report["internet"] = item and item.subtitle
+    if not item or "Venue Fibre" not in item.subtitle or "ms" not in item.subtitle:
+        problems.append("Internet: %s" % (item and item.subtitle))
+    router = next(d["id"] for d in win.model["devices"] if d.get("role") == "Router")
+    hub = win.view.map.layout and next((h for h in win.view.map.layout.hubs
+                                        if h.id == W.INTERNET), None)
+    if hub is None or hub.parent is None or hub.parent.id != router:
+        problems.append("Internet: not under the router")
+    win.select("hub", W.INTERNET)
+    if win.details.title.text() != "Internet" or \
+            "203.0.113.45" not in win.details.body.toPlainText():
+        problems.append("Internet: its details don't show its address")
+    win.grab().save(png.replace(".png", "-internet.png"))
+    win.act_internet.trigger()  # off
+    app.processEvents()
+    if W.INTERNET in win.view.map.hubs or win.settings.value("show_internet", type=bool):
+        problems.append("Internet: still shown after turning it off")
+    win.act_internet.trigger()  # back on
+    app.processEvents()
+    win.select(None, None)
+    return problems
+
+
 def _try_menus(win, report):
     """The right-click menus: what's in them."""
     from PySide6.QtCore import QPoint
@@ -1342,6 +1374,7 @@ def run(app, options, png):
         problems += _try_exports(app, win, report)
         problems += _try_overlays(app, win, report, png)
         problems += _try_network_tools(app, win, report, png)
+        problems += _try_internet(app, win, report, png)
         problems += _try_live_events(app, win, report)
         problems += _try_offline(app, win, report, png)
         win.grab().save(png.replace(".png", "-find.png"))

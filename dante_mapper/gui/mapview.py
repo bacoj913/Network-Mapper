@@ -61,6 +61,8 @@ class HubItem(QGraphicsItem):
         self.title = data["name"]
         if hub.cloud:
             self.subtitle = "%d devices" % len(hub.devices)
+        elif data.get("subtitle"):  # its own (the Internet node's: provider, address, time)
+            self.subtitle = data["subtitle"]
         elif hub.gear is not None:  # a router, access point or unmanaged switch
             self.subtitle = "  ·  ".join(x for x in (
                 data.get("role") or "Network device", data.get("ip"),

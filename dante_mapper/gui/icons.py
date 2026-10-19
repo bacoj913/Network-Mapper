@@ -33,6 +33,11 @@ def _paths(name):
         for x, h in ((4, 4), (8, 10), (12, 16), (16, 8), (20, 12)):
             p.moveTo(x, 12 - h / 2)
             p.lineTo(x, 12 + h / 2)
+    elif name == "globe":  # the internet
+        p.addEllipse(QRectF(3.5, 3.5, 17, 17))
+        p.addEllipse(QRectF(8, 3.5, 8, 17))
+        p.moveTo(3.5, 12)
+        p.lineTo(20.5, 12)
     elif name == "search":  # a magnifying glass
         p.addEllipse(QRectF(4, 4, 11, 11))
         p.moveTo(13.2, 13.2)

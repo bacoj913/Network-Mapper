@@ -109,6 +109,7 @@ On the map:
 | **D** / **M** / **AVB** | A Dante device / a Milan device / an AVB device |
 | **CTL** | On a control network (a VLAN named control, ctrl, mgmt, …) |
 | **Router** (pink) / **Switch** (steel blue) / **Wi-Fi AP** (terracotta) | The network's own gear: the router (this computer's default gateway), switches (managed or not) and access points, each in its own colour on its node and its tag. Kept by Audio Only |
+| **Internet** (sky blue) | This network's way out, under the router on its WAN link: the provider, public address and response time ("Venue Fibre · 203.0.113.45 · 9 ms"), or "No answer: the internet is down". Click it for the details. **View → Internet** (⇧⌘I, and the globe in the toolbar) shows or hides it, remembered like Audio Only. Its address and provider come from ipinfo.io once a scan; the response time from a ping to 1.1.1.1 and 8.8.8.8 every 10 s; the internet going down (no answer three times running) and coming back go in the Log |
 
 Getting around the map:
 

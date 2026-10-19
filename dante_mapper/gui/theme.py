@@ -32,7 +32,7 @@ NORMAL = {
     "unicast": "#3b82f6", "multicast": "#c026d3",
     # Network gear, each kind its own colour: routers pink, switches violet, access points
     # lime (the rest keep "network").
-    "router": "#ec4899", "switch": "#8b5cf6", "access_point": "#84cc16",
+    "router": "#ec4899", "switch": "#8b5cf6", "access_point": "#84cc16", "internet": "#0ea5e9",
 }
 # Colour-blind safe (Okabe and Ito's palette, told apart with any kind of colour blindness):
 # no red against green; errors vermillion, warnings yellow, all well bluish green.
@@ -41,7 +41,7 @@ COLORBLIND = {
     "dante": "#0072b2", "amplifier": "#e69f00", "avb": "#cc79a7", "other": "#999999",
     "group": "#999999", "network": "#aa4499", "self": "#009e73", "leader": "#f0e442",
     "unicast": "#0072b2", "multicast": "#aa4499",
-    "router": "#aa4499", "switch": "#56b4e9", "access_point": "#999933",
+    "router": "#aa4499", "switch": "#56b4e9", "access_point": "#999933", "internet": "#44aa99",
 }
 STATUS = dict(NORMAL)  # the colours in use now (set_mode changes them in place)
 MODE = {"dark": True, "colorblind": False, "vibrant": True}
@@ -146,7 +146,7 @@ def draw_mark(p, center, radius, color):
 
 set_mode(True)
 GEAR_COLORS = {"Router": "router", "Firewall": "router", "Switch": "switch",
-               "Wi-Fi access point": "access_point"}
+               "Wi-Fi access point": "access_point", "Internet": "internet"}
 
 
 def gear_color_key(role):
