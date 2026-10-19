@@ -25,10 +25,17 @@ import time
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from . import arc, avb, demo, hosts, logins, monitor, netif, routes, topology, unica
+from . import arc, avb, demo, hosts, logins, monitor, netif, routes, snmp, topology, unica
 
 IDENTIFY_SECONDS = 10
 DISCOVER_SECONDS = 5  # between looks for devices that joined since the scan
+# Reading devices again without a rescan (see State.refresh): each one that said it changed
+# at once (but not more often than REFRESH_GAP), and every device anyway now and then, in case
+# a change notice was missed: Dante and AVB devices every AUDIO_SECONDS, switches' port
+# tables (a device moved to another port) every SWITCH_SECONDS.
+REFRESH_GAP = 2.0
+AUDIO_SECONDS = 30
+SWITCH_SECONDS = 60
 
 APP_ID = "dante-mapper"
 
@@ -63,6 +70,8 @@ class State:
         self.tried = set()
         self.routed = []
         self.discovering = False
+        self.refreshed = {}  # (kind, key) -> when it was last read again
+        self.round_from = {}  # (kind, key) -> when the slow rounds started counting for it
 
     def say(self, line):
         """Print a line and keep it in the short log the app window shows (the last 50 lines)."""
@@ -140,6 +149,12 @@ class State:
             routes.send(action, netif.find)
         routes.apply(self.model, action)
         self.routed.append(action)
+        # Read the receiver again shortly, to show its routing as the device reports it.
+        rx = next((d for d in self.model["devices"] if d["id"] == action.get("rx_id")), None)
+        if rx and (rx.get("avb") or {}).get("entity_id"):
+            self.monitor.tracker.mark("avb", rx["avb"]["entity_id"])
+        elif rx and rx.get("ips"):
+            self.monitor.tracker.mark("dante", rx["ips"][0])
         self.model["generated"] = time.time()  # a changed map: the window takes it again
         self.say("Routing: %s" % action["text"])
         return action["text"]
@@ -204,7 +219,14 @@ class State:
             joined += [names.get(ip) or ip for ip in sorted(new)]
         if not joined or self.scanning:
             return []
-        model = topology.build(raw)
+        self._publish("Joined the network: %s" % ", ".join(joined[:8]) +
+                      (" and %d more" % (len(joined) - 8) if len(joined) > 8 else ""))
+        return joined
+
+    def _publish(self, why):
+        """Build the map again from the raw results (changed since the scan) and make it the
+        map the app shows."""
+        model = topology.build(self.raw)
         for action in self.routed:  # routing changed since the scan stays changed
             try:
                 routes.apply(model, action)
@@ -213,18 +235,127 @@ class State:
         model["generated"] = time.time()
         self.model = model
         self.monitor.tracker.know(model)
-        self.say("Joined the network: %s" % ", ".join(joined[:8]) +
-                 (" and %d more" % (len(joined) - 8) if len(joined) > 8 else ""))
-        return joined
+        self.say(why)
+
+    def due(self, now):
+        """What to read again now: every device that said it changed, and the slow rounds
+        (every Dante and AVB device every AUDIO_SECONDS, every switch every SWITCH_SECONDS).
+        A set of (kind, key): ("dante", IP), ("avb", entity id), ("switch", IP)."""
+        raw = self.raw or {}
+        wanted = self.monitor.tracker.take_changed()
+        rounds = [("dante", ip, AUDIO_SECONDS) for d in raw.get("devices", {}).values()
+                  for ip in (d.get("ips") or [])[:1]]
+        rounds += [("avb", e["entity_id"], AUDIO_SECONDS)
+                   for e in (raw.get("avb") or {}).get("entities", [])]
+        rounds += [("switch", s["ip"], SWITCH_SECONDS) for s in raw.get("switches", [])
+                   if s.get("ip")]
+        for kind, key, every in rounds:
+            # The rounds count from the scan (or the first look): nothing straight after it.
+            since = self.refreshed.get((kind, key)) or self.round_from.setdefault((kind, key),
+                                                                                  now)
+            if now - since >= every:
+                wanted.add((kind, key))
+        return {k for k in wanted if k not in self.refreshed or
+                now - self.refreshed[k] >= REFRESH_GAP}
+
+    def refresh(self, wanted, read_dante=None, read_avb=None, read_switch=None):
+        """Read these devices again ((kind, key) as due() gives them) and, if anything about
+        them changed, show the map again. Returns the names of what changed. The readers are
+        for tests."""
+        raw = self.raw
+        if not raw or not wanted or self.scanning or self.args.demo or self.args.load:
+            return []
+        read_dante = read_dante or (lambda ip, port: arc.ArcClient(ip, port).read_all())
+        read_avb = read_avb or self._read_avb
+        read_switch = read_switch or (lambda ip, community: snmp.read_switch(
+            snmp.SnmpClient(ip, community), lambda *_: None))
+        now = time.monotonic()
+        changed = []
+        by_ip = {}
+        for d in raw.get("devices", {}).values():
+            for ip in d.get("ips") or []:
+                by_ip.setdefault(ip, d)
+        entities = {e["entity_id"]: e for e in (raw.get("avb") or {}).get("entities", [])}
+        avb_wanted = []
+        for kind, key in sorted(wanted):
+            self.refreshed[(kind, key)] = now
+            try:
+                if kind == "dante" and key in by_ip:
+                    device = by_ip[key]
+                    port = (device.get("services") or {}).get("arc", {}).get("port",
+                                                                             arc.ARC_PORT)
+                    info = read_dante(key, port)
+                    if "arc_name" not in info:
+                        continue  # no answer: offline, which the watching reports
+                    if _dante_view(info) != _dante_view(device.get("arc") or {}):
+                        device["arc"] = info
+                        changed.append(info["arc_name"])
+                        self._forget_routing(ips=[key])
+                elif kind == "avb" and key in entities:
+                    avb_wanted.append(entities[key])
+                elif kind == "switch":
+                    old = next((s for s in raw.get("switches", []) if s.get("ip") == key), None)
+                    if old is None:
+                        continue
+                    new = read_switch(key, old.get("community") or "public")
+                    if _switch_view(new) != _switch_view(old):
+                        for port, data in new.get("ports", {}).items():
+                            # Keep what the scan measured that a plain read doesn't (cables).
+                            for k, v in (old.get("ports", {}).get(port) or {}).items():
+                                data.setdefault(k, v)
+                        old.update(fdb=new.get("fdb", {}), ports=new.get("ports", {}),
+                                   lldp=new.get("lldp", []))
+                        changed.append(old.get("name") or key)
+            except Exception as err:  # reading again is extra: the map stays as it was
+                self.say("Reading %s again: %s" % (key, err))
+        if avb_wanted:
+            for fresh in read_avb(avb_wanted):
+                old = entities.get(fresh["entity_id"])
+                if old is not None and _avb_view(fresh) != _avb_view(old):
+                    old.update(fresh)
+                    changed.append(fresh.get("name") or fresh["entity_id"])
+                    self._forget_routing(entity=fresh["entity_id"])
+        if changed and not self.scanning:
+            self._publish("Updated: %s" % ", ".join(changed[:8]) +
+                          (" and %d more" % (len(changed) - 8) if len(changed) > 8 else ""))
+        return changed
+
+    def _read_avb(self, entities):
+        """Read these AVB entities again, each on the network card the scan found it on."""
+        cards = {i.name: i for i in topology.pick_interfaces(self.args.interface)}
+        fresh = []
+        for name in {e.get("interface") for e in entities}:
+            card = cards.get(name)
+            if card is None:
+                continue
+            try:
+                fresh += [dict(e, interface=name) for e in avb.reread(
+                    card, [e for e in entities if e.get("interface") == name])]
+            except (avb.AvbError, OSError) as err:
+                self.say("Reading AVB devices again: %s" % err)
+        return fresh
+
+    def _forget_routing(self, ips=(), entity=None):
+        """A device read again shows its routing as it really is: changes made from here to
+        it no longer need applying over the scan."""
+        ids = {d["id"] for d in (self.model or {}).get("devices", [])
+               if set(d.get("ips") or []) & set(ips) or
+               (entity and (d.get("avb") or {}).get("entity_id") == entity)}
+        self.routed = [a for a in self.routed if a.get("rx_id") not in ids]
 
     def _discovering(self):
-        """Every few seconds while watching, look for devices that joined since the scan."""
+        """While watching: every second, read again the devices that changed (see refresh);
+        every few seconds, look for devices that joined since the scan."""
+        tick = 0
         while self.monitor.running:
-            time.sleep(DISCOVER_SECONDS)
+            time.sleep(1.0)
+            tick += 1
             try:
-                self.discover()
+                self.refresh(self.due(time.monotonic()))
+                if tick % DISCOVER_SECONDS == 0:
+                    self.discover()
             except Exception as err:  # never let watching kill the scanner
-                self.say("Watching for new devices: %s" % err)
+                self.say("Watching for changes: %s" % err)
 
     def _quietly(self, call, *args):
         """Run a background call (an identify, or switching it off), logging any error instead of
@@ -268,6 +399,7 @@ class State:
             self.switch_reads = [(s["ip"], s.get("community") or "public")
                                  for s in raw.get("switches", []) if s.get("ip")]
             self.raw, self.tried, self.routed = raw, set(), []
+            self.refreshed, self.round_from = {}, {}
             self.model = topology.build(raw)
             self.say("Map ready: %d devices, %d switches, %d flows, %d issues" % (
                 len(self.model["devices"]), len(self.model["switches"]),
@@ -275,6 +407,28 @@ class State:
             self._watch()
         finally:
             self.scanning = False
+
+
+def _dante_view(info):
+    """What matters of a Dante device read over ARC, to see whether it changed: its name,
+    channel counts and receive channels (with their subscriptions)."""
+    return (info.get("arc_name"), info.get("tx_count"), info.get("rx_count"),
+            json.dumps(info.get("rx_channels"), sort_keys=True, default=str))
+
+
+def _switch_view(switch):
+    """What matters of a switch read, to see whether it changed: which MAC is on which port,
+    each port's speed and link, and its LLDP neighbours (not its counters)."""
+    ports = {p: (d.get("speed"), d.get("up")) for p, d in (switch.get("ports") or {}).items()}
+    return json.dumps([switch.get("fdb"), ports, switch.get("lldp")], sort_keys=True,
+                      default=str)
+
+
+def _avb_view(entity):
+    """What matters of an AVB entity read, to see whether it changed (not its counters)."""
+    return json.dumps({k: v for k, v in entity.items() if k not in (
+        "counters", "errors", "notifies", "available_index", "valid_time")},
+        sort_keys=True, default=str)
 
 
 class Server(ThreadingHTTPServer):

@@ -1,6 +1,7 @@
 """Watching between scans (monitor.py): what's heard, turned into the Log's events."""
 
 import os
+import struct
 import sys
 import unittest
 
@@ -243,6 +244,86 @@ class DiscoverTest(unittest.TestCase):
         self.assertEqual(state.discover(arp={"192.168.10.77": "00:1d:c1:99:00:77"},
                                         heard=["192.168.10.200"], read=arc_read), [])
         self.assertEqual(read, ["192.168.10.200"])
+
+
+class RefreshTest(unittest.TestCase):
+    """Between scans: a device that says it changed is read again, and the map shows the
+    change, without a rescan (as Dante Controller, Milan Manager and Hive do)."""
+
+    def setUp(self):
+        """A scanner holding the demo's scan, as if it had just scanned."""
+        import copy
+        self.state = cli.State(engine.args_from({}))
+        self.state.raw = demo.raw()
+        self.state.model = topology.build(self.state.raw)
+        self.copy = copy.deepcopy
+
+    def sub_in_1(self):
+        """What AMP-SUB's In 1 takes on the map now: (transmit channel, device)."""
+        sub = next(d for d in self.state.model["devices"] if d["name"] == "AMP-SUB")
+        channel = next(c for c in sub["rx_channels"] if c["name"] == "In 1")
+        return channel.get("tx_channel"), channel.get("tx_device")
+
+    def test_dante_change_notice(self):
+        """A Dante device's change notice: read again at once; its new subscription shows."""
+        raw_sub = next(d for d in self.state.raw["devices"].values()
+                       if "192.168.10.33" in d["ips"])
+        info = self.copy(raw_sub["arc"])
+        info["rx_channels"][0].update(tx_channel="L", tx_device="FOH-CONSOLE")
+        read = []
+
+        def arc_read(ip, port):
+            """A fake Dante control read: AMP-SUB now takes FOH-CONSOLE L on In 1."""
+            read.append(ip)
+            return info
+        self.state.monitor.tracker.mark("dante", "192.168.10.33")
+        wanted = self.state.due(100.0)
+        self.assertEqual(wanted, {("dante", "192.168.10.33")})  # only what changed
+        self.assertEqual(self.state.refresh(wanted, read_dante=arc_read), ["AMP-SUB"])
+        self.assertEqual(self.sub_in_1(), ("L", "FOH-CONSOLE"))
+        # Read again with nothing different: the map isn't built again.
+        model = self.state.model
+        self.assertEqual(self.state.refresh({("dante", "192.168.10.33")}, read_dante=arc_read),
+                         [])
+        self.assertIs(self.state.model, model)
+
+    def test_slow_rounds(self):
+        """Nothing is read straight after the scan; every device is after the round time."""
+        self.assertEqual(self.state.due(0.0), set())
+        later = self.state.due(cli.AUDIO_SECONDS + 1)
+        self.assertIn(("dante", "192.168.10.33"), later)
+        self.assertNotIn(("switch", "192.168.10.2"), later)
+        self.assertIn(("switch", "192.168.10.2"), self.state.due(cli.SWITCH_SECONDS + 1))
+
+    def test_switch_port_move(self):
+        """A device moved to another switch port: the switch's table, read again, moves it."""
+        sw = self.state.raw["switches"][0]
+        new = self.copy(sw)
+        mac, port = next(iter(new["fdb"].items()))
+        other = next(p for p in new["ports"] if str(p) != str(port))
+        new["fdb"][mac] = other
+        changed = self.state.refresh({("switch", sw["ip"])},
+                                     read_switch=lambda ip, community: self.copy(new))
+        self.assertEqual(changed, [sw["name"]])
+        self.assertEqual(self.state.raw["switches"][0]["fdb"][mac], other)
+
+    def test_avb_unsolicited(self):
+        """A Milan entity's unsolicited notification marks it to be read again."""
+        from dante_mapper import avb
+        t = self.state.monitor.tracker
+        entity = bytes.fromhex("001b92fffe000071")
+        body = struct.pack(">H", avb.CMD_SET_CONTROL | avb.UNSOLICITED) + \
+            bytes(6)
+        pdu = avb.control_header(avb.SUBTYPE_AECP, avb.AECP_AEM_RESPONSE, 0, 10 + len(body),
+                                 entity) + bytes(8) + bytes(2) + body
+        self.state.monitor.handle_avb(pdu, 0)
+        self.assertEqual(t.take_changed(), {("avb", "001b92fffe000071")})
+        # An answer to a controller's own question isn't a change.
+        body = struct.pack(">H", avb.CMD_SET_CONTROL) + bytes(6)
+        pdu = avb.control_header(avb.SUBTYPE_AECP, avb.AECP_AEM_RESPONSE, 0, 10 + len(body),
+                                 entity) + bytes(8) + bytes(2) + body
+        self.state.monitor.handle_avb(pdu, 0)
+        self.assertEqual(t.take_changed(), set())
 
 
 class PingerTest(unittest.TestCase):

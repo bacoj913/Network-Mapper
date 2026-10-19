@@ -11,6 +11,11 @@ the app keeps listening, and logs what happens as it happens. No rescans.
                         Milan Manager, this app): all ACMP goes to everyone on the network
     Switch traffic      each managed switch's byte counters, every few seconds: each port's
                         speed up and down, for the map (like Milan Manager's)
+    Changes             what tells us a device changed, for the map to read that device again
+                        (cli.State.refresh), as Dante Controller, Milan Manager and Hive do:
+                        Dante's control notifications (multicast 224.0.0.231:8702), and a Milan /
+                        AVB entity's unsolicited notifications (it was asked to send them) and
+                        stream connections
     Presence            a ping to every device and switch on the map: audio devices, switches
                         and the rest of the network's gear every second, everything else every
                         10 s. One that was answering and misses three in a row is offline (a
@@ -38,6 +43,7 @@ PRESENCE_INTERVAL = 1.0  # seconds between pings to audio devices, switches and 
 OTHER_EVERY = 10  # everything else: every this many rounds
 MISSES = 3  # pings missed in a row by a device that was answering: offline
 AUDIO_KINDS = ("dante", "amplifier", "avb", "network")  # (with "network": routers, APs, …)
+DANTE_NOTICES = ("224.0.0.231", 8702)  # where Dante devices say something about them changed
 
 
 class Rates:
@@ -147,6 +153,9 @@ class Tracker:
         # Presence: IP -> {"ref": {"device": id} or {"switch": id}, "name", "often", "sleeps"}
         self.watched = {}
         self.answers = {}  # IP -> {"ever": answered at least once, "misses": in a row}
+        # Devices that said something changed, to be read again: ("dante", IP) or
+        # ("avb", entity id)
+        self.changed = set()
 
     # --- the map: names for what's heard ----------------------------------------------------
 
@@ -238,6 +247,7 @@ class Tracker:
         elif seen and available_index < seen["index"]:
             self._add("warning", name, "Restarted (its available index started again)",
                       device=device_id)
+            self.mark("avb", entity)  # read it again (and ask it for its changes again)
         elif seen is None and entity not in self.entities and self.entities:
             self._add("info", name, "New AVB entity on the network")
 
@@ -247,12 +257,22 @@ class Tracker:
             return  # a failed attempt: the controller that asked reports it
         rx_id, rx_name = self.entities.get(listener, (None, listener))
         tx_name = self.entities.get(talker, (None, talker))[1]
+        self.mark("avb", listener)  # its stream inputs changed: read them again
         if kind == "connect":
             text = "Stream in %d ← %s stream out %d (connected)" % (
                 listener_uid, tx_name, talker_uid)
         else:
             text = "Stream in %d disconnected" % listener_uid
         self._add("info", rx_name, text, device=rx_id)
+
+    def mark(self, kind, key):
+        """Note that a device changed ("dante" and its IP, or "avb" and its entity id)."""
+        self.changed.add((kind, key))
+
+    def take_changed(self):
+        """The devices that changed since last asked (and forget them)."""
+        changed, self.changed = self.changed, set()
+        return changed
 
     def presence(self, pinged, answered):
         """A round of pings: `pinged` the addresses asked, `answered` those that replied."""
@@ -345,7 +365,7 @@ class Monitor:
             self.interface_ips = interface_ips
             self.avb_interfaces = list(avb_interfaces)
         for target in (self._heartbeats, self._clock, self._ticks, self._traffic,
-                       self._presence):
+                       self._presence, self._dante_notices):
             self._thread(target)
         for interface in self.avb_interfaces:
             self._thread(self._avb, interface)
@@ -413,6 +433,24 @@ class Monitor:
         netif.join_group(sock, group, self.interface_ips)
         sock.settimeout(0.5)
         return sock
+
+    def _dante_notices(self):
+        """Listen for Dante devices saying something about them changed (a subscription, a
+        name, a sample rate): each one is marked to be read again."""
+        try:
+            sock = self._udp(DANTE_NOTICES[1], DANTE_NOTICES[0])
+        except OSError as err:
+            self.log("Watching: Dante change notifications not heard (%s)" % err)
+            return
+        with sock:
+            while self.running:
+                try:
+                    _, (ip, _) = sock.recvfrom(2048)
+                except (socket.timeout, OSError):
+                    continue
+                with self.lock:
+                    if ip in self.tracker.names:
+                        self.tracker.mark("dante", ip)
 
     def _heartbeats(self):
         """Listen for Dante heartbeats and pass each one to the tracker."""
@@ -498,6 +536,12 @@ class Monitor:
                 with self.lock:
                     self.tracker.adp(msg["entity_id"], msg["message_type"],
                                      msg["available_index"], msg["valid_time"], now)
+        elif pdu[0] == avb.SUBTYPE_AECP:
+            msg = avb.parse_aecp(pdu)
+            # An entity's unsolicited response: something about it changed.
+            if msg and msg[0] == avb.AECP_AEM_RESPONSE and avb.is_unsolicited(msg[5]):
+                with self.lock:
+                    self.tracker.mark("avb", msg[2].hex())
         elif pdu[0] == avb.SUBTYPE_ACMP:
             msg = avb.parse_acmp(pdu)
             kind = msg and {avb.ACMP_CONNECT_RX_RESPONSE: "connect",

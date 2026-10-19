@@ -135,6 +135,29 @@ class AvbLoopbackTest(unittest.TestCase):
         self.assertTrue(amp["rx_streams"][0]["connected"])
         self.assertIsNone(amp["rx_streams"][1]["talker"])
 
+    def test_change_notifications(self):
+        """A scan asks each entity to report its changes; one that changes says so (an
+        unsolicited response), the monitor marks it, and reading it again gets it afresh."""
+        from dante_mapper import monitor
+        result = avb.scan(self.LO, duration=0.6)
+        amp = next(e for e in result["entities"] if e["entity_name"] == "AMP-AVB")
+        self.assertTrue(amp["notifies"])
+        self.assertIsNotNone(self.listener.registered)
+        watch = monitor.Monitor()
+        transport = avb.open_transport(self.LO)
+        try:
+            self.listener.changed()
+            deadline = time.monotonic() + 2
+            while not watch.tracker.changed and time.monotonic() < deadline:
+                frame = transport.recv(0.2)
+                if frame and frame[12:14] == b"\x22\xf0":
+                    watch.handle_avb(frame[14:], time.monotonic())
+        finally:
+            transport.close()
+        self.assertEqual(watch.tracker.take_changed(), {("avb", "001b92fffe010203")})
+        fresh = avb.reread(self.LO, [amp])
+        self.assertEqual([e["entity_name"] for e in fresh], ["AMP-AVB"])
+
     def test_connect_and_disconnect(self):
         """Connecting and disconnecting a stream reaches the listener; a bad stream number is
         refused."""

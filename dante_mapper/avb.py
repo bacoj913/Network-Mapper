@@ -54,6 +54,8 @@ ACMP_STATUS = {0: "success", 1: "listener unknown", 2: "talker unknown",
 CMD_READ_DESCRIPTOR = 0x0004
 CMD_SET_CONTROL = 0x0018
 CMD_GET_COUNTERS = 0x0029
+CMD_REGISTER_UNSOLICITED_NOTIFICATION = 0x0024
+UNSOLICITED = 0x8000  # the "u" bit on an AEM response's command type: sent unasked (a change)
 DESCRIPTOR_ENTITY = 0x0000
 DESCRIPTOR_STREAM_INPUT = 0x0005
 DESCRIPTOR_LOCALE = 0x000B
@@ -222,6 +224,12 @@ def parse_aecp(pdu):
         return None
     return (pdu[1] & 0x0F, pdu[2] >> 3, pdu[4:12], pdu[12:20],
             struct.unpack(">H", pdu[20:22])[0], pdu[22:])
+
+
+def is_unsolicited(body):
+    """True if an AEM response's body (from parse_aecp) was sent unasked: the entity telling
+    its registered controllers that something changed."""
+    return len(body) >= 2 and bool(struct.unpack(">H", body[:2])[0] & UNSOLICITED)
 
 
 def parse_entity_descriptor(descriptor):
@@ -593,6 +601,16 @@ class Controller:
             return None
         return parse_milan_info(body)
 
+    def register_unsolicited(self, entity):
+        """Ask the entity to tell this controller whenever something about it changes (its
+        name, sample rate, stream connections…), as Milan Manager and Hive do. True if it
+        agreed."""
+        seq = self._next()
+        status, _ = self._aecp(entity, aem_command(
+            bytes.fromhex(entity["entity_id"]), self.entity_id, seq,
+            CMD_REGISTER_UNSOLICITED_NOTIFICATION, b""), AECP_AEM_RESPONSE, seq)
+        return status == STATUS_SUCCESS
+
     def identify(self, entity, on=True):
         """Turn the entity's IDENTIFY control on or off (flashes its front panel)."""
         index = entity.get("identify_control_index")
@@ -676,6 +694,44 @@ class Controller:
                           ACMP_GET_RX_STATE_RESPONSE, seq, self.timeout)
 
 
+def read_full(controller, entity):
+    """Read everything about one discovered entity (its ADP info, as discover() gives it):
+    names, Milan info, stream inputs and counters; and ask it to report its changes. Fills
+    in and returns `entity`."""
+    entity["errors"] = []
+    if entity["capabilities"] & CAP_AEM_SUPPORTED:
+        try:
+            entity.update(controller.read_entity(entity))
+            entity.update(controller.read_names(entity))
+        except AvbError as err:
+            entity["errors"].append(str(err))
+    try:
+        entity["milan"] = controller.milan_info(entity)
+    except AvbError:
+        entity["milan"] = None
+    entity["rx_streams"] = []
+    for uid in range(min(entity["listener_streams"], 64)):
+        state = controller.rx_state(entity, uid)
+        if state is None:
+            continue
+        # An all-zero talker ID means the input isn't bound to anything.
+        entity["rx_streams"].append({
+            "listener_unique_id": uid,
+            "talker": state["talker"] if int(state["talker"], 16) else None,
+            "talker_unique_id": state["talker_unique_id"],
+            "connected": state["connection_count"] > 0,
+            "status": state["status"],
+        })
+    entity["counters"] = controller.read_counters(entity) \
+        if entity["capabilities"] & CAP_AEM_SUPPORTED else None
+    if entity["capabilities"] & CAP_AEM_SUPPORTED:
+        try:
+            entity["notifies"] = controller.register_unsolicited(entity)
+        except AvbError:
+            entity["notifies"] = False
+    return entity
+
+
 def scan(interface, duration=3.0, log=None):
     """Discover AVB entities on a netif.Interface and read each one. Returns
     {"entities": [...], "error": str or None}."""
@@ -686,39 +742,37 @@ def scan(interface, duration=3.0, log=None):
     try:
         controller = Controller(transport)
         found = controller.discover(duration)
-        entities = []
-        for entity in found.values():
-            entity["errors"] = []
-            if entity["capabilities"] & CAP_AEM_SUPPORTED:
-                try:
-                    entity.update(controller.read_entity(entity))
-                    entity.update(controller.read_names(entity))
-                except AvbError as err:
-                    entity["errors"].append(str(err))
-            try:
-                entity["milan"] = controller.milan_info(entity)
-            except AvbError:
-                entity["milan"] = None
-            entity["rx_streams"] = []
-            for uid in range(min(entity["listener_streams"], 64)):
-                state = controller.rx_state(entity, uid)
-                if state is None:
-                    continue
-                # An all-zero talker ID means the input isn't bound to anything.
-                entity["rx_streams"].append({
-                    "listener_unique_id": uid,
-                    "talker": state["talker"] if int(state["talker"], 16) else None,
-                    "talker_unique_id": state["talker_unique_id"],
-                    "connected": state["connection_count"] > 0,
-                    "status": state["status"],
-                })
-            entity["counters"] = controller.read_counters(entity) \
-                if entity["capabilities"] & CAP_AEM_SUPPORTED else None
-            entities.append(entity)
+        entities = [read_full(controller, entity) for entity in found.values()]
         if log:
             log("  AVB entities: %d (%d Milan)" % (
                 len(entities), sum(1 for e in entities if e.get("milan"))))
         return {"entities": entities, "error": None}
+    finally:
+        transport.close()
+
+
+# What discover() knows of an entity (its ADP advertisement), kept to read it again.
+ADP_KEYS = ("entity_id", "entity_model_id", "capabilities", "talker_streams",
+            "listener_streams", "controller", "available_index", "valid_time", "gptp_domain",
+            "gptp_grandmaster", "gptp_grandmaster_mac", "identify_control_index",
+            "association_id", "mac", "interface")
+
+
+def reread(interface, entities):
+    """Read these entities again (as the last scan found them: ADP info and MAC), for the
+    map without a rescan. Returns the fresh copies; one that doesn't answer is left out."""
+    import copy
+    transport = open_transport(interface)
+    try:
+        controller = Controller(transport)
+        fresh = []
+        for entity in entities:
+            adp = {k: v for k, v in entity.items() if k in ADP_KEYS}
+            try:
+                fresh.append(read_full(controller, copy.deepcopy(adp)))
+            except AvbError:
+                continue
+        return fresh
     finally:
         transport.close()
 

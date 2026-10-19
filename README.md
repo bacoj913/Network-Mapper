@@ -199,8 +199,9 @@ Details, or the Map Only workspace), what you select shows in a small Details wi
 
 ### Everyday things
 
-- **Rescan** scans again (F5; ⌘R on a Mac). Since new devices join the map by themselves
-  between scans (see [the Log](#the-log-page)), you rarely need to.
+- **Rescan** scans again (F5; ⌘R on a Mac). You shouldn't need it: the map keeps itself up
+  to date, as Dante Controller, Milan Manager and Hive do (see
+  [Keeping up to date](#keeping-up-to-date)). It's there as a fallback.
 - **Flash** blinks the selected device's front panel (Ctrl+I; ⌘I on a Mac). See
   [Flash a device](#flash-a-device).
 - **Rename a device**: right-click it on the map or in Devices, **Rename…** in Details, or
@@ -536,6 +537,23 @@ one to go to it.
 - A device that **went offline** is an error here and in the Errors window until it's back,
   even though it's gone from the map. If it was unplugged on purpose, right-click →
   **Clear This Offline Device**, or **Clear All Offline Devices**.
+
+### Keeping up to date
+
+After the first scan, the map updates itself; there's no need to rescan:
+
+- **Dante devices** announce changes (a subscription, a name, a sample rate) on Dante's
+  notification multicast (224.0.0.231:8702). The device that changed is read again at once,
+  over Dante control, and the map shows the change.
+- **Milan / AVB devices** are asked, at each scan, to report their changes (ATDECC unsolicited
+  notifications, as Milan Manager and Hive do). One that changes is read again at once; so is
+  a listener whose stream is connected or disconnected by any controller.
+- **Switches**: which device is on which port is read again every 60 s, so a device moved to
+  another port moves on the map.
+- **As a safety net**, every Dante and AVB device is also read again every 30 s, in case a
+  notification was missed. Only what changed redraws the map.
+- New devices joining, and any device or switch going offline, show within seconds (see
+  [The Log page](#the-log-page)).
 
 ### The Log page
 

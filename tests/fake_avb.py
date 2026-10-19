@@ -28,6 +28,7 @@ class FakeEntity:
         self.identify_values = []
         self.connects = []  # (connect?, listener uid) as asked
         self.counters = counters if counters is not None else {}
+        self.registered = None  # (controller MAC, controller entity id) told of changes
         self.vendor, self.model = vendor, model
         self.sock = socket.socket(socket.AF_PACKET, socket.SOCK_RAW, socket.htons(avb.ETHERTYPE))
         self.sock.bind((ifname, avb.ETHERTYPE))
@@ -39,6 +40,17 @@ class FakeEntity:
     def _send(self, dst, pdu):
         """Send one AVDECC message to `dst` in an Ethernet frame from this entity's MAC."""
         self.sock.send(avb.ethernet(dst, self.mac, pdu))
+
+    def changed(self):
+        """Tell the registered controller something changed: an unsolicited response (a
+        SET_CONTROL, as if its front panel were used)."""
+        if self.registered is None:
+            return
+        src, controller = self.registered
+        body = struct.pack(">HHH", avb.CMD_SET_CONTROL | avb.UNSOLICITED, 0x001A, 0) + b"\x00"
+        self._send(src, avb.control_header(avb.SUBTYPE_AECP, avb.AECP_AEM_RESPONSE, 0,
+                                           10 + len(body), self.entity_id) + controller +
+                   b"\x00\x00" + body)
 
     def adp_available(self):
         """This entity's ADP ENTITY_AVAILABLE advertisement: 1 talker and 2 listener streams."""
@@ -129,6 +141,9 @@ class FakeEntity:
                     elif command == avb.CMD_SET_CONTROL:
                         self.identify_values.append(pdu[28])
                         body = pdu[22:29]
+                    elif command == avb.CMD_REGISTER_UNSOLICITED_NOTIFICATION:
+                        self.registered = (src, controller)
+                        body = pdu[22:24]
                     else:
                         continue
                     reply = avb.control_header(avb.SUBTYPE_AECP, avb.AECP_AEM_RESPONSE, 0,
