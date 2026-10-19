@@ -11,6 +11,11 @@ the app keeps listening, and logs what happens as it happens. No rescans.
                         Milan Manager, this app): all ACMP goes to everyone on the network
     Switch traffic      each managed switch's byte counters, every few seconds: each port's
                         speed up and down, for the map (like Milan Manager's)
+    Presence            a ping to every device and switch on the map: audio devices, switches
+                        and the rest of the network's gear every second, everything else every
+                        10 s. One that was answering and misses three in a row is offline (a
+                        phone or tablet: "not responding", as they sleep); answering again,
+                        it's back. Devices that never answer ping (many don't) aren't judged.
 
 Tracker holds the logic (no sockets: it's tested on its own); Monitor runs the listeners.
 Events are the Log's entries (eventlog.entry), each with a "seq" so the app takes each once,
@@ -21,7 +26,7 @@ import socket
 import threading
 import time
 
-from . import eventlog, hosts, netif, ptp
+from . import eventlog, hosts, icmp, netif, ptp
 
 HEARTBEAT_TIMEOUT = 6.0  # seconds without a Dante heartbeat: offline
 HEARTBEATS_TO_TRUST = 2  # heard at least this often before its silence means anything
@@ -29,6 +34,10 @@ LEADER_TIMEOUT = 6.0  # seconds without the clock leader
 ADP_GRACE = 2.0  # seconds past an entity's own valid time
 KEEP = 500  # events kept for the app to take
 RATE_INTERVAL = 5.0  # seconds between readings of the switches' byte counters
+PRESENCE_INTERVAL = 1.0  # seconds between pings to audio devices, switches and network gear
+OTHER_EVERY = 10  # everything else: every this many rounds
+MISSES = 3  # pings missed in a row by a device that was answering: offline
+AUDIO_KINDS = ("dante", "amplifier", "avb", "network")  # (with "network": routers, APs, …)
 
 
 class Rates:
@@ -135,6 +144,9 @@ class Tracker:
         self.lost_leader = set()
         self.advertised = {}  # entity id -> {"last", "valid", "index"}
         self.adp_offline = set()
+        # Presence: IP -> {"ref": {"device": id} or {"switch": id}, "name", "often", "sleeps"}
+        self.watched = {}
+        self.answers = {}  # IP -> {"ever": answered at least once, "misses": in a row}
 
     # --- the map: names for what's heard ----------------------------------------------------
 
@@ -151,6 +163,20 @@ class Tracker:
             entity = (d.get("avb") or {}).get("entity_id")
             if entity:
                 self.entities[entity] = (d["id"], d["name"])
+        # Presence: every device and switch with an address (not this computer).
+        self.watched = {}
+        for d in (model or {}).get("devices", []):
+            if d.get("kind") in ("self", "group") or not d.get("ips"):
+                continue
+            self.watched[d["ips"][0]] = {
+                "ref": {"device": d["id"]}, "name": d["name"],
+                "often": d.get("kind") in AUDIO_KINDS,
+                "sleeps": d.get("role") == "Phone / tablet"}
+        for s in (model or {}).get("switches", []):
+            if s.get("ip"):
+                self.watched[s["ip"]] = {"ref": {"switch": s["id"]}, "name": s["name"],
+                                         "often": True, "sleeps": False}
+        self.answers = {ip: a for ip, a in self.answers.items() if ip in self.watched}
 
     def _name(self, ip):
         """The (device id, name) for an IP on the map, or (None, the IP) if it's not on the map."""
@@ -228,6 +254,38 @@ class Tracker:
             text = "Stream in %d disconnected" % listener_uid
         self._add("info", rx_name, text, device=rx_id)
 
+    def presence(self, pinged, answered):
+        """A round of pings: `pinged` the addresses asked, `answered` those that replied."""
+        for ip in pinged:
+            watch = self.watched.get(ip)
+            if watch is None:
+                continue
+            seen = self.answers.setdefault(ip, {"ever": False, "misses": 0})
+            if ip in answered:
+                seen["ever"], seen["misses"] = True, 0
+                if ip in self.offline:
+                    self.offline.discard(ip)
+                    self._add("ok", watch["name"], "Back online (answering at %s)" % ip,
+                              state="online", **watch["ref"])
+                continue
+            if not seen["ever"]:
+                continue  # never answered: it may just not answer ping
+            seen["misses"] += 1
+            if seen["misses"] >= MISSES and ip not in self.offline:
+                self.offline.add(ip)
+                if watch["sleeps"]:
+                    self._add("warning", watch["name"], "Not responding at %s (asleep or "
+                              "offline)" % ip, state="offline", **watch["ref"])
+                else:
+                    self._add("error", watch["name"], "Went offline (not responding at %s)"
+                              % ip, state="offline", **watch["ref"])
+
+    def presence_targets(self, round_number):
+        """The addresses to ping in this round: the often-watched ones every round, the rest
+        every OTHER_EVERY rounds."""
+        return [ip for ip, w in self.watched.items()
+                if w["often"] or round_number % OTHER_EVERY == 0]
+
     # --- time passing -----------------------------------------------------------------------
 
     def tick(self, now):
@@ -286,7 +344,8 @@ class Monitor:
             self.running = True
             self.interface_ips = interface_ips
             self.avb_interfaces = list(avb_interfaces)
-        for target in (self._heartbeats, self._clock, self._ticks, self._traffic):
+        for target in (self._heartbeats, self._clock, self._ticks, self._traffic,
+                       self._presence):
             self._thread(target)
         for interface in self.avb_interfaces:
             self._thread(self._avb, interface)
@@ -324,6 +383,24 @@ class Monitor:
                 with self.lock:
                     self.traffic.sample(ip, octets, time.monotonic(), bits)
             time.sleep(max(0.5, RATE_INTERVAL - (time.monotonic() - started)))
+
+    def _presence(self):
+        """Every PRESENCE_INTERVAL seconds, ping the devices and switches due (see
+        Tracker.presence)."""
+        sweeper = icmp.Sweeper()
+        round_number = 0
+        try:
+            while self.running:
+                started = time.monotonic()
+                with self.lock:
+                    targets = self.tracker.presence_targets(round_number)
+                answered = sweeper.sweep(targets, timeout=0.8) if targets else set()
+                with self.lock:
+                    self.tracker.presence(targets, answered)
+                round_number += 1
+                time.sleep(max(0.1, PRESENCE_INTERVAL - (time.monotonic() - started)))
+        finally:
+            sweeper.close()
 
     def _udp(self, port, group):
         """A UDP socket on `port` that has joined multicast `group`, sharing the port with other

@@ -67,6 +67,94 @@ class TrackerTest(unittest.TestCase):
                                               "(PTPv1 _DFLT)")
 
 
+class PresenceTest(unittest.TestCase):
+    """The presence check: every device and switch pinged; one that was answering and stops
+    is offline at once (after three misses), and back when it answers."""
+
+    def setUp(self):
+        """A tracker that knows the demo map."""
+        self.t = monitor.Tracker()
+        self.model = topology.build(demo.raw())
+        self.t.know(self.model)
+
+    def ip_of(self, name):
+        """A device's or switch's address on the demo map."""
+        for d in self.model["devices"] + self.model["switches"]:
+            if d["name"] == name:
+                return (d.get("ips") or [d.get("ip")])[0]
+
+    def test_audio_and_switches_every_round_others_less_often(self):
+        """Audio devices, switches and network gear are pinged every round; the rest every
+        OTHER_EVERY rounds."""
+        every = set(self.t.presence_targets(1))
+        self.assertIn(self.ip_of("AMP-SUB"), every)
+        self.assertIn(self.ip_of("SW-FOH"), every)
+        self.assertNotIn(self.ip_of("office-printer.venue.lan"), every)
+        self.assertIn(self.ip_of("office-printer.venue.lan"), self.t.presence_targets(0))
+
+    def test_offline_after_three_misses_and_back(self):
+        """A switch that answered, then misses three in a row: offline (once); answering:
+        back."""
+        ip = self.ip_of("SW-FOH")
+        self.t.presence([ip], {ip})
+        for _ in range(2):
+            self.t.presence([ip], set())
+        self.assertEqual(self.t.events, [])  # two misses: not yet
+        for _ in range(3):
+            self.t.presence([ip], set())
+        offline = [e for e in self.t.events if e.get("state") == "offline"]
+        self.assertEqual(len(offline), 1)
+        self.assertEqual((offline[0]["severity"], offline[0]["switch"]), ("error", ip and
+                         next(s["id"] for s in self.model["switches"] if s["ip"] == ip)))
+        self.t.presence([ip], {ip})
+        self.assertEqual(self.t.events[-1]["state"], "online")
+
+    def test_never_answered_is_not_judged(self):
+        """A device that has never answered ping (many don't) is never called offline."""
+        ip = self.ip_of("AMP-SUB")
+        for _ in range(10):
+            self.t.presence([ip], set())
+        self.assertEqual(self.t.events, [])
+
+    def test_heartbeat_and_ping_say_it_once(self):
+        """A Dante device found offline by ping isn't logged offline again by its heartbeats
+        stopping."""
+        ip = self.ip_of("AMP-SUB")
+        for second in range(4):
+            self.t.heartbeat(ip, second)
+        self.t.presence([ip], {ip})
+        for _ in range(3):
+            self.t.presence([ip], set())
+        self.t.tick(20)
+        self.assertEqual(len([e for e in self.t.events if e.get("state") == "offline"]), 1)
+
+
+class IcmpTest(unittest.TestCase):
+    """Building echo requests and reading replies, with and without the IPv4 header."""
+
+    def test_packets(self):
+        """A request's checksum checks out; a reply is known with or without its IP header."""
+        from dante_mapper import icmp
+        packet = icmp.echo_request(0x1234, 7)
+        self.assertEqual(icmp.checksum(packet), 0)
+        reply = bytes([0, 0]) + packet[2:]
+        self.assertTrue(icmp.is_reply(reply))
+        self.assertTrue(icmp.is_reply(bytes([0x45]) + bytes(19) + reply))
+        self.assertFalse(icmp.is_reply(packet))
+
+    def test_sweep_without_a_socket(self):
+        """With no ICMP socket, the system's ping command is used for each address."""
+        from dante_mapper import icmp
+        sweeper = icmp.Sweeper()
+        sweeper.tried = True  # as if no socket could be opened
+        old = engine.ping
+        engine.ping = lambda ip, count=1, timeout=1: (ip == "10.0.0.1", "")
+        try:
+            self.assertEqual(sweeper.sweep(["10.0.0.1", "10.0.0.2"]), {"10.0.0.1"})
+        finally:
+            engine.ping = old
+
+
 class AvbTest(unittest.TestCase):
     """ADP and ACMP, as packets off the wire, through Monitor.handle_avb."""
 
@@ -180,11 +268,6 @@ class PingerTest(unittest.TestCase):
         self.assertEqual(pinger.text(0.42, 0), ("0.4 ms", None))
         self.assertEqual(pinger.text(3, 0.2), ("3.0 ms · 20% lost", "warning"))
         self.assertEqual(pinger.text(25, 0), ("25 ms", "warning"))
-        # An error only for a device that was answering and missed three in a row.
-        self.assertTrue(pinger.stopped([0.4, None, None, None]))
-        self.assertFalse(pinger.stopped([0.4, None, None]))
-        self.assertFalse(pinger.stopped([None] * 5))
-        self.assertFalse(pinger.stopped([0.4, None, None, None, 0.5]))
         p.watch(["10.0.0.2"])  # a device gone from the map: forgotten
         self.assertEqual(list(p.snapshot()), ["10.0.0.2"])
 

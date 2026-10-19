@@ -452,9 +452,9 @@ yourself:
 - **Ping Times** (off by default): each device's response time ("0.4 ms"), amber when slow or
   losing replies. "No reply" is red when a device stops answering, and grey for one that never
   has: many don't answer pings (Windows' firewall, a phone asleep, Wi-Fi that keeps its clients
-  apart, as Meraki and other venue Wi-Fi often do). A device that was answering and misses three
-  in a row (30 s) is also an error, in Errors and the Log, until it answers again. One small ping
-  per device every 10 s, only while it's on.
+  apart, as Meraki and other venue Wi-Fi often do). A device that stops answering shows in Errors
+  and the Log whether Ping Times is on or not (see [The Log page](#the-log-page)). One small
+  ping per device every 10 s, only while it's on.
   (Ping can't show traffic: see [Why speeds need switches](#why-speeds-need-switches).)
 - **Cable Lengths** (Beta): each device's cable ("49 m"), or its fault in red, from the
   switches' cable tests. Needs **Cable tests** turned on in Settings → Beta.
@@ -545,6 +545,13 @@ rescans needed.
 **Live events** (within seconds):
 
 - A Dante device going offline when its heartbeats stop, and coming back.
+- **Any device or switch going offline**: every device and switch on the map is pinged in the
+  background. Audio devices, switches, routers and access points are pinged every second,
+  everything else every 10 s. One that was answering and misses three pings in a row is
+  offline (about 3 s for audio devices and switches); it's back as soon as it answers. A phone
+  or tablet is "not responding (asleep or offline)", a warning, since they sleep. A device
+  that has never answered ping (many don't: Windows' firewall, isolated Wi-Fi clients) isn't
+  judged this way.
 - **A new device joining**: it appears on the map within seconds, without a rescan, as in
   Dante Controller. A Dante device heard by its heartbeat is read for its name and channels;
   any other new address is named by reverse DNS.
