@@ -239,6 +239,11 @@ The **Workspace** menu (or Settings → Workspace):
 
 Details opens by itself when you select something.
 
+To open the same way every time, tick **Settings → General → Start with default settings
+each time**. Each start then forgets the window layout, panels, overlays, filters, theme, scan
+settings and the Log, and opens in the Default workspace. It keeps your device logins and
+switch passwords, your saved workspaces, custom labels, placements, groups and Open Recent.
+
 #### Appearance
 
 - **Dark Theme** (Settings → Appearance) switches between dark and light.
@@ -588,7 +593,7 @@ page for each:
 
 | Page | What it sets |
 |---|---|
-| **General** | What the app does when it opens (scan, open the last map, or start a new offline design); rescanning on its own (never, or every 30 s to 15 min) |
+| **General** | What the app does when it opens (scan, open the last map, or start a new offline design); starting with default settings each time; rescanning on its own (never, or every 30 s to 15 min) |
 | **Scan** | The network card and the secondary network's card; how long to listen; AVB / Milan; probing every address on the subnet; asking Powersoft amplifiers whether they're on or in standby (only read) |
 | **Switches** | **Find managed switches on their own** (on by default), the **Read password** they're found with, and **Also read** for any switch that isn't found |
 | **Device Logins** | Powersoft amplifiers' user and password; logins for particular devices (by name or IP) |

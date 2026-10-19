@@ -214,6 +214,33 @@ class EmptyModelTest(unittest.TestCase):
 
 
 @unittest.skipUnless(HAVE_QT, "PySide6 not installed")
+class StartFromDefaultsTest(unittest.TestCase):
+    """Start with default settings each time: everything saved goes but logins, saved
+    workspaces, labels and the like."""
+
+    def test_keeps_logins_and_workspaces_only(self):
+        """The look, panels, overlays and scan settings go; logins and workspaces stay."""
+        import json
+        from PySide6.QtCore import QSettings
+        from dante_mapper.gui.window import start_from_defaults
+        with tempfile.TemporaryDirectory() as tmp:
+            settings = QSettings(os.path.join(tmp, "s.ini"), QSettings.IniFormat)
+            values = {"pref_start_default": True, "workspaces": "{}", "labels": "{}",
+                      "dark": False, "overlay_ports": True, "show_internet": True,
+                      "workspace": "Map Only", "windowState": b"x", "pref_text_size": "large",
+                      "options": json.dumps({"interface": "en7", "duration": 9,
+                                             "read_community": "secret",
+                                             "logins": [{"user": "a"}]})}
+            for key, value in values.items():
+                settings.setValue(key, value)
+            start_from_defaults(settings)
+            self.assertEqual(sorted(settings.allKeys()),
+                             ["labels", "options", "pref_start_default", "workspaces"])
+            self.assertEqual(json.loads(settings.value("options")),
+                             {"read_community": "secret", "logins": [{"user": "a"}]})
+
+
+@unittest.skipUnless(HAVE_QT, "PySide6 not installed")
 class AppWindowTest(unittest.TestCase):
     """The real window, drawn off screen: the demo, then 270 devices on 20 switches."""
 

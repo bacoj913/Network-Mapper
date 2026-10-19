@@ -31,7 +31,8 @@ PAGES = ("General", "Scan", "Switches", "Device Logins", "Appearance", "Map", "E
 
 # Everything Settings keeps that isn't a scan option, with its default.
 PREFS = {
-    "startup": "scan", "auto_rescan": 0, "text_size": "default", "blink": True,
+    "startup": "scan", "start_default": False, "auto_rescan": 0, "text_size": "default",
+    "blink": True,
     "tooltip_delay": "normal", "link_labels": False, "audio_only": False, "show_internet": False,
     "network_view": "primary", "card_width": "standard", "track_offline": True,
     "keep_log": False, "log_limit": 1000,
@@ -178,6 +179,10 @@ class SettingsDialog(QDialog):
         """The General page: what happens at startup, and automatic rescans."""
         self.startup = _combo(STARTUP, self.prefs["startup"])
         form.addRow("When the app opens", self.startup)
+        self.start_default = QCheckBox("Start with default settings each time")
+        self.start_default.setChecked(bool(self.prefs["start_default"]))
+        self.start_default.setToolTip("Keeps logins, saved workspaces, labels and groups")
+        form.addRow("", self.start_default)
         self.auto_rescan = _combo(AUTO_RESCAN, self.prefs["auto_rescan"])
         self.auto_rescan.setToolTip("Not while working offline")
         form.addRow("Rescan automatically", self.auto_rescan)
@@ -532,6 +537,7 @@ class SettingsDialog(QDialog):
 
         if page == "General":
             set_combo(self.startup, d["startup"])
+            self.start_default.setChecked(d["start_default"])
             set_combo(self.auto_rescan, d["auto_rescan"])
         elif page == "Scan":
             self.interface.setCurrentIndex(0)
@@ -596,7 +602,9 @@ class SettingsDialog(QDialog):
     def values(self):
         """Everything else Settings keeps (PREFS' keys)."""
         return {
-            "startup": self.startup.currentData(), "auto_rescan": self.auto_rescan.currentData(),
+            "startup": self.startup.currentData(),
+            "start_default": self.start_default.isChecked(),
+            "auto_rescan": self.auto_rescan.currentData(),
             "text_size": self.text_size.currentData(), "blink": self.blink.isChecked(),
             "tooltip_delay": self.tooltip_delay.currentData(),
             "link_labels": self.link_labels.isChecked(),

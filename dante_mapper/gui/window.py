@@ -233,6 +233,30 @@ def device_text(device, switch_names):
     return " ".join(str(p) for p in parts if p).lower()
 
 
+# Settings → General → Start with default settings each time: what a new start keeps. The
+# rest (look, panels, overlays, filters, scan settings, the Log) goes back to its default.
+KEEP_AT_START = ("pref_start_default", "workspaces", "recent", "labels", "placements",
+                 "groups", "bridge_config", "avb_setup")
+# The scan options that are logins and switch addresses, not settings.
+KEEP_OPTIONS = ("logins", "read_community", "write_community", "unica_user",
+                "unica_password", "switches")
+
+
+def start_from_defaults(settings):
+    """Forget everything saved but logins, saved workspaces, labels, groups and the like."""
+    try:
+        options = json.loads(settings.value("options") or "{}")
+    except (TypeError, ValueError):
+        options = {}
+    for key in settings.allKeys():
+        if key not in KEEP_AT_START:
+            settings.remove(key)
+    kept = {k: v for k, v in options.items() if k in KEEP_OPTIONS} \
+        if isinstance(options, dict) else {}
+    if kept:
+        settings.setValue("options", json.dumps(kept))
+
+
 class MainWindow(QMainWindow):
     """The app's main window: the pages (Network, Devices, Flows, …), the sidebar and
     Details, the menus and toolbar, and the scanner behind them."""
@@ -248,6 +272,8 @@ class MainWindow(QMainWindow):
         the window, and start polling the scanner."""
         super().__init__()
         self.settings = QSettings()  # the app's own (organisation and name set in run())
+        if self.settings.value("pref_start_default") in (True, "true", "1", 1):
+            start_from_defaults(self.settings)
         self.options = dict(engine.DEFAULTS)
         saved = self.settings.value("options")
         if saved:
@@ -3107,7 +3133,8 @@ class MainWindow(QMainWindow):
         old = dict(self.prefs)
         self.prefs.update(values)
         p = self.prefs
-        for key in ("startup", "auto_rescan", "card_width", "text_size", "blink", "tooltip_delay",
+        for key in ("startup", "start_default", "auto_rescan", "card_width", "text_size",
+                    "blink", "tooltip_delay",
                     "track_offline", "keep_log", "log_limit", "show_notes", "beta",
                     "beta_routing",
                     "beta_bridge", "confirm_changes"):
