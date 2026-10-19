@@ -11,6 +11,7 @@ SOURCES = [os.path.join(ROOT, "dante_mapper"), os.path.join(ROOT, "tests")]
 
 
 def _available(module):
+    """True if `module` can be imported here."""
     try:
         __import__(module)
         return True
@@ -19,7 +20,9 @@ def _available(module):
 
 
 class StyleTest(unittest.TestCase):
+    """The whole code base passes the style checkers."""
     def check(self, module, *args):
+        """Run a checker over the sources: it must find nothing (skipped if it isn't installed)."""
         if not _available(module):
             self.skipTest("%s isn't installed" % module)
         result = subprocess.run([sys.executable, "-m", module, *args, *SOURCES],
@@ -27,9 +30,11 @@ class StyleTest(unittest.TestCase):
         self.assertEqual(result.stdout + result.stderr, "", "%s found problems" % module)
 
     def test_pycodestyle(self):
+        """pycodestyle finds nothing, with setup.cfg's settings (lines up to 100 characters)."""
         self.check("pycodestyle", "--config=" + os.path.join(ROOT, "setup.cfg"))
 
     def test_pyflakes(self):
+        """pyflakes finds nothing: no unused imports or undefined names."""
         self.check("pyflakes")
 
 

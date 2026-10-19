@@ -523,9 +523,7 @@ class MainWindow(QMainWindow):
         # Bottom left: the network card the scan uses (pick another to scan that one; …
         # opens Settings), then the connection.
         self.conn_dot = QLabel()
-        self.conn_dot.setToolTip("Green: connected; amber: scanning or starting; red: not "
-                                 "connected, or the scanner isn't answering; blue: working "
-                                 "offline")
+        # (its tooltip says what the light means now: see _show_connection)
         self.conn_label = QLabel()
         self.conn_label.setToolTip("The connection the scan uses: the network card's address "
                                    "and network, or why it can't scan")
@@ -1393,6 +1391,12 @@ class MainWindow(QMainWindow):
         color = {"ok": theme.STATUS["ok"], "busy": theme.STATUS["warning"],
                  "error": theme.STATUS["error"], "offline": theme.STATUS["info"]}[state]
         self.conn_dot.setPixmap(dot_icon(color, 12).pixmap(12, 12))
+        self.conn_dot.setToolTip({
+            "ok": "Green light: connected, ready to scan",
+            "busy": "Amber light: scanning, or the scanner is starting",
+            "error": "Red light: not connected, or the scanner isn't answering",
+            "offline": "Blue light: working offline (changes go to the map, not the network)",
+        }[state])
         self.conn_label.setText(text)
 
     def _summary(self, m):

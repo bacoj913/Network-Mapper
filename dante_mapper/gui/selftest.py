@@ -1382,8 +1382,8 @@ def _preview(widget, label):
 
 
 def run(app, options, png):
-    """Run every check, saving pictures next to png. The report's lines are kept in _OUT;
-    returns what the checks found (see the end of this function)."""
+    """Run every check, saving pictures and a -report.txt next to png. Returns the exit
+    code: 0 if everything passed, else 1."""
     del _OUT[:]
     # Never touch the real settings: use a throwaway place for them.
     QSettings.setDefaultFormat(QSettings.IniFormat)

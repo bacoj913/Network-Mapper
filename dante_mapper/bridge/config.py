@@ -24,7 +24,9 @@ DEFAULTS = {"name": "NM-BRIDGE", "rate": 48000, "to_milan": 8, "to_dante": 8,
 
 
 class BridgeConfig:
+    """The bridge's settings, with DEFAULTS for anything not given (unknown keys are ignored)."""
     def __init__(self, **values):
+        """Take settings as keyword arguments (see DEFAULTS), turned into the right types."""
         v = dict(DEFAULTS)
         v.update({k: values[k] for k in values if k in DEFAULTS})
         self.name = str(v["name"]).strip()
@@ -38,9 +40,11 @@ class BridgeConfig:
 
     @classmethod
     def from_dict(cls, data):
+        """Settings from a dict, as saved (None or {}: the defaults)."""
         return cls(**(data or {}))
 
     def to_dict(self):
+        """The settings as a dict, to save as JSON."""
         return {"name": self.name, "rate": self.rate, "to_milan": self.to_milan,
                 "to_dante": self.to_dante, "multicast": self.multicast, "port": self.port,
                 "dante_interface": self.dante_interface, "avb_interface": self.avb_interface}
@@ -69,9 +73,11 @@ class BridgeConfig:
         return out
 
     def streams_to_milan(self):
+        """How many streams carry the channels to Milan: one per 8 channels, rounded up."""
         return -(-self.to_milan // CHANNELS_PER_STREAM)
 
     def streams_to_dante(self):
+        """How many streams carry the channels to Dante: one per 8 channels, rounded up."""
         return -(-self.to_dante // CHANNELS_PER_STREAM)
 
     def streams(self, direction):
@@ -79,6 +85,7 @@ class BridgeConfig:
         "channels", "name", and for to_dante the stream's "multicast" address}]."""
         total = self.to_milan if direction == "to_milan" else self.to_dante
         out = []
+        # -(-a // b) is a / b rounded up: 9 channels need 2 streams.
         for index in range(-(-total // CHANNELS_PER_STREAM)):
             first = index * CHANNELS_PER_STREAM + 1
             count = min(CHANNELS_PER_STREAM, total - first + 1)

@@ -23,6 +23,7 @@ PTIME_MS = 1  # AES67's packet time (and Dante's)
 
 
 def samples_per_packet(rate, ptime_ms=PTIME_MS):
+    """Audio frames in one RTP packet: 48 at 48 kHz with AES67's 1 ms packets."""
     return int(rate * ptime_ms / 1000)
 
 
@@ -109,6 +110,9 @@ def parse_sap(packet):
 
 
 def rtp_packet(sequence, timestamp, ssrc, payload, marker=False, payload_type=PAYLOAD_TYPE):
+    """An RTP packet (version 2, no extensions) carrying `payload`; the sequence number and
+    timestamp wrap round as RTP's do."""
+    # 0x80: RTP version 2, no padding, extension or contributing sources.
     return struct.pack(">BBHII", 0x80, (0x80 if marker else 0) | payload_type,
                        sequence & 0xFFFF, timestamp & 0xFFFFFFFF, ssrc) + payload
 

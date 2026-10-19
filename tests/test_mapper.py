@@ -1,4 +1,5 @@
-"""Tests for the Dante mapper: cd dante-mapper && python3 -m unittest discover tests"""
+"""Tests for the network mapper's scanning, map building, routing and logs. From the project
+folder (network-mapper): python -m unittest discover -s tests"""
 
 import copy
 import json

@@ -15,6 +15,8 @@ class FakeEntity:
     def __init__(self, ifname="lo", entity_id="001b92fffe010203", mac="00:1b:92:01:02:03",
                  name="AMP-AVB", bound_to=None, milan=True, grandmaster="001b92fffe0000aa",
                  counters=None, vendor="L-Acoustics", model="LA7.16i"):
+        """Open a raw AVDECC socket on `ifname` and start answering in a background thread.
+        `bound_to`: (talker entity id, talker stream) listener 0 is connected to, if any."""
         self.entity_id = bytes.fromhex(entity_id)
         self.mac = avb.mac_bytes(mac)
         self.name = name
@@ -33,9 +35,13 @@ class FakeEntity:
         self.thread.start()
 
     def _send(self, dst, pdu):
+        """Send one AVDECC message to `dst` in an Ethernet frame from this entity's MAC."""
         self.sock.send(avb.ethernet(dst, self.mac, pdu))
 
     def adp_available(self):
+        """This entity's ADP ENTITY_AVAILABLE advertisement: 1 talker and 2 listener streams."""
+        # After the header: entity model id, capabilities (with AEM and Milan's bits), the
+        # talker and listener streams and their capabilities, then the gPTP grandmaster.
         body = (b"\x00\x1b\x92\x00\x00\x00\x00\x01" + struct.pack(">I", 0x0000C588 | 0x4000) +
                 struct.pack(">HHHH", 1, 0x4001, 2, 0x4001) + struct.pack(">II", 0, 7) +
                 self.grandmaster + bytes([0, 0]) + struct.pack(">HHH", 0, 3, 0) + bytes(8) +
@@ -44,6 +50,8 @@ class FakeEntity:
                                   self.entity_id) + body
 
     def entity_descriptor(self):
+        """The ENTITY descriptor (312 bytes): its id, name, vendor and model strings, firmware and
+        serial number."""
         d = bytearray(312)
         d[4:12] = self.entity_id
         d[48:48 + len(self.name)] = self.name.encode()
@@ -86,11 +94,13 @@ class FakeEntity:
         return head + struct.pack(">I32I", mask, *values)
 
     def _run(self):
+        """Answer whatever arrives addressed to this entity (or to everyone), until closed."""
         while self.running:
             try:
                 frame = self.sock.recv(2048)
             except (socket.timeout, OSError):
                 continue
+            # The Ethernet header: destination (0-5), source (6-11), EtherType (12-13).
             src, pdu = frame[6:12], frame[14:]
             if not pdu:
                 continue
@@ -154,6 +164,7 @@ class FakeEntity:
                 self._send(avb.ADP_ACMP_MULTICAST, bytes(reply))
 
     def close(self):
+        """Stop answering and close the socket."""
         self.running = False
         self.thread.join(1)
         self.sock.close()

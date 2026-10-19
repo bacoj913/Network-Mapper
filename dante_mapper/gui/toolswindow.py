@@ -1,5 +1,6 @@
-"""Network Tools' results (Tools menu, a device's right-click menu): ping, traceroute, look
-up and trace path, one after another, newest at the bottom, like a terminal's scrollback."""
+"""Network Tools' results (the Network Tools menu, a device's right-click menu): ping,
+traceroute, look up and trace path, one after another, newest at the bottom, like a
+terminal's scrollback."""
 
 import time
 
@@ -20,7 +21,8 @@ class ToolsWindow(QDialog):
         self.text.setReadOnly(True)
         self.text.setFont(QFontDatabase.systemFont(QFontDatabase.FixedFont))
         self.text.setPlaceholderText("Ping, Traceroute, Look Up Name and Trace Path show their "
-                                     "results here: Tools menu, or right-click a device.")
+                                     "results here: Network Tools menu, or right-click a "
+                                     "device.")
         self.text.setToolTip("Each tool's results, with the time it ran; the newest at the "
                              "bottom")
         copy = QPushButton("Copy")

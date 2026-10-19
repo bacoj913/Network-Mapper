@@ -11,16 +11,21 @@ from dante_mapper.bridge import milan  # noqa: E402
 
 
 class TrackerTest(unittest.TestCase):
+    """The Tracker on its own: heartbeats and clocks turned into events."""
     def setUp(self):
+        """A tracker that knows the demo map's devices."""
         self.t = monitor.Tracker()
         self.model = topology.build(demo.raw())
         self.t.know(self.model)
         self.ids = {d["name"]: d["id"] for d in self.model["devices"]}
 
     def texts(self):
+        """The events so far as (source, text, state)."""
         return [(e["source"], e["text"], e.get("state")) for e in self.t.events]
 
     def test_heartbeats(self):
+        """A silent device goes offline once, comes back, and a device heard only once is never
+        offline."""
         for second in range(4):  # AMP-SUB's heartbeats, then silence
             self.t.heartbeat("192.168.10.33", second)
             self.t.tick(second)
@@ -48,6 +53,7 @@ class TrackerTest(unittest.TestCase):
         self.assertEqual(len(self.t.since(2)), 2)
 
     def test_clock(self):
+        """A clock leader changing, going silent and coming back are each logged."""
         self.t.clock("PTPv1 _DFLT", "00:1d:c1:10:00:10", 0)
         self.t.clock("PTPv1 _DFLT", "00:1d:c1:10:00:10", 1)
         self.assertEqual(self.t.events, [])
@@ -65,21 +71,26 @@ class AvbTest(unittest.TestCase):
     """ADP and ACMP, as packets off the wire, through Monitor.handle_avb."""
 
     def setUp(self):
+        """A monitor that knows the demo map, and MILAN-AMP-1's entity id."""
         self.m = monitor.Monitor()
         self.model = topology.build(demo.raw())
         self.m.tracker.know(self.model)
         self.amp = "001b92fffe000071"  # MILAN-AMP-1
 
     def adp(self, index, now, departing=False):
+        """Pass the monitor an ADP advertisement from MILAN-AMP-1 (available, or departing) at
+        `now`."""
         pdu = milan.adp_available(self.amp, "001b920000000001", 1, 2, available_index=index)
         if departing:
             pdu = bytes([pdu[0], (pdu[1] & 0xF0) | avb.ADP_DEPARTING]) + pdu[2:]
         self.m.handle_avb(pdu, now)
 
     def texts(self):
+        """The events so far as (source, text, state)."""
         return [(e["source"], e["text"], e.get("state")) for e in self.m.tracker.events]
 
     def test_adp(self):
+        """An entity restarting, departing, coming back and going silent are each logged."""
         self.adp(5, 0)
         self.adp(6, 2)
         self.assertEqual(self.texts(), [])
@@ -96,6 +107,7 @@ class AvbTest(unittest.TestCase):
                                             "itself)", "offline"))
 
     def test_acmp(self):
+        """A successful CONNECT_RX response from any controller is logged as a connection."""
         talker = "001b92fffe000072"  # AVB-STAGEBOX
         pdu = bytearray(avb.acmp_command(avb.ACMP_CONNECT_RX_COMMAND, bytes(8),
                                          bytes.fromhex(talker), 1, bytes.fromhex(self.amp), 0,
@@ -110,6 +122,8 @@ class DiscoverTest(unittest.TestCase):
     """Between scans: a device that joins goes onto the map, without scanning again."""
 
     def test_joins(self):
+        """New devices join the map, routing changes since the scan are kept, and each is asked
+        once."""
         state = cli.State(engine.args_from({}))
         state.raw = demo.raw()
         state.model = topology.build(state.raw)
@@ -122,6 +136,7 @@ class DiscoverTest(unittest.TestCase):
         read = []
 
         def arc_read(ip):
+            """A fake Dante control read: every new device is a NEW-RIO."""
             read.append(ip)
             return {"arc_name": "NEW-RIO", "counts": {"tx": 16, "rx": 16}, "errors": []}
         joined = state.discover(arp={"192.168.10.77": "00:1d:c1:99:00:77",
@@ -146,6 +161,8 @@ class PingerTest(unittest.TestCase):
     """Map Overlays → Ping Times: replies remembered per device, shown as time and loss."""
 
     def test_rounds(self):
+        """Rounds of pings are kept per device and shown as time and loss; gone devices are
+        forgotten."""
         answers = {"10.0.0.1": [0.4, 0.5, None], "10.0.0.2": [None, None, None]}
         p = pinger.Pinger(ping=lambda ip: answers[ip].pop(0))
         p.running = True  # rounds by hand, no thread
@@ -165,6 +182,7 @@ class PingerTest(unittest.TestCase):
         self.assertEqual(list(p.snapshot()), ["10.0.0.2"])
 
     def test_ping_once_reads_the_time(self):
+        """ping_once reads the time out of engine.ping's answer, and None when there's no answer."""
         from unittest import mock
         with mock.patch.object(engine, "ping", return_value=(
                 True, "1 of 1 answered · 0.7 ms average, 0.7 ms slowest")):
@@ -181,6 +199,7 @@ class LiveHeartbeatTest(unittest.TestCase):
     """The real listener, on this computer's own multicast: heard, then silent."""
 
     def test_heard_then_offline(self):
+        """Heartbeats sent to this computer's own multicast are heard, then their silence logged."""
         import socket
         import time
         m = monitor.Monitor()
