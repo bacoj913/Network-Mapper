@@ -25,6 +25,12 @@ import io
 import re
 import time
 
+
+def _natural(text):
+    """Names in number order: 2 before 10, 192.168.0.9 before 192.168.0.10."""
+    return re.sub(r"\d+", lambda m: m.group().zfill(12), str(text or "").lower())
+
+
 SEVERITIES = ("error", "warning", "info", "ok")
 LABELS = {"error": "Error", "warning": "Warning", "info": "Info", "ok": "Cleared"}
 LIMIT = 1000  # entries kept
@@ -184,10 +190,10 @@ def changes(old, new, when=None):
 
     if old is None:  # nothing to compare with: what's there, device by device
         add("info", "Scan", "Scanned: %s" % summary(new))
-        for d in sorted(new["devices"], key=lambda d: d["name"].lower()):
+        for d in sorted(new["devices"], key=lambda d: _natural(d["name"])):
             if d["kind"] != "self":
                 add("info", d["name"], "Found%s" % _about(d), device=d["id"])
-        for sw in sorted(new["switches"], key=lambda s: s["name"].lower()):
+        for sw in sorted(new["switches"], key=lambda s: _natural(s["name"])):
             add("info", sw["name"], "Switch answering (%s)" % (sw.get("ip") or "?"),
                 switch=sw["id"])
         for issue in new["issues"]:

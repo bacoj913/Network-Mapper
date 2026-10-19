@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (QFrame, QGridLayout, QHBoxLayout, QLabel, QScroll
                                QVBoxLayout, QWidget)
 
 from . import theme
+from ..layout import natural_key
 from .widgets import EmptyState, empty_model
 
 COLUMNS = ["Device", "Protocol", "Role", "Domain", "Leader / grandmaster", "Sample rate",
@@ -166,7 +167,7 @@ class ClockPage(QWidget):
                     (g.get("mac") or "").lower()) or g.get("mac") or ""
         bold = QFont()
         bold.setBold(True)
-        for d in sorted(devices, key=lambda d: d["name"].lower()):
+        for d in sorted(devices, key=lambda d: natural_key(d["name"])):
             c = d["clock"]
             gptp = c.get("version") == "gPTP"
             leader = c.get("role") == "leader"

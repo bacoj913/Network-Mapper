@@ -26,7 +26,8 @@ DEFAULTS = {
     "interface": "", "secondary": "", "switches": [], "cable_test": "off",
     "write_community": "private", "duration": 4.0, "unica_user": "powersoft",
     "unica_password": "powersoft", "unica_state": True, "avb": True, "sweep": True,
-    "demo": False, "load": None, "logins": [],
+    "demo": False, "load": None, "logins": [], "find_switches": True,
+    "read_community": "public",
 }
 
 
@@ -66,7 +67,9 @@ def args_from(options):
         duration=float(o["duration"]), unica_user=o["unica_user"],
         unica_password=o["unica_password"], no_unica_state=not o["unica_state"],
         no_avb=not o["avb"], no_sweep=not o["sweep"], demo=bool(o["demo"]),
-        load=o["load"] or None, logins=list(o.get("logins") or []))
+        load=o["load"] or None, logins=list(o.get("logins") or []),
+        no_find_switches=not o.get("find_switches", True),
+        read_community=o.get("read_community") or "public")
 
 
 class LocalEngine:

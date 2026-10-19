@@ -51,6 +51,7 @@ IF_HC_OUT_OCTETS = "1.3.6.1.2.1.31.1.1.1.10"
 IF_IN_OCTETS = "1.3.6.1.2.1.2.2.1.10"
 IF_OUT_OCTETS = "1.3.6.1.2.1.2.2.1.16"
 BRIDGE_ADDRESS = "1.3.6.1.2.1.17.1.1.0"
+BRIDGE_NUM_PORTS = "1.3.6.1.2.1.17.1.2.0"  # dot1dBaseNumPorts: a switch has some
 BASE_PORT_IFINDEX = "1.3.6.1.2.1.17.1.4.1.2"
 DOT1D_FDB_PORT = "1.3.6.1.2.1.17.4.3.1.2"
 DOT1Q_FDB_PORT = "1.3.6.1.2.1.17.7.1.2.2.1.2"
@@ -246,6 +247,43 @@ class SnmpClient:
             if done:
                 break
         return rows
+
+
+def probe(host, communities=("public",), timeout=0.6, port=161):
+    """Whether `host` is a switch (or router) that answers SNMP: (community, its name, how many
+    bridge ports it has), else None. One small GET per community tried."""
+    for community in communities:
+        client = SnmpClient(host, community, port=port, timeout=timeout, retries=0)
+        try:
+            varbinds = client._send(GET, [SYS_NAME, BRIDGE_NUM_PORTS])
+        except SnmpError as err:
+            if "SNMP error" in str(err):  # it answered, but has no bridge table (SNMPv1-ish)
+                return community, "", 0
+            continue
+        except OSError:
+            continue
+        values = {oid: (tag, value) for oid, tag, value in varbinds}
+        tag, ports = values.get(BRIDGE_NUM_PORTS, (None, None))
+        ports = ports if tag == INTEGER and isinstance(ports, int) else 0
+        return community, _text(values.get(SYS_NAME, (None, None))[1]), ports
+    return None
+
+
+def find_switches(hosts, communities=("public",), gateways=(), workers=64, timeout=0.6,
+                  port=161):
+    """The switches among `hosts`, found by asking each over SNMP: [(IP, community)]. A
+    device with bridge ports is a switch; a gateway that answers at all is read too (a router's
+    ports carry the internet). Nothing to set up: switches with SNMP on are just found."""
+    import concurrent.futures
+    hosts = list(dict.fromkeys(list(gateways) + list(hosts)))
+    found = []
+    with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
+        answers = dict(zip(hosts, pool.map(lambda h: probe(h, communities, timeout, port), hosts)))
+    for host in hosts:
+        answer = answers.get(host)
+        if answer and (answer[2] > 0 or host in gateways):
+            found.append((host, answer[0]))
+    return found
 
 
 # --- Switch tables ---------------------------------------------------------------------

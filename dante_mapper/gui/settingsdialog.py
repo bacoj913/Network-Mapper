@@ -2,25 +2,26 @@
 
     General       what the app does when it opens; rescanning on its own
     Scan          which network cards, how long to listen, what to look for
-    Switches      the managed switches to read, and their cable tester
+    Switches      finding managed switches (SNMP), and any to read that aren't found
     Device Logins the logins the app uses (amplifiers' API, switches' SNMP communities): the
                   defaults, and logins for particular devices
     Appearance    theme, colours, colour-blind mode, text size, flashing lights, tooltips
     Map           link labels, Audio Only, the network shown
     Errors & Log  devices that go offline, notes in the Errors list, how much log to keep
     Workspace     which panels and page: pick one, save the current one, delete your own
-    Beta          features still being tried out; changing devices (routing, cable tests)
+    Beta          features still being tried out, each turned on by itself: routing changes,
+                  cable tests, the Dante ↔ Milan bridge
 
 Everything that changes a device (a Dante subscription, an AVB / Milan connection, a switch's
-cable test) is off until Beta → Allow changes to devices is on. Flashing a device's lights to
-find it (its "ping") changes nothing, and always works.
+cable test, the bridge) is a Beta feature, off until it's turned on there. Flashing a device's
+lights to find it (its "ping") changes nothing, and always works.
 """
 
 from PySide6.QtCore import QSize
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox,
-                               QDoubleSpinBox, QFormLayout, QHBoxLayout, QHeaderView,
+                               QDoubleSpinBox, QFormLayout, QFrame, QHBoxLayout, QHeaderView,
                                QInputDialog, QLabel, QLineEdit, QListWidget, QPlainTextEdit,
-                               QPushButton, QSpinBox, QStackedWidget, QTableWidget,
+                               QPushButton, QScrollArea, QSpinBox, QStackedWidget, QTableWidget,
                                QTableWidgetItem, QVBoxLayout, QWidget)
 
 from .. import engine, logins as logins_module, netif
@@ -33,7 +34,8 @@ PREFS = {
     "startup": "scan", "auto_rescan": 0, "text_size": "default", "blink": True,
     "tooltip_delay": "normal", "link_labels": True, "audio_only": False,
     "network_view": "primary", "card_width": "standard", "track_offline": True, "log_limit": 1000, "show_notes": True,
-    "beta": False, "allow_changes": False, "confirm_changes": False, "dark": True,
+    "beta": False, "beta_routing": False, "beta_bridge": False, "confirm_changes": False,
+    "dark": True,
     "vibrant": True, "colorblind": False, "workspace": "Default",
 }
 STARTUP = (("scan", "Scan the network"), ("last", "Open the last map you saved or opened"),
@@ -45,16 +47,15 @@ TEXT_SIZES = (("small", "Small", 0.9), ("default", "Standard", 1.0), ("large", "
 TOOLTIP_DELAYS = (("quick", "Quickly (0.5 s)", 500), ("normal", "After a moment (1.5 s)", 1500),
                   ("off", "Never", -1))
 NETWORKS = (("primary", "Primary"), ("secondary", "Secondary"), ("both", "Both"))
-CARD_WIDTHS = (("standard", "Standard"), ("wide", "Wide: room for names beside their traffic"))
-# What Allow changes to devices unlocks.
-DEVICE_CHANGES = (
-    "Routing on the Flows page: click to subscribe or clear a Dante channel, or connect an "
-    "AVB / Milan stream",
+CARD_WIDTHS = (("standard", "Standard (long names shortened)"),
+               ("wide", "Wide (long names shortened)"),
+               ("fit", "Fit everything: as wide as the fullest row"))
+# What Beta → Change routing on the network unlocks.
+ROUTING_CHANGES = (
+    "Flows: click to subscribe or clear a Dante channel, or connect an AVB / Milan stream",
     "Connections: drag to connect, right-click to disconnect",
     "File → Load Routing onto the network",
     "Going back online: Send the Design's Routing",
-    "Switches: cable tests (they write to the switch, and testing every port drops each "
-    "link for about 2 seconds)",
 )
 
 
@@ -78,6 +79,12 @@ def _note(text):
     label = QLabel(text)
     label.setWordWrap(True)
     label.setObjectName("emptyDetail")  # the theme's quieter text
+    return label
+
+
+def _heading(text):
+    label = QLabel(text)
+    label.setStyleSheet("font-weight: 600; margin-top: 10px;")
     return label
 
 
@@ -116,7 +123,11 @@ class SettingsDialog(QDialog):
             outer.addLayout(form)
             outer.addStretch(1)
             self.pages[name] = widget
-            self.stack.addWidget(widget)
+            scroll = QScrollArea()  # a long page (Beta) scrolls rather than squashing its notes
+            scroll.setWidgetResizable(True)
+            scroll.setFrameShape(QFrame.NoFrame)
+            scroll.setWidget(widget)
+            self.stack.addWidget(scroll)
             self.list.addItem(name)
             self.list.item(self.list.count() - 1).setSizeHint(QSize(0, 32))
         self.list.currentRowChanged.connect(self.stack.setCurrentIndex)
@@ -192,44 +203,36 @@ class SettingsDialog(QDialog):
         form.addRow("", self.unica_state)
 
     def _switches(self, form):
+        self.find_switches = QCheckBox("Find managed switches on their own")
+        self.find_switches.setToolTip("Asks every address the scan finds, and the router, "
+                                      "whether it's a switch (SNMP v2c), then the switches "
+                                      "they see over LLDP")
+        self.find_switches.setChecked(bool(self.prefs.get("find_switches", True)))
+        form.addRow("Switches", self.find_switches)
+        form.addRow("", _note("Their ports, VLANs, IGMP, PoE, which device is on which port, "
+                              "and each port's traffic (the map's up / down speeds). A switch "
+                              "is found if SNMP is on in it, with the read community below "
+                              "or public."))
+        self.read_community = QLineEdit(self.prefs.get("read_community") or "public")
+        self.read_community.setToolTip("Tried first, then public (a switch with a login of "
+                                       "its own in Device Logins uses that)")
+        form.addRow("Read community", self.read_community)
         self.switches = QPlainTextEdit("\n".join(self.prefs.get("switches") or []))
-        self.switches.setPlaceholderText("One per line: 192.168.10.2  or  192.168.10.2@community")
-        self.switches.setFixedHeight(110)
-        form.addRow("Managed switches\n(SNMP v2c)", self.switches)
-        form.addRow("", _note("Their ports, VLANs, IGMP, PoE and which device is on which "
-                              "port, read with the read-only community (public, unless you "
-                              "give another after @)."))
-        self.cable = QCheckBox("Measure cable lengths (the switches' cable tester)")
-        self.cable.setToolTip("Asks managed switches that have a cable tester (Netgear M4250, "
-                              "M4300, …) for each cable's length and any open or short.")
-        self.cable.setChecked(self.prefs.get("cable_test", "off") != "off")
-        self.cable_scope = QComboBox()
-        self.cable_scope.addItem("Ports with no link only (safe during a show)", "unused")
-        self.cable_scope.addItem("Every port: each device's link drops for ~2 s", "all")
-        self.cable_scope.setCurrentIndex(1 if self.prefs.get("cable_test") == "all" else 0)
-        self.cable.toggled.connect(self._beta_toggled)
-        form.addRow("Cable tests", self.cable)
-        form.addRow("Test", self.cable_scope)
-        form.addRow("", _note("A cable test uses the switches' SNMP write community: Settings → "
-                              "Device Logins."))
-        self.cable_locked = _note("A cable test writes to the switch: turn on Beta → Allow "
-                                  "changes to devices to use it.")
-        form.addRow("", self.cable_locked)
+        self.switches.setPlaceholderText("Only if one isn't found: 192.168.10.2  or  "
+                                         "192.168.10.2@community")
+        self.switches.setFixedHeight(80)
+        form.addRow("Also read", self.switches)
+        form.addRow("", _note("Cable tests (they write to the switch): Settings → Beta."))
 
     def _logins(self, form):
-        form.addRow("", _note("The logins the app uses to read devices (and, with Beta → Allow "
-                              "changes to devices, to change them). Kept on this computer, in "
-                              "the app's settings; sent only to the device they're for."))
+        form.addRow("", _note("The logins the app uses to read devices (and, with a Beta "
+                              "feature on, to change them). Kept on this computer, in the "
+                              "app's settings; sent only to the device they're for."))
         self.unica_user = QLineEdit(self.prefs.get("unica_user", "powersoft"))
         self.unica_password = QLineEdit(self.prefs.get("unica_password", "powersoft"))
         self.unica_password.setEchoMode(QLineEdit.Password)
         form.addRow("Powersoft user", self.unica_user)
         form.addRow("Powersoft password", self.unica_password)
-        self.write_community = QLineEdit(self.prefs.get("write_community") or "private")
-        self.write_community.setToolTip("For the switches' cable tests (Settings → Switches); "
-                                        "a switch's read community goes with it there "
-                                        "(10.0.0.2@community) or below")
-        form.addRow("Switches: write community", self.write_community)
         self.logins = QTableWidget(0, 4)
         self.logins.setHorizontalHeaderLabels(["Device", "Kind", "User", "Password"])
         for column, tip in enumerate((
@@ -251,9 +254,7 @@ class SettingsDialog(QDialog):
         row.addWidget(add)
         row.addWidget(remove)
         row.addStretch(1)
-        heading = QLabel("For particular devices")
-        heading.setStyleSheet("font-weight: 600; margin-top: 8px;")
-        form.addRow(heading)
+        form.addRow(_heading("For particular devices"))
         form.addRow(self.logins)  # the whole width
         form.addRow(row)
 
@@ -376,36 +377,63 @@ class SettingsDialog(QDialog):
 
     def _beta(self, form):
         self.beta = QCheckBox("Turn on beta features")
-        self.beta.setToolTip("Features still being tried out")
+        self.beta.setToolTip("Features still being tried out: turn on the ones you want below")
         self.beta.setChecked(bool(self.prefs["beta"]))
         self.beta.toggled.connect(self._beta_toggled)
         form.addRow("Beta", self.beta)
         form.addRow("", _note("Beta features work, but are new: use them on a network you can "
-                              "put right if something goes wrong."))
-        self.allow_changes = QCheckBox("Allow changes to devices")
-        self.allow_changes.setChecked(bool(self.prefs["allow_changes"]))
-        self.allow_changes.toggled.connect(self._beta_toggled)
-        form.addRow("Devices", self.allow_changes)
-        form.addRow("", _note("Lets the app change devices on the network:<br>• " +
-                              "<br>• ".join(DEVICE_CHANGES) +
-                              "<br><br>Off, the app only reads the network. Flashing a "
-                              "device's lights to find it always works, and working offline "
-                              "changes only your design."))
-        form.addRow("Bridge", _note("View → Dante ↔ Milan Bridge: Dante (in AES67 mode) and "
-                                    "Milan / AVB devices connected through this computer. "
-                                    "Groundwork: its settings and checks are there; the audio "
-                                    "engine is still to come."))
+                              "put right if something goes wrong. Each is off until you turn "
+                              "it on; off, the app only reads the network. Flashing a device's "
+                              "lights to find it always works, and working offline changes "
+                              "only your design."))
+        # Routing.
+        self.beta_routing = QCheckBox("Change routing on the network")
+        self.beta_routing.setChecked(bool(self.prefs["beta_routing"]))
+        self.beta_routing.toggled.connect(self._beta_toggled)
+        form.addRow(_heading("Routing"))
+        form.addRow("", self.beta_routing)
+        form.addRow("", _note("• " + "<br>• ".join(ROUTING_CHANGES)))
         self.confirm_changes = QCheckBox("Ask before each change")
         self.confirm_changes.setChecked(bool(self.prefs["confirm_changes"]))
         form.addRow("", self.confirm_changes)
+        # Cable tests.
+        form.addRow(_heading("Cable tests"))
+        self.cable = QCheckBox("Measure cable lengths with the switches' cable tester")
+        self.cable.setToolTip("Asks managed switches that have a cable tester (Netgear M4250, "
+                              "M4300, …) for each cable's length and any open or short.")
+        self.cable.setChecked(self.prefs.get("cable_test", "off") != "off")
+        self.cable.toggled.connect(self._beta_toggled)
+        form.addRow("", self.cable)
+        self.cable_scope = QComboBox()
+        self.cable_scope.addItem("Ports with no link only (safe during a show)", "unused")
+        self.cable_scope.addItem("Every port: each device's link drops for ~2 s", "all")
+        self.cable_scope.setCurrentIndex(1 if self.prefs.get("cable_test") == "all" else 0)
+        form.addRow("Test", self.cable_scope)
+        self.write_community = QLineEdit(self.prefs.get("write_community") or "private")
+        self.write_community.setToolTip("A cable test writes to the switch: its SNMP write "
+                                        "community (a switch's own login in Device Logins "
+                                        "goes first)")
+        form.addRow("Write community", self.write_community)
+        form.addRow("", _note("The lengths show on the map: View → Map Overlays → Cable "
+                              "Lengths."))
+        # The bridge.
+        form.addRow(_heading("Dante ↔ Milan Bridge"))
+        self.beta_bridge = QCheckBox("Dante ↔ Milan Bridge")
+        self.beta_bridge.setChecked(bool(self.prefs["beta_bridge"]))
+        self.beta_bridge.toggled.connect(self._beta_toggled)
+        form.addRow("", self.beta_bridge)
+        form.addRow("", _note("View → Dante ↔ Milan Bridge: Dante (in AES67 mode) and Milan / "
+                              "AVB devices connected through this computer. Groundwork: its "
+                              "settings and checks are there; the audio engine is still to "
+                              "come."))
 
     def _beta_toggled(self, *_args):
-        allowed = self.beta.isChecked() and self.allow_changes.isChecked()
-        self.allow_changes.setEnabled(self.beta.isChecked())
-        self.confirm_changes.setEnabled(allowed)
-        self.cable.setEnabled(allowed)
-        self.cable_locked.setVisible(not allowed)
-        self.cable_scope.setEnabled(allowed and self.cable.isChecked())
+        on = self.beta.isChecked()
+        for box in (self.beta_routing, self.cable, self.beta_bridge):
+            box.setEnabled(on)
+        self.confirm_changes.setEnabled(on and self.beta_routing.isChecked())
+        self.cable_scope.setEnabled(on and self.cable.isChecked())
+        self.write_community.setEnabled(on and self.cable.isChecked())
 
     # --- Workspace page helpers ---------------------------------------------------------------
 
@@ -467,13 +495,12 @@ class SettingsDialog(QDialog):
             self.sweep.setChecked(d["sweep"])
             self.unica_state.setChecked(d["unica_state"])
         elif page == "Switches":
+            self.find_switches.setChecked(d["find_switches"])
+            self.read_community.setText(d["read_community"])
             self.switches.setPlainText("")
-            self.cable.setChecked(False)
-            self.cable_scope.setCurrentIndex(0)
         elif page == "Device Logins":  # the defaults (logins for particular devices stay)
             self.unica_user.setText(d["unica_user"])
             self.unica_password.setText(d["unica_password"])
-            self.write_community.setText(d["write_community"])
         elif page == "Appearance":
             for box in ("dark", "vibrant", "colorblind", "blink"):
                 getattr(self, box).setChecked(d[box])
@@ -492,8 +519,12 @@ class SettingsDialog(QDialog):
             set_combo(self.workspace, "Default")
         elif page == "Beta":
             self.beta.setChecked(d["beta"])
-            self.allow_changes.setChecked(d["allow_changes"])
+            self.beta_routing.setChecked(d["beta_routing"])
+            self.beta_bridge.setChecked(d["beta_bridge"])
             self.confirm_changes.setChecked(d["confirm_changes"])
+            self.cable.setChecked(False)
+            self.cable_scope.setCurrentIndex(0)
+            self.write_community.setText(d["write_community"])
         self._beta_toggled()
 
     def options(self):
@@ -502,7 +533,10 @@ class SettingsDialog(QDialog):
                     if s.strip()]
         return {"interface": self.interface.currentData() or "",
                 "secondary": self.secondary.currentData() or "", "switches": switches,
-                "cable_test": self.cable_scope.currentData() if self.cable.isChecked() else "off",
+                "cable_test": self.cable_scope.currentData() if self.beta.isChecked() and
+                self.cable.isChecked() else "off",
+                "find_switches": self.find_switches.isChecked(),
+                "read_community": self.read_community.text().strip() or "public",
                 "write_community": self.write_community.text().strip() or "private",
                 "duration": self.duration.value(), "avb": self.avb.isChecked(),
                 "sweep": self.sweep.isChecked(), "unica_state": self.unica_state.isChecked(),
@@ -522,7 +556,8 @@ class SettingsDialog(QDialog):
             "track_offline": self.track_offline.isChecked(),
             "log_limit": self.log_limit.value(), "show_notes": self.show_notes.isChecked(),
             "beta": self.beta.isChecked(),
-            "allow_changes": self.beta.isChecked() and self.allow_changes.isChecked(),
+            "beta_routing": self.beta_routing.isChecked(),
+            "beta_bridge": self.beta_bridge.isChecked(),
             "confirm_changes": self.confirm_changes.isChecked(),
             "dark": self.dark.isChecked(), "vibrant": self.vibrant.isChecked(),
             "colorblind": self.colorblind.isChecked(), "workspace": self.workspace_chosen(),

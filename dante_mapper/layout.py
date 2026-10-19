@@ -19,17 +19,22 @@ by a lane down the left that the link leaves the switch's left side for. Devices
 with no known link to the others start new trees, also in rows.
 """
 
+import re
 import math
 
 NODE_W = 230  # a switch card (Settings > Map > Card width: Wide makes it 290)
 CARD_WIDTHS = {"standard": 230, "wide": 290}
 
 
-def set_card_width(name):
-    """Settings > Map > Card width: "standard", or "wide" (room for a name beside its
-    traffic). The next build() lays the map out at it."""
+def set_card_width(name, fit=None):
+    """Settings > Map > Card width: "standard", "wide" (names shortened to fit, if need be),
+    or "fit": as wide as the widest row needs (`fit`, worked out by the map), every card the
+    same. The next build() lays the map out at it."""
     global NODE_W
-    NODE_W = CARD_WIDTHS.get(name, CARD_WIDTHS["standard"])
+    if name == "fit" and fit:
+        NODE_W = max(CARD_WIDTHS["standard"], min(int(fit), 520))
+    else:
+        NODE_W = CARD_WIDTHS.get(name, CARD_WIDTHS["standard"])
 HEAD_H = 42
 ROW_H = 24
 LIST_PAD = 4  # under the last row
@@ -101,6 +106,12 @@ class Layout:
         self.lines = []  # {"kind": "link"|"rail", "points": [...], ...}
         self.labels = []  # {"text", "x", "y" (baseline), "max_width", ...}
         self.bounds = Rect(0, 0, 0, 0)
+
+
+def natural_key(text):
+    """Sorts text with numbers in number order: 192.168.0.9 before 192.168.0.10 before
+    192.168.0.101, Gi1/0/2 before Gi1/0/10, AMP-2 before AMP-10."""
+    return re.sub(r"\d+", lambda m: m.group().zfill(12), str(text or "").lower())
 
 
 def _port_sort(key):
@@ -185,7 +196,7 @@ def build(model, show_other=True, aspect=TARGET_ASPECT):
             (router or cloud).devices.append((d, None))
     for hub in switches + [cloud]:
         hub.devices.sort(key=lambda dp: (_port_sort(dp[1]) if dp[1] else 10 ** 9,
-                                         dp[0]["name"].lower()))
+                                         natural_key(dp[0]["name"])))
 
     # The tree: each group of connected switches hangs from its most central switch (the core,
     # usually), so the tree is as shallow as it can be. Neighbours go in port order.
@@ -210,7 +221,7 @@ def build(model, show_other=True, aspect=TARGET_ASPECT):
     leader_hubs = {a["switch"] for d in devices if (d.get("clock") or {}).get("role") == "leader"
                    for a in d["attachments"][:1]}
     roots, seen = [], set()
-    for hub in sorted(switches, key=lambda h: h.data["name"]):
+    for hub in sorted(switches, key=lambda h: natural_key(h.data["name"])):
         if hub.id in seen:
             continue
         group = distances(hub.id)
@@ -222,7 +233,7 @@ def build(model, show_other=True, aspect=TARGET_ASPECT):
                                            -len(by_id[i].devices),
                                            by_id[i].data["name"]))
         roots.append(by_id[center])
-    roots.sort(key=lambda h: (-len(distances(h.id)), -len(h.devices), h.data["name"]))
+    roots.sort(key=lambda h: (-len(distances(h.id)), -len(h.devices), natural_key(h.data["name"])))
     placed = set()
     for root in roots:
         placed.add(root.id)
