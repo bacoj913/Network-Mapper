@@ -463,8 +463,8 @@ class RowItem(QGraphicsItem):
             p.setPen(port_color)
             p.drawText(QRectF(right - w, r.y(), w, r.height()), Qt.AlignVCenter, text)
             right -= w + 8
-        # Its traffic ("↓12 ↑3.4 Mb/s") and ping time ("0.4 ms", "no reply" in red), quiet,
-        # left of the port.
+        # Its traffic ("↓12 ↑3.4 Mb/s") and ping time ("0.4 ms"; "no reply", red once it stops
+        # answering), quiet, left of the port.
         for text, color in numbers:
             if budget < MIN_NUMBER:
                 break

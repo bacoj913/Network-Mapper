@@ -1231,7 +1231,7 @@ def _try_toolbar_and_sorting(app, win, report):
 
 
 def _try_audio_only(app, win, report):
-    """Audio Only: no computer, router or printer left on the map or in Devices."""
+    """Audio Devices Only: no computer, router or printer left on the map or in Devices."""
     problems = []
     win.act_audio.setChecked(True)
     win._audio_only()
@@ -1243,7 +1243,7 @@ def _try_audio_only(app, win, report):
                 in layout.HIDDEN_KINDS]
     report["audio_only"] = [len(win.view.map.rows), win.devices_model.rowCount()]
     if on_map or in_table or not win.view.map.rows:
-        problems.append("Audio Only still shows %s" % (on_map + in_table)[:5])
+        problems.append("Audio Devices Only still shows %s" % (on_map + in_table)[:5])
     win.act_audio.setChecked(False)
     win._audio_only()
     return problems

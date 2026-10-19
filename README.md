@@ -140,7 +140,7 @@ the command line, run as root / administrator.
 ### The toolbar
 
 - **At the left**, icon buttons (hover for their names): **Sidebar**, **Settings**,
-  **Rescan**, **Audio Only** and **Flash**.
+  **Rescan**, **Audio Devices Only** and **Flash**.
 - **In the middle**, the seven pages: Network, Devices, Flows, Connections, Clock, Switches,
   Log (Ctrl/⌘ 1–7).
 - **At the right**, the search field (Ctrl/⌘ F). On the map it finds a device; in Devices,
@@ -191,7 +191,7 @@ Details, or the Map Only workspace), what you select shows in a small Details wi
   on a Mac, Set Up / Remove Milan / AVB Access.
 - **Network Tools**: Ping, Traceroute, Look Up Name, Trace Path. See
   [Network Tools](#network-tools).
-- **View**: the pages; Network (Primary / Secondary / Both); zoom; Audio Only and Map
+- **View**: the pages; Network (Primary / Secondary / Both); zoom; Audio Devices Only and Map
   Overlays; the panels, the Errors window, the Dante ↔ Milan Bridge and Show Toolbar;
   full screen. How the app looks (theme, colours, text size) is in Settings → Appearance.
 - **Workspace**: your saved layouts. See [Workspaces](#workspaces).
@@ -206,7 +206,7 @@ Details, or the Map Only workspace), what you select shows in a small Details wi
 - **Rename a device**: right-click it on the map or in Devices, **Rename…** in Details, or
   F2. Your label is kept by the device's MAC address, so it survives rescans and new IPs. Its
   own name stays in Details and Find; an empty label goes back to it.
-- **Audio Only** (toolbar, View menu, Ctrl/⌘ Shift A) shows only the audio devices and the
+- **Audio Devices Only** (toolbar, View menu, Ctrl/⌘ Shift A) shows only the audio devices and the
   network's own gear (routers, access points, switches). It hides computers, printers, phones
   and the rest, on the map, in Devices and in Find.
 - **Tables sort naturally**: numbers as numbers, so IP addresses, ports and names like
@@ -398,7 +398,7 @@ The network's history, like Dante Controller's and Milan Manager's event logs. S
 | **Internet** (sky blue) | This network's way out (see [The Internet node](#the-internet-node)) |
 
 Routers, switches and access points are the network's own gear: each has its own colour on
-its node and its tag, and Audio Only keeps them.
+its node and its tag, and Audio Devices Only keeps them.
 
 A device with an **error** flashes its whole row; one with only **warnings** flashes just its
 light (see [Errors](#errors)). Flashing lights can be turned off in Settings → Appearance.
@@ -450,7 +450,10 @@ yourself:
   every 5 s by SNMP while the app watches.
 - **Link Load Colours**: a switch link turns amber past half full, red past 80%.
 - **Ping Times** (off by default): each device's response time ("0.4 ms"), amber when slow or
-  losing replies, "no reply" in red. One small ping per device every 10 s, only while it's on.
+  losing replies. "No reply" is red when a device stops answering, and grey for one that never
+  has: many don't answer pings (Windows' firewall, a phone asleep, Wi-Fi that keeps its clients
+  apart, as Meraki and other venue Wi-Fi often do). One small ping per device every 10 s, only
+  while it's on.
   (Ping can't show traffic: see [Why speeds need switches](#why-speeds-need-switches).)
 - **Cable Lengths** (Beta): each device's cable ("49 m"), or its fault in red, from the
   switches' cable tests. Needs **Cable tests** turned on in Settings → Beta.
@@ -598,7 +601,7 @@ page for each:
 | **Switches** | **Find managed switches on their own** (on by default), the **Read password** they're found with, and **Also read** for any switch that isn't found |
 | **Device Logins** | Powersoft amplifiers' user and password; logins for particular devices (by name or IP) |
 | **Appearance** | Dark theme, Vibrant colours, Colour-blind mode, text size, flashing lights on or off, how soon tooltips show |
-| **Map** | Link labels, Audio Only, the network shown, card width |
+| **Map** | Link labels, Audio Devices Only, the network shown, card width |
 | **Errors & Log** | Keeping devices that went offline in Errors; notes (blue) in the Errors list; how many Log entries to keep |
 | **Workspace** | Pick a workspace, save the current layout as one, delete your own |
 | **Beta** | Each beta feature, turned on by itself (see [Beta features](#beta-features)) |
@@ -752,7 +755,7 @@ over or keep with a show file:
 | Rename the selected device | F2 | F2 |
 | Zoom to Fit | ⌘0 | Ctrl+0 |
 | Zoom in / out | ⌘+ / ⌘− | Ctrl++ / Ctrl+− |
-| Audio Only | ⇧⌘A | Ctrl+Shift+A |
+| Audio Devices Only | ⇧⌘A | Ctrl+Shift+A |
 | Internet node | ⇧⌘I | Ctrl+Shift+I |
 | Sidebar | ⌃⌘S | Ctrl+Alt+S |
 | Errors window | ⇧⌘E | Ctrl+Shift+E |

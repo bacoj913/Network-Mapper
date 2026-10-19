@@ -42,7 +42,9 @@ def text(ms, loss):
     """(what to show, how bad: None / "warning" / "error") for a row: "0.4 ms", "3 ms · 20%
     lost", "no reply"."""
     if ms is None:
-        return "no reply", "error"
+        # Never answered: many devices don't (Windows' firewall, a phone asleep, Wi-Fi that
+        # keeps its clients apart), so it's quiet. Stopped answering: that's the red one.
+        return "no reply", None if loss >= 1 else "error"
     shown = "%.1f ms" % ms if ms < 10 else "%d ms" % round(ms)
     if loss:
         return "%s · %d%% lost" % (shown, round(loss * 100)), "warning"

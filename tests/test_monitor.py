@@ -173,8 +173,10 @@ class PingerTest(unittest.TestCase):
         self.assertEqual(replies["10.0.0.1"], [0.4, 0.5, None])
         ms, loss, count = pinger.summary(replies["10.0.0.1"])
         self.assertEqual((ms, round(loss, 2), count), (None, 0.33, 3))
+        # Stopped answering: red. Never answered (many devices don't): quiet.
+        self.assertEqual(pinger.text(ms, loss), ("no reply", "error"))
         self.assertEqual(pinger.text(*pinger.summary(replies["10.0.0.2"])[:2]),
-                         ("no reply", "error"))
+                         ("no reply", None))
         self.assertEqual(pinger.text(0.42, 0), ("0.4 ms", None))
         self.assertEqual(pinger.text(3, 0.2), ("3.0 ms · 20% lost", "warning"))
         self.assertEqual(pinger.text(25, 0), ("25 ms", "warning"))

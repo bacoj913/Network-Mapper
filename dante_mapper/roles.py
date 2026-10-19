@@ -9,7 +9,7 @@ Worked out from what the scan already knows about it, best clue first:
 
 Routers, access points and switches are "network" devices: the network's own gear, with its
 own colour and tag on the map. Everything else keeps the kind "other", with its role as a
-label. Audio Only hides "other" devices and keeps the network's gear.
+label. Audio Devices Only hides "other" devices and keeps the network's gear.
 """
 
 import re
@@ -83,9 +83,11 @@ def classify(device, gateways=()):
     services = {s.split(".")[0].lower() for s in device.get("services") or []}
     names = " ".join(str(x) for x in (device.get("name"), device.get("host")) if x).lower()
     # A name naming network gear outright beats services (a router may also offer _smb), and
-    # so does one naming a phone or tablet: iPhones and iPads advertise _companion-link, as
-    # Macs do, so their services alone would make them computers.
-    for role, pattern in _NAMES[:4] + [r for r in _NAMES if r[0] == "Phone / tablet"]:
+    # so does one naming a phone, tablet or computer: iPhones and iPads advertise
+    # _companion-link, as Macs do, so their services alone would make them computers; and Macs
+    # advertise AirPlay (_raop), so theirs would make them speakers.
+    for role, pattern in _NAMES[:4] + [r for r in _NAMES
+                                       if r[0] in ("Phone / tablet", "Computer")]:
         if re.search(pattern, names):
             return role
     for role, types in _SERVICES:

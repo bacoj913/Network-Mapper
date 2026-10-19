@@ -6,7 +6,7 @@
     Device Logins the logins the app uses (amplifiers' API, switches' SNMP communities): the
                   defaults, and logins for particular devices
     Appearance    theme, colours, colour-blind mode, text size, flashing lights, tooltips
-    Map           link labels, Audio Only, the network shown
+    Map           link labels, Audio Devices Only, the network shown
     Errors & Log  devices that go offline, notes in the Errors list, how much log to keep
     Workspace     which panels and page: pick one, save the current one, delete your own
     Beta          features still being tried out, each turned on by itself: routing changes,
@@ -357,10 +357,12 @@ class SettingsDialog(QDialog):
         form.addRow("Show tooltips", self.tooltip_delay)
 
     def _map(self, form):
-        """The Map page: link labels, Audio Only, the network shown and switch card width."""
+        """The Map page: link labels, Audio Devices Only, the network shown and switch card
+        width."""
         self.link_labels = QCheckBox("Show the ports and speed on links between switches")
         self.link_labels.setChecked(bool(self.prefs["link_labels"]))
-        self.audio_only = QCheckBox("Audio Only: hide computers, printers, phones and the rest")
+        self.audio_only = QCheckBox("Audio Devices Only: hide computers, printers, phones and the "
+                                    "rest")
         self.audio_only.setChecked(bool(self.prefs["audio_only"]))
         self.network_view = _combo(NETWORKS, self.prefs["network_view"])
         self.network_view.setToolTip("Dante primary, secondary or both")

@@ -746,6 +746,10 @@ class RolesTest(unittest.TestCase):
             ({"name": "iPad di Paolo", "services": ["_companion-link._tcp"]}, "Phone / tablet"),
             ({"name": "iPad (22)", "services": ["_companion-link._tcp"]}, "Phone / tablet"),
             ({"name": "Ty's Macbook Pro", "services": ["_companion-link._tcp"]}, "Computer"),
+            # Macs advertise AirPlay (_raop) too: the name still makes it a computer.
+            ({"name": "Steven’s MacBook Pro", "services": ["_raop._tcp", "_companion-link._tcp"]},
+             "Computer"),
+            ({"name": "Kitchen", "services": ["_raop._tcp"]}, "Speaker"),
             # Apple, and nothing else to go on: no guess.
             ({"name": "Apple (192.168.29.171)", "manufacturer": "Apple, Inc."}, None),
             ({"name": "Hue Bridge - 878F9C", "services": ["_hue._tcp"]}, "Smart home"),

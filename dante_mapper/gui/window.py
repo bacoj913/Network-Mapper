@@ -621,8 +621,9 @@ class MainWindow(QMainWindow):
         self.act_find = a("Find Device…", self.find, QKeySequence.Find)
         self.act_zoom_in = a("Zoom In", lambda: self.view.zoom(1.25), QKeySequence.ZoomIn)
         self.act_zoom_out = a("Zoom Out", lambda: self.view.zoom(0.8), QKeySequence.ZoomOut)
-        # Audio Only hides computers, printers, phones and the like (not the network's gear).
-        self.act_audio = a("Audio Only", self._audio_only, "Ctrl+Shift+A", checkable=True,
+        # Audio Devices Only hides computers, printers, phones and the like (not the network's
+        # gear).
+        self.act_audio = a("Audio Devices Only", self._audio_only, "Ctrl+Shift+A", checkable=True,
                            checked=self.settings.value("audio_only", False, type=bool))
         # Internet (Settings → Map): a node joined to the router with the public address,
         # provider and ping. In no menu or toolbar (Settings holds it): ⇧⌘I still toggles it.
@@ -1553,7 +1554,7 @@ class MainWindow(QMainWindow):
             self.select(None, None)
 
     def _redraw(self, *_args, fit=False):
-        """Draw the map again (for the network shown, the group, Audio Only, link labels and
+        """Draw the map again (for the network shown, the group, Audio Devices Only, link labels and
         the window's shape); `fit` zooms it to fit afterwards."""
         self.settings.setValue("audio_only", self.act_audio.isChecked())
         self.settings.setValue("show_link_labels", self.act_labels.isChecked())
@@ -2625,7 +2626,7 @@ class MainWindow(QMainWindow):
         return "Internet", "<table>%s</table>%s" % (body, note)
 
     def _audio_only(self, *_args):
-        """Audio Only: the map, the Devices table and Find show audio devices alone."""
+        """Audio Devices Only: the map, the Devices table and Find show audio devices alone."""
         self._redraw()
         if self.model:
             self._fill_devices()
@@ -2747,7 +2748,7 @@ class MainWindow(QMainWindow):
         menu.exec(pos)
 
     def audio_only(self, device):
-        """True if Audio Only hides this device."""
+        """True if Audio Devices Only hides this device."""
         return self.act_audio.isChecked() and device["kind"] in L.HIDDEN_KINDS
 
     # The Secondary and Both buttons' tooltip while there's no secondary network.
@@ -2880,7 +2881,7 @@ class MainWindow(QMainWindow):
             self._find_step(1)
         else:
             self.search_count.setText("No match" if not hidden else
-                                      "%d hidden by Audio Only" % hidden)
+                                      "%d hidden by Audio Devices Only" % hidden)
             self._highlight()
 
     def _find_step(self, delta):

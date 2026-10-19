@@ -42,7 +42,7 @@ ROOT_COLS = 24  # most separate trees side by side
 TARGET_ASPECT = 1.5  # width : height the map aims for, unless told the window's shape
 ROOT_GAP_Y = 110  # between rows of separate trees
 
-# Hidden by Audio Only: devices that are neither audio gear nor the network's own gear
+# Hidden by Audio Devices Only: devices that are neither audio gear nor the network's own gear
 # (routers, access points and switches, kind "network", stay).
 HIDDEN_KINDS = ("other", "group", "self")
 
@@ -245,7 +245,8 @@ def build(model, show_other=True, aspect=TARGET_ASPECT):
         seen.update(group)
         # The centre is the hub with the smallest eccentricity (fewest hops to the farthest
         # hub), then the most links. After that the clock leader, then the router
-        # (ahead of how full a hub is, so hiding devices with Audio Only doesn't move the top).
+        # (ahead of how full a hub is, so hiding devices with Audio Devices Only doesn't move
+        # the top).
         internet = next((i for i in group if (by_id[i].data.get("role") or "") == "Internet"),
                         None)
         center = min((i for i in group if i != internet),

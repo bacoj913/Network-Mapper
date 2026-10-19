@@ -274,7 +274,7 @@ It opens the real window, drives it, and saves pictures next to the PNG you name
 - the routing grid, clicking a crosspoint, Connections, Save / Load Routing;
 - the Log, live events, Errors and the Errors window, Clear Log clearing count-only errors;
 - Settings, Beta, offline mode, the bridge window, exports and the Network Report;
-- Map Overlays, card width, Network Tools, the Internet node, Audio Only;
+- Map Overlays, card width, Network Tools, the Internet node, Audio Devices Only;
 - the Switches page's sections, its front panel and Show Switch Port;
 - a 270-device, 20-switch network (and a 48-port switch) laid out and drawn correctly;
 - the light theme.

@@ -96,7 +96,7 @@ class Sidebar(QTreeWidget):
 
     def show_model(self, model, severity, category, shown, groups):
         """Fill every section from a map. `severity` {device id: "error"/"warning"},
-        `category(device)` its type, `shown(device)` False to leave it out (Audio Only),
+        `category(device)` its type, `shown(device)` False to leave it out (Audio Devices Only),
         `groups` {name: [device ids on this map]}."""
         self.setUpdatesEnabled(False)
         for item in self.sections.values():
