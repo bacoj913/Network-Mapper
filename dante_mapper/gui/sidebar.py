@@ -266,11 +266,11 @@ class Sidebar(QTreeWidget):
             menu.addAction("Show in Log", self.errorsInLog)
             menu.addSeparator()
             if kind == "issue" and item.data(0, OFFLINE_ROLE):
-                menu.addAction("Dismiss (It Was Meant to Go)",
+                menu.addAction("Clear This Offline Device",
                                lambda: self.dismissOffline.emit(item.data(0, OFFLINE_ROLE)))
             if any(section.child(i).data(0, OFFLINE_ROLE) for section in [
                     self.sections["problems"]] for i in range(section.childCount())):
-                menu.addAction("Dismiss Every Offline Device",
+                menu.addAction("Clear All Offline Devices",
                                lambda: self.dismissOffline.emit(None))
             menu.addSeparator()
             if kind == "issue":

@@ -193,17 +193,15 @@ CONTROL_VLAN = re.compile(r"control|ctrl|\bctl\b|mgmt|manage", re.I)
 
 
 def rate_text(down, up):
-    """"↓12 ↑3.4 Mb/s": a port's traffic in and out, in one unit."""
-    top = max(down, up)
-    # One unit for both numbers, picked by the bigger of the two.
-    unit, div = ("Gb/s", 1e9) if top >= 1e9 else ("Mb/s", 1e6) if top >= 1e6 else \
-        ("kb/s", 1e3)
-
+    """"↓12 ↑3.4 Mb/s": a port's traffic in and out, always in Mb/s so every label reads
+    alike (a gigabit link full shows as 1000)."""
     def number(v):
-        """One rate in the chosen unit: whole numbers from 10 up, one decimal below."""
-        x = v / div
-        return "0" if x < 0.05 else "%.0f" % x if x >= 10 else "%.1f" % x
-    return "↓%s ↑%s %s" % (number(down), number(up), unit)
+        """One rate in Mb/s: whole numbers from 10 up, one decimal below, 0 when idle."""
+        x = v / 1e6
+        if x < 0.05:
+            return "0" if x == 0 else "<0.1"
+        return "%.0f" % x if x >= 10 else "%.1f" % x
+    return "↓%s ↑%s Mb/s" % (number(down), number(up))
 
 
 NAME_MIN = 60  # a name keeps at least this much of the row (px), whatever else it shows
@@ -596,21 +594,24 @@ class MapScene(QGraphicsScene):
                     row.setToolTip(row.full_tip())
                 self.addItem(row)
                 self.rows[d["id"]] = row
-        if show_labels:
-            f = QFont()
-            f.setPixelSize(11)
-            fm = QFontMetrics(f)
-            for label in lay.labels:
-                text = fm.elidedText(label["text"], Qt.ElideRight, int(label["max_width"]))
-                item = LabelItem(text)
-                item.setFont(f)
-                self.addItem(item)
-                item.setBrush(colors["label"])
-                item.setPos(label["x"], label["y"] - fm.ascent())
-                item.setZValue(1)
-                if label.get("kind") == "link" and label.get("child") in self.links:
-                    self.links[label["child"]].update(label=item, text=label["text"],
-                                                      max_width=label["max_width"])
+        # Each switch link's label: its ports and speed with Link Labels on, its traffic with
+        # Map Overlays → Traffic (set_overlays), or nothing.
+        f = QFont()
+        f.setPixelSize(11)
+        fm = QFontMetrics(f)
+        for label in lay.labels:
+            text = fm.elidedText(label["text"], Qt.ElideRight, int(label["max_width"])) \
+                if show_labels else ""
+            item = LabelItem(text)
+            item.setFont(f)
+            self.addItem(item)
+            item.setBrush(colors["label"])
+            item.setPos(label["x"], label["y"] - fm.ascent())
+            item.setZValue(1)
+            if label.get("kind") == "link" and label.get("child") in self.links:
+                self.links[label["child"]].update(label=item, text=label["text"],
+                                                  max_width=label["max_width"],
+                                                  pos=item.pos(), ports=show_labels)
         # Hover text on each switch link, on its line and on its label alike.
         for item in self.links.values():
             tip = self._link_tip(item["line"])
@@ -672,7 +673,9 @@ class MapScene(QGraphicsScene):
             parent = line.get("parent")
             end = next((e for e in (link.get("a"), link.get("b"))
                         if e and e.get("switch") == parent), None)
-            r = (rates.get(parent) or {}).get(str(end.get("if"))) if end else None
+            r = None
+            if end and parent in rates:  # a switch that reports traffic: an idle port is 0
+                r = rates[parent].get(str(end.get("if"))) or [0.0, 0.0]
             color, width = item["color"], item["width"]
             if load and r and link.get("speed") and colors:
                 # The busier direction, as a share of the link's speed (Mb/s to bit/s).
@@ -687,12 +690,20 @@ class MapScene(QGraphicsScene):
                 pen.setWidthF(width)
                 path.setPen(pen)
             if item["label"] is not None:
-                text = item.get("text", "")
+                # Every link label alike: its ports and speed ("Port 9 ↔ Port 9 · 1 Gb/s"),
+                # with its traffic on a line of its own above, so neither is cut short.
+                label = item["label"]
+                fm = QFontMetrics(label.font())
+                lines = []
                 if traffic and r:  # out of the upper switch: down, towards this one
-                    text += "  ·  " + rate_text(r[1], r[0])
-                f = item["label"].font()
-                item["label"].setText(QFontMetrics(f).elidedText(
-                    text, Qt.ElideRight, int(item.get("max_width") or 400)))
+                    lines.append(rate_text(r[1], r[0]))
+                if item.get("ports"):  # Link Labels on
+                    lines.append(fm.elidedText(item.get("text", ""), Qt.ElideRight,
+                                               int(item.get("max_width") or 400)))
+                pos = item.get("pos") or label.pos()
+                label.setPos(pos.x(), pos.y() - fm.lineSpacing() * (len(lines) - 1)
+                             if lines else pos.y())
+                label.setText("\n".join(lines))
 
     def highlight(self, device_id=None, related=(), hub_id=None, hubs=()):
         """Mark a device (or switch) as selected and others as related; `hubs`: more switches

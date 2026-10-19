@@ -6,9 +6,8 @@ import threading
 
 from dante_mapper import avb
 
-
-
 STRINGS_BASE = 2  # where the fake entity's STRINGS descriptors start
+
 
 class FakeEntity:
     """Answers ADP discover, READ_DESCRIPTOR(ENTITY), GET_MILAN_INFO, SET_CONTROL,

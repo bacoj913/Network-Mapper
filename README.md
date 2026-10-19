@@ -430,7 +430,7 @@ yourself:
 
 - Drag a device onto an unmanaged switch, access point or router on the map, or right-click →
   **Move Under**.
-- It's kept by MAC address. **Back to Where It Was Found** undoes it.
+- It's kept by MAC address. **Restore Original Location** undoes it.
 - Devices whose port nobody knows are listed under the router.
 
 ### Map Overlays
@@ -441,7 +441,7 @@ yourself:
   slower than a gigabit, red with input errors. Off, the port is still on hover and in
   Details.
 - **Traffic (Up / Down)**: each device's "↓12 ↑3.4 Mb/s" beside its port, and each switch
-  link's traffic, both ways, in its label. It comes from the switches' byte counters, read
+  link's traffic, both ways, above it. It comes from the switches' byte counters, read
   every 5 s by SNMP while the app watches.
 - **Link Load Colours**: a switch link turns amber past half full, red past 80%.
 - **Ping Times** (off by default): each device's response time ("0.4 ms"), amber when slow or
@@ -449,7 +449,8 @@ yourself:
   (Ping can't show traffic: see [Why speeds need switches](#why-speeds-need-switches).)
 - **Cable Lengths** (Beta): each device's cable ("49 m"), or its fault in red, from the
   switches' cable tests. Needs **Cable tests** turned on in Settings → Beta.
-- **Link Labels**: the ports and speed on links between switches.
+- **Link Labels** (off by default): the ports and speed on each switch link ("Port 9 ↔
+  Port 9 · 1 Gb/s"). Off, they're on hover.
 
 A row always keeps its port, marks and tags and at least the start of its name. The numbers
 fit in what's left, shortened if they must be (all of it on hover).
@@ -520,8 +521,8 @@ one to go to it.
   error in full in a window of its own, and follows each scan.
 - Right-click → **Show in Log** shows them in the Log.
 - A device that **went offline** is an error here and in the Errors window until it's back,
-  even though it's gone from the map. If it was meant to go, right-click →
-  **Dismiss (It Was Meant to Go)**, or **Dismiss Every Offline Device**.
+  even though it's gone from the map. If it was unplugged on purpose, right-click →
+  **Clear This Offline Device**, or **Clear All Offline Devices**.
 
 ### The Log page
 
@@ -612,7 +613,7 @@ don't have to take them all:
   - Flows: click to subscribe or clear a Dante channel, or connect an AVB / Milan stream.
   - Connections: drag to connect, right-click to disconnect.
   - File → Load Routing onto the network.
-  - Going back online: Send the Design's Routing.
+  - Going back online: Apply Design Routing.
   - **Ask before each change** adds a confirmation to every change.
 - **Cable tests**: measure cable lengths with the switches' own cable tester.
   - **Test**: "Ports with no link only" (safe during a show) or "Every port" (each device's
@@ -685,9 +686,9 @@ connected, or change a live one without touching it.
 - **File → Save Map** keeps the design; open it again another day.
 - **Going back online** (Work Offline again, or Rescan) scans, then sets the design beside the
   network: devices missing, extra or a different model, and the routing that differs.
-  - **Send the Design's Routing** connects and clears channels and streams to match the
+  - **Apply Design Routing** connects and clears channels and streams to match the
     design, skipping devices that aren't there. (This needs Change routing on the network.)
-  - **Back to the Design** returns to it.
+  - **Return to Design** returns to it.
 
 Working offline is not a beta feature: it always works, because it changes only your design.
 
@@ -999,9 +1000,8 @@ AVB / Milan devices (raw Ethernet).
 GitHub Actions builds them (`.github/workflows/build.yml`) on Windows, an Apple Silicon Mac and
 an Intel Mac. On each, it:
 
-- runs the tests;
-- runs the app's self-test (its window on the demo and on a 270-device network, with pictures
-  uploaded as `screenshots-…`);
+- checks the code from the source (see [docs/developing.md](docs/developing.md));
+- builds the app, which leaves the tests out, and checks it opens;
 - does a real scan, and on macOS tries the root helper.
 
 It runs only when started by hand: on the **Actions** page choose **Build apps → Run

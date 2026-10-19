@@ -32,8 +32,9 @@ PAGES = ("General", "Scan", "Switches", "Device Logins", "Appearance", "Map", "E
 # Everything Settings keeps that isn't a scan option, with its default.
 PREFS = {
     "startup": "scan", "auto_rescan": 0, "text_size": "default", "blink": True,
-    "tooltip_delay": "normal", "link_labels": True, "audio_only": False,
-    "network_view": "primary", "card_width": "standard", "track_offline": True, "log_limit": 1000,
+    "tooltip_delay": "normal", "link_labels": False, "audio_only": False,
+    "network_view": "primary", "card_width": "standard", "track_offline": True,
+    "keep_log": False, "log_limit": 1000,
     "show_notes": True,
     "beta": False, "beta_routing": False, "beta_bridge": False, "confirm_changes": False,
     "dark": True,
@@ -57,7 +58,7 @@ ROUTING_CHANGES = (
     "Flows: click to subscribe or clear a Dante channel, or connect an AVB / Milan stream",
     "Connections: drag to connect, right-click to disconnect",
     "File → Load Routing onto the network",
-    "Going back online: Send the Design's Routing",
+    "Going back online: Apply Design Routing",
 )
 
 
@@ -376,9 +377,13 @@ class SettingsDialog(QDialog):
         self.log_limit.setSuffix(" entries")
         self.log_limit.setValue(int(self.prefs["log_limit"]))
         self.log_limit.setToolTip("The oldest entries go first")
+        self.keep_log = QCheckBox("Keep the Log and Errors when the app closes")
+        self.keep_log.setToolTip("Off: each session starts with an empty Log")
+        self.keep_log.setChecked(bool(self.prefs["keep_log"]))
         form.addRow("Offline devices", self.track_offline)
         form.addRow("Errors list", self.show_notes)
         form.addRow("Keep in the Log", self.log_limit)
+        form.addRow("Between sessions", self.keep_log)
 
     def _workspace(self, form):
         """The Workspace page: pick a layout, save the current one, or delete one of yours."""
@@ -549,6 +554,7 @@ class SettingsDialog(QDialog):
             set_combo(self.card_width, d["card_width"])
         elif page == "Errors & Log":
             self.track_offline.setChecked(d["track_offline"])
+            self.keep_log.setChecked(d["keep_log"])
             self.show_notes.setChecked(d["show_notes"])
             self.log_limit.setValue(d["log_limit"])
         elif page == "Workspace":
@@ -592,6 +598,7 @@ class SettingsDialog(QDialog):
             "network_view": self.network_view.currentData(),
             "card_width": self.card_width.currentData(),
             "track_offline": self.track_offline.isChecked(),
+            "keep_log": self.keep_log.isChecked(),
             "log_limit": self.log_limit.value(), "show_notes": self.show_notes.isChecked(),
             "beta": self.beta.isChecked(),
             "beta_routing": self.beta_routing.isChecked(),

@@ -16,12 +16,14 @@ a = Analysis(
     pathex=[ROOT],
     hiddenimports=[
         # Imported inside functions (the window only when there's one to show).
-        "dante_mapper.gui.window", "dante_mapper.gui.selftest",
+        "dante_mapper.gui.window",
         # Qt's Python layer (shiboken6) loads these from code embedded in it at startup,
         # where PyInstaller can't see them. Without them the app dies before its window opens.
         "__future__", "inspect", "typing", "textwrap", "keyword", "enum", "functools",
     ],
-    excludes=["tkinter"],
+    # The tests and the self-test stay out of the apps people download: they're run from the
+    # source code instead (.github/workflows/build.yml).
+    excludes=["tkinter", "tests", "dante_mapper.gui.selftest"],
     # The makers' MAC prefixes (hosts.py reads it beside the package).
     datas=[(os.path.join(ROOT, "dante_mapper", "data", "oui.txt.gz"), "dante_mapper/data")],
 )

@@ -275,7 +275,7 @@ It opens the real window, drives it, and saves pictures next to the PNG you name
 - the Log, live events, Errors and the Errors window, Clear Log clearing count-only errors;
 - Settings, Beta, offline mode, the bridge window, exports and the Network Report;
 - Map Overlays, card width, Network Tools, the Internet node, Audio Only;
-- the Switches page's sections, its front panel and Show Its Switch Port;
+- the Switches page's sections, its front panel and Show Switch Port;
 - a 270-device, 20-switch network (and a 48-port switch) laid out and drawn correctly;
 - the light theme.
 
@@ -313,7 +313,10 @@ The build workflow runs it on every platform and uploads the pictures.
 
 - `.github/workflows/build.yml` runs only when started by hand (**Actions → Build apps → Run
   workflow**). On Windows, an Apple Silicon Mac and an Intel Mac it installs the requirements,
-  runs the tests, builds, runs the self-test, does a real scan (as root on macOS), tries the
-  root helper's API on macOS, and uploads the apps and screenshots. Type a version (e.g.
+  runs the tests and the GUI self-test from the source code, builds, checks the built app
+  opens (`--demo --quit-after 8`), does a real scan (as root on macOS), tries the root
+  helper's API on macOS, and uploads the apps and screenshots. The built apps leave out
+  `tests/` and `gui/selftest.py` (`excludes` in `packaging/network_mapper.spec`); `--selftest`
+  works only from the source code. Type a version (e.g.
   `v1.0.1`) to publish a release; leave it empty to only build.
 - The version is `__version__` in `dante_mapper/__init__.py`.

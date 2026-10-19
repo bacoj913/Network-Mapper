@@ -163,15 +163,15 @@ class CompareDialog(QDialog):
         lines = offline.summary(result)
         text.setHtml("<p>%s, compared with the network as scanned now:</p><ul>%s</ul>" % (
             html.escape(name), "".join("<li>%s</li>" % html.escape(line) for line in lines)))
-        apply = QPushButton("Send the Design's Routing")
+        apply = QPushButton("Apply Design Routing")
         apply.setDefault(True)
         apply.setEnabled(bool(result["routing"]) and allowed)
         if not allowed:
             apply.setToolTip("Turn on in Settings → Beta → Routing")
         apply.clicked.connect(lambda: self._done("apply"))
-        back = QPushButton("Back to the Design")
+        back = QPushButton("Return to Design")
         back.clicked.connect(lambda: self._done("back"))
-        keep = QPushButton("Keep the Network as It Is")
+        keep = QPushButton("Keep Network Routing")
         keep.clicked.connect(lambda: self._done("keep"))
         buttons = QDialogButtonBox()
         buttons.addButton(apply, QDialogButtonBox.AcceptRole)

@@ -320,7 +320,7 @@ class SwitchesPage(QWidget):
             self.picked_port = None
 
     def select_port(self, index):
-        """A port picked (on the front panel, or by Show Its Switch Port): its row selected
+        """A port picked (on the front panel, or by Show Switch Port): its row selected
         and in view, and the port picked out on the front panel."""
         index = str(index)
         sw = self.current()

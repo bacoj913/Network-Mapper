@@ -433,6 +433,9 @@ def main(argv=None):
     parser.add_argument("--idle-quit", type=float, help=argparse.SUPPRESS)
     # Used by the app's build check: draw the window, save a picture of it, and quit.
     parser.add_argument("--selftest", metavar="PNG", help=argparse.SUPPRESS)
+    # Used by the release build: open the window, then close on its own after this many
+    # seconds (a check that a built app starts).
+    parser.add_argument("--quit-after", type=float, metavar="SECONDS", help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
 
     state = State(args)
@@ -450,7 +453,7 @@ def main(argv=None):
         out("The app needs PySide6 (pip install PySide6-Essentials): %s\n"
             "Without it, --json map.json scans and saves the map." % err)
         return 2
-    return window.run(options_from(args), selftest=args.selftest)
+    return window.run(options_from(args), selftest=args.selftest, quit_after=args.quit_after)
 
 
 def run_helper(state, args):

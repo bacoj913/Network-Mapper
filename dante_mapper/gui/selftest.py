@@ -15,7 +15,7 @@ from PySide6.QtTest import QTest
 from PySide6.QtGui import QColor, QFontDatabase, QMouseEvent
 from PySide6.QtWidgets import QLabel
 
-from .. import demo, engine, layout, routes, topology
+from .. import demo, engine, eventlog, layout, routes, topology
 from .widgets import Blinker
 from . import (logpage, mapview, offlinedialogs, routing, settingsdialog, theme,
                window as W)
@@ -277,7 +277,7 @@ def _try_log(app, win, report, png):
             problems.append("Errors: %s went offline but isn't listed (%s)" % (name, errors))
     win.dismiss_offline()
     if any("went offline" in t for t in win.sidebar.problem_texts()):
-        problems.append("Errors: Dismiss Every Offline Device leaves them listed")
+        problems.append("Errors: Clear All Offline Devices leaves them listed")
     win.log_last = win.raw_model  # back to the map on screen
     amp = next(d for d in win.model["devices"] if d["name"] == "MILAN-AMP-1")
     html = win._device_html(amp)
@@ -673,8 +673,9 @@ def _try_exports(app, win, report):
 
 
 def _try_clear_log_clears_errors(app, win, report):
-    """Clear Log clears the errors that are only counts (input errors, discards); the ones
-    still true stay; a count that goes up again shows again."""
+    """Clear Log clears the errors that are records of events (counts like input errors and
+    discards, devices that went offline); the ones the scan still finds stay; a count that
+    goes up again shows again."""
     problems = []
     win.counter_baseline = {}  # (an earlier check cleared the Log)
     win._fill_issues()
@@ -682,13 +683,17 @@ def _try_clear_log_clears_errors(app, win, report):
     counted = [t for t in before if "input errors" in t or "discards" in t]
     if not counted:
         return ["Errors: no counter errors listed before clearing (%s)" % before[:4]]
+    win.offline["dev-gone"] = {"name": "OLD-AMP", "about": "", "since": 0}
+    win._fill_issues()
+    before = win.sidebar.problem_texts()
+    counted.append(next(t for t in before if t.startswith("OLD-AMP went offline")))
     win.log_page.clear()
     app.processEvents()
     after = win.sidebar.problem_texts()
     gone = [t for t in before if t not in after]
     report["clear_log_errors"] = [len(before), len(after), gone]
     if sorted(gone) != sorted(counted):
-        problems.append("Clear Log cleared %s, not just the counts %s" % (gone, counted))
+        problems.append("Clear Log cleared %s, not just the events %s" % (gone, counted))
     if not any("VLAN 99" in t for t in after):
         problems.append("Clear Log hid an error that's still true (the VLAN mismatch)")
     # The count goes up again: the error is back.
@@ -700,6 +705,40 @@ def _try_clear_log_clears_errors(app, win, report):
     issue["counter"] = dict(issue["counter"], value=issue["counter"]["value"] - 5)
     win.counter_baseline = {}
     win._fill_issues()
+    return problems
+
+
+def _try_fresh_session(app, win, report):
+    """Opening the app again (the Log not kept between sessions, the default): no devices
+    from last time listed as offline, an empty Log, and nothing compared with the last
+    session's map. Closing the app forgets the Log."""
+    problems = []
+    gone = dict(eventlog.compact(win.model))
+    gone["devices"] = gone["devices"] + [{"id": "dev-old", "name": "OLD-STAGEBOX",
+                                         "kind": "dante", "role": "", "ips": []}]
+    win.settings.setValue("log_last_model", json.dumps(gone))
+    win.settings.setValue("offline_devices", json.dumps(
+        {"dev-older": {"name": "OLDER-AMP", "about": "", "since": 0}}))
+    win.settings.setValue("event_log", json.dumps(
+        [eventlog.entry("error", "OLDER-AMP", "Went offline")]))
+    again = W.MainWindow({"load": None, "demo": True})
+    again.engine = None  # no scanning: hand it the map the way a scan would
+    try:
+        again.log_scan(win.raw_model)
+        again.set_model(win.raw_model)
+        texts = again.sidebar.problem_texts()
+        logged = [e["text"] for e in again.log_page.entries]
+        report["fresh_session"] = [len(texts), len(logged)]
+        stale = [t for t in texts + logged if "OLD" in t or "Since" in t]
+        if again.offline or stale:
+            problems.append("Reopened: last session's devices still shown: %s" % stale[:3])
+    finally:
+        again.close()
+        again.deleteLater()
+        app.processEvents()
+    if win.settings.value("event_log") or win.settings.value("offline_devices"):
+        problems.append("Closing the app kept the Log for next time")
+    win.settings.remove("log_last_model")
     return problems
 
 
@@ -1442,6 +1481,7 @@ def run(app, options, png):
         problems += _try_flow_errors(app, win, report, png)
         problems += _try_bridge(app, win, report, png)
         problems += _try_clear_log_clears_errors(app, win, report)
+        problems += _try_fresh_session(app, win, report)
         problems += _try_exports(app, win, report)
         problems += _try_overlays(app, win, report, png)
         problems += _try_network_tools(app, win, report, png)
@@ -1473,11 +1513,11 @@ def run(app, options, png):
             rows = page.ports_table.selectionModel().selectedRows()
             if not rows or rows[0].data() != "Port 5":
                 problems.append("clicking port 5 on the front panel didn't select its row")
-        win.show_switch(foh["id"], 1)  # Show Its Switch Port: FOH-CONSOLE's
+        win.show_switch(foh["id"], 1)  # Show Switch Port: FOH-CONSOLE's
         app.processEvents()
         rows = page.ports_table.selectionModel().selectedRows()
         if not rows or rows[0].data() != "Port 1" or plate.selected != "1":
-            problems.append("Show Its Switch Port didn't pick out Port 1: %s %s" % (
+            problems.append("Show Switch Port didn't pick out Port 1: %s %s" % (
                 [r.data() for r in rows], plate.selected))
         if page.ports_model.horizontalHeaderItem(1).text() != "Connected to":
             problems.append("switch tab: a Description column is back")
