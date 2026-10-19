@@ -202,6 +202,32 @@ def _try_workspaces(app, win, report):
     return problems
 
 
+def _try_flows_empty(app, win, report):
+    """Flows with no devices: Dante and Milan / AVB can still be picked, each with its own
+    empty page."""
+    problems = []
+    page = win.tabs.widget(2)
+    saved = win.raw_model
+    model = copy.deepcopy(saved)
+    model.update(devices=[], flows=[], issues=[])
+    win.set_model(model)
+    win.tabs.setCurrentIndex(2)
+    app.processEvents()
+    shown = []
+    for index in (1, 0):
+        page.domain.buttons[index].click()
+        app.processEvents()
+        shown.append((page.view.routing.domain, page.empty.title.text(),
+                      page.stack.currentWidget() is page.empty))
+    report["flows_empty"] = shown
+    if shown != [("avb", "No Milan or AVB devices", True), ("dante", "No Dante devices", True)]:
+        problems.append("Flows with no devices: %s" % shown)
+    page.chosen = False  # back to showing whichever has devices
+    win.set_model(saved)
+    app.processEvents()
+    return problems
+
+
 def _try_routing(app, win, report, png):
     """The Flows page: a routing grid; opening a device shows its channels."""
     problems = []
@@ -1478,6 +1504,7 @@ def run(app, options, png):
         problems += _try_log(app, win, report, png)
         problems += _try_placing(app, win, report)
         problems += _try_routing(app, win, report, png)
+        problems += _try_flows_empty(app, win, report)
         problems += _try_connections(app, win, report, png)
         problems += _try_routing_file(app, win, report)
         problems += _try_workspaces(app, win, report)

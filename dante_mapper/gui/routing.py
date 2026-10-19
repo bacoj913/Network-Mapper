@@ -528,8 +528,8 @@ class RoutingPage(QWidget):
         bar = PageBar()
         self.domain = Segmented((("Dante", "Dante transmitters and receivers"),
                                  ("Milan / AVB", "Milan and AVB talkers and listeners")))
-        self.domain.changed.connect(
-            lambda i: (view.set_domain(("dante", "avb")[i]), self._update()))
+        self.chosen = False  # True once you pick Dante or Milan / AVB yourself
+        self.domain.changed.connect(self._picked)
         bar.row.addWidget(self.domain)
         bar.row.addStretch(1)
         self.empty = EmptyState(
@@ -556,14 +556,19 @@ class RoutingPage(QWidget):
                        (d.get("avb") or {}).get("listener_streams") for d in model["devices"])
         return any(d.get("dante") for d in model["devices"])
 
+    def _picked(self, index):
+        """Dante or Milan / AVB picked: show it, empty or not."""
+        self.chosen = True
+        self.view.set_domain(("dante", "avb")[index])
+        self._update()
+
     def _update(self):
-        """Grey out a domain with nothing in it, switch to the other if need be, and show the
-        grid or the empty page."""
+        """Show the grid, or what to expect when the domain shown has nothing to route. Until
+        you pick one yourself, show the domain that has devices."""
         dante, avb = self.has("dante"), self.has("avb")
-        for button, there in zip(self.domain.buttons, (dante, avb)):
-            button.setEnabled(there)
-        # Show the domain there is, if the one picked has nothing.
-        if self.view.routing.domain == "dante" and not dante and avb:
+        if self.chosen:
+            pass  # your choice stands, even with nothing in it
+        elif self.view.routing.domain == "dante" and not dante and avb:
             self.domain.buttons[1].setChecked(True)
             self.view.set_domain("avb")
             return
@@ -573,4 +578,12 @@ class RoutingPage(QWidget):
             return
         grid = self.view.routing
         nothing = not grid.tx_devices and not grid.rx_devices
+        if grid.domain == "avb":
+            self.empty.title.setText("No Milan or AVB devices")
+            self.empty.detail.setText("Milan and AVB talkers and listeners, and their stream "
+                                      "connections, show here once a scan finds them.")
+        else:
+            self.empty.title.setText("No Dante devices")
+            self.empty.detail.setText("Dante transmitters and receivers, and their "
+                                      "subscriptions, show here once a scan finds them.")
         self.stack.setCurrentWidget(self.empty if nothing else self.view)
