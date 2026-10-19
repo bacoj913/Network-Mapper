@@ -191,9 +191,9 @@ Details, or the Map Only workspace), what you select shows in a small Details wi
   on a Mac, Set Up / Remove Milan / AVB Access.
 - **Network Tools**: Ping, Traceroute, Look Up Name, Trace Path. See
   [Network Tools](#network-tools).
-- **View**: the pages, Primary / Secondary / Both networks, zoom, Map Overlays, Audio Only,
-  Internet, Dark Theme, Vibrant Colours, the panels, the Errors window, the Dante ↔ Milan
-  Bridge, Show Toolbar, full screen.
+- **View**: the pages; Network (Primary / Secondary / Both); zoom; Audio Only, Internet and
+  Map Overlays; the panels, the Errors window, the Dante ↔ Milan Bridge and Show Toolbar;
+  full screen. How the app looks (theme, colours, text size) is in Settings → Appearance.
 - **Workspace**: your saved layouts. See [Workspaces](#workspaces).
 - **Help**: this page, Keyboard Shortcuts (every shortcut in one list), Report a Problem.
 
@@ -241,8 +241,8 @@ Details opens by itself when you select something.
 
 #### Appearance
 
-- **Dark Theme** (View menu, or Settings → Appearance) switches between dark and light.
-- **Vibrant Colours**: routers, switches and access points get header bars in their full
+- **Dark Theme** (Settings → Appearance) switches between dark and light.
+- **Vibrant Colours** (Settings → Appearance): routers, switches and access points get header bars in their full
   colour; off, a quieter tint.
 - **Colour-blind mode** (Settings → Appearance) swaps the colours for a set anyone can tell
   apart, whatever their colour blindness (Okabe and Ito's: no red against green). Errors turn

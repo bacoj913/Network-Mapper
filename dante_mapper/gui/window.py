@@ -762,27 +762,31 @@ class MainWindow(QMainWindow):
             m.addAction(act)
             self.tab_actions.append(act)
         m.addSeparator()
+        # The network shown: one at a time, like radio buttons.
+        network_menu = m.addMenu("Network")
         self.net_actions = {}
-        networks = QActionGroup(self)  # one at a time, like radio buttons
-        for key, text in (("primary", "Primary Network"), ("secondary", "Secondary Network"),
-                          ("both", "Both Networks")):
+        networks = QActionGroup(self)
+        for key, text in (("primary", "Primary"), ("secondary", "Secondary"),
+                          ("both", "Both")):
             # Only the one turned on: the others turning off mustn't call back in.
             act = a(text, lambda on, k=key: on and self.show_network(k), checkable=True,
                     checked=key == self.settings.value("network_view", "primary"))
             networks.addAction(act)
-            m.addAction(act)
+            network_menu.addAction(act)
             self.net_actions[key] = act
         m.addSeparator()
-        for act in (self.act_fit, self.act_zoom_in, self.act_zoom_out):
+        for act in (self.act_zoom_in, self.act_zoom_out, self.act_fit):
             m.addAction(act)
         m.addSeparator()
+        # What the map shows.
+        for act in (self.act_audio, self.act_internet):
+            m.addAction(act)
         overlays = m.addMenu("Map Overlays")
         for act in (self.act_ports, self.act_traffic, self.act_load, self.act_ping,
                     self.act_cable, self.act_labels):
             overlays.addAction(act)
-        for act in (self.act_audio, self.act_internet, self.act_dark, self.act_vibrant):
-            m.addAction(act)
         m.addSeparator()
+        # Panels and windows.
         self.panels_menu = m
         m.addAction(self.act_sidebar)
         m.addAction(self.details_dock.toggleViewAction())
@@ -790,7 +794,15 @@ class MainWindow(QMainWindow):
         m.addAction(self.act_errors)
         m.addAction(self.act_bridge)
         self.toolbar_slot = m.addSeparator()  # Show Toolbar goes here, once there's a toolbar
-        m.addAction(self.act_full)
+        # Dark Theme and Vibrant Colours live in Settings → Appearance (set once, not mid-show).
+        # Toolbar icons belong on the toolbar, not in the menu.
+        for act in (self.act_audio, self.act_internet, self.act_sidebar):
+            act.setIconVisibleInMenu(False)
+        if sys.platform == "darwin":
+            self.addAction(self.act_full)  # macOS adds its own Enter Full Screen to View
+        else:
+            m.addSeparator()
+            m.addAction(self.act_full)
         # Workspaces: a menu of their own, between View and Window (filled as it opens).
         self.workspace_menu = bar.addMenu("Wor&kspace")
         self.workspace_menu.aboutToShow.connect(self._fill_workspaces)

@@ -1374,6 +1374,9 @@ def _try_menus(win, report):
         missing = [w for w in want if not any(t.startswith(w) for t in menu)]
         if missing:
             problems.append("right-click menu without %s" % missing)
+    view = bar.get("View", [])
+    if "Dark Theme" in view or "Network" not in view or view.count("Enter Full Screen") > 1:
+        problems.append("View menu: %s" % view)
     if list(bar) != ["File", "Edit", "Scan", "Network Tools", "View", "Workspace", "Window",
                      "Help"]:
         problems.append("menu bar: %s" % list(bar))

@@ -194,12 +194,14 @@ CONTROL_VLAN = re.compile(r"control|ctrl|\bctl\b|mgmt|manage", re.I)
 
 def rate_text(down, up):
     """"↓12 ↑3.4 Mb/s": a port's traffic in and out, always in Mb/s so every label reads
-    alike (a gigabit link full shows as 1000)."""
+    alike (a full gigabit link shows as 1000)."""
     def number(v):
         """One rate in Mb/s: whole numbers from 10 up, one decimal below, 0 when idle."""
         x = v / 1e6
+        if x == 0:
+            return "0"
         if x < 0.05:
-            return "0" if x == 0 else "<0.1"
+            return "<0.1"
         return "%.0f" % x if x >= 10 else "%.1f" % x
     return "↓%s ↑%s Mb/s" % (number(down), number(up))
 
