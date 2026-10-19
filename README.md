@@ -452,8 +452,9 @@ yourself:
 - **Ping Times** (off by default): each device's response time ("0.4 ms"), amber when slow or
   losing replies. "No reply" is red when a device stops answering, and grey for one that never
   has: many don't answer pings (Windows' firewall, a phone asleep, Wi-Fi that keeps its clients
-  apart, as Meraki and other venue Wi-Fi often do). One small ping per device every 10 s, only
-  while it's on.
+  apart, as Meraki and other venue Wi-Fi often do). A device that was answering and misses three
+  in a row (30 s) is also an error, in Errors and the Log, until it answers again. One small ping
+  per device every 10 s, only while it's on.
   (Ping can't show traffic: see [Why speeds need switches](#why-speeds-need-switches).)
 - **Cable Lengths** (Beta): each device's cable ("49 m"), or its fault in red, from the
   switches' cable tests. Needs **Cable tests** turned on in Settings → Beta.

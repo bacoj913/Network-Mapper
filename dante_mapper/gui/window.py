@@ -667,6 +667,9 @@ class MainWindow(QMainWindow):
         self.rates = {}  # switch id -> {port: [in, out]}: the latest traffic
         self.pinger = pinger.Pinger()
         self.pings = {}  # device id -> (text, level): the latest ping times
+        # Ping Times: devices that were answering and stopped -> their error (None once Clear
+        # Log has cleared it: it comes back only after the device answers again).
+        self.ping_down = {}
 
         # -- appearance, the selected device, and the other windows --
         self.act_dark = a("Dark Theme", self._toggle_theme, checkable=True, checked=self.dark)
@@ -1478,6 +1481,11 @@ class MainWindow(QMainWindow):
             self.pinger.stop()
         if not self.act_ping.isChecked():
             self.pings = {}
+            if self.ping_down:  # Ping Times off: its errors go with it
+                had = any(self.ping_down.values())
+                self.ping_down = {}
+                if had and self.raw_model:
+                    self.set_model(self.raw_model)
         self._take_pings()
 
     def _take_pings(self):
@@ -1496,11 +1504,41 @@ class MainWindow(QMainWindow):
             if ip in replies and replies[ip]:
                 ms, loss, _ = pinger.summary(replies[ip])
                 pings[d["id"]] = pinger.text(ms, loss)
+                if d["id"] in self.ping_down:
+                    pings[d["id"]] = ("no reply", "error") if ms is None else pings[d["id"]]
+        if replies and not self.options.get("demo"):
+            self._check_ping_down(replies)
         if pings != self.pings:
             self.pings = pings
             self._apply_overlays()
             if self.prefs.get("card_width") == "fit" and self._fit_cards():
                 self._redraw()
+
+    def _check_ping_down(self, replies):
+        """Ping Times: a device that was answering and stopped is an error (in Errors and the
+        Log) until it answers again."""
+        changed = False
+        log = []
+        for d in self.model["devices"]:
+            r = replies.get(_main_ip(d)) if d.get("ips") else None
+            if not r:
+                continue
+            if r[-1] is not None and d["id"] in self.ping_down:
+                if self.ping_down.pop(d["id"]) is not None:
+                    changed = True
+                log.append(eventlog.entry("info", d["name"], "Answering ping again",
+                                          device=d["id"]))
+            elif pinger.stopped(r) and d["id"] not in self.ping_down:
+                text = "Stopped answering ping"
+                self.ping_down[d["id"]] = {"severity": "error", "device": d["id"],
+                                           "live": True, "text": "%s: %s" % (d["name"], text)}
+                log.append(eventlog.entry("error", d["name"], text, device=d["id"]))
+                changed = True
+        if log:
+            self.log_page.add(log)
+            self._save_event_log()
+        if changed and self.raw_model:
+            self.set_model(self.raw_model)
 
     def take_events(self, events):
         """Events heard since the last ones (in the order they happened): into the Log; a
@@ -1535,6 +1573,8 @@ class MainWindow(QMainWindow):
         self.model = self._labelled(model)
         ids = {d["id"] for d in self.model["devices"]}
         live = [i for device, i in self.live_issues.items() if device in ids]
+        live += [i for device, i in self.ping_down.items()
+                 if i and device in ids and device not in self.live_issues]
         if live:  # heard since the scan: a device offline now
             self.model = dict(self.model, issues=live + list(self.model["issues"]))
         if self.group:
@@ -2198,7 +2238,9 @@ class MainWindow(QMainWindow):
         self._save_event_log()
         self.offline.clear()
         self._save_offline()
-        if self.live_issues:
+        pinged = any(self.ping_down.values())
+        self.ping_down = dict.fromkeys(self.ping_down)  # back only once they answer again
+        if self.live_issues or pinged:
             self.live_issues.clear()
             if self.raw_model:
                 self.set_model(self.raw_model)

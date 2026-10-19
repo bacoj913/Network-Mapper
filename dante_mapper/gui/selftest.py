@@ -587,8 +587,24 @@ def _try_overlays(app, win, report, png):
     if not foh.ping or foh.ping[1] or not fill.ping or "lost" not in fill.ping[0]:
         problems.append("Ping Times: FOH-CONSOLE %s, AMP-FILL %s" % (foh.ping, fill.ping))
     win.grab().save(png.replace(".png", "-pings.png"))
+    # A device that was answering and stops: an error (Errors and the Log) until it answers.
+    name = foh.device["name"]
+    ip = W._main_ip(foh.device)
+
+    def ping_errors():
+        return [i for i in win.model["issues"] if i.get("device") == foh.device["id"] and
+                "ping" in i["text"]]
+
+    win._check_ping_down({ip: [0.4, None, None, None]})
+    logged = any(e["text"] == "Stopped answering ping" for e in win.log_page.entries)
+    if not ping_errors() or not logged:
+        problems.append("Ping Times: %s stopping isn't an error" % name)
+    win._check_ping_down({ip: [0.4, None, None, None, 0.5]})
+    if ping_errors():
+        problems.append("Ping Times: %s answering again, still an error" % name)
     win.act_ping.setChecked(False)
     app.processEvents()
+    foh = win.view.map.rows.get(ids["FOH-CONSOLE"])  # the map was redrawn: its row now
     if foh.ping:
         problems.append("Ping Times: still shown after turning it off")
     # A link nearly full turns red.

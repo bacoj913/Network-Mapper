@@ -14,6 +14,7 @@ INTERVAL = 10.0  # seconds between rounds
 KEEP = 10  # replies remembered per device, for its loss
 WORKERS = 16
 SLOW_MS = 20.0  # slower than this on a LAN: worth a look
+STOPPED_AFTER = 3  # pings missed in a row by a device that was answering: an error
 
 
 def ping_once(ip, timeout=1.5):
@@ -36,6 +37,13 @@ def summary(replies):
         return None, 0.0, 0
     lost = sum(1 for r in replies if r is None)
     return replies[-1], lost / len(replies), len(replies)
+
+
+def stopped(replies, misses=STOPPED_AFTER):
+    """True if a device that was answering has missed its last `misses` pings (one that has
+    never answered isn't counted: many devices don't)."""
+    return len(replies) >= misses and all(r is None for r in replies[-misses:]) and \
+        any(r is not None for r in replies)
 
 
 def text(ms, loss):

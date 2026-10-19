@@ -180,6 +180,11 @@ class PingerTest(unittest.TestCase):
         self.assertEqual(pinger.text(0.42, 0), ("0.4 ms", None))
         self.assertEqual(pinger.text(3, 0.2), ("3.0 ms · 20% lost", "warning"))
         self.assertEqual(pinger.text(25, 0), ("25 ms", "warning"))
+        # An error only for a device that was answering and missed three in a row.
+        self.assertTrue(pinger.stopped([0.4, None, None, None]))
+        self.assertFalse(pinger.stopped([0.4, None, None]))
+        self.assertFalse(pinger.stopped([None] * 5))
+        self.assertFalse(pinger.stopped([0.4, None, None, None, 0.5]))
         p.watch(["10.0.0.2"])  # a device gone from the map: forgotten
         self.assertEqual(list(p.snapshot()), ["10.0.0.2"])
 
