@@ -211,15 +211,19 @@ class SettingsDialog(QDialog):
         form.addRow("Switches", self.find_switches)
         form.addRow("", _note("Their ports, VLANs, IGMP, PoE, which device is on which port, "
                               "and each port's traffic (the map's up / down speeds). A switch "
-                              "is found if SNMP is on in it, with the read community below "
+                              "is found if SNMP is on in it, with the read password below "
                               "or public."))
         self.read_community = QLineEdit(self.prefs.get("read_community") or "public")
-        self.read_community.setToolTip("Tried first, then public (a switch with a login of "
-                                       "its own in Device Logins uses that)")
-        form.addRow("Read community", self.read_community)
+        self.read_community.setToolTip("The password that lets the app read a switch: SNMP "
+                                       "calls it the read community. Tried first, then public "
+                                       "(a switch with a login of its own in Device Logins "
+                                       "uses that)")
+        form.addRow("Read password", self.read_community)
+        form.addRow("", _note("Its \"SNMP read community\" in the switch's settings: "
+                              "public unless someone changed it."))
         self.switches = QPlainTextEdit("\n".join(self.prefs.get("switches") or []))
         self.switches.setPlaceholderText("Only if one isn't found: 192.168.10.2  or  "
-                                         "192.168.10.2@community")
+                                         "192.168.10.2@read-password")
         self.switches.setFixedHeight(80)
         form.addRow("Also read", self.switches)
         form.addRow("", _note("Cable tests (they write to the switch): Settings → Beta."))
@@ -237,8 +241,9 @@ class SettingsDialog(QDialog):
         self.logins.setHorizontalHeaderLabels(["Device", "Kind", "User", "Password"])
         for column, tip in enumerate((
                 "Its name or IP address", "What the login is for",
-                "An amplifier's user; a switch's read community",
-                "An amplifier's password; a switch's write community (for cable tests)")):
+                "An amplifier's user; a switch's read password (SNMP read community)",
+                "An amplifier's password; a switch's write password (SNMP write community, "
+                "for cable tests)")):
             self.logins.horizontalHeaderItem(column).setToolTip(tip)
         self.logins.verticalHeader().hide()
         self.logins.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
@@ -410,10 +415,14 @@ class SettingsDialog(QDialog):
         self.cable_scope.setCurrentIndex(1 if self.prefs.get("cable_test") == "all" else 0)
         form.addRow("Test", self.cable_scope)
         self.write_community = QLineEdit(self.prefs.get("write_community") or "private")
-        self.write_community.setToolTip("A cable test writes to the switch: its SNMP write "
-                                        "community (a switch's own login in Device Logins "
-                                        "goes first)")
-        form.addRow("Write community", self.write_community)
+        self.write_community.setToolTip("The password that lets the app change a switch's "
+                                        "settings, here to start its cable tester: SNMP calls "
+                                        "it the write community (a switch's own login in "
+                                        "Device Logins goes first)")
+        form.addRow("Write password", self.write_community)
+        form.addRow("", _note("Its \"SNMP write community\" in the switch's settings "
+                              "(Netgear's default: private). Reading a switch never needs "
+                              "it."))
         form.addRow("", _note("The lengths show on the map: View → Map Overlays → Cable "
                               "Lengths."))
         # The bridge.

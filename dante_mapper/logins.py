@@ -12,7 +12,7 @@ from the map), "kind", "user", "password"}; for a switch, "user" is the read com
 
 KINDS = {
     "powersoft": ("Powersoft amp", "User", "Password"),
-    "snmp": ("Switch (SNMP)", "Read community", "Write community"),
+    "snmp": ("Switch (SNMP)", "Read password", "Write password"),
 }
 
 
