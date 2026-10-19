@@ -198,7 +198,7 @@ def build(model, show_other=True):
                                       hub.uplink.get("port")) if t)
         if text:
             out.labels.append({"text": text, "x": lx, "y": ly, "anchor": anchor,
-                               "kind": "trunk"})
+                               "kind": "trunk", "child": hub.id})
 
     # Cables from each port to the devices on it, and to their second (redundant) ports.
     for hub in out.hubs:

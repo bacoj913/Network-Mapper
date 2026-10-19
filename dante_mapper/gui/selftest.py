@@ -545,6 +545,71 @@ def _try_live_events(app, win, report):
     return problems
 
 
+def _try_overlays(app, win, report, png):
+    """Map Overlays: traffic on rows and switch links (the demo's, from its routing), cable
+    lengths (Beta), link load colours; each its own toggle."""
+    problems = []
+    win.tabs.setCurrentIndex(0)
+    _wait(app, lambda: bool(win.rates), 5)
+    rows = win.view.map.rows
+    ids = {d["name"]: d["id"] for d in win.model["devices"]}
+    foh = rows.get(ids["FOH-CONSOLE"])
+    stagebox = rows.get(ids["STAGEBOX-1"])
+    fill = rows.get(ids["AMP-FILL"])
+    report["overlays"] = [foh and foh.traffic, stagebox and stagebox.cable, fill and fill.cable]
+    if not foh or not foh.traffic or foh.traffic[0] < 50e6:
+        problems.append("Traffic: FOH-CONSOLE's isn't shown (%s)" % (foh and foh.traffic,))
+    if not stagebox or stagebox.cable != ("4 m", False) or not fill or \
+            fill.cable != ("short at 23 m", True):
+        problems.append("Cable lengths: %s, %s" % (stagebox and stagebox.cable,
+                                                   fill and fill.cable))
+    labels = [item["label"].text() for item in win.view.map.links.values() if item["label"]]
+    if not any("↓" in t for t in labels):
+        problems.append("Traffic isn't on the switch links: %s" % labels)
+    for act in (win.act_traffic, win.act_cable):  # each off on its own
+        act.setChecked(False)
+    app.processEvents()
+    if foh.traffic or stagebox.cable:
+        problems.append("Map Overlays: turned off, still shown")
+    for act in (win.act_traffic, win.act_cable):
+        act.setChecked(True)
+    # A link nearly full turns red.
+    win.take_rates({sw["ip"]: {"9": [9.5e8, 9.5e8]} for sw in win.model["switches"]
+                    if sw["name"] == "SW-FOH"})
+    stage = next(s["id"] for s in win.model["switches"] if s["name"] == "SW-STAGE")
+    link = win.view.map.links.get(stage)
+    color = link and link["paths"][0].pen().color()
+    if not link or color != win.colors["error"]:
+        problems.append("Link Load Colours: a 95%% full link is %s" % (color and color.name()))
+    win.grab().save(png.replace(".png", "-overlays.png"))
+    problems += _try_card_width(app, win, report, png)
+    win.rates = {}
+    return problems
+
+
+def _try_card_width(app, win, report, png):
+    """Settings > Map > Card width: Standard shortens long names and keeps every extra;
+    Fit everything widens the cards to the fullest row."""
+    from .. import layout as L
+    problems = []
+    tags = {t for row in win.view.map.rows.values() for t, _ in row.tags()}
+    if not {"D", "M"} <= tags:
+        problems.append("Map tags: %s (no Dante or Milan tag)" % sorted(tags))
+    win.apply_prefs({"card_width": "fit"})
+    app.processEvents()
+    widest = max(row.needed_width() for row in win.view.map.rows.values())
+    report["card_width_fit"] = [L.NODE_W, round(widest)]
+    if L.NODE_W < min(widest, 520) or L.NODE_W <= 230:
+        problems.append("Card width Fit: cards %d wide, fullest row needs %d" % (L.NODE_W,
+                                                                               widest))
+    win.grab().save(png.replace(".png", "-fit.png"))
+    win.apply_prefs({"card_width": "standard"})
+    app.processEvents()
+    if L.NODE_W != 230:
+        problems.append("Card width Standard: %d" % L.NODE_W)
+    return problems
+
+
 def _try_exports(app, win, report):
     """File → Export: the routing table as CSV, everything as an Excel workbook, from the
     window's own menu actions' writer."""
@@ -608,7 +673,10 @@ def _try_bridge(app, win, report, png):
     win.apply_prefs({"beta": False})
     if win.act_bridge.isVisible():
         problems.append("Bridge: offered with Beta off")
-    win.apply_prefs({"beta": True, "allow_changes": True})
+    win.apply_prefs({"beta": True, "beta_routing": True, "beta_bridge": False})
+    if win.act_bridge.isVisible():
+        problems.append("Bridge: offered with its own Beta box off")
+    win.apply_prefs({"beta": True, "beta_routing": True, "beta_bridge": True})
     if not win.act_bridge.isVisible():
         return problems + ["Bridge: not offered with Beta on"]
     win.show_bridge()
@@ -691,12 +759,22 @@ def _try_settings(app, win, report, png):
                                             "user": "admin", "password": "secret"}]:
         problems.append("Settings: Device Logins gave %s" % dialog.options()["logins"])
     # The lock: off, the cable test can't be chosen.
-    dialog.beta.setChecked(False)
-    if dialog.allow_changes.isEnabled() or dialog.cable.isEnabled():
-        problems.append("Settings: with Beta off, changing devices could still be turned on")
+    # Beta: each feature its own box, all of them locked with Beta off.
+    dialog.show_page("Beta")
+    dialog.beta.setChecked(True)
+    dialog.beta_routing.setChecked(True)
+    dialog.beta_bridge.setChecked(False)
+    dialog.cable.setChecked(False)
+    if not dialog.beta_routing.isEnabled() or dialog.write_community.isEnabled():
+        problems.append("Settings: Beta's features don't follow their own boxes")
     values = dialog.values()
-    if values["allow_changes"]:
-        problems.append("Settings: Beta off but changes allowed")
+    if not values["beta_routing"] or values["beta_bridge"] or \
+            dialog.options()["cable_test"] != "off":
+        problems.append("Settings: Beta features %s" % str([values["beta_routing"],
+                                                        values["beta_bridge"]]))
+    dialog.beta.setChecked(False)
+    if dialog.beta_routing.isEnabled() or dialog.cable.isEnabled():
+        problems.append("Settings: with Beta off, changing devices could still be turned on")
     dialog.text_size.setCurrentIndex(dialog.text_size.findData("large"))
     dialog.blink.setChecked(False)
     dialog.show_page("Switches")
@@ -735,8 +813,8 @@ def _try_settings(app, win, report, png):
     if "Working offline" in win.details.note.text() or not win.act_flash.isEnabled():
         problems.append("Flash is locked too")
     # Back as it was.
-    win.apply_prefs({"beta": True, "allow_changes": True, "text_size": "default",
-                     "blink": True})
+    win.apply_prefs({"beta": True, "beta_routing": True, "beta_bridge": True,
+                     "text_size": "default", "blink": True})
     return problems
 
 
@@ -1169,7 +1247,7 @@ def run(app, options, png):
     win.resize(1440, 900)
     win.show()
     # The routing checks change (demo) devices: allowed here, as Settings > Beta would.
-    win.apply_prefs({"beta": True, "allow_changes": True}, initial=True)
+    win.apply_prefs({"beta": True, "beta_routing": True, "beta_bridge": True}, initial=True)
     win.set_engine(engine.LocalEngine(), "Self-test")
     ok = _wait(app, lambda: win.model is not None, 20)
     report["demo_loaded"] = ok
@@ -1219,6 +1297,7 @@ def run(app, options, png):
         problems += _try_bridge(app, win, report, png)
         problems += _try_clear_log_clears_errors(app, win, report)
         problems += _try_exports(app, win, report)
+        problems += _try_overlays(app, win, report, png)
         problems += _try_live_events(app, win, report)
         problems += _try_offline(app, win, report, png)
         win.grab().save(png.replace(".png", "-find.png"))

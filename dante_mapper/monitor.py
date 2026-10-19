@@ -9,6 +9,8 @@ the app keeps listening, and logs what happens as it happens. No rescans.
                         or departing; one that stops saying so is offline
     AVB / Milan ACMP    stream connections and disconnections answered to any controller (Hive,
                         Milan Manager, this app): all ACMP goes to everyone on the network
+    Switch traffic      each managed switch's byte counters, every few seconds: each port's
+                        speed up and down, for the map (like Milan Manager's)
 
 Tracker holds the logic (no sockets: it's tested on its own); Monitor runs the listeners.
 Events are the Log's entries (eventlog.entry), each with a "seq" so the app takes each once,
@@ -26,6 +28,85 @@ HEARTBEATS_TO_TRUST = 2  # heard at least this often before its silence means an
 LEADER_TIMEOUT = 6.0  # seconds without the clock leader
 ADP_GRACE = 2.0  # seconds past an entity's own valid time
 KEEP = 500  # events kept for the app to take
+RATE_INTERVAL = 5.0  # seconds between readings of the switches' byte counters
+
+
+class Rates:
+    """Each switch port's traffic from its byte counters: two readings, a rate."""
+
+    def __init__(self):
+        self.last = {}  # (switch, port) -> (in bytes, out bytes, time)
+        self.rates = {}  # switch -> {port: [in bit/s, out bit/s]}
+
+    def sample(self, switch, octets, now, bits=64):
+        """A reading of a switch's counters ({port: (in, out)}) at `now` (seconds)."""
+        wrap = 2 ** bits
+        rates = self.rates.setdefault(switch, {})
+        for port, (rx, tx) in octets.items():
+            before = self.last.get((switch, port))
+            self.last[(switch, port)] = (rx, tx, now)
+            if not before or now <= before[2]:
+                continue
+            seconds = now - before[2]
+            moved = []
+            for new, old in ((rx, before[0]), (tx, before[1])):
+                delta = new - old
+                if delta < 0:  # the counter wrapped (or the switch restarted)
+                    delta = new + wrap - old if bits == 32 and old > wrap * 0.75 else new
+                moved.append(delta * 8 / seconds)
+            rates[str(port)] = moved
+
+    def snapshot(self):
+        return {switch: dict(ports) for switch, ports in self.rates.items()}
+
+
+AUDIO_BITS = 32  # a Dante or AVB sample on the wire (24 bits in 32), before packet overhead
+OVERHEAD = 1.25  # packet headers and the rest, roughly, at 1 ms (Dante) / 125 µs (AVB)
+
+
+def demo_rates(model, now=None):
+    """Traffic for the demo network, from its routing: each subscription's channels at its
+    sample rate, both ends of each flow, and each switch link carrying what crosses it (with a
+    little movement, as real counters have)."""
+    import math
+    now = time.time() if now is None else now
+    devices = {d["id"]: d for d in model["devices"]}
+    switches = {s["id"]: s for s in model["switches"]}
+    port_of = {}
+    for d in model["devices"]:
+        for a in d.get("attachments") or []:
+            if a.get("network", "primary") == "primary":
+                port_of[d["id"]] = (a["switch"], str(a.get("if")))
+                break
+    rates = {}
+
+    def add(switch, port, rx=0.0, tx=0.0):
+        ip = switches.get(switch, {}).get("ip")
+        if ip and port not in (None, "None"):
+            cell = rates.setdefault(ip, {}).setdefault(port, [0.0, 0.0])
+            cell[0] += rx
+            cell[1] += tx
+    for flow in model["flows"]:
+        tx, rx = devices.get(flow["tx"]), devices.get(flow["rx"])
+        if not tx or not rx:
+            continue
+        rate = rx.get("sample_rate") or tx.get("sample_rate") or 48000
+        bps = len(flow["channels"]) * rate * AUDIO_BITS * OVERHEAD
+        if flow.get("transport") == "avb":
+            bps = 8 * rate * AUDIO_BITS * OVERHEAD * len(flow["channels"]) / 8  # 8-ch streams
+        if flow["tx"] in port_of:
+            add(*port_of[flow["tx"]], rx=bps)  # into the switch from the transmitter
+        if flow["rx"] in port_of:
+            add(*port_of[flow["rx"]], tx=bps)  # out of the switch to the receiver
+    for link in model.get("links") or []:  # what crosses each switch link, both ways
+        a, b = link["a"], link["b"]
+        load = sum(sum(p) for p in rates.get(switches.get(b["switch"], {}).get("ip"), {})
+                   .values()) / 2
+        add(a["switch"], str(a.get("if")), rx=load * 0.4, tx=load * 0.6)
+        add(b["switch"], str(b.get("if")), rx=load * 0.6, tx=load * 0.4)
+    wobble = 1 + 0.03 * math.sin(now / 3)
+    return {ip: {port: [v[0] * wobble, v[1] * wobble] for port, v in ports.items()}
+            for ip, ports in rates.items()}
 
 
 class Tracker:
@@ -173,17 +254,21 @@ class Monitor:
         self.log = log or (lambda line: None)
         self.interface_ips = None
         self.avb_interfaces = []
+        self.switches = []
+        self.traffic = Rates()
 
-    def watch(self, model, interface_ips=None, avb_interfaces=()):
-        """Start listening (once), and take the latest map's names."""
+    def watch(self, model, interface_ips=None, avb_interfaces=(), switches=()):
+        """Start listening (once), and take the latest map's names. `switches`: (IP, read
+        community) of each managed switch, for its traffic."""
         with self.lock:
             self.tracker.know(model)
+            self.switches = list(switches)
             if self.running:
                 return
             self.running = True
             self.interface_ips = interface_ips
             self.avb_interfaces = list(avb_interfaces)
-        for target in (self._heartbeats, self._clock, self._ticks):
+        for target in (self._heartbeats, self._clock, self._ticks, self._traffic):
             self._thread(target)
         for interface in self.avb_interfaces:
             self._thread(self._avb, interface)
@@ -199,6 +284,24 @@ class Monitor:
     def events(self, since=0):
         with self.lock:
             return self.tracker.since(since)
+
+    def rates(self):
+        """{switch IP: {port: [in bit/s, out bit/s]}}, as the switch counts them."""
+        with self.lock:
+            return self.traffic.snapshot()
+
+    def _traffic(self):
+        from . import snmp
+        while self.running:
+            started = time.monotonic()
+            for ip, community in list(self.switches):
+                try:
+                    octets, bits = snmp.read_octets(snmp.SnmpClient(ip, community, timeout=1.0))
+                except Exception:  # a switch not answering just has no traffic shown
+                    continue
+                with self.lock:
+                    self.traffic.sample(ip, octets, time.monotonic(), bits)
+            time.sleep(max(0.5, RATE_INTERVAL - (time.monotonic() - started)))
 
     def _udp(self, port, group):
         sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_UDP)

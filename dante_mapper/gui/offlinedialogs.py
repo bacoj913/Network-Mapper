@@ -8,6 +8,7 @@ from PySide6.QtWidgets import (QComboBox, QDialog, QDialogButtonBox, QFormLayout
                                QLineEdit, QPushButton, QSpinBox, QTextBrowser, QVBoxLayout)
 
 from .. import offline
+from ..layout import natural_key
 
 # Common gear, to fill in the maker, model, protocol and channel counts at once (all editable).
 # (name, maker, model, protocol, transmit, receive)
@@ -63,7 +64,7 @@ class AddDeviceDialog(QDialog):
         self.rx.setValue(2)
         self.switch = QComboBox()
         self.switch.addItem("Not on a switch yet", None)
-        for s in sorted(model["switches"], key=lambda s: s["name"].lower()):
+        for s in sorted(model["switches"], key=lambda s: natural_key(s["name"])):
             self.switch.addItem(s["name"], s["id"])
         if switch:
             self.switch.setCurrentIndex(max(0, self.switch.findData(switch)))
@@ -156,8 +157,8 @@ class CompareDialog(QDialog):
         apply.setEnabled(bool(result["routing"]) and allowed)
         apply.setToolTip("Connect and clear channels and streams so the network's routing "
                          "matches the design (devices that aren't on the network are skipped)"
-                         if allowed else "Changing devices is off: Settings → Beta → Allow "
-                         "changes to devices")
+                         if allowed else "Routing changes are off: Settings → Beta → Change "
+                         "routing on the network")
         apply.clicked.connect(lambda: self._done("apply"))
         back = QPushButton("Back to the Design")
         back.setToolTip("Work offline on the design again")

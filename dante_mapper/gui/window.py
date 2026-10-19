@@ -188,10 +188,7 @@ WORKSPACES = {
 }
 
 
-def natural_key(text):
-    """Sorts text with numbers in number order: 10.0.0.9 before 10.0.0.22, Gi1/0/2 before
-    Gi1/0/10, 8 x 8 before 64 x 64."""
-    return re.sub(r"\d+", lambda m: m.group().zfill(12), str(text or "").lower())
+natural_key = L.natural_key  # 10.0.0.9 before 10.0.0.22, Gi1/0/2 before Gi1/0/10
 
 
 def device_text(device, switch_names):
@@ -542,6 +539,18 @@ class MainWindow(QMainWindow):
         self.act_labels = a("Link Labels", self._redraw, checkable=True,
                             checked=self.settings.value("show_labels", True, type=bool),
                             tip="Show the ports and speed of the links between switches")
+        # Map Overlays (View menu): each on its own, each remembered.
+        def overlay(text, key, default, tip):
+            return a(text, self._overlays_changed, checkable=True,
+                     checked=self.settings.value(key, default, type=bool), tip=tip)
+        self.act_traffic = overlay("Traffic (Up / Down)", "overlay_traffic", True,
+                                   "Each device's traffic, and each switch link's, from the "
+                                   "switches' counters")
+        self.act_load = overlay("Link Load Colours", "overlay_load", True,
+                                "Switch links turn amber past half full, red past 80%")
+        self.act_cable = overlay("Cable Lengths", "overlay_cable", True,
+                                 "Each device's cable, from the switches' cable tests (Beta)")
+        self.rates = {}  # switch id -> {port: [in, out]}: the latest traffic
         self.act_dark = a("Dark Theme", self._toggle_theme, checkable=True, checked=self.dark)
         self.act_vibrant = a("Vibrant Colours", self.set_vibrant, checkable=True,
                              checked=self.vibrant,
@@ -662,8 +671,10 @@ class MainWindow(QMainWindow):
         for act in (self.act_fit, self.act_zoom_in, self.act_zoom_out):
             m.addAction(act)
         m.addSeparator()
-        for act in (self.act_audio, self.act_flows, self.act_labels, self.act_dark,
-                    self.act_vibrant):
+        overlays = m.addMenu("Map Overlays")
+        for act in (self.act_traffic, self.act_load, self.act_cable, self.act_labels):
+            overlays.addAction(act)
+        for act in (self.act_audio, self.act_flows, self.act_dark, self.act_vibrant):
             m.addAction(act)
         m.addSeparator()
         self.panels_menu = m
@@ -978,7 +989,7 @@ class MainWindow(QMainWindow):
         options["load"] = None
         # Logins given by device name: the address that device was found at.
         options["logins"] = logins.resolve(options.get("logins"), self.model)
-        if not self.changes_allowed():
+        if not self.prefs.get("beta"):
             options["cable_test"] = "off"  # it writes to the switches (Settings > Beta)
         if not options.get("demo"):
             options["demo"] = False
@@ -1015,6 +1026,7 @@ class MainWindow(QMainWindow):
             if self.pending_design is not None:  # back online from a design: compare
                 QTimer.singleShot(0, self._compare_design)
         self.take_events(status.get("events") or [])
+        self.take_rates(status.get("rates") or {})
 
     # --- network card and connection (bottom left) ------------------------------------------
 
@@ -1091,6 +1103,46 @@ class MainWindow(QMainWindow):
 
     # --- showing a map --------------------------------------------------------------------
 
+    def take_rates(self, rates):
+        """The switches' traffic now ({switch IP: {port: [in, out]}}): onto the map."""
+        if not self.model:
+            return
+        by_ip = {s.get("ip"): s["id"] for s in self.model["switches"]}
+        rates = {by_ip[ip]: ports for ip, ports in rates.items() if ip in by_ip}
+        if rates != self.rates:
+            had = {k for k, ports in self.rates.items() for p in ports}
+            self.rates = rates
+            self._apply_overlays()
+            # Fit everything: traffic appearing on a row can make it the fullest.
+            if had != {k for k, ports in rates.items() for p in ports} and \
+                    self.prefs.get("card_width") == "fit" and self._fit_cards():
+                self._redraw()
+
+    def _overlays_changed(self, *_args):
+        for key, act in (("overlay_traffic", self.act_traffic), ("overlay_load", self.act_load),
+                         ("overlay_cable", self.act_cable)):
+            self.settings.setValue(key, act.isChecked())
+        self._apply_overlays()
+        if self.prefs.get("card_width") == "fit" and self.model and self._fit_cards():
+            self._redraw()  # the rows need another width now
+
+    def _fit_cards(self):
+        """Card width: Fit everything. True if the cards need another width (set now) for
+        the fullest row to show whole."""
+        rows = getattr(self.view.map, "rows", {}).values()
+        need = max((row.needed_width() for row in rows if hasattr(row, "needed_width")),
+                   default=0)
+        before = L.NODE_W
+        L.set_card_width("fit", need)
+        return abs(L.NODE_W - before) > 1
+
+    def _apply_overlays(self):
+        scene = self.view.map
+        if hasattr(scene, "set_overlays"):  # (the map style draws them)
+            scene.set_overlays(self.rates, self.act_traffic.isChecked(),
+                               self.act_load.isChecked(),
+                               self.act_cable.isChecked() and bool(self.prefs.get("beta")))
+
     def take_events(self, events):
         """Events heard since the last ones (in the order they happened): into the Log; a
         device going offline or coming back changes its state at once (map, Devices, Errors),
@@ -1149,6 +1201,13 @@ class MainWindow(QMainWindow):
                                  show_labels=self.act_labels.isChecked(),
                                  show_flows=self.act_flows.isChecked(), aspect=aspect)
         self.view.laid_out_for = aspect
+        self._apply_overlays()  # traffic, load and cables onto the map just drawn
+        if self.prefs.get("card_width") == "fit" and self._fit_cards():
+            self.view.map.show_model(self._grouped(topology.network_model(self.model, view)),
+                                     self.colors, show_other=not self.act_audio.isChecked(),
+                                     show_labels=self.act_labels.isChecked(),
+                                     show_flows=self.act_flows.isChecked(), aspect=aspect)
+            self._apply_overlays()
         self.view.make_room()  # the map may have changed size
         if fit or self.view.auto_fit:  # a new map, or one kept fitted: fit it again
             QTimer.singleShot(0, self.view.show_start)
@@ -1271,7 +1330,7 @@ class MainWindow(QMainWindow):
         if self.errors_window is not None and self.errors_window.isVisible():
             self.errors_window.show_model(self._with_offline(self.model))
         if self.bridge_window is not None and self.bridge_window.isVisible():
-            self.bridge_window.set_network(self.model, self.changes_allowed())
+            self.bridge_window.set_network(self.model, self.beta_on("bridge"))
         self.sidebar.show_model(
             self._with_offline(self.model), self._severity(),
             lambda d: d.get("role") or KIND_NAMES.get(d["kind"], "Other"),
@@ -1517,7 +1576,7 @@ class MainWindow(QMainWindow):
             return
         result = offline.compare(design, self.model)
         dialog = offlinedialogs.CompareDialog(result, getattr(self, "pending_name", "The design"),
-                                              self, self.changes_allowed())
+                                              self, self.beta_on("routing"))
         dialog.exec()
         if dialog.choice == "apply":
             self.log_page.add([eventlog.entry("info", "Offline", "Sending the design's routing: "
@@ -1891,7 +1950,7 @@ class MainWindow(QMainWindow):
         if gear and d["kind"] != "network" and getattr(self.view.map.layout, "hubs", None) \
                 and any(getattr(h, "gear", None) for h in self.view.map.layout.hubs):
             move = menu.addMenu("Move Under")
-            for g in sorted(gear, key=lambda g: g["name"].lower()):
+            for g in sorted(gear, key=lambda g: natural_key(g["name"])):
                 act = move.addAction("%s  (%s)" % (g["name"], g.get("role") or "network"),
                                      lambda g=g: self.place(d, g))
                 act.setCheckable(True)
@@ -1901,7 +1960,7 @@ class MainWindow(QMainWindow):
                 move.addAction("Back to Where It Was Found", lambda: self.place(d, None))
         groups = self.groups()
         in_groups = menu.addMenu("Groups")
-        for name in sorted(groups, key=str.lower):
+        for name in sorted(groups, key=natural_key):
             act = in_groups.addAction(name, lambda on, name=name: self.set_in_group(name, d, on))
             act.setCheckable(True)
             act.setChecked(self.label_key(d) in groups[name])
@@ -2489,6 +2548,10 @@ class MainWindow(QMainWindow):
                     pass
             else:
                 prefs[key] = str(value)
+        # Before Beta had a box per feature, one "Allow changes to devices" covered them all.
+        if self.settings.value("pref_beta_routing") is None and \
+                self.settings.value("pref_allow_changes") in (True, "true", "1", 1):
+            prefs["beta_routing"] = prefs["beta_bridge"] = True
         return prefs
 
     def apply_prefs(self, values, initial=False):
@@ -2496,11 +2559,12 @@ class MainWindow(QMainWindow):
         old = dict(self.prefs)
         self.prefs.update(values)
         p = self.prefs
-        for key in ("startup", "auto_rescan", "text_size", "blink", "tooltip_delay",
-                    "track_offline", "log_limit", "show_notes", "beta", "allow_changes",
-                    "confirm_changes"):
+        for key in ("startup", "auto_rescan", "card_width", "text_size", "blink", "tooltip_delay",
+                    "track_offline", "log_limit", "show_notes", "beta", "beta_routing",
+                    "beta_bridge", "confirm_changes"):
             self.settings.setValue("pref_" + key, p[key])
         app = QApplication.instance()
+        L.set_card_width(p["card_width"])
         # Text size: the app's font, from the size it started with.
         if not hasattr(MainWindow, "_base_font_size"):
             MainWindow._base_font_size = app.font().pointSizeF()
@@ -2516,11 +2580,14 @@ class MainWindow(QMainWindow):
             self.auto_timer.start(int(p["auto_rescan"]) * 1000)
         if not p["track_offline"] and self.offline:
             self.dismiss_offline()
-        self.act_bridge.setVisible(bool(p["beta"]))  # a beta feature
+        self.act_bridge.setVisible(self.beta_on("bridge"))  # beta features, each its own
+        self.act_cable.setVisible(bool(p["beta"]))
+        if self.model and old.get("beta") != p["beta"]:
+            self._apply_overlays()  # cable lengths come and go with Beta
         if self.bridge_window is not None:
-            if not p["beta"]:
+            if not self.beta_on("bridge"):
                 self.bridge_window.close()
-            self.bridge_window.set_network(self.model, self.changes_allowed())
+            self.bridge_window.set_network(self.model, self.beta_on("bridge"))
         if initial:
             return
         # The ones the menus also have: through their actions, so menus and Settings agree.
@@ -2536,16 +2603,18 @@ class MainWindow(QMainWindow):
             self.net_actions[p["network_view"]].setChecked(True)
         if p["workspace"] != self.settings.value("workspace", "Default"):
             self.use_workspace(p["workspace"])
+        if old.get("card_width") != p["card_width"] and self.model:
+            self._redraw()
         if self.model and (old.get("show_notes") != p["show_notes"] or
                            old.get("text_size") != p["text_size"]):
             self._fill_issues()
             self._fill_devices()
-        changed = [k for k in ("beta", "allow_changes") if old.get(k) != p[k]]
-        if changed:
+        was = bool(old.get("beta") and old.get("beta_routing"))
+        if was != self.changes_allowed():
             self.log_page.add([eventlog.entry(
-                "warning" if p["allow_changes"] else "info", "Settings",
-                "Changes to devices allowed (beta)" if p["allow_changes"] else
-                "Changes to devices off: the app only reads the network")])
+                "warning" if self.changes_allowed() else "info", "Settings",
+                "Routing changes on the network allowed (beta)" if self.changes_allowed()
+                else "Routing changes off: the app only reads the network's routing")])
             self._save_event_log()
 
     def prefs_now(self):
@@ -2564,7 +2633,7 @@ class MainWindow(QMainWindow):
             return
         self.apply_prefs(dialog.values())
         chosen = dialog.options()
-        if not self.changes_allowed():
+        if not self.prefs.get("beta"):
             chosen["cable_test"] = "off"  # it writes to the switches
         if all(self.options.get(k) == v for k, v in chosen.items()):
             return  # nothing about the scan changed: no need to scan again
@@ -2588,7 +2657,7 @@ class MainWindow(QMainWindow):
 
     def show_bridge(self):
         """The built-in Dante ↔ Milan bridge (Settings → Beta)."""
-        if not self.prefs.get("beta"):
+        if not self.beta_on("bridge"):
             return
         if self.bridge_window is None:
             self.bridge_window = bridgewindow.BridgeWindow(self)
@@ -2604,33 +2673,42 @@ class MainWindow(QMainWindow):
                 config = {"rate": max(set(rates), key=rates.count)} if rates else {}
             self.bridge_window.show_config(config)
         me = next((d for d in (self.model or {}).get("devices", []) if d["kind"] == "self"), {})
-        self.bridge_window.set_network(self.model, self.changes_allowed(), {
+        self.bridge_window.set_network(self.model, self.beta_on("bridge"), {
             "ip": _main_ip(me) if me else None,
             "mac": (me.get("macs") or [None])[0] if me else None})
         self.bridge_window.show()
         self.bridge_window.raise_()
         self.bridge_window.activateWindow()
 
+    def beta_on(self, feature):
+        """Whether a Beta feature is on: Settings → Beta, and that feature's own box there
+        ("routing": changing routing on the network; "bridge"; "cable": cable tests)."""
+        if not self.prefs.get("beta"):
+            return False
+        if feature == "cable":
+            return (self.options or {}).get("cable_test", "off") != "off"
+        return bool(self.prefs.get("beta_" + feature))
+
     def changes_allowed(self):
-        """Whether the app may change devices: Settings → Beta → Allow changes to devices.
-        (Flashing a device's lights is always allowed: it changes nothing.)"""
-        return bool(self.prefs.get("beta") and self.prefs.get("allow_changes"))
+        """Whether the app may change routing on the network (Settings → Beta → Change routing
+        on the network). Flashing a device's lights is always allowed: it changes nothing."""
+        return self.beta_on("routing")
 
     def _may_change(self, what):
         """True if `what` may be sent to the network now; if not, say why (once, with a way
         to Settings) and log it."""
         if not self.changes_allowed():
-            self.mode_label.setText("%s: changing devices is off (Settings → Beta)" % what)
-            self.log_page.add([eventlog.entry("info", "Settings", "Not sent (changing devices "
-                                              "is off): %s" % what)])
+            self.mode_label.setText("%s: routing changes are off (Settings → Beta)" % what)
+            self.log_page.add([eventlog.entry("info", "Settings", "Not sent (routing changes "
+                                              "are off): %s" % what)])
             self._save_event_log()
             if not getattr(self, "_told_locked", False):
                 self._told_locked = True
                 box = QMessageBox(QMessageBox.Information, APP_NAME,
-                                  "Changing devices is off.\n\n%s would change a device on "
-                                  "the network. Turn on Settings → Beta → Allow changes to "
-                                  "devices to do it, or work offline to change a design "
-                                  "instead." % what, QMessageBox.Close, self)
+                                  "Routing changes are off.\n\n%s would change a device "
+                                  "on the network. Turn on Settings → Beta → Change routing "
+                                  "on the network to do it, or work offline to change a "
+                                  "design instead." % what, QMessageBox.Close, self)
                 open_settings = box.addButton("Open Beta Settings", QMessageBox.AcceptRole)
                 box.exec()
                 if box.clickedButton() is open_settings:

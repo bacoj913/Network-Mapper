@@ -16,6 +16,7 @@ from PySide6.QtGui import QBrush, QColor, QFont
 from PySide6.QtWidgets import QAbstractItemView, QMenu, QTreeWidget, QTreeWidgetItem
 
 from . import theme
+from ..layout import natural_key
 from .widgets import Blinker, issue_lines
 
 KIND_ROLE = Qt.UserRole + 1  # "issue", "group", "device", "switch" or "section"
@@ -131,7 +132,7 @@ class Sidebar(QTreeWidget):
     def _fill_groups(self, groups):
         section = self.sections["groups"]
         section.setText(0, "GROUPS  (%d)" % len(groups))
-        for name in [ALL] + sorted(groups, key=str.lower):
+        for name in [ALL] + sorted(groups, key=natural_key):
             count = "" if name == ALL else "  (%d)" % len(groups[name])
             item = QTreeWidgetItem([name + count])
             item.setData(0, KIND_ROLE, "group")
@@ -151,13 +152,13 @@ class Sidebar(QTreeWidget):
         for d in devices:
             by_type.setdefault(category(d), []).append(d)
         section.setText(0, "DEVICES  (%d)" % len(devices))
-        for kind in sorted(by_type, key=str.lower):
+        for kind in sorted(by_type, key=natural_key):
             folder = QTreeWidgetItem(["%s  (%d)" % (kind, len(by_type[kind]))])
             folder.setData(0, KIND_ROLE, "section")
             folder.setData(0, ID_ROLE, "devices/" + kind)
             folder.setFlags(Qt.ItemIsEnabled)
             section.addChild(folder)
-            for d in sorted(by_type[kind], key=lambda d: d["name"].lower()):
+            for d in sorted(by_type[kind], key=lambda d: natural_key(d["name"])):
                 item = QTreeWidgetItem([d["name"]])
                 sev = severity.get(d["id"])
                 item.setIcon(0, self.dot_icon(theme.STATUS[sev] if sev else
@@ -177,14 +178,14 @@ class Sidebar(QTreeWidget):
         section = self.sections["switches"]
         gear = [d for d in model["devices"] if d["kind"] == "network"]
         section.setText(0, "SWITCHES AND ROUTERS  (%d)" % (len(model["switches"]) + len(gear)))
-        for s in sorted(model["switches"], key=lambda s: s["name"].lower()):
+        for s in sorted(model["switches"], key=lambda s: natural_key(s["name"])):
             item = QTreeWidgetItem([s["name"]])
             item.setIcon(0, self.dot_icon(theme.STATUS["switch"]))
             item.setToolTip(0, "%s  ·  %s  ·  ports and VLANs" % (s["name"], s.get("ip") or ""))
             item.setData(0, KIND_ROLE, "switch")
             item.setData(0, ID_ROLE, s["id"])
             section.addChild(item)
-        for d in sorted(gear, key=lambda d: d["name"].lower()):
+        for d in sorted(gear, key=lambda d: natural_key(d["name"])):
             item = QTreeWidgetItem([d["name"]])
             item.setIcon(0, self.dot_icon(theme.STATUS[theme.gear_color_key(d.get("role"))]))
             item.setToolTip(0, "%s  ·  %s" % (d["name"], d.get("role") or "Network device"))

@@ -51,6 +51,7 @@ class State:
         self.last_seen = time.monotonic()  # when the app window last asked for anything
         # Watching between scans (like Dante Controller's event log): see monitor.py.
         self.monitor = monitor.Monitor(lambda line: self.say(line))
+        self.switch_reads = []  # (IP, read community) of the switches the last scan read
 
     def say(self, line):
         out(line)
@@ -128,13 +129,23 @@ class State:
         self.say("Routing: %s" % action["text"])
         return action["text"]
 
+    def rates(self):
+        """Each switch port's traffic now: {switch IP: {port: [in bit/s, out bit/s]}} (the
+        demo's worked out from its routing)."""
+        if self.args.demo and self.model:
+            return monitor.demo_rates(self.model)
+        return self.monitor.rates()
+
     def _watch(self):
         """Keep listening between scans (heartbeats, clock, AVB), with this map's names."""
         try:
             interfaces = topology.pick_interfaces(self.args.interface)
             ips = [i.ip for i in interfaces if i.name != "default"] or None
             avb_interfaces = [i for i in interfaces if i.mac] if not self.args.no_avb else []
-            self.monitor.watch(self.model, ips, avb_interfaces)
+            # (IP, read community) of every switch the scan read, listed or found: their
+            # traffic, every few seconds.
+            switches = list(self.switch_reads)
+            self.monitor.watch(self.model, ips, avb_interfaces, switches)
         except Exception as err:  # watching is extra: never let it spoil a scan
             self.say("Watching: %s" % err)
 
@@ -168,7 +179,11 @@ class State:
                     secondary=getattr(self.args, "secondary", None),
                     cable_test=getattr(self.args, "cable_test", "off"),
                     write_community=getattr(self.args, "write_community", None) or "private",
-                    device_logins=getattr(self.args, "logins", None) or [])
+                    device_logins=getattr(self.args, "logins", None) or [],
+                    find_switches=not getattr(self.args, "no_find_switches", False),
+                    read_community=getattr(self.args, "read_community", None) or "public")
+            self.switch_reads = [(s["ip"], s.get("community") or "public")
+                                 for s in raw.get("switches", []) if s.get("ip")]
             self.model = topology.build(raw)
             self.say("Map ready: %d devices, %d switches, %d flows, %d issues" % (
                 len(self.model["devices"]), len(self.model["switches"]),
@@ -221,7 +236,8 @@ def make_handler(state, token=None):
                 except ValueError:
                     since = 0
                 self._json({"app": APP_ID, "scanning": state.scanning, "model": state.model,
-                            "log": state.log[-200:], "events": state.monitor.events(since)})
+                            "log": state.log[-200:], "events": state.monitor.events(since),
+                            "rates": state.rates()})
             else:
                 self._send(404, b"not found", "text/plain")
 
@@ -270,7 +286,8 @@ def options_from(args):
             "duration": args.duration, "unica_user": args.unica_user,
             "unica_password": args.unica_password, "unica_state": not args.no_unica_state,
             "avb": not args.no_avb, "sweep": not args.no_sweep, "demo": args.demo,
-            "load": args.load}
+            "load": args.load, "find_switches": not args.no_find_switches,
+            "read_community": args.read_community}
 
 
 def main(argv=None):
@@ -287,6 +304,11 @@ def main(argv=None):
     parser.add_argument("--switch", action="append", default=[],
                         help="managed switch to read over SNMP v2c: IP or IP@community. "
                         "Repeat for each switch")
+    parser.add_argument("--no-find-switches", action="store_true",
+                        help="read only the --switch ones, instead of asking every address "
+                        "found whether it's a switch")
+    parser.add_argument("--read-community", default="public",
+                        help="the SNMP read community switches are found with (and public)")
     parser.add_argument("--duration", type=float, default=4.0,
                         help="seconds to listen for devices and clocks (default 4)")
     parser.add_argument("--unica-user", default="powersoft")

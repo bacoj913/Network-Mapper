@@ -121,12 +121,54 @@ def _browse_all(interface, duration, log):
     return mdns.browse_cache(duration, ip, services, log, cache=cache)
 
 
+def _find_switches(raw, named, device_logins, write_community, cable_test, mdns_hosts, log,
+                   pool, read_community="public"):
+    """The switches nobody listed: every address this computer knows of (the ARP table after
+    the sweep, mDNS, the routers) asked over SNMP with the read communities the app has, then
+    the neighbours those switches see over LLDP. Each one found is read like a listed one."""
+    communities = [read_community, "public"] + [c for _, c in (h.partition("@")[::2] for h in named) if c] + [
+        login.get("user") for login in device_logins or []
+        if login.get("kind") == "snmp" and login.get("user")]
+    communities = list(dict.fromkeys(communities))
+    done = {h.partition("@")[0] for h in named} | set(raw["switch_errors"])
+    candidates = list(arp_table()) + [ip for h in mdns_hosts.values() for ip in h["ips"]]
+    gateways = list(raw.get("gateways") or [])
+    found_names = []
+    for _round in range(2):  # the addresses found, then what their LLDP neighbours say
+        todo = [ip for ip in dict.fromkeys(gateways + candidates) if ip not in done]
+        if not todo:
+            break
+        done.update(todo)
+        found = snmp.find_switches(todo, communities, gateways=gateways)
+        futures = {}
+        for host, community in found:
+            read, write = logins.credentials(device_logins, "snmp", host, community,
+                                             write_community)
+            futures[host] = pool.submit(_read_switch, snmp.SnmpClient(host, read), log,
+                                        cable_test, write)
+        candidates = []
+        for host, future in futures.items():
+            try:
+                switch = future.result()
+            except (snmp.SnmpError, OSError):
+                continue  # answered the probe, not the read: leave it off the map
+            switch["community"] = dict(found)[host]
+            raw["switches"].append(switch)
+            found_names.append(switch["name"])
+            candidates += [a for n in switch.get("lldp", []) for a in n.get("addresses", [])]
+    raw["found_switches"] = found_names
+    log("  Switches found on their own (SNMP): %d%s" % (
+        len(found_names), " (%s)" % ", ".join(found_names[:6]) if found_names else
+        " (none answered SNMP with community %s)" % " / ".join(communities)))
+
+
 def scan(interface_ip=None, switches=(), duration=4.0, unica_user="powersoft",
          unica_password="powersoft", read_unica_state=True, find_avb=True, sweep=True,
          log=print, secondary=None, cable_test="off", write_community="private",
-         device_logins=()):
+         device_logins=(), find_switches=True, read_community="public"):
     """Discover everything and return the raw results for build(). `device_logins`: logins for
-    particular devices (see logins.py), over the defaults given."""
+    particular devices (see logins.py), over the defaults given. `find_switches`: ask every
+    address found whether it's a switch (SNMP), besides the `switches` named."""
     started = time.time()
     ifaces = pick_interfaces(interface_ip)
     ips = [i.ip for i in ifaces if i.name != "default"] or None
@@ -149,11 +191,13 @@ def scan(interface_ip=None, switches=(), duration=4.0, unica_user="powersoft",
         f_sweep = pool.submit(hosts.sweep, ifaces) if sweep else None
         f_ssdp = pool.submit(naming.ssdp, ips, min(duration, 3.0))
         f_switches = {}
+        host_communities = {}
         for entry in switches:
             host, _, community = entry.partition("@")
             read, write = logins.credentials(device_logins, "snmp", host, community or "public",
                                              write_community)
             client = snmp.SnmpClient(host, community or read)
+            host_communities[host] = community or read
             f_switches[host] = pool.submit(_read_switch, client, log, cable_test, write)
 
         caches = [f.result() for f in f_mdns]
@@ -217,12 +261,16 @@ def scan(interface_ip=None, switches=(), duration=4.0, unica_user="powersoft",
         raw["switch_errors"] = {}
         for host, future in f_switches.items():
             try:
-                raw["switches"].append(future.result())
+                raw["switches"].append(dict(future.result(), community=(
+                    host_communities.get(host))))
             except (snmp.SnmpError, OSError) as err:
                 raw["switch_errors"][host] = str(err)
                 log("  Switch %s: %s" % (host, err))
         if f_sweep:
             f_sweep.result()
+        if find_switches:
+            _find_switches(raw, switches, device_logins, write_community, cable_test,
+                           mdns_hosts, log, pool, read_community)
         raw["clock"] = f_ptp.result()
         try:
             raw["upnp"] = f_ssdp.result()

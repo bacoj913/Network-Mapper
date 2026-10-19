@@ -2,6 +2,7 @@
 links. Positions come from layout.py; this only draws them and handles the mouse."""
 
 import math
+import re
 
 from PySide6.QtCore import QEvent, QPoint, QPointF, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QBrush, QColor, QFont, QFontMetrics, QPainter, QPainterPath, QPen
@@ -165,6 +166,35 @@ class HubItem(QGraphicsItem):
                    Qt.AlignLeft | Qt.AlignVCenter, text)
 
 
+CONTROL_VLAN = re.compile(r"control|ctrl|\bctl\b|mgmt|manage", re.I)  # a control network
+
+
+def rate_text(down, up):
+    """"↓12 ↑3.4 Mb/s": a port's traffic in and out, in one unit."""
+    top = max(down, up)
+    unit, div = ("Gb/s", 1e9) if top >= 1e9 else ("Mb/s", 1e6) if top >= 1e6 else \
+        ("kb/s", 1e3)
+
+    def number(v):
+        x = v / div
+        return "0" if x < 0.05 else "%.0f" % x if x >= 10 else "%.1f" % x
+    return "↓%s ↑%s %s" % (number(down), number(up), unit)
+
+
+def cable_text(port):
+    """(text, fault?) for a port's cable test: ("49 m", False), ("short at 23 m", True)."""
+    cable = (port or {}).get("cable") or {}
+    status = cable.get("status")
+    if not status:
+        return None
+    if cable.get("min_m") is not None and status == "normal":
+        low, high = cable["min_m"], cable.get("max_m") or cable["min_m"]
+        return ("%d m" % round((low + high) / 2), False)
+    if cable.get("fault_m") is not None:
+        return ("%s at %d m" % (status, cable["fault_m"]), True)
+    return (status, status != "normal")
+
+
 class RowItem(QGraphicsItem):
     """One device in a switch node's list."""
 
@@ -177,6 +207,9 @@ class RowItem(QGraphicsItem):
         self.hover = False
         self.severity = severity
         self.attachment = attachment
+        self.traffic = None  # (down, up) bit/s, from the device's side (Map Overlays)
+        self.control = False  # on a control / management VLAN (its CTL tag)
+        self.cable = None  # cable_text(...), when Cable Lengths is on
         self.setZValue(3)
         port = ""
         if attachment:
@@ -187,11 +220,58 @@ class RowItem(QGraphicsItem):
             tip_port += " · " + L.speed_text(attachment["speed"])
         if attachment and attachment.get("in_errors"):
             tip_port += " · %d input errors" % attachment["in_errors"]
-        self.setToolTip(device_tooltip(device, tip_port, issues))
+        self.base_tip = device_tooltip(device, tip_port, issues)
+        self.setToolTip(self.base_tip)
         if severity in ("error", "warning"):  # its light flashes, with every other
             Blinker.shared().tick.connect(self._blink)
         self.setAcceptHoverEvents(True)
         self.setCursor(Qt.PointingHandCursor)
+
+    def needed_width(self):
+        """The width this row needs to show everything with its whole name (for Settings >
+        Map > Card width: Fit everything). Traffic is counted at its widest, so the cards
+        don't change size as the numbers do."""
+        d = self.device
+        f = QFont()
+        f.setPixelSize(12)
+        fm = QFontMetrics(f)
+        small = QFont(f)
+        small.setPixelSize(10)
+        sfm = QFontMetrics(small)
+        tag_font = QFont(f)
+        tag_font.setPixelSize(9)
+        tag_font.setBold(True)
+        tfm = QFontMetrics(tag_font)
+        width = 16 + fm.horizontalAdvance(d["name"]) + 6 + 8
+        if self.port_text:
+            width += fm.horizontalAdvance(self.port_text) + 8
+        if self.cable:
+            width += sfm.horizontalAdvance(self.cable[0]) + 5
+        if self.traffic:
+            width += sfm.horizontalAdvance("↓000 ↑000 Mb/s") + 8
+        width += 12 if self.severity in ("error", "warning") else 0
+        width += 12 if d.get("unica") else 0
+        width += 14 if (d.get("clock") or {}).get("role") == "leader" else 0
+        width += sum(tfm.horizontalAdvance(t) + 10 for t, _ in self.tags()) + 2
+        return width
+
+    def tags(self):
+        """The little tags left of the port: NEW (a virtual device), D (Dante), M or AVB
+        (Milan / AVB), CTL (on a control network), or the network gear's kind."""
+        d, c = self.device, self.c
+        if d.get("virtual"):
+            return [("NEW", c["info"])]
+        if d["kind"] == "network":
+            return [(ROLE_TAGS.get(d.get("role"), "Net"), c[theme.gear_color_key(
+                d.get("role"))])]
+        out = []
+        if d.get("dante") or "Dante" in (d.get("protocols") or []):
+            out.append(("D", c["dante"]))
+        if any(x in ("Milan", "AVB") for x in d.get("protocols") or []):
+            out.append(("M" if "Milan" in d["protocols"] else "AVB", c["avb"]))
+        if self.control:
+            out.append(("CTL", c["muted"]))
+        return out
 
     def _blink(self, _on):
         try:
@@ -255,6 +335,15 @@ class RowItem(QGraphicsItem):
         f.setPixelSize(12)
         p.setFont(f)
         fm = QFontMetrics(f)
+        # Everything is drawn; a long name is shortened to the room left (Settings > Map >
+        # Card width: Fit everything makes the cards wide enough for all of it).
+        small = QFont(f)
+        small.setPixelSize(10)
+        tags = self.tags()
+        tag_font = QFont(f)
+        tag_font.setPixelSize(9)
+        tag_font.setBold(True)
+        show_traffic, show_cable = bool(self.traffic), bool(self.cable)
         # Right side: port, then badges to its left.
         right = r.right() - 8
         if self.port_text:
@@ -264,11 +353,27 @@ class RowItem(QGraphicsItem):
                 port_color = c["error"]
             elif a.get("speed") and a["speed"] < GIGABIT:
                 port_color = c["warning"]
+            if show_cable:  # its cable, after the port: "Port 3 · 49 m"
+                cable, fault = self.cable
+                cw = QFontMetrics(small).horizontalAdvance(cable)
+                p.setFont(small)
+                p.setPen(c["error"] if fault else c["muted"])
+                p.drawText(QRectF(right - cw, r.y(), cw, r.height()), Qt.AlignVCenter, cable)
+                p.setFont(f)
+                right -= cw + 5
             text = fm.elidedText(self.port_text, Qt.ElideLeft, 52)
             w = fm.horizontalAdvance(text)
             p.setPen(port_color)
             p.drawText(QRectF(right - w, r.y(), w, r.height()), Qt.AlignVCenter, text)
             right -= w + 8
+        if show_traffic:  # its traffic: "↓12 ↑3.4 Mb/s", quiet, left of the port
+            text = rate_text(*self.traffic)
+            tw = QFontMetrics(small).horizontalAdvance(text)
+            p.setFont(small)
+            p.setPen(c["faint"])
+            p.drawText(QRectF(right - tw, r.y(), tw, r.height()), Qt.AlignVCenter, text)
+            p.setFont(f)
+            right -= tw + 8
         p.setRenderHint(QPainter.Antialiasing)
         if self.severity in ("error", "warning"):
             p.setBrush(self._light())
@@ -288,18 +393,8 @@ class RowItem(QGraphicsItem):
             p.setPen(c["leader"])
             p.drawText(QRectF(right - 12, r.y(), 12, r.height()), Qt.AlignCenter, "★")
             right -= 14
-        tag = None
-        if d.get("virtual"):  # added offline: not on the network yet
-            tag, color = "NEW", c["info"]
-        elif any(x in ("Milan", "AVB") for x in d.get("protocols") or []):
-            tag, color = ("M" if "Milan" in d["protocols"] else "AVB"), c["avb"]
-        elif d["kind"] == "network":
-            tag, color = ROLE_TAGS.get(d.get("role"), "Net"), c[theme.gear_color_key(
-                d.get("role"))]
-        if tag:
-            f2 = QFont(f)
-            f2.setPixelSize(9)
-            f2.setBold(True)
+        f2 = tag_font
+        for tag, color in reversed(tags):  # drawn right to left
             p.setFont(f2)
             w = QFontMetrics(f2).horizontalAdvance(tag) + 6
             box = QRectF(right - w, r.center().y() - 7, w, 14)
@@ -309,7 +404,8 @@ class RowItem(QGraphicsItem):
             p.setPen(color)
             p.drawText(box, Qt.AlignCenter, tag)
             p.setFont(f)
-            right -= w + 6
+            right -= w + 4
+        right -= 2
         # Name.
         left = r.x() + 16
         p.setPen(c["text"])  # every name readable; the grey stripe marks the non-audio ones
@@ -344,8 +440,58 @@ class MapScene(QGraphicsScene):
         if not model:
             self.layout = None
             return
+        self.links = {}  # (Map Overlays: the classic map labels no switch links)
+        self.ports = {(sw["id"], str(key)): port for sw in model.get("switches", [])
+                      for key, port in (sw.get("ports") or {}).items()}  # (cable tests)
         classicview.draw(self, model, colors, show_other=show_other, show_labels=show_labels,
                          show_flows=show_flows)
+
+    def set_overlays(self, rates, traffic=True, load=True, cable=False):
+        """Map Overlays, on the map as drawn (nothing laid out again): each device's traffic
+        and cable, and each switch link's traffic (in its label) and load (its colour).
+        `rates`: {switch id: {port: [in bit/s, out bit/s]}}, as the switches count them."""
+        for row in self.rows.values():
+            a = row.attachment or {}
+            r = (rates.get(a.get("switch")) or {}).get(str(a.get("if")))
+            row.traffic = (r[1], r[0]) if traffic and r else None  # out of the switch: down
+            port = getattr(self, "ports", {}).get((a.get("switch"), str(a.get("if"))))
+            row.cable = cable_text(port) if cable and port else None
+            extra = []  # all of it on hover, whatever fits on the row
+            if row.traffic:
+                extra.append("Traffic: %s" % rate_text(*row.traffic))
+            if row.cable:
+                extra.append("Cable: %s" % row.cable[0])
+            if row.control:
+                extra.append("On a control network")
+            row.setToolTip(row.base_tip + "".join("<br>" + x for x in extra))
+            row.update()
+        colors = getattr(self, "colors", None)
+        for child, item in getattr(self, "links", {}).items():
+            line = item["line"]
+            link = line["link"]
+            parent = line.get("parent")
+            end = next((e for e in (link.get("a"), link.get("b"))
+                        if e and e.get("switch") == parent), None)
+            r = (rates.get(parent) or {}).get(str(end.get("if"))) if end else None
+            color, width = item["color"], item["width"]
+            if load and r and link.get("speed") and colors:
+                used = max(r) / (link["speed"] * 1e6)
+                if used >= 0.8:
+                    color, width = colors["error"], width + 1.2
+                elif used >= 0.5:
+                    color, width = colors["warning"], width + 0.6
+            for path in item["paths"]:
+                pen = path.pen()
+                pen.setColor(color)
+                pen.setWidthF(width)
+                path.setPen(pen)
+            if item["label"] is not None:
+                text = item.get("text", "")
+                if traffic and r:  # out of the upper switch: down, towards this one
+                    text += "  ·  " + rate_text(r[1], r[0])
+                f = item["label"].font()
+                item["label"].setText(QFontMetrics(f).elidedText(
+                    text, Qt.ElideRight, int(item.get("max_width") or 400)))
 
     def highlight(self, device_id=None, related=(), hub_id=None):
         for i, row in self.rows.items():

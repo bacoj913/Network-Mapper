@@ -46,8 +46,8 @@ def checks(config, model, allow_changes, raw_ok=None):
         return names.get(entry.get("device")) or names.get(entry.get("mac")) or \
             entry.get("ip") or entry.get("mac") or entry.get("grandmaster")
     out = []
-    out.append(_check("changes", "ok" if allow_changes else "blocked", "Changing devices allowed",
-                      "Settings → Beta → Allow changes to devices: the bridge sends streams and "
+    out.append(_check("changes", "ok" if allow_changes else "blocked", "Bridge turned on",
+                      "Settings → Beta → Dante ↔ Milan Bridge: the bridge sends streams and "
                       "announces itself on the network." if not allow_changes else
                       "The bridge may send streams and announce itself."))
     problems = config.problems()

@@ -259,6 +259,10 @@ def draw(scene, model, colors, show_other=True, show_labels=True, show_flows=Tru
         item.setPen(QPen(color, width, style, Qt.RoundCap))
         item.setZValue(0)
         scene.addItem(item)
+        if wire["kind"] == "trunk" and wire.get("link"):  # Map Overlays: its traffic and load
+            scene.links.setdefault(wire["child"], {"paths": [], "label": None, "line": wire,
+                                                   "color": color, "width": width}
+                                   )["paths"].append(item)
     for hub in lay.hubs:
         item = SwitchItem(hub, colors, model["issues"], model["links"], show_labels)
         scene.addItem(item)
@@ -282,6 +286,9 @@ def draw(scene, model, colors, show_other=True, show_labels=True, show_flows=Tru
             item.setPos(x, label["y"] - fm.ascent())
             item.setZValue(1)
             scene.addItem(item)
+            if label.get("kind") == "trunk" and label.get("child") in scene.links:
+                scene.links[label["child"]].update(label=item, text=label["text"],
+                                                   max_width=400)
     if show_flows:
         _draw_flows(scene, model, lay, colors)
     b = lay.bounds

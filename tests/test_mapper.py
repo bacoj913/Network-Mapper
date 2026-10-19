@@ -313,11 +313,16 @@ class FakeAgent:
                 error = self.on_set(oid, snmp.decode_value(vtag, vraw), community)
             elif community != b"public":
                 continue
-            elif pdu_type == snmp.GET:
-                value = dict(self.table).get(oid)
-                out.append(self._encode(oid, value) if value is not None else
-                           snmp.tlv(snmp.SEQUENCE, snmp.encode_oid(oid) +
-                                    snmp.tlv(snmp.NO_SUCH_OBJECT, b"")))
+            elif pdu_type == snmp.GET:  # every OID asked for, each answered or noSuchObject
+                o = 0
+                while o < len(vbs):
+                    _, vb, o = snmp.decode_tlv(vbs, o)
+                    _, oid_raw, _ = snmp.decode_tlv(vb, 0)
+                    oid = snmp.decode_oid(oid_raw)
+                    value = dict(self.table).get(oid)
+                    out.append(self._encode(oid, value) if value is not None else
+                               snmp.tlv(snmp.SEQUENCE, snmp.encode_oid(oid) +
+                                        snmp.tlv(snmp.NO_SUCH_OBJECT, b"")))
             else:
                 after = [kv for kv in self.table if self.key(kv[0]) > self.key(oid)]
                 count = int.from_bytes(reps, "big")
@@ -412,6 +417,27 @@ def m4250_table():
 
 
 class SnmpTest(unittest.TestCase):
+    def test_find_switches(self):
+        """Switches found by asking: one with bridge ports is; one without isn't, unless it's
+        the router; a host that doesn't answer (or not to these communities) isn't."""
+        switch = FakeAgent(dict(switch_table(), **{snmp.BRIDGE_NUM_PORTS: 3}))
+        router = FakeAgent({snmp.SYS_NAME: b"Router"})
+        try:
+            self.assertEqual(snmp.probe("127.0.0.1", ("private", "public"), 0.3, switch.port),
+                             ("public", "SW-FOH", 3))
+            self.assertIsNone(snmp.probe("127.0.0.1", ("private",), 0.3, switch.port))
+            self.assertEqual(snmp.probe("127.0.0.1", ("public",), 0.3, router.port)[2], 0)
+            self.assertEqual(snmp.find_switches(["127.0.0.1"], ("public",), timeout=0.3,
+                                                port=switch.port), [("127.0.0.1", "public")])
+            self.assertEqual(snmp.find_switches(["127.0.0.1"], ("public",), timeout=0.3,
+                                                port=router.port), [])
+            self.assertEqual(snmp.find_switches([], ("public",), gateways=["127.0.0.1"],
+                                                timeout=0.3, port=router.port),
+                             [("127.0.0.1", "public")])
+        finally:
+            switch.close()
+            router.close()
+
     def test_oid_round_trip(self):
         for oid in ("1.3.6.1.2.1.1.5.0", "1.0.8802.1.1.2.1.4.1.1.9", "1.3.6.1.4.1.99999.300"):
             _, raw, _ = snmp.decode_tlv(snmp.encode_oid(oid))
