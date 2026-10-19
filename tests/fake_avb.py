@@ -7,6 +7,9 @@ import threading
 from dante_mapper import avb
 
 
+
+STRINGS_BASE = 2  # where the fake entity's STRINGS descriptors start
+
 class FakeEntity:
     """Answers ADP discover, READ_DESCRIPTOR(ENTITY), GET_MILAN_INFO, SET_CONTROL,
     GET_COUNTERS and ACMP GET_RX_STATE like a Milan amplifier with 1 talker and 2 listener
@@ -62,16 +65,19 @@ class FakeEntity:
         return bytes(d)
 
     def descriptor(self, kind, index):
-        """ENTITY, the one LOCALE (its strings from STRINGS 0) and STRINGS 0; else None."""
+        """ENTITY, the one LOCALE (its strings from STRINGS 2) and STRINGS 2; else None. The
+        strings don't start at 0, so a reader that ignores the locale's base_strings misses
+        them."""
         if kind == avb.DESCRIPTOR_ENTITY:
             return self.entity_descriptor()
         if kind == avb.DESCRIPTOR_LOCALE and index == 0:
-            d = bytearray(70)
+            # Type and index (4), locale_identifier (64), number_of_strings, base_strings.
+            d = bytearray(72)
             d[0:2] = struct.pack(">H", kind)
             d[4:9] = b"en-US"
-            d[66:70] = struct.pack(">HH", 1, 0)  # 1 STRINGS descriptor, from index 0
+            d[68:72] = struct.pack(">HH", 1, STRINGS_BASE)
             return bytes(d)
-        if kind == avb.DESCRIPTOR_STRINGS and index == 0:
+        if kind == avb.DESCRIPTOR_STRINGS and index == STRINGS_BASE:
             d = bytearray(4 + 7 * 64)
             d[0:2] = struct.pack(">H", kind)
             for i, text in enumerate((self.vendor, self.model)):

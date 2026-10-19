@@ -1089,7 +1089,8 @@ class MainWindow(QMainWindow):
         self.search_count.setStyleSheet("color: %(muted)s; padding-right: 6px;" % c)
         # The map's zoom buttons: one rounded group, like the network switch.
         self.view.buttons.setStyleSheet(
-            "QFrame#zoom { border: 1px solid %(border)s; border-radius: 6px; background: %(panel)s; }"
+            "QFrame#zoom { border: 1px solid %(border)s; border-radius: 6px;"
+            " background: %(panel)s; }"
             "QToolButton { border: none; color: %(text)s; padding: 2px 8px; }"
             "QToolButton:hover { background: %(row_hover)s; border-radius: 4px; }" % c)
         for dock in (self.status_dock, self.details_dock):
@@ -1335,7 +1336,7 @@ class MainWindow(QMainWindow):
         for hop in hops:
             if hop["kind"] == "switch":
                 lines.append("%s: in %s, out %s" % (hop["name"], hop["in"] or "?",
-                                                     hop["out"] or "?"))
+                                                    hop["out"] or "?"))
             else:
                 lines.append(hop["name"])
         self.toolDone.emit(title, lines, True)
@@ -1677,8 +1678,11 @@ class MainWindow(QMainWindow):
         redundant = topology.has_secondary(self.model)
         columns = [c for c in DEVICE_COLUMNS if redundant or c != "Secondary"]
         m.setHorizontalHeaderLabels(columns)
+        for i, column in enumerate(columns):  # (set again with the headers, on every refill)
+            m.setHeaderData(i, Qt.Horizontal, DEVICE_COLUMN_TIPS[column], Qt.ToolTipRole)
         switches = {s["id"]: s["name"] for s in self.model["switches"]}
         severity = self._severity()
+        # Each device's errors and warnings, for its Status cell and tooltips.
         self.blinking_rows = []
         problems = {}
         for issue in self.model["issues"]:
@@ -1687,6 +1691,7 @@ class MainWindow(QMainWindow):
         for d in self.model["devices"]:
             if self.audio_only(d) or (self.group is not None and d["id"] not in self._group_now):
                 continue
+            # The values, column by column (a Powersoft amp's power from its own API).
             a = topology.primary_attachment(d)
             second = next((x for x in d["attachments"] if x.get("network") == "secondary"), None)
             clock = d.get("clock") or {}
@@ -1720,6 +1725,7 @@ class MainWindow(QMainWindow):
                     else "", _media_clock(d)) if x),
                 "Power": power,
             }
+            # The row: each cell knows its device (UserRole) and sorts naturally (SORT_ROLE).
             values = [by_column[c] for c in columns]
             row = []
             for v in values:
@@ -1730,6 +1736,28 @@ class MainWindow(QMainWindow):
                     item.setToolTip(v)  # all of it, if the column cuts it short
                 row.append(item)
             row[columns.index("IP")].setToolTip(", ".join(d.get("ips") or []))
+            # Short or coloured cells say what they mean.
+            cell_tips = {
+                "Clock": "%s%s" % (
+                    ("★ Leader: the PTP clock leader the other devices follow" if
+                     clock.get("role") == "leader" else "Follower: follows the clock leader")
+                    if clock else "",
+                    ("%sMedia clock %s" % ("; " if clock else "", _media_clock(d).lower()))
+                    if _media_clock(d) else ""),
+                "Power": {"On": "Powersoft amplifier: on",
+                          "Standby": "Powersoft amplifier: in standby (no sound)",
+                          "DMD": "Powersoft amplifier: its power is controlled by ArmoniaPlus's "
+                                 "Dynamic Music Distribution (DMD)"}.get(power, ""),
+                "Channels": ("%s transmit × %s receive channels"
+                             % (d["tx_count"], d["rx_count"]))
+                if d.get("tx_count") is not None else "",
+                "Secondary": "Heard on the secondary network; its switch port there isn't "
+                             "known" if by_column["Secondary"] == "seen" else "",
+                "Status": "No errors or warnings" if status == "OK" else "",
+            }
+            for column, tip in cell_tips.items():
+                if tip and column in columns:
+                    row[columns.index(column)].setToolTip(tip)
             sev = severity.get(d["id"])
             if sev:
                 row[0].setIcon(dot_icon(theme.STATUS[sev]))
@@ -1742,8 +1770,8 @@ class MainWindow(QMainWindow):
             if mine:
                 row[1].setToolTip(issue_lines(mine))
                 row[0].setToolTip("<b>%s</b><br>%s" % (html.escape(d["name"]),
-                                                      issue_lines(mine)))
-            if sev:  # the Status light flashes, with every other
+                                                       issue_lines(mine)))
+            if sev:  # the Status light flashes, with every other (see _blink_rows)
                 self.blinking_rows.append((row, theme.STATUS[sev]))
             m.appendRow(row)
         self.devices_table.resizeColumnsToContents()
@@ -2128,8 +2156,8 @@ class MainWindow(QMainWindow):
             for change in todo:
                 self.route(*change)
             return
-        if not self._may_change("%d routing change%s" % (len(todo),
-                                                          "" if len(todo) == 1 else "s")):
+        if not self._may_change("%d routing change%s" % (
+                len(todo), "" if len(todo) == 1 else "s")):
             return
 
         def work():
@@ -2432,11 +2460,13 @@ class MainWindow(QMainWindow):
             return
         self.select("device", device_id)
         menu = QMenu(self)
+        # Its name, and its lights.
         menu.addAction("Rename…", lambda: self.rename(device_id))
         if d.get("original_name"):
             menu.addAction("Back to “%s”" % d["original_name"], lambda: self.set_label(d, ""))
         flash = menu.addAction("Flash Front Panel", self.flash)
         flash.setEnabled(bool(d.get("identify")))
+        # Network Tools, on this device.
         tools = menu.addMenu("Network Tools")
         for text, kind in (("Ping", "ping"), ("Traceroute", "traceroute"),
                            ("Look Up Name", "lookup")):
@@ -2444,6 +2474,7 @@ class MainWindow(QMainWindow):
             act.setEnabled(bool(d.get("ips")))
         tools.addSeparator()
         tools.addAction("Trace Path To…", lambda: self.trace_path(device_id))
+        # Move Under: draw it under a router / access point / unmanaged switch on the map.
         gear = [g for g in self.model["devices"] if g["kind"] == "network" and g["id"] != d["id"]]
         if gear and d["kind"] != "network":
             move = menu.addMenu("Move Under")
@@ -2455,6 +2486,7 @@ class MainWindow(QMainWindow):
             if d.get("placed_under"):
                 move.addSeparator()
                 move.addAction("Back to Where It Was Found", lambda: self.place(d, None))
+        # Groups: ticked for the ones it's in.
         groups = self.groups()
         in_groups = menu.addMenu("Groups")
         for name in sorted(groups, key=natural_key):
@@ -2464,6 +2496,7 @@ class MainWindow(QMainWindow):
         if groups:
             in_groups.addSeparator()
         in_groups.addAction("New Group with This Device…", lambda: self.new_group([d["id"]]))
+        # Copy, and its web pages.
         menu.addSeparator()
         menu.addAction("Copy Name", lambda: self._copy(d["name"]))
         ips, macs = d.get("ips") or [], d.get("macs") or []
@@ -2477,6 +2510,7 @@ class MainWindow(QMainWindow):
             menu.addSeparator()
             for ip in ips:
                 menu.addAction("Open Web Page (%s)" % ip, lambda ip=ip: self._open_web(ip))
+        # Where else to see it.
         menu.addSeparator()
         on_map = menu.addAction("Show on Map", lambda: self.show_on_map(device_id))
         on_map.setEnabled(device_id in self.view.map.rows or device_id in self.view.map.hubs)
@@ -2783,13 +2817,13 @@ class MainWindow(QMainWindow):
         if name:
             menu.addSeparator()
             menu.addAction("Show “%s”" % name, lambda: (setattr(self.sidebar, "group", name),
-                                                       self.use_group(name)))
+                                                        self.use_group(name)))
             menu.addAction("Rename…", lambda: self.rename_group(name))
             menu.addAction("Delete Group", lambda: self.delete_group(name))
         if self.group:
             menu.addSeparator()
             menu.addAction("Show All Devices", lambda: (setattr(self.sidebar, "group", None),
-                                                       self.use_group(None)))
+                                                        self.use_group(None)))
         menu.exec(pos)
 
     def audio_only(self, device):
@@ -2845,6 +2879,7 @@ class MainWindow(QMainWindow):
         if hasattr(self, "page_buttons"):
             self.page_buttons[index].setChecked(True)
             self.search_field.setPlaceholderText(PLACEHOLDERS[PAGES[index]])
+            self.search_field.setToolTip(SEARCH_TIPS[PAGES[index]])
             self._search_changed(self.search_field.text())
 
     def _search_changed(self, text):
@@ -3062,7 +3097,7 @@ class MainWindow(QMainWindow):
         for f in avb_in:
             html += "<h4>AVB streams in</h4>" + "<br>".join(
                 "%s ← %s %s · %s" % (esc(c["rx"]), esc(f["tx_name"]), esc(c["tx"]),
-                                    esc(c["status"])) for c in f["channels"])
+                                     esc(c["status"])) for c in f["channels"])
         return html
 
     def _hub_html(self, hub_id):
@@ -3526,7 +3561,7 @@ class MainWindow(QMainWindow):
             row = widget.currentIndex().row()
             model = widget.model()
             self._copy("\t".join(str(model.index(row, c).data() or "")
-                                  for c in range(model.columnCount())))
+                                 for c in range(model.columnCount())))
         elif command == "copy" and self.selected and self.selected[0] == "device":
             d = self._device(self.selected[1])
             if d:
@@ -3580,8 +3615,8 @@ class MainWindow(QMainWindow):
         """Export a table (or, name None, every table as a workbook): Excel or CSV."""
         if not self.model:
             return
-        stamp = time.strftime("%Y-%m-%d", time.localtime(self.model.get("generated") or
-                                                        time.time()))
+        stamp = time.strftime("%Y-%m-%d", time.localtime(self.model.get("generated")
+                                                         or time.time()))
         base = (name or "network").lower().replace(" ", "-")
         filters = "Excel workbooks (*.xlsx)" if name is None else \
             "Excel workbooks (*.xlsx);;CSV files (*.csv)"
@@ -3616,7 +3651,7 @@ class MainWindow(QMainWindow):
             return None
         rows = sum(len(t[1]) for _, t in sheets)
         message = "Exported %s (%d rows) to %s" % (name or "everything", rows,
-                                                    os.path.basename(path))
+                                                   os.path.basename(path))
         self.mode_label.setText(message)
         self.log_page.add([eventlog.entry("info", "Export", message)])
         self._save_event_log()
@@ -3626,8 +3661,8 @@ class MainWindow(QMainWindow):
         """File → Export → Network Report: ask where, then write the PDF."""
         if not self.model:
             return
-        stamp = time.strftime("%Y-%m-%d", time.localtime(self.model.get("generated") or
-                                                        time.time()))
+        stamp = time.strftime("%Y-%m-%d", time.localtime(self.model.get("generated")
+                                                         or time.time()))
         path, _ = QFileDialog.getSaveFileName(self, "Export Network Report",
                                               "network-report-%s.pdf" % stamp,
                                               "PDF documents (*.pdf)")
@@ -3712,8 +3747,8 @@ class MainWindow(QMainWindow):
     def about(self):
         """Help → About: the app's name and version."""
         QMessageBox.about(self, APP_NAME, "<b>%s %s</b><p>Maps Dante, AVB and Milan networks: "
-                          "switches, devices, clocks and audio flows.</p>" % (APP_NAME,
-                                                                             __version__))
+                          "switches, devices, clocks and audio flows.</p>"
+                          % (APP_NAME, __version__))
 
     def closeEvent(self, event):
         """Stop the background watchers, remember the window's layout, close the scanner."""

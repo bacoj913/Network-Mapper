@@ -82,7 +82,7 @@ class RoutingModel(QAbstractTableModel):
             self.names.setdefault(flow["rx"], flow["rx_name"])
             for ch in flow["channels"]:
                 self.links[(flow["rx"], ch["rx"], flow["tx"], ch["tx"])] = (
-                    "%s ← %s %s: %s" % (ch["rx"], flow["tx_name"], ch["tx"], ch["status"]),
+                    "%s ← %s@%s: %s" % (ch["rx"], ch["tx"], flow["tx_name"], ch["status"]),
                     ch["severity"], ch["status"])
                 self.extra_tx.setdefault(flow["tx"], set()).add(ch["tx"])
                 self.extra_rx.setdefault(flow["rx"], set()).add(ch["rx"])
@@ -235,27 +235,35 @@ class RoutingModel(QAbstractTableModel):
         return None
 
     def _cell_tip(self, row, col):
-        """A crosspoint's hover text: what's routed there and how it's doing, what the mark's
-        colour means, and what a click does."""
-        count, _, tips = self.cell(row, col)
+        """A crosspoint's hover text, like Dante Controller's: "In 1@AMP-SUB ← L@FOH" over
+        its status; where two devices meet, how many channels and the worst problem."""
+        count, worst, tips = self.cell(row, col)
         rx_dev, rx_ch = self.rows[row]
         tx_dev, tx_ch = self.cols[col]
         rx_name, tx_name = self.names.get(rx_dev, rx_dev), self.names.get(tx_dev, tx_dev)
-        unit = "stream" if self.domain == "avb" else "channel"
         if rx_ch is not None and tx_ch is not None:  # one channel meets another
-            if not count:
-                return "%s %s ← %s %s\nClick to connect them." % (rx_name, rx_ch, tx_name,
-                                                                  tx_ch)
-            return "\n".join(tips) + "\nTick: green when the audio flows, amber for a " \
-                "warning, red when it fails. Click to disconnect."
+            status = self.links.get((rx_dev, rx_ch, tx_dev, tx_ch), (None, None, None))[2]
+            return "%s@%s ← %s@%s\n%s" % (rx_ch, rx_name, tx_ch, tx_name,
+                                          status or "Not connected")
         if not count:
-            return "Nothing routed from %s to %s. Click a device's name to open it into " \
-                "its %ss, then click where two %ss meet to connect them." % (
-                    tx_name, rx_name, unit, unit)
-        head = "%s ← %s\n" % (rx_name, tx_name)
-        return head + "\n".join(tips[:12]) + ("\n…" if len(tips) > 12 else "") + \
-            "\nThe dot sums up every %s routed between them, in the worst one's colour. " \
-            "Click for the flow's details." % unit
+            return None
+        unit = "stream" if self.domain == "avb" else "channel"
+        lines = ["%s ← %s" % (rx_name, tx_name),
+                 "%d %s%s" % (count, unit, "" if count == 1 else "s")]
+        problems = [t for t, (_, severity, _) in zip(tips, self._cell_links(row, col))
+                    if RANK.get(severity, 2) >= RANK["warning"]]
+        if problems:
+            lines.append(problems[0] + (" (+%d more)" % (len(problems) - 1)
+                                        if len(problems) > 1 else ""))
+        return "\n".join(lines)
+
+    def _cell_links(self, row, col):
+        """The links counted at a crosspoint, in the same order cell() lists them."""
+        rx_dev, rx_ch = self.rows[row]
+        tx_dev, tx_ch = self.cols[col]
+        return [value for (r_dev, r_ch, t_dev, t_ch), value in self.links.items()
+                if r_dev == rx_dev and t_dev == tx_dev and (rx_ch is None or r_ch == rx_ch)
+                and (tx_ch is None or t_ch == tx_ch)]
 
     def headerData(self, section, orientation, role=Qt.DisplayRole):
         """A row or column heading: its text (a device's with ▾ open or ▸ closed), font, colour
@@ -283,30 +291,17 @@ class RoutingModel(QAbstractTableModel):
             if role == STATUS_ROLE:
                 return self.rx_status(dev, channel) if channel is not None else None
             head = self._header_tip(orientation, dev, channel, opened)
-            if lines:
-                head += "\nIn red or amber: a subscription here has an error or a warning:"
-            return head + ("\n" + "\n".join(lines[:12]) if lines else "")
+            more = "\n…" if len(lines) > 3 else ""
+            return head + ("\n" + "\n".join(lines[:3]) + more if lines else "")
         if role == Qt.ToolTipRole:
             return self._header_tip(orientation, dev, channel, opened)
         return None
 
     def _header_tip(self, orientation, dev, channel, opened):
-        """A row or column heading's hover text: which device (or channel) it is, which way
-        its audio goes, and what a click on a device's name does."""
+        """A row or column heading's hover text: the device's name, or "In 1@AMP-SUB" for a
+        channel."""
         name = self.names.get(dev, dev)
-        unit = "stream" if self.domain == "avb" else "channel"
-        if orientation == Qt.Horizontal:
-            side = "talker" if self.domain == "avb" else "transmitter"
-        else:
-            side = "listener" if self.domain == "avb" else "receiver"
-        if channel is None:
-            return "%s (%s): click to %s its %ss." % (name, side, "hide" if opened else "show",
-                                                      unit)
-        if orientation == Qt.Horizontal:
-            return "%s %s: a transmit %s. Its column's ticks are the receive %ss taking " \
-                "audio from it." % (name, channel, unit, unit)
-        return "%s %s: a receive %s. A tick along its row shows what it takes audio from." % (
-            name, channel, unit)
+        return name if channel is None else "%s@%s" % (channel, name)
 
 
 class MarkDelegate(QStyledItemDelegate):
@@ -441,14 +436,9 @@ class CornerLabels(QWidget):
         """The corner labels over the grid `view`'s corner."""
         super().__init__(view)
         self.view = view
-        # Not see-through to the mouse, so it can show its key on hover (a click on it does
-        # nothing either way: the grid's own corner button is off).
-        self.setToolTip(
-            "Transmitters (talkers) across the top, receivers (listeners) down the side. A "
-            "tick where a receive channel meets a transmit channel: green when the audio "
-            "flows, amber for a warning, red when it fails. A dot where two devices' own rows "
-            "meet sums up everything routed between them. Click a device's name to open or "
-            "close it; click a crosspoint to connect or disconnect.")
+        # Not see-through to the mouse, so it can show its colour key on hover (a click on
+        # it does nothing either way: the grid's own corner button is off).
+        self.setToolTip("✓ green: OK · amber: warning · red: failed")
 
     def paintEvent(self, _event):
         """Draw the corner: "Transmitters →" at the top right, "↓ Receivers" at the bottom
@@ -536,11 +526,8 @@ class RoutingPage(QWidget):
         super().__init__()
         self.view = view
         bar = PageBar()
-        self.domain = Segmented((
-            ("Dante", "The Dante routing grid: transmit channels across, receive channels "
-                      "down (greyed out when the scan found no Dante devices)"),
-            ("Milan / AVB", "The Milan / AVB grid: talkers' streams out across, listeners' "
-                            "streams in down (greyed out when the scan found none)")))
+        self.domain = Segmented((("Dante", "Dante transmitters and receivers"),
+                                 ("Milan / AVB", "Milan and AVB talkers and listeners")))
         self.domain.changed.connect(
             lambda i: (view.set_domain(("dante", "avb")[i]), self._update()))
         bar.row.addWidget(self.domain)

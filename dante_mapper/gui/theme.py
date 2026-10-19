@@ -47,6 +47,8 @@ STATUS = dict(NORMAL)  # the colours in use now (set_mode changes them in place)
 MODE = {"dark": True, "colorblind": False, "vibrant": True}
 READABLE = 4.5  # the contrast every status colour keeps with its theme's backgrounds
 KEEP = ("error", "warning")  # left exactly as they are (outside colour-blind mode)
+# Hover popups, the same in both themes: small white text on dark teal, like Dante Controller.
+TOOLTIP = {"background": "#1d6f6c", "text": "#ffffff", "border": "#14504e"}
 
 
 def luminance(color):
@@ -172,8 +174,8 @@ def palette(dark):
     p.setColor(QPalette.WindowText, c["text"])
     p.setColor(QPalette.Base, c["base"])
     p.setColor(QPalette.AlternateBase, c["alt"])
-    p.setColor(QPalette.ToolTipBase, c["panel"])
-    p.setColor(QPalette.ToolTipText, c["text"])
+    p.setColor(QPalette.ToolTipBase, QColor(TOOLTIP["background"]))
+    p.setColor(QPalette.ToolTipText, QColor(TOOLTIP["text"]))
     p.setColor(QPalette.Text, c["text"])
     p.setColor(QPalette.Button, c["panel"])
     p.setColor(QPalette.ButtonText, c["text"])
@@ -195,8 +197,8 @@ def stylesheet(c):
 QWidget { color: %(text)s; }
 QMainWindow, QDialog { background: %(window)s; }
 QMainWindow::separator { background: %(border)s; width: 1px; height: 1px; }
-QToolTip { background: %(panel)s; color: %(text)s; border: 1px solid %(border)s;
-           border-radius: 6px; padding: 4px 6px; }
+QToolTip { background: %(tip_bg)s; color: %(tip_text)s; border: 1px solid %(tip_border)s;
+           border-radius: 3px; padding: 3px 6px; font-size: 12px; font-weight: normal; }
 
 QPushButton { background: %(panel)s; border: 1px solid %(border)s; border-radius: 6px;
               padding: 4px 14px; min-height: 18px; }
@@ -294,4 +296,6 @@ QCheckBox:disabled, QLabel:disabled { color: %(faint)s; }
 QLabel#emptyTitle { color: %(text)s; font-size: 17px; font-weight: 600; }
 QLabel#emptyDetail { color: %(muted)s; }
 """ % dict(c, down_arrow=icons.image_file("down", c["muted"]),
-           up_arrow=icons.image_file("up", c["muted"]))
+           up_arrow=icons.image_file("up", c["muted"]),
+           tip_bg=TOOLTIP["background"], tip_text=TOOLTIP["text"],
+           tip_border=TOOLTIP["border"])

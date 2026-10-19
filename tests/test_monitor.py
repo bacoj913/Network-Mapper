@@ -191,10 +191,6 @@ class PingerTest(unittest.TestCase):
             self.assertIsNone(pinger.ping_once("10.0.0.1"))
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class LiveHeartbeatTest(unittest.TestCase):
     """The real listener, on this computer's own multicast: heard, then silent."""
 
@@ -231,3 +227,7 @@ class LiveHeartbeatTest(unittest.TestCase):
             self.assertIn((ip, "offline"), [(e["source"], e.get("state")) for e in m.events()])
         finally:
             m.stop()
+
+
+if __name__ == "__main__":
+    unittest.main()

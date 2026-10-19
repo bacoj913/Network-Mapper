@@ -725,10 +725,6 @@ class TopologyTest(unittest.TestCase):
         self.assertEqual([a["if"] for a in console["attachments"]], [1, 1])
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class RolesTest(unittest.TestCase):
     """What other devices are (router, switch, printer...) and the network gear they need."""
     def test_classify(self):
@@ -1549,3 +1545,7 @@ class ExportsTest(unittest.TestCase):
         cells = {c.get("r"): "".join(c.itertext()) for row in rows for c in row}
         self.assertEqual((cells["A2"], cells["B2"]), ("AMP-FILL", "In 1"))
         self.assertIsNotNone(sheet.find("m:autoFilter", ns))
+
+
+if __name__ == "__main__":
+    unittest.main()

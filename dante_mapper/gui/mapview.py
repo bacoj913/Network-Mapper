@@ -23,24 +23,18 @@ ROLE_TAGS = {"Router": "Router", "Wi-Fi access point": "Wi-Fi AP", "Switch": "Sw
 
 
 def device_tooltip(d, port_text, issues=()):
-    """The hover text for a device on the map: its name, role, make and model, addresses,
-    switch port and protocols, then anything wrong with it in its colour. Returns rich text."""
+    """The hover text for a device on the map, in rich text: its name, then "IP · switch
+    port · speed", then anything wrong with it, each in its colour."""
     lines = ["<b>%s</b>" % _esc(d["name"])]
-    if d.get("role"):
-        lines.append(_esc(d["role"]))
-    model = " ".join(x for x in (d.get("manufacturer"), d.get("model")) if x)
-    if model:
-        lines.append(_esc(model))
-    if d.get("ips"):
-        lines.append(_esc(", ".join(d["ips"])))
+    facts = [", ".join(d.get("ips") or [])]
     if port_text:
         # Some switches name their ports "Port 3" already: don't say "Port Port 3".
         prefix = "" if str(port_text).lower().startswith("port") else "Port "
-        lines.append(prefix + _esc(port_text))
-    if d.get("protocols"):
-        lines.append(_esc(", ".join(d["protocols"])))
+        facts.append(prefix + port_text)
+    facts = [x for x in facts if x]
+    if facts:
+        lines.append(_esc(" · ".join(facts)))
     if issues:  # what's wrong with it, in its colour
-        lines.append("")
         lines.append(issue_lines(issues))
     return "<br>".join(lines)
 
@@ -84,32 +78,19 @@ class HubItem(QGraphicsItem):
         self.setAcceptHoverEvents(True)
 
     def _tooltip(self, data):
-        """The node's hover text: what it is, its address and description, what its marks
-        mean, and what you can do with it."""
+        """The node's hover text: its name, then what it is and its address, then its
+        description and ★ if it's the gPTP grandmaster."""
         hub = self.hub
         lines = ["<b>%s</b>" % _esc(self.title)]
         if hub.cloud:
-            lines.append("Devices whose switch port isn't known (no managed switch reported "
-                         "them)")
-        elif hub.gear is not None:
-            lines.append(_esc(data.get("role") or "Network device"))
+            lines.append("Switch port not known")
         else:
-            lines.append("Switch")
-        if data.get("ip") and not hub.cloud:
-            lines.append(_esc(data["ip"]))
+            kind = (data.get("role") or "Network device") if hub.gear is not None else "Switch"
+            lines.append(_esc(" · ".join(x for x in (kind, data.get("ip")) if x)))
         if data.get("descr"):
             lines.append(_esc(data["descr"]))
         if self.gm:
-            lines.append("★ gPTP grandmaster: the clock every Milan / AVB device follows")
-        if hub.devices:
-            lines.append("%d device%s listed under it, by the port each is plugged into"
-                         % (len(hub.devices), "" if len(hub.devices) == 1 else "s"))
-        if hub.gear is not None:
-            lines.append("<small>Click its title bar to select it; drag a device onto it to "
-                         "put the device under it; right-click for more.</small>")
-        elif not hub.cloud:
-            lines.append("<small>Click its title bar to select it; right-click for its ports "
-                         "and VLANs and network tools.</small>")
+            lines.append("★ gPTP grandmaster")
         return "<br>".join(lines)
 
     def boundingRect(self):
@@ -281,47 +262,33 @@ class RowItem(QGraphicsItem):
         self.setCursor(Qt.PointingHandCursor)
 
     def full_tip(self, extra=()):
-        """The row's whole hover text: the device's details, any overlay numbers (`extra`),
-        then a small key to the marks this row shows."""
-        lines = [self.base_tip] + list(extra)
+        """The row's whole hover text: the device's facts, any overlay numbers (`extra`) on
+        one line, then what this row's marks and tags mean."""
+        lines = [self.base_tip]
+        if extra:
+            lines.append(" · ".join(extra))
         key = self._key()
         if key:
             lines.append("<small>" + "<br>".join(key) + "</small>")
-        if self.device["kind"] == "network":
-            lines.append("<small>Click to select it; right-click for more.</small>")
-        else:
-            lines.append("<small>Click to select it; drag it onto a router, access point or "
-                         "unmanaged switch to put it there; right-click for more.</small>")
         return "<br>".join(lines)
 
     def _key(self):
-        """What each mark on this row means, for its tooltip: only the marks it shows."""
+        """What the marks and tags on this row mean, in a few words: only the ones it shows."""
         d, out = self.device, []
-        if self.severity == "error":
-            out.append("Flashing red row: an error, the kind that stops audio")
-        elif self.severity == "warning":
-            out.append("Flashing amber light: a warning (audio still flows)")
         if (d.get("clock") or {}).get("role") == "leader":
-            out.append("★ Clock leader: the device the others keep time by")
+            out.append("★ Clock leader")
         u = d.get("unica")
         if u:
-            out.append("○ Amplifier power: " + (
-                "amber, in standby" if u.get("standby") is True else
-                "green, on" if u.get("standby") is False else "grey, not known"))
-        meaning = {"NEW": "a virtual device you added; it isn't on the network yet",
-                   "D": "Dante", "M": "Milan", "AVB": "AVB (not Milan)",
-                   "CTL": "on a control / management VLAN"}
-        for tag, _ in self.tags():
-            if tag in meaning:
-                out.append("%s: %s" % (tag, meaning[tag]))
+            out.append("○ Amp in standby" if u.get("standby") is True else
+                       "○ Amp on" if u.get("standby") is False else "○ Amp state unknown")
+        meaning = {"NEW": "virtual, not on the network", "D": "Dante", "M": "Milan",
+                   "AVB": "AVB", "CTL": "on a control network"}
+        tags = ["%s: %s" % (tag, meaning[tag]) for tag, _ in self.tags() if tag in meaning]
+        if tags:
+            out.append(" · ".join(tags))
         a = self.attachment or {}
-        if a.get("in_errors"):
-            out.append("Port in red: the switch counts input errors there (a bad cable or "
-                       "connector?)")
-        elif a.get("speed") and a["speed"] < GIGABIT:
-            out.append("Port in amber: linked slower than a gigabit")
-        if self.cable and self.cable[1]:
-            out.append("Cable in red: the switch's cable test found a fault")
+        if not a.get("in_errors") and a.get("speed") and a["speed"] < GIGABIT:
+            out.append("Amber port: below 1 Gb/s")
         return out
 
     def needed_width(self):
@@ -655,27 +622,24 @@ class MapScene(QGraphicsScene):
         self.setSceneRect(QRectF(b.x, b.y, b.w, b.h))
 
     def _link_tip(self, line):
-        """A switch link's hover text: which two nodes and ports it joins, its speed, and
-        what the line's colours mean."""
+        """A switch link's hover text: the two ports it joins, then its speed."""
         link = line.get("link") or {}
 
         def name(hub_id):
             """A node's name, from its id."""
             hub = self.hubs.get(hub_id)
             return hub.title if hub is not None else str(hub_id or "?")
-        lines = ["<b>Link: %s ↔ %s</b>" % (_esc(name(line.get("parent"))),
-                                           _esc(name(line.get("child"))))]
+        ends = []
         for end in (link.get("a"), link.get("b")):
-            if end and end.get("port"):
-                lines.append("%s port %s" % (_esc(name(end.get("switch"))), _esc(end["port"])))
+            if end:
+                ends.append(name(end.get("switch")) + (" " + str(end["port"])
+                                                       if end.get("port") else ""))
+        if len(ends) < 2:
+            ends = [name(line.get("parent")), name(line.get("child"))]
+        lines = [_esc(" ↔ ".join(ends))]
         if link.get("speed"):
             slow = link["speed"] < GIGABIT
-            lines.append("Speed: %s%s" % (L.speed_text(link["speed"]),
-                                          " (slower than a gigabit: the line is amber)"
-                                          if slow else ""))
-        lines.append("<small>With View → Map Overlays → Link Load Colours on, the line turns "
-                     "amber when the link is half used and red at 80%. Traffic (Up / Down) "
-                     "adds ↓ towards the lower node and ↑ back up to the label.</small>")
+            lines.append(L.speed_text(link["speed"]) + (" (amber: below 1 Gb/s)" if slow else ""))
         return "<br>".join(lines)
 
     def set_overlays(self, rates, traffic=True, load=True, cable=False, pings=None,
@@ -694,12 +658,12 @@ class MapScene(QGraphicsScene):
             row.ping = (pings or {}).get(row.device["id"])
             extra = []  # all of it on hover, whatever fits on the row
             if row.traffic:
-                extra.append("Traffic: %s" % rate_text(*row.traffic))
+                extra.append(rate_text(*row.traffic))
             if row.ping:
-                extra.append("Ping: %s" % row.ping[0])
+                extra.append("ping %s" % row.ping[0])
             if row.cable:
-                extra.append("Cable: %s" % row.cable[0])
-            row.setToolTip(row.full_tip(extra))  # (its key says if it's on a control network)
+                extra.append("cable %s" % row.cable[0])
+            row.setToolTip(row.full_tip(extra))
             row.update()
         colors = getattr(self, "colors", None)
         for child, item in getattr(self, "links", {}).items():
@@ -802,11 +766,9 @@ class MapView(QGraphicsView):
         row.setContentsMargins(4, 4, 4, 4)
         row.setSpacing(2)
         self.zoom_buttons = {}  # icon name -> button (the window draws the icons in its theme)
-        for icon, tip, slot in (("minus", "Zoom Out (Ctrl/⌘ + scroll, or pinch)",
-                                 lambda: self.zoom(0.8)),
-                                ("plus", "Zoom In (Ctrl/⌘ + scroll, or pinch)",
-                                 lambda: self.zoom(1.25)),
-                                ("fit", "Zoom to Fit: the whole network (Ctrl/⌘+0)", self.fit)):
+        for icon, tip, slot in (("minus", "Zoom Out (Ctrl/⌘ −)", lambda: self.zoom(0.8)),
+                                ("plus", "Zoom In (Ctrl/⌘ +)", lambda: self.zoom(1.25)),
+                                ("fit", "Zoom to Fit (Ctrl/⌘ 0)", self.fit)):
             button = QToolButton(self.buttons)
             button.setToolTip(tip)
             button.setAccessibleName(tip.split(" (")[0].split(":")[0])
