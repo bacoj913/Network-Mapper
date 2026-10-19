@@ -1,0 +1,50 @@
+"""Network Tools' results (Tools menu, a device's right-click menu): ping, traceroute, look
+up and trace path, one after another, newest at the bottom, like a terminal's scrollback."""
+
+import time
+
+from PySide6.QtGui import QFontDatabase, QGuiApplication
+from PySide6.QtWidgets import (QDialog, QHBoxLayout, QPlainTextEdit, QPushButton,
+                               QVBoxLayout)
+
+
+class ToolsWindow(QDialog):
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Network Tools")
+        self.resize(620, 380)
+        self.text = QPlainTextEdit()
+        self.text.setReadOnly(True)
+        self.text.setFont(QFontDatabase.systemFont(QFontDatabase.FixedFont))
+        self.text.setPlaceholderText("Ping, Traceroute, Look Up Name and Trace Path show their "
+                                     "results here: Tools menu, or right-click a device.")
+        copy = QPushButton("Copy")
+        copy.clicked.connect(lambda: QGuiApplication.clipboard().setText(
+            self.text.toPlainText()))
+        clear = QPushButton("Clear")
+        clear.clicked.connect(self.text.clear)
+        close = QPushButton("Close")
+        close.clicked.connect(self.close)
+        buttons = QHBoxLayout()
+        buttons.addWidget(copy)
+        buttons.addWidget(clear)
+        buttons.addStretch(1)
+        buttons.addWidget(close)
+        box = QVBoxLayout(self)
+        box.addWidget(self.text, 1)
+        box.addLayout(buttons)
+
+    def add(self, title, lines):
+        """A tool's result: its title line (with the time), then its lines."""
+        if self.text.toPlainText():
+            self.text.appendPlainText("")
+        self.text.appendPlainText("%s  %s" % (time.strftime("%H:%M:%S"), title))
+        for line in lines:
+            self.text.appendPlainText("    " + line)
+        bar = self.text.verticalScrollBar()
+        bar.setValue(bar.maximum())
+
+    def show_now(self):
+        self.show()
+        self.raise_()
+        self.activateWindow()

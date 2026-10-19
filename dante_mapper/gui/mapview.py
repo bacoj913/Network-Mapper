@@ -582,17 +582,40 @@ class MapScene(QGraphicsScene):
                 item["label"].setText(QFontMetrics(f).elidedText(
                     text, Qt.ElideRight, int(item.get("max_width") or 400)))
 
-    def highlight(self, device_id=None, related=(), hub_id=None):
+    def highlight(self, device_id=None, related=(), hub_id=None, hubs=()):
+        """Mark a device (or switch) as selected and others as related; `hubs`: more switches
+        to mark (a traced path's)."""
         for i, row in self.rows.items():
             state = "selected" if i == device_id else "related" if i in related else None
             if row.state != state:
                 row.state = state
                 row.update()
         for i, hub in self.hubs.items():
-            sel = i == hub_id
+            sel = i == hub_id or i in hubs
             if hub.selected != sel:
                 hub.selected = sel
                 hub.update()
+
+    def show_path(self, hops):
+        """Network Tools → Trace Path: its two devices and its switches marked, and the
+        cables between those switches in the accent colour. Returns the switch links lit."""
+        ids = [h["id"] for h in hops if h["kind"] == "switch"]
+        ends = [h["id"] for h in hops if h["kind"] == "device"]
+        self.highlight(device_id=ends[0], related=set(ends[1:]), hubs=set(ids))
+        lit = 0
+        colors = getattr(self, "colors", None)
+        for one, two in zip(ids, ids[1:]):
+            for child, parent in ((two, one), (one, two)):
+                item = self.links.get(child)
+                if item and item["line"].get("parent") == parent and colors:
+                    for path in item["paths"]:
+                        pen = path.pen()
+                        pen.setColor(colors["accent"])
+                        pen.setWidthF(item["width"] + 1.6)
+                        path.setPen(pen)
+                    lit += 1
+                    break
+        return lit
 
 
 class MapView(QGraphicsView):

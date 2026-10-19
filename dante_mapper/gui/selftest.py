@@ -1176,6 +1176,44 @@ def _try_audio_only(app, win, report):
     return problems
 
 
+def _try_network_tools(app, win, report, png):
+    """Network Tools: Trace Path lights the way on the map and lists it; Look Up Name and
+    Ping answer in the results window; selecting something else puts the path away."""
+    from PySide6.QtWidgets import QInputDialog
+    problems = []
+    win.tabs.setCurrentIndex(0)
+    ids = {d["name"]: d["id"] for d in win.model["devices"]}
+    win.select("device", ids["FOH-CONSOLE"])
+    real = QInputDialog.getItem
+    QInputDialog.getItem = staticmethod(lambda *a, **k: ("MON-DESK", True))
+    try:
+        win.trace_path()
+    finally:
+        QInputDialog.getItem = real
+    app.processEvents()
+    names = [h["name"] for h in win.path or []]
+    lit = [i for i, h in win.view.map.hubs.items() if h.selected]
+    report["trace_path"] = [names, len(lit)]
+    if names != ["FOH-CONSOLE", "SW-FOH", "SW-STAGE", "SW-MON", "MON-DESK"] or len(lit) != 3:
+        problems.append("Trace Path: %s, %d switches lit" % (names, len(lit)))
+    mon = next(s["id"] for s in win.model["switches"] if s["name"] == "SW-MON")
+    link = win.view.map.links.get(mon)
+    if link and link["paths"][0].pen().color() != win.colors["accent"]:
+        problems.append("Trace Path: the cable to SW-MON isn't lit")
+    win.tool("lookup", "AMP-SUB", "192.168.10.33")
+    _wait(app, lambda: win.tools_window is not None and "AMP-SUB" in
+          win.tools_window.text.toPlainText(), 3)
+    text = win.tools_window.text.toPlainText() if win.tools_window else ""
+    if "Trace Path FOH-CONSOLE → MON-DESK" not in text or "Look Up Name AMP-SUB" not in text:
+        problems.append("Network Tools window: %r" % text[-300:])
+    win.grab().save(png.replace(".png", "-path.png"))
+    win.tools_window.close()
+    win.select("device", ids["AMP-SUB"])
+    if win.path is not None or any(h.selected for h in win.view.map.hubs.values()):
+        problems.append("Trace Path: still lit after selecting something else")
+    return problems
+
+
 def _try_menus(win, report):
     """The right-click menus: what's in them."""
     from PySide6.QtCore import QPoint
@@ -1191,14 +1229,14 @@ def _try_menus(win, report):
     report["menu_bar"] = list(bar)
     problems = []
     for menu, want in ((device, ["Rename…", "Flash Front Panel", "Copy IP Address",
-                                 "Show on Map"]),
-                       (hub, ["Ports and VLANs…", "Copy IP Address"]),
+                                 "Show on Map", "Network Tools"]),
+                       (hub, ["Ports and VLANs…", "Copy IP Address", "Network Tools"]),
                        (background, ["Zoom to Fit", "Find Device…", "Rescan"])):
         missing = [w for w in want if not any(t.startswith(w) for t in menu)]
         if missing:
             problems.append("right-click menu without %s" % missing)
-    if list(bar) != ["File", "Edit", "Scan", "View", "Workspace", "Window",
-                         "Help"]:
+    if list(bar) != ["File", "Edit", "Scan", "Network Tools", "View", "Workspace", "Window",
+                     "Help"]:
         problems.append("menu bar: %s" % list(bar))
     for menu, want in (("File", ["Open Map…", "Open Recent", "Close Window", "Save Map",
                                  "Save Map As…"]),
@@ -1303,6 +1341,7 @@ def run(app, options, png):
         problems += _try_clear_log_clears_errors(app, win, report)
         problems += _try_exports(app, win, report)
         problems += _try_overlays(app, win, report, png)
+        problems += _try_network_tools(app, win, report, png)
         problems += _try_live_events(app, win, report)
         problems += _try_offline(app, win, report, png)
         win.grab().save(png.replace(".png", "-find.png"))

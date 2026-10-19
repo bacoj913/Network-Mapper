@@ -212,11 +212,24 @@ or change a live one without touching it.
 A Powersoft amplifier with Dante gets both. Flashing only blinks lights, so it always works,
 even with changing devices off.
 
-### Ping a device
+### Network Tools
 
-Right-click a device or a switch → **Ping**: four pings with the computer's own `ping`, and
-whether it answered and how quickly ("4 of 4 answered · 0.4 ms average, 1.1 ms slowest"), in
-Details, the status bar and the Log. Like Flash, it only reads, so it always works.
+A menu of their own (between Scan and View), and **Network Tools** in a device's or a switch's
+right-click menu. Each works on what's selected, or asks for an address or name:
+
+- **Ping** (⇧⌘P): four pings with the computer's own `ping`: whether it answered and how
+  quickly ("4 of 4 answered · 0.4 ms average, 1.1 ms slowest").
+- **Traceroute**: the routers on the way to it, hop by hop, with their times (to reach the
+  internet, say, or a device on another subnet).
+- **Look Up Name**: the name for an address, or the address for a name.
+- **Trace Path To…** (⇧⌘T): from the selected device to one you pick, switch by switch and
+  port by port ("FOH-CONSOLE → SW-FOH (Port 1 → Port 9) → SW-STAGE (Port 9 → Port 5) →
+  AMP-SUB"): the switches and the cables between them light up on the map, and the hops are
+  listed. It follows the network shown (primary or secondary). **Clear Path**, or selecting
+  something else, puts it away.
+
+The results collect in the Network Tools window (**Show Results**; Copy to take them
+elsewhere), and each goes in the Log. They only read the network, so they always work.
 
 ### Dante ↔ Milan bridge (beta, groundwork)
 
