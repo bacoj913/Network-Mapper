@@ -458,7 +458,8 @@ yourself:
   ping per device every 10 s, only while it's on.
   (Ping can't show traffic: see [Why speeds need switches](#why-speeds-need-switches).)
 - **Cable Lengths** (Beta): each device's cable ("49 m"), or its fault in red, from the
-  switches' cable tests. Needs **Cable tests** turned on in Settings → Beta.
+  switches' cable tests; for Milan / AVB devices, roughly ("≈ 12 m") from the link delay
+  the clock protocol measures (see [Cable lengths](#cable-lengths)).
 - **Link Labels** (off by default): the ports and speed on each switch link ("Port 9 ↔
   Port 9 · 1 Gb/s"). Off, they're on hover.
 
@@ -835,7 +836,18 @@ to find them.
 
 ### Cable lengths
 
-With **Settings → Beta → Cable tests** on, the app uses the switches' own cable tester
+Two sources, shown with the Cable Lengths overlay (Beta):
+
+**From Milan / AVB devices (no switch access needed).** Every AVB link measures its own delay
+all the time, for the clock protocol (gPTP's peer-delay packets). The app asks each Milan
+device for it (ATDECC GET_AVB_INFO) and turns it into a length at about 5.1 ns a metre,
+shown as "≈ 12 m". It's only rough, within about ±8 m, as the timestamps are only so fine:
+good for telling a 10 m run from an 80 m one, not 10 m from 15 m. It's for AVB links only
+(each Milan device's cable to its switch port), it reads nothing but what the device
+measures anyway, and it's likely how Milan Manager shows cable lengths. A switch's own cable
+test of the same port is used over it.
+
+**From the switches' cable tester.** With **Settings → Beta → Cable tests** on, the app uses the switches' own cable tester
 (Netgear M4250, M4300 and other FASTPATH switches). A test writes to the switch.
 
 - It gives each cable's length and any open or short, shown on the Switches page (Cable), in
@@ -1094,7 +1106,8 @@ too old). Without Qt, `--json map.json` still scans and saves the map.
 **Clicking in Flows does nothing / "refused"**: routing changes are a beta feature. Turn on
 **Settings → Beta → Change routing on the network**.
 
-**No cable lengths**: turn on **Settings → Beta → Cable tests**, check the Write password, and
+**No cable lengths**: Milan / AVB devices give theirs with Beta on. For other devices, turn on
+**Settings → Beta → Cable tests**, check the Write password, and
 make sure the switch has a cable tester (Netgear M4250, M4300 and other FASTPATH switches).
 Ports with a link are only tested with **Every port**.
 

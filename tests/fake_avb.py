@@ -16,7 +16,7 @@ class FakeEntity:
 
     def __init__(self, ifname="lo", entity_id="001b92fffe010203", mac="00:1b:92:01:02:03",
                  name="AMP-AVB", bound_to=None, milan=True, grandmaster="001b92fffe0000aa",
-                 counters=None, vendor="L-Acoustics", model="LA7.16i"):
+                 counters=None, vendor="L-Acoustics", model="LA7.16i", link_delay_ns=61):
         """Open a raw AVDECC socket on `ifname` and start answering in a background thread.
         `bound_to`: (talker entity id, talker stream) listener 0 is connected to, if any."""
         self.entity_id = bytes.fromhex(entity_id)
@@ -29,6 +29,7 @@ class FakeEntity:
         self.connects = []  # (connect?, listener uid) as asked
         self.counters = counters if counters is not None else {}
         self.registered = None  # (controller MAC, controller entity id) told of changes
+        self.link_delay_ns = link_delay_ns  # gPTP's measured delay on its link (GET_AVB_INFO)
         self.vendor, self.model = vendor, model
         self.sock = socket.socket(socket.AF_PACKET, socket.SOCK_RAW, socket.htons(avb.ETHERTYPE))
         self.sock.bind((ifname, avb.ETHERTYPE))
@@ -141,6 +142,9 @@ class FakeEntity:
                     elif command == avb.CMD_SET_CONTROL:
                         self.identify_values.append(pdu[28])
                         body = pdu[22:29]
+                    elif command == avb.CMD_GET_AVB_INFO:
+                        body = pdu[22:28] + self.grandmaster + struct.pack(
+                            ">IBBH", self.link_delay_ns, 0, 0, 0)
                     elif command == avb.CMD_REGISTER_UNSOLICITED_NOTIFICATION:
                         self.registered = (src, controller)
                         body = pdu[22:24]

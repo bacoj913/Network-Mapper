@@ -319,6 +319,9 @@ def raw():
                       "certification": "1.2.0.0"} if milan else None,
             "rx_streams": list(rx), "errors": [], "interface": "en0",
             "counters": counters(listeners, redundant, **errors),
+            # gPTP's measured delay on each link (about 5 ns a metre: 8 to 44 m of cable).
+            "link_delay_ns": {i: 41 + 26 * (int(entity_id[-2:], 16) % 7) + 10 * i
+                              for i in range(2 if redundant else 1)},
         }
 
     avb = {"entities": [

@@ -55,6 +55,7 @@ CMD_READ_DESCRIPTOR = 0x0004
 CMD_SET_CONTROL = 0x0018
 CMD_GET_COUNTERS = 0x0029
 CMD_REGISTER_UNSOLICITED_NOTIFICATION = 0x0024
+CMD_GET_AVB_INFO = 0x0027
 UNSOLICITED = 0x8000  # the "u" bit on an AEM response's command type: sent unasked (a change)
 DESCRIPTOR_ENTITY = 0x0000
 DESCRIPTOR_STREAM_INPUT = 0x0005
@@ -601,6 +602,24 @@ class Controller:
             return None
         return parse_milan_info(body)
 
+    def avb_info(self, entity, index=0):
+        """GET_AVB_INFO for one of its network interfaces (IEEE 1722.1 7.4.40): the clock
+        grandmaster it follows, and the delay gPTP measures on its link to the switch, in
+        nanoseconds (from the peer-delay packets every AVB link exchanges). None if it
+        doesn't say."""
+        seq = self._next()
+        payload = struct.pack(">HH", DESCRIPTOR_AVB_INTERFACE, index)
+        status, body = self._aecp(entity, aem_command(
+            bytes.fromhex(entity["entity_id"]), self.entity_id, seq, CMD_GET_AVB_INFO, payload),
+            AECP_AEM_RESPONSE, seq)
+        # body: command type (2), descriptor type and index (4), grandmaster ID (8),
+        # propagation delay (4), domain (1), flags (1), MSRP mappings…
+        if status != STATUS_SUCCESS or len(body) < 20:
+            return None
+        return {"grandmaster": body[6:14].hex(),
+                "link_delay_ns": struct.unpack(">I", body[14:18])[0],
+                "domain": body[18], "flags": body[19]}
+
     def register_unsolicited(self, entity):
         """Ask the entity to tell this controller whenever something about it changes (its
         name, sample rate, stream connections…), as Milan Manager and Hive do. True if it
@@ -724,6 +743,17 @@ def read_full(controller, entity):
         })
     entity["counters"] = controller.read_counters(entity) \
         if entity["capabilities"] & CAP_AEM_SUPPORTED else None
+    # Each network interface's measured link delay: the cable to its switch, roughly.
+    entity["link_delay_ns"] = {}
+    if entity["capabilities"] & CAP_AEM_SUPPORTED:
+        redundant = bool((entity.get("milan") or {}).get("redundancy"))
+        for index in range(2 if redundant else 1):
+            try:
+                info = controller.avb_info(entity, index)
+            except AvbError:
+                break
+            if info and info["link_delay_ns"]:
+                entity["link_delay_ns"][index] = info["link_delay_ns"]
     if entity["capabilities"] & CAP_AEM_SUPPORTED:
         try:
             entity["notifies"] = controller.register_unsolicited(entity)

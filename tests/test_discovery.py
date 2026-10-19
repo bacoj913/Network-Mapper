@@ -134,6 +134,8 @@ class AvbLoopbackTest(unittest.TestCase):
         self.assertEqual(amp["rx_streams"][0]["talker"], "001b92fffe0a0b0c")
         self.assertTrue(amp["rx_streams"][0]["connected"])
         self.assertIsNone(amp["rx_streams"][1]["talker"])
+        # gPTP's measured delay on each link (redundant: two), for its cables (61 ns: ~12 m).
+        self.assertEqual(amp["link_delay_ns"], {0: 61, 1: 61})
 
     def test_change_notifications(self):
         """A scan asks each entity to report its changes; one that changes says so (an

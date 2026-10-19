@@ -221,6 +221,8 @@ def cable_text(port):
     status = cable.get("status")
     if not status:
         return None
+    if cable.get("source") == "gptp":  # from gPTP's link delay: only roughly
+        return ("≈ %d m" % cable["min_m"], False)
     if cable.get("min_m") is not None and status == "normal":
         low, high = cable["min_m"], cable.get("max_m") or cable["min_m"]
         return ("%d m" % round((low + high) / 2), False)

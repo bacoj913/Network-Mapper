@@ -827,6 +827,29 @@ class RedundancyTest(unittest.TestCase):
                          ("secondary", "primary"))
         self.assertEqual(topology.Networks(raw).of("10.20.3.4"), "primary")
 
+    def test_cable_from_link_delay(self):
+        """A Milan device's gPTP link delay is its cable's rough length, on the switch port it's
+        on (interface 0 primary, 1 secondary); a switch's own cable test is kept over it."""
+        from dante_mapper import demo
+        self.assertEqual(topology.link_metres(61), 12)
+        self.assertIsNone(topology.link_metres(0))
+        self.assertIsNone(topology.link_metres(10 ** 6))  # far too long for a cable
+        raw = demo.raw()
+        amp = next(e for e in raw["avb"]["entities"] if e["entity_name"] == "MILAN-AMP-1")
+        amp["link_delay_ns"] = {0: 61, 1: 255}
+        for sw in raw["switches"]:
+            sw["ports"].get(7, sw["ports"].get("7", {})).pop("cable", None)
+        model = topology.build(raw)
+        ports = {sw["id"]: sw["ports"]["7"] for sw in model["switches"]}
+        self.assertEqual(topology.cable_text(ports["sw-192-168-10-3"]["cable"]), "≈ 12 m")
+        self.assertEqual(topology.cable_text(ports["sw-172-31-10-3"]["cable"]), "≈ 50 m")
+        # A switch's cable test on that port wins (it's measured, not estimated).
+        sw = next(s for s in raw["switches"] if s["ip"] == "192.168.10.3")
+        sw["ports"][7]["cable"] = {"status": "normal", "min_m": 9, "max_m": 11}
+        model = topology.build(raw)
+        port = next(s for s in model["switches"] if s["id"] == "sw-192-168-10-3")["ports"]["7"]
+        self.assertEqual(topology.cable_text(port["cable"]), "9-11 m")
+
     def test_networks_cabled_together(self):
         """A cable between the primary and secondary networks is found."""
         raw = demo.raw()

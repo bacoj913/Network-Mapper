@@ -589,6 +589,7 @@ def build(raw):
             "gptp_domain": e.get("gptp_domain"),
             "identify_control_index": e.get("identify_control_index"),
             "counters": _avb_counters(e.get("counters")),
+            "link_delay_ns": e.get("link_delay_ns") or {},
         }
         protocol = "Milan" if e.get("milan") else "AVB"
         seen = by_entity.get(e["entity_id"])
@@ -1004,6 +1005,22 @@ def build(raw):
                        device=device["id"])
         device.pop("avb_rx", None)
 
+    # Cable lengths from gPTP: an AVB device's measured link delay is its cable to the switch
+    # port it's on (interface 0 on the primary network, 1 on the secondary), where the
+    # switch hasn't tested that cable itself.
+    switches_by_id = {s["id"]: s for s in switches}
+    for device in devices:
+        delays = (device.get("avb") or {}).get("link_delay_ns") or {}
+        for a in device["attachments"]:
+            delay = delays.get(1 if a.get("network") == "secondary" else 0) or \
+                delays.get(str(1 if a.get("network") == "secondary" else 0))
+            sw = switches_by_id.get(a.get("switch"))
+            port = sw and (sw["ports"].get(a.get("if")) or sw["ports"].get(str(a.get("if"))))
+            metres = link_metres(delay)
+            if port is not None and metres is not None and not port.get("cable"):
+                port["cable"] = {"status": "normal", "min_m": metres, "max_m": metres,
+                                 "source": "gptp"}
+
     # What each audio device is (console, stagebox, amplifier, wireless, …), from its maker and
     # model; Audinate's own products also get their product name.
     for device in devices:
@@ -1053,11 +1070,24 @@ def build(raw):
     }
 
 
+NS_PER_METRE = 5.1  # a signal's time along a metre of Ethernet cable (about 0.65 c)
+
+
+def link_metres(delay_ns):
+    """A cable's rough length from gPTP's measured link delay (nanoseconds): within about
+    ±8 m, as timestamps are only so fine. None for no delay, or one too long for a cable."""
+    if not delay_ns or delay_ns > 2000 * NS_PER_METRE:
+        return None
+    return max(1, int(round(delay_ns / NS_PER_METRE)))
+
+
 def cable_text(cable):
     """A cable test result in a few words: "12-15 m", "open at 3 m", "short", "failed"."""
     if not cable:
         return ""
     status = cable.get("status")
+    if cable.get("source") == "gptp":  # from the link delay: only roughly
+        return "≈ %d m" % cable["min_m"]
     if status in ("open", "short"):
         return "%s at %d m" % (status, cable["fault_m"]) if cable.get("fault_m") else status
     low, high = cable.get("min_m"), cable.get("max_m")
@@ -1176,8 +1206,9 @@ def _check_switch_config(switches, links, uplinks, devices, issues):
                     sw["name"], port.get("name"), "an open" if cable["status"] == "open"
                     else "a short", "%d m along" % cable["fault_m"] if cable.get("fault_m")
                     else "in the cable"), switch=sw["id"])
-            if (cable.get("max_m") or 0) > 90:
-                _issue(issues, "warning", "%s %s: cable about %s m long (Ethernet's limit is "
+            # (Not from gPTP's link delay: only roughly a length, ±8 m.)
+            if (cable.get("max_m") or 0) > 90 and cable.get("source") != "gptp":
+                _issue(issues, "warning", "%s %s: cable about %s long (Ethernet's limit is "
                        "100 m)" % (sw["name"], port.get("name"), cable_text(cable)),
                        switch=sw["id"])
 
