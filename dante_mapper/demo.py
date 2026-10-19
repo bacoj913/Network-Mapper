@@ -196,7 +196,8 @@ def raw():
                                                    rx_channels)
 
     def ports(n, speed=1000, slow=()):
-        """`n` gigabit ports, all up and error-free (`slow` ones at 100 Mb/s)."""
+        """`n` gigabit ports, error-free (`slow` ones at 100 Mb/s); the empty ones go down at
+        the end (_empty_ports_down)."""
         return {i: {"name": "Gi1/0/%d" % i, "speed": 100 if i in slow else speed, "up": True,
                     "in_errors": 0} for i in range(1, n + 1)}
 
@@ -361,7 +362,25 @@ def raw():
                      "192.168.1.27": "venue-gateway.venue.lan"},
            "gateways": ["192.168.1.27"], "heartbeat": []}
     _add_secondary(raw)
+    _empty_ports_down(raw["switches"])
     return raw
+
+
+def _empty_ports_down(switches):
+    """Ports with nothing behind them (no device in the MAC table, no switch over LLDP) have no
+    link, as a real switch reports them: down, no traffic, PoE searching for something to
+    power."""
+    for switch in switches:
+        used = {int(p) for p in switch["fdb"].values()}
+        used |= {int(n["local_if"]) for n in switch.get("lldp") or []}
+        for index, port in switch["ports"].items():
+            if int(index) in used:
+                continue
+            port["up"] = False
+            port.pop("stats", None)
+            poe = port.get("poe")
+            if poe and poe.get("enabled"):
+                poe["status"] = "searching"
 
 
 def _add_secondary(raw):
@@ -377,7 +396,7 @@ def _add_secondary(raw):
     }
 
     def ports(n):
-        """`n` gigabit ports, all up and error-free."""
+        """`n` gigabit ports, error-free; the empty ones go down at the end."""
         return {i: {"name": "Gi1/0/%d" % i, "speed": 1000, "up": True, "in_errors": 0}
                 for i in range(1, n + 1)}
 
@@ -475,4 +494,5 @@ def large(switches=20, devices=270, shape="tree", seed=1):
     base.update({"devices": found, "switches": list(sw.values()), "unica": {},
                  "avb": {"entities": [], "errors": []}, "mdns_hosts": {}, "arp": {},
                  "interfaces": [], "names": {}, "clock": {"leaders": [], "followers": {}}})
+    _empty_ports_down(base["switches"])
     return base
