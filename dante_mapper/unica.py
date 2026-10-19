@@ -18,7 +18,9 @@ PORT = 4843
 DISCOVERY_PORT = 8004
 STANDBY_ID = "/Device/Audio/Presets/Live/Generals/Standby/Value"
 
-_FS = b"\x1c"
+_FS = b"\x1c"  # the ASCII "file separator" between the discovery message's fields
+# The public key Powersoft's own tools put in the discovery broadcast: Unicas only answer
+# a request that carries it.
 _DISCOVERY_KEY = (
     b"-----BEGIN PUBLIC KEY-----\n"
     b"MIGfMA0GCSqGSIb3DQEBAQUAA4GNADCBiQKBgQC+FWqPd1LGfQn6dGbWRh//pUZm\n"
@@ -30,6 +32,8 @@ _DISCOVERY_KEY = (
 
 
 def discovery_request(client_name="dante-mapper"):
+    """The discovery broadcast: "@?", empty fields, Powersoft's public key and our name, then
+    "!"."""
     return b"@?" + _FS + _FS + _DISCOVERY_KEY + _FS + client_name.encode() + b"!"
 
 
@@ -53,6 +57,7 @@ def discover(duration=2.0, interface_ip=None, broadcast=None):
         sock.bind((interface_ip or "", 0))
         deadline = time.monotonic() + duration
         sends = 0
+        # Broadcast up to three times (UDP may be lost), collecting replies until the time is up.
         while time.monotonic() < deadline:
             if sends < 3:
                 for target in {"255.255.255.255", broadcast or "255.255.255.255"}:
@@ -77,6 +82,8 @@ def discover(duration=2.0, interface_ip=None, broadcast=None):
 
 
 def _post(ip, payload, user, password, timeout):
+    """POST a request to the amplifier's HTTPS API (/am, logged in with `user` and `password`).
+    Returns the JSON reply."""
     body = json.dumps({"clientId": "dante-mapper", "payload": payload}).encode()
     login = base64.b64encode(("%s:%s" % (user, password)).encode()).decode()
     request = urllib.request.Request(

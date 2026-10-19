@@ -29,6 +29,7 @@ SERVICE_CHAN = "_netaudio-chan._udp.local"
 DANTE_SERVICES = (SERVICE_ARC, SERVICE_CMC, SERVICE_DBC, SERVICE_CHAN)
 SERVICE_TYPES = "_services._dns-sd._udp.local"  # asking for this lists every service type
 
+# DNS record types and class (RFC 1035, RFC 2782 for SRV, RFC 3596 for AAAA).
 TYPE_A = 1
 TYPE_PTR = 12
 TYPE_TXT = 16
@@ -39,6 +40,7 @@ CLASS_IN = 1
 
 
 def encode_name(name):
+    """A DNS name in wire format: each label prefixed by its length, ending in a zero byte."""
     out = b""
     for label in name.rstrip(".").split("."):
         raw = label.encode()
@@ -50,6 +52,7 @@ def encode_name(name):
 
 def build_query(names, qtype=TYPE_PTR, query_id=0):
     """A DNS query packet asking for every name in `names`."""
+    # Header: id, flags 0 (a standard query), question count, no answers or other records.
     header = struct.pack(">HHHHHH", query_id, 0, len(names), 0, 0, 0)
     questions = b"".join(encode_name(n) + struct.pack(">HH", qtype, CLASS_IN) for n in names)
     return header + questions
@@ -64,6 +67,8 @@ def read_name(packet, offset):
         if offset >= len(packet):
             raise ValueError("name runs past the packet")
         length = packet[offset]
+        # Top two bits set: a compression pointer, 14 bits of offset to the rest of the name
+        # (RFC 1035 4.1.4). The name ends 2 bytes after the first pointer.
         if length & 0xC0 == 0xC0:
             if offset + 1 >= len(packet):
                 raise ValueError("truncated compression pointer")
@@ -93,6 +98,7 @@ def parse_txt(rdata):
     """TXT record data as a dict. Keys are lower case; a key with no '=' maps to ''."""
     props = {}
     i = 0
+    # TXT data is a run of strings, each one length byte then that many bytes.
     while i < len(rdata):
         length = rdata[i]
         entry = rdata[i + 1:i + 1 + length].decode("utf-8", "replace")
@@ -108,8 +114,10 @@ def parse_packet(packet):
     """Every resource record in a DNS packet as dicts: name, type, ttl, data."""
     if len(packet) < 12:
         raise ValueError("short DNS packet")
+    # 12-byte header: id, flags, then counts of questions, answers, authority, additional.
     _, flags, qd, an, ns, ar = struct.unpack(">HHHHHH", packet[:12])
     offset = 12
+    # Skip the questions: a name then type and class (4 bytes).
     for _ in range(qd):
         _, offset = read_name(packet, offset)
         offset += 4
@@ -118,11 +126,13 @@ def parse_packet(packet):
         name, offset = read_name(packet, offset)
         if offset + 10 > len(packet):
             raise ValueError("truncated record")
+        # Type, class, TTL, data length, then the record data.
         rtype, _, ttl, rdlength = struct.unpack(">HHIH", packet[offset:offset + 10])
         offset += 10
         rdata_start = offset
         rdata = packet[offset:offset + rdlength]
         offset += rdlength
+        # Names inside PTR and SRV data may use compression, so read them from the packet.
         data = None
         if rtype == TYPE_PTR:
             data, _ = read_name(packet, rdata_start)
@@ -151,6 +161,8 @@ class RecordCache:
         self.sources = {}  # host name -> set of IPs the replies came from
 
     def add(self, records, source_ip=None):
+        """File parsed records away. `source_ip` is who sent them, kept per SRV target as a
+        fallback address for hosts whose A record we never see."""
         for r in records:
             name = r["name"].lower()
             if r["data"] is None:
@@ -189,6 +201,7 @@ class RecordCache:
                     continue
                 host = srv["target"].lower()
                 txt = self.txt.get(key, {})
+                # The instance name without ".<service>" is the label the device chose.
                 label = instance[:-(len(service) + 1)] if instance.lower().endswith(
                     "." + service.lower()) else instance
                 device = devices.setdefault(host, {
@@ -218,6 +231,7 @@ class RecordCache:
         return devices
 
     def service_types(self):
+        """Every service type seen in answers to the _services._dns-sd._udp query."""
         return sorted(t for t in self.ptr.get(SERVICE_TYPES, ()) if t.lower().endswith(".local"))
 
     def hosts(self):
@@ -256,20 +270,25 @@ class RecordCache:
         names = {}
         for key, found in self.ptr.items():
             if key.endswith(".in-addr.arpa") and found:
+                # "4.3.2.1.in-addr.arpa" -> "1.2.3.4"
                 parts = key.split(".")[:4]
                 names[".".join(reversed(parts))] = sorted(found)[0].rstrip(".")
         return names
 
 
 def reverse_name(ip):
+    """The in-addr.arpa name to ask for an IPv4 address's reverse (PTR) lookup."""
     return ".".join(reversed(ip.split("."))) + ".in-addr.arpa"
 
 
 def _socket(interface_ip=None):
+    """A UDP socket on a random port for sending queries (and getting legacy unicast
+    answers), on `interface_ip`'s interface if given."""
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_UDP)
     sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_TTL, 255)
     if interface_ip:
-        sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_IF, socket.inet_aton(interface_ip))
+        sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_IF,
+                        socket.inet_aton(interface_ip))
         sock.bind((interface_ip, 0))
     else:
         sock.bind(("", 0))
@@ -316,6 +335,9 @@ def browse_cache(duration=3.0, interface_ip=None, services=DANTE_SERVICES, log=N
             if now >= deadline:
                 break
             if now >= next_send:
+                # Each round: ask for the services (15 per packet); in the first two rounds the
+                # reverse names; then whatever earlier answers left out (SRV/TXT for the
+                # instances, A for the hosts). Distinct query ids keep the rounds apart.
                 packets = [build_query(services[i:i + 15], TYPE_PTR, query_id=rounds + 1)
                            for i in range(0, len(services), 15)]
                 if rounds < 2:
@@ -333,6 +355,7 @@ def browse_cache(duration=3.0, interface_ip=None, services=DANTE_SERVICES, log=N
                         if log:
                             log("mDNS send failed: %s" % err)
                 rounds += 1
+                # Ask quickly at first, then once a second.
                 next_send = now + (0.5 if rounds < 3 else 1.0)
             wait = max(0.05, min(next_send, deadline) - time.monotonic())
             ready, _, _ = select.select(socks, [], [], wait)

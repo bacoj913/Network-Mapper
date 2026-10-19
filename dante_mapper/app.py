@@ -11,6 +11,7 @@ from . import cli
 
 
 def main():
+    """Run the app with the command line it was given (see cli.main). Returns the exit code."""
     # macOS adds -psn_... when an app is opened from the Finder on some versions.
     return cli.main([a for a in sys.argv[1:] if not a.startswith("-psn_")])
 

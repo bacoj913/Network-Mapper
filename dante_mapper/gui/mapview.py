@@ -24,25 +24,24 @@ ROLE_TAGS = {"Router": "Router", "Wi-Fi access point": "Wi-Fi AP", "Switch": "Sw
 
 
 def device_tooltip(d, port_text, issues=()):
+    """The hover text for a device on the map, in rich text: its name, then "IP · switch
+    port · speed", then anything wrong with it, each in its colour."""
     lines = ["<b>%s</b>" % _esc(d["name"])]
-    if d.get("role"):
-        lines.append(_esc(d["role"]))
-    model = " ".join(x for x in (d.get("manufacturer"), d.get("model")) if x)
-    if model:
-        lines.append(_esc(model))
-    if d.get("ips"):
-        lines.append(_esc(", ".join(d["ips"])))
+    facts = [", ".join(d.get("ips") or [])]
     if port_text:
-        lines.append("Port " + _esc(port_text))
-    if d.get("protocols"):
-        lines.append(_esc(", ".join(d["protocols"])))
+        # Some switches name their ports "Port 3" already: don't say "Port Port 3".
+        prefix = "" if str(port_text).lower().startswith("port") else "Port "
+        facts.append(prefix + port_text)
+    facts = [x for x in facts if x]
+    if facts:
+        lines.append(_esc(" · ".join(facts)))
     if issues:  # what's wrong with it, in its colour
-        lines.append("")
         lines.append(issue_lines(issues))
     return "<br>".join(lines)
 
 
 def _esc(text):
+    """Text made safe to put in a rich-text tooltip (no stray tags)."""
     return (str(text).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;"))
 
 
@@ -50,6 +49,8 @@ class HubItem(QGraphicsItem):
     """A switch node: header plus the panel its device rows sit on."""
 
     def __init__(self, hub, colors, issues):
+        """Make the node for one switch, router, access point or "Network" catch-all, with its
+        title, its subtitle (address and device count) and its hover text."""
         super().__init__()
         self.hub = hub
         self.c = colors
@@ -74,11 +75,27 @@ class HubItem(QGraphicsItem):
             if not hub.devices and used == 0:
                 self.subtitle = data.get("ip", "")
         self.gm = bool(data.get("gptp_grandmaster"))
-        self.setToolTip("<b>%s</b><br>%s%s" % (_esc(self.title), _esc(data.get("descr") or ""),
-                                                "<br>★ gPTP grandmaster" if self.gm else ""))
+        self.setToolTip(self._tooltip(data))
         self.setAcceptHoverEvents(True)
 
+    def _tooltip(self, data):
+        """The node's hover text: its name, then what it is and its address, then its
+        description and ★ if it's the gPTP grandmaster."""
+        hub = self.hub
+        lines = ["<b>%s</b>" % _esc(self.title)]
+        if hub.cloud:
+            lines.append("Switch port not known")
+        else:
+            kind = (data.get("role") or "Network device") if hub.gear is not None else "Switch"
+            lines.append(_esc(" · ".join(x for x in (kind, data.get("ip")) if x)))
+        if data.get("descr") and data["descr"] != data.get("role"):
+            lines.append(_esc(data["descr"]))
+        if self.gm:
+            lines.append("★ gPTP grandmaster")
+        return "<br>".join(lines)
+
     def boundingRect(self):
+        """The node's outline, plus room for its selection border."""
         return self.rect.adjusted(-2, -2, 2, 2)
 
     def _gear_color(self):
@@ -91,7 +108,10 @@ class HubItem(QGraphicsItem):
         return "switch"
 
     def paint(self, p, option, widget=None):
+        """Draw the node: its panel, its coloured title bar, and its name and subtitle (or,
+        zoomed out, just its name as big as fits)."""
         c = self.c
+        # How many screen pixels one map pixel takes: below ZOOMED_OUT text can't be read.
         lod = option.levelOfDetailFromTransform(p.worldTransform())
         p.setRenderHint(QPainter.Antialiasing)
         path = QPainterPath()
@@ -150,11 +170,12 @@ class HubItem(QGraphicsItem):
         sub = QFontMetrics(f2).elidedText(self.subtitle, Qt.ElideRight, int(width))
         p.drawText(QRectF(x, top + h1, width, h2), Qt.AlignLeft | Qt.AlignVCenter, sub)
 
-
     def _paint_overview_title(self, p, hr, lod, ink):
         """Zoomed out: the switch's name, as big as fits, so the overview stays readable."""
         f = QFont()
         f.setBold(True)
+        # Grow the font as the map shrinks (so it looks about 75% of normal on screen), but
+        # never taller than the title bar; then shrink it until the name fits across.
         size = min(13 / lod * 0.75, (hr.height() - 6))
         f.setPixelSize(max(8, int(size)))
         fm = QFontMetrics(f)
@@ -168,19 +189,20 @@ class HubItem(QGraphicsItem):
                    Qt.AlignLeft | Qt.AlignVCenter, text)
 
 
-CONTROL_VLAN = re.compile(r"control|ctrl|\bctl\b|mgmt|manage", re.I)  # a control network
+# A VLAN whose name says it's a control / management network (a device on one gets a CTL tag).
+CONTROL_VLAN = re.compile(r"control|ctrl|\bctl\b|mgmt|manage", re.I)
 
 
 def rate_text(down, up):
-    """"↓12 ↑3.4 Mb/s": a port's traffic in and out, in one unit."""
-    top = max(down, up)
-    unit, div = ("Gb/s", 1e9) if top >= 1e9 else ("Mb/s", 1e6) if top >= 1e6 else \
-        ("kb/s", 1e3)
-
+    """"↓12 ↑3.4 Mb/s": a port's traffic in and out, always in Mb/s so every label reads
+    alike (a gigabit link full shows as 1000)."""
     def number(v):
-        x = v / div
-        return "0" if x < 0.05 else "%.0f" % x if x >= 10 else "%.1f" % x
-    return "↓%s ↑%s %s" % (number(down), number(up), unit)
+        """One rate in Mb/s: whole numbers from 10 up, one decimal below, 0 when idle."""
+        x = v / 1e6
+        if x < 0.05:
+            return "0" if x == 0 else "<0.1"
+        return "%.0f" % x if x >= 10 else "%.1f" % x
+    return "↓%s ↑%s Mb/s" % (number(down), number(up))
 
 
 NAME_MIN = 60  # a name keeps at least this much of the row (px), whatever else it shows
@@ -188,7 +210,8 @@ MIN_NUMBER = 40  # an overlay number with less room than this waits for hover
 
 
 def cable_text(port):
-    """(text, fault?) for a port's cable test: ("49 m", False), ("short at 23 m", True)."""
+    """(text, fault?) for a port's cable test: ("49 m", False), ("short at 23 m", True).
+    None when the switch hasn't tested that port's cable."""
     cable = (port or {}).get("cable") or {}
     status = cable.get("status")
     if not status:
@@ -205,6 +228,8 @@ class RowItem(QGraphicsItem):
     """One device in a switch node's list."""
 
     def __init__(self, device, rect, port_key, attachment, colors, severity, issues=()):
+        """Make the row for a device plugged into `port_key` of its node; `severity` is its
+        worst problem ("error", "warning" or None), and `issues` all of them, for the hover."""
         super().__init__()
         self.device = device
         self.c = colors
@@ -222,17 +247,48 @@ class RowItem(QGraphicsItem):
         if attachment:
             port = attachment.get("port") or str(port_key or "")
         self.port_text = port
+        self.show_port = False  # Map Overlays → Switch Ports (it's on hover either way)
         tip_port = port
         if attachment and attachment.get("speed"):
             tip_port += " · " + L.speed_text(attachment["speed"])
         if attachment and attachment.get("in_errors"):
             tip_port += " · %d input errors" % attachment["in_errors"]
         self.base_tip = device_tooltip(device, tip_port, issues)
-        self.setToolTip(self.base_tip)
+        self.setToolTip(self.full_tip())
         if severity in ("error", "warning"):  # its light flashes, with every other
             Blinker.shared().tick.connect(self._blink)
         self.setAcceptHoverEvents(True)
         self.setCursor(Qt.PointingHandCursor)
+
+    def full_tip(self, extra=()):
+        """The row's whole hover text: the device's facts, any overlay numbers (`extra`) on
+        one line, then what this row's marks and tags mean."""
+        lines = [self.base_tip]
+        if extra:
+            lines.append(" · ".join(extra))
+        key = self._key()
+        if key:
+            lines.append("<small>" + "<br>".join(key) + "</small>")
+        return "<br>".join(lines)
+
+    def _key(self):
+        """What the marks and tags on this row mean, in a few words: only the ones it shows."""
+        d, out = self.device, []
+        if (d.get("clock") or {}).get("role") == "leader":
+            out.append("★ Clock leader")
+        u = d.get("unica")
+        if u:
+            out.append("○ Amp in standby" if u.get("standby") is True else
+                       "○ Amp on" if u.get("standby") is False else "○ Amp state unknown")
+        meaning = {"NEW": "virtual, not on the network", "D": "Dante", "M": "Milan",
+                   "AVB": "AVB", "CTL": "on a control network"}
+        tags = ["%s: %s" % (tag, meaning[tag]) for tag, _ in self.tags() if tag in meaning]
+        if tags:
+            out.append(" · ".join(tags))
+        a = self.attachment or {}
+        if not a.get("in_errors") and a.get("speed") and a["speed"] < GIGABIT:
+            out.append("Amber port: below 1 Gb/s")
+        return out
 
     def needed_width(self):
         """The width this row needs to show everything with its whole name (for Settings >
@@ -249,8 +305,9 @@ class RowItem(QGraphicsItem):
         tag_font.setPixelSize(9)
         tag_font.setBold(True)
         tfm = QFontMetrics(tag_font)
+        # The same pieces, in the same sizes and gaps, as paint() lays out.
         width = 16 + fm.horizontalAdvance(d["name"]) + 6 + 8
-        if self.port_text:
+        if self.port_text and self.show_port:
             width += fm.horizontalAdvance(self.port_text) + 8
         if self.cable:
             width += sfm.horizontalAdvance(self.cable[0]) + 5
@@ -283,6 +340,7 @@ class RowItem(QGraphicsItem):
         return out
 
     def _blink(self, _on):
+        """Redraw on each beat of the shared flasher, so its light (or row) flashes."""
         try:
             self.update()  # the whole row flashes, not just its light
         except RuntimeError:  # removed with the last map
@@ -307,17 +365,22 @@ class RowItem(QGraphicsItem):
         return color
 
     def boundingRect(self):
+        """The row's own rectangle."""
         return self.rect
 
     def hoverEnterEvent(self, event):
+        """Shade the row while the pointer is on it."""
         self.hover = True
         self.update()
 
     def hoverLeaveEvent(self, event):
+        """Unshade the row when the pointer leaves."""
         self.hover = False
         self.update()
 
     def paint(self, p, option, widget=None):
+        """Draw the row: its shading, kind stripe, name, tags, marks, overlay numbers and port
+        (zoomed out: just a bar for the name and its status light)."""
         c = self.c
         d = self.device
         r = self.rect
@@ -357,11 +420,13 @@ class RowItem(QGraphicsItem):
         # The overlay numbers (traffic, ping time) get what's left once the port, marks, tags
         # and a few letters of the name have their room, shortened if they must be: a name
         # never disappears and nothing spills out of the card (all of it is on hover).
-        port_shown = fm.elidedText(self.port_text, Qt.ElideLeft, 52) if self.port_text else ""
+        port_shown = fm.elidedText(self.port_text, Qt.ElideLeft, 52) \
+            if self.port_text and self.show_port else ""
         fixed = 8 + 16 + 4 + 2
         if port_shown:
             fixed += fm.horizontalAdvance(port_shown) + 8
-            fixed += sfm.horizontalAdvance(self.cable[0]) + 5 if show_cable else 0
+        if show_cable:
+            fixed += sfm.horizontalAdvance(self.cable[0]) + 5
         fixed += 12 if self.severity in ("error", "warning") else 0
         fixed += 12 if d.get("unica") else 0
         fixed += 14 if (d.get("clock") or {}).get("role") == "leader" else 0
@@ -372,23 +437,23 @@ class RowItem(QGraphicsItem):
             numbers.append((rate_text(*self.traffic), c["faint"]))
         if self.ping:
             numbers.append((self.ping[0], c[self.ping[1]] if self.ping[1] else c["faint"]))
-        # Right side: port, then badges to its left.
+        # Right side: cable and port (each if shown), then badges to their left.
         right = r.right() - 8
-        if self.port_text:
+        if show_cable:  # its cable, rightmost: "Port 3 · 49 m", or just "49 m"
+            cable, fault = self.cable
+            cw = sfm.horizontalAdvance(cable)
+            p.setFont(small)
+            p.setPen(c["error"] if fault else c["muted"])
+            p.drawText(QRectF(right - cw, r.y(), cw, r.height()), Qt.AlignVCenter, cable)
+            p.setFont(f)
+            right -= cw + 5
+        if port_shown:
             a = self.attachment or {}
-            port_color = c["muted"]
+            port_color = c["muted"]  # amber: slower than a gigabit; red: input errors
             if a.get("in_errors"):
                 port_color = c["error"]
             elif a.get("speed") and a["speed"] < GIGABIT:
                 port_color = c["warning"]
-            if show_cable:  # its cable, after the port: "Port 3 · 49 m"
-                cable, fault = self.cable
-                cw = QFontMetrics(small).horizontalAdvance(cable)
-                p.setFont(small)
-                p.setPen(c["error"] if fault else c["muted"])
-                p.drawText(QRectF(right - cw, r.y(), cw, r.height()), Qt.AlignVCenter, cable)
-                p.setFont(f)
-                right -= cw + 5
             text = port_shown
             w = fm.horizontalAdvance(text)
             p.setPen(port_color)
@@ -450,15 +515,21 @@ class LabelItem(QGraphicsSimpleTextItem):
     """A link label: hidden when zoomed out, where it would only be a smudge."""
 
     def paint(self, p, option, widget=None):
+        """Draw the label's text, unless the map is zoomed out too far to read it."""
         if option.levelOfDetailFromTransform(p.worldTransform()) >= ZOOMED_OUT:
             super().paint(p, option, widget)
 
 
 class MapScene(QGraphicsScene):
-    gear_nodes = False  # the original style draws routers and access points as device cards:
-    # no router node for the Internet to hang under
+    """Everything on the map, in the original style: switch faceplates, device cards cabled to
+    their ports, the audio flows, plus the overlays and highlights drawn over them."""
+
+    # The original style draws routers and access points as device cards: no router node for
+    # the Internet to hang under.
+    gear_nodes = False
 
     def __init__(self):
+        """An empty map."""
         super().__init__()
         self.rows = {}
         self.hubs = {}
@@ -482,12 +553,35 @@ class MapScene(QGraphicsScene):
         classicview.draw(self, model, colors, show_other=show_other, show_labels=show_labels,
                          show_flows=show_flows)
 
-    def set_overlays(self, rates, traffic=True, load=True, cable=False, pings=None):
+    def _link_tip(self, line):
+        """A switch link's hover text: the two ports it joins, then its speed."""
+        link = line.get("link") or {}
+
+        def name(hub_id):
+            """A node's name, from its id."""
+            hub = self.hubs.get(hub_id)
+            return hub.title if hub is not None else str(hub_id or "?")
+        ends = []
+        for end in (link.get("a"), link.get("b")):
+            if end:
+                ends.append(name(end.get("switch")) + (" " + str(end["port"])
+                                                       if end.get("port") else ""))
+        if len(ends) < 2:
+            ends = [name(line.get("parent")), name(line.get("child"))]
+        lines = [_esc(" ↔ ".join(ends))]
+        if link.get("speed"):
+            slow = link["speed"] < GIGABIT
+            lines.append(L.speed_text(link["speed"]) + (" (amber: below 1 Gb/s)" if slow else ""))
+        return "<br>".join(lines)
+
+    def set_overlays(self, rates, traffic=True, load=True, cable=False, pings=None,
+                     ports=False):
         """Map Overlays, on the map as drawn (nothing laid out again): each device's traffic,
         cable and ping time, and each switch link's traffic (in its label) and load (its
         colour). `rates`: {switch id: {port: [in bit/s, out bit/s]}}, as the switches count
         them; `pings`: {device id: (text, level)}, or None with Ping Times off."""
         for row in self.rows.values():
+            row.show_port = ports
             a = row.attachment or {}
             r = (rates.get(a.get("switch")) or {}).get(str(a.get("if")))
             row.traffic = (r[1], r[0]) if traffic and r else None  # out of the switch: down
@@ -496,14 +590,12 @@ class MapScene(QGraphicsScene):
             row.ping = (pings or {}).get(row.device["id"])
             extra = []  # all of it on hover, whatever fits on the row
             if row.traffic:
-                extra.append("Traffic: %s" % rate_text(*row.traffic))
+                extra.append(rate_text(*row.traffic))
             if row.ping:
-                extra.append("Ping: %s" % row.ping[0])
+                extra.append("ping %s" % row.ping[0])
             if row.cable:
-                extra.append("Cable: %s" % row.cable[0])
-            if row.control:
-                extra.append("On a control network")
-            row.setToolTip(row.base_tip + "".join("<br>" + x for x in extra))
+                extra.append("cable %s" % row.cable[0])
+            row.setToolTip(row.full_tip(extra))
             row.update()
         colors = getattr(self, "colors", None)
         for child, item in getattr(self, "links", {}).items():
@@ -512,9 +604,12 @@ class MapScene(QGraphicsScene):
             parent = line.get("parent")
             end = next((e for e in (link.get("a"), link.get("b"))
                         if e and e.get("switch") == parent), None)
-            r = (rates.get(parent) or {}).get(str(end.get("if"))) if end else None
+            r = None
+            if end and parent in rates:  # a switch that reports traffic: an idle port is 0
+                r = rates[parent].get(str(end.get("if"))) or [0.0, 0.0]
             color, width = item["color"], item["width"]
             if load and r and link.get("speed") and colors:
+                # The busier direction, as a share of the link's speed (Mb/s to bit/s).
                 used = max(r) / (link["speed"] * 1e6)
                 if used >= 0.8:
                     color, width = colors["error"], width + 1.2
@@ -526,12 +621,20 @@ class MapScene(QGraphicsScene):
                 pen.setWidthF(width)
                 path.setPen(pen)
             if item["label"] is not None:
-                text = item.get("text", "")
+                # Every link label alike: its ports and speed ("Port 9 ↔ Port 9 · 1 Gb/s"),
+                # with its traffic on a line of its own above, so neither is cut short.
+                label = item["label"]
+                fm = QFontMetrics(label.font())
+                lines = []
                 if traffic and r:  # out of the upper switch: down, towards this one
-                    text += "  ·  " + rate_text(r[1], r[0])
-                f = item["label"].font()
-                item["label"].setText(QFontMetrics(f).elidedText(
-                    text, Qt.ElideRight, int(item.get("max_width") or 400)))
+                    lines.append(rate_text(r[1], r[0]))
+                if item.get("ports"):  # Link Labels on
+                    lines.append(fm.elidedText(item.get("text", ""), Qt.ElideRight,
+                                               int(item.get("max_width") or 400)))
+                pos = item.get("pos") or label.pos()
+                label.setPos(pos.x(), pos.y() - fm.lineSpacing() * (len(lines) - 1)
+                             if lines else pos.y())
+                label.setText("\n".join(lines))
 
     def highlight(self, device_id=None, related=(), hub_id=None, hubs=()):
         """Mark a device (or switch) as selected and others as related; `hubs`: more switches
@@ -570,6 +673,8 @@ class MapScene(QGraphicsScene):
 
 
 class MapView(QGraphicsView):
+    """The map's window: shows the MapScene, zooms and pans it, keeps it fitted until you move
+    it, and turns clicks, drags and right-clicks into signals."""
     reshaped = Signal()  # the window's shape changed enough to lay the map out again
     deviceClicked = Signal(str)
     deviceMenu = Signal(str, QPoint)  # right-click on a device: its id, where (on screen)
@@ -580,6 +685,7 @@ class MapView(QGraphicsView):
     backgroundClicked = Signal()
 
     def __init__(self):
+        """An empty map with its zoom buttons, fitted to the window until you move it."""
         self.map = MapScene()
         super().__init__(self.map)
         self.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing)
@@ -597,16 +703,14 @@ class MapView(QGraphicsView):
         self.overlay_left = None  # one kept at the top left (the network switch)
         self.buttons = QFrame(self)
         self.buttons.setObjectName("zoomButtons")
-        self.buttons.setObjectName("zoom")
+        self.buttons.setObjectName("zoom")  # (the name the style sheet knows)
         row = QHBoxLayout(self.buttons)
         row.setContentsMargins(4, 4, 4, 4)
         row.setSpacing(2)
         self.zoom_buttons = {}  # icon name -> button (the window draws the icons in its theme)
-        for icon, tip, slot in (("minus", "Zoom Out (Ctrl/⌘ + scroll, or pinch)",
-                                 lambda: self.zoom(0.8)),
-                                ("plus", "Zoom In (Ctrl/⌘ + scroll, or pinch)",
-                                 lambda: self.zoom(1.25)),
-                                ("fit", "Zoom to Fit: the whole network (Ctrl/⌘+0)", self.fit)):
+        for icon, tip, slot in (("minus", "Zoom Out (Ctrl/⌘ −)", lambda: self.zoom(0.8)),
+                                ("plus", "Zoom In (Ctrl/⌘ +)", lambda: self.zoom(1.25)),
+                                ("fit", "Zoom to Fit (Ctrl/⌘ 0)", self.fit)):
             button = QToolButton(self.buttons)
             button.setToolTip(tip)
             button.setAccessibleName(tip.split(" (")[0].split(":")[0])
@@ -627,6 +731,7 @@ class MapView(QGraphicsView):
         self._reshape.timeout.connect(self._check_shape)
 
     def wheelEvent(self, event):
+        """Scroll to move around the map; with Ctrl / Cmd held, zoom around the pointer."""
         # Scrolling (mouse wheel, or two fingers on a trackpad) moves around the map; with
         # Ctrl (Windows) or Cmd (Mac) held it zooms, around the pointer. (Qt reports Cmd as
         # Control on a Mac.) Windows trackpads send a pinch as Ctrl + scroll.
@@ -639,6 +744,7 @@ class MapView(QGraphicsView):
         super().wheelEvent(event)
 
     def viewportEvent(self, event):
+        """Zoom on a Mac trackpad pinch; everything else as usual."""
         # A pinch on a Mac trackpad.
         if event.type() == QEvent.NativeGesture and \
                 event.gestureType() == Qt.ZoomNativeGesture:
@@ -671,6 +777,7 @@ class MapView(QGraphicsView):
         if abs(factor - 1) < 1e-4:
             return
         self.auto_fit = False
+        # Scale, then scroll so the map point that was under the pointer is under it again.
         point = self.mapToScene(pos.toPoint())
         self.scale(factor, factor)
         self.make_room()
@@ -717,6 +824,7 @@ class MapView(QGraphicsView):
         return min(max(view.width() / view.height(), 0.4), 4.0)
 
     def resizeEvent(self, event):
+        """Keep the buttons in their corners and, while fitted, the map fitted to the window."""
         super().resizeEvent(event)
         self._place_overlays()
         if self.auto_fit:
@@ -724,14 +832,17 @@ class MapView(QGraphicsView):
             self._reshape.start()  # once the resizing stops, see if the map wants a new shape
 
     def set_overlay(self, widget):
+        """Keep `widget` (the find box) at the top right, under the zoom buttons."""
         self.overlay = widget
         self._place_overlays()
 
     def set_overlay_left(self, widget):
+        """Keep `widget` (the network switch) at the top left."""
         self.overlay_left = widget
         self._place_overlays()
 
     def _place_overlays(self):
+        """Put the zoom buttons and the overlay widgets in their corners."""
         # Zoom buttons at the top right, the find box under them, the network switch top left.
         self.buttons.adjustSize()
         self.buttons.move(self.width() - self.buttons.width() - 12, 12)
@@ -747,11 +858,15 @@ class MapView(QGraphicsView):
             self.overlay_left.raise_()
 
     def _check_shape(self):
+        """Once resizing stops: ask for a new layout if the window's shape is now quite
+        different from the one the map was laid out for."""
         if self.auto_fit and self.laid_out_for and \
                 abs(math.log(self.aspect() / self.laid_out_for)) > 0.15:
             self.reshaped.emit()
 
     def center_on(self, device_id):
+        """Scroll the map to a device or switch, zooming in to a readable size if it's too
+        small."""
         row = self.map.rows.get(device_id) or self.map.hubs.get(device_id)
         if row:
             self.auto_fit = False
@@ -772,6 +887,7 @@ class MapView(QGraphicsView):
         steps = iter(range(6))
 
         def step():
+            """One beat of the ring: shown, hidden, ... then removed."""
             try:
                 n = next(steps)
             except StopIteration:
@@ -786,6 +902,7 @@ class MapView(QGraphicsView):
         timer.start(260)
 
     def contextMenuEvent(self, event):
+        """Right-click: ask for the menu of the device, switch or background under the pointer."""
         scene_pos = self.mapToScene(event.pos())
         for item in self.map.items(scene_pos):
             if isinstance(item, RowItem):
@@ -797,6 +914,7 @@ class MapView(QGraphicsView):
         self.backgroundMenu.emit(event.globalPos())
 
     def mousePressEvent(self, event):
+        """Remember where the press was; on a device, get ready to drag it."""
         self._press = event.position()
         # Pressing on a device starts dragging it (to put it under a switch), not the map.
         self._dragging = None
@@ -809,6 +927,7 @@ class MapView(QGraphicsView):
         super().mousePressEvent(event)
 
     def mouseMoveEvent(self, event):
+        """While dragging a device, highlight the node it would drop onto."""
         drag = getattr(self, "_dragging", None)
         if drag is not None and self._press is not None and \
                 (event.position() - self._press).manhattanLength() > 6:
@@ -819,12 +938,15 @@ class MapView(QGraphicsView):
         super().mouseMoveEvent(event)
 
     def _hub_at(self, pos):
+        """The node under `pos` (in the window), or None."""
         for item in self.map.items(self.mapToScene(pos.toPoint())):
             if isinstance(item, HubItem):
                 return item
         return None
 
     def mouseReleaseEvent(self, event):
+        """Finish a click or drag: drop a dragged device on a node, or select what was clicked
+        (a device, a node's title bar, or nothing)."""
         drag = getattr(self, "_dragging", None)
         self._dragging = None
         self.setDragMode(QGraphicsView.ScrollHandDrag)

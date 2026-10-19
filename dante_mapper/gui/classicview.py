@@ -5,7 +5,8 @@ switches, and audio flows as arrows. Positions come from classic.py."""
 import math
 
 from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import QBrush, QColor, QFont, QFontMetrics, QPainter, QPainterPath, QPen, QPolygonF
+from PySide6.QtGui import (QBrush, QColor, QFont, QFontMetrics, QPainter, QPainterPath, QPen,
+                           QPolygonF)
 from PySide6.QtWidgets import QGraphicsPathItem
 
 from .. import classic as C
@@ -273,22 +274,27 @@ def draw(scene, model, colors, show_other=True, show_labels=True, show_flows=Tru
                             severity.get(d["id"]), issues.get(d["id"], ()))
             scene.addItem(card)
             scene.rows[d["id"]] = card
-    if show_labels:
-        f = QFont()
-        f.setPixelSize(10)
-        fm = QFontMetrics(f)
-        for label in lay.labels:
-            item = Label(label["text"])
-            item.setFont(f)
-            item.setBrush(colors["label"])
-            w = fm.horizontalAdvance(label["text"])
-            x = label["x"] - (w / 2 if label["anchor"] == "middle" else 0)
-            item.setPos(x, label["y"] - fm.ascent())
-            item.setZValue(1)
-            scene.addItem(item)
-            if label.get("kind") == "trunk" and label.get("child") in scene.links:
-                scene.links[label["child"]].update(label=item, text=label["text"],
-                                                   max_width=400)
+    # Labels: with Link Labels on, every one; off, only the switch-to-switch cables' (empty
+    # but there for their traffic, from Map Overlays → Traffic).
+    f = QFont()
+    f.setPixelSize(10)
+    fm = QFontMetrics(f)
+    for label in lay.labels:
+        trunk = label.get("kind") == "trunk" and label.get("child") in scene.links
+        if not show_labels and not trunk:
+            continue
+        text = label["text"] if show_labels else ""
+        item = Label(text)
+        item.setFont(f)
+        item.setBrush(colors["label"])
+        w = fm.horizontalAdvance(text)
+        x = label["x"] - (w / 2 if label["anchor"] == "middle" else 0)
+        item.setPos(x, label["y"] - fm.ascent())
+        item.setZValue(1)
+        scene.addItem(item)
+        if trunk:
+            scene.links[label["child"]].update(label=item, text=label["text"], max_width=400,
+                                               pos=item.pos(), ports=show_labels)
     if show_flows:
         _draw_flows(scene, model, lay, colors)
     b = lay.bounds

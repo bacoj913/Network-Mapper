@@ -28,6 +28,7 @@ Everything is read-only. A switch that doesn't have a table simply leaves that p
 
 import socket
 
+# Standard MIB OIDs (the .0 ones are single values, the rest table columns).
 SYS_UPTIME = "1.3.6.1.2.1.1.3.0"
 SYS_CONTACT = "1.3.6.1.2.1.1.4.0"
 SYS_LOCATION = "1.3.6.1.2.1.1.6.0"
@@ -66,6 +67,7 @@ SENSOR_UNITS = "1.3.6.1.2.1.99.1.1.1.6"  # as the switch writes them: "dBm", "C"
 SENSOR_KINDS = {8: ("temperature", "°C"), 10: ("fan", "rpm"), 3: ("voltage", "V AC"),
                 4: ("voltage", "V"), 5: ("current", "A"), 6: ("power", "W")}
 
+# Netgear's enterprise subtree (sysObjectID starts with it on a Netgear switch).
 NETGEAR = "1.3.6.1.4.1.4526"
 NG = "1.3.6.1.4.1.4526.10.1"  # fastPathSwitching
 NG_MODEL = NG + ".1.1.3.0"  # agentInventoryMachineModel
@@ -88,6 +90,7 @@ NG_QV_VERSION = NG + ".2.8.20.2.1.5"
 NG_QV_LAST_ADDRESS = NG + ".2.8.20.2.1.7"
 NG_QV_LAST_VERSION = NG + ".2.8.20.2.1.8"
 
+# pethPsePortDetectionStatus values (6 is otherFault).
 PSE_STATUS = {1: "disabled", 2: "searching", 3: "delivering power", 4: "fault", 5: "test",
               6: "fault"}
 QUERIER_STATE = {0: "off", 1: "querier", 2: "non-querier"}
@@ -119,6 +122,7 @@ def address(value):
 
 
 def _text(value):
+    """An SNMP value as trimmed text ("" for None)."""
     if isinstance(value, bytes):
         return value.decode("utf-8", "replace").strip("\x00 ").strip()
     return "" if value is None else str(value)
@@ -131,6 +135,8 @@ def sensor(kind_code, scale, precision, value, units="", name=""):
     import math
     if not isinstance(value, int):
         return None
+    # EntitySensorDataScale steps by 10^3 with units(9) as 10^0, so the multiplier is
+    # 10^(3 * scale - 27); precision is how many decimal places the integer value holds.
     number = value * 10.0 ** ((scale or 9) * 3 - 27) / 10.0 ** (precision or 0)
     kind, unit = SENSOR_KINDS.get(kind_code, ("other", units or ""))
     label = (name + " " + units).lower()
@@ -143,6 +149,7 @@ def sensor(kind_code, scale, precision, value, units="", name=""):
 
 
 def _uptime(ticks):
+    """sysUpTime (hundredths of a second) as "3d 4h 5m", or "4h 5m" under a day."""
     if not isinstance(ticks, int):
         return None
     seconds = ticks // 100
@@ -157,12 +164,14 @@ def read(client, switch, bridge_to_if, safe_walk):
     and "vlans" entry, and per-port settings in switch["ports"]."""
 
     def get(oid):
+        """One value, or None if the switch doesn't have it."""
         try:
             return client.get(oid)
         except Exception:  # SnmpError, timeouts: a part this switch doesn't have
             return None
 
     def by_index(table):
+        """A walked table keyed by integer index (rows with compound indexes dropped)."""
         return {int(k): v for k, v in table.items() if k.isdigit()}
 
     ticks = get(SYS_UPTIME)
@@ -171,6 +180,7 @@ def read(client, switch, bridge_to_if, safe_walk):
             "contact": _text(get(SYS_CONTACT)), "vendor": None, "model": "", "firmware": ""}
     object_id = get(SYS_OBJECT_ID)
     model = get(NG_MODEL)
+    # A Netgear FASTPATH switch: its sysObjectID says so, or it answers the model OID.
     netgear = (isinstance(object_id, str) and object_id.startswith(NETGEAR)) or bool(model)
     if netgear:
         info["vendor"] = "Netgear"
@@ -184,6 +194,7 @@ def read(client, switch, bridge_to_if, safe_walk):
         info["model"] = models[0] if models else ""
     switch["info"] = info
 
+    # Port tables indexed by ifIndex: (field, table, how to convert the raw value).
     ports = switch["ports"]
     for field, table, convert in (
             ("alias", IF_ALIAS, _text), ("mtu", IF_MTU, None),
@@ -237,6 +248,7 @@ def read(client, switch, bridge_to_if, safe_walk):
             }
 
             def per_vlan(table):
+                """{vlan: value} from a table indexed vlan.protocol, IPv4 rows only."""
                 out = {}
                 for suffix, value in safe_walk(table).items():
                     parts = suffix.split(".")
@@ -281,7 +293,8 @@ def read(client, switch, bridge_to_if, safe_walk):
         scales, precisions = by_index(safe_walk(SENSOR_SCALE)), by_index(
             safe_walk(SENSOR_PRECISION))
         values, states = by_index(safe_walk(SENSOR_VALUE)), by_index(safe_walk(SENSOR_STATUS))
-        units, names = by_index(safe_walk(SENSOR_UNITS)), by_index(safe_walk(ENT_PHYSICAL_NAME))
+        units = by_index(safe_walk(SENSOR_UNITS))
+        names = by_index(safe_walk(ENT_PHYSICAL_NAME))
         sensors = []
         for index, code in sorted(kinds.items()):
             name = _text(names.get(index)) or "Sensor %d" % index
@@ -295,7 +308,7 @@ def read(client, switch, bridge_to_if, safe_walk):
     if health:
         switch["health"] = health
 
-    # PoE.
+    # PoE: per-port state, then the switch's budget and use summed over its PSE groups.
     admin = safe_walk(PSE_PORT_ADMIN)
     status = safe_walk(PSE_PORT_STATUS)
     for suffix, value in status.items():

@@ -16,7 +16,9 @@ import re
 
 NETWORK_ROLES = ("Router", "Wi-Fi access point", "Switch", "Firewall")
 
-# (role, regular expression on the device's names, lower case)
+# (role, regular expression on the device's names, lower case). The first four are the
+# network's own gear, which classify() checks before services. Each pattern is fenced by
+# "not a letter" on both sides so "ap" doesn't match inside "laptop".
 _NAMES = [
     ("Router", r"(^|[^a-z])(gw|gateway|router|docsis|fritz\.?box|edgerouter|er-?\d|udm|uxg|"
                r"dream-?machine|mikrotik|routerboard|archer|nighthawk|livebox|speedport|"

@@ -22,28 +22,42 @@ from .widgets import EmptyState, empty_model
 
 COLUMNS = ["Device", "Protocol", "Role", "Domain", "Leader / grandmaster", "Sample rate",
            "Media clock"]
+# Hover text for the headings that need it (the others say what they are).
+COLUMN_TIPS = {2: "★ Leader: the clock its domain follows",
+               3: "PTP / gPTP clock domain",
+               5: "Amber: not the rate most devices use",
+               6: "Milan / AVB media clock lock"}
 SORT_ROLE = Qt.UserRole + 1
 CLOCK_WORDS = re.compile(r"clock|leader|grandmaster|PTP|Hz\b|sample rate|locked", re.I)
 
 
 def _esc(text):
+    """Text made safe for rich text (no stray tags)."""
     return str(text).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
 
 def _rate(hz):
+    """A sample rate as people say it: 48000 -> "48 kHz"; "" if not known."""
     return ("%g kHz" % (hz / 1000)) if hz else ""
 
 
 class _Item(QStandardItem):
+    """A table cell that sorts by `key` (by default its text, ignoring case)."""
+
     def __init__(self, text, key=None):
+        """A cell showing `text`, sorted by `key`."""
         super().__init__(text)
         self.setData(key if key is not None else text.lower(), SORT_ROLE)
 
 
 class ClockPage(QWidget):
+    """The Clock page: a card per clock domain, the clock problems, and a table of every
+    clocked device. `deviceActivated(id)` when a device's row is clicked."""
+
     deviceActivated = Signal(str)
 
     def __init__(self, table_factory):
+        """Build the page; `table_factory(model)` makes the app's usual kind of table."""
         super().__init__()
         self.colors = theme.colors(True)
         self.cards = QHBoxLayout()
@@ -83,6 +97,8 @@ class ClockPage(QWidget):
     # --- filling ----------------------------------------------------------------------------
 
     def show_model(self, model, colors=None):
+        """Fill the page from a map: its domain cards, clock problems and device table (or
+        the empty page when nothing has a clock). `colors` is the theme's, if it changed."""
         self.colors = colors or self.colors
         devices = [d for d in (model or {}).get("devices", []) if d.get("clock")]
         self.scroll.setVisible(bool(devices))
@@ -94,6 +110,8 @@ class ClockPage(QWidget):
                 widget.deleteLater()
         empty_model(self.table_model)
         self.table_model.setHorizontalHeaderLabels(COLUMNS)
+        for i, tip in COLUMN_TIPS.items():  # (set again with the labels on every fill)
+            self.table_model.setHeaderData(i, Qt.Horizontal, tip, Qt.ToolTipRole)
         if not devices:
             self.problems.clear()
             return
@@ -104,14 +122,15 @@ class ClockPage(QWidget):
         # Dante: a card per PTP domain.
         dante = [d for d in devices if d["clock"].get("version") != "gPTP"]
         rates = [d.get("sample_rate") for d in dante if d.get("sample_rate")]
+        # The rate most Dante devices use: any other is marked amber in the table.
         usual = max(set(rates), key=rates.count) if rates else None
         domains = {}
         for d in dante:
             domains.setdefault((d["clock"].get("version"), d["clock"].get("domain")), []).append(d)
         for (version, domain), members in sorted(domains.items(), key=str):
             leaders = [d for d in members if d["clock"].get("role") == "leader"]
-            leader_info = next((l for l in clock.get("leaders") or []
-                                if l.get("device") in {d["id"] for d in leaders}), {})
+            leader_info = next((info for info in clock.get("leaders") or []
+                                if info.get("device") in {d["id"] for d in leaders}), {})
             lines = []
             if not leaders:
                 lines.append(self._bad("No leader heard", "error"))
@@ -189,6 +208,7 @@ class ClockPage(QWidget):
                 row[2].setFont(bold)
             if usual and d.get("sample_rate") and d["sample_rate"] != usual:
                 row[5].setForeground(QColor(theme.STATUS["warning"]))
+                row[5].setToolTip("Most devices: %s" % _rate(usual))
             if media == "Unlocked":
                 row[6].setForeground(QColor(theme.STATUS["error"]))
             elif media == "Locked":
@@ -202,16 +222,20 @@ class ClockPage(QWidget):
 
     @staticmethod
     def _media(device):
+        """A Milan / AVB device's media clock: "Locked" or "Unlocked" (by which its counters
+        have seen more of), or "" when it doesn't report them."""
         counters = ((device.get("avb") or {}).get("counters") or {}).get("clock") or {}
         if "locked" not in counters or "unlocked" not in counters:
             return ""
         return "Locked" if counters["locked"] > counters["unlocked"] else "Unlocked"
 
     def _bad(self, text, severity):
+        """`text` as rich text in the colour of `severity`."""
         return "<span style='color:%s'>%s</span>" % (theme.STATUS.get(severity, "#888"),
                                                      _esc(text))
 
     def _card(self, title, lines):
+        """Add a domain's card: `title` in small capitals over `lines` (rich text)."""
         card = QFrame()
         card.setObjectName("clockCard")
         card.setStyleSheet("QFrame#clockCard { background: %s; border: 1px solid %s; "

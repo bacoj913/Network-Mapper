@@ -30,6 +30,7 @@ ADP_VALID_TIME = 62  # seconds (sent in 2 s units)
 
 
 def samples_per_packet(rate):
+    """Audio frames in one AAF packet: class A sends 8000 packets a second (6 at 48 kHz)."""
     return rate // CLASS_A_PACKETS
 
 

@@ -12,12 +12,17 @@ import struct
 import subprocess
 import sys
 
+# Linux ioctls that read an interface's address, netmask and hardware address. Each takes a
+# struct ifreq: the 16-byte name, then a sockaddr whose bytes 4-8 hold an IPv4 address
+# (so offset 20) or whose bytes 2-8 hold a MAC (offset 18).
 SIOCGIFADDR = 0x8915
 SIOCGIFNETMASK = 0x891B
 SIOCGIFHWADDR = 0x8927
 
 
 class Interface:
+    """One network interface: name (or Windows NPF device), IPv4 address, netmask and MAC."""
+
     def __init__(self, name, ip, netmask="255.255.255.0", mac=None):
         self.name = name
         self.ip = ip
@@ -26,9 +31,11 @@ class Interface:
 
     @property
     def network(self):
+        """The interface's subnet, as an ipaddress.IPv4Network."""
         return ipaddress.IPv4Network("%s/%s" % (self.ip, self.netmask), strict=False)
 
     def to_dict(self):
+        """The interface as a plain dict (for JSON)."""
         return {"name": self.name, "ip": self.ip, "netmask": self.netmask, "mac": self.mac}
 
     def __repr__(self):
@@ -36,6 +43,7 @@ class Interface:
 
 
 def _linux():
+    """Interfaces read from the Linux kernel with ioctls."""
     import fcntl
 
     found = []
@@ -45,7 +53,8 @@ def _linux():
             packed = struct.pack("256s", name.encode()[:15])
             try:
                 ip = socket.inet_ntoa(fcntl.ioctl(sock.fileno(), SIOCGIFADDR, packed)[20:24])
-                mask = socket.inet_ntoa(fcntl.ioctl(sock.fileno(), SIOCGIFNETMASK, packed)[20:24])
+                mask = socket.inet_ntoa(
+                    fcntl.ioctl(sock.fileno(), SIOCGIFNETMASK, packed)[20:24])
             except OSError:
                 continue  # no IPv4 address
             mac = None
@@ -66,6 +75,8 @@ def parse_ifconfig(text):
     found = []
     name = mac = None
     pending = []
+    # An interface's addresses are collected in `pending` until the next header line, when
+    # its MAC (which may come after them) is known.
     for line in text.splitlines():
         header = (re.match(r"^([A-Za-z0-9_.-]+):? ?flags", line) or
                   re.match(r"^([A-Za-z0-9]+): ", line))
@@ -76,10 +87,11 @@ def parse_ifconfig(text):
         m = re.search(r"\bether ([0-9a-fA-F:]{17})", line)
         if m:
             mac = m.group(1).lower()
-        m = re.search(r"\binet (\d+\.\d+\.\d+\.\d+)\s+netmask (0x[0-9a-fA-F]+|\d+\.\d+\.\d+\.\d+)",
-                      line)
+        m = re.search(
+            r"\binet (\d+\.\d+\.\d+\.\d+)\s+netmask (0x[0-9a-fA-F]+|\d+\.\d+\.\d+\.\d+)", line)
         if m:
             mask = m.group(2)
+            # macOS writes the netmask in hex (0xffffff00).
             if mask.startswith("0x"):
                 mask = socket.inet_ntoa(struct.pack(">I", int(mask, 16)))
             pending.append((m.group(1), mask))
@@ -95,12 +107,13 @@ def parse_windows(getmac_csv, ipconfig_text):
     """
     adapters = {}
     for line in getmac_csv.splitlines()[1:]:
+        # Columns: connection name, adapter, MAC, transport name (holds the adapter's GUID).
         cells = [c.strip('"') for c in re.findall(r'"[^"]*"', line)]
         if len(cells) >= 4:
             guid = re.search(r"\{[0-9A-Fa-f-]+\}", cells[3])
             adapters[cells[0]] = {
-                "mac": cells[2].replace("-", ":").lower() if re.match(r"[0-9A-F-]{17}", cells[2],
-                                                                      re.I) else None,
+                "mac": (cells[2].replace("-", ":").lower()
+                        if re.match(r"[0-9A-F-]{17}", cells[2], re.I) else None),
                 "device": "\\Device\\NPF_" + guid.group(0) if guid else cells[0],
             }
     found = []
@@ -116,6 +129,8 @@ def parse_windows(getmac_csv, ipconfig_text):
         if not m:
             continue
         value = m.group(1)
+        # The first address after an IPv4 label is the IP; the next one starting 255. is
+        # its mask (gateways and DNS servers come later and are ignored).
         if ip is None and ("IPv4" in line or re.search(r"IP.*Address", line)):
             ip = value
         elif ip and value.startswith("255."):
@@ -125,6 +140,7 @@ def parse_windows(getmac_csv, ipconfig_text):
     return found
 
 
+# One PowerShell call that prints the adapters and their IPv4 addresses as JSON.
 POWERSHELL = (
     "ConvertTo-Json -Compress -Depth 3 @{"
     "a=@(Get-NetAdapter | Select-Object ifIndex,InterfaceGuid,MacAddress,Name);"
@@ -140,7 +156,9 @@ def parse_powershell(text):
         data = json.loads(text)
     except ValueError:
         return []
+
     def items(value):
+        """PowerShell's JSON list as a list (it writes a one-item list as the item alone)."""
         return value if isinstance(value, list) else [value] if value else []
     adapters = {a.get("ifIndex"): a for a in items(data.get("a"))}
     found = []
@@ -220,6 +238,7 @@ def parse_proc_route(text):
     found = []
     for line in text.splitlines()[1:]:
         parts = line.split()
+        # Columns: interface, destination, gateway, ...; destination 0 is the default route.
         if len(parts) > 2 and parts[1] == "00000000" and parts[2] != "00000000":
             try:
                 found.append(socket.inet_ntoa(struct.pack("<I", int(parts[2], 16))))
@@ -233,6 +252,7 @@ def parse_route_table(text):
     found = []
     for line in text.splitlines():
         parts = line.split()
+        # macOS: "default <gateway> ..."; Windows: "0.0.0.0 0.0.0.0 <gateway> ...".
         if len(parts) >= 2 and parts[0] in ("default", "0.0.0.0") and \
                 (parts[0] == "default" or (len(parts) > 2 and parts[1] == "0.0.0.0")):
             gateway = parts[1] if parts[0] == "default" else parts[2]

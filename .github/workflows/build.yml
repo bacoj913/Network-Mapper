@@ -44,6 +44,16 @@ jobs:
         env:
           QT_QPA_PLATFORM: offscreen
         run: python -m unittest discover tests -v
+      - name: Self-test (from the source code)
+        shell: bash
+        run: |
+          # The window, with this machine's own display: the demo, then 270 devices on 20
+          # switches, checked (layout, and that text really renders) and pictured. Run from the
+          # source code: the apps people download don't contain the self-test.
+          mkdir -p shots
+          python -m dante_mapper --demo --selftest "$PWD/shots/${{ runner.os }}-${{ runner.arch }}.png" \
+            || { cat shots/*-report.txt; exit 1; }
+          cat shots/*-report.txt
       - name: Build
         run: pyinstaller --noconfirm packaging/network_mapper.spec
 
@@ -54,11 +64,8 @@ jobs:
           APP="dist/Network Mapper.app/Contents/MacOS/Network Mapper"
           lipo -archs "$APP"
           codesign --verify --deep "dist/Network Mapper.app" && echo "signature OK (ad hoc)"
-          mkdir -p shots
-          # The window, with macOS's own display: the demo, then 270 devices on 20 switches,
-          # checked (layout, and that text really renders) and pictured.
-          "$APP" --selftest "$PWD/shots/${{ runner.arch }}.png" || { cat shots/*-report.txt; exit 1; }
-          cat shots/*-report.txt
+          # The built app opens its window (the demo network) and quits on its own.
+          "$APP" --demo --quit-after 8
           # A real scan, as root like the app's helper: AVB goes through libpcap.
           sudo "$APP" --json scan.json --duration 2
           python -c "import json; m=json.load(open('scan.json')); print([d['name'] for d in m['devices']]); print(m['issues']); assert not [i for i in m['issues'] if 'AVB' in i['text']], 'AVB failed'"
@@ -75,13 +82,9 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Force shots | Out-Null
-          # The window, with Windows' own display: the demo, then 270 devices on 20 switches,
-          # checked (layout, and that text really renders) and pictured.
-          $p = Start-Process -FilePath dist\NetworkMapper.exe -ArgumentList "--selftest", "$PWD\shots\windows.png" -Wait -PassThru
-          Get-ChildItem shots
-          Get-Content shots\windows-report.txt
-          if ($p.ExitCode -ne 0) { throw "self-test failed: $($p.ExitCode)" }
+          # The built app opens its window (the demo network) and quits on its own.
+          $p = Start-Process -FilePath dist\NetworkMapper.exe -ArgumentList "--demo", "--quit-after", "8" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "the app didn't open: $($p.ExitCode)" }
           $p = Start-Process -FilePath dist\NetworkMapper.exe -ArgumentList "--json", "$PWD\scan.json", "--duration", "2" -Wait -PassThru
           if ($p.ExitCode -ne 0) { throw "scan failed: $($p.ExitCode)" }
           python -c "import json; m=json.load(open('scan.json')); print([d['name'] for d in m['devices']]); print(m['issues'])"

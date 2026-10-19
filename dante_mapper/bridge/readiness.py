@@ -30,6 +30,7 @@ def raw_ethernet():
 
 
 def _check(key, state, title, detail):
+    """One checklist item: {"key", "state" (ok / warning / blocked / todo), "title", "detail"}."""
     return {"key": key, "state": state, "title": title, "detail": detail}
 
 
@@ -42,7 +43,8 @@ def checks(config, model, allow_changes, raw_ok=None):
     names = {d["id"]: d["name"] for d in devices}
     names.update({s.get("mac"): s["name"] for s in model.get("switches") or [] if s.get("mac")})
 
-    def who(entry):  # a clock's name: its device, its switch, else its MAC
+    def who(entry):
+        """A clock's name: its device, its switch, else its IP, MAC or grandmaster id."""
         return names.get(entry.get("device")) or names.get(entry.get("mac")) or \
             entry.get("ip") or entry.get("mac") or entry.get("grandmaster")
     out = []
@@ -116,8 +118,10 @@ def checks(config, model, allow_changes, raw_ok=None):
 
 
 def can_start(results):
+    """True if nothing on the checklist is blocked or still to be built."""
     return all(c["state"] in ("ok", "warning") for c in results)
 
 
 def blocking(results):
+    """The checklist items that stop the bridge starting: blocked, or not built yet."""
     return [c for c in results if c["state"] in ("blocked", "todo")]

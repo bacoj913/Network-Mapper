@@ -33,6 +33,7 @@ def _virtual_mac(name):
 
 
 def _slug(text):
+    """A name made safe for an id: lower case, runs of anything but letters and digits as "-"."""
     return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-") or "device"
 
 
@@ -114,11 +115,13 @@ def remove_device(model, device_id):
 
 
 def _audio(model):
+    """The design's (or map's) audio devices, by their network name in lower case."""
     return {routes.dante_name(d).lower(): d for d in model["devices"]
             if d.get("dante") or d.get("avb") or d.get("kind") in topology.AUDIO_KINDS}
 
 
 def _what(device):
+    """"Yamaha CL5": a device's maker and model, whichever are known."""
     return " ".join(x for x in (device.get("manufacturer"), device.get("model")) if x)
 
 

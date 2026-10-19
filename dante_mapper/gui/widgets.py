@@ -11,6 +11,7 @@ class PageBar(QWidget):
     #pagebar): no headline text, so the page itself stays what you see."""
 
     def __init__(self):
+        """An empty bar; add the controls to self.row."""
         super().__init__()
         self.setObjectName("pagebar")
         self.setAttribute(Qt.WA_StyledBackground, True)
@@ -25,6 +26,7 @@ class Segmented(QWidget):
     changed = Signal(int)
 
     def __init__(self, choices, current=0):
+        """A button per (text, tooltip) in choices, the one at `current` picked."""
         super().__init__()
         row = QHBoxLayout(self)
         row.setContentsMargins(0, 0, 0, 0)
@@ -38,6 +40,7 @@ class Segmented(QWidget):
             button.setCheckable(True)
             button.setChecked(i == current)
             button.setFocusPolicy(Qt.NoFocus)
+            # The style sheet rounds only the outer corners of the first and last buttons.
             button.setObjectName("first" if i == 0 else "last" if i == len(choices) - 1
                                  else "middle")
             button.setProperty("segment", True)
@@ -51,6 +54,7 @@ class EmptyState(QWidget):
     """A page with nothing on it: what would be here, and why it isn't, in the middle."""
 
     def __init__(self, title, detail=""):
+        """A headline, and a quieter line or two of detail under it."""
         super().__init__()
         box = QVBoxLayout(self)
         box.addStretch(2)
@@ -69,15 +73,18 @@ class EmptyState(QWidget):
         self._fit()
 
     def _fit(self):
+        """Give the detail the height its wrapped lines need."""
         # A wrapped label in an aligned layout item isn't given the height its lines need.
         self.detail.setFixedHeight(self.detail.heightForWidth(self.detail.width()) + 2)
 
     def changeEvent(self, event):
+        """Refit when the text size or theme changes."""
         super().changeEvent(event)
         if event.type() in (QEvent.FontChange, QEvent.StyleChange):
             self._fit()
 
     def showEvent(self, event):
+        """Refit once shown, when the label has its real font."""
         super().showEvent(event)
         self._fit()
 
@@ -90,6 +97,7 @@ class Blinker(QObject):
     _one = None
 
     def __init__(self):
+        """Start beating; use shared() rather than making another."""
         super().__init__()
         self.on = True
         self.timer = QTimer(self)
@@ -97,6 +105,7 @@ class Blinker(QObject):
         self.timer.start(600)
 
     def _beat(self):
+        """Flip the lights on or off, everywhere at once."""
         self.on = not self.on
         self.tick.emit(self.on)
 
@@ -111,6 +120,7 @@ class Blinker(QObject):
 
     @classmethod
     def shared(cls):
+        """The one Blinker the whole app shares, made the first time it's asked for."""
         if cls._one is None:
             cls._one = cls()
         return cls._one

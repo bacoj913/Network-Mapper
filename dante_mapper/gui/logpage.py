@@ -22,9 +22,11 @@ SHOW = (("All Events", ("error", "warning", "info", "ok")),
         ("Errors Only", ("error",)))
 TINT = {"error": 46, "warning": 30}  # row tint (alpha of the severity colour)
 COLOURED = ("error", "warning")  # the lines drawn in their severity's colour
+COLUMNS = ["Time", "Severity", "Source", "Event"]
 
 
 def severity_color(severity):
+    """The colour a severity's lines are drawn in."""
     return QColor(theme.STATUS.get(severity, theme.STATUS["info"]))
 
 
@@ -32,19 +34,23 @@ class LogFilter(QSortFilterProxyModel):
     """The search field's words and the severities shown."""
 
     def __init__(self):
+        """A filter that lets everything through."""
         super().__init__()
         self.words = []
         self.shown = SHOW[0][1]
 
     def set_words(self, text):
+        """Show only the entries that have every word of `text` (in any column)."""
         self.words = text.lower().split()
         self.invalidateFilter()
 
     def set_shown(self, severities):
+        """Show only the entries of these severities."""
         self.shown = severities
         self.invalidateFilter()
 
     def filterAcceptsRow(self, row, parent):
+        """True if the entry is of a severity shown and has every word searched for."""
         model = self.sourceModel()
         if model.index(row, 0, parent).data(SEVERITY_ROLE) not in self.shown:
             return False
@@ -54,15 +60,19 @@ class LogFilter(QSortFilterProxyModel):
 
 
 class LogPage(QWidget):
+    """The Log page: a bar (which severities, the counts, Export, Clear) over the table of
+    entries. A click on an entry about a device or switch asks to go to it."""
+
     activated = Signal(object, object)  # device id, switch id
     cleared = Signal()
 
     def __init__(self, save_csv):
+        """Build the page, empty; `save_csv(entries)` saves entries where the user picks."""
         super().__init__()
         self.save_csv = save_csv  # a function(entries) that asks where (Excel or CSV) and saves
         self.entries = []
         self.model = QStandardItemModel(0, 4)
-        self.model.setHorizontalHeaderLabels(["Time", "Severity", "Source", "Event"])
+        self.model.setHorizontalHeaderLabels(COLUMNS)
         self.proxy = LogFilter()
         self.proxy.setSourceModel(self.model)
 
@@ -79,7 +89,7 @@ class LogPage(QWidget):
         bar.addWidget(self.counts)
         bar.addStretch(1)
         export = QPushButton("Export…")
-        export.setToolTip("What's shown, to Excel or CSV")
+        export.setToolTip("Save what's shown to Excel or CSV")
         export.clicked.connect(self.export)
         bar.addWidget(export)
         clear = QPushButton("Clear")
@@ -109,6 +119,7 @@ class LogPage(QWidget):
     # --- entries --------------------------------------------------------------------------
 
     def set_entries(self, entries):
+        """Show these entries (and only these), newest first."""
         self.entries = list(entries)
         while self.model.rowCount():  # (see widgets.empty_model)
             self.model.takeRow(self.model.rowCount() - 1)
@@ -122,9 +133,11 @@ class LogPage(QWidget):
         self.set_entries(eventlog.keep(self.entries + list(new)))
 
     def export(self):
+        """Export…: save the entries shown."""
         self.save_csv(self.shown_entries())
 
     def clear(self):
+        """Clear: empty the log, and tell the window."""
         self.set_entries([])
         self.cleared.emit()
 
@@ -136,14 +149,16 @@ class LogPage(QWidget):
         return list(reversed(out))
 
     def set_filter(self, text):
+        """The search field: only the entries with every word of `text`."""
         self.proxy.set_words(text)
         self._count()
 
     def recolor(self):
-        """After a theme change."""
+        """Redraw every entry in the new theme's colours, after a theme change."""
         self.set_entries(self.entries)
 
     def _row(self, e):
+        """The table cells for one entry: coloured and tinted if it's an error or warning."""
         severity = e["severity"]
         color = severity_color(severity)
         tint = QColor(color)
@@ -169,6 +184,7 @@ class LogPage(QWidget):
         return row
 
     def _fit(self):
+        """Size the first three columns to their contents (Event takes the rest)."""
         for column in range(3):
             self.table.resizeColumnToContents(column)
         self._count()
@@ -190,6 +206,7 @@ class LogPage(QWidget):
         self.counts.setText("&nbsp;&nbsp;·&nbsp;&nbsp;".join(parts))
 
     def _clicked(self, index):
+        """A click on an entry: go to the device or switch it's about, if any."""
         device, switch = index.data(Qt.UserRole) or (None, None)
         if device or switch:
             self.activated.emit(device, switch)

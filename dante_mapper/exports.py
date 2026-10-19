@@ -24,6 +24,7 @@ TABLES = ("Routing", "Devices", "Switch Ports", "VLANs", "Clocks", "Errors")
 
 
 def _names(model):
+    """Every device's and switch's name, by its id."""
     names = {d["id"]: d["name"] for d in model["devices"]}
     names.update({s["id"]: s["name"] for s in model["switches"]})
     return names
@@ -59,11 +60,14 @@ def routing(model):
 
 
 def _natural(text):
+    """Names in number order: 2 before 10, 192.168.0.9 before 192.168.0.10."""
     import re
     return re.sub(r"\d+", lambda m: m.group().zfill(10), str(text or "").lower())
 
 
 def devices(model):
+    """Every device: what it is, its addresses, where it's plugged in, its clock and its
+    problems."""
     headers = ["Name", "Type", "Protocols", "Maker", "Model", "IP addresses", "MAC addresses",
                "Switch", "Port", "VLAN", "Speed (Mb/s)", "Sample rate", "Clock", "Transmit",
                "Receive", "Errors", "Warnings"]
@@ -91,6 +95,8 @@ def devices(model):
 
 
 def switch_ports(model):
+    """Every port of every switch: its state and settings, its error counters, the cable test, and
+    what's plugged into it."""
     headers = ["Switch", "Port", "Interface", "Description", "Up", "Speed (Mb/s)", "Mode",
                "VLAN (untagged)", "Tagged VLANs", "PoE", "Input errors", "Output discards",
                "Cable", "Connected to"]
@@ -108,10 +114,13 @@ def switch_ports(model):
         for key in sorted(s.get("ports") or {}, key=_natural):
             p = s["ports"][key]
             cable = p.get("cable") or {}
-            cable_text = ("%s, %s–%s m" % (cable.get("status"), cable.get("min_m"),
-                                            cable.get("max_m")) if cable.get("min_m") is not None
-                          else "%s at %s m" % (cable.get("status"), cable.get("fault_m"))
-                          if cable.get("fault_m") is not None else cable.get("status") or "")
+            # The cable test: a length range for a good pair, else the distance to a fault.
+            cable_text = (
+                "%s, %s–%s m" % (cable.get("status"), cable.get("min_m"), cable.get("max_m"))
+                if cable.get("min_m") is not None
+                else "%s at %s m" % (cable.get("status"), cable.get("fault_m"))
+                if cable.get("fault_m") is not None
+                else cable.get("status") or "")
             poe = (p.get("poe") or {}).get("status") or ""
             there = links.get((s["id"], str(key)))
             rows.append([
@@ -126,6 +135,7 @@ def switch_ports(model):
 
 
 def vlans(model):
+    """Every VLAN on every switch: its ports (untagged and tagged) and IGMP."""
     headers = ["Switch", "VLAN", "Name", "Untagged ports", "Tagged ports", "IGMP snooping",
                "IGMP querier"]
     rows = []
@@ -143,6 +153,8 @@ def vlans(model):
 
 
 def clocks(model):
+    """Every device that has a clock: PTP version or gPTP, leader or follower, and (AVB) whether
+    its media clock is locked."""
     headers = ["Device", "Clock", "Role", "Domain", "Media clock"]
     rows = []
     for d in sorted(model["devices"], key=lambda d: _natural(d["name"])):
@@ -162,6 +174,7 @@ def clocks(model):
 
 
 def errors(model, issues=None):
+    """Every problem, errors first. `issues`: a different list from the map's own, if given."""
     headers = ["Severity", "Where", "Problem"]
     names = _names(model)
     order = {"error": 0, "warning": 1, "info": 2}
@@ -177,16 +190,19 @@ BUILDERS = {"Routing": routing, "Devices": devices, "Switch Ports": switch_ports
 
 
 def table(model, name):
+    """One table by its name (one of TABLES): (headers, rows)."""
     return BUILDERS[name](model)
 
 
 def all_tables(model):
+    """Every table, in order: [(name, (headers, rows))]."""
     return [(name, table(model, name)) for name in TABLES]
 
 
 # --- writing ---------------------------------------------------------------------------------
 
 def to_csv(headers, rows):
+    """One table as CSV text."""
     out = io.StringIO()
     writer = csv.writer(out)
     writer.writerow(headers)
@@ -195,6 +211,7 @@ def to_csv(headers, rows):
 
 
 def _column(n):
+    """A spreadsheet column's letters from its number counting from 0: 0 is A, 25 Z, 26 AA."""
     name = ""
     n += 1
     while n:
@@ -204,6 +221,8 @@ def _column(n):
 
 
 def _cell(ref, value, style=0):
+    """One cell of a sheet's XML at `ref` ("B3"): numbers as numbers, everything else as text.
+    `style` 1 is the bold header style (see styles.xml in to_xlsx)."""
     s = ' s="%d"' % style if style else ""
     if isinstance(value, bool):
         value = "yes" if value else "no"
@@ -214,15 +233,17 @@ def _cell(ref, value, style=0):
 
 
 def _sheet(headers, rows):
+    """One worksheet's XML: the header row, the rows, column widths to fit (at most 60 characters),
+    the header row frozen and a filter on every column."""
     widths = [len(str(h)) for h in headers]
     for row in rows:
         for i, value in enumerate(row[:len(widths)]):
             widths[i] = max(widths[i], min(60, len(str(value))))
-    cols = "".join('<col min="%d" max="%d" width="%d" customWidth="1"/>' % (i + 1, i + 1,
-                                                                            w + 3)
+    cols = "".join('<col min="%d" max="%d" width="%d" customWidth="1"/>' % (i + 1, i + 1, w + 3)
                    for i, w in enumerate(widths))
     lines = ['<row r="1">%s</row>' % "".join(_cell("%s1" % _column(i), h, 1)
                                              for i, h in enumerate(headers))]
+    # Rows are numbered from 1 (the headers); empty cells are left out, as Excel does.
     for r, row in enumerate(rows, 2):
         lines.append('<row r="%d">%s</row>' % (r, "".join(
             _cell("%s%d" % (_column(i), r), v) for i, v in enumerate(row) if v != "")))
@@ -238,8 +259,18 @@ def _sheet(headers, rows):
 def to_xlsx(sheets):
     """An Excel workbook (bytes) of [(sheet name, (headers, rows))]: a bold, frozen header row
     with filters on each sheet."""
+    # An .xlsx file is a zip of XML files (Office Open XML). The smallest set Excel, Numbers
+    # and Google Sheets all open without complaint is written here by hand:
+    #   [Content_Types].xml          what each part of the zip is
+    #   _rels/.rels                  where the workbook and its properties are
+    #   docProps/core.xml            title, creator, date
+    #   xl/workbook.xml              the sheets' names, and each sheet's filter range
+    #   xl/_rels/workbook.xml.rels   which file is each sheet, and the styles
+    #   xl/styles.xml                two cell styles: 0 normal, 1 bold on grey (the headers)
+    #   xl/worksheets/sheetN.xml     each sheet's cells (see _sheet)
+    # Text goes straight into the cells ("inline strings"), so no shared-strings table.
     out = io.BytesIO()
-    names = [name[:31] for name, _ in sheets]
+    names = [name[:31] for name, _ in sheets]  # Excel allows at most 31 characters
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
         z.writestr("[Content_Types].xml",
                    '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'

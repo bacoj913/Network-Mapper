@@ -8,11 +8,14 @@ import unittest
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 
 from dante_mapper import avb, demo, topology  # noqa: E402
-from dante_mapper.bridge import Bridge, BridgeConfig, BridgeNotReady, aes67, milan, readiness  # noqa: E402,E501
+from dante_mapper.bridge import (  # noqa: E402
+    Bridge, BridgeConfig, BridgeNotReady, aes67, milan, readiness)
 
 
 class ConfigTest(unittest.TestCase):
+    """The bridge's settings."""
     def test_streams_in_eights(self):
+        """Channels are grouped into streams of eight, and the settings save and load unchanged."""
         config = BridgeConfig(name="FOH-BRIDGE", to_milan=20, to_dante=8,
                               multicast="239.69.10.1")
         self.assertEqual([s["channels"] for s in config.streams("to_milan")], [8, 8, 4])
@@ -26,6 +29,7 @@ class ConfigTest(unittest.TestCase):
         self.assertEqual(BridgeConfig.from_dict(config.to_dict()).to_dict(), config.to_dict())
 
     def test_problems(self):
+        """Bad settings are reported: rate, name, no channels, multicast outside Dante's range."""
         self.assertTrue(BridgeConfig(rate=44100).problems())
         self.assertTrue(BridgeConfig(name="has space").problems())
         self.assertTrue(BridgeConfig(to_milan=0, to_dante=0).problems())
@@ -35,7 +39,9 @@ class ConfigTest(unittest.TestCase):
 
 
 class Aes67Test(unittest.TestCase):
+    """The Dante side's packets: SDP, SAP and RTP with L24 audio."""
     def test_sdp_round_trip(self):
+        """An SDP description has what Dante needs and reads back the same."""
         text = aes67.sdp("NM-BRIDGE 1", "192.168.10.99", "239.69.83.1", 5004, 96000, 8,
                          "00-1d-c1-ff-fe-10-00-10")
         self.assertIn("a=rtpmap:96 L24/96000/8\r\n", text)
@@ -48,6 +54,7 @@ class Aes67Test(unittest.TestCase):
                          ("239.69.83.1", 5004, "L24", 96000, 8, 1.0, 0))
 
     def test_sap(self):
+        """A SAP announcement (and deletion) reads back, with the same hash for the same stream."""
         text = aes67.sdp("X", "10.0.0.5", "239.69.1.1", 5004, 48000, 2, "00-00-00-ff-fe-00-00-01")
         packet = aes67.sap_packet(text, "10.0.0.5")
         self.assertEqual(packet[0], 0x20)  # SAP version 1, IPv4, an announcement
@@ -60,6 +67,7 @@ class Aes67Test(unittest.TestCase):
             aes67.sap_packet(text, "10.0.0.5"))["hash"])  # the same stream, the same hash
 
     def test_rtp_l24(self):
+        """L24 audio packs into 3 bytes a sample, and RTP's sequence and timestamp wrap round."""
         frames = [[0, 1, -1, 0x7FFFFF, -0x800000, 12345]] * 48
         payload = aes67.l24_pack(frames)
         self.assertEqual(len(payload), 48 * 6 * 3)
@@ -74,7 +82,9 @@ class Aes67Test(unittest.TestCase):
 
 
 class MilanTest(unittest.TestCase):
+    """The Milan side's packets: AAF audio, ADP, VLAN-tagged frames."""
     def test_aaf_round_trip(self):
+        """An AAF packet has the right header fields and reads back the same."""
         stream = milan.stream_id(milan.entity_id_for("a4:83:e7:00:00:99"), 1)
         self.assertEqual(stream.hex(), "a483e70000990001")
         frames = [[i * 1000 - 3000 for i in range(8)]] * milan.samples_per_packet(48000)
@@ -92,6 +102,7 @@ class MilanTest(unittest.TestCase):
         self.assertEqual(milan.samples_per_packet(96000), 12)
 
     def test_adp_advertisement(self):
+        """The bridge's ADP advertisement reads back as the app reads every entity."""
         config = BridgeConfig(to_milan=16, to_dante=8)
         entity = milan.entity_model(config, "a4:83:e7:00:00:99")
         self.assertEqual((len(entity["stream_outputs"]), len(entity["stream_inputs"])), (2, 1))
@@ -107,18 +118,23 @@ class MilanTest(unittest.TestCase):
         self.assertTrue(parsed["capabilities"] & avb.CAP_AEM_SUPPORTED)
 
     def test_vlan_frame(self):
+        """Frames go out tagged for AVB class A: VLAN 2, priority 3."""
         frame = milan.vlan_frame(b"\x91\xe0\xf0\x00\x00\x01", b"\xa4\x83\xe7\x00\x00\x99", b"x")
         self.assertEqual(frame[12:18], bytes.fromhex("81006002" + "22f0"))  # VLAN 2, PCP 3
 
 
 class ReadinessTest(unittest.TestCase):
+    """The bridge's checklist against the demo network."""
     def setUp(self):
+        """Build the demo map."""
         self.model = topology.build(demo.raw())
 
     def states(self, results):
+        """The checklist as {key: state}."""
         return {c["key"]: c["state"] for c in results}
 
     def test_demo(self):
+        """On the demo, everything that's built is ready, with a warning for TALKBACK's 44.1 kHz."""
         states = self.states(readiness.checks(BridgeConfig(rate=96000), self.model, True,
                                               raw_ok=True))
         for key in ("changes", "config", "dante", "ptp", "milan", "gptp", "raw"):
@@ -127,12 +143,15 @@ class ReadinessTest(unittest.TestCase):
         self.assertEqual({states[k] for k in ("clocks", "entity", "engine")}, {"todo"})
 
     def test_locked_and_wrong_rate(self):
+        """Not allowed to make changes, no raw Ethernet and a rate the network isn't at: all
+        blocked."""
         states = self.states(readiness.checks(BridgeConfig(rate=48000), self.model, False,
                                               raw_ok=False))
         self.assertEqual((states["changes"], states["rate"], states["raw"]),
                          ("blocked", "blocked", "blocked"))
 
     def test_start_refuses(self):
+        """Starting the bridge refuses, saying the audio engine isn't built yet."""
         with self.assertRaises(BridgeNotReady) as caught:
             Bridge(BridgeConfig(rate=96000)).start(self.model, True)
         self.assertIn("Audio engine", str(caught.exception))

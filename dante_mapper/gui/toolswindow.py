@@ -1,5 +1,6 @@
-"""Network Tools' results (Tools menu, a device's right-click menu): ping, traceroute, look
-up and trace path, one after another, newest at the bottom, like a terminal's scrollback."""
+"""Network Tools' results (the Network Tools menu, a device's right-click menu): ping,
+traceroute, look up and trace path, one after another, newest at the bottom, like a
+terminal's scrollback."""
 
 import time
 
@@ -9,7 +10,10 @@ from PySide6.QtWidgets import (QDialog, QHBoxLayout, QPlainTextEdit, QPushButton
 
 
 class ToolsWindow(QDialog):
+    """The Network Tools window: each tool's results added at the bottom, kept until cleared."""
+
     def __init__(self, parent=None):
+        """An empty window; add() puts each tool's results in it."""
         super().__init__(parent)
         self.setWindowTitle("Network Tools")
         self.resize(620, 380)
@@ -17,7 +21,8 @@ class ToolsWindow(QDialog):
         self.text.setReadOnly(True)
         self.text.setFont(QFontDatabase.systemFont(QFontDatabase.FixedFont))
         self.text.setPlaceholderText("Ping, Traceroute, Look Up Name and Trace Path show their "
-                                     "results here: Tools menu, or right-click a device.")
+                                     "results here: Network Tools menu, or right-click a "
+                                     "device.")
         copy = QPushButton("Copy")
         copy.clicked.connect(lambda: QGuiApplication.clipboard().setText(
             self.text.toPlainText()))
@@ -41,10 +46,12 @@ class ToolsWindow(QDialog):
         self.text.appendPlainText("%s  %s" % (time.strftime("%H:%M:%S"), title))
         for line in lines:
             self.text.appendPlainText("    " + line)
+        # Scroll to the newest result, like a terminal.
         bar = self.text.verticalScrollBar()
         bar.setValue(bar.maximum())
 
     def show_now(self):
+        """Show the window in front, ready to read."""
         self.show()
         self.raise_()
         self.activateWindow()

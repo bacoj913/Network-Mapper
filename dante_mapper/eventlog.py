@@ -37,32 +37,39 @@ LIMIT = 1000  # entries kept
 
 
 def entry(severity, source, text, device=None, switch=None, when=None):
+    """One log entry (see the module docstring); `when` defaults to now."""
     return {"time": when if when is not None else time.time(), "severity": severity,
             "source": source or "", "text": text, "device": device, "switch": switch}
 
 
 def _issue_key(issue):
+    """What makes two issues the same problem, from one scan to the next."""
     # Counts in an issue's text change from scan to scan ("1342 input errors"): the same
     # problem all the same. The port counters are logged on their own.
     return (issue.get("device"), issue.get("switch"), re.sub(r"\d+", "#", issue["text"]))
 
 
 def _names(model):
+    """The map's names: ({device id: name}, {switch id: name})."""
     devices = {d["id"]: d["name"] for d in model["devices"]}
     switches = {s["id"]: s["name"] for s in model["switches"]}
     return devices, switches
 
 
 def _source(issue, devices, switches):
+    """Who an issue is about, for the log's Source column: its device, its switch, or "Network"."""
     return devices.get(issue.get("device")) or switches.get(issue.get("switch")) or "Network"
 
 
 def _leaders(model):
+    """The map's clock leaders, by their device id (or MAC, or IP when they're not on the map)."""
     leaders = (model.get("clock") or {}).get("leaders") or []
-    return {(l.get("device") or l.get("mac") or l.get("ip")): l for l in leaders}
+    return {(leader.get("device") or leader.get("mac") or leader.get("ip")): leader
+            for leader in leaders}
 
 
 def _leader_name(leader, devices):
+    """A clock leader's name for the log: its device's name, else its IP or MAC."""
     return devices.get(leader.get("device")) or leader.get("ip") or leader.get("mac") or "?"
 
 
@@ -95,6 +102,7 @@ CLOCK_COUNTERS = (("unlocked", "error", "lost lock {times}"),)
 
 
 def times(n):
+    """A count in words: "once", "twice", "3 times"."""
     return {1: "once", 2: "twice"}.get(n, "%d times" % n)
 
 
@@ -107,6 +115,8 @@ def link_name(index, links):
 
 
 def _avb_changes(old_device, device, add):
+    """Log what a Milan / AVB device's own error counters say happened between two scans, each
+    counter that went up as an entry via `add`; counters that went down mean it restarted."""
     before = (old_device.get("avb") or {}).get("counters")
     after = (device.get("avb") or {}).get("counters")
     if not before or not after:
@@ -136,8 +146,9 @@ def _avb_changes(old_device, device, add):
 
 
 def summary(model):
-    return "%d devices, %d switches, %d flows" % (len(model["devices"]), len(model["switches"]),
-                                                  len(model["flows"]))
+    """"12 devices, 3 switches, 20 flows": the size of a map in a few words."""
+    return "%d devices, %d switches, %d flows" % (
+        len(model["devices"]), len(model["switches"]), len(model["flows"]))
 
 
 def _about(device):
@@ -149,6 +160,8 @@ def _about(device):
 def compact(model):
     """What changes() needs of a map to compare a later one with: kept between runs, so the
     first scan after starting the app logs what changed while it was closed."""
+    # Only what changes() reads: names and addresses, AVB counters, switch uptimes and port
+    # error counters, the issues and the clock leaders. No flows: they aren't compared.
     return {
         "generated": model.get("generated"),
         "devices": [{k: d.get(k) for k in ("id", "name", "kind", "role", "ips")} |
@@ -187,6 +200,7 @@ def changes(old, new, when=None):
     out = []
 
     def add(*args, **kwargs):
+        """Log an entry, at the time of this scan."""
         out.append(entry(*args, when=when, **kwargs))
 
     if old is None:  # nothing to compare with: what's there, device by device
@@ -232,11 +246,12 @@ def changes(old, new, when=None):
     if set(before) != set(after):
         if not after:
             add("error", "Clock", "No clock leader (was %s)" % ", ".join(
-                _leader_name(l, old_devices) for l in before.values()))
+                _leader_name(leader, old_devices) for leader in before.values()))
         else:
-            was = ", ".join(_leader_name(l, old_devices) for l in before.values()) or "none"
+            was = ", ".join(_leader_name(leader, old_devices)
+                            for leader in before.values()) or "none"
             add("warning", "Clock", "Clock leader is now %s (was %s)" % (", ".join(
-                _leader_name(l, devices) for l in after.values()), was))
+                _leader_name(leader, devices) for leader in after.values()), was))
 
     # Problems appearing and clearing
     old_issues = {_issue_key(i): i for i in old["issues"]}
@@ -273,13 +288,14 @@ def changes(old, new, when=None):
                 where = port.get("name") or str(key)
                 attached = on_port.get((sw["id"], str(key)))
                 add(severity, "%s %s" % (sw["name"], where),
-                    "%d new %s (%d in all)%s" % (now - then, what, now,
-                                                 " · " + ", ".join(attached) if attached else ""),
+                    "%d new %s (%d in all)%s" % (
+                        now - then, what, now, " · " + ", ".join(attached) if attached else ""),
                     switch=sw["id"])
     return out
 
 
 def _duration(seconds):
+    """A switch's uptime in a few words: "3d 4h", "2h 15m" or "12 min"."""
     days, seconds = divmod(int(seconds), 86400)
     hours, seconds = divmod(seconds, 3600)
     return "%dd %dh" % (days, hours) if days else "%dh %dm" % (hours, seconds // 60) if hours \

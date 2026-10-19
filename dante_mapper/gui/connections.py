@@ -33,13 +33,18 @@ MIN_MIDDLE = 220
 
 
 class Card:
+    """One device's card on the canvas: a talker on the left or a listener on the right, with
+    its channels (or streams) listed when opened."""
     def __init__(self, device, side, channels):
+        """A card for `device` on `side` ("tx" or "rx"), placed later by the canvas."""
         self.device = device
         self.side = side  # "tx" or "rx"
         self.channels = channels
         self.rect = QRectF()
 
     def channel_y(self, name, opened):
+        """Where a line meets this card: at the channel's row when the card is opened, else the
+        middle of its heading."""
         if opened and name in self.channels:
             i = self.channels.index(name)
             return self.rect.y() + HEAD_H + i * CHANNEL_H + CHANNEL_H / 2
@@ -47,6 +52,8 @@ class Card:
 
 
 class ConnectionsCanvas(QWidget):
+    """The drawing itself: talker cards, listener cards and the lines between them, with hover,
+    click and drag-to-connect."""
     deviceClicked = Signal(str)
     flowClicked = Signal(int)
     routeRequested = Signal(str, str, str, str, bool)  # rx, rx channel, tx, tx channel, on
@@ -54,6 +61,7 @@ class ConnectionsCanvas(QWidget):
     backgroundClicked = Signal()  # a click on nothing
 
     def __init__(self):
+        """An empty canvas, in the Streams view."""
         super().__init__()
         self.setMouseTracking(True)
         self.model = None
@@ -69,20 +77,24 @@ class ConnectionsCanvas(QWidget):
     # --- data -----------------------------------------------------------------------------
 
     def show_model(self, model, colors=None):
+        """Show a map's devices and connections, in `colors` (the theme's) if given."""
         self.model = model
         if colors:
             self.colors = colors
         self._build()
 
     def set_filter(self, text):
+        """The search field: only the devices whose name, make, model or role have every word."""
         self.filter = text
         self._build()
 
     def set_channels_mode(self, on):
+        """Switch between the Streams view (False) and the Channels view (True)."""
         self.channels_mode = on
         self._build()
 
     def _build(self):
+        """Work out the talker and listener cards from the map and the filter, then place them."""
         self.talkers, self.listeners = [], []
         if not self.model:
             self.update()
@@ -111,11 +123,14 @@ class ConnectionsCanvas(QWidget):
         words = self.filter.lower().split()
 
         def shown(d):
+            """True if the device matches every word of the filter."""
             text = " ".join(str(x) for x in (d["name"], d.get("manufacturer"), d.get("model"),
                                              d.get("role")) if x).lower()
             return all(w in text for w in words)
 
-        def order(ids):  # by name, always: a connection made or broken moves nothing
+        def order(ids):
+            """The ids of the devices shown, by name always: a connection made or broken
+            moves nothing."""
             return sorted((i for i in ids if i in by_id and shown(by_id[i])),
                           key=lambda i: by_id[i]["name"].lower())
         self.talkers = [Card(by_id[i], "tx", tx_channels[i]) for i in order(tx_channels)]
@@ -124,9 +139,12 @@ class ConnectionsCanvas(QWidget):
         self.built.emit()
 
     def _card_h(self, card):
+        """A card's height: its heading, plus a row per channel in the Channels view."""
         return HEAD_H + (len(card.channels) * CHANNEL_H if self.channels_mode else 0)
 
     def _place(self):
+        """Stack the talkers down the left and the listeners down the right, at least as wide
+        as the window, then work out the lines."""
         width = max(self.parent().width() if self.parent() else 0,
                     2 * CARD_W + 2 * MARGIN + MIN_MIDDLE)
         y_end = TITLE_H + MARGIN
@@ -142,6 +160,8 @@ class ConnectionsCanvas(QWidget):
         self.update()
 
     def _lines(self):
+        """A curve for each flow (Streams) or each channel of each flow (Channels) between
+        cards shown."""
         self.lines = []
         tx_cards = {c.device["id"]: c for c in self.talkers}
         rx_cards = {c.device["id"]: c for c in self.listeners}
@@ -158,8 +178,10 @@ class ConnectionsCanvas(QWidget):
                                    flow["severity"], flow["tx"], flow["rx"]))
 
     def _curve(self, tx, tx_channel, rx, rx_channel):
+        """The curve from a talker's channel (or heading) to a listener's."""
         start = QPointF(tx.rect.right(), tx.channel_y(tx_channel, self.channels_mode))
         end = QPointF(rx.rect.left(), rx.channel_y(rx_channel, self.channels_mode))
+        # An S-curve: leave the talker and reach the listener level, bending in the middle.
         bend = max(60.0, (end.x() - start.x()) / 2)
         path = QPainterPath(start)
         path.cubicTo(QPointF(start.x() + bend, start.y()), QPointF(end.x() - bend, end.y()), end)
@@ -168,6 +190,8 @@ class ConnectionsCanvas(QWidget):
     # --- drawing --------------------------------------------------------------------------
 
     def paintEvent(self, _event):
+        """Draw the column titles, the lines (the hovered device's on top), the cards and any
+        line being dragged."""
         c = self.colors
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
@@ -186,7 +210,7 @@ class ConnectionsCanvas(QWidget):
             p.drawText(self.rect().adjusted(0, TITLE_H, 0, 0), Qt.AlignHCenter | Qt.AlignTop,
                        "Nothing matches the filter")
             return
-        # Lines under the cards; the hovered device's on top, the rest faded.
+        # Lines under the cards; the hovered device's on top (sorted last), the rest faded.
         for path, _, _, severity, tx, rx in sorted(
                 self.lines, key=lambda line: self.hover in (line[4], line[5])):
             color = QColor(theme.STATUS.get({"none": "ok", "progress": "warning"}.get(
@@ -205,6 +229,8 @@ class ConnectionsCanvas(QWidget):
             p.drawLine(start, self.drag_to)
 
     def _paint_card(self, p, card):
+        """Draw one card: its name, make and model, its two network dots and, opened, its
+        channels."""
         c = self.colors
         d = card.device
         hovered = self.hover == d["id"]
@@ -255,18 +281,22 @@ class ConnectionsCanvas(QWidget):
     # --- mouse ----------------------------------------------------------------------------
 
     def _card_at(self, pos):
+        """The card under `pos`, or None."""
         for card in self.talkers + self.listeners:
             if card.rect.contains(pos):
                 return card
         return None
 
     def _channel_at(self, card, pos):
+        """The channel of `card` under `pos` (Channels view only), or None."""
         if not self.channels_mode or pos.y() < card.rect.y() + HEAD_H:
             return None
-        i = int((pos.y() - card.rect.y() - HEAD_H) // CHANNEL_H)
+        i = int((pos.y() - card.rect.y() - HEAD_H) // CHANNEL_H)  # its channel rows, top down
         return card.channels[i] if 0 <= i < len(card.channels) else None
 
     def _line_at(self, pos):
+        """The connection line nearest `pos`, if one is within 6 pixels, or None."""
+        # Check 41 points along each curve; the closest within 6 pixels wins.
         best, best_d = None, 6.0
         for line in self.lines:
             path = line[0]
@@ -278,6 +308,7 @@ class ConnectionsCanvas(QWidget):
         return best
 
     def mouseMoveEvent(self, event):
+        """Follow a drag, pick out the hovered device's lines, and set the hover text."""
         pos = event.position()
         if self.drag:
             self.drag_to = pos
@@ -288,23 +319,44 @@ class ConnectionsCanvas(QWidget):
         if hover != self.hover:
             self.hover = hover
             self.update()
-        line = None if card else self._line_at(pos)
-        if line:
-            flow = self.model["flows"][line[1]]
-            ch = line[2]
-            self.setToolTip("%s → %s%s" % (flow["tx_name"], flow["rx_name"], (
-                "\n%s ← %s: %s" % (ch["rx"], ch["tx"], ch["status"])) if ch else
-                "\n%d channel%s" % (len(flow["channels"]), "" if len(flow["channels"]) == 1
-                                    else "s")))
-        else:
-            self.setToolTip("")
+        self.setToolTip(self._tip_at(pos, card))
+
+    def _tip_at(self, pos, card):
+        """The hover text for what's under `pos`: a device card (or one of its channels) or a
+        connection line; "" over nothing."""
+        if card:
+            return self._card_tip(card, self._channel_at(card, pos))
+        line = self._line_at(pos)
+        if not line:
+            return ""
+        flow = self.model["flows"][line[1]]
+        ch = line[2]
+        if ch:  # Dante Controller's style: "In 1@AMP-SUB ← L@FOH-CONSOLE" over its status
+            return "%s@%s ← %s@%s\n%s" % (ch["rx"], flow["rx_name"], ch["tx"],
+                                          flow["tx_name"], ch["status"])
+        count = len(flow["channels"])
+        return "%s ← %s\n%d channel%s" % (flow["rx_name"], flow["tx_name"], count,
+                                          "" if count == 1 else "s")
+
+    def _card_tip(self, card, channel):
+        """A device card's hover text: over a channel, "L@FOH-CONSOLE"; elsewhere, which
+        networks it's on (what its two dots show)."""
+        d = card.device
+        if channel:
+            return "%s@%s" % (channel, d["name"])
+        networks = d.get("networks") or ["primary"]
+        on = [n.capitalize() for n in ("primary", "secondary") if n in networks]
+        return "Dots: %s network%s" % (" and ".join(on) or "No", "s" if len(on) > 1 else "")
 
     def leaveEvent(self, _event):
+        """Stop picking out a device when the pointer leaves."""
         if self.hover:
             self.hover = None
             self.update()
 
     def mousePressEvent(self, event):
+        """Start dragging a talker's channel, offer to disconnect a right-clicked line, or
+        select the device or flow clicked."""
         pos = event.position()
         card = self._card_at(pos)
         if event.button() == Qt.LeftButton and card and card.side == "tx":
@@ -334,6 +386,7 @@ class ConnectionsCanvas(QWidget):
             self.backgroundClicked.emit()
 
     def mouseReleaseEvent(self, event):
+        """End a drag: dropped on a listener's channel, ask to connect the two."""
         if not self.drag:
             return
         (tx_card, tx_channel), self.drag, self.drag_to = self.drag, None, None
@@ -351,13 +404,14 @@ class ConnectionsPage(QWidget):
     when there are no audio devices."""
 
     def __init__(self):
+        """The page, in the Streams view."""
         super().__init__()
         self.canvas = ConnectionsCanvas()
         bar = PageBar()
         self.mode = Segmented((
             ("Streams", "One line for each pair of devices"),
-            ("Channels", "Every channel; drag a talker's channel onto a listener's to connect "
-                         "them, right-click a line to disconnect")))
+            ("Channels", "Every channel (drag to connect, right-click a line to "
+                         "disconnect)")))
         self.mode.changed.connect(lambda i: self.canvas.set_channels_mode(i == 1))
         self.mode_buttons = self.mode.buttons
         bar.row.addWidget(self.mode)
@@ -384,14 +438,17 @@ class ConnectionsPage(QWidget):
         self._update()
 
     def _update(self):
+        """Show the canvas, or the empty page when the map has no audio devices."""
         nothing = not self.canvas.talkers and not self.canvas.listeners and \
             not self.canvas.filter
         self.stack.setCurrentWidget(self.empty if nothing else self.scroll)
 
     def eventFilter(self, watched, event):
+        """Re-place the cards when the scroll area's width changes, so they fill it."""
         if watched is self.scroll.viewport() and event.type() == QEvent.Resize:
             self.canvas._place()
         return super().eventFilter(watched, event)
 
     def sizeHint(self):
+        """A comfortable starting size."""
         return QSize(900, 600)

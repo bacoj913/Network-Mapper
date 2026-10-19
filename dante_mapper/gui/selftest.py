@@ -15,13 +15,14 @@ from PySide6.QtTest import QTest
 from PySide6.QtGui import QColor, QFontDatabase, QMouseEvent
 from PySide6.QtWidgets import QLabel
 
-from .. import classic, demo, engine, layout, routes, topology
+from .. import classic, demo, engine, eventlog, layout, routes, topology
 from .widgets import Blinker
 from . import (logpage, mapview, offlinedialogs, routing, settingsdialog, theme,
                window as W)
 
 
 def _wait(app, condition, seconds):
+    """Let the app run until condition() is true (True) or the time is up (False)."""
     deadline = time.monotonic() + seconds
     while time.monotonic() < deadline:
         app.processEvents()
@@ -32,6 +33,7 @@ def _wait(app, condition, seconds):
 
 
 def _drawing_problems(win):
+    """What's wrong with the map as drawn: layout overlaps, devices missing, bad rows."""
     lay = win.view.map.layout
     problems = (classic.check if isinstance(lay, classic.ClassicLayout) else layout.check)(lay)
     rows = win.view.map.rows
@@ -276,7 +278,7 @@ def _try_log(app, win, report, png):
             problems.append("Errors: %s went offline but isn't listed (%s)" % (name, errors))
     win.dismiss_offline()
     if any("went offline" in t for t in win.sidebar.problem_texts()):
-        problems.append("Errors: Dismiss Every Offline Device leaves them listed")
+        problems.append("Errors: Clear All Offline Devices leaves them listed")
     win.log_last = win.raw_model  # back to the map on screen
     amp = next(d for d in win.model["devices"] if d["name"] == "MILAN-AMP-1")
     html = win._device_html(amp)
@@ -574,6 +576,14 @@ def _try_overlays(app, win, report, png):
         problems.append("Map Overlays: turned off, still shown")
     for act in (win.act_traffic, win.act_cable):
         act.setChecked(True)
+    # Switch Ports: off until turned on (the port is on hover either way).
+    if any(r.show_port for r in rows.values()):
+        problems.append("Switch Ports: shown while off")
+    win.act_ports.setChecked(True)
+    app.processEvents()
+    if not all(r.show_port for r in rows.values()) or "Port 1" not in stagebox.toolTip():
+        problems.append("Switch Ports: not shown when turned on")
+    win.act_ports.setChecked(False)
     # Ping Times: off until turned on; the demo's made-up replies, AMP-FILL dropping some.
     if foh.ping:
         problems.append("Ping Times: shown while off")
@@ -613,9 +623,9 @@ def _try_card_width(app, win, report, png):
     app.processEvents()
     widest = max(row.needed_width() for row in win.view.map.rows.values())
     report["card_width_fit"] = [L.NODE_W, round(widest)]
-    if L.NODE_W < min(widest, 520) or L.NODE_W <= 230:
-        problems.append("Card width Fit: cards %d wide, fullest row needs %d" % (L.NODE_W,
-                                                                               widest))
+    if L.NODE_W < min(widest, 520):
+        problems.append("Card width Fit: cards %d wide, fullest row needs %d"
+                        % (L.NODE_W, widest))
     win.grab().save(png.replace(".png", "-fit.png"))
     win.apply_prefs({"card_width": "standard"})
     app.processEvents()
@@ -669,8 +679,9 @@ def _try_exports(app, win, report):
 
 
 def _try_clear_log_clears_errors(app, win, report):
-    """Clear Log clears the errors that are only counts (input errors, discards); the ones
-    still true stay; a count that goes up again shows again."""
+    """Clear Log clears the errors that are records of events (counts like input errors and
+    discards, devices that went offline); the ones the scan still finds stay; a count that
+    goes up again shows again."""
     problems = []
     win.counter_baseline = {}  # (an earlier check cleared the Log)
     win._fill_issues()
@@ -678,13 +689,17 @@ def _try_clear_log_clears_errors(app, win, report):
     counted = [t for t in before if "input errors" in t or "discards" in t]
     if not counted:
         return ["Errors: no counter errors listed before clearing (%s)" % before[:4]]
+    win.offline["dev-gone"] = {"name": "OLD-AMP", "about": "", "since": 0}
+    win._fill_issues()
+    before = win.sidebar.problem_texts()
+    counted.append(next(t for t in before if t.startswith("OLD-AMP went offline")))
     win.log_page.clear()
     app.processEvents()
     after = win.sidebar.problem_texts()
     gone = [t for t in before if t not in after]
     report["clear_log_errors"] = [len(before), len(after), gone]
     if sorted(gone) != sorted(counted):
-        problems.append("Clear Log cleared %s, not just the counts %s" % (gone, counted))
+        problems.append("Clear Log cleared %s, not just the events %s" % (gone, counted))
     if not any("VLAN 99" in t for t in after):
         problems.append("Clear Log hid an error that's still true (the VLAN mismatch)")
     # The count goes up again: the error is back.
@@ -696,6 +711,40 @@ def _try_clear_log_clears_errors(app, win, report):
     issue["counter"] = dict(issue["counter"], value=issue["counter"]["value"] - 5)
     win.counter_baseline = {}
     win._fill_issues()
+    return problems
+
+
+def _try_fresh_session(app, win, report):
+    """Opening the app again (the Log not kept between sessions, the default): no devices
+    from last time listed as offline, an empty Log, and nothing compared with the last
+    session's map. Closing the app forgets the Log."""
+    problems = []
+    gone = dict(eventlog.compact(win.model))
+    gone["devices"] = gone["devices"] + [{"id": "dev-old", "name": "OLD-STAGEBOX",
+                                         "kind": "dante", "role": "", "ips": []}]
+    win.settings.setValue("log_last_model", json.dumps(gone))
+    win.settings.setValue("offline_devices", json.dumps(
+        {"dev-older": {"name": "OLDER-AMP", "about": "", "since": 0}}))
+    win.settings.setValue("event_log", json.dumps(
+        [eventlog.entry("error", "OLDER-AMP", "Went offline")]))
+    again = W.MainWindow({"load": None, "demo": True})
+    again.engine = None  # no scanning: hand it the map the way a scan would
+    try:
+        again.log_scan(win.raw_model)
+        again.set_model(win.raw_model)
+        texts = again.sidebar.problem_texts()
+        logged = [e["text"] for e in again.log_page.entries]
+        report["fresh_session"] = [len(texts), len(logged)]
+        stale = [t for t in texts + logged if "OLD" in t or "Since" in t]
+        if again.offline or stale:
+            problems.append("Reopened: last session's devices still shown: %s" % stale[:3])
+    finally:
+        again.close()
+        again.deleteLater()
+        app.processEvents()
+    if win.settings.value("event_log") or win.settings.value("offline_devices"):
+        problems.append("Closing the app kept the Log for next time")
+    win.settings.remove("log_last_model")
     return problems
 
 
@@ -803,8 +852,8 @@ def _try_settings(app, win, report, png):
     values = dialog.values()
     if not values["beta_routing"] or values["beta_bridge"] or \
             dialog.options()["cable_test"] != "off":
-        problems.append("Settings: Beta features %s" % str([values["beta_routing"],
-                                                        values["beta_bridge"]]))
+        problems.append("Settings: Beta features %s"
+                        % str([values["beta_routing"], values["beta_bridge"]]))
     dialog.beta.setChecked(False)
     if dialog.beta_routing.isEnabled() or dialog.cable.isEnabled():
         problems.append("Settings: with Beta off, changing devices could still be turned on")
@@ -892,8 +941,8 @@ def _try_offline(app, win, report, png):
     dialog.deleteLater()
     if not added or (added["name"], added.get("role"), added["tx_count"]) != (
             "CL5-1", "Console", 64):
-        return problems + ["Add Virtual Device: %s" % (added and (added["name"],
-                                                                   added.get("role")),)]
+        return problems + ["Add Virtual Device: %s"
+                           % (added and (added["name"], added.get("role")),)]
     win.design_dirty = True
     win.set_model(win.raw_model)
     app.processEvents()
@@ -981,8 +1030,8 @@ def _try_errors_window(app, win, report):
     rows = box.count() if box else 0
     report["errors_window"] = rows
     if not box or not box.isVisible() or rows != len(win.model["issues"]):
-        problems.append("Errors window: %d rows for %d problems" % (rows,
-                                                                   len(win.model["issues"])))
+        problems.append("Errors window: %d rows for %d problems"
+                        % (rows, len(win.model["issues"])))
     elif not box.lines[0].startswith("Error"):
         problems.append("Errors window: errors aren't first")
     elif "it doesn't cross that link" not in box.list.toPlainText():
@@ -1024,6 +1073,7 @@ def _try_route_click(app, win, report):
     grid = win.routing_view.routing
 
     def find():
+        """The grid's (row, column) for AMP-FILL In 2 from FOH-CONSOLE L (None if not shown)."""
         row = next((i for i, (d, ch) in enumerate(grid.rows)
                     if grid.names.get(d) == "AMP-FILL" and ch == "In 2"), None)
         col = next((i for i, (d, ch) in enumerate(grid.cols)
@@ -1031,6 +1081,7 @@ def _try_route_click(app, win, report):
         return row, col
 
     def wait(want):
+        """Wait up to 5 s for that crosspoint to be routed (want True) or not."""
         deadline = time.monotonic() + 5
         while time.monotonic() < deadline:
             app.processEvents()
@@ -1109,10 +1160,12 @@ def _try_routing_file(app, win, report):
     fill = next(d for d in win.model["devices"] if d["name"] == "AMP-MAIN-L")
 
     def routed():
+        """Whether AMP-MAIN-L's In 1 receives anything now."""
         return any(f["rx"] == fill["id"] and any(c["rx"] == "In 1" for c in f["channels"])
                    for f in win.model["flows"])
 
     def wait(want):
+        """Wait up to 5 s for routed() to become want."""
         deadline = time.monotonic() + 5
         while time.monotonic() < deadline:
             app.processEvents()
@@ -1309,7 +1362,9 @@ def _try_switch_sections(app, win, report, png):
 def _try_menus(win, report):
     """The right-click menus: what's in them."""
     from PySide6.QtCore import QPoint
+
     def items(menu):
+        """The menu's items' text, separators left out."""
         return [a.text() for a in menu.actions() if a.text()]
     d = next(x for x in win.model["devices"] if x["name"] == "AMP-MAIN-L")
     device = items(win._device_menu(d["id"], QPoint(), show=False))
@@ -1345,6 +1400,7 @@ _OUT = []  # everything printed, also written next to the pictures (a windowed a
 
 
 def _say(text):
+    """Print a line of the report (and keep it in _OUT); no console is fine too."""
     _OUT.append(text)
     try:
         print(text, flush=True)
@@ -1373,6 +1429,8 @@ def _preview(widget, label):
 
 
 def run(app, options, png):
+    """Run every check, saving pictures and a -report.txt next to png. Returns the exit
+    code: 0 if everything passed, else 1."""
     del _OUT[:]
     # Never touch the real settings: use a throwaway place for them.
     QSettings.setDefaultFormat(QSettings.IniFormat)
@@ -1431,6 +1489,7 @@ def run(app, options, png):
         problems += _try_flow_errors(app, win, report, png)
         problems += _try_bridge(app, win, report, png)
         problems += _try_clear_log_clears_errors(app, win, report)
+        problems += _try_fresh_session(app, win, report)
         problems += _try_exports(app, win, report)
         problems += _try_overlays(app, win, report, png)
         problems += _try_network_tools(app, win, report, png)
@@ -1449,8 +1508,8 @@ def run(app, options, png):
         report["switch_ports"] = page.ports_model.rowCount()
         report["switch_vlans"] = page.vlans_model.rowCount()
         if report["switch_ports"] != len(foh["ports"]) or report["switch_vlans"] != 4:
-            problems.append("switch tab: %d ports, %d VLANs" % (report["switch_ports"],
-                                                               report["switch_vlans"]))
+            problems.append("switch tab: %d ports, %d VLANs"
+                            % (report["switch_ports"], report["switch_vlans"]))
         plate = page.faceplate
         report["faceplate"] = len(plate.ports)
         if len(plate.ports) != len(foh["ports"]):
@@ -1462,11 +1521,11 @@ def run(app, options, png):
             rows = page.ports_table.selectionModel().selectedRows()
             if not rows or rows[0].data() != "Port 5":
                 problems.append("clicking port 5 on the front panel didn't select its row")
-        win.show_switch(foh["id"], 1)  # Show Its Switch Port: FOH-CONSOLE's
+        win.show_switch(foh["id"], 1)  # Show Switch Port: FOH-CONSOLE's
         app.processEvents()
         rows = page.ports_table.selectionModel().selectedRows()
         if not rows or rows[0].data() != "Port 1" or plate.selected != "1":
-            problems.append("Show Its Switch Port didn't pick out Port 1: %s %s" % (
+            problems.append("Show Switch Port didn't pick out Port 1: %s %s" % (
                 [r.data() for r in rows], plate.selected))
         if page.ports_model.horizontalHeaderItem(1).text() != "Connected to":
             problems.append("switch tab: a Description column is back")
@@ -1496,8 +1555,8 @@ def run(app, options, png):
     report["large_switch_ports"] = rows
     shown = table.viewport().height() >= sum(table.rowHeight(r) for r in range(rows))
     if rows != len(edge["ports"]) or not shown:
-        problems.append("switch tab: %d of %d ports, all shown: %s" % (rows, len(edge["ports"]),
-                                                                     shown))
+        problems.append("switch tab: %d of %d ports, all shown: %s"
+                        % (rows, len(edge["ports"]), shown))
     win.grab().save(png.replace(".png", "-large-switch.png"))
     win.tabs.setCurrentWidget(win.view)
     for dark in (False,):

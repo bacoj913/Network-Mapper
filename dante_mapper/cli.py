@@ -42,7 +42,10 @@ def out(line):
 
 
 class State:
+    """Everything the scanner knows between requests: the settings, the latest map, the log, and
+    the monitor that keeps watching the network between scans."""
     def __init__(self, args):
+        """Start with the command-line (or app) settings and no map yet."""
         self.args = args
         self.lock = threading.Lock()
         self.model = None
@@ -62,6 +65,7 @@ class State:
         self.discovering = False
 
     def say(self, line):
+        """Print a line and keep it in the short log the app window shows (the last 50 lines)."""
         out(line)
         self.log = (self.log + [line])[-50:]
 
@@ -71,6 +75,7 @@ class State:
         self.args = engine.args_from(options)
 
     def quit(self):
+        """Stop the helper's web server (from another thread, so this request can still answer)."""
         self.say("Quitting")
         if self.server:
             threading.Thread(target=self.server.shutdown, daemon=True).start()
@@ -84,8 +89,8 @@ class State:
         if not device.get("identify"):
             raise ValueError("%s can't be flashed from here" % device["name"])
         if self.args.demo:
-            return "Demo network: %s would flash (%s)" % (device["name"],
-                                                           ", ".join(device["identify"]))
+            return "Demo network: %s would flash (%s)" % (
+                device["name"], ", ".join(device["identify"]))
         done, errors = [], []
         if "dante" in device["identify"]:
             try:
@@ -100,6 +105,7 @@ class State:
                     self.args.unica_user, self.args.unica_password)
                 unica.blink(device["ips"][0], True, user, password)
                 done.append("Unica")
+                # Unica blinks until told to stop: switch it off again after a while.
                 threading.Timer(IDENTIFY_SECONDS, self._quietly, (
                     unica.blink, device["ips"][0], False, user, password)).start()
             except Exception as err:  # HTTP, TLS and JSON errors
@@ -118,8 +124,8 @@ class State:
         if not done:
             raise ValueError("; ".join(errors))
         self.say("Identify %s (%s)" % (device["name"], ", ".join(done)))
-        return "%s is flashing (%s)%s" % (device["name"], ", ".join(done),
-                                         "; " + "; ".join(errors) if errors else "")
+        return "%s is flashing (%s)%s" % (
+            device["name"], ", ".join(done), "; " + "; ".join(errors) if errors else "")
 
     def route(self, request):
         """Connect or clear one receive channel or stream, as the routing grid asks:
@@ -212,6 +218,7 @@ class State:
         return joined
 
     def _discovering(self):
+        """Every few seconds while watching, look for devices that joined since the scan."""
         while self.monitor.running:
             time.sleep(DISCOVER_SECONDS)
             try:
@@ -220,12 +227,18 @@ class State:
                 self.say("Watching for new devices: %s" % err)
 
     def _quietly(self, call, *args):
+        """Run a background call (an identify, or switching it off), logging any error instead of
+        raising it."""
         try:
             call(*args)
         except Exception as err:  # a background identify must not kill the server
             self.say("Identify: %s" % err)
 
     def scan(self):
+        """Scan the network (or load the demo or a saved map) and build the map. Does nothing if a
+        scan is already running; afterwards keeps watching between scans."""
+        # Requests arrive on many threads: the lock makes "is a scan running? if not, start
+        # one" a single step, so two rescans can't both start.
         with self.lock:
             if self.scanning:
                 return
@@ -265,17 +278,29 @@ class State:
 
 
 class Server(ThreadingHTTPServer):
+    """The helper's web server: one thread per request, so a long scan never blocks the window."""
     # On Windows, SO_REUSEADDR lets a second program take a port that's in use.
     allow_reuse_address = sys.platform != "win32"
     daemon_threads = True
 
 
 def make_handler(state, token=None):
+    """Build the request handler for the helper's private web API, bound to this scanner state.
+    Every request must carry `token` in its X-Token header (when there is one)."""
+    # The helper's API, all JSON, all needing the X-Token key:
+    #   GET  /api/topology?since=N  the map, whether scanning, the log, events after N, rates
+    #   POST /api/rescan    {"options": {...}}  start a scan (with new settings)
+    #   POST /api/route     {"rx", "rx_channel", "tx", "tx_channel", "on"}  route a channel
+    #   POST /api/identify  {"device": id}  flash a device's lights
+    #   POST /api/quit      stop the helper
     class Handler(BaseHTTPRequestHandler):
+        """Answers the app window's requests (see the API notes in make_handler)."""
         def log_message(self, *_):
+            """Keep quiet: the window asks every second, which would flood the console."""
             pass
 
         def _send(self, code, body, kind):
+            """Send a complete reply that the window must never cache."""
             self.send_response(code)
             self.send_header("Content-Type", kind)
             self.send_header("Content-Length", str(len(body)))
@@ -284,19 +309,25 @@ def make_handler(state, token=None):
             self.wfile.write(body)
 
         def _json(self, value, code=200):
+            """Send a value as a JSON reply."""
             self._send(code, json.dumps(value).encode(), "application/json")
 
         def _allowed(self):
+            """Check the request carries the right key; refuse it (403) if not. Returns whether
+            allowed."""
             if token and self.headers.get("X-Token") != token:
                 self._send(403, b"wrong key", "text/plain")
                 return False
             return True
 
         def _body(self):
+            """The request's JSON body as a dict (at most 64 KB read; empty means {})."""
             length = int(self.headers.get("Content-Length") or 0)
             return json.loads(self.rfile.read(min(length, 65536)) or b"{}")
 
         def do_GET(self):
+            """GET /api/topology: the map, scan state, log, events since `?since=` and traffic
+            rates."""
             if not self._allowed():
                 return
             state.last_seen = time.monotonic()
@@ -313,6 +344,7 @@ def make_handler(state, token=None):
                 self._send(404, b"not found", "text/plain")
 
         def do_POST(self):
+            """POST /api/rescan, /api/quit, /api/route and /api/identify, each with a JSON body."""
             if not self._allowed():
                 return
             state.last_seen = time.monotonic()
@@ -362,6 +394,8 @@ def options_from(args):
 
 
 def main(argv=None):
+    """Read the command line, then scan to JSON, run the helper, or open the app. Returns the
+    exit code."""
     parser = argparse.ArgumentParser(prog="dante_mapper", description="Network Mapper")
     parser.add_argument("--interface", help="IPv4 address or name of the network card to "
                         "scan (default: every network card)")
@@ -399,6 +433,9 @@ def main(argv=None):
     parser.add_argument("--idle-quit", type=float, help=argparse.SUPPRESS)
     # Used by the app's build check: draw the window, save a picture of it, and quit.
     parser.add_argument("--selftest", metavar="PNG", help=argparse.SUPPRESS)
+    # Used by the release build: open the window, then close on its own after this many
+    # seconds (a check that a built app starts).
+    parser.add_argument("--quit-after", type=float, metavar="SECONDS", help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
 
     state = State(args)
@@ -416,10 +453,12 @@ def main(argv=None):
         out("The app needs PySide6 (pip install PySide6-Essentials): %s\n"
             "Without it, --json map.json scans and saves the map." % err)
         return 2
-    return window.run(options_from(args), selftest=args.selftest)
+    return window.run(options_from(args), selftest=args.selftest, quit_after=args.quit_after)
 
 
 def run_helper(state, args):
+    """Run the scanner as the macOS app's helper: answer its window on 127.0.0.1 until told to
+    quit (or until the window has gone, with --idle-quit). Returns the exit code."""
     try:
         server = Server(("127.0.0.1", args.port), make_handler(state, os.environ.get("NM_TOKEN")))
     except OSError as err:

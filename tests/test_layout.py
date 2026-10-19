@@ -1,4 +1,5 @@
-"""Tests for the map's layout and the app window: python3 -m unittest discover tests"""
+"""Tests for the map's layout and the app window. From the project folder (network-mapper):
+python -m unittest discover -s tests"""
 
 import os
 import sys
@@ -9,14 +10,17 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from dante_mapper import demo, layout, topology  # noqa: E402
 
+# The window's tests need Qt: import it only to see whether it's installed.
 try:
-    import PySide6  # noqa: F401
+    import PySide6
+    del PySide6  # not used here (and deleting it tells pyflakes the import is meant)
     HAVE_QT = True
 except ImportError:
     HAVE_QT = False
 
 
 def scenarios():
+    """The networks every layout test draws: {name: raw scan}, from the demo to 600 devices."""
     no_switches = demo.raw()
     no_switches["switches"] = []
     return {
@@ -30,7 +34,10 @@ def scenarios():
 
 
 class LayoutTest(unittest.TestCase):
+    """Laying the map out (no window needed)."""
     def test_every_scenario_draws_cleanly(self):
+        """Every scenario lays out with nothing overlapping, and every device is shown exactly
+        once."""
         for name, raw in scenarios().items():
             model = topology.build(raw)
             for show_other in (True, False):
@@ -43,12 +50,14 @@ class LayoutTest(unittest.TestCase):
                     self.assertEqual(sorted(list(lay.rows) + gear), sorted(shown))  # each once
 
     def test_big_networks_fit_a_screen(self):
+        """Big networks come out roughly screen-shaped, not as one long strip."""
         for shape in ("tree", "star", "nolinks"):
             lay = layout.build(topology.build(demo.large(shape=shape)))
             aspect = lay.bounds.w / lay.bounds.h
             self.assertTrue(0.8 < aspect < 2.2, "%s: %.2f" % (shape, aspect))
 
     def test_layout_takes_the_window_shape(self):
+        """The layout comes out close to the window's shape, wide or tall."""
         model = topology.build(demo.large(shape="tree"))
         for aspect in (0.8, 1.5, 2.5):
             with self.subTest(aspect=aspect):
@@ -57,6 +66,7 @@ class LayoutTest(unittest.TestCase):
                 self.assertLess(abs(lay.bounds.w / lay.bounds.h - aspect) / aspect, 0.5)
 
     def test_tree_hangs_from_the_core(self):
+        """A core / distribution / edge network is drawn as a tree from the core switch."""
         lay = layout.build(topology.build(demo.large(shape="tree")))
         roots = [h for h in lay.hubs if h.parent is None]
         self.assertEqual([h.data["name"] for h in roots], ["SW-CORE"])
@@ -65,6 +75,7 @@ class LayoutTest(unittest.TestCase):
         self.assertTrue(all(c.parent in dist for h in dist for c in h.children))
 
     def test_router_on_top_without_managed_switches(self):
+        """With no managed switches, the router is at the top with the other gear under it."""
         # A home or office network nobody reads over SNMP: the router at the top, the other
         # network gear under it, and the devices whose port isn't known listed in it.
         raw = demo.raw()
@@ -79,6 +90,7 @@ class LayoutTest(unittest.TestCase):
         self.assertEqual(layout.check(lay), [])
 
     def test_audio_only_keeps_the_router_on_top(self):
+        """With one switch and most devices behind the router, the router stays the top."""
         # A home network: one switch read over SNMP, the router on one of its ports with most
         # of the devices behind it, no clock leader on the switch. Hiding the devices that
         # aren't audio mustn't make the switch the top.
@@ -100,6 +112,7 @@ class LayoutTest(unittest.TestCase):
             self.assertEqual(layout.check(lay), [])
 
     def test_gear_on_a_switch_port_has_its_devices(self):
+        """Gear on a switch port (the router) holds the devices behind it, the access point too."""
         # The router and access point are on SW-FOH port 8 with the office: the office is
         # behind the router, the access point too.
         lay = layout.build(topology.build(demo.raw()))
@@ -111,6 +124,7 @@ class LayoutTest(unittest.TestCase):
         self.assertIs(hubs["u6-lite-foh.venue.lan"].parent, gateway)
 
     def test_device_placed_by_hand_under_gear(self):
+        """A device placed under some gear by hand is drawn there."""
         model = topology.build(demo.raw())
         ap = next(d for d in model["devices"] if d["name"] == "u6-lite-foh.venue.lan")
         for d in model["devices"]:
@@ -122,6 +136,7 @@ class LayoutTest(unittest.TestCase):
         self.assertEqual(layout.check(lay), [])
 
     def test_switch_links_are_labelled(self):
+        """Links between switches, and to the router, are labelled with their ports and speed."""
         lay = layout.build(topology.build(demo.raw()))  # a link on each network
         # Switch to switch, on each network (and SW-STAGE to SW-MON); and the router's port.
         self.assertEqual(sorted(lb["text"] for lb in lay.labels),
@@ -129,6 +144,7 @@ class LayoutTest(unittest.TestCase):
                          ["Port 9 ↔ Port 9  ·  1 Gb/s"] * 2)
 
     def test_empty(self):
+        """An empty map lays out with nothing in it, without errors."""
         model = topology.build(demo.raw())
         model.update({"devices": [], "switches": [], "links": [], "flows": []})
         lay = layout.build(model)
@@ -136,6 +152,7 @@ class LayoutTest(unittest.TestCase):
         self.assertEqual(layout.check(lay), [])
 
     def test_check_finds_problems(self):
+        """check() finds two boxes drawn on top of each other."""
         lay = layout.build(topology.build(demo.raw()))
         a, b = lay.hubs[0], lay.hubs[1]
         b.rect = layout.Rect(a.rect.x + 5, a.rect.y + 5, b.rect.w, b.rect.h)
@@ -160,6 +177,7 @@ class AppWindowTest(unittest.TestCase):
     """The real window, drawn off screen: the demo, then 270 devices on 20 switches."""
 
     def test_selftest(self):
+        """The window draws the demo and a big network off screen, and saves both pictures."""
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
         from PySide6.QtCore import QSettings
         from dante_mapper.gui import window

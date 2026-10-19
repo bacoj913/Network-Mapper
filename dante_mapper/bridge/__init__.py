@@ -22,18 +22,23 @@ from . import readiness
 
 
 class BridgeNotReady(RuntimeError):
+    """The bridge can't start yet: `missing` is the checklist's items in the way."""
     def __init__(self, missing):
+        """The message lists each missing item as "title: detail"."""
         super().__init__("; ".join("%s: %s" % (c["title"], c["detail"]) for c in missing))
         self.missing = missing
 
 
 class Bridge:
+    """The Dante ↔ Milan bridge: its settings, and (once built) the bridging itself."""
     def __init__(self, config=None):
+        """Take the settings as a BridgeConfig or its dict (None: the defaults). Not running yet."""
         self.config = config if isinstance(config, BridgeConfig) else \
             BridgeConfig.from_dict(config)
         self.running = False
 
     def check(self, model, allow_changes, raw_ok=None):
+        """The checklist for this bridge on the scanned network (see readiness.checks)."""
         return readiness.checks(self.config, model, allow_changes, raw_ok)
 
     def start(self, model, allow_changes):
@@ -47,6 +52,7 @@ class Bridge:
                                "detail": "not built yet"}])
 
     def stop(self):
+        """Stop bridging."""
         self.running = False
 
 

@@ -23,12 +23,16 @@ LENGTH_MIN = NG_CABLE + ".4.0"  # metres
 LENGTH_MAX = NG_CABLE + ".5.0"
 FAULT_AT = NG_CABLE + ".6.0"  # metres from the end of the cable to the fault
 
+TEST_ACTIVE = 1  # STATUS: a test is running (writing it starts one)
+TEST_SUCCESS = 2  # STATUS: the test finished and its results are ready
+
 CABLE_STATES = {1: "normal", 2: "open", 3: "short", 4: "unknown"}
 KEEP = 600  # seconds a result is good for
 _results = {}  # (switch IP, ifIndex) -> (time, link up?, result)
 
 
 def supported(client):
+    """Whether the switch has Netgear's cable tester."""
     try:
         return client.get(STATUS) is not None
     except snmp.SnmpError:
@@ -39,15 +43,16 @@ def test_port(read, write, if_index, timeout=6.0):
     """Test one port: {"status": normal/open/short/unknown, "min_m", "max_m", "fault_m"}, or
     {"status": "failed"} when the switch couldn't."""
     write.set(IF_INDEX, if_index, snmp.GAUGE32)
-    write.set(STATUS, 1)
+    write.set(STATUS, TEST_ACTIVE)
+    # Poll until the test stops running (it takes about two seconds).
     deadline = time.monotonic() + timeout
-    state = 1
+    state = TEST_ACTIVE
     while time.monotonic() < deadline:
         time.sleep(0.4)
         state = read.get(STATUS)
-        if state != 1:
+        if state != TEST_ACTIVE:
             break
-    if state != 2:
+    if state != TEST_SUCCESS:
         return {"status": "failed"}
     return {"status": CABLE_STATES.get(read.get(CABLE_STATUS), "unknown"),
             "min_m": read.get(LENGTH_MIN) or None, "max_m": read.get(LENGTH_MAX) or None,
@@ -57,6 +62,8 @@ def test_port(read, write, if_index, timeout=6.0):
 def ports_to_test(switch, scope):
     """The ports worth testing: with no link (scope "unused"), or every port but those leading
     to another switch (scope "all")."""
+    # A port leads to another switch if LLDP names a system there, or if more than three
+    # MACs are learned behind it (an unmanaged switch says nothing over LLDP).
     behind = {}
     for port in switch["fdb"].values():
         behind[port] = behind.get(port, 0) + 1
@@ -84,6 +91,7 @@ def measure(read, switch, write_community, scope="unused", log=None, now=None):
         port = switch["ports"][index]
         key = (switch["ip"], index)
         seen = _results.get(key)
+        # Reuse a recent result unless the link has come up or gone down since.
         if seen and now - seen[0] < KEEP and seen[1] == bool(port.get("up")):
             port["cable"] = seen[2]
             continue
@@ -98,5 +106,5 @@ def measure(read, switch, write_community, scope="unused", log=None, now=None):
         _results[key] = (now, bool(port.get("up")), result)
         port["cable"] = result
     if tested and log:
-        log("  %s: cable tested on %d port%s" % (switch["name"], tested, "" if tested == 1
-                                                 else "s"))
+        log("  %s: cable tested on %d port%s" % (switch["name"], tested,
+                                                 "" if tested == 1 else "s"))

@@ -29,9 +29,9 @@ then the vendor string "Audinate" and command 0x0731 with value 0x64. The device
 import socket
 import struct
 
-ARC_PORT = 4440
-SETTINGS_PORT = 8700
-PROTOCOL_ID = 0x27FF
+ARC_PORT = 4440  # Dante's control protocol (names, channels, subscriptions)
+SETTINGS_PORT = 8700  # Dante's "settings" port, used for identify
+PROTOCOL_ID = 0x27FF  # the protocol word every ARC request starts with
 
 OPCODE_CHANNEL_COUNT = 0x1000
 OPCODE_DEVICE_NAME = 0x1002
@@ -43,9 +43,9 @@ SUBSCRIBE_RECORDS_SIZE = 44  # the records part of a subscribe body, before the 
 RESULT_SUCCESS = 0x0001
 RESULT_MORE_PAGES = 0x8112
 
-RX_RECORD_SIZE = 20
-RX_PER_PAGE = 16
-HEADER_SIZE = 10
+RX_RECORD_SIZE = 20  # bytes in one receive channel record
+RX_PER_PAGE = 16  # receive channels the device returns per 0x3000 request
+HEADER_SIZE = 10  # a response header: protocol, length, message id, opcode, result
 
 # Subscription status codes (receive channel record, byte 14).
 SUBSCRIPTION_STATUS = {
@@ -90,23 +90,27 @@ STATUS_MULTICAST = 0x000A
 
 
 class ArcError(Exception):
-    pass
+    """A device didn't answer, or answered with an error or something we can't read."""
 
 
 def build_request(opcode, body, message_id, protocol_id=PROTOCOL_ID):
+    """An ARC request: the 8-byte header (length counts the header too) then the body."""
     length = 8 + len(body)
     return struct.pack(">HHHH", protocol_id, length, message_id, opcode) + body
 
 
 def device_name_request(message_id):
+    """Request 0x1002: the device's Dante name."""
     return build_request(OPCODE_DEVICE_NAME, b"\x00\x00", message_id)
 
 
 def channel_count_request(message_id):
+    """Request 0x1000: how many transmit and receive channels the device has."""
     return build_request(OPCODE_CHANNEL_COUNT, b"\x00\x00", message_id)
 
 
 def rx_channels_request(first_channel, message_id):
+    """Request 0x3000: one page of receive channels, starting at `first_channel`."""
     body = struct.pack(">HHHH", 0, 1, first_channel, 0)
     return build_request(OPCODE_RX_CHANNELS, body, message_id)
 
@@ -116,6 +120,9 @@ def subscribe_request(subscriptions, message_id):
     A tx device name of "." is the device itself."""
     if not 1 <= len(subscriptions) <= 16:
         raise ArcError("subscribe 1 to 16 channels at a time")
+    # Body: a 4-byte head and a 6-byte record per channel (padded to at least 44 bytes),
+    # then the names the records point at. Pointers count from the start of the packet,
+    # so they skip the 8-byte request header too.
     records_size = max(SUBSCRIBE_RECORDS_SIZE, 4 + 6 * len(subscriptions))
     names = b""
     records = b""
@@ -136,8 +143,8 @@ def unsubscribe_request(rx_channels, message_id):
     """Clear the subscriptions of these receive channels."""
     if not rx_channels:
         raise ArcError("no channels to unsubscribe")
-    body = struct.pack(">I", len(rx_channels)) + b"".join(struct.pack(">I", rx)
-                                                         for rx in rx_channels)
+    body = struct.pack(">I", len(rx_channels)) + b"".join(
+        struct.pack(">I", rx) for rx in rx_channels)
     return build_request(OPCODE_UNSUBSCRIBE, body, message_id)
 
 
@@ -150,6 +157,7 @@ def parse_header(response):
 
 
 def _check(response, opcode, results=(RESULT_SUCCESS,)):
+    """Raise ArcError unless the response is for `opcode` and its result is acceptable."""
     _, _, got_opcode, result = parse_header(response)
     if got_opcode != opcode:
         raise ArcError("unexpected opcode 0x%04x" % got_opcode)
@@ -158,6 +166,7 @@ def _check(response, opcode, results=(RESULT_SUCCESS,)):
 
 
 def string_at(response, pointer):
+    """The NUL-terminated string at `pointer` (an offset into the response), or None."""
     if pointer == 0 or pointer >= len(response):
         return None
     end = response.find(b"\x00", pointer)
@@ -167,6 +176,7 @@ def string_at(response, pointer):
 
 
 def parse_device_name(response):
+    """The device name from a 0x1002 response."""
     _check(response, OPCODE_DEVICE_NAME)
     return response[HEADER_SIZE:].split(b"\x00", 1)[0].decode("utf-8", "replace")
 
@@ -187,6 +197,7 @@ def parse_rx_page(response):
     body = response[HEADER_SIZE:]
     if len(body) < 2:
         raise ArcError("short receive channel page")
+    # Body: one byte we skip, the record count, then 20-byte records.
     count = body[1]
     channels = []
     for i in range(count):
@@ -194,6 +205,7 @@ def parse_rx_page(response):
         record = body[start:start + RX_RECORD_SIZE]
         if len(record) < 16:
             raise ArcError("truncated receive channel record")
+        # Bytes 0-4 number and flags, 4-6 unused, then four pointers/codes and the status.
         number, flags = struct.unpack(">HH", record[0:4])
         tx_channel_ptr, tx_device_ptr, rx_channel_ptr, rx_status, status = struct.unpack(
             ">HHHHH", record[6:16])
@@ -215,6 +227,8 @@ def parse_rx_page(response):
 
 
 def identify_request(message_id):
+    """The identify packet for UDP 8700: protocol 0xFFFF, length, message id, then a fixed
+    body with the vendor string "Audinate" and command 0x0731 carrying value 0x64."""
     body = (b"\x00\x00" + bytes(8) + b"Audinate" + b"\x07\x31" +
             b"\x00\x63\x00\x00\x00\x64")
     return struct.pack(">HHH", 0xFFFF, 6 + len(body), message_id) + body
@@ -240,11 +254,15 @@ class ArcClient:
         self._message_id = 0x4D00
 
     def _request(self, build):
+        """Send the request `build(message_id)` makes and return the matching response,
+        retrying on timeout. Raises ArcError if the device never answers."""
         last = None
         sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         sock.settimeout(self.timeout)
         try:
             for _ in range(self.retries + 1):
+                # A fresh 16-bit id each try (never 0), so late answers to an earlier try
+                # are ignored.
                 self._message_id = (self._message_id + 1) & 0xFFFF or 1
                 message_id = self._message_id
                 sock.sendto(build(message_id), (self.ip, self.port))
@@ -260,12 +278,15 @@ class ArcClient:
         raise ArcError("%s: no answer (%s)" % (self.ip, last))
 
     def device_name(self):
+        """The device's Dante name."""
         return parse_device_name(self._request(device_name_request))
 
     def channel_count(self):
+        """(tx count, rx count)."""
         return parse_channel_count(self._request(channel_count_request))
 
     def rx_channels(self, rx_count):
+        """Every receive channel, as dicts, reading 16 at a time."""
         channels = []
         first = 1
         while first <= rx_count:
@@ -284,6 +305,7 @@ class ArcClient:
                                  subscribe_request(part, mid)), OPCODE_SUBSCRIBE)
 
     def unsubscribe(self, rx_channels):
+        """Clear the subscriptions of these receive channel numbers, 64 at a time."""
         for i in range(0, len(rx_channels), 64):
             _check(self._request(lambda mid, part=rx_channels[i:i + 64]:
                                  unsubscribe_request(part, mid)), OPCODE_UNSUBSCRIBE)

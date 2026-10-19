@@ -20,9 +20,10 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 SSDP_GROUP = ("239.255.255.250", 1900)
+# An SSDP M-SEARCH for every kind of device and service (UPnP Device Architecture §1.3.2).
 SEARCH = ("M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\nMAN: \"ssdp:discover\"\r\n"
           "MX: 2\r\nST: ssdp:all\r\n\r\n").encode()
-MAX_DESCRIPTION = 256 * 1024
+MAX_DESCRIPTION = 256 * 1024  # bytes of a device description we're willing to read
 
 # How much each source is trusted, best first.
 WEIGHTS = {"friendly": 100, "upnp": 90, "instance": 70, "netbios": 60, "host": 55, "dns": 40}
@@ -32,6 +33,7 @@ def clean(name):
     """A name as a device advertises it, tidied: no sleep-proxy prefix ("70-35-60-63.1 Living
     Room"), no AirPlay MAC ("7035606A3B1C@Living Room"), no ".local"."""
     name = (name or "").strip()
+    # macOS's sleep proxy (Bonjour Sleep Proxy) puts "a-b-c-d.e " in front of the name.
     name = re.sub(r"^\d+-\d+-\d+-\d+\.\d+\s+", "", name)
     if "@" in name and re.fullmatch(r"[0-9A-Fa-f]{6,}", name.split("@", 1)[0]):
         name = name.split("@", 1)[1]
@@ -49,8 +51,9 @@ def is_id(name):
         return True
     if re.fullmatch(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", text):
         return True
-    if re.fullmatch(r"\d+\.\d+\.\d+\.\d+", text) or re.fullmatch(r"([0-9a-f]{2}[:-]){5}[0-9a-f]{2}",
-                                                                 text):
+    # An IPv4 address or a MAC.
+    if (re.fullmatch(r"\d+\.\d+\.\d+\.\d+", text)
+            or re.fullmatch(r"([0-9a-f]{2}[:-]){5}[0-9a-f]{2}", text)):
         return True
     return False
 
@@ -64,6 +67,7 @@ def best(candidates):
         return None
     named = [(w, n) for w, n in tidy if not is_id(n)]
     pool = named or tidy
+    # Most trusted first; between equals, the shorter name.
     return max(pool, key=lambda wn: (wn[0], -len(wn[1])))[1]
 
 
@@ -94,6 +98,7 @@ def parse_description(xml_bytes):
 
 
 def _fetch(url):
+    """Download a UPnP device description (no proxy, short timeout, size-capped)."""
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))  # straight there
     with opener.open(url, timeout=2.5) as response:
         return response.read(MAX_DESCRIPTION)
@@ -147,8 +152,12 @@ def ssdp(interface_ips=None, duration=2.5):
 # --- NetBIOS ------------------------------------------------------------------------------
 
 def nbstat_query(transaction=0x4E4D):
-    """A NetBIOS node status request for "*": asks a computer for its names."""
+    """A NetBIOS node status request for "*": asks a computer for its names (RFC 1002
+    §4.2.17), sent to UDP 137."""
+    # NetBIOS "first-level" name encoding: the 16-byte name, each nibble as a letter A-P.
     encoded = b"".join(bytes([0x41 + (b >> 4), 0x41 + (b & 0xF)]) for b in b"*" + b"\0" * 15)
+    # DNS-style header with one question; the name is one 32-byte label; type NBSTAT (0x21),
+    # class IN.
     return struct.pack(">HHHHHH", transaction, 0, 1, 0, 0, 0) + b"\x20" + encoded + b"\0" + \
         struct.pack(">HH", 0x21, 1)
 
@@ -157,6 +166,7 @@ def parse_nbstat(data):
     """The computer name in a node status reply: the first unique name of type 0x00."""
     if len(data) < 57:
         return None
+    # Skip the 12-byte header and the answer's name to reach its data.
     offset = 12
     if data[offset] & 0xC0 == 0xC0:  # a pointer to the name
         offset += 2
@@ -167,6 +177,8 @@ def parse_nbstat(data):
     offset += 10  # type, class, TTL, data length
     if offset >= len(data):
         return None
+    # The data: a name count, then 18-byte entries: a 15-character name, a suffix byte (0x00
+    # is the workstation name) and 16 bits of flags, whose top bit marks a group name.
     count = data[offset]
     offset += 1
     for i in range(count):

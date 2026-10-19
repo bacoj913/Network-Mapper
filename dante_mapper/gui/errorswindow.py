@@ -10,15 +10,20 @@ from PySide6.QtWidgets import (QApplication, QDialog, QHBoxLayout, QLabel, QPush
 
 from . import theme
 
+# Each severity's name in the list, and the order they're listed in (worst first).
 LABELS = {"error": "Error", "warning": "Warning", "info": "Note"}
 ORDER = {"error": 0, "warning": 1, "info": 2}
 
 
 class ErrorsWindow(QDialog):
+    """The Errors window: a count of errors and warnings, Copy All and Show in Log, then every
+    problem, worst first."""
+
     activated = Signal(object, object)  # device id, switch id
     showInLog = Signal()
 
     def __init__(self, parent=None):
+        """An empty window; show_model() fills it."""
         super().__init__(parent, Qt.Window)
         self.setWindowTitle("Errors")
         self.resize(760, 440)
@@ -43,6 +48,7 @@ class ErrorsWindow(QDialog):
         box.addWidget(self.list, 1)
 
     def count(self):
+        """How many problems are listed."""
         return len(self.lines)
 
     def show_model(self, model):
@@ -83,9 +89,11 @@ class ErrorsWindow(QDialog):
         self.summary.setText("  ·  ".join(parts) or "No errors")
 
     def _go(self, url):
+        """A name clicked: its link is "go:<device id>:<switch id>"; go to that one."""
         _, device, switch = (url.toString().split(":", 2) + ["", ""])[:3]
         if device or switch:
             self.activated.emit(device or None, switch or None)
 
     def _copy(self):
+        """Copy All: every problem to the clipboard, a tab-separated line each."""
         QApplication.clipboard().setText("\n".join(self.lines))

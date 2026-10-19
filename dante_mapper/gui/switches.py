@@ -31,15 +31,43 @@ VLAN_COLUMNS = ["VLAN", "Name", "Untagged ports", "Tagged ports", "IGMP snooping
 STAT_COLUMNS = ["Port", "Connected to", "Unicast in / out", "Multicast in / out",
                 "Broadcast in / out", "Broadcast", "Discards", "Errors"]
 HEALTH_COLUMNS = ["Sensor", "Kind", "Reading", "State"]
-SECTIONS = (("Ports", "Every port: link, VLANs, PoE, cable, errors, and the front panel"),
-            ("Statistics", "Each port's packets by kind, discards and errors (since the switch "
-                           "started)"),
-            ("VLANs", "Every VLAN: its ports, IGMP snooping and querier"),
-            ("Health", "CPU, uptime, temperatures, fans and SFP optics"))
+SECTIONS = (("Ports", "Link, VLANs, PoE, cable, front panel"),
+            ("Statistics", "Packet counts since the switch started"),
+            ("VLANs", "Member ports, IGMP snooping, querier"),
+            ("Health", "CPU, temperatures, fans, SFP light"))
 SENSOR_KIND_TEXT = {"temperature": "Temperature", "fan": "Fan", "optic_rx": "SFP received",
                     "optic_tx": "SFP sent", "voltage": "Voltage", "current": "Current",
                     "power": "Power", "other": "Other"}
 BROADCAST_SHARE = 0.01  # a port taking in more broadcast than this, of all it takes in
+
+# Hover text for the column headers that need it (abbreviations, colours).
+PORT_TIPS = {
+    "Link": "Amber: under 1 Gb/s or half duplex",
+    "Mode": "Access, Trunk (blue: several VLANs) or LAG",
+    "Native": "Untagged VLAN",
+    "Tagged": "Tagged (802.1Q) VLANs",
+    "LAG": "Link aggregation group",
+    "PoE": "Power over Ethernet",
+    "Cable": "Cable test; amber: fault or over 90 m",
+    "Flow ctl": "Flow control (pause frames)",
+    "Errors": "Bad packets in; red if any",
+    "Drops": "Packets dropped going out; amber if any",
+}
+VLAN_TIPS = {
+    "IGMP snooping": "Multicast only to ports that join",
+    "Querier": "Red: snooping on, but no querier",
+}
+STAT_TIPS = {
+    "Unicast in / out": "Received / sent; k, M, G = thousand, million, billion",
+    "Multicast in / out": "Received / sent; k, M, G = thousand, million, billion",
+    "Broadcast in / out": "Received / sent; k, M, G = thousand, million, billion",
+    "Broadcast": "Share of packets in; amber over 1%",
+    "Discards": "Packets dropped in or out; amber if any",
+    "Errors": "Bad packets in or out; red if any",
+}
+HEALTH_TIPS = {
+    "Reading": "°C, RPM, V, A, W; light in dBm",
+}
 
 
 def count_text(n):
@@ -84,14 +112,22 @@ def port_list(switch, indexes):
     return ", ".join(out)
 
 
-SORT_ROLE = Qt.UserRole + 1
+SORT_ROLE = Qt.UserRole + 1  # what a cell sorts by (a number, or its text in lower case)
 PORT_ROLE = Qt.UserRole + 2  # a ports row's ifIndex
+
+
+def _header_tips(model, columns, tips):
+    """Give each column header in a table its hover explanation."""
+    for column, name in enumerate(columns):
+        if tips.get(name):
+            model.setHeaderData(column, Qt.Horizontal, tips[name], Qt.ToolTipRole)
 
 
 class _Item(QStandardItem):
     """A table cell that sorts by a key (port number, count) rather than its text."""
 
     def __init__(self, text, key=None):
+        """A cell showing text, sorting by key (its text, ignoring case, if none)."""
         super().__init__(text)
         self.setData(key if key is not None else text.lower(), SORT_ROLE)
         if len(text) > 12:
@@ -99,10 +135,14 @@ class _Item(QStandardItem):
 
 
 class SwitchesPage(QWidget):
-    deviceActivated = Signal(str)
+    """The Switches tab: a switch picker, the Ports / Statistics / VLANs / Health control,
+    a one-line summary of the switch, and the part picked."""
+
+    deviceActivated = Signal(str)  # double-click on a port with a device on it
     deviceMenu = Signal(str, QPoint)  # right-click on a port with a device on it
 
     def __init__(self, table_factory):
+        """Build the page; table_factory(model) makes each table, styled like the app's others."""
         super().__init__()
         self.model = None
         self.colors = None
@@ -209,6 +249,7 @@ class SwitchesPage(QWidget):
     # -----------------------------------------------------------------------------------
 
     def show_model(self, model, colors):
+        """Show a new scan: refill the switch list (keeping the one picked) and its tables."""
         self.model = model
         self.colors = colors
         current = self.picker.currentData()
@@ -239,24 +280,29 @@ class SwitchesPage(QWidget):
             self._fit()
 
     def show_switch(self, switch_id):
+        """Pick the switch with this id, if it's in the list."""
         index = self.picker.findData(switch_id)
         if index >= 0:
             self.picker.setCurrentIndex(index)
 
     def current(self):
+        """The switch picked (its dict from the scan), or None."""
         if not self.model:
             return None
         return next((s for s in self.model["switches"] if s["id"] == self.picker.currentData()),
                     None)
 
     def _picked(self, *_args):
+        """Fill every part for the switch picked."""
         sw = self.current()
-        for model, columns in ((self.ports_model, PORT_COLUMNS),
-                               (self.vlans_model, VLAN_COLUMNS),
-                               (self.stats_model, STAT_COLUMNS),
-                               (self.health_model, HEALTH_COLUMNS)):
+        # Emptying a model drops its headers too, so they (and their tips) go back each time.
+        for model, columns, tips in ((self.ports_model, PORT_COLUMNS, PORT_TIPS),
+                                     (self.vlans_model, VLAN_COLUMNS, VLAN_TIPS),
+                                     (self.stats_model, STAT_COLUMNS, STAT_TIPS),
+                                     (self.health_model, HEALTH_COLUMNS, HEALTH_TIPS)):
             empty_model(model)
             model.setHorizontalHeaderLabels(columns)
+            _header_tips(model, columns, tips)
         if not sw:
             self.summary.setText("")
             return
@@ -274,7 +320,7 @@ class SwitchesPage(QWidget):
             self.picked_port = None
 
     def select_port(self, index):
-        """A port picked (on the front panel, or by Show Its Switch Port): its row selected
+        """A port picked (on the front panel, or by Show Switch Port): its row selected
         and in view, and the port picked out on the front panel."""
         index = str(index)
         sw = self.current()
@@ -292,6 +338,7 @@ class SwitchesPage(QWidget):
         self.faceplate.select(index)
 
     def _summary(self, sw):
+        """The line about the switch over its tables (rich text, in the quieter colour)."""
         info = sw.get("info") or {}
         muted = self.colors["muted"].name() if self.colors else "#888"
         parts = [x for x in (" ".join(y for y in (info.get("vendor"), info.get("model")) if y),
@@ -328,8 +375,10 @@ class SwitchesPage(QWidget):
         return out
 
     def _fill_ports(self, sw):
+        """Fill the Ports table: a row per port, coloured where something needs a look."""
         connected = self._connected(sw)
         ports = sw["ports"]
+        # A port's worst problem in Errors, found by "<switch> <port>" in the problem's text.
         problems = {}
         for issue in self.model["issues"]:
             for index, port in ports.items():
@@ -337,6 +386,7 @@ class SwitchesPage(QWidget):
                 if name and re.search(re.escape("%s %s" % (sw["name"], name)) + r"(?![\w/])",
                                       issue["text"]):
                     problems.setdefault(index, issue["severity"])
+        # Each LAG's ifIndex -> its member ports' ifIndexes.
         lags = {}
         for index, port in ports.items():
             if port.get("lag"):
@@ -397,6 +447,8 @@ class SwitchesPage(QWidget):
             sev = problems.get(index)
             if sev:
                 values[0].setIcon(_dot(theme.STATUS[sev]))
+                tip = values[0].toolTip()
+                values[0].setToolTip((tip + "\n" if tip else "") + "Listed in Errors")
             if port.get("in_errors"):
                 values[10].setForeground(QColor(theme.STATUS["error"]))
             if port.get("out_discards"):
@@ -410,6 +462,7 @@ class SwitchesPage(QWidget):
             self.ports_model.appendRow(values)
 
     def _fill_vlans(self, sw):
+        """Fill the VLANs table: a row per VLAN, with its ports and IGMP state."""
         for vid, vlan in sorted(sw.get("vlans", {}).items(), key=lambda kv: int(kv[0])):
             igmp = vlan.get("igmp") or {}
             if not igmp:
@@ -422,23 +475,25 @@ class SwitchesPage(QWidget):
                 if state == "querier":
                     querier = "This switch (%s)" % (igmp.get("querier_address") or sw["ip"])
                 elif igmp.get("last_querier"):
-                    querier = "%s%s" % (igmp["last_querier"],
-                                        "" if state != "non-querier" else " (this one standing by)")
+                    querier = "%s%s" % (igmp["last_querier"], "" if state != "non-querier"
+                                        else " (this one standing by)")
                 elif igmp.get("querier"):
                     querier = "Enabled, not querying"
                 else:
                     querier = "None"
+            untagged = vlan.get("untagged") or []
+            tagged = vlan.get("tagged") or []
             values = [_Item(vid, int(vid)), _Item(vlan.get("name") or ""),
-                      _Item(port_list(sw, vlan.get("untagged") or []), len(vlan.get("untagged")
-                                                                           or [])),
-                      _Item(port_list(sw, vlan.get("tagged") or []), len(vlan.get("tagged")
-                                                                         or [])),
+                      _Item(port_list(sw, untagged), len(untagged)),
+                      _Item(port_list(sw, tagged), len(tagged)),
                       _Item(snoop), _Item(querier)]
             if igmp.get("snooping") and querier == "None":
                 values[5].setForeground(QColor(theme.STATUS["error"]))
+                values[5].setToolTip("No IGMP querier on this VLAN")
             self.vlans_model.appendRow(values)
 
     def _fill_stats(self, sw):
+        """Fill the Statistics table, and the note over it, from each port's packet counters."""
         connected = self._connected(sw)
         counted = 0
         for index, port in sorted(sw["ports"].items(), key=lambda kv: int(kv[0])):
@@ -447,6 +502,7 @@ class SwitchesPage(QWidget):
                 continue
             counted += 1
             on = connected.get(index, [])
+            # Broadcast as a share of everything the port has taken in.
             ins = sum(st.get(k) or 0 for k in ("in_ucast", "in_mcast", "in_bcast"))
             share = (st.get("in_bcast") or 0) / ins if ins else 0
             discards = (st.get("in_discards") or 0) + (port.get("out_discards") or 0)
@@ -467,7 +523,7 @@ class SwitchesPage(QWidget):
                 item.setData(device, Qt.UserRole)
             if share > BROADCAST_SHARE:
                 values[5].setForeground(QColor(theme.STATUS["warning"]))
-                values[5].setToolTip("More broadcast than usual: a loop, or a chatty device?")
+                values[5].setToolTip("Over 1% broadcast")
             if discards:
                 values[6].setForeground(QColor(theme.STATUS["warning"]))
             if errors:
@@ -481,6 +537,7 @@ class SwitchesPage(QWidget):
             if counted else "%s doesn't report its ports' packet counts over SNMP." % sw["name"])
 
     def _fill_health(self, sw):
+        """Fill the Health line (CPU, uptime, PoE) and the sensors table, warnings coloured."""
         health = sw.get("health") or {}
         info = sw.get("info") or {}
         muted = self.colors["muted"].name() if self.colors else "#888"
@@ -503,7 +560,8 @@ class SwitchesPage(QWidget):
             kind = reading["kind"]
             unit = reading.get("unit") or ""
             value = reading["value"]
-            text = ("%d %s" % (value, unit) if kind == "fan" else "%g %s" % (value, unit)).strip()
+            text = ("%d %s" % (value, unit) if kind == "fan"
+                    else "%g %s" % (value, unit)).strip()
             state, severity = "OK", None
             if not reading.get("ok", True):
                 state, severity = "Fault", "error"
@@ -519,6 +577,10 @@ class SwitchesPage(QWidget):
             if severity:
                 for item in (values[2], values[3]):
                     item.setForeground(QColor(theme.STATUS[severity]))
+                limit = {"Hot": "Over %d °C" % topology.HOT_C,
+                         "Weak light": "Under %g dBm" % topology.WEAK_RX_DBM}.get(state)
+                if limit:
+                    values[3].setToolTip(limit)
                 values[0].setIcon(_dot(theme.STATUS[severity]))
             self.health_model.appendRow(values)
         if not health.get("sensors"):
@@ -527,6 +589,7 @@ class SwitchesPage(QWidget):
             self.health_table.show()
 
     def _fit(self):
+        """Size every table to the width the page has."""
         width = self.scroll.viewport().width()
         _fit(self.ports_table, width, elastic=(1,))
         _fit(self.vlans_table, width, elastic=(2, 3, 5))
@@ -534,6 +597,7 @@ class SwitchesPage(QWidget):
         _fit(self.health_table, width, elastic=(0,))
 
     def eventFilter(self, watched, event):
+        """Refit the tables when the page changes width."""
         # Fit to the space really there: the scroll area's viewport, once it has its size.
         if watched is self.scroll.viewport() and event.type() == QEvent.Resize and self.model \
                 and event.size().width() != event.oldSize().width():
@@ -541,11 +605,13 @@ class SwitchesPage(QWidget):
         return False
 
     def _port_menu(self, pos):
+        """Right-click on a port with a device on it: ask for that device's menu."""
         device = self.ports_table.indexAt(pos).data(Qt.UserRole)
         if device:
             self.deviceMenu.emit(device, self.ports_table.viewport().mapToGlobal(pos))
 
     def _port_double_clicked(self, index):
+        """Double-click on a port with a device on it: open that device."""
         device = index.data(Qt.UserRole)
         if device:
             self.deviceActivated.emit(device)
@@ -561,6 +627,7 @@ def _fit(table, width, elastic=()):
     model = table.model()
     header = table.horizontalHeader()
     header.setStretchLastSection(False)
+    # Hide the columns nothing fills (but never the first, nor any in an empty table).
     for c in range(header.count()):
         empty = c > 0 and not any(model.index(r, c).data() for r in range(model.rowCount()))
         table.setColumnHidden(c, empty and model.rowCount() > 0)
@@ -569,6 +636,7 @@ def _fit(table, width, elastic=()):
     frame = 2 * table.frameWidth()
     total = sum(header.sectionSize(c) for c in shown)
     over = total + frame - width
+    # Too wide: narrow the widest elastic columns first, down to ELASTIC each.
     for c in sorted((c for c in elastic if c in shown), key=header.sectionSize, reverse=True):
         if over <= 0:
             break
@@ -585,6 +653,7 @@ def _fit(table, width, elastic=()):
 
 
 def _dot(color):
+    """A small round icon in this colour (window's, imported late to avoid a loop)."""
     from .window import dot_icon
     return dot_icon(color)
 
@@ -605,6 +674,7 @@ class Faceplate(QWidget):
     portClicked = Signal(str)  # ifIndex
 
     def __init__(self):
+        """An empty panel; show_switch() fills it."""
         super().__init__()
         self.setMouseTracking(True)
         self.ports = []  # (ifIndex, port dict, [what's connected], rect)
@@ -613,6 +683,7 @@ class Faceplate(QWidget):
         self.selected = None
 
     def show_switch(self, sw, connected, colors):
+        """Lay out this switch's ports; connected is _connected()'s ifIndex -> [(name, id)]."""
         self.colors = colors or self.colors
         self.hover = self.selected = None
         items = []
@@ -624,6 +695,7 @@ class Faceplate(QWidget):
         copper = [p for p in items if not (p[1].get("ifname") or "").lower().startswith(FAST)]
         fast = [p for p in items if p not in copper]
         self.ports = []
+        # Ports go in columns of two (odd above even), a gap every four columns.
         x = 14
         for block in (copper, fast):
             for i, (index, port, on) in enumerate(block):
@@ -639,10 +711,13 @@ class Faceplate(QWidget):
         self.update()
 
     def select(self, index):
+        """Pick out the port with this ifIndex."""
         self.selected = index
         self.update()
 
     def _state(self, port):
+        """The port's colour state: "up", "slow" (under 1 Gb/s or half duplex), "down" or
+        "off"."""
         if port.get("admin_up") is False:
             return "off"
         if not port.get("up"):
@@ -652,6 +727,7 @@ class Faceplate(QWidget):
         return "up"
 
     def paintEvent(self, _event):
+        """Draw the panel, each port in its colour with its marks, and the key underneath."""
         c = self.colors
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
@@ -700,9 +776,10 @@ class Faceplate(QWidget):
         # The key, under the panel.
         y = body.bottom() + 8
         x = 6.0
-        for label, color in (("1 Gb/s or more", c["ok"]), ("Slower / half duplex", c["warning"]),
-                             ("No link", c["faint"]), ("Trunk", c["info"]), ("LAG", c["multicast"]),
-                             ("Errors", c["error"])):
+        for label, color in (("1 Gb/s or more", c["ok"]),
+                             ("Slower / half duplex", c["warning"]),
+                             ("No link", c["faint"]), ("Trunk", c["info"]),
+                             ("LAG", c["multicast"]), ("Errors", c["error"])):
             p.setPen(Qt.NoPen)
             p.setBrush(color)
             p.drawRoundedRect(QRectF(x, y + 2, 10, 10), 2, 2)
@@ -712,15 +789,19 @@ class Faceplate(QWidget):
             x += 14 + width + 16
 
     def _port_at(self, pos):
+        """The (ifIndex, port, connected, rect) under this point, or None."""
         return next((entry for entry in self.ports if entry[3].contains(pos)), None)
 
     def mouseMoveEvent(self, event):
+        """Highlight the port under the mouse, and make its details the tooltip."""
         entry = self._port_at(event.position())
         index = entry[0] if entry else None
         if index != self.hover:
             self.hover = index
             self.update()
         if entry:
+            # Facts only, in up to three short lines: "Port 5 · AMP-SUB" /
+            # "1 Gb/s · Trunk · VLAN 10 · PoE on" / "1342 input errors".
             _, port, on, _ = entry
             state = {"up": "Up", "slow": "Up", "down": "No link", "off": "Turned off"}[
                 self._state(port)]
@@ -728,28 +809,31 @@ class Faceplate(QWidget):
                 state = L.speed_text(port["speed"]) + (" half duplex" if port.get("duplex")
                                                        == "half" else "")
             native = topology.native_vlan(port)
-            lines = ["<b>%s</b>%s" % (port.get("name"), " · " + port["alias"]
-                                      if port.get("alias") else ""), state]
-            if on:
-                lines.append(", ".join(on))
-            mode = (port.get("mode") or "").capitalize()
-            vlans = " · ".join(x for x in (mode, "VLAN %s" % native if native else "",
-                                           "tagged %s" % vlan_list(port["tagged"])
-                                           if port.get("tagged") else "") if x)
-            if vlans:
-                lines.append(vlans)
-            if port.get("in_errors"):
-                lines.append("<span style='color:%s'>%d input errors</span>" % (
-                    theme.STATUS["error"], port["in_errors"]))
-            self.setToolTip("<br>".join(lines))
+            alias = [port["alias"]] if port.get("alias") else []
+            first = [port.get("name") or ""] + (on or alias)
+            mode = port.get("mode") or ""
+            second = [state, "LAG" if mode == "lag" else mode.capitalize(),
+                      "VLAN %s" % native if native else "",
+                      "tagged %s" % vlan_list(port["tagged"]) if port.get("tagged") else "",
+                      "LAG" if port.get("lag") and mode != "lag" else "",
+                      "PoE on" if (port.get("poe") or {}).get("status") == "delivering power"
+                      else ""]
+            third = ["%d input errors" % port["in_errors"] if port.get("in_errors") else "",
+                     "%d dropped" % port["out_discards"] if port.get("out_discards") else "",
+                     "cable %s" % topology.cable_text(port["cable"]) if port.get("cable")
+                     else ""]
+            lines = [" · ".join(x for x in part if x) for part in (first, second, third)]
+            self.setToolTip("\n".join(x for x in lines if x))
         else:
             self.setToolTip("")
 
     def leaveEvent(self, _event):
+        """Nothing under the mouse now: drop the hover highlight."""
         self.hover = None
         self.update()
 
     def mousePressEvent(self, event):
+        """Click on a port: pick it out, and tell the page (it finds the port's row)."""
         entry = self._port_at(event.position())
         if entry:
             self.select(entry[0])
