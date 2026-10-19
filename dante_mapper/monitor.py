@@ -2,8 +2,8 @@
 the app keeps listening, and logs what happens as it happens. No rescans.
 
     Dante heartbeats    every Dante device sends one to 224.0.0.233:8708 all the time: when a
-                        device's stop, it's offline (in seconds); when they start again, it's
-                        back; a device not seen before is new
+                        device's heartbeats stop, it's offline (in seconds); when they start
+                        again, it's back; a device not seen before is new
     PTP                 the clock leader's Sync / Announce on 224.0.1.129: a new leader, or none
     AVB / Milan ADP     entities say they're available (and, rebooting, start counting again)
                         or departing; one that stops saying so is offline
@@ -35,6 +35,7 @@ class Rates:
     """Each switch port's traffic from its byte counters: two readings, a rate."""
 
     def __init__(self):
+        """Start with no readings."""
         self.last = {}  # (switch, port) -> (in bytes, out bytes, time)
         self.rates = {}  # switch -> {port: [in bit/s, out bit/s]}
 
@@ -51,12 +52,17 @@ class Rates:
             moved = []
             for new, old in ((rx, before[0]), (tx, before[1])):
                 delta = new - old
-                if delta < 0:  # the counter wrapped (or the switch restarted)
+                # A counter that went down either wrapped round past its top or the switch
+                # restarted. Only a 32-bit counter near its top (last quarter) can have
+                # wrapped in a few seconds: count on from there past zero. Otherwise it
+                # restarted from zero, so everything it counts now is new.
+                if delta < 0:
                     delta = new + wrap - old if bits == 32 and old > wrap * 0.75 else new
                 moved.append(delta * 8 / seconds)
             rates[str(port)] = moved
 
     def snapshot(self):
+        """A copy of the latest rates: {switch: {port: [in bit/s, out bit/s]}}."""
         return {switch: dict(ports) for switch, ports in self.rates.items()}
 
 
@@ -81,6 +87,7 @@ def demo_rates(model, now=None):
     rates = {}
 
     def add(switch, port, rx=0.0, tx=0.0):
+        """Add traffic to one switch port's [in, out] (skipped if the switch or port is unknown)."""
         ip = switches.get(switch, {}).get("ip")
         if ip and port not in (None, "None"):
             cell = rates.setdefault(ip, {}).setdefault(port, [0.0, 0.0])
@@ -93,18 +100,21 @@ def demo_rates(model, now=None):
         rate = rx.get("sample_rate") or tx.get("sample_rate") or 48000
         bps = len(flow["channels"]) * rate * AUDIO_BITS * OVERHEAD
         if flow.get("transport") == "avb":
-            bps = 8 * rate * AUDIO_BITS * OVERHEAD * len(flow["channels"]) / 8  # 8-ch streams
+            # AVB streams carry 8 channels each.
+            bps = 8 * rate * AUDIO_BITS * OVERHEAD * len(flow["channels"]) / 8
         if flow["tx"] in port_of:
             add(*port_of[flow["tx"]], rx=bps)  # into the switch from the transmitter
         if flow["rx"] in port_of:
             add(*port_of[flow["rx"]], tx=bps)  # out of the switch to the receiver
-    for link in model.get("links") or []:  # what crosses each switch link, both ways
+    # What crosses each switch link, both ways: about half of everything on the far switch's
+    # ports, split 40/60 so the two directions don't look identical.
+    for link in model.get("links") or []:
         a, b = link["a"], link["b"]
         load = sum(sum(p) for p in rates.get(switches.get(b["switch"], {}).get("ip"), {})
                    .values()) / 2
         add(a["switch"], str(a.get("if")), rx=load * 0.4, tx=load * 0.6)
         add(b["switch"], str(b.get("if")), rx=load * 0.6, tx=load * 0.4)
-    wobble = 1 + 0.03 * math.sin(now / 3)
+    wobble = 1 + 0.03 * math.sin(now / 3)  # +/- 3%, slowly, so the numbers look alive
     return {ip: {port: [v[0] * wobble, v[1] * wobble] for port, v in ports.items()}
             for ip, ports in rates.items()}
 
@@ -113,6 +123,7 @@ class Tracker:
     """What the listeners heard, turned into events."""
 
     def __init__(self):
+        """Start knowing nothing: no names, nothing heard, no events."""
         self.seq = 0
         self.events = []
         self.names = {}  # IP -> (device id, name), from the last map
@@ -142,9 +153,11 @@ class Tracker:
                 self.entities[entity] = (d["id"], d["name"])
 
     def _name(self, ip):
+        """The (device id, name) for an IP on the map, or (None, the IP) if it's not on the map."""
         return self.names.get(ip, (None, ip))
 
     def _add(self, severity, source, text, state=None, **refs):
+        """Log an event, numbered with the next "seq"; only the last KEEP events are kept."""
         self.seq += 1
         entry = eventlog.entry(severity, source, text, **refs)
         entry["seq"] = self.seq
@@ -156,6 +169,7 @@ class Tracker:
     # --- what the listeners hear ------------------------------------------------------------
 
     def heartbeat(self, ip, now):
+        """A Dante heartbeat from `ip` at `now`: logs a device coming back online, or a new one."""
         seen = self.heard.setdefault(ip, [now, 0])
         seen[0] = now
         seen[1] += 1
@@ -208,8 +222,8 @@ class Tracker:
         rx_id, rx_name = self.entities.get(listener, (None, listener))
         tx_name = self.entities.get(talker, (None, talker))[1]
         if kind == "connect":
-            text = "Stream in %d ← %s stream out %d (connected)" % (listener_uid, tx_name,
-                                                                   talker_uid)
+            text = "Stream in %d ← %s stream out %d (connected)" % (
+                listener_uid, tx_name, talker_uid)
         else:
             text = "Stream in %d disconnected" % listener_uid
         self._add("info", rx_name, text, device=rx_id)
@@ -240,6 +254,7 @@ class Tracker:
                           state="offline", device=device_id)
 
     def since(self, seq):
+        """The events after number `seq`, oldest first."""
         return [e for e in self.events if e["seq"] > seq]
 
 
@@ -247,7 +262,10 @@ class Monitor:
     """The listeners, in threads of their own, feeding a Tracker."""
 
     def __init__(self, log=None):
+        """Not listening yet; `log` is where problems with the listeners are reported."""
         self.tracker = Tracker()
+        # Every listener thread and the app's requests share the tracker and the traffic
+        # rates: all of them hold this lock while they read or change those.
         self.lock = threading.Lock()
         self.running = False
         self.threads = []
@@ -274,14 +292,17 @@ class Monitor:
             self._thread(self._avb, interface)
 
     def _thread(self, target, *args):
+        """Start `target` in a background thread and keep hold of it."""
         thread = threading.Thread(target=target, args=args, daemon=True)
         thread.start()
         self.threads.append(thread)
 
     def stop(self):
+        """Stop listening: each listener thread ends within a second or so."""
         self.running = False
 
     def events(self, since=0):
+        """The events after number `since`, for the app to take."""
         with self.lock:
             return self.tracker.since(since)
 
@@ -291,6 +312,7 @@ class Monitor:
             return self.traffic.snapshot()
 
     def _traffic(self):
+        """Every RATE_INTERVAL seconds, read each switch's byte counters over SNMP."""
         from . import snmp
         while self.running:
             started = time.monotonic()
@@ -304,6 +326,8 @@ class Monitor:
             time.sleep(max(0.5, RATE_INTERVAL - (time.monotonic() - started)))
 
     def _udp(self, port, group):
+        """A UDP socket on `port` that has joined multicast `group`, sharing the port with other
+        programs (Dante Controller may be listening too)."""
         sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_UDP)
         sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         if hasattr(socket, "SO_REUSEPORT"):
@@ -314,6 +338,7 @@ class Monitor:
         return sock
 
     def _heartbeats(self):
+        """Listen for Dante heartbeats and pass each one to the tracker."""
         try:
             sock = self._udp(hosts.HEARTBEAT_PORT, hosts.HEARTBEAT_GROUP)
         except OSError as err:
@@ -329,6 +354,8 @@ class Monitor:
                     self.tracker.heartbeat(ip, time.monotonic())
 
     def _clock(self):
+        """Listen for PTP Sync (v1) and Announce (v2) messages and pass each clock leader heard to
+        the tracker."""
         socks = []
         for port in ptp.PTP_PORTS:
             try:
@@ -362,6 +389,7 @@ class Monitor:
                 sock.close()
 
     def _avb(self, interface):
+        """Listen for AVB / Milan frames on one network card (raw Ethernet)."""
         from . import avb
         try:
             transport = avb.open_transport(interface)
@@ -373,6 +401,7 @@ class Monitor:
                 frame = transport.recv(0.5)
                 if not frame or len(frame) < 15:
                     continue
+                # Skip the Ethernet header (14 bytes, or 18 with a VLAN tag).
                 pdu = frame[14:]
                 if frame[12:14] == b"\x81\x00":  # VLAN tagged
                     pdu = frame[18:]
@@ -381,6 +410,8 @@ class Monitor:
             transport.close()
 
     def handle_avb(self, pdu, now):
+        """One AVDECC message (ADP or ACMP, with the Ethernet header removed): pass what matters to
+        the tracker."""
         from . import avb
         if not pdu:
             return
@@ -401,6 +432,8 @@ class Monitor:
                                       msg["talker"], msg["talker_unique_id"], msg["status"])
 
     def _ticks(self):
+        """Once a second, let the tracker decide what silence means (offline devices, lost
+        clocks)."""
         while self.running:
             time.sleep(1.0)
             with self.lock:

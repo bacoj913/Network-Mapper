@@ -16,7 +16,8 @@ import socket
 
 from . import switchconfig
 
-# Tags
+# BER tags: ASN.1 universal types, SNMP's application types (RFC 2578) and the varbind
+# exceptions an SNMPv2 agent sends instead of a value (RFC 3416).
 INTEGER = 0x02
 OCTET_STRING = 0x04
 NULL = 0x05
@@ -31,12 +32,14 @@ NO_SUCH_OBJECT = 0x80
 NO_SUCH_INSTANCE = 0x81
 END_OF_MIB_VIEW = 0x82
 
+# PDU types (RFC 3416).
 GET = 0xA0
 GETNEXT = 0xA1
 RESPONSE = 0xA2
 GETBULK = 0xA5
 SET = 0xA3
 
+# OIDs. The ones ending in .0 are single values; the rest are table columns to walk.
 SYS_DESCR = "1.3.6.1.2.1.1.1.0"
 SYS_NAME = "1.3.6.1.2.1.1.5.0"
 IF_DESCR = "1.3.6.1.2.1.2.2.1.2"
@@ -66,12 +69,13 @@ LLDP_REM_MAN_ADDR = "1.0.8802.1.1.2.1.4.2.1.3"
 
 
 class SnmpError(Exception):
-    pass
+    """No answer, an SNMP error status, or a packet we can't decode."""
 
 
 # --- BER ---------------------------------------------------------------------------------
 
 def _length(n):
+    """A BER length: one byte below 128, else 0x80 + byte count followed by the bytes."""
     if n < 0x80:
         return bytes([n])
     raw = n.to_bytes((n.bit_length() + 7) // 8, "big")
@@ -79,15 +83,19 @@ def _length(n):
 
 
 def tlv(tag, value):
+    """A BER tag-length-value."""
     return bytes([tag]) + _length(len(value)) + value
 
 
 def encode_int(value, tag=INTEGER):
+    """A BER integer (two's complement, shortest form, with room for the sign bit)."""
     length = max(1, (value.bit_length() + 8) // 8)
     return tlv(tag, value.to_bytes(length, "big", signed=True))
 
 
 def encode_oid(oid):
+    """A dotted OID as a BER OBJECT IDENTIFIER. The first two numbers share one byte
+    (40 * a + b); the rest are base-128 with the top bit set on all but the last byte."""
     parts = [int(p) for p in oid.strip(".").split(".")]
     out = bytes([parts[0] * 40 + parts[1]])
     for p in parts[2:]:
@@ -107,6 +115,7 @@ def decode_tlv(data, offset=0):
     tag = data[offset]
     length = data[offset + 1]
     offset += 2
+    # Long form: the low 7 bits say how many length bytes follow (we accept up to 4).
     if length & 0x80:
         n = length & 0x7F
         if n == 0 or n > 4 or offset + n > len(data):
@@ -120,6 +129,7 @@ def decode_tlv(data, offset=0):
 
 
 def decode_oid(raw):
+    """A BER OBJECT IDENTIFIER as a dotted string (the reverse of encode_oid)."""
     if not raw:
         return ""
     parts = [raw[0] // 40, raw[0] % 40]
@@ -133,6 +143,8 @@ def decode_oid(raw):
 
 
 def decode_value(tag, raw):
+    """A varbind's value as Python: int, bytes, dotted OID, IP string, or None for NULL and
+    the "no such object / end of MIB" exceptions."""
     if tag == INTEGER:
         return int.from_bytes(raw, "big", signed=True)
     if tag in (COUNTER32, GAUGE32, TIMETICKS, COUNTER64):
@@ -149,13 +161,15 @@ def decode_value(tag, raw):
 
 
 def build_request(community, pdu_type, request_id, oids, non_repeaters=0, max_repetitions=0):
-    """oids: names to read, or (name, encoded value) pairs to set."""
+    """An SNMPv2c message: version 1 (meaning v2c), community, and a PDU of the given type.
+    oids: names to read, or (name, encoded value) pairs to set."""
     varbinds = b"".join(
         tlv(SEQUENCE, encode_oid(o[0]) + o[1]) if isinstance(o, tuple) else
         tlv(SEQUENCE, encode_oid(o) + tlv(NULL, b"")) for o in oids)
     if pdu_type == GETBULK:
         fields = encode_int(non_repeaters) + encode_int(max_repetitions)
     else:
+        # error-status and error-index, zero in a request.
         fields = encode_int(0) + encode_int(0)
     pdu = tlv(pdu_type, encode_int(request_id) + fields + tlv(SEQUENCE, varbinds))
     return tlv(SEQUENCE, encode_int(1) + tlv(OCTET_STRING, community.encode()) + pdu)
@@ -171,6 +185,7 @@ def parse_response(packet):
     pdu_tag, pdu, _ = decode_tlv(message, offset)
     if pdu_tag != RESPONSE:
         raise SnmpError("not a response PDU")
+    # PDU: request-id, error-status, error-index, then the varbind list.
     _, rid, o = decode_tlv(pdu, 0)
     _, err, o = decode_tlv(pdu, o)
     _, _, o = decode_tlv(pdu, o)
@@ -178,6 +193,7 @@ def parse_response(packet):
     out = []
     o = 0
     while o < len(varbinds):
+        # Each varbind is a SEQUENCE of an OID and a value.
         _, vb, o = decode_tlv(varbinds, o)
         _, oid_raw, vo = decode_tlv(vb, 0)
         vtag, vraw, _ = decode_tlv(vb, vo)
@@ -187,6 +203,8 @@ def parse_response(packet):
 
 
 class SnmpClient:
+    """Talks SNMPv2c to one agent over UDP."""
+
     def __init__(self, host, community="public", port=161, timeout=1.5, retries=1):
         self.host = host
         self.community = community
@@ -196,6 +214,8 @@ class SnmpClient:
         self._request_id = 0x1A00
 
     def _send(self, pdu_type, oids, **kw):
+        """Send one request (retrying on timeout) and return the response's varbinds as
+        [(oid, tag, value)]. Raises SnmpError on an error status or no answer."""
         sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         sock.settimeout(self.timeout)
         try:
@@ -219,6 +239,7 @@ class SnmpClient:
         raise SnmpError("%s: no SNMP answer (community %r?)" % (self.host, self.community))
 
     def get(self, oid):
+        """The value of one OID, or None."""
         varbinds = self._send(GET, [oid])
         return varbinds[0][2] if varbinds else None
 
@@ -228,7 +249,8 @@ class SnmpClient:
         self._send(SET, [(oid, encode_int(value, tag))])
 
     def walk(self, base, max_rows=5000):
-        """{suffix oid: value} for everything under `base`."""
+        """{suffix oid: value} for everything under `base`, read with GETBULK 25 rows at a
+        time until the answers leave the subtree."""
         base = base.strip(".")
         prefix = base + "."
         rows = {}
@@ -278,7 +300,8 @@ def find_switches(hosts, communities=("public",), gateways=(), workers=64, timeo
     hosts = list(dict.fromkeys(list(gateways) + list(hosts)))
     found = []
     with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
-        answers = dict(zip(hosts, pool.map(lambda h: probe(h, communities, timeout, port), hosts)))
+        answers = dict(zip(hosts, pool.map(
+            lambda h: probe(h, communities, timeout, port), hosts)))
     for host in hosts:
         answer = answers.get(host)
         if answer and (answer[2] > 0 or host in gateways):
@@ -289,6 +312,7 @@ def find_switches(hosts, communities=("public",), gateways=(), workers=64, timeo
 # --- Switch tables ---------------------------------------------------------------------
 
 def _text(value):
+    """An SNMP value as text: printable strings as they are, other bytes as hex pairs."""
     if isinstance(value, bytes):
         try:
             text = value.decode("utf-8")
@@ -301,12 +325,14 @@ def _text(value):
 
 
 def _mac(value):
+    """A 6-byte OCTET STRING as "aa:bb:...", else None."""
     if isinstance(value, bytes) and len(value) == 6:
         return ":".join("%02x" % b for b in value)
     return None
 
 
 def _mac_from_suffix(suffix):
+    """The MAC in an FDB row's index: its last six numbers (after the VLAN, for Q-BRIDGE)."""
     parts = suffix.split(".")[-6:]
     if len(parts) != 6:
         return None
@@ -337,6 +363,7 @@ def read_switch(client, log=None):
     """
 
     def safe_walk(oid):
+        """Walk a table, or {} (logged) if the switch won't give it."""
         try:
             return client.walk(oid)
         except SnmpError as err:
@@ -372,6 +399,7 @@ def read_switch(client, log=None):
             "in_errors": errors.get(index),
         }
 
+    # The MAC table names bridge ports; translate them to ifIndex so they match the ports.
     bridge_to_if = {int(k): v for k, v in safe_walk(BASE_PORT_IFINDEX).items() if k.isdigit()}
     fdb = safe_walk(DOT1Q_FDB_PORT) or safe_walk(DOT1D_FDB_PORT)
     for suffix, bridge_port in fdb.items():
@@ -385,6 +413,7 @@ def read_switch(client, log=None):
     by_name = {p["name"]: i for i, p in switch["ports"].items()}
 
     def local_if(port_num):
+        """The ifIndex for an LLDP local port number."""
         for table in (loc_ports, loc_desc):
             label = _text(table.get(str(port_num)))
             if label in by_name:
@@ -403,6 +432,7 @@ def read_switch(client, log=None):
         addresses = []
         for key in man_addr:
             # index: timeMark.localPortNum.index.addrSubtype.addrLen.addr...
+            # addrSubtype 1 is IPv4: the address is the last four numbers.
             kp = key.split(".")
             if kp[:3] == parts and len(kp) >= 9 and kp[3] == "1":
                 addresses.append(".".join(kp[-4:]))

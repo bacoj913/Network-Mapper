@@ -4,7 +4,8 @@ LocalEngine runs the scans in this process (Windows, Linux, or a Mac without the
 HelperEngine talks to a scanner running as root (on a Mac given the administrator password),
 over a private connection on this computer that only this app holds the key to.
 
-Both have the same methods: scan(options), status(), identify(device_id), close().
+Both have the same methods: scan(options), status(), identify(device_id), route(request),
+close().
 Options are a dict: interface, switches (list), duration, unica_user, unica_password,
 unica_state, avb, sweep; or demo / load (a saved map's path).
 """
@@ -73,9 +74,11 @@ def args_from(options):
 
 
 class LocalEngine:
+    """Runs the scanner in this process: the app window calls it directly, no helper needed."""
     privileged = None  # unknown: depends how this process was started
 
     def __init__(self):
+        """Start with default settings and no map; the log goes to this engine's own longer list."""
         from . import cli
         self.state = cli.State(args_from({}))
         self.state.say = self._say
@@ -84,15 +87,19 @@ class LocalEngine:
         self._event_seq = 0  # the monitor's events already passed on
 
     def _say(self, line):
+        """Print a line and keep it in the log the window shows (the last 200 lines)."""
         from . import cli
         cli.out(line)
         self.state.log = (self.state.log + [line])[-200:]
 
     def scan(self, options):
+        """Start a scan with these settings in the background; status() shows when it's done."""
         self.state.args = args_from(options)
         threading.Thread(target=self.state.scan, daemon=True).start()
 
     def status(self):
+        """What the window shows now: whether scanning, the map, the log, new events and traffic.
+        `generation` goes up by one each time there's a new (or changed) map."""
         # A new map is a new object: count it here, where it's read, so it's seen exactly once.
         model = self.state.model
         if model is not None and model is not self._seen:
@@ -106,21 +113,27 @@ class LocalEngine:
                 "rates": self.state.rates()}
 
     def identify(self, device_id):
+        """Flash a device's lights. Returns what was done; raises ValueError if it can't be."""
         return self.state.identify(device_id)
 
     def route(self, request):
+        """Connect or clear one channel or stream (see cli.State.route). Returns what was done."""
         message = self.state.route(request)
         self._seen = None  # the same map, changed: the window takes it again
         return message
 
     def close(self):
+        """Nothing to stop: the scanner lives and dies with this process."""
         pass
 
 
 class HelperEngine:
+    """Talks to the scanner helper running as root, over its private web API on 127.0.0.1 (see
+    cli.make_handler). Same methods as LocalEngine."""
     privileged = True
 
     def __init__(self, port, token):
+        """Point at the helper on this port, with the key it was started with."""
         self.base = "http://127.0.0.1:%d/api/" % port
         self.token = token
         self._model = None
@@ -128,23 +141,28 @@ class HelperEngine:
         self.generation = 0
 
     def _call(self, path, body=None, timeout=5):
+        """Call the helper's API: a POST with a JSON body if `body` is given, else a GET. Returns
+        the JSON reply."""
         data = json.dumps(body).encode() if body is not None else None
-        request = urllib.request.Request(self.base + path, data=data, method="POST" if data
-                                         else "GET", headers={"Content-Type": "application/json",
-                                                              "X-Token": self.token})
+        request = urllib.request.Request(
+            self.base + path, data=data, method="POST" if data else "GET",
+            headers={"Content-Type": "application/json", "X-Token": self.token})
         with urllib.request.urlopen(request, timeout=timeout) as response:
             return json.loads(response.read() or b"{}")
 
     def alive(self):
+        """True if the helper is up and answering."""
         try:
             return self._call("topology", timeout=1).get("app") is not None
         except (OSError, ValueError):
             return False
 
     def scan(self, options):
+        """Ask the helper to start a scan with these settings."""
         self._call("rescan", {"options": options})
 
     def status(self):
+        """What the window shows now, as LocalEngine.status(), read from the helper."""
         reply = self._call("topology?since=%d" % getattr(self, "_event_seq", 0))
         events = reply.get("events") or []
         if events:
@@ -158,6 +176,8 @@ class HelperEngine:
                 "rates": reply.get("rates") or {}}
 
     def identify(self, device_id):
+        """Ask the helper to flash a device's lights. Returns what was done; raises ValueError with
+        the helper's reason if it can't be."""
         try:
             reply = self._call("identify", {"device": device_id})
         except urllib.error.HTTPError as err:
@@ -169,6 +189,8 @@ class HelperEngine:
         return reply["message"]
 
     def route(self, request):
+        """Ask the helper to connect or clear a channel. Returns what was done; raises ValueError
+        with the helper's reason if it can't be."""
         try:
             reply = self._call("route", request, timeout=8)
         except urllib.error.HTTPError as err:
@@ -180,6 +202,7 @@ class HelperEngine:
         return reply["message"]
 
     def close(self):
+        """Tell the helper to quit (fine if it's already gone)."""
         try:
             self._call("quit", {}, timeout=2)
         except (OSError, ValueError):
@@ -198,6 +221,7 @@ BPF_GROUP = "access_bpf"  # the group Wireshark's ChmodBPF uses too
 BPF_LABEL = "com.networkmapper.chmodbpf"
 BPF_PLIST = "/Library/LaunchDaemons/%s.plist" % BPF_LABEL
 BPF_SCRIPT = "/Library/Application Support/Network Mapper/ChmodBPF"
+# The start-up script itself (a shell script run as root by launchd).
 CHMOD_BPF = """#!/bin/sh
 # Network Mapper: let the access_bpf group use the packet filter devices (raw Ethernet for
 # Milan / AVB), as Wireshark's ChmodBPF does. Run at start-up by %(label)s.
@@ -213,8 +237,12 @@ done
 chgrp %(group)s /dev/bpf*
 chmod g+rw /dev/bpf*
 """ % {"label": BPF_LABEL, "group": BPF_GROUP}
+# The launchd job that runs that script at every start-up. (The DOCTYPE is filled in separately
+# only to keep the lines here short.)
+PLIST_DOCTYPE = ('<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" '
+                 '"http://www.apple.com/DTDs/PropertyList-1.0.dtd">')
 BPF_DAEMON = """<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+%s
 <plist version="1.0">
 <dict>
     <key>Label</key><string>%s</string>
@@ -223,7 +251,7 @@ BPF_DAEMON = """<?xml version="1.0" encoding="UTF-8"?>
     <key>RunAtLoad</key><true/>
 </dict>
 </plist>
-""" % (BPF_LABEL, BPF_SCRIPT)
+""" % (PLIST_DOCTYPE, BPF_LABEL, BPF_SCRIPT)
 
 
 def bpf_ready():
@@ -303,10 +331,12 @@ PROMPT = ("Network Mapper needs your password to find AVB and Milan devices. "
 
 
 def applescript_string(text):
+    """Quote text for AppleScript: in double quotes, with backslashes and quotes escaped."""
     return '"' + text.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
 def free_port():
+    """A free TCP port on 127.0.0.1 for the helper to listen on."""
     sock = socket.socket()
     sock.bind(("127.0.0.1", 0))
     port = sock.getsockname()[1]
@@ -330,7 +360,7 @@ def start_mac_helper(timeout=30, before=None, prompt=PROMPT):
     root. Returns a HelperEngine, or None if the dialog was cancelled or the helper didn't
     start."""
     port = free_port()
-    token = secrets.token_hex(16)
+    token = secrets.token_hex(16)  # the key: only this app and the helper know it
     try:
         os.makedirs(os.path.dirname(LOG), exist_ok=True)
         with open(LOG, "a") as f:  # made by us, so the user can read it
@@ -340,14 +370,17 @@ def start_mac_helper(timeout=30, before=None, prompt=PROMPT):
     # The key goes in the environment: another user's process can't read a root process's.
     command = "(%s --helper --port %d --idle-quit 20 >> %s 2>&1 &)" % (
         scanner_command("NM_TOKEN=%s " % token), port, shlex.quote(LOG))
-    if before:  # more to do as administrator first, under the same password (and if it
-        command = "%s && %s" % (before, command)  # fails, the dialog's call fails)
+    # More to do as administrator first, under the same password (and if it fails, the
+    # dialog's call fails).
+    if before:
+        command = "%s && %s" % (before, command)
     script = "do shell script %s with prompt %s with administrator privileges" % (
         applescript_string(command), applescript_string(prompt))
     asked = subprocess.run(["/usr/bin/osascript", "-e", script], stdout=subprocess.DEVNULL,
                            stderr=subprocess.DEVNULL)
     if asked.returncode != 0:
         return None
+    # The helper starts in the background: wait for it to answer.
     helper = HelperEngine(port, token)
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
