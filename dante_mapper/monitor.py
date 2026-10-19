@@ -165,7 +165,7 @@ class Tracker:
             self._add("ok", name, "Back online (Dante heartbeat at %s)" % ip, state="online",
                       device=device_id)
         elif seen[1] == 1 and ip not in self.names and self.names:
-            self._add("info", ip, "New Dante device at %s (rescan for its name)" % ip)
+            self._add("info", ip, "New Dante device at %s (adding it to the map)" % ip)
 
     def clock(self, key, leader, now):
         """A Sync / Announce from `leader` (its MAC) in clock domain `key`."""
