@@ -109,6 +109,7 @@ On the map:
 | **D** / **M** / **AVB** | A Dante device / a Milan device / an AVB device |
 | **CTL** | On a control network (a VLAN named control, ctrl, mgmt, …) |
 | **Router** (pink) / **Switch** (steel blue) / **Wi-Fi AP** (terracotta) | The network's own gear: the router (this computer's default gateway), switches (managed or not) and access points, each in its own colour on its node and its tag. Kept by Audio Only |
+| **Internet** (sky blue) | This network's way out, under the router on its WAN link: the provider, public address and response time ("Venue Fibre · 203.0.113.45 · 9 ms"), or "No answer: the internet is down". Click it for the details. **View → Internet** (⇧⌘I, and the globe in the toolbar) shows or hides it, remembered like Audio Only. Its address and provider come from ipinfo.io once a scan; the response time from a ping to 1.1.1.1 and 8.8.8.8 every 10 s; the internet going down (no answer three times running) and coming back go in the Log |
 
 Getting around the map:
 
@@ -120,7 +121,7 @@ Getting around the map:
 | **Move around** | Drag the map, scroll (two fingers on a trackpad; Shift + scroll for sideways), or the arrow keys |
 | **Right-click** | A device: rename, flash, copy its name / IP / MAC, open its web page, show it on the map, in Devices or on its switch's ports. A switch: its ports and VLANs, copy its address, open its web page. The map: zoom, find, rescan, export. Status: copy |
 | **Put a device under a switch** | Drag it onto an unmanaged switch, access point or router on the map, or right-click → **Move Under**. For switches the app can't read (no SNMP), so it can't know their ports. Kept by MAC; **Back to Where It Was Found** undoes it. Devices whose port nobody knows are listed in the router |
-| **Map Overlays** | View → Map Overlays, each on its own: **Traffic** (each device's "↓12 ↑3.4 Mb/s" beside its port, and each switch link's, both ways, in its label: from the switches' byte counters, read every 5 s by SNMP while the app watches), **Link Load Colours** (a switch link turns amber past half full, red past 80%), **Cable Lengths** (Beta: each device's cable, "49 m", or its fault in red, from the switches' cable tests) and **Link Labels**. Everything on a row always shows: a long name is shortened to the room left (all of it on hover). Settings → Map → **Card width**: Standard or Wide (long names shortened), or **Fit everything** (every card as wide as the fullest row needs, growing and shrinking as overlays come and go) |
+| **Map Overlays** | View → Map Overlays, each on its own: **Traffic** (each device's "↓12 ↑3.4 Mb/s" beside its port, and each switch link's, both ways, in its label: from the switches' byte counters, read every 5 s by SNMP while the app watches), **Link Load Colours** (a switch link turns amber past half full, red past 80%), **Ping Times** (off until you turn it on: each device's response time, "0.4 ms", amber when slow or losing replies, "no reply" in red; one small ping per device every 10 s. Ping can't show a device's traffic: on a switched network that never passes this computer, so speeds come only from the switches), **Cable Lengths** (Beta: each device's cable, "49 m", or its fault in red, from the switches' cable tests) and **Link Labels**. A row keeps its port, marks and tags and at least the start of its name; the numbers fit in what's left, shortened if they must be (all of it on hover). Settings → Map → **Card width**: Standard or Wide (long names shortened), or **Fit everything** (every card as wide as the fullest row needs, growing and shrinking as overlays come and go) |
 | **Workspaces** | The **Workspace** menu (or Settings → Workspace): **Default** (both side panels), **Map Only** (no side panels), **Troubleshooting** (both, on Devices), and your own: **Save Workspace…** keeps which panels show and their sizes, the page, Primary / Secondary / Both and the filters. Details opens by itself when you select something |
 | **Rename a device** | Right-click it on the map or in Devices, **Rename…** in Details, or F2: your own label, kept by the device's MAC address so it survives rescans and new IPs. Its own name stays in Details and Find; an empty label goes back to it |
 | **Find a device** | Ctrl+F (⌘F on a Mac): type part of a name, IP, MAC, model, maker or port; it jumps to the first match and tints the others. Enter for the next, Shift+Enter for the one before, Esc to close |
@@ -212,11 +213,24 @@ or change a live one without touching it.
 A Powersoft amplifier with Dante gets both. Flashing only blinks lights, so it always works,
 even with changing devices off.
 
-### Ping a device
+### Network Tools
 
-Right-click a device or a switch → **Ping**: four pings with the computer's own `ping`, and
-whether it answered and how quickly ("4 of 4 answered · 0.4 ms average, 1.1 ms slowest"), in
-Details, the status bar and the Log. Like Flash, it only reads, so it always works.
+A menu of their own (between Scan and View), and **Network Tools** in a device's or a switch's
+right-click menu. Each works on what's selected, or asks for an address or name:
+
+- **Ping** (⇧⌘P): four pings with the computer's own `ping`: whether it answered and how
+  quickly ("4 of 4 answered · 0.4 ms average, 1.1 ms slowest").
+- **Traceroute**: the routers on the way to it, hop by hop, with their times (to reach the
+  internet, say, or a device on another subnet).
+- **Look Up Name**: the name for an address, or the address for a name.
+- **Trace Path To…** (⇧⌘T): from the selected device to one you pick, switch by switch and
+  port by port ("FOH-CONSOLE → SW-FOH (Port 1 → Port 9) → SW-STAGE (Port 9 → Port 5) →
+  AMP-SUB"): the switches and the cables between them light up on the map, and the hops are
+  listed. It follows the network shown (primary or secondary). **Clear Path**, or selecting
+  something else, puts it away.
+
+The results collect in the Network Tools window (**Show Results**; Copy to take them
+elsewhere), and each goes in the Log. They only read the network, so they always work.
 
 ### Dante ↔ Milan bridge (beta, groundwork)
 

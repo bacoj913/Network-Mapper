@@ -6,7 +6,7 @@ import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 
-from dante_mapper import avb, cli, demo, engine, monitor, routes, topology  # noqa: E402
+from dante_mapper import avb, cli, demo, engine, monitor, pinger, routes, topology  # noqa: E402
 from dante_mapper.bridge import milan  # noqa: E402
 
 
@@ -140,6 +140,37 @@ class DiscoverTest(unittest.TestCase):
         self.assertEqual(state.discover(arp={"192.168.10.77": "00:1d:c1:99:00:77"},
                                         heard=["192.168.10.200"], read=arc_read), [])
         self.assertEqual(read, ["192.168.10.200"])
+
+
+class PingerTest(unittest.TestCase):
+    """Map Overlays → Ping Times: replies remembered per device, shown as time and loss."""
+
+    def test_rounds(self):
+        answers = {"10.0.0.1": [0.4, 0.5, None], "10.0.0.2": [None, None, None]}
+        p = pinger.Pinger(ping=lambda ip: answers[ip].pop(0))
+        p.running = True  # rounds by hand, no thread
+        p.watch(["10.0.0.1", "10.0.0.2", "10.0.0.1", None])
+        for _ in range(3):
+            p.round()
+        replies = p.snapshot()
+        self.assertEqual(replies["10.0.0.1"], [0.4, 0.5, None])
+        ms, loss, count = pinger.summary(replies["10.0.0.1"])
+        self.assertEqual((ms, round(loss, 2), count), (None, 0.33, 3))
+        self.assertEqual(pinger.text(*pinger.summary(replies["10.0.0.2"])[:2]),
+                         ("no reply", "error"))
+        self.assertEqual(pinger.text(0.42, 0), ("0.4 ms", None))
+        self.assertEqual(pinger.text(3, 0.2), ("3.0 ms · 20% lost", "warning"))
+        self.assertEqual(pinger.text(25, 0), ("25 ms", "warning"))
+        p.watch(["10.0.0.2"])  # a device gone from the map: forgotten
+        self.assertEqual(list(p.snapshot()), ["10.0.0.2"])
+
+    def test_ping_once_reads_the_time(self):
+        from unittest import mock
+        with mock.patch.object(engine, "ping", return_value=(
+                True, "1 of 1 answered · 0.7 ms average, 0.7 ms slowest")):
+            self.assertEqual(pinger.ping_once("10.0.0.1"), 0.7)
+        with mock.patch.object(engine, "ping", return_value=(False, "no answer")):
+            self.assertIsNone(pinger.ping_once("10.0.0.1"))
 
 
 if __name__ == "__main__":

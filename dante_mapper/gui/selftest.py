@@ -573,6 +573,19 @@ def _try_overlays(app, win, report, png):
         problems.append("Map Overlays: turned off, still shown")
     for act in (win.act_traffic, win.act_cable):
         act.setChecked(True)
+    # Ping Times: off until turned on; the demo's made-up replies, AMP-FILL dropping some.
+    if foh.ping:
+        problems.append("Ping Times: shown while off")
+    win.act_ping.setChecked(True)
+    app.processEvents()
+    report["pings"] = [foh.ping, fill.ping]
+    if not foh.ping or foh.ping[1] or not fill.ping or "lost" not in fill.ping[0]:
+        problems.append("Ping Times: FOH-CONSOLE %s, AMP-FILL %s" % (foh.ping, fill.ping))
+    win.grab().save(png.replace(".png", "-pings.png"))
+    win.act_ping.setChecked(False)
+    app.processEvents()
+    if foh.ping:
+        problems.append("Ping Times: still shown after turning it off")
     # A link nearly full turns red.
     win.take_rates({sw["ip"]: {"9": [9.5e8, 9.5e8]} for sw in win.model["switches"]
                     if sw["name"] == "SW-FOH"})
@@ -1171,6 +1184,78 @@ def _try_audio_only(app, win, report):
     return problems
 
 
+def _try_network_tools(app, win, report, png):
+    """Network Tools: Trace Path lights the way on the map and lists it; Look Up Name and
+    Ping answer in the results window; selecting something else puts the path away."""
+    from PySide6.QtWidgets import QInputDialog
+    problems = []
+    win.tabs.setCurrentIndex(0)
+    ids = {d["name"]: d["id"] for d in win.model["devices"]}
+    win.select("device", ids["FOH-CONSOLE"])
+    real = QInputDialog.getItem
+    QInputDialog.getItem = staticmethod(lambda *a, **k: ("MON-DESK", True))
+    try:
+        win.trace_path()
+    finally:
+        QInputDialog.getItem = real
+    app.processEvents()
+    names = [h["name"] for h in win.path or []]
+    lit = [i for i, h in win.view.map.hubs.items() if h.selected]
+    report["trace_path"] = [names, len(lit)]
+    if names != ["FOH-CONSOLE", "SW-FOH", "SW-STAGE", "SW-MON", "MON-DESK"] or len(lit) != 3:
+        problems.append("Trace Path: %s, %d switches lit" % (names, len(lit)))
+    mon = next(s["id"] for s in win.model["switches"] if s["name"] == "SW-MON")
+    link = win.view.map.links.get(mon)
+    if link and link["paths"][0].pen().color() != win.colors["accent"]:
+        problems.append("Trace Path: the cable to SW-MON isn't lit")
+    win.tool("lookup", "AMP-SUB", "192.168.10.33")
+    _wait(app, lambda: win.tools_window is not None and "AMP-SUB" in
+          win.tools_window.text.toPlainText(), 3)
+    text = win.tools_window.text.toPlainText() if win.tools_window else ""
+    if "Trace Path FOH-CONSOLE → MON-DESK" not in text or "Look Up Name AMP-SUB" not in text:
+        problems.append("Network Tools window: %r" % text[-300:])
+    win.grab().save(png.replace(".png", "-path.png"))
+    win.tools_window.close()
+    win.select("device", ids["AMP-SUB"])
+    if win.path is not None or any(h.selected for h in win.view.map.hubs.values()):
+        problems.append("Trace Path: still lit after selecting something else")
+    return problems
+
+
+def _try_internet(app, win, report, png):
+    """View → Internet: a node of its own under the router, with the provider, address and
+    response time; clicking it shows them; turned off, it's gone (and remembered)."""
+    problems = []
+    if not win.view.map.gear_nodes:  # the original map style has no router node to hang it on
+        return [] if not win.act_internet.isVisible() else ["Internet: offered, can't be shown"]
+    win.tabs.setCurrentIndex(0)
+    if not win.act_internet.isChecked():
+        win.act_internet.trigger()
+    app.processEvents()
+    item = win.view.map.hubs.get(W.INTERNET)
+    report["internet"] = item and item.subtitle
+    if not item or "Venue Fibre" not in item.subtitle or "ms" not in item.subtitle:
+        problems.append("Internet: %s" % (item and item.subtitle))
+    router = next(d["id"] for d in win.model["devices"] if d.get("role") == "Router")
+    hub = win.view.map.layout and next((h for h in win.view.map.layout.hubs
+                                        if h.id == W.INTERNET), None)
+    if hub is None or hub.parent is None or hub.parent.id != router:
+        problems.append("Internet: not under the router")
+    win.select("hub", W.INTERNET)
+    if win.details.title.text() != "Internet" or \
+            "203.0.113.45" not in win.details.body.toPlainText():
+        problems.append("Internet: its details don't show its address")
+    win.grab().save(png.replace(".png", "-internet.png"))
+    win.act_internet.trigger()  # off
+    app.processEvents()
+    if W.INTERNET in win.view.map.hubs or win.settings.value("show_internet", type=bool):
+        problems.append("Internet: still shown after turning it off")
+    win.act_internet.trigger()  # back on
+    app.processEvents()
+    win.select(None, None)
+    return problems
+
+
 def _try_menus(win, report):
     """The right-click menus: what's in them."""
     from PySide6.QtCore import QPoint
@@ -1186,14 +1271,14 @@ def _try_menus(win, report):
     report["menu_bar"] = list(bar)
     problems = []
     for menu, want in ((device, ["Rename…", "Flash Front Panel", "Copy IP Address",
-                                 "Show on Map"]),
-                       (hub, ["Ports and VLANs…", "Copy IP Address"]),
+                                 "Show on Map", "Network Tools"]),
+                       (hub, ["Ports and VLANs…", "Copy IP Address", "Network Tools"]),
                        (background, ["Zoom to Fit", "Find Device…", "Rescan"])):
         missing = [w for w in want if not any(t.startswith(w) for t in menu)]
         if missing:
             problems.append("right-click menu without %s" % missing)
-    if list(bar) != ["File", "Edit", "Scan", "View", "Workspace", "Window",
-                         "Help"]:
+    if list(bar) != ["File", "Edit", "Scan", "Network Tools", "View", "Workspace", "Window",
+                     "Help"]:
         problems.append("menu bar: %s" % list(bar))
     for menu, want in (("File", ["Open Map…", "Open Recent", "Close Window", "Save Map",
                                  "Save Map As…"]),
@@ -1298,6 +1383,8 @@ def run(app, options, png):
         problems += _try_clear_log_clears_errors(app, win, report)
         problems += _try_exports(app, win, report)
         problems += _try_overlays(app, win, report, png)
+        problems += _try_network_tools(app, win, report, png)
+        problems += _try_internet(app, win, report, png)
         problems += _try_live_events(app, win, report)
         problems += _try_offline(app, win, report, png)
         win.grab().save(png.replace(".png", "-find.png"))

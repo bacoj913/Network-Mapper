@@ -62,6 +62,8 @@ class HubItem(QGraphicsItem):
         self.title = data["name"]
         if hub.cloud:
             self.subtitle = "%d devices" % len(hub.devices)
+        elif data.get("subtitle"):  # its own (the Internet node's: provider, address, time)
+            self.subtitle = data["subtitle"]
         elif hub.gear is not None:  # a router, access point or unmanaged switch
             self.subtitle = "  ·  ".join(x for x in (
                 data.get("role") or "Network device", data.get("ip"),
@@ -181,6 +183,10 @@ def rate_text(down, up):
     return "↓%s ↑%s %s" % (number(down), number(up), unit)
 
 
+NAME_MIN = 60  # a name keeps at least this much of the row (px), whatever else it shows
+MIN_NUMBER = 40  # an overlay number with less room than this waits for hover
+
+
 def cable_text(port):
     """(text, fault?) for a port's cable test: ("49 m", False), ("short at 23 m", True)."""
     cable = (port or {}).get("cable") or {}
@@ -208,6 +214,7 @@ class RowItem(QGraphicsItem):
         self.severity = severity
         self.attachment = attachment
         self.traffic = None  # (down, up) bit/s, from the device's side (Map Overlays)
+        self.ping = None  # ("0.4 ms", None / "warning" / "error"): Map Overlays → Ping Times
         self.control = False  # on a control / management VLAN (its CTL tag)
         self.cable = None  # cable_text(...), when Cable Lengths is on
         self.setZValue(3)
@@ -249,6 +256,8 @@ class RowItem(QGraphicsItem):
             width += sfm.horizontalAdvance(self.cable[0]) + 5
         if self.traffic:
             width += sfm.horizontalAdvance("↓000 ↑000 Mb/s") + 8
+        if self.ping:
+            width += sfm.horizontalAdvance(self.ping[0]) + 8
         width += 12 if self.severity in ("error", "warning") else 0
         width += 12 if d.get("unica") else 0
         width += 14 if (d.get("clock") or {}).get("role") == "leader" else 0
@@ -343,7 +352,26 @@ class RowItem(QGraphicsItem):
         tag_font = QFont(f)
         tag_font.setPixelSize(9)
         tag_font.setBold(True)
-        show_traffic, show_cable = bool(self.traffic), bool(self.cable)
+        show_cable = bool(self.cable)
+        sfm, tfm = QFontMetrics(small), QFontMetrics(tag_font)
+        # The overlay numbers (traffic, ping time) get what's left once the port, marks, tags
+        # and a few letters of the name have their room, shortened if they must be: a name
+        # never disappears and nothing spills out of the card (all of it is on hover).
+        port_shown = fm.elidedText(self.port_text, Qt.ElideLeft, 52) if self.port_text else ""
+        fixed = 8 + 16 + 4 + 2
+        if port_shown:
+            fixed += fm.horizontalAdvance(port_shown) + 8
+            fixed += sfm.horizontalAdvance(self.cable[0]) + 5 if show_cable else 0
+        fixed += 12 if self.severity in ("error", "warning") else 0
+        fixed += 12 if d.get("unica") else 0
+        fixed += 14 if (d.get("clock") or {}).get("role") == "leader" else 0
+        fixed += sum(tfm.horizontalAdvance(t) + 10 for t, _ in tags)
+        budget = r.width() - fixed - min(fm.horizontalAdvance(d["name"]), NAME_MIN)
+        numbers = []  # (text, colour), port side first
+        if self.traffic:
+            numbers.append((rate_text(*self.traffic), c["faint"]))
+        if self.ping:
+            numbers.append((self.ping[0], c[self.ping[1]] if self.ping[1] else c["faint"]))
         # Right side: port, then badges to its left.
         right = r.right() - 8
         if self.port_text:
@@ -361,19 +389,24 @@ class RowItem(QGraphicsItem):
                 p.drawText(QRectF(right - cw, r.y(), cw, r.height()), Qt.AlignVCenter, cable)
                 p.setFont(f)
                 right -= cw + 5
-            text = fm.elidedText(self.port_text, Qt.ElideLeft, 52)
+            text = port_shown
             w = fm.horizontalAdvance(text)
             p.setPen(port_color)
             p.drawText(QRectF(right - w, r.y(), w, r.height()), Qt.AlignVCenter, text)
             right -= w + 8
-        if show_traffic:  # its traffic: "↓12 ↑3.4 Mb/s", quiet, left of the port
-            text = rate_text(*self.traffic)
-            tw = QFontMetrics(small).horizontalAdvance(text)
+        # Its traffic ("↓12 ↑3.4 Mb/s") and ping time ("0.4 ms", "no reply" in red), quiet,
+        # left of the port.
+        for text, color in numbers:
+            if budget < MIN_NUMBER:
+                break
+            text = sfm.elidedText(text, Qt.ElideRight, int(budget - 8))
+            tw = sfm.horizontalAdvance(text)
             p.setFont(small)
-            p.setPen(c["faint"])
+            p.setPen(color)
             p.drawText(QRectF(right - tw, r.y(), tw, r.height()), Qt.AlignVCenter, text)
             p.setFont(f)
             right -= tw + 8
+            budget -= tw + 8
         p.setRenderHint(QPainter.Antialiasing)
         if self.severity in ("error", "warning"):
             p.setBrush(self._light())
@@ -422,6 +455,9 @@ class LabelItem(QGraphicsSimpleTextItem):
 
 
 class MapScene(QGraphicsScene):
+    gear_nodes = False  # the original style draws routers and access points as device cards:
+    # no router node for the Internet to hang under
+
     def __init__(self):
         super().__init__()
         self.rows = {}
@@ -446,19 +482,23 @@ class MapScene(QGraphicsScene):
         classicview.draw(self, model, colors, show_other=show_other, show_labels=show_labels,
                          show_flows=show_flows)
 
-    def set_overlays(self, rates, traffic=True, load=True, cable=False):
-        """Map Overlays, on the map as drawn (nothing laid out again): each device's traffic
-        and cable, and each switch link's traffic (in its label) and load (its colour).
-        `rates`: {switch id: {port: [in bit/s, out bit/s]}}, as the switches count them."""
+    def set_overlays(self, rates, traffic=True, load=True, cable=False, pings=None):
+        """Map Overlays, on the map as drawn (nothing laid out again): each device's traffic,
+        cable and ping time, and each switch link's traffic (in its label) and load (its
+        colour). `rates`: {switch id: {port: [in bit/s, out bit/s]}}, as the switches count
+        them; `pings`: {device id: (text, level)}, or None with Ping Times off."""
         for row in self.rows.values():
             a = row.attachment or {}
             r = (rates.get(a.get("switch")) or {}).get(str(a.get("if")))
             row.traffic = (r[1], r[0]) if traffic and r else None  # out of the switch: down
             port = getattr(self, "ports", {}).get((a.get("switch"), str(a.get("if"))))
             row.cable = cable_text(port) if cable and port else None
+            row.ping = (pings or {}).get(row.device["id"])
             extra = []  # all of it on hover, whatever fits on the row
             if row.traffic:
                 extra.append("Traffic: %s" % rate_text(*row.traffic))
+            if row.ping:
+                extra.append("Ping: %s" % row.ping[0])
             if row.cable:
                 extra.append("Cable: %s" % row.cable[0])
             if row.control:
@@ -493,17 +533,40 @@ class MapScene(QGraphicsScene):
                 item["label"].setText(QFontMetrics(f).elidedText(
                     text, Qt.ElideRight, int(item.get("max_width") or 400)))
 
-    def highlight(self, device_id=None, related=(), hub_id=None):
+    def highlight(self, device_id=None, related=(), hub_id=None, hubs=()):
+        """Mark a device (or switch) as selected and others as related; `hubs`: more switches
+        to mark (a traced path's)."""
         for i, row in self.rows.items():
             state = "selected" if i == device_id else "related" if i in related else None
             if row.state != state:
                 row.state = state
                 row.update()
         for i, hub in self.hubs.items():
-            sel = i == hub_id
+            sel = i == hub_id or i in hubs
             if hub.selected != sel:
                 hub.selected = sel
                 hub.update()
+
+    def show_path(self, hops):
+        """Network Tools → Trace Path: its two devices and its switches marked, and the
+        cables between those switches in the accent colour. Returns the switch links lit."""
+        ids = [h["id"] for h in hops if h["kind"] == "switch"]
+        ends = [h["id"] for h in hops if h["kind"] == "device"]
+        self.highlight(device_id=ends[0], related=set(ends[1:]), hubs=set(ids))
+        lit = 0
+        colors = getattr(self, "colors", None)
+        for one, two in zip(ids, ids[1:]):
+            for child, parent in ((two, one), (one, two)):
+                item = self.links.get(child)
+                if item and item["line"].get("parent") == parent and colors:
+                    for path in item["paths"]:
+                        pen = path.pen()
+                        pen.setColor(colors["accent"])
+                        pen.setWidthF(item["width"] + 1.6)
+                        path.setPen(pen)
+                    lit += 1
+                    break
+        return lit
 
 
 class MapView(QGraphicsView):

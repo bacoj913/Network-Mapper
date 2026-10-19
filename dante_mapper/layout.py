@@ -151,7 +151,8 @@ def build(model, show_other=True, aspect=TARGET_ASPECT):
     for d in sorted((d for d in devices if d["kind"] == "network"),
                     key=lambda d: (first_hop.get(d.get("role"), 3), d["name"].lower())):
         hub = Hub({"id": d["id"], "name": d["name"], "ip": (d.get("ips") or [""])[0],
-                   "ports": {}, "role": d.get("role"), "descr": d.get("role") or ""})
+                   "ports": {}, "role": d.get("role"), "descr": d.get("descr") or d.get("role")
+                   or "", "subtitle": d.get("subtitle")})
         hub.gear = d
         gear.append(hub)
         by_id[hub.id] = hub

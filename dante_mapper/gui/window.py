@@ -32,8 +32,10 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QButtonGroup, QD
                                QToolButton, QVBoxLayout, QWidget)
 
 from .. import (__version__, engine, eventlog, exports, layout as L, logins, netif, offline,
+                nettools, pinger, wan,
                routes, topology)
 from . import (bridgewindow, clockpage, connections, errorswindow, icons, logpage, mapview,
+               toolswindow,
                offlinedialogs, routing, settingsdialog, sidebar, switches, theme)
 from .settingsdialog import SettingsDialog
 from .widgets import Blinker, empty_model, issue_lines
@@ -77,6 +79,9 @@ def dot_icon(color, size=10):
     theme.draw_mark(p, QPointF(size / 2, size / 2), size / 2 - 1, color)
     p.end()
     return QIcon(pix)
+
+
+INTERNET = "__internet"  # the Internet node's id on the map (View → Internet)
 
 
 def _main_ip(device):
@@ -209,6 +214,7 @@ class MainWindow(QMainWindow):
     engineReady = Signal(object, str)
     flashDone = Signal(str)  # from the thread that sent the identify
     pingDone = Signal(str, str, bool)  # name, result, reached (from the ping's thread)
+    toolDone = Signal(str, object, bool)  # title, result lines, ok (Network Tools' threads)
     routeDone = Signal(bool, str)  # from the thread that sent a routing change
 
     def __init__(self, options):
@@ -265,6 +271,7 @@ class MainWindow(QMainWindow):
         self.engineReady.connect(self._engine_ready)
         self.flashDone.connect(self._flash_done)
         self.pingDone.connect(self._ping_done)
+        self.toolDone.connect(self._tool_done)
         self.routeDone.connect(self._route_done)
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.poll)
@@ -536,6 +543,13 @@ class MainWindow(QMainWindow):
         self.act_flows = a("Audio Flows", self._redraw, checkable=True,
                            checked=self.settings.value("show_flows", True, type=bool),
                            tip="Show the audio flows as arrows between devices")
+        self.act_internet = a("Internet", self._internet_toggled, "Ctrl+Shift+I",
+                              checkable=True,
+                              checked=self.settings.value("show_internet", True, type=bool),
+                              tip="Show the internet under the router: the public address, "
+                                  "the provider and how quickly it answers (Ctrl/⌘+Shift+I)")
+        self.wan = wan.WanWatch()
+        self.wan_shown = None  # the Internet node's subtitle as drawn
         self.act_labels = a("Link Labels", self._redraw, checkable=True,
                             checked=self.settings.value("show_labels", True, type=bool),
                             tip="Show the ports and speed of the links between switches")
@@ -550,7 +564,29 @@ class MainWindow(QMainWindow):
                                 "Switch links turn amber past half full, red past 80%")
         self.act_cable = overlay("Cable Lengths", "overlay_cable", True,
                                  "Each device's cable, from the switches' cable tests (Beta)")
+        self.act_ping = overlay("Ping Times", "overlay_ping", False,
+                                "Each device's response time and lost replies: one small ping "
+                                "per device every 10 s, while this is on (ping can't see "
+                                "traffic: that's the switches' counters)")
+        # Network Tools (a menu of their own, and in right-click menus).
+        self.path = None  # Trace Path: its hops, lit on the map
+        self.tools_window = None
+        self.act_tool_ping = a("Ping…", lambda: self.tool("ping"), "Ctrl+Shift+P",
+                               tip="Ping the selected device, or an address you type")
+        self.act_traceroute = a("Traceroute…", lambda: self.tool("traceroute"),
+                                tip="The routers on the way to the selected device, or an "
+                                    "address you type (the internet, say)")
+        self.act_lookup = a("Look Up Name…", lambda: self.tool("lookup"),
+                            tip="The name for an address, or the address for a name")
+        self.act_trace_path = a("Trace Path To…", lambda: self.trace_path(), "Ctrl+Shift+T",
+                                tip="The way from the selected device to another, switch by "
+                                    "switch and port by port, lit on the map")
+        self.act_clear_path = a("Clear Path", self.clear_path)
+        self.act_clear_path.setEnabled(False)
+        self.act_tools_window = a("Show Results", lambda: self._tools_window().show_now())
         self.rates = {}  # switch id -> {port: [in, out]}: the latest traffic
+        self.pinger = pinger.Pinger()
+        self.pings = {}  # device id -> (text, level): the latest ping times
         self.act_dark = a("Dark Theme", self._toggle_theme, checkable=True, checked=self.dark)
         self.act_vibrant = a("Vibrant Colours", self.set_vibrant, checkable=True,
                              checked=self.vibrant,
@@ -650,6 +686,14 @@ class MainWindow(QMainWindow):
             self.act_avb_setup = m.addAction("Set Up Milan / AVB Access…", self.setup_avb)
             self.act_avb_remove = m.addAction("Remove Milan / AVB Access…", self.remove_avb)
             m.aboutToShow.connect(self._avb_menu)
+        m = bar.addMenu("Network &Tools")
+        for act in (self.act_tool_ping, self.act_traceroute, self.act_lookup):
+            m.addAction(act)
+        m.addSeparator()
+        m.addAction(self.act_trace_path)
+        m.addAction(self.act_clear_path)
+        m.addSeparator()
+        m.addAction(self.act_tools_window)
         m = bar.addMenu("&View")
         self.tab_actions = []
         for i, name in enumerate(PAGES):
@@ -672,9 +716,11 @@ class MainWindow(QMainWindow):
             m.addAction(act)
         m.addSeparator()
         overlays = m.addMenu("Map Overlays")
-        for act in (self.act_traffic, self.act_load, self.act_cable, self.act_labels):
+        for act in (self.act_traffic, self.act_load, self.act_ping, self.act_cable,
+                    self.act_labels):
             overlays.addAction(act)
-        for act in (self.act_audio, self.act_flows, self.act_dark, self.act_vibrant):
+        for act in (self.act_audio, self.act_internet, self.act_flows, self.act_dark,
+                    self.act_vibrant):
             m.addAction(act)
         m.addSeparator()
         self.panels_menu = m
@@ -724,7 +770,7 @@ class MainWindow(QMainWindow):
         row.setSpacing(4)
         self.tool_buttons = []
         for act in (self.act_sidebar, None, self.act_settings, self.act_rescan, None,
-                    self.act_audio, self.act_flash):
+                    self.act_audio, self.act_internet, self.act_flash):
             if act is None:
                 row.addSpacing(10)
                 continue
@@ -737,6 +783,8 @@ class MainWindow(QMainWindow):
             button.setObjectName("tool")
             row.addWidget(button)
             self.tool_buttons.append(button)
+            if act is self.act_internet and not self.view.map.gear_nodes:
+                button.hide()  # the original map style has no router node to hang it on
         row.addStretch(1)
         self.pages = QWidget()
         self.pages.setObjectName("pages")
@@ -807,6 +855,8 @@ class MainWindow(QMainWindow):
         self.act_settings.setIcon(icons.icon("settings", text))
         self.act_flash.setIcon(icons.icon("flash", text))
         self.act_audio.setIcon(icons.icon("audio", text))
+        self.act_internet.setVisible(self.view.map.gear_nodes)  # (not in the original style)
+        self.act_internet.setIcon(icons.icon("globe", text))
         self.act_sidebar.setIcon(icons.icon("sidebar", text))
         for name, button in self.view.zoom_buttons.items():
             button.setIcon(icons.icon(name, text))
@@ -966,7 +1016,123 @@ class MainWindow(QMainWindow):
 
         threading.Thread(target=work, daemon=True).start()
 
+    # --- Network Tools ----------------------------------------------------------------------
+
+    def _tools_window(self):
+        if self.tools_window is None:
+            self.tools_window = toolswindow.ToolsWindow(self)
+        return self.tools_window
+
+    def _tool_target(self, title):
+        """(name, address) for a tool: the selected device or switch, else one you type."""
+        if self.selected and self.model:
+            kind, item_id = self.selected
+            d = self._device(item_id) if kind == "device" else None
+            s = next((x for x in self.model["switches"] if x["id"] == item_id), None)
+            if d and d.get("ips"):
+                return d["name"], _main_ip(d)
+            if s and s.get("ip"):
+                return s["name"], s["ip"]
+        text, ok = QInputDialog.getText(self, title, "Address or name:")
+        text = text.strip()
+        return (text, text) if ok and text else (None, None)
+
+    def tool(self, kind, name=None, ip=None):
+        """Network Tools: "ping", "traceroute" or "lookup", on `ip` (else the selection, else
+        an address you type). The result goes to the Network Tools window and the Log."""
+        title = {"ping": "Ping", "traceroute": "Traceroute", "lookup": "Look Up Name"}[kind]
+        if ip is None:
+            name, ip = self._tool_target(title)
+            if not ip:
+                return
+        if kind == "ping":
+            self.ping(name, ip)
+            return
+        if self.offline_mode and kind == "traceroute":
+            self.details.show_note("Working offline: go back online to trace a route.")
+            return
+        heading = "%s %s%s" % (title, name, " (%s)" % ip if ip != name else "")
+        self.mode_label.setText("%s…" % heading)
+        demo = bool(self.options.get("demo")) and ip.startswith(("192.168.", "172.31."))
+
+        def work():
+            if kind == "lookup":
+                text, ok = nettools.lookup(ip if ip != name or not demo else name)
+                if demo:
+                    text, ok = "%s is %s (the demo network)" % (ip, name), True
+                self.toolDone.emit(heading, [text], ok)
+                return
+            hops = [(1, ip, 0.4)] if demo else nettools.traceroute(ip)
+            if isinstance(hops, str):
+                self.toolDone.emit(heading, [hops], False)
+                return
+            self.toolDone.emit(heading, ["%2d  %-16s %s" % (
+                hop, address or "*", "%.1f ms" % ms if ms is not None else "no answer")
+                for hop, address, ms in hops], bool(hops) and hops[-1][1] == ip)
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _tool_done(self, title, lines, ok):
+        self._tools_window().add(title, lines)
+        self._tools_window().show_now()
+        summary = lines[0] if len(lines) == 1 else "%d hops%s" % (
+            len(lines), "" if ok else ", didn't reach it")
+        self.mode_label.setText("%s: %s" % (title, summary))
+        self.log_page.add([eventlog.entry("info" if ok else "warning", "Network Tools",
+                                          "%s: %s" % (title, summary))])
+        self._save_event_log()
+
+    def trace_path(self, from_id=None):
+        """Network Tools → Trace Path To…: from a device (the selected one) to another you
+        pick, switch by switch and port by port: lit on the map, listed in the results."""
+        if not self.model:
+            return
+        if from_id is None and self.selected and self.selected[0] == "device":
+            from_id = self.selected[1]
+        start = self._device(from_id) if from_id else None
+        if not start:
+            self.mode_label.setText("Trace Path: select a device first")
+            return
+        others = sorted((d for d in self.model["devices"] if d["id"] != from_id and
+                         d.get("attachments")), key=lambda d: natural_key(d["name"]))
+        if not others:
+            return
+        name, ok = QInputDialog.getItem(self, "Trace Path", "From %s to:" % start["name"],
+                                        [d["name"] for d in others], 0, False)
+        if not ok:
+            return
+        end = next(d for d in others if d["name"] == name)
+        hops = nettools.path(self.model, from_id, end["id"],
+                             "secondary" if self.network_view == "secondary" else "primary")
+        title = "Trace Path %s → %s" % (start["name"], end["name"])
+        if not hops:
+            self.toolDone.emit(title, ["The map doesn't connect them: a device whose switch "
+                                       "port isn't known, or switches that aren't linked"],
+                               False)
+            return
+        self.path = hops
+        self.act_clear_path.setEnabled(True)
+        self.view.map.show_path(hops)
+        self.details.show_note(nettools.path_text(hops))
+        lines = []
+        for hop in hops:
+            if hop["kind"] == "switch":
+                lines.append("%s: in %s, out %s" % (hop["name"], hop["in"] or "?",
+                                                     hop["out"] or "?"))
+            else:
+                lines.append(hop["name"])
+        self.toolDone.emit(title, lines, True)
+
+    def clear_path(self):
+        if self.path is None:
+            return
+        self.path = None
+        self.act_clear_path.setEnabled(False)
+        self._apply_overlays()  # the links' own colours back
+        self._highlight()
+
     def _ping_done(self, name, text, reached):
+        self._tools_window().add("Ping %s" % name, [text])
         message = "Ping %s: %s" % (name, text)
         self.details.show_note(message)
         self.mode_label.setText(message)
@@ -1027,6 +1193,8 @@ class MainWindow(QMainWindow):
                 QTimer.singleShot(0, self._compare_design)
         self.take_events(status.get("events") or [])
         self.take_rates(status.get("rates") or {})
+        self._take_pings()
+        self._take_internet()
 
     # --- network card and connection (bottom left) ------------------------------------------
 
@@ -1120,8 +1288,9 @@ class MainWindow(QMainWindow):
 
     def _overlays_changed(self, *_args):
         for key, act in (("overlay_traffic", self.act_traffic), ("overlay_load", self.act_load),
-                         ("overlay_cable", self.act_cable)):
+                         ("overlay_cable", self.act_cable), ("overlay_ping", self.act_ping)):
             self.settings.setValue(key, act.isChecked())
+        self._ping_targets()
         self._apply_overlays()
         if self.prefs.get("card_width") == "fit" and self.model and self._fit_cards():
             self._redraw()  # the rows need another width now
@@ -1141,7 +1310,46 @@ class MainWindow(QMainWindow):
         if hasattr(scene, "set_overlays"):  # (the map style draws them)
             scene.set_overlays(self.rates, self.act_traffic.isChecked(),
                                self.act_load.isChecked(),
-                               self.act_cable.isChecked() and bool(self.prefs.get("beta")))
+                               self.act_cable.isChecked() and bool(self.prefs.get("beta")),
+                               self.pings if self.act_ping.isChecked() else None)
+            if self.path:  # the traced path stays lit through new traffic
+                scene.show_path(self.path)
+
+    def _ping_targets(self):
+        """Ping Times on: ping the map's devices (the demo's are made up); off: stop."""
+        live = self.act_ping.isChecked() and self.model and not self.offline_mode and \
+            not self.source and not self.options.get("demo")
+        if live:
+            self.pinger.watch([_main_ip(d) for d in self.model["devices"]
+                               if d.get("ips") and d["kind"] != "self"])
+            self.pinger.start()
+        else:
+            self.pinger.stop()
+        if not self.act_ping.isChecked():
+            self.pings = {}
+        self._take_pings()
+
+    def _take_pings(self):
+        """The latest ping times onto the map (every poll, while Ping Times is on)."""
+        if not self.act_ping.isChecked() or not self.model:
+            return
+        if self.options.get("demo"):
+            replies = pinger.demo_replies(self.model)
+        elif self.offline_mode or self.source:
+            replies = {}
+        else:
+            replies = self.pinger.snapshot()
+        pings = {}
+        for d in self.model["devices"]:
+            ip = _main_ip(d) if d.get("ips") else None
+            if ip in replies and replies[ip]:
+                ms, loss, _ = pinger.summary(replies[ip])
+                pings[d["id"]] = pinger.text(ms, loss)
+        if pings != self.pings:
+            self.pings = pings
+            self._apply_overlays()
+            if self.prefs.get("card_width") == "fit" and self._fit_cards():
+                self._redraw()
 
     def take_events(self, events):
         """Events heard since the last ones (in the order they happened): into the Log; a
@@ -1180,6 +1388,8 @@ class MainWindow(QMainWindow):
             self._group_now = self.group_ids(self.group)
         self._redraw(fit=self.first_fit)
         self.first_fit = False
+        self._ping_targets()  # the devices to ping, as the map has them now
+        self._watch_internet()
         self._fill_devices()
         self._fill_flows()
         self.switches_page.show_model(self.model, self.colors)
@@ -1196,14 +1406,16 @@ class MainWindow(QMainWindow):
         self.settings.setValue("show_flows", self.act_flows.isChecked())
         aspect = self.view.aspect()
         view = self._network_switch()
-        self.view.map.show_model(self._grouped(topology.network_model(self.model, view)),
+        self.view.map.show_model(self._with_internet(self._grouped(
+                                     topology.network_model(self.model, view))),
                                  self.colors, show_other=not self.act_audio.isChecked(),
                                  show_labels=self.act_labels.isChecked(),
                                  show_flows=self.act_flows.isChecked(), aspect=aspect)
         self.view.laid_out_for = aspect
         self._apply_overlays()  # traffic, load and cables onto the map just drawn
         if self.prefs.get("card_width") == "fit" and self._fit_cards():
-            self.view.map.show_model(self._grouped(topology.network_model(self.model, view)),
+            self.view.map.show_model(self._with_internet(self._grouped(
+                                         topology.network_model(self.model, view))),
                                      self.colors, show_other=not self.act_audio.isChecked(),
                                      show_labels=self.act_labels.isChecked(),
                                      show_flows=self.act_flows.isChecked(), aspect=aspect)
@@ -1352,6 +1564,10 @@ class MainWindow(QMainWindow):
                 not any(s["id"] == item_id for s in self.model["switches"]) and \
                 self._device(item_id):
             kind = "device"  # a router / access point / switch drawn as a node of its own
+        if self.path and (kind, item_id) != self.selected:
+            self.path = None  # selecting something else puts the traced path away
+            self.act_clear_path.setEnabled(False)
+            self._apply_overlays()
         self.selected = (kind, item_id) if kind else None
         if kind and self.details_user_hidden:
             self._details_popout()  # you closed the pane: its details in a window instead
@@ -1374,6 +1590,8 @@ class MainWindow(QMainWindow):
             self.details.show_html(d["name"], self._device_html(d), flash=can_flash)
             if center:
                 self.view.center_on(item_id)
+        elif kind == "hub" and item_id == INTERNET:
+            self.details.show_html(*self._internet_html())
         elif kind == "hub":
             if item_id != "__net" and not any(s["id"] == item_id
                                               for s in self.model["switches"]):
@@ -1415,6 +1633,9 @@ class MainWindow(QMainWindow):
             self.details_popup.hide()
 
     def _highlight(self):
+        if self.path and self.model:  # a traced path stays lit until cleared
+            self.view.map.show_path(self.path)
+            return
         if not self.selected or not self.model:
             self.view.map.highlight()
             return
@@ -1944,8 +2165,13 @@ class MainWindow(QMainWindow):
             menu.addAction("Back to “%s”" % d["original_name"], lambda: self.set_label(d, ""))
         flash = menu.addAction("Flash Front Panel", self.flash)
         flash.setEnabled(bool(d.get("identify")))
-        if d.get("ips"):
-            menu.addAction("Ping", lambda: self.ping(d["name"], _main_ip(d)))
+        tools = menu.addMenu("Network Tools")
+        for text, kind in (("Ping", "ping"), ("Traceroute", "traceroute"),
+                           ("Look Up Name", "lookup")):
+            act = tools.addAction(text, lambda k=kind: self.tool(k, d["name"], _main_ip(d)))
+            act.setEnabled(bool(d.get("ips")))
+        tools.addSeparator()
+        tools.addAction("Trace Path To…", lambda: self.trace_path(device_id))
         gear = [g for g in self.model["devices"] if g["kind"] == "network" and g["id"] != d["id"]]
         if gear and d["kind"] != "network" and getattr(self.view.map.layout, "hubs", None) \
                 and any(getattr(h, "gear", None) for h in self.view.map.layout.hubs):
@@ -2036,7 +2262,10 @@ class MainWindow(QMainWindow):
         menu = QMenu(self)
         menu.addAction("Ports and VLANs…", lambda: self.show_switch(hub_id))
         if s.get("ip"):
-            menu.addAction("Ping", lambda: self.ping(s["name"], s["ip"]))
+            tools = menu.addMenu("Network Tools")
+            for text, kind in (("Ping", "ping"), ("Traceroute", "traceroute"),
+                               ("Look Up Name", "lookup")):
+                tools.addAction(text, lambda k=kind: self.tool(k, s["name"], s["ip"]))
         if self.offline_mode:
             menu.addAction("Add Virtual Device Here…", lambda: self.add_virtual(hub_id))
         menu.addSeparator()
@@ -2067,6 +2296,96 @@ class MainWindow(QMainWindow):
             self.rename(link[len("rename:"):])
         elif link.startswith("switch:"):
             self.show_switch(link[len("switch:"):])
+
+    # --- the Internet node (View → Internet) ------------------------------------------------
+
+    def _internet_state(self):
+        if self.options.get("demo"):
+            return dict(wan.DEMO)
+        if self.offline_mode or self.source:
+            return {}
+        return self.wan.state()
+
+    def _internet_subtitle(self, state):
+        if state.get("up") is False:
+            return "No answer: the internet is down"
+        parts = [state.get("isp"), state.get("ip")]
+        if state.get("ms") is not None:
+            parts.append("%.0f ms" % state["ms"] + (" · %d%% lost" % round(state["loss"] * 100)
+                                                    if state.get("loss") else ""))
+        return "  ·  ".join(p for p in parts if p) or "Finding out…"
+
+    def _with_internet(self, model):
+        """The map's model with the Internet under the router (View → Internet), when there
+        is a router and it's live (or the demo)."""
+        if not model or not self.act_internet.isChecked() or self.offline_mode or \
+                self.source or not self.view.map.gear_nodes:
+            return model
+        router = next((d for d in model["devices"] if d["kind"] == "network" and
+                       (d.get("role") or "") == "Router"), None)
+        if router is None:
+            return model
+        state = self._internet_state()
+        self.wan_shown = self._internet_subtitle(state)
+        node = {"id": INTERNET, "name": "Internet", "kind": "network", "role": "Internet",
+                "ips": [state["ip"]] if state.get("ip") else [], "attachments": [], "macs": [],
+                "subtitle": self.wan_shown,
+                "descr": "This network's way out, through %s" % router["name"]}
+        link = {"a": {"switch": router["id"], "if": None, "port": "WAN"},
+                "b": {"switch": INTERNET, "if": None, "port": None}, "speed": None,
+                "source": "gear"}
+        return dict(model, devices=list(model["devices"]) + [node],
+                    links=list(model["links"]) + [link])
+
+    def _internet_toggled(self, *_args):
+        self.settings.setValue("show_internet", self.act_internet.isChecked())
+        self._watch_internet()
+        if self.model:
+            self._redraw()
+
+    def _watch_internet(self):
+        """Watch the internet while its node is shown on a live network."""
+        live = self.act_internet.isChecked() and self.model and not self.offline_mode and \
+            not self.source and not self.options.get("demo") and self.view.map.gear_nodes
+        if live:
+            if self.wan.running:
+                self.wan.refresh_info()
+            self.wan.start()
+        else:
+            self.wan.stop()
+
+    def _take_internet(self):
+        """The internet's latest state onto its node, and its going down / coming back into
+        the Log (every poll)."""
+        for severity, text in self.wan.take_events():
+            self.log_page.add([eventlog.entry(severity, "Internet", text)])
+            self._save_event_log()
+        item = self.view.map.hubs.get(INTERNET)
+        if item is None:
+            return
+        subtitle = self._internet_subtitle(self._internet_state())
+        if subtitle != self.wan_shown:
+            self.wan_shown = subtitle
+            item.subtitle = subtitle
+            item.update()
+
+    def _internet_html(self):
+        state = self._internet_state()
+        rows = [("Status", "down: no answer" if state.get("up") is False else
+                 "up" if state.get("up") or state.get("ms") is not None else "finding out"),
+                ("Public address", state.get("ip") or "not known"),
+                ("Provider", state.get("isp") or "not known"),
+                ("Where", state.get("place") or ""),
+                ("Response time", "%.0f ms" % state["ms"] if state.get("ms") is not None
+                 else ""),
+                ("Lost", "%d%% of the last pings" % round(state["loss"] * 100)
+                 if state.get("loss") else "")]
+        body = "".join("<tr><td style='color:%s'>%s</td><td>%s</td></tr>" % (
+            self.colors["muted"].name(), k, html.escape(str(v))) for k, v in rows if v)
+        note = ("<p style='color:%s'>Its address and provider from ipinfo.io (once a scan); "
+                "its response time from a ping to 1.1.1.1 and 8.8.8.8 every 10 s.</p>"
+                % self.colors["muted"].name())
+        return "Internet", "<table>%s</table>%s" % (body, note)
 
     def _audio_only(self, *_args):
         """Audio Only: the map, the Devices table and Find show audio devices alone."""
@@ -3022,6 +3341,8 @@ class MainWindow(QMainWindow):
                                                                              __version__))
 
     def closeEvent(self, event):
+        self.pinger.stop()
+        self.wan.stop()
         self.settings.setValue("geometry", self.saveGeometry())
         self.settings.setValue("windowState", self.saveState(STATE_VERSION))
         if self.engine:
