@@ -35,7 +35,7 @@ def device_tooltip(d, port_text, issues=()):
     if facts:
         lines.append(_esc(" · ".join(facts)))
     if issues:  # what's wrong with it, in its colour
-        lines.append(issue_lines(issues))
+        lines.append(issue_lines(issues, short_for=d["name"]))
     return "<br>".join(lines)
 
 
@@ -84,6 +84,8 @@ class HubItem(QGraphicsItem):
         lines = ["<b>%s</b>" % _esc(self.title)]
         if hub.cloud:
             lines.append("Switch port not known")
+        elif data.get("subtitle"):  # the Internet: its address and response time
+            lines.append(_esc(data["subtitle"]))
         else:
             kind = (data.get("role") or "Network device") if hub.gear is not None else "Switch"
             lines.append(_esc(" · ".join(x for x in (kind, data.get("ip")) if x)))
@@ -269,7 +271,7 @@ class RowItem(QGraphicsItem):
             lines.append(" · ".join(extra))
         key = self._key()
         if key:
-            lines.append("<small>" + "<br>".join(key) + "</small>")
+            lines.append("<small>" + " · ".join(key) + "</small>")
         return "<br>".join(lines)
 
     def _key(self):

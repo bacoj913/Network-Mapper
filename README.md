@@ -491,9 +491,9 @@ work.
 ## The Internet node
 
 The network's way out, at the top of the map with the router under it on its WAN link. Its
-name shows the provider ("Internet · Comcast Cable", say; the demo shows "Demo ISP"); the
-line under it, the public address and
-response time ("203.0.113.45 · 9 ms"), or "No answer: the internet is down".
+name shows the provider ("Internet · Comcast Cable", say; the demo shows "Demo ISP"); the line
+under it, the public address and response time ("203.0.113.45 · 9 ms"), or "No answer: the
+internet is down".
 
 - Show or hide it with **View → Internet** (⇧⌘I; Ctrl+Shift+I) or the globe in the toolbar.
   It's remembered, like Audio Only.

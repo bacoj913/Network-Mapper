@@ -58,9 +58,9 @@ VLAN_TIPS = {
     "Querier": "Red: snooping on, but no querier",
 }
 STAT_TIPS = {
-    "Unicast in / out": "Received / sent; k, M, G = thousand, million, billion",
-    "Multicast in / out": "Received / sent; k, M, G = thousand, million, billion",
-    "Broadcast in / out": "Received / sent; k, M, G = thousand, million, billion",
+    "Unicast in / out": "Received / sent",
+    "Multicast in / out": "Received / sent",
+    "Broadcast in / out": "Received / sent",
     "Broadcast": "Share of packets in; amber over 1%",
     "Discards": "Packets dropped in or out; amber if any",
     "Errors": "Bad packets in or out; red if any",

@@ -142,12 +142,28 @@ def empty_model(model):
     model.clear()
 
 
-def issue_lines(issues, colors=None):
-    """A device's problems for a tooltip: each on its own line, in its colour."""
+def short_issue(text, name=None):
+    """A problem in a few words, for a tooltip: its first sentence, without a long list in
+    brackets, and without the device's own name in front when the tooltip is already that
+    device's. "FOH-CONSOLE sends 6 unicast flows (AMP-MAIN-L, …). A multicast flow would…"
+    becomes "Sends 6 unicast flows"."""
+    import re
+    text = str(text).split(". ")[0].rstrip(".")
+    text = re.sub(r"\s*\([^)]{25,}\)", "", text)
+    if name and text.startswith(name + " "):
+        text = text[len(name) + 1:]
+        text = text[:1].upper() + text[1:]
+    return text
+
+
+def issue_lines(issues, colors=None, short_for=None):
+    """A device's problems for a tooltip: each on its own line, in its colour. With
+    `short_for` (the device's name), each in a few words (short_issue)."""
     from . import theme
     lines = []
     for issue in issues:
         color = theme.STATUS.get(issue["severity"], theme.STATUS["info"])
-        text = str(issue["text"]).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+        text = short_issue(issue["text"], short_for) if short_for else issue["text"]
+        text = str(text).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
         lines.append("<span style='color:%s'>● %s</span>" % (color, text))
     return "<br>".join(lines)

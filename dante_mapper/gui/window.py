@@ -2538,8 +2538,7 @@ class MainWindow(QMainWindow):
         node = {"id": INTERNET, "name": self.wan_shown[0], "kind": "network",
                 "role": "Internet",
                 "ips": [state["ip"]] if state.get("ip") else [], "attachments": [], "macs": [],
-                "subtitle": self.wan_shown[1],
-                "descr": "This network's way out, through %s" % router["name"]}
+                "subtitle": self.wan_shown[1]}
         link = {"a": {"switch": router["id"], "if": None, "port": "WAN"},
                 "b": {"switch": INTERNET, "if": None, "port": None}, "speed": None,
                 "source": "gear"}
@@ -2578,6 +2577,8 @@ class MainWindow(QMainWindow):
         if shown != self.wan_shown:  # the provider arrives a moment after the map
             self.wan_shown = shown
             item.title, item.subtitle = shown
+            item.hub.data.update(name=shown[0], subtitle=shown[1])
+            item.setToolTip(item._tooltip(item.hub.data))
             item.update()
 
     def _internet_html(self):
