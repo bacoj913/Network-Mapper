@@ -136,13 +136,13 @@ for each:
 |---|---|
 | **General** | What the app does when it opens (scan, open the last map, or start a new offline design); rescanning on its own every 30 s to 15 min |
 | **Scan** | The network card and the secondary network's card, how long to listen, AVB / Milan, probing the whole subnet; asking amplifiers whether they're on or in standby (Powersoft; only read) |
-| **Switches** | **Find managed switches on their own** (on by default: nothing to type in), the read community they're found with (and public), and any switch to read that isn't found |
+| **Switches** | **Find managed switches on their own** (on by default: nothing to type in), the **read password** they're found with (the switches' SNMP read community; public too), and any switch to read that isn't found |
 | **Device Logins** | The logins the app uses: Powersoft amplifiers' user and password, and logins for particular devices (by name or IP: an amplifier's own user and password, a switch's own read and write communities). Kept on this computer, sent only to the device they're for |
 | **Appearance** | Dark theme, Vibrant Colours, Colour-blind mode, text size, flashing lights on or off, how soon tooltips show |
 | **Map** | Link labels, Audio Only, the network shown, card width |
 | **Errors & Log** | Keeping devices that went offline in Errors; notes in the Errors list; how many Log entries to keep |
 | **Workspace** | Pick a workspace, save the current layout as one, delete your own |
-| **Beta** | Every Beta feature, each turned on by itself under **Turn on beta features**: **Change routing on the network** (and Ask before each change), **Cable tests** (what to test, the switches' write community) and the **Dante ↔ Milan Bridge** |
+| **Beta** | Every Beta feature, each turned on by itself under **Turn on beta features**: **Change routing on the network** (and Ask before each change), **Cable tests** (what to test, and the switches' **write password**: the SNMP write community that lets the app start a switch's cable tester) and the **Dante ↔ Milan Bridge** |
 
 **Restore Defaults** puts the page you're on back as it was. The app remembers everything.
 
@@ -282,13 +282,13 @@ setting, an amplifier or a switch's configuration.
 ## Getting the most out of it
 
 - **Turn on SNMP (read-only, v2c) and LLDP on the switches.** Each scan asks every address it
-  finds, and the router, whether it's a switch (with Settings → Switches → Read community, then
+  finds, and the router, whether it's a switch (with Settings → Switches → Read password, then
   public), then the switches those see over LLDP: there's no list to keep. A switch it finds
   gives the map its ports, VLANs and the live up / down speeds. Without switches the devices are
   listed under the router, with flows and clock, but no ports or speeds; the Log says which
   community was tried. Cisco Meraki: switches and security appliances answer SNMP only once it's
   turned on in the Dashboard (Network-wide → General → SNMP, v2c, with a community); put that
-  community in Settings → Switches → Read community.
+  community in Settings → Switches → Read password.
 - **AVB / Milan** need raw Ethernet: on a Mac, the one-time Milan / AVB access setup (above); on
   Windows, Npcap.
 - **Netgear M4250:** in the switch's web UI, add a read-only SNMP v1/v2 community (SNMP →
@@ -296,8 +296,8 @@ setting, an amplifier or a switch's configuration.
   publish an API for the M4250, so SNMP is how it's read; QoS / DSCP trust and EEE aren't shown.
 - **Cable lengths:** Settings → Beta → **Cable tests** (a test writes to the switch) uses the switches' own cable
   tester (Netgear M4250, M4300 and other FASTPATH switches) for each cable's length and any open
-  or short, shown in Switches (Cable) and Details. It needs the switches' SNMP write community
-  (Netgear's default is "private"). By default it tests only ports with no link, which is safe
+  or short, shown in Switches (Cable) and Details. It needs the switches' **write password**
+  (Settings → Beta: their SNMP write community; Netgear's default is "private"). By default it tests only ports with no link, which is safe
   during a show (a cable plugged in at one end is still measured); **Every port** briefly drops
   each device's link (about 2 s), so use it before the show. Links to other switches are never
   tested. Results are kept for ten minutes, or until the port's link changes. Status warns of
