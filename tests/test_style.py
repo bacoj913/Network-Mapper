@@ -1,0 +1,37 @@
+"""The code's style: pycodestyle (lines up to 100 characters) and pyflakes (no unused imports
+or undefined names). Skipped where they aren't installed (pip install pycodestyle pyflakes)."""
+
+import os
+import subprocess
+import sys
+import unittest
+
+ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
+SOURCES = [os.path.join(ROOT, "dante_mapper"), os.path.join(ROOT, "tests")]
+
+
+def _available(module):
+    try:
+        __import__(module)
+        return True
+    except ImportError:
+        return False
+
+
+class StyleTest(unittest.TestCase):
+    def check(self, module, *args):
+        if not _available(module):
+            self.skipTest("%s isn't installed" % module)
+        result = subprocess.run([sys.executable, "-m", module, *args, *SOURCES],
+                                capture_output=True, text=True, cwd=ROOT)
+        self.assertEqual(result.stdout + result.stderr, "", "%s found problems" % module)
+
+    def test_pycodestyle(self):
+        self.check("pycodestyle", "--config=" + os.path.join(ROOT, "setup.cfg"))
+
+    def test_pyflakes(self):
+        self.check("pyflakes")
+
+
+if __name__ == "__main__":
+    unittest.main()
