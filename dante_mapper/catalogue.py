@@ -142,6 +142,7 @@ def identify(device):
             if re.search(pattern, model) or (not model and re.search(pattern, name)):
                 return kind, product
     text = " ".join(x for x in (model, name) if x)
+    # A rule needs at least one pattern; an empty pattern matches anything.
     for maker_pattern, model_pattern, kind in RULES:
         if maker_pattern and not re.search(maker_pattern, maker):
             continue

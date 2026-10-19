@@ -20,7 +20,7 @@ from . import netif
 
 HEARTBEAT_GROUP = "224.0.0.233"
 HEARTBEAT_PORT = 8708
-MAX_SWEEP = 1024
+MAX_SWEEP = 1024  # addresses in a /22: the largest subnet swept whole
 
 # Used before the system's OUI list (and when there is none): the pro-audio makers' own MAC
 # prefixes, from the IEEE registry, with their everyday names. (Some makers, RME and Allen &
@@ -110,6 +110,8 @@ _BUNDLED_OUI = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", 
 
 
 def _load_oui():
+    """{6-hex-digit prefix: maker}: the built-in pro-audio list, then the bundled IEEE list,
+    then the first system OUI file found (each only adds prefixes not already known)."""
     table = dict(_BUILTIN_OUI)
     try:
         import gzip
@@ -156,6 +158,8 @@ def vendor(mac):
     digits = mac.replace(":", "").replace("-", "").lower()
     if len(digits) != 12:
         return None
+    # The locally administered bit (second-lowest bit of the first byte): phones and
+    # computers that randomise their MAC per network.
     if int(digits[1], 16) & 0x2:
         return "Private (random) address"
     if _oui is None:

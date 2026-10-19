@@ -9,6 +9,9 @@ import sys
 
 
 def _run(command, timeout):
+    """Run a command and return its output: None if there's no such command, what it said so far
+    if it ran out of time."""
+    # On Windows, 0x08000000 (CREATE_NO_WINDOW) stops a console window flashing up.
     try:
         return subprocess.run(command, capture_output=True, text=True, timeout=timeout,
                               **({"creationflags": 0x08000000} if sys.platform.startswith("win")
@@ -60,8 +63,8 @@ def lookup(text):
         if re.fullmatch(r"\d+\.\d+\.\d+\.\d+", text):
             name = socket.gethostbyaddr(text)[0]
             return "%s is %s" % (text, name), True
-        addresses = sorted({info[4][0] for info in socket.getaddrinfo(text, None,
-                                                                       socket.AF_INET)})
+        addresses = sorted({info[4][0]
+                            for info in socket.getaddrinfo(text, None, socket.AF_INET)})
         return "%s is %s" % (text, ", ".join(addresses)), True
     except (OSError, UnicodeError) as err:
         return "%s: not found (%s)" % (text, getattr(err, "strerror", None) or err), False
@@ -76,6 +79,7 @@ def path(model, from_id, to_id, network="primary"):
     switches = {s["id"]: s for s in model["switches"]}
 
     def attachment(device_id):
+        """Where a device plugs into a switch on this network (on the map), or None."""
         d = devices.get(device_id)
         for a in (d or {}).get("attachments") or []:
             if a.get("network", "primary") == network and a["switch"] in switches:
@@ -91,7 +95,8 @@ def path(model, from_id, to_id, network="primary"):
         if x["switch"] in adj and y["switch"] in adj and x["switch"] != y["switch"]:
             adj[x["switch"]].append((y["switch"], x, y))
             adj[y["switch"]].append((x["switch"], y, x))
-    # Breadth first: the fewest switches.
+    # Breadth first: the fewest switches. `came` remembers, for each switch reached, the switch
+    # it was reached from and the two ends of the link between them.
     came = {a["switch"]: None}
     queue = [a["switch"]]
     while queue:

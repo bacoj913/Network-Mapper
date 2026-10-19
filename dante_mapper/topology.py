@@ -8,6 +8,11 @@ The model is plain JSON, read by the web view (web/index.html):
     flows     audio subscriptions, grouped transmitter -> receiver
     clock     PTP leaders heard on the network
     issues    things worth a look: slow links, errors, two clock leaders, failed subscriptions
+
+scan() does the discovery (mDNS, heartbeats, ARC, PTP, Unica, AVB, SNMP, ARP and the naming
+lookups, all in parallel) and returns the raw results; build() turns those into the model:
+matching each device to the switch port it sits behind, the links between switches, the audio
+flows, and the issues.
 """
 
 import concurrent.futures
@@ -20,13 +25,14 @@ import time
 from . import (arc, avb, cable, catalogue, hosts, logins, mdns, names as naming, netif, ptp,
                roles, snmp, unica)
 
-GIGABIT = 1000
-UNICAST_FANOUT_WARNING = 4
+GIGABIT = 1000  # Mbit/s: Dante wants gigabit between switches
+UNICAST_FANOUT_WARNING = 4  # unicast flows from one transmitter before suggesting multicast
 
 
 def mac_from_dante_id(value):
     """MAC from the _netaudio-cmc "id" TXT value (an EUI-64 like 001dc1fffe500ab0)."""
     digits = re.sub(r"[^0-9a-fA-F]", "", value or "").lower()
+    # EUI-64 from a MAC (ff:fe in the middle), or a MAC padded with two zero bytes.
     if len(digits) == 16 and digits[6:10] == "fffe":
         digits = digits[:6] + digits[10:]
     elif len(digits) == 16 and digits.endswith("0000"):
@@ -37,6 +43,7 @@ def mac_from_dante_id(value):
 
 
 def normalise_mac(value):
+    """Any spelling of a MAC as "aa:bb:cc:dd:ee:ff", or None if it isn't 12 hex digits."""
     digits = re.sub(r"[^0-9a-fA-F]", "", value or "").lower()
     if len(digits) != 12:
         return None
@@ -50,6 +57,7 @@ def arp_table():
         with open("/proc/net/arp") as f:
             next(f)
             for line in f:
+                # Columns: IP, HW type, flags, MAC, ...; flags 0x0 is an incomplete entry.
                 parts = line.split()
                 if len(parts) >= 4 and parts[2] != "0x0":
                     mac = normalise_mac(parts[3])
@@ -70,12 +78,15 @@ def parse_arp(out):
                              r"([0-9a-fA-F]{1,2}(?:[:-][0-9a-fA-F]{1,2}){5})\b", out):
         parts = re.split(r"[:-]", match.group(2))
         mac = normalise_mac("".join(p.zfill(2) for p in parts))
+        # Leave out broadcast and multicast entries (low bit of the first byte set).
         if mac and mac != "ff:ff:ff:ff:ff:ff" and not int(mac[:2], 16) & 1:
             table[match.group(1)] = mac
     return table
 
 
 def local_ip(target="224.0.0.251"):
+    """The address this computer would send from to reach `target` (mDNS by default), or
+    None. Connecting a UDP socket sends nothing; it only picks the route."""
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     try:
         sock.connect((target, 5353))
@@ -126,9 +137,13 @@ def _find_switches(raw, named, device_logins, write_community, cable_test, mdns_
     """The switches nobody listed: every address this computer knows of (the ARP table after
     the sweep, mDNS, the routers) asked over SNMP with the read communities the app has, then
     the neighbours those switches see over LLDP. Each one found is read like a listed one."""
-    communities = [read_community, "public"] + [c for _, c in (h.partition("@")[::2] for h in named) if c] + [
-        login.get("user") for login in device_logins or []
-        if login.get("kind") == "snmp" and login.get("user")]
+    # Communities to try: the read community, "public", any given as "host@community", and
+    # the SNMP logins' (whose community is kept as the user).
+    communities = (
+        [read_community, "public"]
+        + [c for _, c in (h.partition("@")[::2] for h in named) if c]
+        + [login.get("user") for login in device_logins or []
+           if login.get("kind") == "snmp" and login.get("user")])
     communities = list(dict.fromkeys(communities))
     done = {h.partition("@")[0] for h in named} | set(raw["switch_errors"])
     candidates = list(arp_table()) + [ip for h in mdns_hosts.values() for ip in h["ips"]]
@@ -180,6 +195,7 @@ def scan(interface_ip=None, switches=(), duration=4.0, unica_user="powersoft",
     with concurrent.futures.ThreadPoolExecutor(max_workers=24) as pool:
         log("Searching: mDNS, Dante heartbeats, PTP clocks, Unica amplifiers%s%s" % (
             ", AVB/Milan" if find_avb else "", ", every address" if sweep else ""))
+        # Everything that only listens or asks once starts now, side by side.
         f_mdns = [pool.submit(_browse_all, i, duration, log) for i in ifaces]
         f_ptp = pool.submit(ptp.listen, duration + 1.5, ips, log=log)
         f_beat = pool.submit(hosts.heartbeat, duration + 1.5, ips)
@@ -217,6 +233,7 @@ def scan(interface_ip=None, switches=(), duration=4.0, unica_user="powersoft",
                                           "services": {}, "tx_channels": [], "heartbeat": True}
         log("  Dante devices: %d%s" % (len(devices), " (%d by heartbeat only)" % len(
             heard - known_ips) if heard - known_ips else ""))
+        # Ask each one over ARC for its name, channel counts and subscriptions.
         f_arc = {}
         for key, device in devices.items():
             if device["ips"]:
@@ -277,6 +294,8 @@ def scan(interface_ip=None, switches=(), duration=4.0, unica_user="powersoft",
         except Exception as err:  # names are a nicety: never fail the scan for them
             raw["upnp"] = {}
             log("  UPnP names: %s" % err)
+    # After the sweep, the ARP table holds every device that answered. Find names for those
+    # mDNS didn't name: mDNS reverse lookups, then ordinary reverse DNS, then NetBIOS.
     raw["arp"] = arp_table()
     named = {ip for h in mdns_hosts.values() for ip in h["ips"]} | set(names)
     unnamed = sorted(set(raw["arp"]) - named)
@@ -288,7 +307,8 @@ def scan(interface_ip=None, switches=(), duration=4.0, unica_user="powersoft",
         names.update(hosts.dns_names([ip for ip in unnamed if ip not in names]))
     raw["names"] = names
     try:
-        raw["netbios"] = naming.netbios([ip for ip in raw["arp"] if ip not in raw.get("upnp", {})])
+        raw["netbios"] = naming.netbios(
+            [ip for ip in raw["arp"] if ip not in raw.get("upnp", {})])
     except Exception:
         raw["netbios"] = {}
     log("  Other devices answering: %d" % len(set(raw["arp"]) | {
@@ -300,6 +320,8 @@ def scan(interface_ip=None, switches=(), duration=4.0, unica_user="powersoft",
 # --- Building the model ----------------------------------------------------------------
 
 def _issue(issues, severity, text, **refs):
+    """Add an issue: severity ("error", "warning", "info"), text, and what it refers to
+    (device=, switch=, ...) so the map can highlight it."""
     entry = {"severity": severity, "text": text}
     entry.update(refs)
     issues.append(entry)
@@ -307,7 +329,7 @@ def _issue(issues, severity, text, **refs):
 
 HOT_C = 70  # a switch's sensor hotter than this
 WEAK_RX_DBM = -14.0  # an SFP receiving less light than this is near the end of its reach
-BUSY_CPU = 90
+BUSY_CPU = 90  # percent
 
 
 def _check_health(sw, issues):
@@ -339,6 +361,7 @@ def few(names, limit=5):
 
 
 def _slug(text):
+    """Text as a lower-case id fragment: "SW Core 1" -> "sw-core-1"."""
     return re.sub(r"[^a-z0-9]+", "-", (text or "").lower()).strip("-") or "x"
 
 
@@ -351,6 +374,7 @@ def unnamed(maker, ip=None, mac=None):
 
 
 def _blank(device_id, name, kind, **fields):
+    """A new device for the model with every field present (empty), then `fields`."""
     device = {
         "id": device_id, "name": name, "kind": kind, "host": None, "ips": [], "macs": [],
         "manufacturer": None, "model": None, "sample_rate": None, "latency_ms": None,
@@ -387,6 +411,7 @@ class Networks:
             self.subnets.append((net, "secondary" if second else "primary"))
 
     def of(self, ip):
+        """"primary", "secondary" or None for an address."""
         try:
             addr = ipaddress.ip_address(ip)
         except (TypeError, ValueError):
@@ -405,12 +430,15 @@ def _avb_counters(counters):
         return None
 
     def keyed(part):
+        """One part of the counters with its keys as strings."""
         return {str(k): dict(v) for k, v in (counters.get(part) or {}).items()}
+
     return {"streams_in": keyed("streams_in"), "interfaces": keyed("interfaces"),
             "clock": dict(counters["clock"]) if counters.get("clock") else None}
 
 
-
+# A port name: an optional word ("Gi", "port", "ge-"), any "unit/slot/" path, then the
+# port number.
 PORT_NAME = re.compile(r"(?i)\s*([a-z][a-z \-]*?)?[\s\-]*((?:\d+[/:])*)(\d+)\s*")
 LAG_PREFIXES = ("po", "port-channel", "portchannel", "lag", "ch", "trk", "ae", "bond")
 
@@ -430,12 +458,17 @@ def port_label(name, index=None):
         return text
     if prefix in LAG_PREFIXES:
         return "LAG %s" % number
+    # A stack's unit is the first number of the path when it isn't 0 or 1 (the usual
+    # "first unit / first module" numbers), as in Gi2/0/6.
     unit = next((p for p in path if p not in ("0", "1")), None)
     if unit and path and path[0] not in ("0", "1"):
         return "Port %s/%s" % (int(path[0]), int(number))
     return "Port %d" % int(number)
 
+
 def build(raw):
+    """Turn scan()'s raw results into the map model: devices (Dante, Milan / AVB, Unica and
+    everything else found), switches, links, flows, clock and issues."""
     issues = []
     nets = Networks(raw)
     arp = raw.get("arp", {})

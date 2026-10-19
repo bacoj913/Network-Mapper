@@ -658,6 +658,7 @@ class MapScene(QGraphicsScene):
         link = line.get("link") or {}
 
         def name(hub_id):
+            """A node's name, from its id."""
             hub = self.hubs.get(hub_id)
             return hub.title if hub is not None else str(hub_id or "?")
         lines = ["<b>Link: %s ↔ %s</b>" % (_esc(name(line.get("parent"))),
@@ -764,6 +765,8 @@ class MapScene(QGraphicsScene):
 
 
 class MapView(QGraphicsView):
+    """The map's window: shows the MapScene, zooms and pans it, keeps it fitted until you move
+    it, and turns clicks, drags and right-clicks into signals."""
     reshaped = Signal()  # the window's shape changed enough to lay the map out again
     deviceClicked = Signal(str)
     deviceMenu = Signal(str, QPoint)  # right-click on a device: its id, where (on screen)
@@ -774,6 +777,7 @@ class MapView(QGraphicsView):
     backgroundClicked = Signal()
 
     def __init__(self):
+        """An empty map with its zoom buttons, fitted to the window until you move it."""
         self.map = MapScene()
         super().__init__(self.map)
         self.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing)
@@ -791,7 +795,7 @@ class MapView(QGraphicsView):
         self.overlay_left = None  # one kept at the top left (the network switch)
         self.buttons = QFrame(self)
         self.buttons.setObjectName("zoomButtons")
-        self.buttons.setObjectName("zoom")
+        self.buttons.setObjectName("zoom")  # (the name the style sheet knows)
         row = QHBoxLayout(self.buttons)
         row.setContentsMargins(4, 4, 4, 4)
         row.setSpacing(2)
@@ -821,6 +825,7 @@ class MapView(QGraphicsView):
         self._reshape.timeout.connect(self._check_shape)
 
     def wheelEvent(self, event):
+        """Scroll to move around the map; with Ctrl / Cmd held, zoom around the pointer."""
         # Scrolling (mouse wheel, or two fingers on a trackpad) moves around the map; with
         # Ctrl (Windows) or Cmd (Mac) held it zooms, around the pointer. (Qt reports Cmd as
         # Control on a Mac.) Windows trackpads send a pinch as Ctrl + scroll.
@@ -833,6 +838,7 @@ class MapView(QGraphicsView):
         super().wheelEvent(event)
 
     def viewportEvent(self, event):
+        """Zoom on a Mac trackpad pinch; everything else as usual."""
         # A pinch on a Mac trackpad.
         if event.type() == QEvent.NativeGesture and \
                 event.gestureType() == Qt.ZoomNativeGesture:
@@ -865,6 +871,7 @@ class MapView(QGraphicsView):
         if abs(factor - 1) < 1e-4:
             return
         self.auto_fit = False
+        # Scale, then scroll so the map point that was under the pointer is under it again.
         point = self.mapToScene(pos.toPoint())
         self.scale(factor, factor)
         self.make_room()
@@ -900,6 +907,7 @@ class MapView(QGraphicsView):
         return min(max(view.width() / view.height(), 0.4), 4.0)
 
     def resizeEvent(self, event):
+        """Keep the buttons in their corners and, while fitted, the map fitted to the window."""
         super().resizeEvent(event)
         self._place_overlays()
         if self.auto_fit:
@@ -907,14 +915,17 @@ class MapView(QGraphicsView):
             self._reshape.start()  # once the resizing stops, see if the map wants a new shape
 
     def set_overlay(self, widget):
+        """Keep `widget` (the find box) at the top right, under the zoom buttons."""
         self.overlay = widget
         self._place_overlays()
 
     def set_overlay_left(self, widget):
+        """Keep `widget` (the network switch) at the top left."""
         self.overlay_left = widget
         self._place_overlays()
 
     def _place_overlays(self):
+        """Put the zoom buttons and the overlay widgets in their corners."""
         # Zoom buttons at the top right, the find box under them, the network switch top left.
         self.buttons.adjustSize()
         self.buttons.move(self.width() - self.buttons.width() - 12, 12)
@@ -930,11 +941,15 @@ class MapView(QGraphicsView):
             self.overlay_left.raise_()
 
     def _check_shape(self):
+        """Once resizing stops: ask for a new layout if the window's shape is now quite
+        different from the one the map was laid out for."""
         if self.auto_fit and self.laid_out_for and \
                 abs(math.log(self.aspect() / self.laid_out_for)) > 0.15:
             self.reshaped.emit()
 
     def center_on(self, device_id):
+        """Scroll the map to a device or switch, zooming in to a readable size if it's too
+        small."""
         row = self.map.rows.get(device_id) or self.map.hubs.get(device_id)
         if row:
             self.auto_fit = False
@@ -955,6 +970,7 @@ class MapView(QGraphicsView):
         steps = iter(range(6))
 
         def step():
+            """One beat of the ring: shown, hidden, ... then removed."""
             try:
                 n = next(steps)
             except StopIteration:
@@ -969,6 +985,7 @@ class MapView(QGraphicsView):
         timer.start(260)
 
     def contextMenuEvent(self, event):
+        """Right-click: ask for the menu of the device, switch or background under the pointer."""
         scene_pos = self.mapToScene(event.pos())
         for item in self.map.items(scene_pos):
             if isinstance(item, RowItem):
@@ -980,6 +997,7 @@ class MapView(QGraphicsView):
         self.backgroundMenu.emit(event.globalPos())
 
     def mousePressEvent(self, event):
+        """Remember where the press was; on a device, get ready to drag it."""
         self._press = event.position()
         # Pressing on a device starts dragging it (to put it under a switch), not the map.
         self._dragging = None
@@ -992,6 +1010,7 @@ class MapView(QGraphicsView):
         super().mousePressEvent(event)
 
     def mouseMoveEvent(self, event):
+        """While dragging a device, highlight the node it would drop onto."""
         drag = getattr(self, "_dragging", None)
         if drag is not None and self._press is not None and \
                 (event.position() - self._press).manhattanLength() > 6:
@@ -1002,12 +1021,15 @@ class MapView(QGraphicsView):
         super().mouseMoveEvent(event)
 
     def _hub_at(self, pos):
+        """The node under `pos` (in the window), or None."""
         for item in self.map.items(self.mapToScene(pos.toPoint())):
             if isinstance(item, HubItem):
                 return item
         return None
 
     def mouseReleaseEvent(self, event):
+        """Finish a click or drag: drop a dragged device on a node, or select what was clicked
+        (a device, a node's title bar, or nothing)."""
         drag = getattr(self, "_dragging", None)
         self._dragging = None
         self.setDragMode(QGraphicsView.ScrollHandDrag)

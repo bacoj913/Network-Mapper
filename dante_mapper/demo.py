@@ -12,6 +12,9 @@ SELF_MAC_2 = "a4:83:e7:00:01:99"  # this computer's second network card, on the 
 
 
 def _rx(names_and_sources, status=0x0009):
+    """A Dante device's receive channels, as Dante control reads them: [(name, source)], where the
+    source is "channel@device" (or None: not subscribed). A device name ending in "!" makes that
+    subscription fail; the rest get `status` (0x0009 unicast, 0x000A multicast)."""
     channels = []
     for number, (name, source) in enumerate(names_and_sources, 1):
         if source:
@@ -34,6 +37,8 @@ def _rx(names_and_sources, status=0x0009):
 
 # The demo show runs at 96 kHz (TALKBACK, at 44.1, is the odd one out).
 def _device(name, ip, mac, mf, model, tx, rx, rx_channels=(), rate=96000):
+    """A Dante device as the scanner finds it: its mDNS services (arc, cmc, chan) and what Dante
+    control says. Its Dante id is its MAC with "fffe" in the middle, as real devices have."""
     dante_id = mac.replace(":", "")
     dante_id = dante_id[:6] + "fffe" + dante_id[6:]
     return {
@@ -143,6 +148,10 @@ def _config(switch, model, access, trunk, querier, poe):
 
 
 def raw():
+    """The demo show as a raw scan (what topology.scan returns, for topology.build): a FOH console,
+    stage boxes, amps, monitor world and Milan gear on three managed switches, plus a secondary
+    network, with a few problems planted for the map to find."""
+    # Four Powersoft amps fed from the FOH console; AMP-FILL's one subscription fails ("!").
     amps = []
     for name, ip, mac, left, right in [
         ("AMP-MAIN-L", "192.168.10.31", "00:1d:c1:31:00:01", "L@FOH-CONSOLE", "L@FOH-CONSOLE"),
@@ -187,6 +196,7 @@ def raw():
                                                    rx_channels)
 
     def ports(n, speed=1000, slow=()):
+        """`n` gigabit ports, all up and error-free (`slow` ones at 100 Mb/s)."""
         return {i: {"name": "Gi1/0/%d" % i, "speed": 100 if i in slow else speed, "up": True,
                     "in_errors": 0} for i in range(1, n + 1)}
 
@@ -230,7 +240,7 @@ def raw():
     for mac in list(SHOWCASE_PORTS.values()) + ["00:11:22:00:00:04"]:
         stage["fdb"][mac] = 10
         foh["fdb"][mac] = 9
-    stage["ports"][6]["in_errors"] = 1342
+    stage["ports"][6]["in_errors"] = 1342  # a bad cable to AMP-FILL (see the cable test below)
     # Their configuration: Netgear M4250s with Dante on VLAN 10, control on 20, office on 99.
     _config(foh, "M4250-10G2F-PoE+", access={10: (1, 2, 3, 4, 5, 6, 7), 20: (10,), 99: (8,)},
             trunk={9: (10, 20, 99)}, querier=(10,), poe=(125, 38))
@@ -241,7 +251,7 @@ def raw():
     mon["ports"][10]["alias"] = stage["ports"][10]["alias"] = "Uplink STAGE-MON"
     foh["ports"][10]["alias"] = "Talkback (moved to control VLAN)"
     foh["ports"][9]["alias"] = stage["ports"][9]["alias"] = "Uplink FOH-STAGE"
-    foh["ports"][5]["out_discards"] = 214
+    foh["ports"][5]["out_discards"] = 214  # RECORD-PC on a 100 Mb/s port drops packets
     # Cable tests (Settings > Scan > Measure cable lengths): lengths, and a short on the cable
     # with input errors.
     for switch, lengths in ((foh, {1: (2, 3), 2: (1, 2), 5: (34, 37), 10: (6, 8)}),
@@ -252,6 +262,7 @@ def raw():
     stage["ports"][6]["cable"] = {"status": "short", "min_m": None, "max_m": None,
                                   "fault_m": 23}
 
+    # What the Powersoft amps say over Unica's HTTP API: AMP-SUB in standby, AMP-FILL refusing.
     unica = {
         "192.168.10.31": {"model": "X8", "firmware": "1.6.2", "serial": "X8A00131",
                           "standby": False},
@@ -262,6 +273,7 @@ def raw():
         "192.168.10.34": {"model": "X8", "firmware": "1.6.2", "serial": "X8A00134",
                           "state_error": "HTTP Error 409: Conflict"},
     }
+    # One Dante clock: the FOH console leads, everyone else follows.
     clock = {
         "leaders": [{"version": 1, "domain": "_DFLT", "mac": "00:1d:c1:10:00:10",
                      "ip": "192.168.10.10", "grandmaster": "00:1d:c1:10:00:10",
@@ -277,6 +289,8 @@ def raw():
         """GET_COUNTERS as a Milan device answers them: every stream in locked, plus `errors`
         (stream 1's lost packets and late timestamps, say)."""
         def stream(uid):
+            """One stream in's counters: locked, with an hour's frames, plus that stream's
+            `errors`."""
             values = {"media_locked": 1, "media_unlocked": 0, "stream_interrupted": 0,
                       "seq_num_mismatch": 0, "media_reset": 0, "timestamp_uncertain": 0,
                       "unsupported_format": 0, "late_timestamp": 0, "early_timestamp": 0,
@@ -290,6 +304,8 @@ def raw():
 
     def entity(entity_id, mac, name, talkers, listeners, milan, rx=(), vendor=None, model=None,
                redundant=False, **errors):
+        """A Milan / AVB entity as ADP and AEM describe it, all on SW-STAGE's gPTP. `rx`: its bound
+        listener streams; `errors`: counters to raise (see counters())."""
         return {
             "entity_id": entity_id, "entity_model_id": mac.replace(":", "")[:6] + "0000000001",
             "mac": mac, "vendor_name": vendor, "model_name": model,
@@ -310,7 +326,9 @@ def raw():
              "connected": True, "status": 0},
             {"listener_unique_id": 1, "talker": "001b92fffe000072", "talker_unique_id": 1,
              "connected": True, "status": 0}],
-            vendor="L-Acoustics", model="LA4X", redundant=True, stream1={"seq_num_mismatch": 14, "late_timestamp": 3}),
+            vendor="L-Acoustics", model="LA4X", redundant=True,
+            # A few lost packets and late timestamps on its second stream in, for the log.
+            stream1={"seq_num_mismatch": 14, "late_timestamp": 3}),
         entity("001b92fffe000072", "00:1b:92:00:00:72", "AVB-STAGEBOX", 2, 1, False,
                vendor="PreSonus", model="NSB 16.8"),
         # Monitor world and delays on SW-MON: common Milan / AVB gear.
@@ -331,17 +349,17 @@ def raw():
     arp.update({"192.168.1.%d" % (20 + n): "00:0c:29:00:00:%02x" % n for n in range(1, 8)})
     now = time.time()
     raw = {"interface": "192.168.10.99", "started": now, "finished": now, "devices": devices,
-            "unica": unica, "switches": [foh, stage, mon], "switch_errors": {}, "clock": clock,
-            "arp": arp, "avb": avb,
-            "interfaces": [{"name": "en0", "ip": "192.168.10.99", "netmask": "255.255.255.0",
-                            "mac": SELF_MAC}],
-            "mdns_hosts": {"lighting-desk.local": {
-                "host": "lighting-desk.local", "ips": ["192.168.10.70"],
-                "services": ["_http", "_osc"], "names": ["LIGHTING-DESK"]}},
-            "names": {"192.168.1.21": "office-printer.venue.lan",
-                      "192.168.1.22": "u6-lite-foh.venue.lan",
-                      "192.168.1.27": "venue-gateway.venue.lan"},
-            "gateways": ["192.168.1.27"], "heartbeat": []}
+           "unica": unica, "switches": [foh, stage, mon], "switch_errors": {}, "clock": clock,
+           "arp": arp, "avb": avb,
+           "interfaces": [{"name": "en0", "ip": "192.168.10.99", "netmask": "255.255.255.0",
+                           "mac": SELF_MAC}],
+           "mdns_hosts": {"lighting-desk.local": {
+               "host": "lighting-desk.local", "ips": ["192.168.10.70"],
+               "services": ["_http", "_osc"], "names": ["LIGHTING-DESK"]}},
+           "names": {"192.168.1.21": "office-printer.venue.lan",
+                     "192.168.1.22": "u6-lite-foh.venue.lan",
+                     "192.168.1.27": "venue-gateway.venue.lan"},
+           "gateways": ["192.168.1.27"], "heartbeat": []}
     _add_secondary(raw)
     return raw
 
@@ -359,6 +377,7 @@ def _add_secondary(raw):
     }
 
     def ports(n):
+        """`n` gigabit ports, all up and error-free."""
         return {i: {"name": "Gi1/0/%d" % i, "speed": 1000, "up": True, "in_errors": 0}
                 for i in range(1, n + 1)}
 
@@ -402,6 +421,7 @@ def large(switches=20, devices=270, shape="tree", seed=1):
     names = ["SW-CORE"] + ["SW-DIST-%d" % i for i in range(1, 4)] + \
         ["SW-EDGE-%02d" % i for i in range(1, switches - 3)]
     names = names[:switches]
+    # MAC addresses numbered by position, and each switch's parent switch in the shape asked.
     macs = {n: "00:11:22:00:%02x:%02x" % (i // 256, i % 256) for i, n in enumerate(names)}
     parent = {}
     for i, n in enumerate(names[1:], 1):
@@ -413,6 +433,7 @@ def large(switches=20, devices=270, shape="tree", seed=1):
               "mac": macs[n], "ports": {p: {"name": "1/1/%d" % p, "speed": 1000, "up": True,
                                             "in_errors": 0} for p in range(1, 49)},
               "fdb": {}, "lldp": []} for i, n in enumerate(names)}
+    # Each switch's uplink is its port 48; its parent's downlinks count down from 48.
     uplink_port = {}
     next_port = {n: 48 for n in names}
     for child, par in parent.items():
@@ -427,6 +448,8 @@ def large(switches=20, devices=270, shape="tree", seed=1):
     edge = [n for n in names if not n.startswith("SW-DIST")] or names
     kinds = [("AMP", "Powersoft", "X8"), ("STAGEBOX", "Yamaha", "Rio3224-D2"),
              ("PLAYBACK-PC", "Audinate", "DVS"), ("WIRELESS-RX", "Shure", "ULXD4Q")]
+    # Devices dealt round the edge switches in turn; every 37th has a very long name, to test
+    # how the map copes.
     used = {n: 0 for n in names}
     for i in range(devices):
         n = edge[i % len(edge)]
@@ -439,15 +462,15 @@ def large(switches=20, devices=270, shape="tree", seed=1):
         mac = "00:1d:c1:%02x:%02x:%02x" % (i // 65536, (i // 256) % 256, i % 256)
         rx = _rx([("In %d" % c, "%02d@EDGE-01-STAGEBOX-001" % c) for c in range(1, 3)]) \
             if prefix == "AMP" else []
-        found[name.lower()] = _device(name, "10.%d.%d.%d" % (1 + i // 65536,
-                                                                  (i // 256) % 256, i % 256 + 1),
-                                           mac, mf, model, 8, 8, rx)
+        ip = "10.%d.%d.%d" % (1 + i // 65536, (i // 256) % 256, i % 256 + 1)
+        found[name.lower()] = _device(name, ip, mac, mf, model, 8, 8, rx)
         sw[n]["fdb"][mac] = port
     for n, switch in sw.items():  # Dante on VLAN 10, VLANs 10 and 20 on every uplink
         trunks = {x["local_if"]: (10, 20) for x in switch["lldp"]}
         _config(switch, "M4250-40G8XF-PoE+",
                 access={10: [p for p in switch["ports"] if p not in trunks]}, trunk=trunks,
                 querier=(10, 20) if n == names[0] else (), poe=(960, 4 * used[n]))
+    # The demo's scan, with everything replaced but its settings.
     base = raw()
     base.update({"devices": found, "switches": list(sw.values()), "unica": {},
                  "avb": {"entities": [], "errors": []}, "mdns_hosts": {}, "arp": {},

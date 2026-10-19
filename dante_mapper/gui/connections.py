@@ -160,6 +160,7 @@ class ConnectionsCanvas(QWidget):
     def _curve(self, tx, tx_channel, rx, rx_channel):
         start = QPointF(tx.rect.right(), tx.channel_y(tx_channel, self.channels_mode))
         end = QPointF(rx.rect.left(), rx.channel_y(rx_channel, self.channels_mode))
+        # An S-curve: leave the talker and reach the listener level, bending in the middle.
         bend = max(60.0, (end.x() - start.x()) / 2)
         path = QPainterPath(start)
         path.cubicTo(QPointF(start.x() + bend, start.y()), QPointF(end.x() - bend, end.y()), end)
@@ -186,7 +187,7 @@ class ConnectionsCanvas(QWidget):
             p.drawText(self.rect().adjusted(0, TITLE_H, 0, 0), Qt.AlignHCenter | Qt.AlignTop,
                        "Nothing matches the filter")
             return
-        # Lines under the cards; the hovered device's on top, the rest faded.
+        # Lines under the cards; the hovered device's on top (sorted last), the rest faded.
         for path, _, _, severity, tx, rx in sorted(
                 self.lines, key=lambda line: self.hover in (line[4], line[5])):
             color = QColor(theme.STATUS.get({"none": "ok", "progress": "warning"}.get(
@@ -263,10 +264,11 @@ class ConnectionsCanvas(QWidget):
     def _channel_at(self, card, pos):
         if not self.channels_mode or pos.y() < card.rect.y() + HEAD_H:
             return None
-        i = int((pos.y() - card.rect.y() - HEAD_H) // CHANNEL_H)
+        i = int((pos.y() - card.rect.y() - HEAD_H) // CHANNEL_H)  # its channel rows, top down
         return card.channels[i] if 0 <= i < len(card.channels) else None
 
     def _line_at(self, pos):
+        # Check 41 points along each curve; the closest within 6 pixels wins.
         best, best_d = None, 6.0
         for line in self.lines:
             path = line[0]
@@ -288,16 +290,53 @@ class ConnectionsCanvas(QWidget):
         if hover != self.hover:
             self.hover = hover
             self.update()
-        line = None if card else self._line_at(pos)
+        self.setToolTip(self._tip_at(pos, card))
+
+    def _tip_at(self, pos, card):
+        """The hover text for what's under `pos`: a device card (or one of its channels), a
+        connection line, or a column's title; "" over nothing."""
+        if card:
+            return self._card_tip(card, self._channel_at(card, pos))
+        line = self._line_at(pos)
         if line:
             flow = self.model["flows"][line[1]]
             ch = line[2]
-            self.setToolTip("%s → %s%s" % (flow["tx_name"], flow["rx_name"], (
+            text = "%s → %s%s" % (flow["tx_name"], flow["rx_name"], (
                 "\n%s ← %s: %s" % (ch["rx"], ch["tx"], ch["status"])) if ch else
                 "\n%d channel%s" % (len(flow["channels"]), "" if len(flow["channels"]) == 1
-                                    else "s")))
-        else:
-            self.setToolTip("")
+                                    else "s"))
+            return text + "\nGreen: the audio flows; amber: a warning; red: it fails.\n" + (
+                "Click for the flow's details; right-click to disconnect." if ch else
+                "Click for the flow's details.")
+        if pos.y() < TITLE_H:
+            if MARGIN <= pos.x() <= MARGIN + CARD_W:
+                return "Talkers: the devices that send audio onto the network."
+            right_x = self.width() - MARGIN - CARD_W
+            if right_x <= pos.x() <= right_x + CARD_W:
+                return "Listeners: the devices that receive audio from the network."
+        return ""
+
+    def _card_tip(self, card, channel):
+        """A device card's hover text: what it is, what its two dots mean, and how to connect
+        (or, over one of its channels, how to connect that channel)."""
+        d = card.device
+        if channel:
+            if card.side == "tx":
+                return "%s %s\nDrag onto a listener's channel to connect them." % (
+                    d["name"], channel)
+            return "%s %s\nDrop a talker's channel here to connect them." % (d["name"],
+                                                                             channel)
+        about = " · ".join(x for x in (d.get("manufacturer"), d.get("model") or d.get("role"))
+                           if x)
+        lines = [d["name"] + (" (%s)" % about if about else ""),
+                 "Talker: it sends audio." if card.side == "tx" else
+                 "Listener: it receives audio.",
+                 "The two dots: on the primary network, on the secondary network (green: "
+                 "on it, grey: not).",
+                 "Click for its details." + (
+                     "" if self.channels_mode else
+                     " Pick Channels above to connect channels by dragging.")]
+        return "\n".join(lines)
 
     def leaveEvent(self, _event):
         if self.hover:
@@ -355,7 +394,8 @@ class ConnectionsPage(QWidget):
         self.canvas = ConnectionsCanvas()
         bar = PageBar()
         self.mode = Segmented((
-            ("Streams", "One line for each pair of devices"),
+            ("Streams", "One line for each pair of devices that has audio between them (a "
+                        "Dante flow, an AVB stream connection)"),
             ("Channels", "Every channel; drag a talker's channel onto a listener's to connect "
                          "them, right-click a line to disconnect")))
         self.mode.changed.connect(lambda i: self.canvas.set_channels_mode(i == 1))

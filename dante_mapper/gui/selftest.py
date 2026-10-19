@@ -22,6 +22,7 @@ from . import (logpage, mapview, offlinedialogs, routing, settingsdialog, theme,
 
 
 def _wait(app, condition, seconds):
+    """Let the app run until condition() is true (True) or the time is up (False)."""
     deadline = time.monotonic() + seconds
     while time.monotonic() < deadline:
         app.processEvents()
@@ -32,6 +33,7 @@ def _wait(app, condition, seconds):
 
 
 def _drawing_problems(win):
+    """What's wrong with the map as drawn: layout overlaps, devices missing, bad rows."""
     problems = layout.check(win.view.map.layout)
     rows = win.view.map.rows
     shown = {d["id"] for d in topology.network_model(win.model, win.network_view)["devices"]
@@ -616,8 +618,8 @@ def _try_card_width(app, win, report, png):
     widest = max(row.needed_width() for row in win.view.map.rows.values())
     report["card_width_fit"] = [L.NODE_W, round(widest)]
     if L.NODE_W < min(widest, 520):
-        problems.append("Card width Fit: cards %d wide, fullest row needs %d" % (L.NODE_W,
-                                                                               widest))
+        problems.append("Card width Fit: cards %d wide, fullest row needs %d"
+                        % (L.NODE_W, widest))
     win.grab().save(png.replace(".png", "-fit.png"))
     win.apply_prefs({"card_width": "standard"})
     app.processEvents()
@@ -805,8 +807,8 @@ def _try_settings(app, win, report, png):
     values = dialog.values()
     if not values["beta_routing"] or values["beta_bridge"] or \
             dialog.options()["cable_test"] != "off":
-        problems.append("Settings: Beta features %s" % str([values["beta_routing"],
-                                                        values["beta_bridge"]]))
+        problems.append("Settings: Beta features %s"
+                        % str([values["beta_routing"], values["beta_bridge"]]))
     dialog.beta.setChecked(False)
     if dialog.beta_routing.isEnabled() or dialog.cable.isEnabled():
         problems.append("Settings: with Beta off, changing devices could still be turned on")
@@ -894,8 +896,8 @@ def _try_offline(app, win, report, png):
     dialog.deleteLater()
     if not added or (added["name"], added.get("role"), added["tx_count"]) != (
             "CL5-1", "Console", 64):
-        return problems + ["Add Virtual Device: %s" % (added and (added["name"],
-                                                                   added.get("role")),)]
+        return problems + ["Add Virtual Device: %s"
+                           % (added and (added["name"], added.get("role")),)]
     win.design_dirty = True
     win.set_model(win.raw_model)
     app.processEvents()
@@ -983,8 +985,8 @@ def _try_errors_window(app, win, report):
     rows = box.count() if box else 0
     report["errors_window"] = rows
     if not box or not box.isVisible() or rows != len(win.model["issues"]):
-        problems.append("Errors window: %d rows for %d problems" % (rows,
-                                                                   len(win.model["issues"])))
+        problems.append("Errors window: %d rows for %d problems"
+                        % (rows, len(win.model["issues"])))
     elif not box.lines[0].startswith("Error"):
         problems.append("Errors window: errors aren't first")
     elif "it doesn't cross that link" not in box.list.toPlainText():
@@ -1026,6 +1028,7 @@ def _try_route_click(app, win, report):
     grid = win.routing_view.routing
 
     def find():
+        """The grid's (row, column) for AMP-FILL In 2 from FOH-CONSOLE L (None if not shown)."""
         row = next((i for i, (d, ch) in enumerate(grid.rows)
                     if grid.names.get(d) == "AMP-FILL" and ch == "In 2"), None)
         col = next((i for i, (d, ch) in enumerate(grid.cols)
@@ -1033,6 +1036,7 @@ def _try_route_click(app, win, report):
         return row, col
 
     def wait(want):
+        """Wait up to 5 s for that crosspoint to be routed (want True) or not."""
         deadline = time.monotonic() + 5
         while time.monotonic() < deadline:
             app.processEvents()
@@ -1111,10 +1115,12 @@ def _try_routing_file(app, win, report):
     fill = next(d for d in win.model["devices"] if d["name"] == "AMP-MAIN-L")
 
     def routed():
+        """Whether AMP-MAIN-L's In 1 receives anything now."""
         return any(f["rx"] == fill["id"] and any(c["rx"] == "In 1" for c in f["channels"])
                    for f in win.model["flows"])
 
     def wait(want):
+        """Wait up to 5 s for routed() to become want."""
         deadline = time.monotonic() + 5
         while time.monotonic() < deadline:
             app.processEvents()
@@ -1309,7 +1315,9 @@ def _try_switch_sections(app, win, report, png):
 def _try_menus(win, report):
     """The right-click menus: what's in them."""
     from PySide6.QtCore import QPoint
+
     def items(menu):
+        """The menu's items' text, separators left out."""
         return [a.text() for a in menu.actions() if a.text()]
     d = next(x for x in win.model["devices"] if x["name"] == "AMP-MAIN-L")
     device = items(win._device_menu(d["id"], QPoint(), show=False))
@@ -1345,6 +1353,7 @@ _OUT = []  # everything printed, also written next to the pictures (a windowed a
 
 
 def _say(text):
+    """Print a line of the report (and keep it in _OUT); no console is fine too."""
     _OUT.append(text)
     try:
         print(text, flush=True)
@@ -1373,6 +1382,8 @@ def _preview(widget, label):
 
 
 def run(app, options, png):
+    """Run every check, saving pictures next to png. The report's lines are kept in _OUT;
+    returns what the checks found (see the end of this function)."""
     del _OUT[:]
     # Never touch the real settings: use a throwaway place for them.
     QSettings.setDefaultFormat(QSettings.IniFormat)
@@ -1449,8 +1460,8 @@ def run(app, options, png):
         report["switch_ports"] = page.ports_model.rowCount()
         report["switch_vlans"] = page.vlans_model.rowCount()
         if report["switch_ports"] != len(foh["ports"]) or report["switch_vlans"] != 4:
-            problems.append("switch tab: %d ports, %d VLANs" % (report["switch_ports"],
-                                                               report["switch_vlans"]))
+            problems.append("switch tab: %d ports, %d VLANs"
+                            % (report["switch_ports"], report["switch_vlans"]))
         plate = page.faceplate
         report["faceplate"] = len(plate.ports)
         if len(plate.ports) != len(foh["ports"]):
@@ -1496,8 +1507,8 @@ def run(app, options, png):
     report["large_switch_ports"] = rows
     shown = table.viewport().height() >= sum(table.rowHeight(r) for r in range(rows))
     if rows != len(edge["ports"]) or not shown:
-        problems.append("switch tab: %d of %d ports, all shown: %s" % (rows, len(edge["ports"]),
-                                                                     shown))
+        problems.append("switch tab: %d of %d ports, all shown: %s"
+                        % (rows, len(edge["ports"]), shown))
     win.grab().save(png.replace(".png", "-large-switch.png"))
     win.tabs.setCurrentWidget(win.view)
     for dark in (False,):

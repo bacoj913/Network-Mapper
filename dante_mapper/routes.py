@@ -21,10 +21,12 @@ STREAM_OUT = re.compile(r"^Stream out (\d+)$")
 
 
 class RouteError(ValueError):
+    """A change that can't be made (the reason is the message, shown to the user)."""
     pass
 
 
 def _device(model, device_id):
+    """The device on the map with this id, or RouteError if it's gone."""
     device = next((d for d in model["devices"] if d["id"] == device_id), None)
     if not device:
         raise RouteError("that device isn't on the map any more")
@@ -74,11 +76,13 @@ def plan(model, rx_id, rx_channel, tx_id, tx_channel, on=True):
         if not tx.get("dante") or STREAM_OUT.match(tx_channel or ""):
             raise RouteError("a Dante channel takes a Dante transmit channel")
         action["tx_channel"] = tx_channel
+        # Dante names a device's own transmit channels "." (a loop-back on the same device).
         action["tx_device"] = "." if tx_id == rx_id else dante_name(tx)
     return action
 
 
 def _text(model, rx_id, rx_channel, tx_id, tx_channel, on):
+    """"RX-NAME 01 ← TX-NAME 02" (or "RX-NAME 01: cleared"): a change in words, for the log."""
     names = {d["id"]: d["name"] for d in model["devices"]}
     if on:
         return "%s %s ← %s %s" % (names.get(rx_id, rx_id), rx_channel,
@@ -121,6 +125,8 @@ def apply(model, action):
     model["flows"] = [f for f in model["flows"] if f["channels"]]
     if action["kind"] == "dante":
         channel = next(c for c in rx["rx_channels"] if c["name"] == rx_channel)
+        # Dante's own status codes: a channel taking one of the device's own transmit
+        # channels (".") is 0x0004, one from another device unicast, a cleared one 0x0000.
         if action["on"]:
             status = 0x0004 if action["tx_device"] == "." else arc.STATUS_UNICAST
             channel.update(tx_channel=action["tx_channel"], tx_device=action["tx_device"],
@@ -135,6 +141,7 @@ def apply(model, action):
     else:
         severity, label = "ok", "Connected"
         number = action["listener_uid"]
+    # Nothing to draw for a cleared channel, or one fed from its own device.
     if not action["on"] or action.get("tx_device") == ".":
         return
     tx = _device(model, action["tx_id"])
@@ -186,6 +193,8 @@ def snapshot(model, when=None):
 
 
 def _find(model, name, entity):
+    """The device a saved route names: by its AVB entity id first (it stays the same if the
+    device is renamed), else by its network name. None if it isn't on the map."""
     for d in model["devices"]:
         if entity and (d.get("avb") or {}).get("entity_id") == entity:
             return d

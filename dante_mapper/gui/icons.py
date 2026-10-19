@@ -109,5 +109,5 @@ def image_file(name, color, size=12):
         painter.setPen(QPen(QColor(color), 2.4, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
         painter.drawPath(_paths(name))
         painter.end()
-        pix.save(path)
+        pix.save(path)  # kept, so each icon is drawn only once per colour and size
     return path.replace("\\", "/")

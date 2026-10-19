@@ -484,10 +484,10 @@ class SwitchesPage(QWidget):
             sev = problems.get(index)
             if sev:
                 values[0].setIcon(_dot(theme.STATUS[sev]))
+                kind = {"error": "problem", "warning": "warning"}.get(sev, "note")
                 tip = values[0].toolTip()
-                values[0].setToolTip((tip + "\n" if tip else "") + "A %s about this port: see "
-                                     "Errors" % {"error": "problem", "warning": "warning"}.get(
-                                         sev, "note"))
+                values[0].setToolTip((tip + "\n" if tip else "")
+                                     + "A %s about this port: see Errors" % kind)
             if port.get("in_errors"):
                 values[10].setForeground(QColor(theme.STATUS["error"]))
                 values[10].setToolTip("Damaged packets received since the switch started: "

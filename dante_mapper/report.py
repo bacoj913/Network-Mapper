@@ -27,6 +27,7 @@ COLUMNS = {"Devices": ["Name", "Type", "Protocols", "Maker", "Model", "IP addres
 
 
 def _columns(headers, rows, wanted):
+    """Only the `wanted` columns of a table, in that order (all of them if `wanted` is None)."""
     if not wanted:
         return headers, rows
     keep = [headers.index(h) for h in wanted if h in headers]
@@ -52,6 +53,7 @@ def _table(headers, rows, colors=None, limit=None):
 
 
 def _leaders(model):
+    """"FOH-CONSOLE (PTPv1 _DFLT)": each clock leader and its domain, for the summary."""
     names = {d["id"]: d["name"] for d in model["devices"]}
     out = []
     for leader in (model.get("clock") or {}).get("leaders") or []:
@@ -63,6 +65,7 @@ def _leaders(model):
 
 
 def summary_rows(model):
+    """The summary at the top of the report: [(label, value)]."""
     devices = model["devices"]
     dante = sum(1 for d in devices if d.get("dante"))
     avb = sum(1 for d in devices if d.get("avb"))
@@ -81,16 +84,19 @@ def summary_rows(model):
 
 
 def _switch_rows(model):
+    """The switches table: (headers, rows, {row index: colour}), with a switch running hot or with a
+    weak fibre optic in amber."""
     rows, colors = [], {}
-    for i, sw in enumerate(sorted(model["switches"], key=lambda s: exports._natural(
-            s["name"]))):
+    for i, sw in enumerate(sorted(model["switches"],
+                                  key=lambda s: exports._natural(s["name"]))):
         info = sw.get("info") or {}
         health = sw.get("health") or {}
         temps = [s["value"] for s in health.get("sensors") or [] if s["kind"] == "temperature"]
         optics = [s for s in health.get("sensors") or [] if s["kind"] == "optic_rx"]
+        # Received light below -14 dBm is getting close to what most SFPs can still read.
         weak = [s for s in optics if s["value"] < -14]
-        rows.append([sw["name"], " ".join(x for x in (info.get("vendor"), info.get("model"))
-                                          if x), info.get("firmware") or "", sw.get("ip") or "",
+        maker_model = " ".join(x for x in (info.get("vendor"), info.get("model")) if x)
+        rows.append([sw["name"], maker_model, info.get("firmware") or "", sw.get("ip") or "",
                      info.get("uptime") or "",
                      "%d%%" % health["cpu"] if health.get("cpu") is not None else "",
                      "%g °C" % max(temps) if temps else "",
@@ -105,12 +111,13 @@ def _switch_rows(model):
 def html(model, title="Network Report", image="map.png", issues=None):
     """The report as HTML. `image`: the map picture's resource name (None: no picture);
     `issues`: the problems to list (the window's, with live ones), else the map's."""
-    when = time.strftime("%d %B %Y, %H:%M", time.localtime(model.get("generated") or
-                                                          time.time()))
+    when = time.strftime("%d %B %Y, %H:%M",
+                         time.localtime(model.get("generated") or time.time()))
     issues = list(issues if issues is not None else model.get("issues") or [])
     order = {"error": 0, "warning": 1}
     issues.sort(key=lambda i: order.get(i["severity"], 2))
     colors = {"error": "#c62828", "warning": "#b26b00"}
+    # Qt's HTML printing understands only simple CSS: plain tables and colours.
     parts = ["""<html><head><style>
         body { font-family: Helvetica, Arial, sans-serif; font-size: 9pt; color: #1b1f24; }
         h1 { font-size: 18pt; margin: 0; }
@@ -120,8 +127,8 @@ def html(model, title="Network Report", image="map.png", issues=None):
         table.t th { background: #e5e7eb; text-align: left; font-weight: bold; }
         table.t tr.odd td { background: #f5f6f8; }
         </style></head><body>"""]
-    parts.append("<h1>%s</h1><p class='muted'>%s · Network Mapper</p>" % (escape(title),
-                                                                          escape(when)))
+    parts.append("<h1>%s</h1><p class='muted'>%s · Network Mapper</p>" % (
+        escape(title), escape(when)))
     parts.append(_table(None, summary_rows(model)))
     if image:
         parts.append("<p><img src='%s' width='%d'></p>" % (image, 1000))

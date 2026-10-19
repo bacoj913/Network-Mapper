@@ -42,6 +42,7 @@ def ping(ip, count=4, timeout=6):
     else:
         command = ["ping", "-c", str(count), "-i", "0.2", "-W", "1" if sys.platform.startswith(
             "linux") else "1000", ip]
+    # On Windows, 0x08000000 (CREATE_NO_WINDOW) stops a console window flashing up.
     try:
         out = subprocess.run(command, capture_output=True, text=True, timeout=timeout,
                              **({"creationflags": 0x08000000} if sys.platform.startswith("win")

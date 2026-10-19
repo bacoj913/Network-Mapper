@@ -23,6 +23,7 @@ def ping_once(ip, timeout=1.5):
     if not ok:
         return None
     try:
+        # engine.ping says "1 of 1 answered · 0.4 ms average, ...": the time after the "·".
         return float(text.split("·")[1].split("ms")[0])
     except (IndexError, ValueError):
         return None
@@ -55,6 +56,7 @@ def demo_replies(model, rounds=KEEP):
     for d in model.get("devices", []):
         if not d.get("ips") or d["kind"] == "self":
             continue
+        # A steady time for each device, from its name: 0.2 to 1 ms.
         seed = zlib.crc32(d["name"].encode()) % 40
         ms = 0.2 + seed / 50
         if d["name"] == "RECORD-PC":
@@ -70,6 +72,7 @@ class Pinger:
     """Pings a list of addresses round after round, in a thread of its own, while on."""
 
     def __init__(self, ping=ping_once, interval=INTERVAL):
+        """Not pinging yet. `ping(ip)` gives milliseconds or None (tests pass a fake one)."""
         self.ping = ping
         self.interval = interval
         self.lock = threading.Lock()
@@ -91,6 +94,8 @@ class Pinger:
             self.wake.set()  # devices not pinged yet: a round now
 
     def start(self):
+        """Start the rounds in a background thread, the first one at once (does nothing if
+        running)."""
         if self.running:
             return
         self.running = True
@@ -98,10 +103,12 @@ class Pinger:
         threading.Thread(target=self._run, daemon=True).start()
 
     def stop(self):
+        """Stop after the round in progress."""
         self.running = False
         self.wake.set()
 
     def snapshot(self):
+        """A copy of every target's recent replies: {IP: [ms or None, ...]}."""
         with self.lock:
             return {ip: list(r) for ip, r in self.replies.items()}
 
@@ -119,6 +126,7 @@ class Pinger:
                     self.replies[ip] = (self.replies.get(ip, []) + [ms])[-KEEP:]
 
     def _safe_ping(self, ip):
+        """Ping one address; any failure counts as no reply. Skipped (None) once stopped."""
         if not self.running:
             return None
         try:
@@ -127,6 +135,8 @@ class Pinger:
             return None
 
     def _run(self):
+        """Round after round until stopped: the next one `interval` after this one started, or
+        sooner when wake is set (new devices to ping, or stopping)."""
         while self.running:
             self.wake.clear()
             started = time.monotonic()

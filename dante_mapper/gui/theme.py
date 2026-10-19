@@ -50,6 +50,7 @@ KEEP = ("error", "warning")  # left exactly as they are (outside colour-blind mo
 
 
 def luminance(color):
+    """A colour's relative luminance, 0 (black) to 1 (white), as WCAG defines it."""
     def channel(v):
         v /= 255
         return v / 12.92 if v <= 0.03928 else ((v + 0.055) / 1.055) ** 2.4
@@ -59,6 +60,7 @@ def luminance(color):
 
 
 def contrast(a, b):
+    """The WCAG contrast ratio of two colours: 1 (the same) to 21 (black on white)."""
     la, lb = sorted((luminance(a), luminance(b)), reverse=True)
     return (la + 0.05) / (lb + 0.05)
 
@@ -68,13 +70,13 @@ def readable(color, backgrounds, ratio=READABLE):
     read on every one of them; its hue stays."""
     c = QColor(color)
     dark = luminance(backgrounds[0]) < 0.2
-    h, s, l, _ = c.getHslF()
-    h = max(h, 0)
+    h, s, lightness, _ = c.getHslF()
+    h = max(h, 0)  # a grey has no hue (-1)
     for _ in range(100):
         if all(contrast(c, bg) >= ratio for bg in backgrounds):
             break
-        l = min(1, l + 0.01) if dark else max(0, l - 0.01)
-        c = QColor.fromHslF(h, s, l)
+        lightness = min(1, lightness + 0.01) if dark else max(0, lightness - 0.01)
+        c = QColor.fromHslF(h, s, lightness)
     return c.name()
 
 
@@ -82,7 +84,7 @@ def fitted(dark, colorblind):
     """The status colours for a theme, each readable on its backgrounds."""
     base = DARK if dark else LIGHT
     backgrounds = [base[k] for k in ("base", "window", "panel", "node_body", "node_head",
-                                           "row_hover", "row_related")]
+                                     "row_hover", "row_related")]
     source = COLORBLIND if colorblind else NORMAL
     return {k: v if k in KEEP and not colorblind else readable(v, backgrounds)
             for k, v in source.items()}
@@ -144,7 +146,8 @@ def draw_mark(p, center, radius, color):
         p.drawEllipse(center, radius, radius)
 
 
-set_mode(True)
+set_mode(True)  # the dark theme's colours until Settings says otherwise
+# Network gear's roles -> the colour key of their header bars.
 GEAR_COLORS = {"Router": "router", "Firewall": "router", "Switch": "switch",
                "Wi-Fi access point": "access_point", "Internet": "internet"}
 
@@ -155,12 +158,14 @@ def gear_color_key(role):
 
 
 def colors(dark):
+    """Every colour of a theme (its own and the status colours) as QColors, by key."""
     c = dict(DARK if dark else LIGHT)
     c.update(STATUS if dark == MODE["dark"] else fitted(dark, MODE["colorblind"]))
     return {k: QColor(v) for k, v in c.items()}
 
 
 def palette(dark):
+    """A QPalette in a theme's colours, for widgets the style sheet doesn't reach."""
     c = colors(dark)
     p = QPalette()
     p.setColor(QPalette.Window, c["window"])

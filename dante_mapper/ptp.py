@@ -19,14 +19,17 @@ from . import netif
 PTP_GROUP = "224.0.1.129"
 PTP_PORTS = (319, 320)
 
+# PTPv1 control field values, and PTPv2 messageType values.
 V1_SYNC = 0
 V1_DELAY_REQ = 1
 V1_FOLLOW_UP = 2
 V2_ANNOUNCE = 0xB
 V2_SYNC = 0x0
+V2_DELAY_REQ = 0x1
 
 
 def mac_str(raw):
+    """Six raw bytes as "aa:bb:cc:dd:ee:ff"."""
     return ":".join("%02x" % b for b in raw)
 
 
@@ -41,8 +44,12 @@ def parse(packet):
     """Describe a PTP packet as a dict, or None if it isn't one we understand."""
     if len(packet) < 34:
         return None
+    # v1 starts with a 16-bit versionPTP (so byte 0 is 0, byte 1 is 1); v2 keeps versionPTP
+    # in the low nibble of byte 1 and the message type in the low nibble of byte 0.
     version = packet[1] & 0x0F
     if packet[0] == 0 and version == 1 and len(packet) >= 40:
+        # v1 header (IEEE 1588-2002): subdomain name at 4-20, source UUID at 22-28 and the
+        # control field at 32.
         subdomain = packet[4:20].split(b"\x00", 1)[0].decode("ascii", "replace")
         control = packet[32]
         msg = {
@@ -52,6 +59,7 @@ def parse(packet):
             "source": mac_str(packet[22:28]),
         }
         if control == V1_SYNC and len(packet) >= 124:
+            # The v1 Sync body carries the grandmaster's and parent's details.
             msg.update({
                 "grandmaster": mac_str(packet[54:60]),
                 "stratum": packet[67],
@@ -73,6 +81,9 @@ def parse(packet):
             "source": clock_identity_to_mac(packet[20:28]),
         }
         if message_type == V2_ANNOUNCE and len(packet) >= 64:
+            # Announce body (IEEE 1588-2008 §13.5) after the 34-byte header and 10-byte
+            # origin timestamp: UTC offset, priority1, clock quality, priority2, grandmaster
+            # identity, steps removed.
             gm = packet[53:61]
             msg.update({
                 "grandmaster_identity": gm.hex(),
@@ -94,13 +105,16 @@ class ClockMap:
         self.followers = {}  # mac/identity -> {"domain": .., "version": ..}
 
     def add(self, msg, source_ip=None):
+        """Note one parsed PTP message: a Sync (v1) or Announce (v2) records a leader; a
+        Delay_Req records a follower."""
         if msg is None:
             return
         if msg["version"] == 1:
             key = "v1:" + (msg["subdomain"] or "_DFLT")
             if msg["control"] == V1_SYNC and "grandmaster" in msg:
                 leader = self.leaders.setdefault(key + ":" + msg["source"], {
-                    "version": 1, "domain": msg["subdomain"], "mac": msg["source"], "ip": source_ip,
+                    "version": 1, "domain": msg["subdomain"], "mac": msg["source"],
+                    "ip": source_ip,
                 })
                 leader.update({
                     "grandmaster": msg["grandmaster"],
@@ -127,11 +141,12 @@ class ClockMap:
                     "clock_class": msg["clock_class"],
                     "steps_removed": msg["steps_removed"],
                 })
-            elif msg["message_type"] == 1 and msg["source"]:  # Delay_Req
+            elif msg["message_type"] == V2_DELAY_REQ and msg["source"]:
                 self.followers[msg["source"]] = {"version": 2, "domain": msg["domain"],
                                                  "ip": source_ip}
 
     def summary(self):
+        """{"leaders": [...], "followers": {mac: ...}}."""
         return {"leaders": list(self.leaders.values()), "followers": self.followers}
 
 

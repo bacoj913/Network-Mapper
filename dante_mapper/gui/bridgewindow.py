@@ -16,19 +16,25 @@ from .. import bridge as B
 from ..bridge import aes67, milan
 from . import theme
 
+# Each readiness state's mark in the checklist, and the colour (theme.STATUS) it's drawn in.
 MARKS = {"ok": ("●", "ok"), "warning": ("●", "warning"), "blocked": ("✕", "error"),
          "todo": ("○", "other")}
 
 
 class BridgeWindow(QDialog):
+    """The bridge's window: its settings on the left; readiness, channels and what it will
+    announce in tabs on the right; Start (off until it's ready) at the bottom."""
+
     changed = Signal(dict)  # the settings, to keep
 
     def __init__(self, parent=None):
+        """Build the window; show_config() and set_network() fill it."""
         super().__init__(parent, Qt.Window)
         self.setWindowTitle("Dante ↔ Milan Bridge (Beta)")
         self.resize(820, 600)
         self.model = None
         self.allow_changes = False
+        # Placeholders until set_network() says this computer's real address.
         self.computer = {"ip": "192.168.10.99", "mac": "02:00:00:00:00:01"}
         intro = QLabel("Connects Dante and Milan / AVB devices through this computer: Dante "
                        "devices in AES67 mode on one side, Milan streams on the other. "
@@ -45,6 +51,19 @@ class BridgeWindow(QDialog):
             box.setSingleStep(B.config.CHANNELS_PER_STREAM)
             box.setSuffix(" channels")
         self.multicast = QLineEdit()
+        self.name.setToolTip("The name the bridge shows as on both networks: in Dante "
+                             "Controller and in Milan / AVB controllers")
+        self.rate.setToolTip("The sample rate both sides run at; every bridged device must use "
+                             "it too")
+        self.to_milan.setToolTip("How many Dante channels to pass to Milan, in streams of %d "
+                                 "(up to %d)" % (B.config.CHANNELS_PER_STREAM,
+                                                 B.config.MAX_CHANNELS))
+        self.to_dante.setToolTip("How many Milan channels to pass to Dante, in streams of %d "
+                                 "(up to %d)" % (B.config.CHANNELS_PER_STREAM,
+                                                 B.config.MAX_CHANNELS))
+        self.multicast.setToolTip("The multicast address of the first AES67 stream sent to "
+                                  "Dante (in 239.69.x.x, Dante's AES67 range); each further "
+                                  "stream takes the next address")
         form = QFormLayout()
         form.addRow("Bridge name", self.name)
         form.addRow("Sample rate", self.rate)
@@ -57,23 +76,40 @@ class BridgeWindow(QDialog):
             box.valueChanged.connect(self._edited)
         self.rate.currentIndexChanged.connect(self._edited)
         self.checklist = QTextBrowser()
+        self.checklist.setToolTip("What the bridge needs before it can start. ● green: ready; "
+                                  "● amber: worth a look; ✕ red: to put right; ○ grey: still "
+                                  "to be built")
         self.channels = QTableWidget(0, 3)
         self.channels.setHorizontalHeaderLabels(["Channel", "From", "To"])
+        for column, tip in enumerate((
+                "Which way the channel goes, and its number on the bridge",
+                "Where its audio comes from: a Dante (AES67) or Milan stream's channel",
+                "Where it goes: a Milan or Dante (AES67) stream's channel")):
+            self.channels.horizontalHeaderItem(column).setToolTip(tip)
         self.channels.verticalHeader().hide()
         self.channels.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
         self.channels.setEditTriggers(QTableWidget.NoEditTriggers)
         self.announce = QTextBrowser()
+        self.announce.setToolTip("What the bridge will tell each network about itself: SDP "
+                                 "stream descriptions over SAP for Dante, an AVB entity for "
+                                 "Milan")
         self.tabs = QTabWidget()
         self.tabs.setDocumentMode(True)
         self.tabs.addTab(self.checklist, "Readiness")
         self.tabs.addTab(self.channels, "Channels")
         self.tabs.addTab(self.announce, "What It Announces")
+        for index, tip in enumerate(("What the bridge needs before it can start",
+                                     "Every channel the bridge carries, each way",
+                                     "The stream descriptions it will send each network")):
+            self.tabs.setTabToolTip(index, tip)
         self.start = QPushButton("Start Bridge")
         self.start.setEnabled(False)
+        self.start.setToolTip("Start bridging (off until everything in Readiness is ready)")
         self.start.clicked.connect(self._start)
         self.status = QLabel()
         self.status.setWordWrap(True)
         close = QPushButton("Close")
+        close.setToolTip("Close this window; the bridge's settings are kept")
         close.clicked.connect(self.close)
         bottom = QHBoxLayout()
         bottom.addWidget(self.status, 1)
@@ -97,6 +133,7 @@ class BridgeWindow(QDialog):
     # --- filling -----------------------------------------------------------------------------
 
     def show_config(self, config):
+        """Show these bridge settings (a dict, as kept) without counting it as an edit."""
         self.bridge = B.Bridge(config)
         c = self.bridge.config
         for widget in (self.name, self.rate, self.to_milan, self.to_dante, self.multicast):
@@ -111,6 +148,8 @@ class BridgeWindow(QDialog):
         self.refresh()
 
     def set_network(self, model, allow_changes, computer=None):
+        """Check against this scan; allow_changes is whether Beta lets the app change devices,
+        and computer this computer's {"ip", "mac"}."""
         self.model = model
         self.allow_changes = allow_changes
         if computer:
@@ -118,16 +157,20 @@ class BridgeWindow(QDialog):
         self.refresh()
 
     def config(self):
+        """The settings as they are in the window, as a BridgeConfig."""
         return B.BridgeConfig(name=self.name.text(), rate=self.rate.currentData(),
                               to_milan=self.to_milan.value(), to_dante=self.to_dante.value(),
                               multicast=self.multicast.text())
 
     def _edited(self, *_args):
+        """A setting changed: rebuild the bridge from the window, pass it on to keep, and
+        recheck."""
         self.bridge = B.Bridge(self.config())
         self.changed.emit(self.bridge.config.to_dict())
         self.refresh()
 
     def refresh(self):
+        """Recheck readiness and refill every tab, the status line and Start."""
         results = self.bridge.check(self.model, self.allow_changes)
         self.results = results
         rows = []
@@ -151,7 +194,8 @@ class BridgeWindow(QDialog):
         cmap = self.bridge.config.channel_map()
         self.channels.setRowCount(len(cmap))
         for row, (direction, n, source, target) in enumerate(cmap):
-            label = "%s %d" % ("Dante → Milan" if direction == "to_milan" else "Milan → Dante", n)
+            way = "Dante → Milan" if direction == "to_milan" else "Milan → Dante"
+            label = "%s %d" % (way, n)
             for col, text in enumerate((label, source, target)):
                 self.channels.setItem(row, col, QTableWidgetItem(text))
         # What it will announce.
@@ -175,11 +219,13 @@ class BridgeWindow(QDialog):
         mac = (leaders[0].get("grandmaster") or leaders[0].get("mac")) if leaders else None
         if not mac:
             return "00-00-00-FF-FE-00-00-00"
+        # A MAC becomes an EUI-64 clock identity with FF-FE in the middle.
         raw = mac.replace(":", "").replace("-", "")
         eui = raw[:6] + "fffe" + raw[6:] if len(raw) == 12 else raw
         return "-".join(eui[i:i + 2] for i in range(0, 16, 2)).upper()
 
     def _start(self):
+        """Start the bridge, or say why it can't yet."""
         try:
             self.bridge.start(self.model, self.allow_changes)
         except B.BridgeNotReady as err:

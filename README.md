@@ -935,7 +935,7 @@ Every problem shows in Errors, in the device's status, and in the Log.
 - More than one Dante clock leader in the same PTP domain.
 - AVB devices following different gPTP grandmasters (a gPTP island: a non-AVB switch or link).
 - Devices at a different sample rate from the rest.
-- An AVB / Milan device's media clock unlocked.
+- Media clocks not locked (on the Clock page, in red).
 
 **Links and ports**
 
