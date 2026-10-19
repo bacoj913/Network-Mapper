@@ -43,7 +43,8 @@ _NAMES = [
                    r"thermostat|plug)([^a-z]|$)"),
     ("TV / streaming", r"(^|[^a-z])(tv|appletv|apple-?tv|roku|chromecast|firetv|fire-?tv|"
                        r"shield|bravia|webos|tizen|vizio|amzn\S*)([^a-z]|$)"),
-    ("Speaker", r"(^|[^a-z])(sonos|bose|airplay|speaker|soundbar)([^a-z]|$)"),
+    ("Speaker", r"(^|[^a-z])(sonos|bose|speaker|soundbar)([^a-z]|$)"),
+    ("AirPlay receiver", r"(^|[^a-z])(airplay)([^a-z]|$)"),
     ("Phone / tablet", r"(^|[^a-z])(iphone|ipad|android|pixel|galaxy|oneplus|watch)"
                        r"([^a-z]|$)"),
     ("Computer", r"(^|[^a-z])(macbook\S*|imac|mac-?mini|mac-?pro|mac-?studio|desktop|laptop|"
@@ -58,8 +59,10 @@ _SERVICES = [
                     "_homekit", "_myq")),
     ("TV / streaming", ("_googlecast", "_androidtvremote", "_androidtvremote2", "_amzn-wplay",
                         "_viziocast", "_roku")),
-    ("Speaker", ("_sonos", "_spotify-connect", "_raop")),
+    ("Speaker", ("_sonos",)),
     ("Computer", ("_smb", "_ssh", "_sftp-ssh", "_workstation", "_rfb", "_companion-link")),
+    # AirPlay alone (a receiver, an AV amp, a smart TV): after Computer, as Macs offer it too.
+    ("AirPlay receiver", ("_raop", "_airplay")),
 ]
 
 # (role, regular expression on the maker's name from the MAC address)
