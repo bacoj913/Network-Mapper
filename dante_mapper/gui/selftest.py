@@ -567,6 +567,19 @@ def _try_overlays(app, win, report, png):
         problems.append("Map Overlays: turned off, still shown")
     for act in (win.act_traffic, win.act_cable):
         act.setChecked(True)
+    # Ping Times: off until turned on; the demo's made-up replies, AMP-FILL dropping some.
+    if foh.ping:
+        problems.append("Ping Times: shown while off")
+    win.act_ping.setChecked(True)
+    app.processEvents()
+    report["pings"] = [foh.ping, fill.ping]
+    if not foh.ping or foh.ping[1] or not fill.ping or "lost" not in fill.ping[0]:
+        problems.append("Ping Times: FOH-CONSOLE %s, AMP-FILL %s" % (foh.ping, fill.ping))
+    win.grab().save(png.replace(".png", "-pings.png"))
+    win.act_ping.setChecked(False)
+    app.processEvents()
+    if foh.ping:
+        problems.append("Ping Times: still shown after turning it off")
     # A link nearly full turns red.
     win.take_rates({sw["ip"]: {"9": [9.5e8, 9.5e8]} for sw in win.model["switches"]
                     if sw["name"] == "SW-FOH"})

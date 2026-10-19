@@ -32,6 +32,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QButtonGroup, QD
                                QToolButton, QVBoxLayout, QWidget)
 
 from .. import (__version__, engine, eventlog, exports, layout as L, logins, netif, offline,
+                pinger,
                routes, topology)
 from . import (bridgewindow, clockpage, connections, errorswindow, icons, logpage, mapview,
                offlinedialogs, routing, settingsdialog, sidebar, switches, theme)
@@ -547,7 +548,13 @@ class MainWindow(QMainWindow):
                                 "Switch links turn amber past half full, red past 80%")
         self.act_cable = overlay("Cable Lengths", "overlay_cable", True,
                                  "Each device's cable, from the switches' cable tests (Beta)")
+        self.act_ping = overlay("Ping Times", "overlay_ping", False,
+                                "Each device's response time and lost replies: one small ping "
+                                "per device every 10 s, while this is on (ping can't see "
+                                "traffic: that's the switches' counters)")
         self.rates = {}  # switch id -> {port: [in, out]}: the latest traffic
+        self.pinger = pinger.Pinger()
+        self.pings = {}  # device id -> (text, level): the latest ping times
         self.act_dark = a("Dark Theme", self._toggle_theme, checkable=True, checked=self.dark)
         self.act_vibrant = a("Vibrant Colours", self.set_vibrant, checkable=True,
                              checked=self.vibrant,
@@ -669,7 +676,8 @@ class MainWindow(QMainWindow):
             m.addAction(act)
         m.addSeparator()
         overlays = m.addMenu("Map Overlays")
-        for act in (self.act_traffic, self.act_load, self.act_cable, self.act_labels):
+        for act in (self.act_traffic, self.act_load, self.act_ping, self.act_cable,
+                    self.act_labels):
             overlays.addAction(act)
         for act in (self.act_audio, self.act_dark, self.act_vibrant):
             m.addAction(act)
@@ -1024,6 +1032,7 @@ class MainWindow(QMainWindow):
                 QTimer.singleShot(0, self._compare_design)
         self.take_events(status.get("events") or [])
         self.take_rates(status.get("rates") or {})
+        self._take_pings()
 
     # --- network card and connection (bottom left) ------------------------------------------
 
@@ -1117,8 +1126,9 @@ class MainWindow(QMainWindow):
 
     def _overlays_changed(self, *_args):
         for key, act in (("overlay_traffic", self.act_traffic), ("overlay_load", self.act_load),
-                         ("overlay_cable", self.act_cable)):
+                         ("overlay_cable", self.act_cable), ("overlay_ping", self.act_ping)):
             self.settings.setValue(key, act.isChecked())
+        self._ping_targets()
         self._apply_overlays()
         if self.prefs.get("card_width") == "fit" and self.model and self._fit_cards():
             self._redraw()  # the rows need another width now
@@ -1138,7 +1148,44 @@ class MainWindow(QMainWindow):
         if hasattr(scene, "set_overlays"):  # (the map style draws them)
             scene.set_overlays(self.rates, self.act_traffic.isChecked(),
                                self.act_load.isChecked(),
-                               self.act_cable.isChecked() and bool(self.prefs.get("beta")))
+                               self.act_cable.isChecked() and bool(self.prefs.get("beta")),
+                               self.pings if self.act_ping.isChecked() else None)
+
+    def _ping_targets(self):
+        """Ping Times on: ping the map's devices (the demo's are made up); off: stop."""
+        live = self.act_ping.isChecked() and self.model and not self.offline_mode and \
+            not self.source and not self.options.get("demo")
+        if live:
+            self.pinger.watch([_main_ip(d) for d in self.model["devices"]
+                               if d.get("ips") and d["kind"] != "self"])
+            self.pinger.start()
+        else:
+            self.pinger.stop()
+        if not self.act_ping.isChecked():
+            self.pings = {}
+        self._take_pings()
+
+    def _take_pings(self):
+        """The latest ping times onto the map (every poll, while Ping Times is on)."""
+        if not self.act_ping.isChecked() or not self.model:
+            return
+        if self.options.get("demo"):
+            replies = pinger.demo_replies(self.model)
+        elif self.offline_mode or self.source:
+            replies = {}
+        else:
+            replies = self.pinger.snapshot()
+        pings = {}
+        for d in self.model["devices"]:
+            ip = _main_ip(d) if d.get("ips") else None
+            if ip in replies and replies[ip]:
+                ms, loss, _ = pinger.summary(replies[ip])
+                pings[d["id"]] = pinger.text(ms, loss)
+        if pings != self.pings:
+            self.pings = pings
+            self._apply_overlays()
+            if self.prefs.get("card_width") == "fit" and self._fit_cards():
+                self._redraw()
 
     def take_events(self, events):
         """Events heard since the last ones (in the order they happened): into the Log; a
@@ -1177,6 +1224,7 @@ class MainWindow(QMainWindow):
             self._group_now = self.group_ids(self.group)
         self._redraw(fit=self.first_fit)
         self.first_fit = False
+        self._ping_targets()  # the devices to ping, as the map has them now
         self._fill_devices()
         self._fill_flows()
         self.switches_page.show_model(self.model, self.colors)
@@ -3015,6 +3063,7 @@ class MainWindow(QMainWindow):
                                                                              __version__))
 
     def closeEvent(self, event):
+        self.pinger.stop()
         self.settings.setValue("geometry", self.saveGeometry())
         self.settings.setValue("windowState", self.saveState(STATE_VERSION))
         if self.engine:
