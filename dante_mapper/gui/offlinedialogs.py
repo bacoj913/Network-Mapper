@@ -1,5 +1,5 @@
-"""Offline mode's dialogs: adding a virtual device to a design, and comparing the design with
-the network when going back online."""
+"""The offline-mode dialogs: adding a virtual device to a design, and comparing the design
+with the network when going online."""
 
 import html
 
@@ -10,7 +10,7 @@ from PySide6.QtWidgets import (QComboBox, QDialog, QDialogButtonBox, QFormLayout
 from .. import offline
 from ..layout import natural_key
 
-# Common gear, to fill in the maker, model, protocol and channel counts at once (all editable).
+# Common devices, to fill in the maker, model, protocol and channel counts (all editable).
 # (name, maker, model, protocol, transmit, receive)
 PRESETS = [
     ("Yamaha CL5 (console)", "Yamaha", "CL5", "Dante", 64, 64),
@@ -29,7 +29,7 @@ PRESETS = [
     ("Meyer Sound Galaxy 816 (Milan processor)", "Meyer Sound", "GALAXY 816", "Milan", 2, 1),
     ("MOTU 8A (AVB interface)", "MOTU", "8A", "AVB", 1, 1),
 ]
-# The Maker list: the presets' makers and other common ones (any other can be typed in).
+# The Maker list: the presets' makers and other common ones (any other can be entered).
 MAKERS = sorted({p[1] for p in PRESETS} | {
     "Allen & Heath", "DiGiCo", "Midas", "Avid", "Sennheiser", "Powersoft", "Lab.gruppen",
     "QSC", "Biamp", "Riedel", "Clear-Com", "PreSonus", "RME", "Adamson", "Audio-Technica"},
@@ -37,10 +37,10 @@ MAKERS = sorted({p[1] for p in PRESETS} | {
 
 
 class AddDeviceDialog(QDialog):
-    """A virtual device: what it is, how many channels (or streams), and where it plugs in."""
+    """A virtual device: its kind, its channel (or stream) counts, and where it is connected."""
 
     def __init__(self, model, switch=None, parent=None):
-        """Build the form for the design in model; switch, if given, is the switch picked."""
+        """Build the form for the design in model; switch, if given, is the selected switch."""
         super().__init__(parent)
         self.setWindowTitle("Add Virtual Device")
         self.setMinimumWidth(440)
@@ -67,7 +67,7 @@ class AddDeviceDialog(QDialog):
         self.tx.setValue(2)
         self.rx.setValue(2)
         self.switch = QComboBox()
-        self.switch.addItem("Not on a switch yet", None)
+        self.switch.addItem("Not connected", None)
         for s in sorted(model["switches"], key=lambda s: natural_key(s["name"])):
             self.switch.addItem(s["name"], s["id"])
         if switch:
@@ -98,12 +98,12 @@ class AddDeviceDialog(QDialog):
         box.addLayout(form)
         box.addWidget(self.error)
         box.addWidget(buttons)
-        self.device = None  # the device added, once Add works
+        self.device = None  # the device added, once Add succeeds
         self._protocol(self.protocol.currentText())
         self._switch()
 
     def _free_name(self, base):
-        """The first name base-1, base-2, … that no device in the design has yet."""
+        """The first name base-1, base-2, … that no device in the design uses yet."""
         taken = {d["name"].lower() for d in self.model["devices"]}
         n = 1
         while "%s-%d" % (base.lower(), n) in taken:
@@ -111,7 +111,7 @@ class AddDeviceDialog(QDialog):
         return "%s-%d" % (base, n)
 
     def _preset(self, index):
-        """A preset picked: fill in its details (and name it after its model, if not named)."""
+        """A preset chosen: fill in its details (and name the device after its model)."""
         if index <= 0:
             return
         _, maker, model, protocol, tx, rx = PRESETS[index - 1]
@@ -124,17 +124,17 @@ class AddDeviceDialog(QDialog):
             self.name.setText(self._free_name(model.upper().replace(" ", "-")))
 
     def _protocol(self, protocol):
-        """Label the counts as Dante channels, or as AVB / Milan streams."""
+        """Label the counts as Dante channels, or as Milan / AVB streams."""
         dante = protocol == "Dante"
         self.tx_label.setText("Transmit channels" if dante else "Stream outputs (talker)")
         self.rx_label.setText("Receive channels" if dante else "Stream inputs (listener)")
 
     def _switch(self, *_args):
-        """A port only means something with a switch picked."""
+        """A port applies only when a switch is selected."""
         self.port.setEnabled(self.switch.currentData() is not None)
 
     def _add(self):
-        """Add the device to the design and close, or show why it can't be added."""
+        """Add the device to the design and close, or show why it cannot be added."""
         try:
             self.device = offline.add_device(
                 self.model, self.name.text(), self.protocol.currentText(),
@@ -149,11 +149,11 @@ class AddDeviceDialog(QDialog):
 
 
 class CompareDialog(QDialog):
-    """Back online: the design beside the network, and a button to send the design's routing."""
+    """Going online: the design compared with the network, and a button to apply its routing."""
 
     def __init__(self, result, name, parent=None, allowed=True):
         """Show offline.compare's result for the design called name; allowed is whether Beta
-        lets the app change routing."""
+        permits the app to change routing."""
         super().__init__(parent)
         self.setWindowTitle("Design and Network")
         self.setMinimumSize(560, 340)
@@ -161,13 +161,13 @@ class CompareDialog(QDialog):
         self.choice = None
         text = QTextBrowser()
         lines = offline.summary(result)
-        text.setHtml("<p>%s, compared with the network as scanned now:</p><ul>%s</ul>" % (
+        text.setHtml("<p>%s compared with the current network scan:</p><ul>%s</ul>" % (
             html.escape(name), "".join("<li>%s</li>" % html.escape(line) for line in lines)))
         apply = QPushButton("Apply Design Routing")
         apply.setDefault(True)
         apply.setEnabled(bool(result["routing"]) and allowed)
         if not allowed:
-            apply.setToolTip("Turn on in Settings → Beta → Routing")
+            apply.setToolTip("Enable in Settings → Beta → Routing")
         apply.clicked.connect(lambda: self._done("apply"))
         back = QPushButton("Return to Design")
         back.clicked.connect(lambda: self._done("back"))
@@ -182,6 +182,6 @@ class CompareDialog(QDialog):
         box.addWidget(buttons, 0, Qt.AlignRight)
 
     def _done(self, choice):
-        """Close, remembering what was chosen ("apply", "back" or "keep")."""
+        """Close, remembering the choice ("apply", "back" or "keep")."""
         self.choice = choice
         self.accept() if choice == "apply" else self.reject()

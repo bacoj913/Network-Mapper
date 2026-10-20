@@ -1,5 +1,5 @@
-"""Small pieces the pages share: the thin bar over a page, its segmented control, and what a
-page shows when it has nothing to show."""
+"""Small components shared by the pages: the narrow bar above a page, its segmented control,
+and the empty state a page shows when it has no content."""
 
 from PySide6.QtCore import QEvent, QObject, Qt, QTimer, Signal
 from PySide6.QtWidgets import (QButtonGroup, QHBoxLayout, QLabel, QToolButton, QVBoxLayout,
@@ -7,8 +7,8 @@ from PySide6.QtWidgets import (QButtonGroup, QHBoxLayout, QLabel, QToolButton, Q
 
 
 class PageBar(QWidget):
-    """A thin strip over a page for its few controls (styled by theme.stylesheet as
-    #pagebar): no headline text, so the page itself stays what you see."""
+    """A narrow strip above a page for its few controls (styled by theme.stylesheet as
+    #pagebar): it has no title text, so that the page's content remains the focus."""
 
     def __init__(self):
         """An empty bar; add the controls to self.row."""
@@ -21,12 +21,12 @@ class PageBar(QWidget):
 
 
 class Segmented(QWidget):
-    """A small segmented control: one of a few choices. `changed(index)` when one is picked."""
+    """A small segmented control for one of a few choices; emits `changed(index)` on a choice."""
 
     changed = Signal(int)
 
     def __init__(self, choices, current=0):
-        """A button per (text, tooltip) in choices, the one at `current` picked."""
+        """A button per (text, tooltip) in choices, with the one at `current` selected."""
         super().__init__()
         row = QHBoxLayout(self)
         row.setContentsMargins(0, 0, 0, 0)
@@ -51,10 +51,10 @@ class Segmented(QWidget):
 
 
 class EmptyState(QWidget):
-    """A page with nothing on it: what would be here, and why it isn't, in the middle."""
+    """An empty page: what would appear here, and why it does not, centred."""
 
     def __init__(self, title, detail=""):
-        """A headline, and a quieter line or two of detail under it."""
+        """A title, and a line or two of secondary detail below it."""
         super().__init__()
         box = QVBoxLayout(self)
         box.addStretch(2)
@@ -65,7 +65,7 @@ class EmptyState(QWidget):
         self.detail.setObjectName("emptyDetail")
         self.detail.setAlignment(Qt.AlignCenter)
         self.detail.setWordWrap(True)
-        self.detail.setFixedWidth(420)  # wraps to a few even lines
+        self.detail.setFixedWidth(420)  # wraps to a few lines of even length
         box.addWidget(self.title)
         box.addSpacing(6)
         box.addWidget(self.detail, 0, Qt.AlignHCenter)
@@ -74,30 +74,31 @@ class EmptyState(QWidget):
 
     def _fit(self):
         """Give the detail the height its wrapped lines need."""
-        # A wrapped label in an aligned layout item isn't given the height its lines need.
+        # A wrapped label in an aligned layout item is not given the height its lines need.
         self.detail.setFixedHeight(self.detail.heightForWidth(self.detail.width()) + 2)
 
     def changeEvent(self, event):
-        """Refit when the text size or theme changes."""
+        """Fit again when the text size or theme changes."""
         super().changeEvent(event)
         if event.type() in (QEvent.FontChange, QEvent.StyleChange):
             self._fit()
 
     def showEvent(self, event):
-        """Refit once shown, when the label has its real font."""
+        """Fit again once shown, when the label has its actual font."""
         super().showEvent(event)
         self._fit()
 
 
 class Blinker(QObject):
-    """One beat for every error and warning light in the app, so they all flash together:
-    `tick(on)` every 0.6 s. Lights draw full when on, dimmed when off."""
+    """A single beat for every error and warning light in the app, so that they all flash
+    together: `tick(on)` every 0.6 s. Lights are drawn at full strength when on, dimmed when
+    off."""
 
     tick = Signal(bool)
     _one = None
 
     def __init__(self):
-        """Start beating; use shared() rather than making another."""
+        """Start the beat; use shared() instead of creating another instance."""
         super().__init__()
         self.on = True
         self.timer = QTimer(self)
@@ -105,12 +106,12 @@ class Blinker(QObject):
         self.timer.start(600)
 
     def _beat(self):
-        """Flip the lights on or off, everywhere at once."""
+        """Switch the lights on or off, everywhere at once."""
         self.on = not self.on
         self.tick.emit(self.on)
 
     def set_enabled(self, enabled):
-        """Settings > Appearance > Flash error and warning lights: off, every light stays on."""
+        """Settings → Appearance → Flash error and warning lights: when off, lights stay lit."""
         if enabled and not self.timer.isActive():
             self.timer.start(600)
         elif not enabled and self.timer.isActive():
@@ -120,19 +121,19 @@ class Blinker(QObject):
 
     @classmethod
     def shared(cls):
-        """The one Blinker the whole app shares, made the first time it's asked for."""
+        """The single Blinker the whole app shares, created when first requested."""
         if cls._one is None:
             cls._one = cls()
         return cls._one
 
 
 def empty_model(model):
-    """Empty a QStandardItemModel safely. Its clear() deletes the items in C++ behind PySide's
-    back: the Python wrappers of items outlive them, and a later object at the same address (a
-    map line, say) can come back as one of them. That goes for the header items too, once
-    anything has read one (horizontalHeaderItem gives it a wrapper the model keeps alive).
-    Taking the rows and the headers out hands every item back to Python, which deletes them
-    properly; clear() then has nothing left to delete."""
+    """Empty a QStandardItemModel safely. Its clear() deletes the items in C++ without
+    PySide's knowledge: the Python wrappers of the items outlive them, and a later object at the
+    same address (a map line, for example) can be returned as one of them. The same applies to
+    header items once anything has read one (horizontalHeaderItem gives it a wrapper that the
+    model keeps alive). Taking the rows and headers out returns every item to Python, which
+    deletes them correctly; clear() then has nothing left to delete."""
     while model.rowCount():
         model.takeRow(model.rowCount() - 1)
     for column in range(model.columnCount()):
@@ -143,10 +144,10 @@ def empty_model(model):
 
 
 def short_issue(text, name=None):
-    """A problem in a few words, for a tooltip: its first sentence, without a long list in
-    brackets, and without the device's own name in front when the tooltip is already that
-    device's. "FOH-CONSOLE sends 6 unicast flows (AMP-MAIN-L, …). A multicast flow would…"
-    becomes "Sends 6 unicast flows"."""
+    """An issue in a few words, for a tooltip: its first sentence, without a long list in
+    parentheses, and without the device's own name at the start when the tooltip already
+    belongs to that device. "FOH-CONSOLE sends 6 unicast flows (AMP-MAIN-L, …). A multicast
+    flow would…" becomes "Sends 6 unicast flows"."""
     import re
     text = str(text).split(". ")[0].rstrip(".")
     text = re.sub(r"\s*\([^)]{25,}\)", "", text)
@@ -157,8 +158,8 @@ def short_issue(text, name=None):
 
 
 def issue_lines(issues, colors=None, short_for=None):
-    """A device's problems for a tooltip: each on its own line, in its colour. With
-    `short_for` (the device's name), each in a few words (short_issue)."""
+    """A device's issues for a tooltip: each on its own line, in its colour. With `short_for`
+    (the device's name), each is shortened to a few words (short_issue)."""
     from . import theme
     lines = []
     for issue in issues:

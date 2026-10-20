@@ -1,6 +1,6 @@
-"""Network Tools' results (the Network Tools menu, a device's right-click menu): ping,
-traceroute, look up and trace path, one after another, newest at the bottom, like a
-terminal's scrollback."""
+"""The results of Network Tools (from the Network Tools menu or a device's shortcut menu):
+Ping, Traceroute, Look Up Name and Trace Path, in sequence with the newest at the bottom, like
+a terminal's scrollback."""
 
 import time
 
@@ -13,16 +13,16 @@ class ToolsWindow(QDialog):
     """The Network Tools window: each tool's results added at the bottom, kept until cleared."""
 
     def __init__(self, parent=None):
-        """An empty window; add() puts each tool's results in it."""
+        """An empty window; add() appends each tool's results."""
         super().__init__(parent)
         self.setWindowTitle("Network Tools")
         self.resize(620, 380)
         self.text = QPlainTextEdit()
         self.text.setReadOnly(True)
         self.text.setFont(QFontDatabase.systemFont(QFontDatabase.FixedFont))
-        self.text.setPlaceholderText("Ping, Traceroute, Look Up Name and Trace Path show their "
-                                     "results here: Network Tools menu, or right-click a "
-                                     "device.")
+        self.text.setPlaceholderText("Results from Ping, Traceroute, Look Up Name and Trace "
+                                     "Path appear here. Choose a tool from the Network Tools "
+                                     "menu, or right-click a device.")
         copy = QPushButton("Copy")
         copy.clicked.connect(lambda: QGuiApplication.clipboard().setText(
             self.text.toPlainText()))
@@ -40,7 +40,7 @@ class ToolsWindow(QDialog):
         box.addLayout(buttons)
 
     def add(self, title, lines):
-        """A tool's result: its title line (with the time), then its lines."""
+        """Append a tool's result: its title line (with the time), then its lines."""
         if self.text.toPlainText():
             self.text.appendPlainText("")
         self.text.appendPlainText("%s  %s" % (time.strftime("%H:%M:%S"), title))
@@ -51,7 +51,7 @@ class ToolsWindow(QDialog):
         bar.setValue(bar.maximum())
 
     def show_now(self):
-        """Show the window in front, ready to read."""
+        """Show the window in front of the others."""
         self.show()
         self.raise_()
         self.activateWindow()

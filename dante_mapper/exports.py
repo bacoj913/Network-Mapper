@@ -32,7 +32,7 @@ def _names(model):
 
 def routing(model):
     """Every receive channel (Dante) and stream input (Milan / AVB), with its source if any."""
-    headers = ["Receiver", "Receive channel", "Transmitter", "Transmit channel", "Protocol",
+    headers = ["Receiver", "Receive Channel", "Transmitter", "Transmit Channel", "Protocol",
                "Status", "Severity"]
     rows, routed = [], set()
     names = _names(model)
@@ -67,8 +67,8 @@ def _natural(text):
 
 def devices(model):
     """Every device: its type, addresses, switch port, clock and problems."""
-    headers = ["Name", "Type", "Protocols", "Maker", "Model", "IP addresses", "MAC addresses",
-               "Switch", "Port", "VLAN", "Speed (Mb/s)", "Sample rate", "Clock", "Transmit",
+    headers = ["Name", "Type", "Protocols", "Maker", "Model", "IP Addresses", "MAC Addresses",
+               "Switch", "Port", "VLAN", "Speed (Mb/s)", "Sample Rate", "Clock", "Transmit",
                "Receive", "Errors", "Warnings"]
     names = _names(model)
     problems = {}
@@ -97,8 +97,8 @@ def switch_ports(model):
     """Every port of every switch: its state and settings, error counters, cable test result, and
     the devices connected to it."""
     headers = ["Switch", "Port", "Interface", "Description", "Up", "Speed (Mb/s)", "Mode",
-               "VLAN (untagged)", "Tagged VLANs", "PoE", "Input errors", "Output discards",
-               "Cable", "Connected to"]
+               "VLAN (Untagged)", "Tagged VLANs", "PoE", "Input Errors", "Output Discards",
+               "Cable", "Connected To"]
     on_port = {}
     for d in model["devices"]:
         for a in d.get("attachments") or []:
@@ -135,8 +135,8 @@ def switch_ports(model):
 
 def vlans(model):
     """Every VLAN on every switch: its ports (untagged and tagged) and IGMP."""
-    headers = ["Switch", "VLAN", "Name", "Untagged ports", "Tagged ports", "IGMP snooping",
-               "IGMP querier"]
+    headers = ["Switch", "VLAN", "Name", "Untagged Ports", "Tagged Ports", "IGMP Snooping",
+               "IGMP Querier"]
     rows = []
     for s in sorted(model["switches"], key=lambda s: _natural(s["name"])):
         for vid in sorted(s.get("vlans") or {}, key=lambda v: int(v)):
@@ -154,7 +154,7 @@ def vlans(model):
 def clocks(model):
     """Every device that has a clock: PTP version or gPTP, leader or follower, and (AVB) whether
     its media clock is locked."""
-    headers = ["Device", "Clock", "Role", "Domain", "Media clock"]
+    headers = ["Device", "Clock", "Role", "Domain", "Media Clock"]
     rows = []
     for d in sorted(model["devices"], key=lambda d: _natural(d["name"])):
         clock = d.get("clock")

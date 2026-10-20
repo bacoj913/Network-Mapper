@@ -656,7 +656,7 @@ page for each area:
 |---|---|
 | **General** | The action taken when the application opens (scan, open the last map, or start a new offline design); starting with default settings each time; automatic rescanning (never, or every 30 s to 15 min) |
 | **Scan** | The network card and the secondary network's card; the listening duration; AVB / Milan; probing every address on the subnet; querying Powersoft amplifiers for their on or standby state (read only) |
-| **Switches** | **Find switches and other network gear on their own** (on by default), the **Read password** used to find them, and **Also read** for any switch that is not found automatically |
+| **Switches** | **Find switches and other network equipment automatically** (on by default), the **Read password** used to find them, and **Additional switches** for any switch that is not found automatically |
 | **Device Logins** | The user and password for Powersoft amplifiers; logins for specific devices (by name or IP address) |
 | **Appearance** | Dark theme, Vibrant colours, Colour-blind mode, text size, flashing lights on or off, tooltip delay |
 | **Map** | Link labels, Audio Devices Only, the network shown, card width |
@@ -676,7 +676,7 @@ page for each area:
 Beta features are functional but new. Use them only on a network that you can restore if a
 problem occurs. **Until you turn a beta feature on, the application only reads the network.**
 
-Turn beta features on in **Settings → Beta → Turn on beta features**, then select the features
+Turn beta features on in **Settings → Beta → Enable beta features**, then select the features
 you want. Each feature can be enabled individually:
 
 - **Change routing on the network**. This enables:
@@ -686,7 +686,7 @@ you want. Each feature can be enabled individually:
   - When going back online: Apply Design Routing.
   - **Ask before each change** adds a confirmation to every change.
 - **Cable tests**: measure cable lengths with the switches' own cable tester.
-  - **Test**: "Ports with no link only" (safe during a show) or "Every port" (each device's link
+  - **Test**: "Ports with no link only" (safe during a show) or "All ports" (each device's link
     drops for about 2 s).
   - **Write password**: the switches' SNMP write community (the Netgear default is "private").
     Reading a switch never requires it.
@@ -849,14 +849,14 @@ required for the application to find them.
   detect over LLDP.
 - **Read password** (**Settings → Switches**) is the switches' **SNMP read community**. It is
   tried first, followed by "public".
-- **Also read** (**Settings → Switches**) is needed only for a switch that is not found
+- **Additional switches** (**Settings → Switches**) is needed only for a switch that is not found
   automatically: `192.168.10.2` or `192.168.10.2@read-password`.
 - A switch that the application finds provides the map with its ports, VLANs, IGMP, PoE, the
   port assignment of each device, and the live up / down speeds.
 
 **Without SNMP**, network equipment is still found and named, but its ports are not shown
 (they require SNMP). All of the following methods are enabled by **Settings → Switches → Find
-switches and other network gear on their own**, and none of them changes anything on a device:
+switches and other network equipment automatically**, and none of them changes anything on a device:
 
 - **LLDP / CDP**: the switch this computer is connected to announces itself every 30 to 60 s.
   It is added to the map as a switch, with its name and model, and with this computer beneath
@@ -916,7 +916,7 @@ writes to the switch.
   is "private").
 - **By default, only ports with no link are tested**, which is safe during a show. A cable
   connected at one end only is still measured.
-- **Every port** briefly interrupts each device's link (for about 2 s), so use this option
+- **All ports** briefly interrupts each device's link (for about 2 s), so use this option
   before the show.
 - Links to other switches are never tested, because doing so would disconnect everything behind
   them.
@@ -1158,14 +1158,14 @@ information.
   community. The Log shows which community was tried.
 - Meraki: SNMP must first be enabled in the Dashboard (see
   [Notes on specific switches](#notes-on-specific-switches)).
-- If a switch is still not found, enter its address in **Settings → Switches → Also read**.
+- If a switch is still not found, enter its address in **Settings → Switches → Additional switches**.
 
 **No AVB / Milan devices**
 
 - Mac: run **Scan → Set Up Milan / AVB Access**.
 - Windows: install [Npcap](https://npcap.com/#download).
 - From source: on Windows, run as administrator; on Linux, run as root.
-- Verify that **Settings → Scan → Find AVB and Milan devices** is on.
+- Verify that **Settings → Scan → Find Milan / AVB devices** is on.
 
 **"The app needs PySide6"** when running from source: run
 `python3 -m pip install -r requirements.txt` with Python 3.10 or later (Xcode's Python 3.9 is
@@ -1180,7 +1180,7 @@ Turn on **Settings → Beta → Change routing on the network**.
 **No cable lengths**: Milan / AVB devices provide their cable lengths when Beta is on. For other
 devices, turn on **Settings → Beta → Cable tests**, verify the Write password, and ensure that
 the switch has a cable tester (Netgear M4250, M4300 and other FASTPATH switches). Ports with a
-link are tested only with **Every port**.
+link are tested only with **All ports**.
 
 **No speeds on the map**: speeds come only from managed switches (see
 [Why speeds need switches](#why-speeds-need-switches)), and Traffic must be turned on in **View →

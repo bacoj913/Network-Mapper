@@ -20,9 +20,9 @@ SEVERITY_TEXT = {"error": "Error", "warning": "Warning", "info": "Note"}
 
 
 # The columns that fit on a page (the exports include every column).
-COLUMNS = {"Devices": ["Name", "Type", "Protocols", "Maker", "Model", "IP addresses", "Switch",
-                       "Port", "Sample rate", "Clock", "Errors", "Warnings"],
-           "Routing": ["Receiver", "Receive channel", "Transmitter", "Transmit channel",
+COLUMNS = {"Devices": ["Name", "Type", "Protocols", "Maker", "Model", "IP Addresses", "Switch",
+                       "Port", "Sample Rate", "Clock", "Errors", "Warnings"],
+           "Routing": ["Receiver", "Receive Channel", "Transmitter", "Transmit Channel",
                        "Protocol", "Status"],
            "VLANs": None}
 

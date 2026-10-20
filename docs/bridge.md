@@ -8,8 +8,7 @@ Dante and Milan devices cannot exchange audio directly:
 At present, connecting them requires a hardware bridge. This page describes the plan for
 performing this function on the computer running Network Mapper.
 
-**Location:** turn on **Settings → Beta → Turn on beta features** and **Dante ↔ Milan
-Bridge**, then open **View → Dante ↔ Milan Bridge**.
+**Location:** turn on **Settings → Beta → Enable beta features** and **Enable the Dante ↔ Milan bridge**, then open **View → Dante ↔ Milan Bridge**.
 
 ```
  Dante devices ──AES67──▶ ┌───────────────┐ ──AAF (Milan talker streams)──▶ Milan listeners

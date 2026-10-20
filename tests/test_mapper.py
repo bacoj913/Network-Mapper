@@ -1538,8 +1538,8 @@ class ExportsTest(unittest.TestCase):
         """The routing table lists every receive channel, routed or not, in name and number
         order."""
         headers, rows = self.exports.routing(self.model)
-        self.assertEqual(headers[:4], ["Receiver", "Receive channel", "Transmitter",
-                                       "Transmit channel"])
+        self.assertEqual(headers[:4], ["Receiver", "Receive Channel", "Transmitter",
+                                       "Transmit Channel"])
         by = {(r[0], r[1]): r for r in rows}
         self.assertEqual(by[("AMP-FILL", "In 1")][2:7],
                          ["FOH-CONSOLE", "FILL", "Dante", "Unresolved: transmitter not found",
@@ -1579,7 +1579,7 @@ class ExportsTest(unittest.TestCase):
         sheet = ET.fromstring(z.read("xl/worksheets/sheet1.xml"))
         rows = sheet.find("m:sheetData", ns)
         first = ["".join(c.itertext()) for c in rows[0]]
-        self.assertEqual(first[:2], ["Receiver", "Receive channel"])
+        self.assertEqual(first[:2], ["Receiver", "Receive Channel"])
         self.assertEqual(rows[0][0].get("s"), "1")  # the header row's bold style
         cells = {c.get("r"): "".join(c.itertext()) for row in rows for c in row}
         self.assertEqual((cells["A2"], cells["B2"]), ("AMP-FILL", "In 1"))

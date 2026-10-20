@@ -1,5 +1,5 @@
-"""The toolbar's icons, drawn in code: simple line icons in the theme's text colour, sharp on
-Retina and ordinary screens alike (no image files to ship)."""
+"""The toolbar icons, drawn in code: simple line icons in the theme's text colour, sharp on
+both Retina and standard screens (no image files to ship)."""
 
 import os
 import tempfile
@@ -7,14 +7,14 @@ import tempfile
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt
 from PySide6.QtGui import QColor, QIcon, QIconEngine, QPainter, QPainterPath, QPen, QPixmap
 
-# Every vector icon made, kept for good: Qt and Python then never disagree over who deletes an
-# icon's drawing code, and the same icon isn't made twice. (A few dozen at most.)
+# Every vector icon created, kept permanently: Qt and Python then never disagree over which
+# deletes an icon's drawing code, and the same icon is not created twice. (A few dozen at most.)
 _MADE = {}
 
 
 class VectorEngine(QIconEngine):
-    """An icon that is drawing code, not a picture: drawn afresh at whatever size and screen
-    resolution it's shown at, so it's sharp everywhere (a picture is blown up on a Retina
+    """An icon defined by drawing code, not an image: redrawn at whatever size and screen
+    resolution it is shown at, so it is sharp everywhere (an image is scaled up on a Retina
     screen). `draw(painter, rect)` draws it to fill `rect`."""
 
     def __init__(self, draw):
@@ -32,11 +32,11 @@ class VectorEngine(QIconEngine):
         painter.restore()
 
     def pixmap(self, size, mode, state):
-        """A picture of it `size` pixels across, for whatever asks for one."""
+        """A pixmap of the icon, `size` pixels across, for any caller that requests one."""
         return self.scaledPixmap(size, mode, state, 1.0)
 
     def scaledPixmap(self, size, mode, state, scale):
-        """A picture of it for a screen with `scale` pixels to a point (2 on Retina)."""
+        """A pixmap of the icon for a screen with `scale` pixels per point (2 on Retina)."""
         pix = QPixmap(QSize(max(1, round(size.width() * scale)),
                             max(1, round(size.height() * scale))))
         pix.setDevicePixelRatio(scale)
@@ -47,12 +47,12 @@ class VectorEngine(QIconEngine):
         return pix
 
     def clone(self):
-        """A copy (Qt asks for one when an icon is copied and changed)."""
+        """A copy (Qt requests one when an icon is copied and changed)."""
         return VectorEngine(self.draw)
 
 
 def vector_icon(key, draw):
-    """The vector icon drawn by `draw(painter, rect)`, made once per `key`."""
+    """The vector icon drawn by `draw(painter, rect)`, created once per `key`."""
     if key not in _MADE:
         engine = VectorEngine(draw)
         _MADE[key] = (engine, QIcon(engine))
@@ -68,7 +68,7 @@ def _paths(name):
         p.moveTo(17.5, 3.5)
         p.lineTo(18.2, 7.9)
         p.lineTo(13.8, 8.4)
-    elif name == "flash":  # a light bulb with rays: make the device's lights flash
+    elif name == "flash":  # a light bulb with rays: flash the device's lights
         p.addEllipse(QRectF(7.5, 5, 9, 9))
         p.moveTo(10, 14)
         p.lineTo(10, 17)
@@ -112,7 +112,7 @@ def _paths(name):
         if name == "plus":
             p.moveTo(12, 6)
             p.lineTo(12, 18)
-    elif name in ("down", "up"):  # a chevron: combo boxes and spin boxes
+    elif name in ("down", "up"):  # a chevron: pop-up menus and spin boxes
         y1, y2 = (9, 15) if name == "down" else (15, 9)
         p.moveTo(7, y1)
         p.lineTo(12, y2)
@@ -129,7 +129,7 @@ def _paths(name):
 
 def icon(name, color, size=24):
     """The icon `name` in `color`, as a vector icon (sharp at any size and on any screen).
-    `size`: kept for callers; the icon fits whatever space it's given."""
+    `size` is kept for compatibility; the icon fills whatever space it is given."""
     def draw(painter, rect):
         """Its strokes, from the 24 x 24 grid scaled to `rect`."""
         painter.translate(rect.topLeft())
@@ -141,18 +141,20 @@ def icon(name, color, size=24):
 
 
 def image_file(name, color, size=12):
-    """The icon drawn to PNG files for a style sheet's image: url(...), which takes only image
-    files: one at 1x, and "@2x" and "@3x" copies that Qt picks on Retina and sharper screens,
-    so it's as sharp as the vector icons. The 1x file's path, with forward slashes."""
+    """The icon drawn to PNG files for a style sheet's image: url(...), which accepts only
+    image files: one at 1x, and "@2x" and "@3x" copies that Qt selects on Retina and
+    higher-density screens, so that it is as sharp as the vector icons. Returns the 1x file's
+    path, with forward slashes."""
     folder = os.path.join(tempfile.gettempdir(), "network-mapper-icons")
     os.makedirs(folder, exist_ok=True)
-    # ("-v2": earlier versions kept a 2x picture under the plain name; not to be reused.)
+    # ("-v2": earlier versions saved a 2x image under the plain name, which must not be
+    # reused.)
     stem = os.path.join(folder, "%s-%s-%d-v2" % (name, color.lstrip("#"), size))
     path = stem + ".png"
     for scale in (1, 2, 3):
         target = path if scale == 1 else "%s@%dx.png" % (stem, scale)
         if os.path.exists(target):
-            continue  # kept, so each is drawn only once per colour and size
+            continue  # kept, so that each is drawn only once per colour and size
         pix = QPixmap(size * scale, size * scale)
         pix.fill(Qt.transparent)
         painter = QPainter(pix)

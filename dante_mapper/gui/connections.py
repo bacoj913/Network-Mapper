@@ -1,17 +1,17 @@
-"""The Connections page: who sends to whom, like Milan Manager's overview.
+"""The Connections page: which devices send to which, like Milan Manager's overview.
 
-Talkers (devices that transmit) down the left, listeners (devices that receive) down the
-right, and a line for each connection between them, in its status colour: green when the
-audio flows, amber for a warning, red when it fails. Two dots on each device say whether it's
-on the primary and the secondary network.
+Talkers (devices that transmit) are listed on the left, listeners (devices that receive) on the
+right, with a line for each connection between them in its status colour: green when audio
+flows, amber for a warning, red when it fails. Two dots on each device show whether it is on the
+primary and the secondary network.
 
     Streams     one line per pair of devices (a Dante flow, an AVB stream connection)
-    Channels    each device opened into its channels, one line per channel. Drag a talker's
+    Channels    each device expanded into its channels, one line per channel. Drag a talker's
                 channel onto a listener's channel to connect them; right-click a line to
                 disconnect it.
 
-Hover a device to pick out its connections; click it for its details, click a line for the
-flow's.
+Hover over a device to highlight its connections; click it to show its details, or click a line
+to show the flow's details.
 """
 
 import math
@@ -34,7 +34,7 @@ MIN_MIDDLE = 220
 
 class Card:
     """One device's card on the canvas: a talker on the left or a listener on the right, with
-    its channels (or streams) listed when opened."""
+    its channels (or streams) listed when expanded."""
     def __init__(self, device, side, channels):
         """A card for `device` on `side` ("tx" or "rx"), placed later by the canvas."""
         self.device = device
@@ -43,8 +43,8 @@ class Card:
         self.rect = QRectF()
 
     def channel_y(self, name, opened):
-        """Where a line meets this card: at the channel's row when the card is opened, else the
-        middle of its heading."""
+        """The point where a line meets this card: the channel's row when the card is expanded,
+        otherwise the middle of its heading."""
         if opened and name in self.channels:
             i = self.channels.index(name)
             return self.rect.y() + HEAD_H + i * CHANNEL_H + CHANNEL_H / 2
@@ -52,13 +52,13 @@ class Card:
 
 
 class ConnectionsCanvas(QWidget):
-    """The drawing itself: talker cards, listener cards and the lines between them, with hover,
-    click and drag-to-connect."""
+    """The canvas: talker cards, listener cards and the lines between them, with hover, click
+    and drag-to-connect."""
     deviceClicked = Signal(str)
     flowClicked = Signal(int)
     routeRequested = Signal(str, str, str, str, bool)  # rx, rx channel, tx, tx channel, on
     built = Signal()  # the devices shown changed
-    backgroundClicked = Signal()  # a click on nothing
+    backgroundClicked = Signal()  # a click on an empty area
 
     def __init__(self):
         """An empty canvas, in the Streams view."""
@@ -84,7 +84,7 @@ class ConnectionsCanvas(QWidget):
         self._build()
 
     def set_filter(self, text):
-        """The search field: only the devices whose name, make, model or role have every word."""
+        """The search field: show only devices whose name, make, model or role match."""
         self.filter = text
         self._build()
 
@@ -94,7 +94,7 @@ class ConnectionsCanvas(QWidget):
         self._build()
 
     def _build(self):
-        """Work out the talker and listener cards from the map and the filter, then place them."""
+        """Build the talker and listener cards from the map and the filter, then place them."""
         self.talkers, self.listeners = [], []
         if not self.model:
             self.update()
@@ -113,7 +113,7 @@ class ConnectionsCanvas(QWidget):
             if avb.get("listener_streams"):
                 rx_channels.setdefault(d["id"], []).extend(
                     "Stream in %d" % i for i in range(avb["listener_streams"]))
-        for flow in self.model["flows"]:  # channels a flow names that a list left out
+        for flow in self.model["flows"]:  # channels named by a flow but not listed
             for ch in flow["channels"]:
                 if ch["tx"] not in tx_channels.setdefault(flow["tx"], []):
                     tx_channels[flow["tx"]].append(ch["tx"])
@@ -129,8 +129,8 @@ class ConnectionsCanvas(QWidget):
             return all(w in text for w in words)
 
         def order(ids):
-            """The ids of the devices shown, by name always: a connection made or broken
-            moves nothing."""
+            """The ids of the devices shown, always in name order: making or breaking a
+            connection moves nothing."""
             return sorted((i for i in ids if i in by_id and shown(by_id[i])),
                           key=lambda i: by_id[i]["name"].lower())
         self.talkers = [Card(by_id[i], "tx", tx_channels[i]) for i in order(tx_channels)]
@@ -143,8 +143,8 @@ class ConnectionsCanvas(QWidget):
         return HEAD_H + (len(card.channels) * CHANNEL_H if self.channels_mode else 0)
 
     def _place(self):
-        """Stack the talkers down the left and the listeners down the right, at least as wide
-        as the window, then work out the lines."""
+        """Stack the talkers on the left and the listeners on the right, at least as wide as
+        the window, then work out the lines."""
         width = max(self.parent().width() if self.parent() else 0,
                     2 * CARD_W + 2 * MARGIN + MIN_MIDDLE)
         y_end = TITLE_H + MARGIN
@@ -160,7 +160,7 @@ class ConnectionsCanvas(QWidget):
         self.update()
 
     def _lines(self):
-        """A curve for each flow (Streams) or each channel of each flow (Channels) between
+        """A curve for each flow (Streams) or each channel of each flow (Channels) between the
         cards shown."""
         self.lines = []
         tx_cards = {c.device["id"]: c for c in self.talkers}
@@ -181,7 +181,7 @@ class ConnectionsCanvas(QWidget):
         """The curve from a talker's channel (or heading) to a listener's."""
         start = QPointF(tx.rect.right(), tx.channel_y(tx_channel, self.channels_mode))
         end = QPointF(rx.rect.left(), rx.channel_y(rx_channel, self.channels_mode))
-        # An S-curve: leave the talker and reach the listener level, bending in the middle.
+        # An S-curve: it leaves the talker and reaches the listener horizontally, bending midway.
         bend = max(60.0, (end.x() - start.x()) / 2)
         path = QPainterPath(start)
         path.cubicTo(QPointF(start.x() + bend, start.y()), QPointF(end.x() - bend, end.y()), end)
@@ -208,9 +208,9 @@ class ConnectionsCanvas(QWidget):
                    "LISTENERS (%d)" % len(self.listeners))
         if not self.talkers and not self.listeners:
             p.drawText(self.rect().adjusted(0, TITLE_H, 0, 0), Qt.AlignHCenter | Qt.AlignTop,
-                       "Nothing matches the filter")
+                       "No devices match the filter")
             return
-        # Lines under the cards; the hovered device's on top (sorted last), the rest faded.
+        # Lines beneath the cards; the hovered device's on top (sorted last), the others faded.
         for path, _, _, severity, tx, rx in sorted(
                 self.lines, key=lambda line: self.hover in (line[4], line[5])):
             color = QColor(theme.STATUS.get({"none": "ok", "progress": "warning"}.get(
@@ -229,8 +229,8 @@ class ConnectionsCanvas(QWidget):
             p.drawLine(start, self.drag_to)
 
     def _paint_card(self, p, card):
-        """Draw one card: its name, make and model, its two network dots and, opened, its
-        channels."""
+        """Draw one card: its name, make and model, its two network dots and, when expanded,
+        its channels."""
         c = self.colors
         d = card.device
         hovered = self.hover == d["id"]
@@ -258,7 +258,7 @@ class ConnectionsCanvas(QWidget):
                          if x)
         p.drawText(QRectF(x, head.y() + 24, width, 16), Qt.AlignLeft | Qt.AlignVCenter,
                    QFontMetrics(small).elidedText(sub, Qt.ElideRight, int(width)))
-        # Primary and secondary network: two dots, like Milan Manager's.
+        # Primary and secondary network: two dots, as in Milan Manager.
         networks = d.get("networks") or ["primary"]
         for i, net in enumerate(("primary", "secondary")):
             on = net in networks
@@ -291,12 +291,12 @@ class ConnectionsCanvas(QWidget):
         """The channel of `card` under `pos` (Channels view only), or None."""
         if not self.channels_mode or pos.y() < card.rect.y() + HEAD_H:
             return None
-        i = int((pos.y() - card.rect.y() - HEAD_H) // CHANNEL_H)  # its channel rows, top down
+        i = int((pos.y() - card.rect.y() - HEAD_H) // CHANNEL_H)  # its channel rows, from the top
         return card.channels[i] if 0 <= i < len(card.channels) else None
 
     def _line_at(self, pos):
         """The connection line nearest `pos`, if one is within 6 pixels, or None."""
-        # Check 41 points along each curve; the closest within 6 pixels wins.
+        # Check 41 points along each curve; the closest within 6 pixels is chosen.
         best, best_d = None, 6.0
         for line in self.lines:
             path = line[0]
@@ -308,7 +308,7 @@ class ConnectionsCanvas(QWidget):
         return best
 
     def mouseMoveEvent(self, event):
-        """Follow a drag, pick out the hovered device's lines, and set the hover text."""
+        """Follow a drag, highlight the hovered device's lines, and set the tooltip."""
         pos = event.position()
         if self.drag:
             self.drag_to = pos
@@ -322,8 +322,8 @@ class ConnectionsCanvas(QWidget):
         self.setToolTip(self._tip_at(pos, card))
 
     def _tip_at(self, pos, card):
-        """The hover text for what's under `pos`: a device card (or one of its channels) or a
-        connection line; "" over nothing."""
+        """The tooltip for the item under `pos`: a device card (or one of its channels) or a
+        connection line; "" over an empty area."""
         if card:
             return self._card_tip(card, self._channel_at(card, pos))
         line = self._line_at(pos)
@@ -331,7 +331,7 @@ class ConnectionsCanvas(QWidget):
             return ""
         flow = self.model["flows"][line[1]]
         ch = line[2]
-        if ch:  # Dante Controller's style: "In 1@AMP-SUB ← L@FOH-CONSOLE" over its status
+        if ch:  # in Dante Controller's style: "In 1@AMP-SUB ← L@FOH-CONSOLE" above its status
             return "%s@%s ← %s@%s\n%s" % (ch["rx"], flow["rx_name"], ch["tx"],
                                           flow["tx_name"], ch["status"])
         count = len(flow["channels"])
@@ -339,8 +339,8 @@ class ConnectionsCanvas(QWidget):
                                           "" if count == 1 else "s")
 
     def _card_tip(self, card, channel):
-        """A device card's hover text: over a channel, "L@FOH-CONSOLE"; elsewhere, which
-        networks it's on (what its two dots show)."""
+        """A device card's tooltip: over a channel, "L@FOH-CONSOLE"; elsewhere, the networks
+        it is on (as its two dots show)."""
         d = card.device
         if channel:
             return "%s@%s" % (channel, d["name"])
@@ -349,14 +349,14 @@ class ConnectionsCanvas(QWidget):
         return "Dots: %s network%s" % (" and ".join(on) or "No", "s" if len(on) > 1 else "")
 
     def leaveEvent(self, _event):
-        """Stop picking out a device when the pointer leaves."""
+        """Stop highlighting a device when the pointer leaves."""
         if self.hover:
             self.hover = None
             self.update()
 
     def mousePressEvent(self, event):
         """Start dragging a talker's channel, offer to disconnect a right-clicked line, or
-        select the device or flow clicked."""
+        select the clicked device or flow."""
         pos = event.position()
         card = self._card_at(pos)
         if event.button() == Qt.LeftButton and card and card.side == "tx":
@@ -386,7 +386,7 @@ class ConnectionsCanvas(QWidget):
             self.backgroundClicked.emit()
 
     def mouseReleaseEvent(self, event):
-        """End a drag: dropped on a listener's channel, ask to connect the two."""
+        """End a drag: if dropped on a listener's channel, request a connection between the two."""
         if not self.drag:
             return
         (tx_card, tx_channel), self.drag, self.drag_to = self.drag, None, None
@@ -400,7 +400,7 @@ class ConnectionsCanvas(QWidget):
 
 
 class ConnectionsPage(QWidget):
-    """The canvas in a scroll area, under a thin bar (Streams / Channels), or what to expect
+    """The canvas in a scroll area, below a narrow bar (Streams / Channels), or an empty state
     when there are no audio devices."""
 
     def __init__(self):
@@ -410,8 +410,8 @@ class ConnectionsPage(QWidget):
         bar = PageBar()
         self.mode = Segmented((
             ("Streams", "One line for each pair of devices"),
-            ("Channels", "Every channel (drag to connect, right-click a line to "
-                         "disconnect)")))
+            ("Channels", "One line for each channel; drag to connect, right-click to "
+                         "disconnect")))
         self.mode.changed.connect(lambda i: self.canvas.set_channels_mode(i == 1))
         self.mode_buttons = self.mode.buttons
         bar.row.addWidget(self.mode)
@@ -421,11 +421,11 @@ class ConnectionsPage(QWidget):
         self.scroll.setWidgetResizable(False)
         self.scroll.setFrameShape(QScrollArea.NoFrame)
         self.scroll.setAlignment(Qt.AlignHCenter | Qt.AlignTop)
-        self.scroll.viewport().installEventFilter(self)  # fit its width as it changes
+        self.scroll.viewport().installEventFilter(self)  # follow its width as it changes
         self.empty = EmptyState(
-            "No audio devices to show",
-            "Dante, Milan and AVB devices and the connections between them show here once a "
-            "scan finds them.")
+            "No audio devices",
+            "Dante and Milan / AVB devices and the connections between them appear here once "
+            "a scan finds them.")
         self.stack = QStackedWidget()
         self.stack.addWidget(self.scroll)
         self.stack.addWidget(self.empty)
@@ -438,13 +438,13 @@ class ConnectionsPage(QWidget):
         self._update()
 
     def _update(self):
-        """Show the canvas, or the empty page when the map has no audio devices."""
+        """Show the canvas, or the empty state when the map has no audio devices."""
         nothing = not self.canvas.talkers and not self.canvas.listeners and \
             not self.canvas.filter
         self.stack.setCurrentWidget(self.empty if nothing else self.scroll)
 
     def eventFilter(self, watched, event):
-        """Re-place the cards when the scroll area's width changes, so they fill it."""
+        """Place the cards again when the scroll area's width changes, so that they fill it."""
         if watched is self.scroll.viewport() and event.type() == QEvent.Resize:
             self.canvas._place()
         return super().eventFilter(watched, event)

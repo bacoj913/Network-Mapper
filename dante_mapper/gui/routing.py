@@ -1,11 +1,12 @@
 """The Flows page: a routing grid like Dante Controller's and Milan Manager's.
 
-Transmitters across the top, receivers down the side, each device opened into its channels (or
-AVB streams). A tick where a receive channel is subscribed to a transmit channel: green when the
-audio flows, amber for a warning, red when it fails. Where two devices' own rows meet, a mark
-says whether anything is routed between them and how it's doing. Click a device's name to close
-it to one row, or open it again. Click where a receive channel meets a transmit channel to
-connect them, and again to disconnect (Dante subscriptions, AVB / Milan stream connections).
+Transmitters are listed across the top and receivers down the side, each device expanded into
+its channels (or AVB streams). A tick marks a receive channel subscribed to a transmit channel:
+green when audio flows, amber for a warning, red when it fails. Where two devices' own rows
+meet, a mark shows whether anything is routed between them and its status. Click a device's name
+to collapse it to one row, or to expand it again. Click where a receive channel meets a transmit
+channel to connect them, and again to disconnect them (Dante subscriptions, Milan / AVB stream
+connections).
 """
 
 from PySide6.QtCore import QAbstractTableModel, QModelIndex, QPointF, QRect, QRectF, QSize, Qt
@@ -16,47 +17,47 @@ from PySide6.QtWidgets import (QAbstractItemView, QHeaderView, QStackedWidget,
 from . import theme
 from .widgets import EmptyState, PageBar, Segmented
 
-# How bad a status is, so the worst of several can be shown.
+# The rank of each status, so that the worst of several can be shown.
 RANK = {"ok": 0, "none": 0, "progress": 1, "warning": 2, "error": 3}
 MARK_ROLE = Qt.UserRole + 1  # (severity, whole device or channel) of a crosspoint, or None
 DEVICE_ROLE = Qt.UserRole + 2  # True on a device's own row or column
-STATUS_ROLE = Qt.UserRole + 3  # a receive channel's problem: (severity, "Unresolved"), or None
+STATUS_ROLE = Qt.UserRole + 3  # a receive channel's issue: (severity, "Unresolved"), or None
 
 
 def natural(text):
-    """Channel and device names in number order: 2 before 10, In 9 before In 10."""
+    """A sort key for channel and device names in numeric order: 2 before 10, In 9 before In 10."""
     import re
     return re.sub(r"\d+", lambda m: m.group().zfill(8), str(text).lower())
 
 
 def status_color(severity):
-    """The status colour for a severity: green for fine, amber for a warning or one still
-    connecting, red for an error."""
+    """The status colour for a severity: green for OK, amber for a warning or a connection in
+    progress, red for an error."""
     return QColor(theme.STATUS.get({"none": "ok", "progress": "warning"}.get(severity, severity),
                                    theme.STATUS["warning"]))
 
 
 class RoutingModel(QAbstractTableModel):
     """The grid's data: a row for each receiver and its channels, a column for each transmitter
-    and its channels, and what's routed where."""
+    and its channels, and the routing between them."""
     def __init__(self):
-        """An empty grid, showing Dante until told otherwise."""
+        """An empty grid, showing Dante until another domain is set."""
         super().__init__()
         self.tx_devices, self.rx_devices = [], []  # [(id, name, [channel names])]
         self.links = {}  # (rx id, rx channel, tx id, tx channel) -> (status text, severity)
-        self.closed_tx, self.closed_rx = set(), set()  # devices closed to one row
+        self.closed_tx, self.closed_rx = set(), set()  # devices collapsed to one row
         self.filter = ""
         self.rows, self.cols = [], []  # [(device id, channel or None)]
         self.names = {}
         self.domain = "dante"  # or "avb"
-        self.extra_tx, self.extra_rx = {}, {}  # channels flows named, kept between scans
+        self.extra_tx, self.extra_rx = {}, {}  # channels named by flows, kept between scans
 
     # --- data -------------------------------------------------------------------------
 
     def load(self, model):
-        """A map's routing, for the domain chosen (Dante, or Milan / AVB: they can't route to
-        each other without a bridge, so each has its own grid). Devices in name order and
-        channels in their own order, always: a change of routing never moves a row or
+        """Load a map's routing for the selected domain (Dante, or Milan / AVB: they cannot
+        route to each other without a bridge, so each has its own grid). Devices are always in
+        name order and channels in their own order: a routing change never moves a row or
         column, and a channel once shown keeps its place."""
         self.beginResetModel()
         avb_domain = self.domain == "avb"
@@ -89,8 +90,8 @@ class RoutingModel(QAbstractTableModel):
 
         def channels(own, extra, dev):
             """A device's channels for the grid, in a fixed order."""
-            # Its own channels in its order, then any a subscription named that it didn't
-            # list (kept from earlier scans too, so they don't come and go).
+            # Its own channels in its order, then any that a subscription named but the device
+            # did not list (kept from earlier scans as well, so they do not come and go).
             listed = own.get(dev, [])
             more = sorted((c for c in extra.get(dev, ()) if c not in listed), key=natural)
             return listed + more
@@ -117,12 +118,12 @@ class RoutingModel(QAbstractTableModel):
             self.load(model)
 
     def _rebuild(self):
-        """Work out the rows and columns shown, from the devices, which are closed, and the
-        filter."""
+        """Work out the rows and columns shown, from the devices, which ones are collapsed,
+        and the filter."""
         words = self.filter.lower().split()
 
         def shown(name):
-            """True if the name has every word of the filter."""
+            """True if the name contains every word of the filter."""
             return all(w in name.lower() for w in words)
         self.rows, self.cols = [], []
         for dev, name, channels in self.rx_devices:
@@ -137,15 +138,15 @@ class RoutingModel(QAbstractTableModel):
                     self.cols += [(dev, ch) for ch in channels]
 
     def set_filter(self, text):
-        """Show only the devices (receivers and transmitters) whose names have every word of
-        `text`."""
+        """Show only the devices (receivers and transmitters) whose names contain every word
+        of `text`."""
         self.beginResetModel()
         self.filter = text
         self._rebuild()
         self.endResetModel()
 
     def toggle(self, orientation, section):
-        """Open or close a device (a click on its name)."""
+        """Expand or collapse a device (a click on its name)."""
         entries, closed = (self.cols, self.closed_tx) if orientation == Qt.Horizontal else \
             (self.rows, self.closed_rx)
         if not 0 <= section < len(entries):
@@ -159,7 +160,7 @@ class RoutingModel(QAbstractTableModel):
         self.endResetModel()
 
     def set_all(self, opened):
-        """Open (or close) every device."""
+        """Expand (or collapse) every device."""
         self.beginResetModel()
         self.closed_tx = set() if opened else {d for d, _, _ in self.tx_devices}
         self.closed_rx = set() if opened else {d for d, _, _ in self.rx_devices}
@@ -167,7 +168,7 @@ class RoutingModel(QAbstractTableModel):
         self.endResetModel()
 
     def is_open(self, orientation, dev):
-        """True if a device is opened into its channels (not closed to one row)."""
+        """True if a device is expanded into its channels (not collapsed to one row)."""
         return dev not in (self.closed_tx if orientation == Qt.Horizontal else self.closed_rx)
 
     def cell(self, row, col):
@@ -187,8 +188,8 @@ class RoutingModel(QAbstractTableModel):
         return count, worst, tips
 
     def rx_problem(self, dev, channel):
-        """(worst severity, [what's wrong]) of a receiver's channel (or, channel None, of the
-        whole device): only warnings and errors; (None, []) if it's fine."""
+        """(worst severity, [issue texts]) of a receiver's channel (or, with channel None, of
+        the whole device): only warnings and errors; (None, []) if there are none."""
         worst, lines = None, []
         for (r_dev, r_ch, _, _), (text, severity, _) in self.links.items():
             if r_dev != dev or (channel is not None and r_ch != channel):
@@ -201,7 +202,7 @@ class RoutingModel(QAbstractTableModel):
         return worst, lines
 
     def rx_status(self, dev, channel):
-        """A receive channel's problem in a word or two, for its row: "Unresolved", say."""
+        """A receive channel's issue in a word or two, for its row: for example, "Unresolved"."""
         worst = None
         for (r_dev, r_ch, _, _), (_, severity, status) in self.links.items():
             if r_dev == dev and r_ch == channel and RANK.get(severity, 2) >= RANK["progress"]:
@@ -220,8 +221,8 @@ class RoutingModel(QAbstractTableModel):
         return 0 if parent.isValid() else len(self.cols)
 
     def data(self, index, role=Qt.DisplayRole):
-        """A crosspoint's mark, whether it's on a device's own row or column, and its hover
-        text."""
+        """A crosspoint's mark, whether it is on a device's own row or column, and its
+        tooltip."""
         if not index.isValid():
             return None
         rx_ch, tx_ch = self.rows[index.row()][1], self.cols[index.column()][1]
@@ -235,8 +236,8 @@ class RoutingModel(QAbstractTableModel):
         return None
 
     def _cell_tip(self, row, col):
-        """A crosspoint's hover text, like Dante Controller's: "In 1@AMP-SUB ← L@FOH" over
-        its status; where two devices meet, how many channels and the worst problem."""
+        """A crosspoint's tooltip, as in Dante Controller: "In 1@AMP-SUB ← L@FOH" above its
+        status; where two devices meet, the number of channels and the worst issue."""
         count, worst, tips = self.cell(row, col)
         rx_dev, rx_ch = self.rows[row]
         tx_dev, tx_ch = self.cols[col]
@@ -266,8 +267,8 @@ class RoutingModel(QAbstractTableModel):
                 and (tx_ch is None or t_ch == tx_ch)]
 
     def headerData(self, section, orientation, role=Qt.DisplayRole):
-        """A row or column heading: its text (a device's with ▾ open or ▸ closed), font, colour
-        (a receiver with a problem in its colour), status word and hover text."""
+        """A row or column heading: its text (a device's with ▾ expanded or ▸ collapsed), font,
+        colour (a receiver with an issue in its colour), status word and tooltip."""
         entries = self.cols if orientation == Qt.Horizontal else self.rows
         if not 0 <= section < len(entries):
             return None
@@ -286,7 +287,7 @@ class RoutingModel(QAbstractTableModel):
         if orientation == Qt.Vertical and role in (Qt.ForegroundRole, Qt.ToolTipRole,
                                                    STATUS_ROLE):
             worst, lines = self.rx_problem(dev, channel)
-            if role == Qt.ForegroundRole:  # a receiver with a problem: its row in its colour
+            if role == Qt.ForegroundRole:  # a receiver with an issue: its row in the issue's colour
                 return status_color(worst) if worst else None
             if role == STATUS_ROLE:
                 return self.rx_status(dev, channel) if channel is not None else None
@@ -298,7 +299,7 @@ class RoutingModel(QAbstractTableModel):
         return None
 
     def _header_tip(self, orientation, dev, channel, opened):
-        """A row or column heading's hover text: the device's name, or "In 1@AMP-SUB" for a
+        """A row or column heading's tooltip: the device's name, or "In 1@AMP-SUB" for a
         channel."""
         name = self.names.get(dev, dev)
         return name if channel is None else "%s@%s" % (channel, name)
@@ -306,7 +307,7 @@ class RoutingModel(QAbstractTableModel):
 
 class MarkDelegate(QStyledItemDelegate):
     """A crosspoint: a tick in a status-coloured disc where channels are routed; where a
-    device's own row or column meets, a smaller dot (something routed between those two)."""
+    device's own row or column meets another, a smaller dot (routing between the two)."""
 
     def __init__(self, view):
         """A delegate that draws the marks for the grid `view`."""
@@ -341,7 +342,7 @@ class MarkDelegate(QStyledItemDelegate):
 
 
 class TopHeader(QHeaderView):
-    """Transmitters across the top, their names turned on end like Dante Controller's."""
+    """The transmitters across the top, their names rotated as in Dante Controller."""
 
     def __init__(self, parent=None):
         """A clickable heading with narrow, fixed-width columns."""
@@ -352,7 +353,7 @@ class TopHeader(QHeaderView):
         self.setSectionResizeMode(QHeaderView.Fixed)
 
     def sizeHint(self):
-        """Tall enough for a transmitter's name turned on end."""
+        """Tall enough for a transmitter's rotated name."""
         return QSize(super().sizeHint().width(), 150)
 
     def paintSection(self, painter, rect, index):
@@ -369,7 +370,7 @@ class TopHeader(QHeaderView):
         if font:
             painter.setFont(font)
         painter.setPen(self.palette().windowText().color())
-        # Turn the text on end: from the section's bottom, reading upwards, centred across.
+        # Rotate the text: from the section's bottom, reading upwards, centred horizontally.
         painter.translate(rect.x() + rect.width() / 2 + 5, rect.bottom() - 6)
         painter.rotate(-90)
         painter.drawText(QRect(0, -rect.width(), rect.height() - 10, rect.width()),
@@ -380,14 +381,14 @@ class TopHeader(QHeaderView):
 
 
 class SideHeader(QHeaderView):
-    """Receivers down the side: device rows shaded, their channels under them."""
+    """The receivers down the side: device rows shaded, their channels beneath them."""
 
     def __init__(self, parent=None):
-        """The receivers' heading, down the left."""
+        """The receivers' heading, on the left."""
         super().__init__(Qt.Vertical, parent)
 
     def paintSection(self, painter, rect, index):
-        """Draw one receiver or channel heading, with its problem (if any) at the right."""
+        """Draw one receiver or channel heading, with its issue (if any) on the right."""
         model = self.model()
         device = model.headerData(index, Qt.Vertical, DEVICE_ROLE) if model else False
         painter.save()
@@ -403,7 +404,7 @@ class SideHeader(QHeaderView):
         text = str(model.headerData(index, Qt.Vertical) or "") if model else ""
         inner = rect.adjusted(8, 0, -6, 0)
         status = model.headerData(index, Qt.Vertical, STATUS_ROLE) if model else None
-        if status:  # what's wrong with this channel, at the right: "● Unresolved"
+        if status:  # this channel's issue, on the right: "● Unresolved"
             severity, word = status
             small = QFont(painter.font())
             small.setPointSizeF(small.pointSizeF() * 0.85)
@@ -428,16 +429,16 @@ class SideHeader(QHeaderView):
 
 
 class CornerLabels(QWidget):
-    """The grid's top-left corner: transmitters across, receivers down (for Dante and for
-    Milan / AVB alike). A receiver's channels are what it takes from the network: a
-    stagebox's receive channels feed its outputs, an amplifier's its inputs."""
+    """The grid's top-left corner: transmitters across, receivers down (for both Dante and
+    Milan / AVB). A receiver's channels are those it receives from the network: a stagebox's
+    receive channels feed its outputs, and an amplifier's feed its inputs."""
 
     def __init__(self, view):
         """The corner labels over the grid `view`'s corner."""
         super().__init__(view)
         self.view = view
-        # Not see-through to the mouse, so it can show its colour key on hover (a click on
-        # it does nothing either way: the grid's own corner button is off).
+        # Not transparent to the mouse, so that it can show its colour key as a tooltip (a
+        # click on it does nothing either way: the grid's own corner button is disabled).
         self.setToolTip("✓ green: OK · amber: warning · red: failed")
 
     def paintEvent(self, _event):
@@ -461,9 +462,9 @@ class CornerLabels(QWidget):
 
 
 class RoutingView(QTableView):
-    """The routing grid itself: the model, its two headings, the marks and the corner."""
+    """The routing grid: the model, its two headings, the marks and the corner."""
     def __init__(self):
-        """An empty grid; a click on a device's name opens or closes it."""
+        """An empty grid; a click on a device's name expands or collapses it."""
         super().__init__()
         self.routing = RoutingModel()
         self.setModel(self.routing)
@@ -488,8 +489,8 @@ class RoutingView(QTableView):
         self.model_shown = None
 
     def show_model(self, model):
-        """A map's routing; where you'd scrolled to stays put (a rescan or a routing change
-        doesn't move the grid)."""
+        """Show a map's routing, keeping the scroll position (a rescan or a routing change
+        does not move the grid)."""
         self.model_shown = model
         h, v = self.horizontalScrollBar().value(), self.verticalScrollBar().value()
         self.routing.load(model)
@@ -504,22 +505,22 @@ class RoutingView(QTableView):
     def updateGeometries(self):
         """Lay out the grid as usual, then keep the corner labels over the corner."""
         super().updateGeometries()
-        if not hasattr(self, "corner"):  # while it's being made
+        if not hasattr(self, "corner"):  # while it is being constructed
             return
-        # The corner over the receivers' names and under the transmitters' names.
+        # The corner sits beside the receivers' names and below the transmitters' names.
         self.corner.setGeometry(0, 0, self.verticalHeader().width() + self.frameWidth(),
                                 self.horizontalHeader().height() + self.frameWidth())
         self.corner.raise_()
 
     def set_filter(self, text):
-        """The search field: only the devices whose names have these words."""
+        """The search field: show only the devices whose names contain these words."""
         self.routing.set_filter(text)
 
 
 class RoutingPage(QWidget):
-    """The Flows page: a thin bar (Dante / Milan · AVB) over the grid, or what to expect when
-    there's no audio routing to show. Dante and Milan / AVB each have their own grid: they
-    can't route to each other without a bridge."""
+    """The Flows page: a narrow bar (Dante / Milan · AVB) above the grid, or an empty state
+    when there is no audio routing to show. Dante and Milan / AVB each have their own grid: they
+    cannot route to each other without a bridge."""
 
     def __init__(self, view):
         """The page for the grid `view`, with its Dante / Milan · AVB switch."""
@@ -527,14 +528,15 @@ class RoutingPage(QWidget):
         self.view = view
         bar = PageBar()
         self.domain = Segmented((("Dante", "Dante transmitters and receivers"),
-                                 ("Milan / AVB", "Milan and AVB talkers and listeners")))
-        self.chosen = False  # True once you pick Dante or Milan / AVB yourself
+                                 ("Milan / AVB", "Milan / AVB talkers and listeners")))
+        self.chosen = False  # True once the user chooses Dante or Milan / AVB
         self.domain.changed.connect(self._picked)
         bar.row.addWidget(self.domain)
         bar.row.addStretch(1)
         self.empty = EmptyState(
-            "No audio routing to show",
-            "Dante, Milan and AVB devices and their routing show here once a scan finds them.")
+            "No audio routing",
+            "Dante and Milan / AVB devices and their routing appear here once a scan finds "
+            "them.")
         self.stack = QStackedWidget()
         self.stack.addWidget(view)
         self.stack.addWidget(self.empty)
@@ -557,17 +559,17 @@ class RoutingPage(QWidget):
         return any(d.get("dante") for d in model["devices"])
 
     def _picked(self, index):
-        """Dante or Milan / AVB picked: show it, empty or not."""
+        """Dante or Milan / AVB chosen: show it, whether or not it is empty."""
         self.chosen = True
         self.view.set_domain(("dante", "avb")[index])
         self._update()
 
     def _update(self):
-        """Show the grid, or what to expect when the domain shown has nothing to route. Until
-        you pick one yourself, show the domain that has devices."""
+        """Show the grid, or the empty state when the domain shown has nothing to route.
+        Until the user chooses a domain, show the one that has devices."""
         dante, avb = self.has("dante"), self.has("avb")
         if self.chosen:
-            pass  # your choice stands, even with nothing in it
+            pass  # the user's choice stands, even when it is empty
         elif self.view.routing.domain == "dante" and not dante and avb:
             self.domain.buttons[1].setChecked(True)
             self.view.set_domain("avb")
@@ -580,10 +582,10 @@ class RoutingPage(QWidget):
         nothing = not grid.tx_devices and not grid.rx_devices
         if grid.domain == "avb":
             self.empty.title.setText("No Milan or AVB devices")
-            self.empty.detail.setText("Milan and AVB talkers and listeners, and their stream "
-                                      "connections, show here once a scan finds them.")
+            self.empty.detail.setText("Milan / AVB talkers and listeners, and their stream "
+                                      "connections, appear here once a scan finds them.")
         else:
             self.empty.title.setText("No Dante devices")
             self.empty.detail.setText("Dante transmitters and receivers, and their "
-                                      "subscriptions, show here once a scan finds them.")
+                                      "subscriptions, appear here once a scan finds them.")
         self.stack.setCurrentWidget(self.empty if nothing else self.view)

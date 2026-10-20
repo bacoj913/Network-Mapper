@@ -1,20 +1,20 @@
-"""Settings, like a Mac's System Settings: the sections down the left, one page each.
+"""The Settings window, modelled on macOS System Settings: the pages are listed on the left.
 
-    General       what the app does when it opens; rescanning on its own
-    Scan          which network cards, how long to listen, what to look for
-    Switches      finding managed switches (SNMP), and any to read that aren't found
-    Device Logins the logins the app uses (amplifiers' API, switches' SNMP communities): the
-                  defaults, and logins for particular devices
-    Appearance    theme, colours, colour-blind mode, text size, flashing lights, tooltips
-    Map           link labels, Audio Devices Only, the network shown
-    Errors & Log  devices that go offline, notes in the Errors list, how much log to keep
-    Workspace     which panels and page: pick one, save the current one, delete your own
-    Beta          features still being tried out, each turned on by itself: routing changes,
-                  cable tests, the Dante ↔ Milan bridge
+    General        startup behaviour and automatic rescans
+    Scan           the network cards used, the listening time and what to look for
+    Switches       discovery of managed switches (SNMP), and switches to read that are not found
+    Device Logins  the logins the app uses (the amplifier API, switch SNMP communities): the
+                   defaults, and logins for particular devices
+    Appearance     theme, colours, colour-blind mode, text size, flashing lights and tooltips
+    Map            link labels, Audio Devices Only and the network shown
+    Errors & Log   offline devices, notes in the Errors list and the length of the Log
+    Workspace      the panels and page shown: choose one, save the current one, delete your own
+    Beta           features still in testing, each enabled separately: routing changes, cable
+                   tests and the Dante ↔ Milan bridge
 
-Everything that changes a device (a Dante subscription, an AVB / Milan connection, a switch's
-cable test, the bridge) is a Beta feature, off until it's turned on there. Flashing a device's
-lights to find it (its "ping") changes nothing, and always works.
+Every feature that changes a device (a Dante subscription, a Milan / AVB connection, a switch's
+cable test, the bridge) is a Beta feature and is off until it is enabled there. Flashing a
+device's lights to identify it (its "ping") changes nothing and is always available.
 """
 
 from PySide6.QtCore import QSize, Qt
@@ -29,7 +29,7 @@ from .. import engine, logins as logins_module, netif
 PAGES = ("General", "Scan", "Switches", "Device Logins", "Appearance", "Map", "Errors & Log",
          "Workspace", "Beta")
 
-# Everything Settings keeps that isn't a scan option, with its default.
+# Every setting that is not a scan option, with its default.
 PREFS = {
     "startup": "scan", "start_default": False, "auto_rescan": 0, "text_size": "default",
     "blink": True,
@@ -41,8 +41,8 @@ PREFS = {
     "dark": True,
     "vibrant": True, "colorblind": False, "workspace": "Default",
 }
-# The choices in Settings' drop-down lists: (saved value, what the list shows[, extra]).
-STARTUP = (("scan", "Scan the network"), ("last", "Open the last map you saved or opened"),
+# The choices in the Settings pop-up menus: (saved value, displayed text[, extra]).
+STARTUP = (("scan", "Scan the network"), ("last", "Open the last saved or opened map"),
            ("design", "Start a new offline design"))
 AUTO_RESCAN = ((0, "Never"), (30, "Every 30 seconds"), (60, "Every minute"),
                (300, "Every 5 minutes"), (900, "Every 15 minutes"))
@@ -53,28 +53,28 @@ TOOLTIP_DELAYS = (("quick", "Quickly (0.5 s)", 500), ("normal", "After a moment 
 NETWORKS = (("primary", "Primary"), ("secondary", "Secondary"), ("both", "Both"))
 CARD_WIDTHS = (("standard", "Standard (long names shortened)"),
                ("wide", "Wide (long names shortened)"),
-               ("fit", "Fit everything: as wide as the fullest row"))
-# What Beta → Change routing on the network unlocks.
+               ("fit", "Fit everything (as wide as the fullest row)"))
+# The actions that Beta → Change routing on the network enables.
 ROUTING_CHANGES = (
-    "Flows: click to subscribe or clear a Dante channel, or connect an AVB / Milan stream",
+    "Flows: click to subscribe or clear a Dante channel, or connect a Milan / AVB stream",
     "Connections: drag to connect, right-click to disconnect",
-    "File → Load Routing onto the network",
-    "Going back online: Apply Design Routing",
+    "File → Load Routing…",
+    "Going online: Apply Design Routing",
 )
 
 
 def text_scale(key):
-    """How much bigger or smaller than standard a Text size setting makes the text (1.0 = as is)."""
+    """The text scale for a Text size setting, relative to Standard (1.0)."""
     return next((scale for k, _, scale in TEXT_SIZES if k == key), 1.0)
 
 
 def tooltip_ms(key):
-    """How long, in milliseconds, before a tooltip shows for a Show tooltips setting (-1: never)."""
+    """The tooltip delay in milliseconds for a Show tooltips setting (-1: never)."""
     return next((ms for k, _, ms in TOOLTIP_DELAYS if k == key), 1500)
 
 
 def _combo(choices, current):
-    """A drop-down list of (value, text, ...) choices, with the current value picked."""
+    """A pop-up menu of (value, text, ...) choices, with the current value selected."""
     box = QComboBox()
     for key, text, *_ in choices:
         box.addItem(text, key)
@@ -83,10 +83,10 @@ def _combo(choices, current):
 
 
 def _note(text):
-    """A quieter, word-wrapped line of explanation under a setting."""
+    """A secondary, word-wrapped line of explanation below a setting."""
     label = QLabel(text)
     label.setWordWrap(True)
-    label.setObjectName("emptyDetail")  # the theme's quieter text
+    label.setObjectName("emptyDetail")  # the theme's secondary text
     return label
 
 
@@ -98,14 +98,14 @@ def _heading(text):
 
 
 class SettingsDialog(QDialog):
-    """The Settings window: the pages listed down the left, the chosen page on the right.
+    """The Settings window: the pages listed on the left, the selected page on the right.
 
-    It reads the settings it's given and hands them back (options() and values()) when OK is
+    It reads the settings it is given and returns them (options() and values()) when OK is
     pressed; it never saves them itself.
     """
 
     def __init__(self, prefs, parent=None, page="General", workspaces=()):
-        """Build every page from prefs (over the defaults), and open on the page named."""
+        """Build every page from prefs (over the defaults), and open on the named page."""
         super().__init__(parent)
         self.setWindowTitle("Settings")
         self.resize(800, 560)
@@ -138,7 +138,7 @@ class SettingsDialog(QDialog):
             outer.addLayout(form)
             outer.addStretch(1)
             self.pages[name] = widget
-            scroll = QScrollArea()  # a long page (Beta) scrolls rather than squashing its notes
+            scroll = QScrollArea()  # a long page (Beta) scrolls instead of compressing its notes
             scroll.setWidgetResizable(True)
             scroll.setFrameShape(QFrame.NoFrame)
             scroll.setWidget(widget)
@@ -162,21 +162,21 @@ class SettingsDialog(QDialog):
         box = QVBoxLayout(self)
         box.addLayout(body, 1)
         box.addWidget(buttons)
-        # Grey out the Beta features until Beta itself is on.
+        # Disable the Beta features until Beta itself is enabled.
         self._beta_toggled()
 
     def page_names(self):
-        """The pages' names, in the order they're listed."""
+        """The page names, in list order."""
         return [self.list.item(i).text() for i in range(self.list.count())]
 
     def show_page(self, name):
-        """Switch to the page with this name."""
+        """Show the page with this name."""
         self.list.setCurrentRow(PAGES.index(name))
 
     # --- the pages --------------------------------------------------------------------------
 
     def _general(self, form):
-        """The General page: what happens at startup, and automatic rescans."""
+        """The General page: startup behaviour and automatic rescans."""
         self.startup = _combo(STARTUP, self.prefs["startup"])
         form.addRow("When the app opens", self.startup)
         self.start_default = QCheckBox("Start with default settings each time")
@@ -184,11 +184,11 @@ class SettingsDialog(QDialog):
         self.start_default.setToolTip("Keeps logins, saved workspaces, labels and groups")
         form.addRow("", self.start_default)
         self.auto_rescan = _combo(AUTO_RESCAN, self.prefs["auto_rescan"])
-        self.auto_rescan.setToolTip("Not while working offline")
+        self.auto_rescan.setToolTip("Paused while working offline")
         form.addRow("Rescan automatically", self.auto_rescan)
 
     def _scan(self, form):
-        """The Scan page: which network cards, how long to listen, and what to look for."""
+        """The Scan page: the network cards used, the listening time and what to look for."""
         cards = netif.interfaces()
         self.interface = QComboBox()
         self.interface.addItem("Every network card", "")
@@ -197,7 +197,7 @@ class SettingsDialog(QDialog):
         for card in cards:
             self.interface.addItem("%s  (%s)" % (card.name, card.ip), card.name)
             self.secondary.addItem("%s  (%s)" % (card.name, card.ip), card.name)
-        # A card saved earlier that isn't plugged in now still shows, so it isn't lost.
+        # A saved card that is not currently connected is still listed, so it is not lost.
         for box, key in ((self.interface, "interface"), (self.secondary, "secondary")):
             chosen = self.prefs.get(key)
             if chosen:
@@ -214,59 +214,53 @@ class SettingsDialog(QDialog):
         self.duration.setDecimals(1)
         self.duration.setSuffix(" s")
         self.duration.setValue(float(self.prefs.get("duration", 4)))
-        self.duration.setToolTip("Seconds to listen each scan (default 4)")
+        self.duration.setToolTip("Listening time per scan (default 4 s)")
         form.addRow("Listen for", self.duration)
-        self.avb = QCheckBox("Find AVB and Milan devices")
+        self.avb = QCheckBox("Find Milan / AVB devices")
         self.avb.setChecked(bool(self.prefs.get("avb", True)))
-        self.sweep = QCheckBox("Probe every address on the subnet (finds every device)")
+        self.sweep = QCheckBox("Probe every address on the subnet")
         self.sweep.setChecked(bool(self.prefs.get("sweep", True)))
         form.addRow("Look for", self.avb)
         form.addRow("", self.sweep)
-        self.unica_state = QCheckBox("Ask amplifiers whether they're on or in standby")
+        self.unica_state = QCheckBox("Ask amplifiers whether they are on or in standby")
         self.unica_state.setToolTip("Powersoft X, T and Quattrocanali series")
         self.unica_state.setChecked(bool(self.prefs.get("unica_state", True)))
         form.addRow("", self.unica_state)
 
     def _switches(self, form):
-        """The Switches page: finding managed switches, their read password, extra switches."""
-        self.find_switches = QCheckBox("Find switches and other network gear on their own")
+        """The Switches page: switch discovery, the SNMP read community and additional switches."""
+        self.find_switches = QCheckBox("Find switches and other network equipment automatically")
         self.find_switches.setToolTip("SNMP v2c, LLDP / CDP, Netgear and Ubiquiti discovery, "
                                       "web page titles, Milan clock paths")
         self.find_switches.setChecked(bool(self.prefs.get("find_switches", True)))
         form.addRow("Switches", self.find_switches)
-        form.addRow("", _note("Their ports, VLANs, IGMP, PoE, which device is on which port, "
-                              "and each port's traffic (the map's up / down speeds). A switch "
-                              "is found if SNMP is on in it, with the read password below "
-                              "or public."))
+        form.addRow("", _note("Reads ports, VLANs, IGMP, PoE, the device on each port and "
+                              "port traffic. Requires SNMP to be enabled on the switch."))
         self.read_community = QLineEdit(self.prefs.get("read_community") or "public")
         self.read_community.setToolTip("SNMP read community (usually public)")
         form.addRow("Read password", self.read_community)
-        form.addRow("", _note("Its \"SNMP read community\" in the switch's settings: "
-                              "public unless someone changed it."))
         self.switches = QPlainTextEdit("\n".join(self.prefs.get("switches") or []))
-        self.switches.setPlaceholderText("Only if one isn't found: 192.168.10.2  or  "
+        self.switches.setPlaceholderText("Switches not found automatically: 192.168.10.2 or "
                                          "192.168.10.2@read-password")
         self.switches.setFixedHeight(80)
-        form.addRow("Also read", self.switches)
-        form.addRow("", _note("Cable tests (they write to the switch): Settings → Beta."))
+        form.addRow("Additional switches", self.switches)
 
     def _logins(self, form):
-        """The Device Logins page: the default amplifier login, and logins per device."""
-        form.addRow("", _note("The logins the app uses to read devices (and, with a Beta "
-                              "feature on, to change them). Kept on this computer, in the "
-                              "app's settings; sent only to the device they're for."))
+        """The Device Logins page: the default amplifier login and logins for particular devices."""
+        form.addRow("", _note("Logins are stored in this computer's settings and sent only to "
+                              "the device they are for."))
         self.unica_user = QLineEdit(self.prefs.get("unica_user", "powersoft"))
         self.unica_password = QLineEdit(self.prefs.get("unica_password", "powersoft"))
         self.unica_password.setEchoMode(QLineEdit.Password)
-        self.unica_user.setToolTip("For amps without their own login below")
-        self.unica_password.setToolTip("For amps without their own login below")
+        self.unica_user.setToolTip("For amplifiers without a login below")
+        self.unica_password.setToolTip("For amplifiers without a login below")
         form.addRow("Powersoft user", self.unica_user)
         form.addRow("Powersoft password", self.unica_password)
         self.logins = QTableWidget(0, 4)
         self.logins.setHorizontalHeaderLabels(["Device", "Kind", "User", "Password"])
-        for column, tip in ((2, "Amp user, or switch's SNMP read community"),
-                            (3, "Amp password, or switch's SNMP write community")):
-            # Through the model: horizontalHeaderItem would give the header item a Python
+        for column, tip in ((2, "Amplifier user or SNMP read community"),
+                            (3, "Amplifier password or SNMP write community")):
+            # Set through the model: horizontalHeaderItem would give the header item a Python
             # wrapper that outlives it (see widgets.empty_model).
             self.logins.model().setHeaderData(column, Qt.Horizontal, tip, Qt.ToolTipRole)
         self.logins.verticalHeader().hide()
@@ -283,12 +277,12 @@ class SettingsDialog(QDialog):
         row.addWidget(add)
         row.addWidget(remove)
         row.addStretch(1)
-        form.addRow(_heading("For particular devices"))
+        form.addRow(_heading("Per-Device Logins"))
         form.addRow(self.logins)  # the whole width
         form.addRow(row)
 
     def _known_devices(self):
-        """Devices on the map a login can be for: amplifiers and switches first."""
+        """The devices on the map that a login can be for: amplifiers, then switches."""
         model = getattr(self.parent(), "model", None) or {}
         amps = sorted(d["name"] for d in model.get("devices", [])
                       if (d.get("unica") or "Powersoft" in (d.get("manufacturer") or "")))
@@ -296,9 +290,9 @@ class SettingsDialog(QDialog):
         return amps + switches
 
     def _add_login(self):
-        """Ask which device the new login is for, and add a row for it (a switch gets SNMP)."""
+        """Ask which device the new login is for and add a row for it (SNMP for a switch)."""
         names = self._known_devices()
-        name, ok = QInputDialog.getItem(self, "Add Login", "Device (pick one, or type its name "
+        name, ok = QInputDialog.getItem(self, "Add Login", "Device (choose one, or enter a name "
                                         "or IP address):", names, 0, True)
         if ok and name.strip():
             model = getattr(self.parent(), "model", None) or {}
@@ -307,7 +301,7 @@ class SettingsDialog(QDialog):
                                  "powersoft"})
 
     def _add_login_row(self, login):
-        """Add one login to the table: its device, kind (a list), user and hidden password."""
+        """Add one login to the table: its device, kind (pop-up menu), user and hidden password."""
         row = self.logins.rowCount()
         self.logins.insertRow(row)
         self.logins.setItem(row, 0, QTableWidgetItem(login.get("device") or login.get("ip")
@@ -324,7 +318,7 @@ class SettingsDialog(QDialog):
         self.logins.setCellWidget(row, 3, password)
 
     def login_rows(self):
-        """The logins in the table as dicts (device, kind, user, password); blank rows left out."""
+        """The logins in the table as dicts (device, kind, user, password), without blank rows."""
         out = []
         for row in range(self.logins.rowCount()):
             cell = self.logins.item(row, 0)
@@ -341,10 +335,10 @@ class SettingsDialog(QDialog):
         self.dark = QCheckBox("Dark theme")
         self.dark.setChecked(bool(self.prefs["dark"]))
         self.vibrant = QCheckBox("Vibrant colours")
-        self.vibrant.setToolTip("Full-colour header bars on network gear")
+        self.vibrant.setToolTip("Full-colour header bars on network equipment")
         self.vibrant.setChecked(bool(self.prefs["vibrant"]))
         self.colorblind = QCheckBox("Colour-blind mode")
-        self.colorblind.setToolTip("No red against green; error squares, warning triangles")
+        self.colorblind.setToolTip("No red against green; errors and warnings marked by shape")
         self.colorblind.setChecked(bool(self.prefs["colorblind"]))
         form.addRow("Colours", self.dark)
         form.addRow("", self.vibrant)
@@ -358,12 +352,11 @@ class SettingsDialog(QDialog):
         form.addRow("Show tooltips", self.tooltip_delay)
 
     def _map(self, form):
-        """The Map page: link labels, Audio Devices Only, the network shown and switch card
-        width."""
-        self.link_labels = QCheckBox("Show the ports and speed on links between switches")
+        """The Map page: link labels, Audio Devices Only, the network shown and card width."""
+        self.link_labels = QCheckBox("Show ports and speed on links between switches")
         self.link_labels.setChecked(bool(self.prefs["link_labels"]))
-        self.audio_only = QCheckBox("Audio Devices Only: hide computers, printers, phones and the "
-                                    "rest")
+        self.audio_only = QCheckBox("Audio Devices Only: hide computers, printers, phones and "
+                                    "other devices")
         self.audio_only.setChecked(bool(self.prefs["audio_only"]))
         self.network_view = _combo(NETWORKS, self.prefs["network_view"])
         self.network_view.setToolTip("Dante primary, secondary or both")
@@ -377,11 +370,11 @@ class SettingsDialog(QDialog):
         form.addRow("Card width", self.card_width)
 
     def _errors(self, form):
-        """The Errors & Log page: offline devices, notes, and how long the Log is."""
-        self.track_offline = QCheckBox("Keep devices that go offline in Errors until they're "
-                                       "back")
+        """The Errors & Log page: offline devices, notes and the length of the Log."""
+        self.track_offline = QCheckBox("Keep offline devices in Errors until they are back "
+                                       "online")
         self.track_offline.setChecked(bool(self.prefs["track_offline"]))
-        self.show_notes = QCheckBox("Show notes (blue) in the Errors list, not only errors and "
+        self.show_notes = QCheckBox("Show notes (blue) in the Errors list, as well as errors and "
                                     "warnings")
         self.show_notes.setChecked(bool(self.prefs["show_notes"]))
         self.log_limit = QSpinBox()
@@ -389,17 +382,17 @@ class SettingsDialog(QDialog):
         self.log_limit.setSingleStep(500)
         self.log_limit.setSuffix(" entries")
         self.log_limit.setValue(int(self.prefs["log_limit"]))
-        self.log_limit.setToolTip("The oldest entries go first")
+        self.log_limit.setToolTip("Oldest entries are removed first")
         self.keep_log = QCheckBox("Keep the Log and Errors when the app closes")
         self.keep_log.setToolTip("Off: each session starts with an empty Log")
         self.keep_log.setChecked(bool(self.prefs["keep_log"]))
         form.addRow("Offline devices", self.track_offline)
         form.addRow("Errors list", self.show_notes)
-        form.addRow("Keep in the Log", self.log_limit)
+        form.addRow("Log length", self.log_limit)
         form.addRow("Between sessions", self.keep_log)
 
     def _workspace(self, form):
-        """The Workspace page: pick a layout, save the current one, or delete one of yours."""
+        """The Workspace page: choose a layout, save the current one, or delete one of your own."""
         self.workspace = QComboBox()
         self.workspace_note = QLabel()
         self.workspace_note.setWordWrap(True)
@@ -419,16 +412,14 @@ class SettingsDialog(QDialog):
         self._fill_workspaces(self.prefs.get("workspace") or "Default")
 
     def _beta(self, form):
-        """The Beta page: the switch for beta features, then routing, cable tests and bridge."""
-        self.beta = QCheckBox("Turn on beta features")
+        """The Beta page: the main Beta setting, then routing, cable tests and the bridge."""
+        self.beta = QCheckBox("Enable beta features")
         self.beta.setChecked(bool(self.prefs["beta"]))
         self.beta.toggled.connect(self._beta_toggled)
         form.addRow("Beta", self.beta)
-        form.addRow("", _note("Beta features work, but are new: use them on a network you can "
-                              "put right if something goes wrong. Each is off until you turn "
-                              "it on; off, the app only reads the network. Flashing a device's "
-                              "lights to find it always works, and working offline changes "
-                              "only your design."))
+        form.addRow("", _note("Beta features are new: use them on a network you can restore if "
+                              "something goes wrong. While they are off, the app only reads the "
+                              "network."))
         # Routing.
         self.beta_routing = QCheckBox("Change routing on the network")
         self.beta_routing.setChecked(bool(self.prefs["beta_routing"]))
@@ -440,38 +431,35 @@ class SettingsDialog(QDialog):
         self.confirm_changes.setChecked(bool(self.prefs["confirm_changes"]))
         form.addRow("", self.confirm_changes)
         # Cable tests.
-        form.addRow(_heading("Cable tests"))
-        self.cable = QCheckBox("Measure cable lengths with the switches' cable tester")
+        form.addRow(_heading("Cable Tests"))
+        self.cable = QCheckBox("Measure cable lengths with the switch's cable tester")
         self.cable.setToolTip("Netgear M4250, M4300 and similar")
         self.cable.setChecked(self.prefs.get("cable_test", "off") != "off")
         self.cable.toggled.connect(self._beta_toggled)
         form.addRow("", self.cable)
         self.cable_scope = QComboBox()
         self.cable_scope.addItem("Ports with no link only (safe during a show)", "unused")
-        self.cable_scope.addItem("Every port: each device's link drops for ~2 s", "all")
+        self.cable_scope.addItem("All ports (each link drops for about 2 s)", "all")
         self.cable_scope.setCurrentIndex(1 if self.prefs.get("cable_test") == "all" else 0)
         form.addRow("Test", self.cable_scope)
         self.write_community = QLineEdit(self.prefs.get("write_community") or "private")
         self.write_community.setToolTip("SNMP write community (usually private)")
         form.addRow("Write password", self.write_community)
-        form.addRow("", _note("Its \"SNMP write community\" in the switch's settings "
-                              "(Netgear's default: private). Reading a switch never needs "
-                              "it."))
-        form.addRow("", _note("The lengths show on the map: View → Map Overlays → Cable "
+        form.addRow("", _note("Lengths appear on the map with View → Map Overlays → Cable "
                               "Lengths."))
         # The bridge.
         form.addRow(_heading("Dante ↔ Milan Bridge"))
-        self.beta_bridge = QCheckBox("Dante ↔ Milan Bridge")
+        self.beta_bridge = QCheckBox("Enable the Dante ↔ Milan bridge")
         self.beta_bridge.setChecked(bool(self.prefs["beta_bridge"]))
         self.beta_bridge.toggled.connect(self._beta_toggled)
         form.addRow("", self.beta_bridge)
-        form.addRow("", _note("View → Dante ↔ Milan Bridge: Dante (in AES67 mode) and Milan / "
-                              "AVB devices connected through this computer. Groundwork: its "
-                              "settings and checks are there; the audio engine is still to "
-                              "come."))
+        form.addRow("", _note("View → Dante ↔ Milan Bridge (Beta)…: connects Dante devices (in "
+                              "AES67 mode) and Milan / AVB devices through this computer. Only "
+                              "its settings and checks are available; audio is not yet "
+                              "bridged."))
 
     def _beta_toggled(self, *_args):
-        """Enable each Beta feature only while Beta is on, and its options only while it's on."""
+        """Enable each Beta feature only while Beta is on, and its options only while it is on."""
         on = self.beta.isChecked()
         for box in (self.beta_routing, self.cable, self.beta_bridge):
             box.setEnabled(on)
@@ -482,11 +470,11 @@ class SettingsDialog(QDialog):
     # --- Workspace page helpers ---------------------------------------------------------------
 
     def _main(self):
-        """The main window, if it's the parent (it keeps the saved workspaces), else None."""
+        """The main window if it is the parent (it keeps the saved workspaces), else None."""
         return self.parent() if hasattr(self.parent(), "saved_workspaces") else None
 
     def _fill_workspaces(self, current):
-        """Refill the Workspace list: the built-in ones, a line, then yours; pick current."""
+        """Refill the Workspace list: the built-in ones, a separator, then yours; select current."""
         main = self._main()
         saved = sorted(main.saved_workspaces()) if main else []
         self.workspace.blockSignals(True)
@@ -500,41 +488,43 @@ class SettingsDialog(QDialog):
         self._workspace_picked()
 
     def _workspace_picked(self, *_args):
-        """Describe the workspace picked, and allow Delete only for one of your own."""
+        """Describe the selected workspace, and allow Delete only for one of your own."""
         name = self.workspace.currentData()
-        notes = {"Default": "The sidebar and Details beside the map.",
-                 "Map Only": "Just the map: no side panels; Details opens in a small window.",
-                 "Troubleshooting": "The sidebar and Details, on the Devices page."}
-        self.workspace_note.setText(notes.get(name, "Your own: its panels and their sizes, "
-                                              "the page, the network shown and the filters."))
+        notes = {"Default": "The sidebar and the Details panel beside the map.",
+                 "Map Only": "The map without side panels; the Details panel opens in its own "
+                             "window.",
+                 "Troubleshooting": "The sidebar and the Details panel, on the Devices page."}
+        self.workspace_note.setText(notes.get(name, "Your own workspace: its panels and their "
+                                              "sizes, the page, the network shown and the "
+                                              "filters."))
         self.delete_workspace.setEnabled(name not in self.builtin_workspaces)
 
     def workspace_chosen(self):
-        """The name of the workspace picked."""
+        """The name of the selected workspace."""
         return self.workspace.currentData()
 
     def _save_workspace(self):
-        """Save the current layout under a name (the main window asks for it), then relist."""
+        """Save the current layout under a name (the main window asks for it); refill the list."""
         main = self._main()
         if main and main.save_workspace():
             self._fill_workspaces(main.settings.value("workspace", "Default"))
 
     def _delete_workspace(self):
-        """Delete the workspace picked, if it's one of yours, and go back to Default."""
+        """Delete the selected workspace, if it is one of yours, and return to Default."""
         main, name = self._main(), self.workspace.currentData()
         if main and name not in self.builtin_workspaces:
             main.delete_workspace(name)
             self._fill_workspaces("Default")
 
-    # --- reading it back ------------------------------------------------------------------
+    # --- reading the settings back ------------------------------------------------------------
 
     def restore_page(self):
-        """Restore Defaults: this page's settings as they were when the app was new."""
+        """Restore Defaults: reset this page's settings to their original values."""
         page = self.page_names()[self.list.currentRow()]
         d = dict(engine.DEFAULTS)
         d.update(PREFS)
 
-        # Pick a drop-down list's choice by its saved value.
+        # Select a pop-up menu's choice by its saved value.
         def set_combo(box, key):
             box.setCurrentIndex(max(0, box.findData(key)))
 
@@ -553,7 +543,7 @@ class SettingsDialog(QDialog):
             self.find_switches.setChecked(d["find_switches"])
             self.read_community.setText(d["read_community"])
             self.switches.setPlainText("")
-        elif page == "Device Logins":  # the defaults (logins for particular devices stay)
+        elif page == "Device Logins":  # the defaults (logins for particular devices are kept)
             self.unica_user.setText(d["unica_user"])
             self.unica_password.setText(d["unica_password"])
         elif page == "Appearance":
@@ -585,8 +575,8 @@ class SettingsDialog(QDialog):
         self._beta_toggled()
 
     def options(self):
-        """The scan options (engine.DEFAULTS' keys), as set on the pages."""
-        # One switch per line; commas and spaces separate them too.
+        """The scan options (the keys of engine.DEFAULTS), as set on the pages."""
+        # One switch per line; commas and spaces also separate them.
         switches = [s.strip() for s in self.switches.toPlainText().replace(",", "\n").split()
                     if s.strip()]
         return {"interface": self.interface.currentData() or "",
@@ -603,7 +593,7 @@ class SettingsDialog(QDialog):
                 "logins": self.login_rows()}
 
     def values(self):
-        """Everything else Settings keeps (PREFS' keys)."""
+        """Every other setting (the keys of PREFS)."""
         return {
             "startup": self.startup.currentData(),
             "start_default": self.start_default.isChecked(),

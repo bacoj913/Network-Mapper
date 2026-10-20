@@ -1,13 +1,13 @@
-"""The Clock page: who the network's audio keeps time by.
+"""The Clock page: the clocks that the network's audio is synchronised to.
 
-    Dante        PTP (v1, and v2 on newer devices): one leader per domain, everyone else
-                 following it; the sample rate each device runs at
+    Dante        PTP (v1, and v2 on newer devices): one leader per domain, with every other
+                 device following it; the sample rate of each device
     Milan / AVB  gPTP: one grandmaster (often an AVB switch), and each device's media clock,
                  locked to it or not
 
-A card for each clock domain at the top (its leader or grandmaster, how many follow it, the
-rates in use), the clock problems under them, and every clocked device in a table. Click a
-device for its details."""
+A card for each clock domain at the top (its leader or grandmaster, the number of followers,
+the rates in use), the clock issues below them, and every clocked device in a table. Click a
+device to show its details."""
 
 import re
 
@@ -20,9 +20,9 @@ from . import theme
 from ..layout import natural_key
 from .widgets import EmptyState, empty_model
 
-COLUMNS = ["Device", "Protocol", "Role", "Domain", "Leader / grandmaster", "Sample rate",
-           "Media clock"]
-# Hover text for the headings that need it (the others say what they are).
+COLUMNS = ["Device", "Protocol", "Role", "Domain", "Leader / Grandmaster", "Sample Rate",
+           "Media Clock"]
+# Tooltips for the headings that need one (the others are self-explanatory).
 COLUMN_TIPS = {2: "★ Leader: the clock its domain follows",
                3: "PTP / gPTP clock domain",
                5: "Amber: not the rate most devices use",
@@ -32,12 +32,12 @@ CLOCK_WORDS = re.compile(r"clock|leader|grandmaster|PTP|Hz\b|sample rate|locked"
 
 
 def _esc(text):
-    """Text made safe for rich text (no stray tags)."""
+    """Text escaped for use in rich text (no stray tags)."""
     return str(text).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
 
 def _rate(hz):
-    """A sample rate as people say it: 48000 -> "48 kHz"; "" if not known."""
+    """A sample rate in its usual form: 48000 -> "48 kHz"; "" if unknown."""
     return ("%g kHz" % (hz / 1000)) if hz else ""
 
 
@@ -45,19 +45,19 @@ class _Item(QStandardItem):
     """A table cell that sorts by `key` (by default its text, ignoring case)."""
 
     def __init__(self, text, key=None):
-        """A cell showing `text`, sorted by `key`."""
+        """A cell that shows `text`, sorted by `key`."""
         super().__init__(text)
         self.setData(key if key is not None else text.lower(), SORT_ROLE)
 
 
 class ClockPage(QWidget):
-    """The Clock page: a card per clock domain, the clock problems, and a table of every
-    clocked device. `deviceActivated(id)` when a device's row is clicked."""
+    """The Clock page: a card per clock domain, the clock issues, and a table of every
+    clocked device. Emits `deviceActivated(id)` when a device's row is clicked."""
 
     deviceActivated = Signal(str)
 
     def __init__(self, table_factory):
-        """Build the page; `table_factory(model)` makes the app's usual kind of table."""
+        """Build the page; `table_factory(model)` makes a table in the app's standard style."""
         super().__init__()
         self.colors = theme.colors(True)
         self.cards = QHBoxLayout()
@@ -86,9 +86,9 @@ class ClockPage(QWidget):
         self.scroll.setWidget(page)
         self.scroll.setWidgetResizable(True)
         self.scroll.setFrameShape(QFrame.NoFrame)
-        self.empty = EmptyState("No clocks to show",
-                                "Dante and Milan / AVB devices and the clocks they follow show "
-                                "here once a scan finds them.")
+        self.empty = EmptyState("No clocks",
+                                "Dante and Milan / AVB devices and the clocks they follow "
+                                "appear here once a scan finds them.")
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         outer.addWidget(self.scroll)
@@ -97,8 +97,8 @@ class ClockPage(QWidget):
     # --- filling ----------------------------------------------------------------------------
 
     def show_model(self, model, colors=None):
-        """Fill the page from a map: its domain cards, clock problems and device table (or
-        the empty page when nothing has a clock). `colors` is the theme's, if it changed."""
+        """Fill the page from a map: its domain cards, clock issues and device table (or the
+        empty state when no device has a clock). `colors` is the theme's, if it changed."""
         self.colors = colors or self.colors
         devices = [d for d in (model or {}).get("devices", []) if d.get("clock")]
         self.scroll.setVisible(bool(devices))
@@ -106,7 +106,7 @@ class ClockPage(QWidget):
         while self.cards.count():
             widget = self.cards.takeAt(0).widget()
             if widget:
-                widget.hide()  # off the page now, not at the next idle
+                widget.hide()  # removed from the page now, not when idle
                 widget.deleteLater()
         empty_model(self.table_model)
         self.table_model.setHorizontalHeaderLabels(COLUMNS)
@@ -122,7 +122,7 @@ class ClockPage(QWidget):
         # Dante: a card per PTP domain.
         dante = [d for d in devices if d["clock"].get("version") != "gPTP"]
         rates = [d.get("sample_rate") for d in dante if d.get("sample_rate")]
-        # The rate most Dante devices use: any other is marked amber in the table.
+        # The rate most Dante devices use: any other rate is marked amber in the table.
         usual = max(set(rates), key=rates.count) if rates else None
         domains = {}
         for d in dante:
@@ -168,7 +168,7 @@ class ClockPage(QWidget):
             self._card("Milan / AVB · gPTP · domain %s" % g.get("domain", 0), lines)
         self.cards.addStretch(1)
 
-        # The clock problems, in their colours.
+        # The clock issues, in their colours.
         issues = [i for i in model.get("issues", []) if CLOCK_WORDS.search(i["text"])]
         self.problems.setText("<br>".join(self._bad(i["text"], i["severity"]) for i in issues))
         self.problems.setVisible(bool(issues))
@@ -217,13 +217,13 @@ class ClockPage(QWidget):
         self.table.resizeColumnsToContents()
 
     def set_filter(self, text):
-        """The search field: only the devices whose name has it."""
+        """The search field: show only the devices whose names contain the text."""
         self.proxy.setFilterFixedString(text)
 
     @staticmethod
     def _media(device):
-        """A Milan / AVB device's media clock: "Locked" or "Unlocked" (by which its counters
-        have seen more of), or "" when it doesn't report them."""
+        """A Milan / AVB device's media clock: "Locked" or "Unlocked" (whichever its counters
+        report more of), or "" when it does not report them."""
         counters = ((device.get("avb") or {}).get("counters") or {}).get("clock") or {}
         if "locked" not in counters or "unlocked" not in counters:
             return ""
@@ -235,7 +235,7 @@ class ClockPage(QWidget):
                                                      _esc(text))
 
     def _card(self, title, lines):
-        """Add a domain's card: `title` in small capitals over `lines` (rich text)."""
+        """Add a domain's card: `title` in capitals above `lines` (rich text)."""
         card = QFrame()
         card.setObjectName("clockCard")
         card.setStyleSheet("QFrame#clockCard { background: %s; border: 1px solid %s; "

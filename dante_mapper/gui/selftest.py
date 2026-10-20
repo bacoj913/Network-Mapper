@@ -711,7 +711,7 @@ def _try_exports(app, win, report):
     path = win.write_export(os.path.join(folder, "routing.csv"), "Routing")
     with open(path, encoding="utf-8-sig") as f:
         head = f.readline().strip()
-    if head != "Receiver,Receive channel,Transmitter,Transmit channel,Protocol,Status,Severity":
+    if head != "Receiver,Receive Channel,Transmitter,Transmit Channel,Protocol,Status,Severity":
         problems.append("routing CSV starts %r" % head)
     path = win.write_export(os.path.join(folder, "network"), None)  # gets its .xlsx
     try:
@@ -1577,7 +1577,7 @@ def run(app, options, png):
         if not rows or rows[0].data() != "Port 1" or plate.selected != "1":
             problems.append("Show Switch Port didn't pick out Port 1: %s %s" % (
                 [r.data() for r in rows], plate.selected))
-        if page.ports_model.horizontalHeaderItem(1).text() != "Connected to":
+        if page.ports_model.horizontalHeaderItem(1).text() != "Connected To":
             problems.append("switch tab: a Description column is back")
         win.grab().save(png.replace(".png", "-switch.png"))
         _preview(win, "switch")

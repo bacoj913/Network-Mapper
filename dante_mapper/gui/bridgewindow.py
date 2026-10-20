@@ -1,7 +1,8 @@
-"""The Dante ↔ Milan bridge's window (View → Dante ↔ Milan Bridge, with Beta on): what it's set
-to bridge, its channels, what it's waiting on, and what it will announce on each side.
+"""The Dante ↔ Milan bridge window (View → Dante ↔ Milan Bridge, with Beta on): the bridge's
+settings, its channels, what it is waiting for, and what it will announce on each side.
 
-Groundwork: Start stays off until the parts still to come are built (the checklist says which).
+Preliminary: Start remains disabled until the remaining parts are built (the checklist lists
+them).
 """
 
 import html
@@ -16,16 +17,16 @@ from .. import bridge as B
 from ..bridge import aes67, milan
 from . import theme
 
-# Each readiness state's mark in the checklist, and the colour (theme.STATUS) it's drawn in.
+# Each readiness state's mark in the checklist, and the colour (theme.STATUS) it is drawn in.
 MARKS = {"ok": ("●", "ok"), "warning": ("●", "warning"), "blocked": ("✕", "error"),
          "todo": ("○", "other")}
 
 
 class BridgeWindow(QDialog):
-    """The bridge's window: its settings on the left; readiness, channels and what it will
-    announce in tabs on the right; Start (off until it's ready) at the bottom."""
+    """The bridge window: its settings on the left; readiness, channels and announcements in
+    tabs on the right; Start (disabled until the bridge is ready) at the bottom."""
 
-    changed = Signal(dict)  # the settings, to keep
+    changed = Signal(dict)  # the settings, to be saved
 
     def __init__(self, parent=None):
         """Build the window; show_config() and set_network() fill it."""
@@ -34,12 +35,12 @@ class BridgeWindow(QDialog):
         self.resize(820, 600)
         self.model = None
         self.allow_changes = False
-        # Placeholders until set_network() says this computer's real address.
+        # Placeholders until set_network() provides this computer's actual address.
         self.computer = {"ip": "192.168.10.99", "mac": "02:00:00:00:00:01"}
         intro = QLabel("Connects Dante and Milan / AVB devices through this computer: Dante "
                        "devices in AES67 mode on one side, Milan streams on the other. "
-                       "<b>Groundwork:</b> the settings, the checks and the packets are here; "
-                       "the audio engine is still to come.")
+                       "<b>Preview:</b> the settings, checks and announcements are available; "
+                       "audio is not yet bridged.")
         intro.setWordWrap(True)
         self.name = QLineEdit()
         self.rate = QComboBox()
@@ -54,7 +55,7 @@ class BridgeWindow(QDialog):
         self.name.setToolTip("Shown in Dante Controller and Milan controllers")
         self.to_milan.setToolTip("In streams of %d channels" % B.config.CHANNELS_PER_STREAM)
         self.to_dante.setToolTip("In streams of %d channels" % B.config.CHANNELS_PER_STREAM)
-        self.multicast.setToolTip("First AES67 stream's address (239.69.x.x)")
+        self.multicast.setToolTip("Address of the first AES67 stream (239.69.x.x)")
         form = QFormLayout()
         form.addRow("Bridge name", self.name)
         form.addRow("Sample rate", self.rate)
@@ -67,7 +68,7 @@ class BridgeWindow(QDialog):
             box.valueChanged.connect(self._edited)
         self.rate.currentIndexChanged.connect(self._edited)
         self.checklist = QTextBrowser()
-        self.checklist.setToolTip("● ready, ● check, ✕ to fix, ○ still to come")
+        self.checklist.setToolTip("● ready · ● check · ✕ to fix · ○ not yet available")
         self.channels = QTableWidget(0, 3)
         self.channels.setHorizontalHeaderLabels(["Channel", "From", "To"])
         self.channels.verticalHeader().hide()
@@ -78,7 +79,7 @@ class BridgeWindow(QDialog):
         self.tabs.setDocumentMode(True)
         self.tabs.addTab(self.checklist, "Readiness")
         self.tabs.addTab(self.channels, "Channels")
-        self.tabs.addTab(self.announce, "What It Announces")
+        self.tabs.addTab(self.announce, "Announcements")
         self.start = QPushButton("Start Bridge")
         self.start.setEnabled(False)
         self.start.clicked.connect(self._start)
@@ -108,7 +109,7 @@ class BridgeWindow(QDialog):
     # --- filling -----------------------------------------------------------------------------
 
     def show_config(self, config):
-        """Show these bridge settings (a dict, as kept) without counting it as an edit."""
+        """Show these bridge settings (a dict, as saved) without treating them as an edit."""
         self.bridge = B.Bridge(config)
         c = self.bridge.config
         for widget in (self.name, self.rate, self.to_milan, self.to_dante, self.multicast):
@@ -123,8 +124,8 @@ class BridgeWindow(QDialog):
         self.refresh()
 
     def set_network(self, model, allow_changes, computer=None):
-        """Check against this scan; allow_changes is whether Beta lets the app change devices,
-        and computer this computer's {"ip", "mac"}."""
+        """Check against this scan; allow_changes is whether Beta permits the app to change
+        devices, and computer is this computer's {"ip", "mac"}."""
         self.model = model
         self.allow_changes = allow_changes
         if computer:
@@ -132,20 +133,20 @@ class BridgeWindow(QDialog):
         self.refresh()
 
     def config(self):
-        """The settings as they are in the window, as a BridgeConfig."""
+        """The settings currently in the window, as a BridgeConfig."""
         return B.BridgeConfig(name=self.name.text(), rate=self.rate.currentData(),
                               to_milan=self.to_milan.value(), to_dante=self.to_dante.value(),
                               multicast=self.multicast.text())
 
     def _edited(self, *_args):
-        """A setting changed: rebuild the bridge from the window, pass it on to keep, and
-        recheck."""
+        """A setting changed: rebuild the bridge from the window, emit it to be saved, and
+        check again."""
         self.bridge = B.Bridge(self.config())
         self.changed.emit(self.bridge.config.to_dict())
         self.refresh()
 
     def refresh(self):
-        """Recheck readiness and refill every tab, the status line and Start."""
+        """Check readiness again and refill every tab, the status line and Start."""
         results = self.bridge.check(self.model, self.allow_changes)
         self.results = results
         rows = []
@@ -160,10 +161,10 @@ class BridgeWindow(QDialog):
         blocked = sum(1 for c in results if c["state"] == "blocked")
         self.checklist.setHtml("<table cellpadding=4>%s</table>" % "".join(rows))
         self.status.setText(
-            "%d to put right, %d still to be built" % (blocked, todo) if blocked else
-            "Still to be built: %d parts (see the checklist)" % todo if todo else "Ready")
+            "%d to fix, %d not yet available" % (blocked, todo) if blocked else
+            "Not yet available: %d parts (see the checklist)" % todo if todo else "Ready")
         self.start.setEnabled(B.readiness.can_start(results))
-        # Start's tip: what's still in the way, if anything.
+        # Start's tooltip: whatever still blocks it, if anything.
         self.start.setToolTip("; ".join(c["title"] for c in B.readiness.blocking(results)))
         # Channels.
         cmap = self.bridge.config.channel_map()
@@ -182,7 +183,7 @@ class BridgeWindow(QDialog):
                              "239.69.0.1", c.port, c.rate, stream["channels"], leader)
             parts.append("<pre>%s</pre>" % html.escape(text))
         if not c.to_dante:
-            parts.append("<p>None (no channels Milan → Dante).</p>")
+            parts.append("<p>None (no Milan → Dante channels).</p>")
         entity = milan.entity_model(c, self.computer["mac"])
         parts.append("<h3>To Milan: an AVB entity</h3><pre>%s</pre>" % html.escape(
             json.dumps(entity, indent=1)))
@@ -194,14 +195,14 @@ class BridgeWindow(QDialog):
         mac = (leaders[0].get("grandmaster") or leaders[0].get("mac")) if leaders else None
         if not mac:
             return "00-00-00-FF-FE-00-00-00"
-        # A MAC becomes an EUI-64 clock identity with FF-FE in the middle.
+        # A MAC address becomes an EUI-64 clock identity with FF-FE in the middle.
         raw = mac.replace(":", "").replace("-", "")
         eui = raw[:6] + "fffe" + raw[6:] if len(raw) == 12 else raw
         return "-".join(eui[i:i + 2] for i in range(0, 16, 2)).upper()
 
     def _start(self):
-        """Start the bridge, or say why it can't yet."""
+        """Start the bridge, or explain why it cannot start yet."""
         try:
             self.bridge.start(self.model, self.allow_changes)
         except B.BridgeNotReady as err:
-            self.status.setText("Can't start yet: %s" % err)
+            self.status.setText("Cannot start yet: %s" % err)
