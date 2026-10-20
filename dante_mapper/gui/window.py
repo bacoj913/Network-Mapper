@@ -73,16 +73,21 @@ def _vlan_text(attachment):
 
 def dot_icon(color, size=10):
     """A small round status light in `color` (a shape too, in colour-blind mode), as an
-    icon `size` pixels across."""
-    pix = QPixmap(size, size)
-    pix.fill(Qt.transparent)
-    p = QPainter(pix)
-    p.setRenderHint(QPainter.Antialiasing)
-    p.setBrush(QColor(color))
-    p.setPen(Qt.NoPen)
-    theme.draw_mark(p, QPointF(size / 2, size / 2), size / 2 - 1, color)
-    p.end()
-    return QIcon(pix)
+    icon `size` pixels across. Drawn at 1x, 2x and 3x, so it stays sharp on a Retina screen
+    (one drawn at 1x is blown up there, and looks soft and jagged)."""
+    result = QIcon()
+    for scale in (1, 2, 3):
+        pix = QPixmap(size * scale, size * scale)
+        pix.setDevicePixelRatio(scale)
+        pix.fill(Qt.transparent)
+        p = QPainter(pix)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setBrush(QColor(color))
+        p.setPen(Qt.NoPen)
+        theme.draw_mark(p, QPointF(size / 2, size / 2), size / 2 - 1, color)
+        p.end()
+        result.addPixmap(pix)
+    return result
 
 
 INTERNET = "__internet"  # the Internet node's id on the map (View → Internet)
