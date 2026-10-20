@@ -141,19 +141,25 @@ def icon(name, color, size=24):
 
 
 def image_file(name, color, size=12):
-    """The icon drawn to a PNG file (for a style sheet's image: url(...)), at 2x. Its path,
-    with forward slashes."""
+    """The icon drawn to PNG files for a style sheet's image: url(...), which takes only image
+    files: one at 1x, and "@2x" and "@3x" copies that Qt picks on Retina and sharper screens,
+    so it's as sharp as the vector icons. The 1x file's path, with forward slashes."""
     folder = os.path.join(tempfile.gettempdir(), "network-mapper-icons")
     os.makedirs(folder, exist_ok=True)
-    path = os.path.join(folder, "%s-%s-%d.png" % (name, color.lstrip("#"), size))
-    if not os.path.exists(path):
-        pix = QPixmap(size * 2, size * 2)
+    # ("-v2": earlier versions kept a 2x picture under the plain name; not to be reused.)
+    stem = os.path.join(folder, "%s-%s-%d-v2" % (name, color.lstrip("#"), size))
+    path = stem + ".png"
+    for scale in (1, 2, 3):
+        target = path if scale == 1 else "%s@%dx.png" % (stem, scale)
+        if os.path.exists(target):
+            continue  # kept, so each is drawn only once per colour and size
+        pix = QPixmap(size * scale, size * scale)
         pix.fill(Qt.transparent)
         painter = QPainter(pix)
         painter.setRenderHint(QPainter.Antialiasing)
-        painter.scale(size * 2 / 24, size * 2 / 24)
+        painter.scale(size * scale / 24, size * scale / 24)
         painter.setPen(QPen(QColor(color), 2.4, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
         painter.drawPath(_paths(name))
         painter.end()
-        pix.save(path)  # kept, so each icon is drawn only once per colour and size
+        pix.save(target)
     return path.replace("\\", "/")
