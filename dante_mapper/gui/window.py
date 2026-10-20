@@ -2939,7 +2939,9 @@ class MainWindow(QMainWindow):
             return
         self.find_at = (self.find_at + delta) % len(self.find_matches)
         self.search_count.setText("%d of %d" % (self.find_at + 1, len(self.find_matches)))
-        if self.tabs.currentIndex() != 3:  # Switches: find without leaving the page
+        # On the Switches page, find without leaving the page; elsewhere, on the map. (By name:
+        # the pages' order has changed before.)
+        if self.tabs.currentIndex() != PAGES.index("Switches"):
             self.tabs.setCurrentWidget(self.view)
         self.select("device", self.find_matches[self.find_at], center=True)
 
