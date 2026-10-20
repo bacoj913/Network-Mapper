@@ -202,6 +202,31 @@ def _try_workspaces(app, win, report):
     return problems
 
 
+def _try_beta_off_sends_nothing(app, win, report):
+    """With Beta off, a scan asks for nothing Beta does on the network: no cable tests (they
+    write to the switches), no link delays from Milan devices. With it on, they're allowed."""
+    problems = []
+    sent = []
+    scan, beta = win.engine.scan, win.prefs.get("beta")
+    win.engine.scan = sent.append  # (the options the scan would get; no scan is run)
+    try:
+        for on in (False, True):
+            win.prefs["beta"] = on
+            win.options["cable_test"] = "unused"
+            win.rescan()
+            options = sent[-1]
+            report.setdefault("beta_scan_options", []).append(
+                [on, options.get("cable_test"), options.get("link_delay")])
+            if not on and (options.get("cable_test") != "off" or options.get("link_delay")):
+                problems.append("Beta off, but the scan would still ask for: %s" % options)
+            if on and not options.get("link_delay"):
+                problems.append("Beta on, but no link delays asked for")
+    finally:
+        win.engine.scan, win.prefs["beta"] = scan, beta
+        win.options["cable_test"] = "off"
+    return problems
+
+
 def _try_flows_empty(app, win, report):
     """Flows with no devices: Dante and Milan / AVB can still be picked, each with its own
     empty page."""
@@ -1517,6 +1542,7 @@ def run(app, options, png):
         problems += _try_exports(app, win, report)
         problems += _try_overlays(app, win, report, png)
         problems += _try_network_tools(app, win, report, png)
+        problems += _try_beta_off_sends_nothing(app, win, report)
         win.selftest_png = png
         problems += _try_report(app, win, report)
         problems += _try_internet(app, win, report, png)

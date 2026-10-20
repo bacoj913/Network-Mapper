@@ -121,7 +121,7 @@ class AvbLoopbackTest(unittest.TestCase):
     def test_scan(self):
         """A scan finds both entities, with Milan info, maker, model, firmware and stream
         bindings."""
-        result = avb.scan(self.LO, duration=0.6)
+        result = avb.scan(self.LO, duration=0.6, link_delay=True)
         self.assertIsNone(result["error"])
         entities = {e["entity_name"]: e for e in result["entities"]}
         self.assertEqual(set(entities), {"AMP-AVB", "STAGEBOX-AVB"})
@@ -136,6 +136,18 @@ class AvbLoopbackTest(unittest.TestCase):
         self.assertIsNone(amp["rx_streams"][1]["talker"])
         # gPTP's measured delay on each link (redundant: two), for its cables (61 ns: ~12 m).
         self.assertEqual(amp["link_delay_ns"], {0: 61, 1: 61})
+
+    def test_link_delay_only_when_asked(self):
+        """Without Beta's cable lengths, a device is never asked for its link delay: nothing
+        from that feature reaches the network."""
+        result = avb.scan(self.LO, duration=0.6)
+        amp = next(e for e in result["entities"] if e["entity_name"] == "AMP-AVB")
+        self.assertEqual(amp["link_delay_ns"], {})
+        self.assertNotIn(avb.CMD_GET_AVB_INFO, self.listener.commands)
+        avb.reread(self.LO, [amp])
+        self.assertNotIn(avb.CMD_GET_AVB_INFO, self.listener.commands)
+        avb.reread(self.LO, [amp], link_delay=True)
+        self.assertIn(avb.CMD_GET_AVB_INFO, self.listener.commands)
 
     def test_change_notifications(self):
         """A scan asks each entity to report its changes; one that changes says so (an

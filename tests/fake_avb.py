@@ -30,6 +30,7 @@ class FakeEntity:
         self.counters = counters if counters is not None else {}
         self.registered = None  # (controller MAC, controller entity id) told of changes
         self.link_delay_ns = link_delay_ns  # gPTP's measured delay on its link (GET_AVB_INFO)
+        self.commands = []  # every AEM command type received, in order
         self.vendor, self.model = vendor, model
         self.sock = socket.socket(socket.AF_PACKET, socket.SOCK_RAW, socket.htons(avb.ETHERTYPE))
         self.sock.bind((ifname, avb.ETHERTYPE))
@@ -129,6 +130,7 @@ class FakeEntity:
                 controller, seq = pdu[12:20], pdu[20:22]
                 if mtype == avb.AECP_AEM_COMMAND:
                     command = struct.unpack(">H", pdu[22:24])[0]
+                    self.commands.append(command)
                     if command == avb.CMD_READ_DESCRIPTOR:
                         kind, index = struct.unpack(">HH", pdu[28:32])
                         descriptor = self.descriptor(kind, index)

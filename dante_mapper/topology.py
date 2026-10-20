@@ -181,7 +181,7 @@ def _find_switches(raw, named, device_logins, write_community, cable_test, mdns_
 def scan(interface_ip=None, switches=(), duration=4.0, unica_user="powersoft",
          unica_password="powersoft", read_unica_state=True, find_avb=True, sweep=True,
          log=print, secondary=None, cable_test="off", write_community="private",
-         device_logins=(), find_switches=True, read_community="public"):
+         device_logins=(), find_switches=True, read_community="public", link_delay=False):
     """Discover everything and return the raw results for build(). `device_logins`: logins for
     particular devices (see logins.py), over the defaults given. `find_switches`: ask every
     address found whether it's a switch (SNMP), besides the `switches` named."""
@@ -203,7 +203,7 @@ def scan(interface_ip=None, switches=(), duration=4.0, unica_user="powersoft",
         f_unica = [pool.submit(unica.discover, min(duration, 3.0),
                                i.ip if i.name != "default" else None,
                                str(i.network.broadcast_address)) for i in ifaces]
-        f_avb = [(i, pool.submit(avb.scan, i, min(duration, 3.0), log))
+        f_avb = [(i, pool.submit(avb.scan, i, min(duration, 3.0), log, link_delay))
                  for i in ifaces if find_avb and i.mac]
         f_sweep = pool.submit(hosts.sweep, ifaces) if sweep else None
         f_ssdp = pool.submit(naming.ssdp, ips, min(duration, 3.0))

@@ -1286,6 +1286,8 @@ class MainWindow(QMainWindow):
         options["logins"] = logins.resolve(options.get("logins"), self.model)
         if not self.prefs.get("beta"):
             options["cable_test"] = "off"  # it writes to the switches (Settings > Beta)
+        # Milan devices' link delay (Beta's cable lengths): never asked for with Beta off.
+        options["link_delay"] = bool(self.prefs.get("beta"))
         if not options.get("demo"):
             options["demo"] = False
         self.engine.scan(options)
@@ -3222,6 +3224,7 @@ class MainWindow(QMainWindow):
         chosen = dialog.options()
         if not self.prefs.get("beta"):
             chosen["cable_test"] = "off"  # it writes to the switches
+        chosen["link_delay"] = bool(self.prefs.get("beta"))  # (see rescan)
         if all(self.options.get(k) == v for k, v in chosen.items()):
             return  # nothing about the scan changed: no need to scan again
         self.options.update(chosen)

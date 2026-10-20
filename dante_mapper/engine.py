@@ -29,6 +29,8 @@ DEFAULTS = {
     "unica_password": "powersoft", "unica_state": True, "avb": True, "sweep": True,
     "demo": False, "load": None, "logins": [], "find_switches": True,
     "read_community": "public",
+    # Beta's cable lengths from Milan devices' link delay: off, the request is never sent.
+    "link_delay": False,
 }
 
 
@@ -71,7 +73,8 @@ def args_from(options):
         no_avb=not o["avb"], no_sweep=not o["sweep"], demo=bool(o["demo"]),
         load=o["load"] or None, logins=list(o.get("logins") or []),
         no_find_switches=not o.get("find_switches", True),
-        read_community=o.get("read_community") or "public")
+        read_community=o.get("read_community") or "public",
+        link_delay=bool(o.get("link_delay")))
 
 
 class LocalEngine:

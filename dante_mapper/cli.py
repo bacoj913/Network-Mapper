@@ -330,7 +330,8 @@ class State:
                 continue
             try:
                 fresh += [dict(e, interface=name) for e in avb.reread(
-                    card, [e for e in entities if e.get("interface") == name])]
+                    card, [e for e in entities if e.get("interface") == name],
+                    bool(getattr(self.args, "link_delay", False)))]
             except (avb.AvbError, OSError) as err:
                 self.say("Reading AVB devices again: %s" % err)
         return fresh
@@ -395,7 +396,8 @@ class State:
                     write_community=getattr(self.args, "write_community", None) or "private",
                     device_logins=getattr(self.args, "logins", None) or [],
                     find_switches=not getattr(self.args, "no_find_switches", False),
-                    read_community=getattr(self.args, "read_community", None) or "public")
+                    read_community=getattr(self.args, "read_community", None) or "public",
+                    link_delay=bool(getattr(self.args, "link_delay", False)))
             self.switch_reads = [(s["ip"], s.get("community") or "public")
                                  for s in raw.get("switches", []) if s.get("ip")]
             self.raw, self.tried, self.routed = raw, set(), []
@@ -539,6 +541,7 @@ def options_from(args):
     """The app's scan settings from the command line (see engine.DEFAULTS)."""
     return {"interface": args.interface or "", "secondary": args.secondary or "",
             "cable_test": args.cable_test, "write_community": args.write_community,
+            "link_delay": args.link_delay,
             "switches": list(args.switch),
             "duration": args.duration, "unica_user": args.unica_user,
             "unica_password": args.unica_password, "unica_state": not args.no_unica_state,
@@ -574,6 +577,9 @@ def main(argv=None):
     parser.add_argument("--unica-password", default="powersoft")
     parser.add_argument("--no-unica-state", action="store_true",
                         help="don't ask Unica amplifiers whether they're in standby")
+    parser.add_argument("--link-delay", action="store_true",
+                        help="ask Milan devices for their measured link delay, for rough cable "
+                        "lengths (the app's Beta)")
     parser.add_argument("--no-avb", action="store_true",
                         help="don't search for AVB / Milan devices")
     parser.add_argument("--no-sweep", action="store_true",

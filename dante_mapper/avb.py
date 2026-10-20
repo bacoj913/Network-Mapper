@@ -713,10 +713,11 @@ class Controller:
                           ACMP_GET_RX_STATE_RESPONSE, seq, self.timeout)
 
 
-def read_full(controller, entity):
+def read_full(controller, entity, link_delay=False):
     """Read everything about one discovered entity (its ADP info, as discover() gives it):
-    names, Milan info, stream inputs and counters; and ask it to report its changes. Fills
-    in and returns `entity`."""
+    names, Milan info, stream inputs and counters; and ask it to report its changes. With
+    `link_delay` (Beta's cable lengths) only, its measured link delay too: without it, that
+    command is never sent. Fills in and returns `entity`."""
     entity["errors"] = []
     if entity["capabilities"] & CAP_AEM_SUPPORTED:
         try:
@@ -745,7 +746,7 @@ def read_full(controller, entity):
         if entity["capabilities"] & CAP_AEM_SUPPORTED else None
     # Each network interface's measured link delay: the cable to its switch, roughly.
     entity["link_delay_ns"] = {}
-    if entity["capabilities"] & CAP_AEM_SUPPORTED:
+    if link_delay and entity["capabilities"] & CAP_AEM_SUPPORTED:
         redundant = bool((entity.get("milan") or {}).get("redundancy"))
         for index in range(2 if redundant else 1):
             try:
@@ -762,9 +763,9 @@ def read_full(controller, entity):
     return entity
 
 
-def scan(interface, duration=3.0, log=None):
-    """Discover AVB entities on a netif.Interface and read each one. Returns
-    {"entities": [...], "error": str or None}."""
+def scan(interface, duration=3.0, log=None, link_delay=False):
+    """Discover AVB entities on a netif.Interface and read each one (`link_delay`: see
+    read_full). Returns {"entities": [...], "error": str or None}."""
     try:
         transport = open_transport(interface)
     except (AvbError, OSError) as err:
@@ -772,7 +773,7 @@ def scan(interface, duration=3.0, log=None):
     try:
         controller = Controller(transport)
         found = controller.discover(duration)
-        entities = [read_full(controller, entity) for entity in found.values()]
+        entities = [read_full(controller, entity, link_delay) for entity in found.values()]
         if log:
             log("  AVB entities: %d (%d Milan)" % (
                 len(entities), sum(1 for e in entities if e.get("milan"))))
@@ -788,7 +789,7 @@ ADP_KEYS = ("entity_id", "entity_model_id", "capabilities", "talker_streams",
             "association_id", "mac", "interface")
 
 
-def reread(interface, entities):
+def reread(interface, entities, link_delay=False):
     """Read these entities again (as the last scan found them: ADP info and MAC), for the
     map without a rescan. Returns the fresh copies; one that doesn't answer is left out."""
     import copy
@@ -799,7 +800,7 @@ def reread(interface, entities):
         for entity in entities:
             adp = {k: v for k, v in entity.items() if k in ADP_KEYS}
             try:
-                fresh.append(read_full(controller, copy.deepcopy(adp)))
+                fresh.append(read_full(controller, copy.deepcopy(adp), link_delay))
             except AvbError:
                 continue
         return fresh
