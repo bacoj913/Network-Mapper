@@ -147,6 +147,9 @@ class FakeEntity:
                     elif command == avb.CMD_GET_AVB_INFO:
                         body = pdu[22:28] + self.grandmaster + struct.pack(
                             ">IBBH", self.link_delay_ns, 0, 0, 0)
+                    elif command == avb.CMD_GET_AS_PATH:  # the grandmaster, then one switch
+                        path = [self.grandmaster, bytes.fromhex("001b92fffe0000bb")]
+                        body = pdu[22:26] + struct.pack(">H", len(path)) + b"".join(path)
                     elif command == avb.CMD_REGISTER_UNSOLICITED_NOTIFICATION:
                         self.registered = (src, controller)
                         body = pdu[22:24]

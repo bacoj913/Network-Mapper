@@ -25,7 +25,8 @@ import time
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from . import arc, avb, demo, hosts, logins, monitor, netif, routes, snmp, topology, unica
+from . import (arc, avb, demo, gear, hosts, logins, monitor, netif, routes, snmp, topology,
+               unica)
 
 IDENTIFY_SECONDS = 10
 DISCOVER_SECONDS = 5  # between looks for devices that joined since the scan
@@ -175,7 +176,8 @@ class State:
             # (IP, read community) of every switch the scan read, listed or found: their
             # traffic, every few seconds.
             switches = list(self.switch_reads)
-            self.monitor.watch(self.model, ips, avb_interfaces, switches)
+            self.monitor.watch(self.model, ips, avb_interfaces, switches,
+                               neighbours=not getattr(self.args, "no_find_switches", False))
             if not self.discovering and not self.args.demo and not self.args.load:
                 self.discovering = True
                 threading.Thread(target=self._discovering, daemon=True).start()
@@ -320,6 +322,37 @@ class State:
                           (" and %d more" % (len(changed) - 8) if len(changed) > 8 else ""))
         return changed
 
+    def take_neighbours(self, heard):
+        """What the switches this computer is plugged into announce (LLDP / CDP, heard by the
+        monitor), onto the map when it's new or changed."""
+        raw = self.raw
+        if not raw or not heard or self.scanning or self.args.demo or self.args.load:
+            return False
+        if heard == raw.get("neighbours"):
+            return False
+        raw["neighbours"] = heard
+        self._publish("Plugged into: %s" % ", ".join(
+            "%s %s" % (n.get("name") or n.get("address") or "a switch", n.get("port") or "")
+            for n in heard.values()))
+        return True
+
+    def identify_gear(self, ask=None):
+        """After a scan: the devices nothing named as anything, asked for their web page's
+        title and SSH greeting (gear.py), onto the map. `ask`: for tests."""
+        raw, model = self.raw, self.model
+        if not raw or not model or self.args.demo or self.args.load or \
+                getattr(self.args, "no_find_switches", False):
+            return {}
+        unknown = [d["ips"][0] for d in model["devices"] if d.get("ips") and (
+            (d["kind"] == "other" and not d.get("role")) or
+            (d["kind"] == "network" and not d.get("model")))]
+        found = (ask or gear.identify_all)(unknown[:256])
+        if found and raw is self.raw and not self.scanning:
+            raw.setdefault("web", {}).update(found)
+            self._publish("Identified by web page or SSH: %d device%s" % (
+                len(found), "" if len(found) == 1 else "s"))
+        return found
+
     def _read_avb(self, entities):
         """Read these AVB entities again, each on the network card the scan found it on."""
         cards = {i.name: i for i in topology.pick_interfaces(self.args.interface)}
@@ -331,7 +364,8 @@ class State:
             try:
                 fresh += [dict(e, interface=name) for e in avb.reread(
                     card, [e for e in entities if e.get("interface") == name],
-                    bool(getattr(self.args, "link_delay", False)))]
+                    bool(getattr(self.args, "link_delay", False)),
+                    not getattr(self.args, "no_find_switches", False))]
             except (avb.AvbError, OSError) as err:
                 self.say("Reading AVB devices again: %s" % err)
         return fresh
@@ -353,6 +387,7 @@ class State:
             tick += 1
             try:
                 self.refresh(self.due(time.monotonic()))
+                self.take_neighbours(self.monitor.snapshot_neighbours())
                 if tick % DISCOVER_SECONDS == 0:
                     self.discover()
             except Exception as err:  # never let watching kill the scanner
@@ -407,6 +442,9 @@ class State:
                 len(self.model["devices"]), len(self.model["switches"]),
                 len(self.model["flows"]), len(self.model["issues"])))
             self._watch()
+            if not self.args.demo:  # the slow part of naming gear, after the map is shown
+                threading.Thread(target=self._quietly, args=(self.identify_gear,),
+                                 daemon=True).start()
         finally:
             self.scanning = False
 

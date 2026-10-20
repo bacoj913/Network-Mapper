@@ -229,8 +229,9 @@ class SettingsDialog(QDialog):
 
     def _switches(self, form):
         """The Switches page: finding managed switches, their read password, extra switches."""
-        self.find_switches = QCheckBox("Find managed switches on their own")
-        self.find_switches.setToolTip("Over SNMP v2c, then their LLDP neighbours")
+        self.find_switches = QCheckBox("Find switches and other network gear on their own")
+        self.find_switches.setToolTip("SNMP v2c, LLDP / CDP, Netgear and Ubiquiti discovery, "
+                                      "web page titles, Milan clock paths")
         self.find_switches.setChecked(bool(self.prefs.get("find_switches", True)))
         form.addRow("Switches", self.find_switches)
         form.addRow("", _note("Their ports, VLANs, IGMP, PoE, which device is on which port, "

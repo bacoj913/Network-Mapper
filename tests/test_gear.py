@@ -1,0 +1,231 @@
+"""Naming network gear without SNMP (gear.py): LLDP and CDP announcements, Netgear's and
+Ubiquiti's discovery, web page titles and SSH greetings; and how the map shows it."""
+
+import os
+import socket
+import struct
+import sys
+import threading
+import unittest
+from http.server import BaseHTTPRequestHandler, HTTPServer
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+
+from dante_mapper import cli, demo, engine, gear, topology  # noqa: E402
+
+
+def lldp_frame(name="SW-STAGE", port="gi1/0/12", address="192.168.10.99",
+               chassis="00:11:22:33:44:55"):
+    """An LLDP frame as a switch sends it."""
+    def tlv(kind, value):
+        return struct.pack(">H", (kind << 9) | len(value)) + value
+    mac = bytes.fromhex(chassis.replace(":", ""))
+    body = (tlv(1, b"\x04" + mac) + tlv(2, b"\x05" + port.encode()) + tlv(3, b"\x00\x78") +
+            tlv(5, name.encode()) + tlv(6, b"Cisco IOS Software, C2960X") +
+            tlv(8, b"\x05\x01" + socket.inet_aton(address) + b"\x02\x00\x00\x00\x01\x00") +
+            tlv(0, b""))
+    return bytes.fromhex("0180c200000e") + mac + b"\x88\xcc" + body
+
+
+def cdp_frame(name="SW-FOH", port="GigabitEthernet0/7", address="192.168.10.98"):
+    """A CDP frame (802.3 with LLC / SNAP) as a Cisco switch sends it."""
+    def tlv(kind, value):
+        return struct.pack(">HH", kind, 4 + len(value)) + value
+    addresses = struct.pack(">I", 1) + b"\x01\x01\xcc" + struct.pack(">H", 4) + \
+        socket.inet_aton(address)
+    body = b"\x02\xb4\x00\x00" + tlv(1, name.encode()) + tlv(2, addresses) + \
+        tlv(3, port.encode()) + tlv(6, b"cisco WS-C2960X-24PS-L")
+    payload = b"\xaa\xaa\x03\x00\x00\x0c\x20\x00" + body
+    return bytes.fromhex("01000ccccccc") + bytes(6) + struct.pack(">H", len(payload)) + payload
+
+
+class ParseTest(unittest.TestCase):
+    """What gear says, read from the bytes it sends."""
+
+    def test_lldp(self):
+        """An LLDP announcement: the switch's name, port, address and chassis MAC."""
+        info = gear.parse_neighbour(lldp_frame())
+        self.assertEqual((info["protocol"], info["name"], info["port"], info["address"],
+                          info["chassis_mac"]),
+                         ("LLDP", "SW-STAGE", "gi1/0/12", "192.168.10.99", "00:11:22:33:44:55"))
+
+    def test_cdp(self):
+        """A CDP announcement: the switch's name, port, address and platform."""
+        info = gear.parse_neighbour(cdp_frame())
+        self.assertEqual((info["protocol"], info["name"], info["port"], info["address"],
+                          info["platform"]),
+                         ("CDP", "SW-FOH", "GigabitEthernet0/7", "192.168.10.98",
+                          "cisco WS-C2960X-24PS-L"))
+
+    def test_nsdp(self):
+        """A Netgear switch's NSDP answer: model, name, MAC, address, firmware."""
+        request = gear.nsdp_request(bytes(6))
+        self.assertEqual((len(request), request[24:28]), (32 + 5 * 4 + 4, b"NSDP"))
+
+        def tlv(kind, value):
+            return struct.pack(">HH", kind, len(value)) + value
+        reply = bytearray(request[:32])
+        reply[1] = 2
+        reply += (tlv(1, b"GS308EP") + tlv(3, b"stage-left") +
+                  tlv(4, bytes.fromhex("94a67e010203")) + tlv(6, socket.inet_aton("10.0.0.9")) +
+                  tlv(13, b"1.0.0.8") + struct.pack(">HH", 0xFFFF, 0))
+        info = gear.parse_nsdp(bytes(reply))
+        self.assertEqual((info["model"], info["name"], info["mac"], info["ip"],
+                          info["firmware"], info["maker"]),
+                         ("GS308EP", "stage-left", "94:a6:7e:01:02:03", "10.0.0.9", "1.0.0.8",
+                          "NETGEAR"))
+        self.assertIsNone(gear.parse_nsdp(bytes(request)))  # a request, not an answer
+
+    def test_ubiquiti(self):
+        """A Ubiquiti device's discovery answer: model, name, address, firmware."""
+        def tlv(kind, value):
+            return bytes([kind]) + struct.pack(">H", len(value)) + value
+        body = (tlv(0x02, bytes.fromhex("245a4c010203") + socket.inet_aton("10.0.0.20")) +
+                tlv(0x03, b"UAP.6.5.62") + tlv(0x0B, b"ap-foh") + tlv(0x14, b"U6-Lite"))
+        info = gear.parse_ubnt(b"\x01\x00" + struct.pack(">H", len(body)) + body)
+        self.assertEqual((info["ip"], info["name"], info["model"], info["mac"], info["maker"]),
+                         ("10.0.0.20", "ap-foh", "U6-Lite", "24:5a:4c:01:02:03", "Ubiquiti"))
+
+    def test_title(self):
+        """A web page's title, tidied."""
+        self.assertEqual(gear._title(b"<html><TITLE>\n NETGEAR  GS308EP </title>"),
+                         "NETGEAR GS308EP")
+        self.assertIsNone(gear._title(b"<html>no title</html>"))
+
+
+class IdentifyTest(unittest.TestCase):
+    """A device's web page title and SSH greeting, from real (local) servers."""
+
+    def setUp(self):
+        """A web server and an SSH-like greeter on this computer, on free ports."""
+        class Page(BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_response(200)
+                self.send_header("Server", "lighttpd")
+                self.end_headers()
+                self.wfile.write(b"<html><title>NETGEAR GS308EP</title></html>")
+
+            def log_message(self, *_):
+                pass
+        self.web = HTTPServer(("127.0.0.1", 0), Page)
+        threading.Thread(target=self.web.serve_forever, daemon=True).start()
+        self.ssh = socket.socket()
+        self.ssh.bind(("127.0.0.1", 0))
+        self.ssh.listen(1)
+
+        def greet():
+            conn, _ = self.ssh.accept()
+            conn.sendall(b"SSH-2.0-Cisco-1.25\r\n")
+            conn.close()
+        threading.Thread(target=greet, daemon=True).start()
+        self.saved = gear.WEB_PORTS, gear.SSH_PORT
+        gear.WEB_PORTS = ((self.web.server_port, False),)
+        gear.SSH_PORT = self.ssh.getsockname()[1]
+
+    def tearDown(self):
+        """Stop the servers and put the ports back."""
+        gear.WEB_PORTS, gear.SSH_PORT = self.saved
+        self.web.shutdown()
+        self.web.server_close()
+        self.ssh.close()
+
+    def test_identify(self):
+        """The page's title, its server, and the SSH greeting."""
+        info = gear.identify("127.0.0.1")
+        self.assertEqual((info["web_title"], info["ssh"]),
+                         ("NETGEAR GS308EP", "SSH-2.0-Cisco-1.25"))
+        self.assertIn("BaseHTTP", info["web_server"])  # (Python's own server says so first)
+
+
+class MapTest(unittest.TestCase):
+    """What gear said, on the map."""
+
+    def test_named_and_typed(self):
+        """A Netgear switch, a UniFi access point and a device whose web page names it are
+        named and typed; the switch this computer hears over LLDP is a switch, with this
+        computer under it."""
+        raw = demo.raw()
+        raw["switches"] = []
+        raw["arp"]["10.0.0.9"] = "94:a6:7e:01:02:03"
+        raw["arp"]["10.0.0.30"] = "00:11:22:aa:bb:cc"
+        raw["gear"] = {
+            "10.0.0.9": {"ip": "10.0.0.9", "model": "GS308EP", "name": "stage-left",
+                         "mac": "94:a6:7e:01:02:03", "maker": "NETGEAR",
+                         "source": "Netgear NSDP", "firmware": "1.0.0.8"},
+            "10.0.0.20": {"ip": "10.0.0.20", "model": "U6-Lite", "name": "ap-foh",
+                          "maker": "Ubiquiti", "source": "Ubiquiti discovery"}}
+        raw["web"] = {"10.0.0.30": {"web_title": "Cisco CBS250-24P switch"}}
+        raw["neighbours"] = {"en0": {"protocol": "LLDP", "name": "SW-STAGE",
+                                     "port": "gi1/0/12", "address": "192.168.10.97"}}
+        model = topology.build(raw)
+        by_ip = {d["ips"][0]: d for d in model["devices"] if d.get("ips")}
+        self.assertEqual((by_ip["10.0.0.9"]["name"], by_ip["10.0.0.9"]["role"],
+                          by_ip["10.0.0.9"]["model"]), ("stage-left", "Switch", "GS308EP"))
+        self.assertEqual((by_ip["10.0.0.20"]["name"], by_ip["10.0.0.20"]["role"]),
+                         ("ap-foh", "Wi-Fi access point"))
+        self.assertEqual(by_ip["10.0.0.30"]["role"], "Switch")
+        stage = by_ip["192.168.10.97"]
+        self.assertEqual((stage["name"], stage["role"], stage["kind"]),
+                         ("SW-STAGE", "Switch", "network"))
+        me = next(d for d in model["devices"] if d["kind"] == "self")
+        self.assertEqual(me["behind"], stage["id"])
+        self.assertEqual(me["uplinks"][0]["port"], "gi1/0/12")
+
+    def test_avb_switch_from_clock_path(self):
+        """A Milan device's clock path names the AVB switch it's on: on the map, with the
+        device under it, when no switch was read over SNMP."""
+        raw = demo.raw()
+        raw["switches"] = []
+        amp = next(e for e in raw["avb"]["entities"] if e["entity_name"] == "MILAN-AMP-1")
+        amp["as_path"] = ["0011220000ff0003", "001b92fffe00abcd"]
+        model = topology.build(raw)
+        bridge = next(d for d in model["devices"] if d["id"] == "avb-bridge-001b92fffe00abcd")
+        self.assertEqual((bridge["role"], bridge["macs"]), ("Switch", ["00:1b:92:00:ab:cd"]))
+        device = next(d for d in model["devices"] if d["name"] == "MILAN-AMP-1")
+        self.assertEqual(device["behind"], bridge["id"])
+        from dante_mapper import layout
+        lay = layout.build(model)
+        hub = next(h for h in lay.hubs if h.id == bridge["id"])
+        self.assertIn("MILAN-AMP-1", [d["name"] for d, _ in hub.devices])
+
+
+class ScannerTest(unittest.TestCase):
+    """The scanner between scans: switches heard over LLDP, and devices identified by their
+    web page, onto the map."""
+
+    def setUp(self):
+        """A scanner holding the demo's scan."""
+        self.state = cli.State(engine.args_from({}))
+        self.state.raw = demo.raw()
+        self.state.model = topology.build(self.state.raw)
+
+    def test_neighbours(self):
+        """A switch heard over LLDP goes onto the map once; the same again changes nothing."""
+        heard = {"en0": {"protocol": "LLDP", "name": "SW-EDGE", "address": "192.168.10.97",
+                         "port": "Port 3"}}
+        self.assertTrue(self.state.take_neighbours(heard))
+        self.assertIn("SW-EDGE", [d["name"] for d in self.state.model["devices"]])
+        self.assertFalse(self.state.take_neighbours(dict(heard)))
+
+    def test_identify_gear(self):
+        """Devices nothing typed are asked for their web page (and only those)."""
+        asked = []
+
+        unknown = next(d["ips"][0] for d in self.state.model["devices"]
+                       if d["kind"] == "other" and not d.get("role") and d.get("ips"))
+
+        def ask(ips):
+            asked.extend(ips)
+            return {unknown: {"web_title": "NETGEAR GS308EP"}}
+        found = self.state.identify_gear(ask=ask)
+        self.assertEqual(list(found), [unknown])
+        self.assertIn(unknown, asked)
+        typed = {d["ips"][0] for d in self.state.model["devices"] if d.get("ips") and
+                 d["kind"] in ("dante", "amplifier", "avb")}
+        self.assertFalse(typed & set(asked))
+        device = next(d for d in self.state.model["devices"] if list(found)[0] in d["ips"])
+        self.assertEqual(device["role"], "Switch")
+
+
+if __name__ == "__main__":
+    unittest.main()

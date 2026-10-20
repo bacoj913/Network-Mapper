@@ -23,8 +23,8 @@ import socket
 import sys
 import time
 
-from . import (arc, avb, cable, catalogue, hosts, logins, mdns, names as naming, netif, ptp,
-               roles, snmp, unica)
+from . import (arc, avb, cable, catalogue, gear, hosts, logins, mdns, names as naming, netif,
+               ptp, roles, snmp, unica)
 
 GIGABIT = 1000  # Mbit/s: Dante wants gigabit between switches
 UNICAST_FANOUT_WARNING = 4  # unicast flows from one transmitter before suggesting multicast
@@ -203,8 +203,15 @@ def scan(interface_ip=None, switches=(), duration=4.0, unica_user="powersoft",
         f_unica = [pool.submit(unica.discover, min(duration, 3.0),
                                i.ip if i.name != "default" else None,
                                str(i.network.broadcast_address)) for i in ifaces]
-        f_avb = [(i, pool.submit(avb.scan, i, min(duration, 3.0), log, link_delay))
+        f_avb = [(i, pool.submit(avb.scan, i, min(duration, 3.0), log, link_delay,
+                                 find_switches))
                  for i in ifaces if find_avb and i.mac]
+        # Network gear that answers without SNMP: Netgear's smart switches, Ubiquiti's gear.
+        f_gear = []
+        if find_switches:
+            f_gear = [pool.submit(gear.nsdp, i.ip, avb.mac_bytes(i.mac), min(duration, 2.0))
+                      for i in ifaces if i.mac and i.name != "default"]
+            f_gear.append(pool.submit(gear.ubnt, min(duration, 2.0)))
         f_sweep = pool.submit(hosts.sweep, ifaces) if sweep else None
         f_ssdp = pool.submit(naming.ssdp, ips, min(duration, 3.0))
         f_switches = {}
@@ -290,6 +297,14 @@ def scan(interface_ip=None, switches=(), duration=4.0, unica_user="powersoft",
             _find_switches(raw, switches, device_logins, write_community, cable_test,
                            mdns_hosts, log, pool, read_community)
         raw["clock"] = f_ptp.result()
+        raw["gear"] = {}
+        for future in f_gear:
+            try:
+                raw["gear"].update(future.result())
+            except OSError as err:
+                log("  Netgear / Ubiquiti discovery: %s" % err)
+        if f_gear:
+            log("  Gear answering Netgear / Ubiquiti discovery: %d" % len(raw["gear"]))
         try:
             raw["upnp"] = f_ssdp.result()
         except Exception as err:  # names are a nicety: never fail the scan for them
@@ -590,6 +605,7 @@ def build(raw):
             "identify_control_index": e.get("identify_control_index"),
             "counters": _avb_counters(e.get("counters")),
             "link_delay_ns": e.get("link_delay_ns") or {},
+            "as_path": e.get("as_path") or [],
         }
         protocol = "Milan" if e.get("milan") else "AVB"
         seen = by_entity.get(e["entity_id"])
@@ -722,6 +738,69 @@ def build(raw):
                         services=h["services"] if h else [])
         devices.append(device)
         index(device)
+
+    # Network gear that named itself without SNMP (gear.py) -------------------------------
+    def gear_device(ip, mac, name, maker=None, model=None):
+        """The device at `ip` (or with `mac`), made if the map hasn't one; None for a
+        managed switch (read over SNMP: on the map as a switch already)."""
+        if ip in switch_ips:
+            return None
+        device = by_ip.get(ip) or by_mac.get(mac)
+        if device is not None and device["kind"] == "self":
+            return None  # this computer itself: never taken for a piece of gear
+        if device is None:
+            device = _blank("host-" + _slug(ip or mac or name), name or ip or mac, "other",
+                            ips=[ip] if ip else [], macs=[mac] if mac else [],
+                            manufacturer=maker, model=model)
+            devices.append(device)
+            index(device)
+        return device
+
+    def named_by(device, name, maker, model, how):
+        """What a piece of gear says it is, onto its device: its own name where the map had
+        only an address, its maker and model."""
+        if device["kind"] not in ("other", "network"):
+            return
+        ips = device.get("ips") or []
+        if name and (not device["name"] or any(ip in device["name"] for ip in ips) or
+                     naming.is_id(device["name"])):
+            device["name"] = name
+        if model and not device.get("model"):
+            device["model"] = model
+        if maker:
+            device["manufacturer"] = maker
+        device["found_by"] = how
+
+    for ip, info in (raw.get("gear") or {}).items():  # Netgear NSDP, Ubiquiti discovery
+        device = gear_device(ip, info.get("mac"), info.get("name") or info.get("model"),
+                             info.get("maker"), info.get("model"))
+        if device:
+            named_by(device, info.get("name"), info.get("maker"), info.get("model"),
+                     info.get("source"))
+            device["firmware"] = device.get("firmware") or info.get("firmware")
+            if info.get("source") == "Netgear NSDP":
+                device["gear_role"] = "Switch"  # (only Netgear's switches answer it)
+    for ip, info in (raw.get("web") or {}).items():  # web page titles, SSH greetings
+        device = by_ip.get(ip)
+        if device and device["kind"] in ("other", "network"):
+            device["web"] = info
+    me = next((d for d in devices if d["kind"] == "self"), None)
+    for card, heard in sorted((raw.get("neighbours") or {}).items()):  # LLDP / CDP
+        ip = heard.get("address")
+        name = heard.get("name") or ip
+        port = heard.get("port_descr") or heard.get("port")
+        if me is not None:
+            me.setdefault("uplinks", []).append(
+                {"card": card, "switch": name, "port": port, "protocol": heard["protocol"]})
+        model = heard.get("platform") or (heard.get("descr") or "").split(",")[0][:60] or None
+        device = gear_device(ip, heard.get("chassis_mac"), name, model=model)
+        if device is None:
+            continue
+        named_by(device, heard.get("name"), None, model, heard["protocol"])
+        device["gear_role"] = device.get("gear_role") or "Switch"
+        device["descr"] = heard.get("descr")
+        if me is not None and not me["attachments"]:
+            me["behind"] = device["id"]  # this computer: under the switch it's plugged into
 
     # Clock -------------------------------------------------------------------------------
     clock = raw.get("clock", {}) or {}
@@ -1005,6 +1084,33 @@ def build(raw):
                        device=device["id"])
         device.pop("avb_rx", None)
 
+    # AVB switches from the clock's path (Milan GET_AS_PATH): each switch the clock passes
+    # through to a device, by its clock identity (usually its MAC with ff:fe in the middle).
+    # The last one before a device is the switch it's plugged into; one not read over SNMP
+    # is put on the map, with the devices behind it under it.
+    managed_macs = {(s.get("mac") or "").lower() for s in raw.get("switches", [])}
+    own_macs = {m for d in devices if d.get("avb") for m in d["macs"]}
+    for device in [d for d in devices if (d.get("avb") or {}).get("as_path")]:
+        bridges = [c for c in device["avb"]["as_path"]
+                   if (_clock_mac(c) or c) not in own_macs]
+        if not bridges:
+            continue
+        mac = _clock_mac(bridges[-1])
+        if mac in managed_macs:
+            continue  # read over SNMP: the switch is on the map, the device on its port
+        bridge = by_mac.get(mac)
+        if bridge is None:
+            bridge = _blank("avb-bridge-" + bridges[-1], "AVB switch %s" % (mac or bridges[-1]),
+                            "other", macs=[mac] if mac else [],
+                            manufacturer=hosts.vendor(mac) if mac else None)
+            devices.append(bridge)
+            index(bridge)
+        if bridge["kind"] in ("other", "network"):
+            bridge["gear_role"] = "Switch"
+            bridge["found_by"] = bridge.get("found_by") or "Milan clock path"
+            if not device["attachments"]:
+                device["behind"] = bridge["id"]
+
     # Cable lengths from gPTP: an AVB device's measured link delay is its cable to the switch
     # port it's on (interface 0 on the primary network, 1 on the secondary), where the
     # switch hasn't tested that cable itself.
@@ -1036,7 +1142,8 @@ def build(raw):
     # (routers, access points, switches) becomes kind "network", shown even with others hidden.
     for device in devices:
         if device["kind"] == "other":
-            device["role"] = roles.classify(device, raw.get("gateways") or [])
+            device["role"] = roles.classify(device, raw.get("gateways") or []) or \
+                device.get("gear_role")
             # The router devices send off-network traffic to: noted beside its role.
             device["gateway"] = bool(set(device["ips"]) & set(raw.get("gateways") or []))
             if device["role"] in roles.NETWORK_ROLES:
@@ -1068,6 +1175,15 @@ def build(raw):
         "clock": {"leaders": leaders, "error": clock.get("error"), "gptp": gptp},
         "issues": issues,
     }
+
+
+def _clock_mac(clock_id):
+    """The MAC in a gPTP clock identity built from one (its first and last three bytes,
+    "ff:fe" between them), or None."""
+    if len(clock_id or "") == 16 and clock_id[6:10].lower() == "fffe":
+        raw = clock_id[:6] + clock_id[10:]
+        return ":".join(raw[i:i + 2] for i in range(0, 12, 2)).lower()
+    return None
 
 
 NS_PER_METRE = 5.1  # a signal's time along a metre of Ethernet cable (about 0.65 c)

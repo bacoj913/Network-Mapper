@@ -137,6 +137,36 @@ class AvbLoopbackTest(unittest.TestCase):
         # gPTP's measured delay on each link (redundant: two), for its cables (61 ns: ~12 m).
         self.assertEqual(amp["link_delay_ns"], {0: 61, 1: 61})
 
+    def test_hears_lldp(self):
+        """The background monitor's neighbour capture receives a switch's LLDP announcement
+        over raw Ethernet and reads it."""
+        from dante_mapper import gear
+        from test_gear import lldp_frame
+        transport = avb.open_transport(self.LO, "neighbours")
+        sender = socket.socket(socket.AF_PACKET, socket.SOCK_RAW)
+        sender.bind(("lo", 0))
+        try:
+            sender.send(lldp_frame(name="SW-EDGE"))
+            heard = None
+            deadline = time.monotonic() + 2
+            while heard is None and time.monotonic() < deadline:
+                frame = transport.recv(0.2)
+                heard = frame and gear.parse_neighbour(frame)
+        finally:
+            sender.close()
+            transport.close()
+        self.assertEqual((heard["name"], heard["address"]), ("SW-EDGE", "192.168.10.99"))
+
+    def test_clock_path(self):
+        """Finding switches, a Milan device is asked for its clock's path: the grandmaster,
+        then each AVB switch on the way."""
+        result = avb.scan(self.LO, duration=0.6, as_path=True)
+        amp = next(e for e in result["entities"] if e["entity_name"] == "AMP-AVB")
+        self.assertEqual(amp["as_path"], ["001b92fffe0000aa", "001b92fffe0000bb"])
+        plain = avb.scan(self.LO, duration=0.6)
+        self.assertEqual(next(e for e in plain["entities"]
+                              if e["entity_name"] == "AMP-AVB")["as_path"], [])
+
     def test_link_delay_only_when_asked(self):
         """Without Beta's cable lengths, a device is never asked for its link delay: nothing
         from that feature reaches the network."""

@@ -90,7 +90,9 @@ def classify(device, gateways=()):
     if set(device.get("ips") or []) & set(gateways):
         return "Router"
     services = {s.split(".")[0].lower() for s in device.get("services") or []}
-    names = " ".join(str(x) for x in (device.get("name"), device.get("host")) if x).lower()
+    # Its names, and what it says it is: its model, its web page's title (gear.py).
+    names = " ".join(str(x) for x in (device.get("name"), device.get("host"), device.get("model"),
+                                      (device.get("web") or {}).get("web_title")) if x).lower()
     # A name naming network gear outright beats services (a router may also offer _smb), and
     # so does one naming a phone, tablet or computer: iPhones and iPads advertise
     # _companion-link, as Macs do, so their services alone would make them computers; and Macs

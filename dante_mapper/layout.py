@@ -207,6 +207,10 @@ def build(model, show_other=True, aspect=TARGET_ASPECT):
             behind.devices.append((d, None))
         elif a:
             by_id[a["switch"]].devices.append((d, str(a["if"])))
+        elif by_id.get(d.get("behind")) is not None and by_id[d["behind"]].gear is not None:
+            # Port unknown, but known to be behind some gear (an AVB switch on its clock's
+            # path, the switch this computer hears over LLDP): there.
+            by_id[d["behind"]].devices.append((d, None))
         else:  # port unknown: under the top of the tree (the router), else the Network node
             (router or cloud).devices.append((d, None))
     for hub in switches + [cloud]:

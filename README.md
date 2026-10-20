@@ -625,7 +625,7 @@ page for each:
 |---|---|
 | **General** | What the app does when it opens (scan, open the last map, or start a new offline design); starting with default settings each time; rescanning on its own (never, or every 30 s to 15 min) |
 | **Scan** | The network card and the secondary network's card; how long to listen; AVB / Milan; probing every address on the subnet; asking Powersoft amplifiers whether they're on or in standby (only read) |
-| **Switches** | **Find managed switches on their own** (on by default), the **Read password** they're found with, and **Also read** for any switch that isn't found |
+| **Switches** | **Find switches and other network gear on their own** (on by default), the **Read password** they're found with, and **Also read** for any switch that isn't found |
 | **Device Logins** | Powersoft amplifiers' user and password; logins for particular devices (by name or IP) |
 | **Appearance** | Dark theme, Vibrant colours, Colour-blind mode, text size, flashing lights on or off, how soon tooltips show |
 | **Map** | Link labels, Audio Devices Only, the network shown, card width |
@@ -816,6 +816,23 @@ to find them.
   `192.168.10.2` or `192.168.10.2@read-password`.
 - A switch it finds gives the map its ports, VLANs, IGMP, PoE, which device is on which port,
   and the live up / down speeds.
+
+**Without SNMP**, network gear is still found and named, though not its ports (that needs
+SNMP). All of this comes with **Settings → Switches → Find switches and other network gear
+on their own**, and none of it changes anything on a device:
+
+- **LLDP / CDP**: the switch this computer is plugged into announces itself every 30 to 60 s.
+  It goes on the map as a switch, by its name and model, with this computer under it, and
+  Details (for This computer) says which switch and port it's on. Heard in the background
+  (needs the same raw Ethernet access as AVB).
+- **Netgear smart switches** (GS305E, GS308E, GS308EP, …) answer Netgear's own discovery
+  broadcast with their model, name and firmware.
+- **Ubiquiti / UniFi** switches, access points and gateways answer Ubiquiti's discovery with
+  theirs.
+- **Web page and SSH greeting**: after each scan, devices nothing else identified are asked
+  for their web page's title (often the model: "NETGEAR GS308EP") and their SSH greeting.
+- **Milan clock path**: each Milan device says which AVB switches its clock passes through
+  (ATDECC `GET_AS_PATH`). The switch it's plugged into goes on the map, with it under it.
 - Without switches, devices are listed under the router, with flows and clock, but no ports
   or speeds. The Log says which community was tried.
 - **Write password** (Settings → Beta → Cable tests) is the switches' **SNMP write
@@ -921,7 +938,7 @@ show a device's traffic.
 | **Clock** | PTP v1 / v2 on 224.0.1.129 for Dante; for AVB, each device's gPTP grandmaster |
 | **Milan error counters** | What each Milan / AVB device counts itself (AECP `GET_COUNTERS`) |
 | **Every other device** | Every mDNS service on the network, a sweep of each subnet, the switches' MAC tables, reverse DNS |
-| **What each other device is** | The default gateway; the services it advertises over mDNS; its host name; the maker in its MAC address |
+| **What each other device is** | The default gateway; the services it advertises over mDNS; its host name; the maker in its MAC address; for network gear, LLDP / CDP, Netgear (NSDP, UDP 63322 / 63324) and Ubiquiti (UDP 10001) discovery, its web page's title (HTTP / HTTPS) and SSH greeting, and Milan devices' clock paths (`GET_AS_PATH`) |
 | **Names of other devices** | mDNS, UPnP / SSDP, NetBIOS, host name, reverse DNS (see below) |
 | **What each audio device is** | Its maker and model, matched against a list of common gear (see below) |
 | **The ISP node** | ipinfo.io once a scan; pings to 1.1.1.1 and 8.8.8.8 every 10 s |

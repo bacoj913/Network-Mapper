@@ -16,6 +16,8 @@ the app keeps listening, and logs what happens as it happens. No rescans.
                         Dante's control notifications (multicast 224.0.0.231:8702), and a Milan /
                         AVB entity's unsolicited notifications (it was asked to send them) and
                         stream connections
+    Neighbours          the switch this computer is plugged into, announcing itself over LLDP or
+                        CDP every 30 to 60 s: its name, model, address and our port (gear.py)
     Presence            a ping to every device and switch on the map: audio devices, switches
                         and the rest of the network's gear every second, everything else every
                         10 s. One that was answering and misses three in a row is offline (a
@@ -352,10 +354,13 @@ class Monitor:
         self.avb_interfaces = []
         self.switches = []
         self.traffic = Rates()
+        self.neighbours = {}  # network card name -> what its switch says (gear.parse_lldp)
 
-    def watch(self, model, interface_ips=None, avb_interfaces=(), switches=()):
+    def watch(self, model, interface_ips=None, avb_interfaces=(), switches=(),
+              neighbours=False):
         """Start listening (once), and take the latest map's names. `switches`: (IP, read
-        community) of each managed switch, for its traffic."""
+        community) of each managed switch, for its traffic. `neighbours`: also listen for
+        LLDP / CDP on the cards in `avb_interfaces` (Settings → Switches → Find switches)."""
         with self.lock:
             self.tracker.know(model)
             self.switches = list(switches)
@@ -369,6 +374,8 @@ class Monitor:
             self._thread(target)
         for interface in self.avb_interfaces:
             self._thread(self._avb, interface)
+            if neighbours:
+                self._thread(self._neighbours, interface)
 
     def _thread(self, target, *args):
         """Start `target` in a background thread and keep hold of it."""
@@ -523,6 +530,30 @@ class Monitor:
                 self.handle_avb(pdu, time.monotonic())
         finally:
             transport.close()
+
+    def _neighbours(self, interface):
+        """Listen for LLDP and CDP on one network card: what the switch it's plugged into
+        says about itself."""
+        from . import avb, gear
+        try:
+            transport = avb.open_transport(interface, "neighbours")
+        except Exception as err:  # no raw Ethernet access: not heard
+            self.log("Watching: LLDP / CDP on %s not heard (%s)" % (interface.name, err))
+            return
+        try:
+            while self.running:
+                frame = transport.recv(0.5)
+                info = frame and gear.parse_neighbour(frame)
+                if info:
+                    with self.lock:
+                        self.neighbours[interface.name] = info
+        finally:
+            transport.close()
+
+    def snapshot_neighbours(self):
+        """{network card: what its switch says}, as heard so far."""
+        with self.lock:
+            return {k: dict(v) for k, v in self.neighbours.items()}
 
     def handle_avb(self, pdu, now):
         """One AVDECC message (ADP or ACMP, with the Ethernet header removed): pass what matters to

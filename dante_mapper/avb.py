@@ -25,6 +25,9 @@ import time
 ETHERTYPE = 0x22F0  # IEEE 1722 (AVTP) frames
 # ADP and ACMP go to this multicast address so every entity hears them.
 ADP_ACMP_MULTICAST = bytes.fromhex("91e0f0010000")
+# Where switches send LLDP and Cisco's CDP (neighbour announcements, read by gear.py).
+LLDP_MULTICAST = bytes.fromhex("0180c200000e")
+CDP_MULTICAST = bytes.fromhex("01000ccccccc")
 
 # The AVTP control subtypes (first byte of the PDU).
 SUBTYPE_ADP = 0xFA
@@ -56,6 +59,7 @@ CMD_SET_CONTROL = 0x0018
 CMD_GET_COUNTERS = 0x0029
 CMD_REGISTER_UNSOLICITED_NOTIFICATION = 0x0024
 CMD_GET_AVB_INFO = 0x0027
+CMD_GET_AS_PATH = 0x0028
 UNSOLICITED = 0x8000  # the "u" bit on an AEM response's command type: sent unasked (a change)
 DESCRIPTOR_ENTITY = 0x0000
 DESCRIPTOR_STREAM_INPUT = 0x0005
@@ -308,20 +312,25 @@ def parse_acmp(pdu):
 
 # --- Transports ------------------------------------------------------------------------
 
-class LinuxTransport:
-    """AF_PACKET socket on one interface."""
+ETH_P_ALL = 0x0003  # every frame (CDP has no EtherType of its own)
 
-    def __init__(self, ifname, mac):
+
+class LinuxTransport:
+    """AF_PACKET socket on one interface: AVTP frames, or (`ethertype` ETH_P_ALL) every frame,
+    with the multicast MACs `groups` let in."""
+
+    def __init__(self, ifname, mac, ethertype=ETHERTYPE, groups=(ADP_ACMP_MULTICAST,)):
         self.mac = mac_bytes(mac)
-        self.sock = socket.socket(socket.AF_PACKET, socket.SOCK_RAW, socket.htons(ETHERTYPE))
-        self.sock.bind((ifname, ETHERTYPE))
+        self.sock = socket.socket(socket.AF_PACKET, socket.SOCK_RAW, socket.htons(ethertype))
+        self.sock.bind((ifname, ethertype))
         ifindex = socket.if_nametoindex(ifname)
-        # struct packet_mreq: ifindex, type 0 (PACKET_MR_MULTICAST), address length 6, address.
-        mreq = struct.pack("iHH8s", ifindex, 0, 6, ADP_ACMP_MULTICAST)
-        try:
-            self.sock.setsockopt(263, 1, mreq)  # SOL_PACKET, PACKET_ADD_MEMBERSHIP
-        except OSError:
-            pass
+        for group in groups:
+            # struct packet_mreq: ifindex, type 0 (PACKET_MR_MULTICAST), length 6, address.
+            mreq = struct.pack("iHH8s", ifindex, 0, 6, group)
+            try:
+                self.sock.setsockopt(263, 1, mreq)  # SOL_PACKET, PACKET_ADD_MEMBERSHIP
+            except OSError:
+                pass
 
     def send(self, frame):
         """Send one raw Ethernet frame."""
@@ -394,7 +403,8 @@ def _load_pcap():
 class PcapTransport:
     """libpcap on one device (macOS: en0; Windows: \\Device\\NPF_{GUID})."""
 
-    def __init__(self, device, mac):
+    def __init__(self, device, mac, capture=b"ether proto 0x22f0"):
+        """`capture`: a pcap filter for the frames to receive (AVTP's by default)."""
         self.mac = mac_bytes(mac)
         self.lib = _load_pcap()
         lib = self.lib
@@ -418,8 +428,7 @@ class PcapTransport:
         # arrives, so a quiet network would hang the scan. recv() polls instead.
         lib.pcap_setnonblock(self.handle, 1, errbuf)
         program = _BpfProgram()
-        if self.lib.pcap_compile(self.handle, ctypes.byref(program), b"ether proto 0x22f0", 1,
-                                 0) == 0:
+        if self.lib.pcap_compile(self.handle, ctypes.byref(program), capture, 1, 0) == 0:
             self.lib.pcap_setfilter(self.handle, ctypes.byref(program))
 
     def send(self, frame):
@@ -445,18 +454,24 @@ class PcapTransport:
         self.lib.pcap_close(self.handle)
 
 
-def open_transport(interface):
+def open_transport(interface, frames="avtp"):
     """A raw transport on a netif.Interface: AF_PACKET where the OS has it, libpcap
-    elsewhere."""
+    elsewhere. `frames`: "avtp" (AVB / Milan), or "neighbours" (LLDP and CDP: switches
+    saying who they are, see gear.py)."""
     if not interface.mac:
         raise AvbError("%s has no MAC address" % interface.name)
+    if frames == "neighbours":
+        linux = {"ethertype": ETH_P_ALL, "groups": (LLDP_MULTICAST, CDP_MULTICAST)}
+        capture = b"ether proto 0x88cc or ether dst 01:00:0c:cc:cc:cc"
+    else:
+        linux, capture = {}, b"ether proto 0x22f0"
     if hasattr(socket, "AF_PACKET"):
         try:
-            return LinuxTransport(interface.name, interface.mac)
+            return LinuxTransport(interface.name, interface.mac, **linux)
         except PermissionError:
             raise AvbError("raw Ethernet needs root (run with sudo)") from None
     try:
-        return PcapTransport(interface.name, interface.mac)
+        return PcapTransport(interface.name, interface.mac, capture)
     except OSError as err:
         raise AvbError("pcap: %s (run as administrator / with sudo)" % err) from None
 
@@ -620,6 +635,21 @@ class Controller:
                 "link_delay_ns": struct.unpack(">I", body[14:18])[0],
                 "domain": body[18], "flags": body[19]}
 
+    def as_path(self, entity, index=0):
+        """GET_AS_PATH (IEEE 1722.1 7.4.41): the clock identities on the clock's path to this
+        entity, from the grandmaster through each AVB switch, in order. [] if it doesn't
+        say."""
+        seq = self._next()
+        status, body = self._aecp(entity, aem_command(
+            bytes.fromhex(entity["entity_id"]), self.entity_id, seq, CMD_GET_AS_PATH,
+            struct.pack(">HH", index, 0)), AECP_AEM_RESPONSE, seq)
+        # body: command type (2), descriptor index (2), count (2), then each 8-byte ID.
+        if status != STATUS_SUCCESS or len(body) < 6:
+            return []
+        count = struct.unpack(">H", body[4:6])[0]
+        return [body[6 + 8 * i:14 + 8 * i].hex() for i in range(count)
+                if len(body) >= 14 + 8 * i]
+
     def register_unsolicited(self, entity):
         """Ask the entity to tell this controller whenever something about it changes (its
         name, sample rate, stream connections…), as Milan Manager and Hive do. True if it
@@ -713,11 +743,12 @@ class Controller:
                           ACMP_GET_RX_STATE_RESPONSE, seq, self.timeout)
 
 
-def read_full(controller, entity, link_delay=False):
+def read_full(controller, entity, link_delay=False, as_path=False):
     """Read everything about one discovered entity (its ADP info, as discover() gives it):
     names, Milan info, stream inputs and counters; and ask it to report its changes. With
     `link_delay` (Beta's cable lengths) only, its measured link delay too: without it, that
-    command is never sent. Fills in and returns `entity`."""
+    command is never sent. With `as_path` (finding switches), the clock's path through the
+    AVB switches to it. Fills in and returns `entity`."""
     entity["errors"] = []
     if entity["capabilities"] & CAP_AEM_SUPPORTED:
         try:
@@ -755,6 +786,12 @@ def read_full(controller, entity, link_delay=False):
                 break
             if info and info["link_delay_ns"]:
                 entity["link_delay_ns"][index] = info["link_delay_ns"]
+    entity["as_path"] = []
+    if as_path and entity["capabilities"] & CAP_AEM_SUPPORTED:
+        try:
+            entity["as_path"] = controller.as_path(entity)
+        except AvbError:
+            pass
     if entity["capabilities"] & CAP_AEM_SUPPORTED:
         try:
             entity["notifies"] = controller.register_unsolicited(entity)
@@ -763,7 +800,7 @@ def read_full(controller, entity, link_delay=False):
     return entity
 
 
-def scan(interface, duration=3.0, log=None, link_delay=False):
+def scan(interface, duration=3.0, log=None, link_delay=False, as_path=False):
     """Discover AVB entities on a netif.Interface and read each one (`link_delay`: see
     read_full). Returns {"entities": [...], "error": str or None}."""
     try:
@@ -773,7 +810,8 @@ def scan(interface, duration=3.0, log=None, link_delay=False):
     try:
         controller = Controller(transport)
         found = controller.discover(duration)
-        entities = [read_full(controller, entity, link_delay) for entity in found.values()]
+        entities = [read_full(controller, entity, link_delay, as_path)
+                    for entity in found.values()]
         if log:
             log("  AVB entities: %d (%d Milan)" % (
                 len(entities), sum(1 for e in entities if e.get("milan"))))
@@ -789,7 +827,7 @@ ADP_KEYS = ("entity_id", "entity_model_id", "capabilities", "talker_streams",
             "association_id", "mac", "interface")
 
 
-def reread(interface, entities, link_delay=False):
+def reread(interface, entities, link_delay=False, as_path=False):
     """Read these entities again (as the last scan found them: ADP info and MAC), for the
     map without a rescan. Returns the fresh copies; one that doesn't answer is left out."""
     import copy
@@ -800,7 +838,7 @@ def reread(interface, entities, link_delay=False):
         for entity in entities:
             adp = {k: v for k, v in entity.items() if k in ADP_KEYS}
             try:
-                fresh.append(read_full(controller, copy.deepcopy(adp), link_delay))
+                fresh.append(read_full(controller, copy.deepcopy(adp), link_delay, as_path))
             except AvbError:
                 continue
         return fresh

@@ -2970,6 +2970,15 @@ class MainWindow(QMainWindow):
              if d.get("tx_count") is not None and d["kind"] != "avb" else ""),
             ("Sample rate", "%d Hz" % d["sample_rate"] if d.get("sample_rate") else ""),
             ("Latency", "%g ms" % d["latency_ms"] if d.get("latency_ms") else ""),
+            # Network gear named without SNMP (gear.py), and this computer's own switch port.
+            ("Firmware", esc(d["firmware"]) if d.get("firmware") and d["kind"] in (
+                "other", "network") else ""),
+            ("Identified by", esc(d.get("found_by") or "")),
+            ("Web page", esc((d.get("web") or {}).get("web_title") or "")),
+            ("SSH", esc((d.get("web") or {}).get("ssh") or "")),
+            ("Plugged into", "<br>".join(esc("%s, %s (%s, heard over %s)" % (
+                link["switch"], link["port"] or "port not given", link["card"],
+                link["protocol"])) for link in d.get("uplinks") or [])),
         ]
         if u:
             rows.append(("Powersoft", esc("%s · firmware %s · serial %s" % (
