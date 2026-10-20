@@ -21,10 +21,10 @@ import sys
 import threading
 import time
 
-from PySide6.QtCore import (QEvent, QPointF, QSettings, QSize, QSortFilterProxyModel, Qt,
+from PySide6.QtCore import (QEvent, QSettings, QSize, QSortFilterProxyModel, Qt,
                             QTimer, QUrl, Signal)
 from PySide6.QtGui import (QAction, QActionGroup, QBrush, QColor, QDesktopServices, QIcon,
-                           QImage, QKeySequence, QPainter, QPixmap, QStandardItem,
+                           QImage, QKeySequence, QPainter, QStandardItem,
                            QStandardItemModel)
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QButtonGroup, QComboBox,
                                QDialog, QDockWidget, QFileDialog, QFrame, QGridLayout,
@@ -73,21 +73,16 @@ def _vlan_text(attachment):
 
 def dot_icon(color, size=10):
     """A small round status light in `color` (a shape too, in colour-blind mode), as an
-    icon `size` pixels across. Drawn at 1x, 2x and 3x, so it stays sharp on a Retina screen
-    (one drawn at 1x is blown up there, and looks soft and jagged)."""
-    result = QIcon()
-    for scale in (1, 2, 3):
-        pix = QPixmap(size * scale, size * scale)
-        pix.setDevicePixelRatio(scale)
-        pix.fill(Qt.transparent)
-        p = QPainter(pix)
-        p.setRenderHint(QPainter.Antialiasing)
+    icon. A vector icon: drawn afresh at the size and screen it's shown on, so it's sharp on
+    a Retina screen too. `size`: the light's size within the space it's given."""
+    def draw(p, rect):
+        """The light, centred in `rect`."""
+        across = min(rect.width(), rect.height(), size)
         p.setBrush(QColor(color))
         p.setPen(Qt.NoPen)
-        theme.draw_mark(p, QPointF(size / 2, size / 2), size / 2 - 1, color)
-        p.end()
-        result.addPixmap(pix)
-    return result
+        theme.draw_mark(p, rect.center(), across / 2 - 1, color)
+    # (Colour-blind mode draws other shapes: a separate icon for it.)
+    return icons.vector_icon(("dot", str(color), size, theme.MODE["colorblind"]), draw)
 
 
 INTERNET = "__internet"  # the Internet node's id on the map (View → Internet)

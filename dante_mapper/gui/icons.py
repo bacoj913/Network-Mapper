@@ -4,8 +4,59 @@ Retina and ordinary screens alike (no image files to ship)."""
 import os
 import tempfile
 
-from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import QColor, QIcon, QPainter, QPainterPath, QPen, QPixmap
+from PySide6.QtCore import QPointF, QRectF, QSize, Qt
+from PySide6.QtGui import QColor, QIcon, QIconEngine, QPainter, QPainterPath, QPen, QPixmap
+
+# Every vector icon made, kept for good: Qt and Python then never disagree over who deletes an
+# icon's drawing code, and the same icon isn't made twice. (A few dozen at most.)
+_MADE = {}
+
+
+class VectorEngine(QIconEngine):
+    """An icon that is drawing code, not a picture: drawn afresh at whatever size and screen
+    resolution it's shown at, so it's sharp everywhere (a picture is blown up on a Retina
+    screen). `draw(painter, rect)` draws it to fill `rect`."""
+
+    def __init__(self, draw):
+        """An icon drawn by `draw`."""
+        super().__init__()
+        self.draw = draw
+
+    def paint(self, painter, rect, mode, state):
+        """Draw the icon into `rect` (faded when disabled)."""
+        painter.save()
+        painter.setRenderHint(QPainter.Antialiasing)
+        if mode == QIcon.Disabled:
+            painter.setOpacity(0.4)
+        self.draw(painter, QRectF(rect))
+        painter.restore()
+
+    def pixmap(self, size, mode, state):
+        """A picture of it `size` pixels across, for whatever asks for one."""
+        return self.scaledPixmap(size, mode, state, 1.0)
+
+    def scaledPixmap(self, size, mode, state, scale):
+        """A picture of it for a screen with `scale` pixels to a point (2 on Retina)."""
+        pix = QPixmap(QSize(max(1, round(size.width() * scale)),
+                            max(1, round(size.height() * scale))))
+        pix.setDevicePixelRatio(scale)
+        pix.fill(Qt.transparent)
+        painter = QPainter(pix)
+        self.paint(painter, QRectF(0, 0, size.width(), size.height()).toRect(), mode, state)
+        painter.end()
+        return pix
+
+    def clone(self):
+        """A copy (Qt asks for one when an icon is copied and changed)."""
+        return VectorEngine(self.draw)
+
+
+def vector_icon(key, draw):
+    """The vector icon drawn by `draw(painter, rect)`, made once per `key`."""
+    if key not in _MADE:
+        engine = VectorEngine(draw)
+        _MADE[key] = (engine, QIcon(engine))
+    return _MADE[key][1]
 
 
 def _paths(name):
@@ -77,21 +128,16 @@ def _paths(name):
 
 
 def icon(name, color, size=24):
-    """A QIcon of `name` in `color`, at 1x and 2x."""
-    result = QIcon()
-    for scale in (1, 2):
-        pix = QPixmap(size * scale, size * scale)
-        pix.setDevicePixelRatio(scale)
-        pix.fill(Qt.transparent)
-        painter = QPainter(pix)
-        painter.setRenderHint(QPainter.Antialiasing)
-        painter.scale(size / 24, size / 24)
+    """The icon `name` in `color`, as a vector icon (sharp at any size and on any screen).
+    `size`: kept for callers; the icon fits whatever space it's given."""
+    def draw(painter, rect):
+        """Its strokes, from the 24 x 24 grid scaled to `rect`."""
+        painter.translate(rect.topLeft())
+        painter.scale(rect.width() / 24, rect.height() / 24)
         painter.setPen(QPen(QColor(color), 1.7, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
         painter.setBrush(Qt.NoBrush)
         painter.drawPath(_paths(name))
-        painter.end()
-        result.addPixmap(pix)
-    return result
+    return vector_icon(("line", name, str(color)), draw)
 
 
 def image_file(name, color, size=12):
