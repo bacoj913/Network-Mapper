@@ -1,12 +1,12 @@
-"""The sidebar: a source list for getting around, like Finder's or Mail's.
+"""The sidebar: a source list for navigation, like the sidebars in Finder and Mail.
 
-    ERRORS      what's wrong now, each in its severity's colour; click one to go to it
-    GROUPS      your quick-select groups: pick one and every page shows only those devices
-    DEVICES     every device, by type; click one to find it on the map
-    SWITCHES    the switches (and routers, access points): a switch opens its ports
+    ERRORS      the current problems, each in the colour of its severity; click one to go to it
+    GROUPS      the user's quick-select groups: select one and every page shows only its devices
+    DEVICES     every device, by type; click one to locate it on the map
+    SWITCHES    the switches, routers and access points: a switch opens its ports
 
-Each section folds away with a click on its heading (and stays as you left it), and the
-whole sidebar hides with View → Sidebar or the toolbar's sidebar button.
+Clicking a section's heading collapses or expands it (the state is remembered), and View →
+Sidebar or the toolbar's sidebar button hides the whole sidebar.
 """
 
 import json
@@ -16,13 +16,14 @@ from PySide6.QtGui import QBrush, QColor, QFont
 from PySide6.QtWidgets import QAbstractItemView, QMenu, QTreeWidget, QTreeWidgetItem
 
 from . import theme
+from .. import roles
 from ..layout import natural_key
 from .widgets import Blinker, issue_lines
 
 KIND_ROLE = Qt.UserRole + 1  # "issue", "group", "device", "switch" or "section"
 ID_ROLE = Qt.UserRole + 2
 SWITCH_ROLE = Qt.UserRole + 3
-OFFLINE_ROLE = Qt.UserRole + 4  # a device that went offline: its id
+OFFLINE_ROLE = Qt.UserRole + 4  # the id of a device that went offline
 SECTIONS = ("problems", "groups", "devices", "switches")
 TITLES = {"problems": "Errors", "groups": "Groups", "devices": "Devices",
           "switches": "Switches and Routers"}
@@ -31,11 +32,11 @@ SECTION_TIPS = {"problems": "Errors (red) and warnings (amber)"}
 
 
 class Sidebar(QTreeWidget):
-    """The sidebar's tree: a heading for each section, its items under it. Clicks and
-    right-clicks come out as the signals below, for the window to act on."""
+    """The sidebar's tree: a heading for each section, with its items under it. Clicks and
+    right-clicks are emitted as the signals below, for the window to act on."""
 
     issueActivated = Signal(object, object)  # device id, switch id
-    openErrors = Signal()  # every error in full, in a window of its own
+    openErrors = Signal()  # every error in full, in a separate window
     errorsInLog = Signal()
     dismissOffline = Signal(object)  # a device that went offline (None: all of them)
     deviceActivated = Signal(str)
@@ -45,8 +46,8 @@ class Sidebar(QTreeWidget):
     deviceMenu = Signal(str, object)  # device id, global position
 
     def __init__(self, dot_icon):
-        """Build the empty sections, folded as they were left; `dot_icon(colour)` makes the
-        little coloured dot each item shows."""
+        """Build the empty sections, collapsed or expanded as they were left. `dot_icon(colour)`
+        makes the small coloured dot shown beside each item."""
         super().__init__()
         self.dot_icon = dot_icon  # colour -> QIcon
         self.setHeaderHidden(True)
@@ -63,7 +64,7 @@ class Sidebar(QTreeWidget):
         self.setContextMenuPolicy(Qt.CustomContextMenu)
         self.customContextMenuRequested.connect(self._menu)
         self.itemClicked.connect(self._clicked)
-        self.itemDoubleClicked.connect(  # an error in full: the Errors window
+        self.itemDoubleClicked.connect(  # an error in full, in the Errors window
             lambda item, _c: item.data(0, KIND_ROLE) == "issue" and self.openErrors.emit())
         self.itemExpanded.connect(self._remember)
         self.itemCollapsed.connect(self._remember)
@@ -72,8 +73,8 @@ class Sidebar(QTreeWidget):
             self.folded = set(json.loads(self.settings.value("sidebar_folded", "[]") or "[]"))
         except ValueError:
             self.folded = set()
-        self.group = None  # the group picked, or None
-        self.issues, self.blinking = {}, []  # problems by device; (item, colour) that flash
+        self.group = None  # the selected group, or None
+        self.issues, self.blinking = {}, []  # problems by device; the (item, colour) that flash
         Blinker.shared().tick.connect(self._blink)
         self.sections = {}
         bold = QFont()
@@ -95,9 +96,9 @@ class Sidebar(QTreeWidget):
     # --- filling ------------------------------------------------------------------------
 
     def show_model(self, model, severity, category, shown, groups):
-        """Fill every section from a map. `severity` {device id: "error"/"warning"},
-        `category(device)` its type, `shown(device)` False to leave it out (Audio Devices Only),
-        `groups` {name: [device ids on this map]}."""
+        """Fill every section from a map. `severity` is {device id: "error" or "warning"},
+        `category(device)` gives a device's type as shown, `shown(device)` is False for a device
+        to leave out (Audio Devices Only), and `groups` is {name: [device ids on this map]}."""
         self.setUpdatesEnabled(False)
         for item in self.sections.values():
             item.takeChildren()
@@ -116,7 +117,7 @@ class Sidebar(QTreeWidget):
         self.setUpdatesEnabled(True)
 
     def _fill_problems(self, issues):
-        """The Errors section: each problem in its severity's colour (or "No errors")."""
+        """The Errors section: each problem in the colour of its severity (or "No errors")."""
         section = self.sections["problems"]
         count = sum(1 for i in issues if i["severity"] in ("error", "warning"))
         section.setText(0, "ERRORS  (%d)" % count)  # errors and warnings (not notes)
@@ -130,7 +131,7 @@ class Sidebar(QTreeWidget):
             item = QTreeWidgetItem([issue["text"]])
             item.setIcon(0, self.dot_icon(color))
             item.setForeground(0, QBrush(QColor(color)))
-            item.setToolTip(0, issue_lines([issue]))  # in full, however narrow the sidebar
+            item.setToolTip(0, issue_lines([issue]))  # in full, however narrow the sidebar is
             item.setData(0, KIND_ROLE, "issue")
             item.setData(0, ID_ROLE, issue.get("device"))
             item.setData(0, SWITCH_ROLE, issue.get("switch"))
@@ -138,8 +139,8 @@ class Sidebar(QTreeWidget):
             section.addChild(item)
 
     def _fill_groups(self, groups):
-        """The Groups section: All Devices, then each group with its count; the one in use
-        in bold with a dot."""
+        """The Groups section: All Devices, then each group with its device count; the group
+        in use is shown in bold, with a dot."""
         section = self.sections["groups"]
         section.setText(0, "GROUPS  (%d)" % len(groups))
         for name in [ALL] + sorted(groups, key=natural_key):
@@ -157,8 +158,8 @@ class Sidebar(QTreeWidget):
             self.group = None
 
     def _fill_devices(self, devices, severity, category):
-        """The Devices section: a folder per type, each device in it with its status dot
-        (flashing if it has a problem)."""
+        """The Devices section: a folder for each type, each device in it with its status dot
+        (which flashes if the device has a problem)."""
         section = self.sections["devices"]
         by_type = {}
         for d in devices:
@@ -175,10 +176,11 @@ class Sidebar(QTreeWidget):
                 sev = severity.get(d["id"])
                 item.setIcon(0, self.dot_icon(theme.STATUS[sev] if sev else
                                               theme.STATUS.get(d["kind"], "#888")))
-                if sev:  # its light flashes, with every other
+                if sev:  # its dot flashes, in step with all the others
                     self.blinking.append((item, theme.STATUS[sev]))
                 about = "  ·  ".join(x for x in (
-                    d["name"], d.get("role"), ", ".join(d.get("ips") or [])) if x)
+                    d["name"], roles.display(d.get("role")), ", ".join(d.get("ips") or []))
+                    if x)
                 mine = self.issues.get(d["id"])
                 item.setToolTip(0, about + ("<br>" + issue_lines(mine) if mine else ""))
                 item.setData(0, KIND_ROLE, "device")
@@ -188,9 +190,9 @@ class Sidebar(QTreeWidget):
 
     def _fill_switches(self, model):
         """The Switches and Routers section: the managed switches, then the routers, access
-        points and other network devices."""
+        points and other network equipment."""
         section = self.sections["switches"]
-        gear = [d for d in model["devices"] if d["kind"] == "network"]
+        gear = [d for d in model["devices"] if d["kind"] == "network"]  # network equipment
         section.setText(0, "SWITCHES AND ROUTERS  (%d)" % (len(model["switches"]) + len(gear)))
         for s in sorted(model["switches"], key=lambda s: natural_key(s["name"])):
             item = QTreeWidgetItem([s["name"]])
@@ -202,7 +204,8 @@ class Sidebar(QTreeWidget):
         for d in sorted(gear, key=lambda d: natural_key(d["name"])):
             item = QTreeWidgetItem([d["name"]])
             item.setIcon(0, self.dot_icon(theme.STATUS[theme.gear_color_key(d.get("role"))]))
-            item.setToolTip(0, "%s  ·  %s" % (d["name"], d.get("role") or "Network device"))
+            item.setToolTip(0, "%s  ·  %s" % (d["name"], roles.display(d.get("role")) or
+                                              "Network Device"))
             item.setData(0, KIND_ROLE, "device")
             item.setData(0, ID_ROLE, d["id"])
             section.addChild(item)
@@ -210,7 +213,8 @@ class Sidebar(QTreeWidget):
     # --- using it -----------------------------------------------------------------------
 
     def _clicked(self, item, _column=0):
-        """A click: fold or unfold a heading, or go to the problem, device, switch or group."""
+        """A click: collapse or expand a heading, or go to the problem, device, switch or
+        group."""
         kind = item.data(0, KIND_ROLE)
         if kind == "section":
             item.setExpanded(not item.isExpanded())
@@ -225,10 +229,10 @@ class Sidebar(QTreeWidget):
             self.groupChosen.emit(self.group)
 
     def _blink(self, on):
-        """One beat of the shared flasher: flash the lights (and error rows) of devices with
+        """One beat of the shared blinker: flash the dots (and error rows) of devices with
         problems."""
         for item, color in self.blinking:
-            # An error (it stops audio) flashes its whole row; a warning, only its light.
+            # An error (which stops audio) flashes its whole row; a warning, only its dot.
             error = color == theme.STATUS["error"]
             dim = QColor(color)
             dim.setAlpha(255 if on or error else 60)
@@ -237,11 +241,11 @@ class Sidebar(QTreeWidget):
             try:
                 item.setIcon(0, self.dot_icon(dim))
                 item.setBackground(0, QBrush(tint))
-            except RuntimeError:  # gone with the last fill
+            except RuntimeError:  # removed by the last fill
                 pass
 
     def _remember(self, item):
-        """Save which headings are folded, so the sidebar opens as it was left."""
+        """Save which headings are collapsed, so that the sidebar opens as it was left."""
         key = item.data(0, ID_ROLE)
         if item.data(0, KIND_ROLE) != "section" or not key:
             return
@@ -252,7 +256,7 @@ class Sidebar(QTreeWidget):
         self.settings.setValue("sidebar_folded", json.dumps(sorted(self.folded)))
 
     def _menu(self, pos):
-        """Right-click: a group's, a device's, or the errors' menu."""
+        """A right-click: the menu for a group, a device or the errors."""
         item = self.itemAt(pos)
         where = self.viewport().mapToGlobal(pos)
         kind = item.data(0, KIND_ROLE) if item else None

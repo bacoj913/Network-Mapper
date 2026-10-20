@@ -332,7 +332,7 @@ def _try_log(app, win, report, png):
     win.log_last = win.raw_model  # back to the map on screen
     amp = next(d for d in win.model["devices"] if d["name"] == "MILAN-AMP-1")
     html = win._device_html(amp)
-    if "Errors since start" not in html or "14 packets lost" not in html:
+    if "Errors Since Start" not in html or "14 packets lost" not in html:
         problems.append("Details: MILAN-AMP-1's error counters aren't shown")
     win.tabs.setCurrentWidget(page)
     app.processEvents()

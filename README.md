@@ -145,7 +145,7 @@ ports 319 and 320) when running from the command line, run as root / administrat
 ### The toolbar
 
 - **On the left** are icon buttons (hover over each to see its name): **Sidebar**,
-  **Settings**, **Rescan**, **Audio Devices Only** and **Flash**.
+  **Settings**, **Rescan**, **Audio Devices Only** and **Flash Front Panel**.
 - **In the centre** are the seven pages: Network, Devices, Flows, Connections, Clock, Switches
   and Log (⌘1–⌘7 (macOS) / Ctrl+1–Ctrl+7 (Windows)).
 - **On the right** is the search field (⌘F (macOS) / Ctrl+F (Windows)). On the map, it finds a
@@ -192,8 +192,8 @@ Details**, or the Map Only workspace), the selection is shown in a small Details
 
 - **File**: new offline design, open and save maps, Save / Load Routing, Export.
 - **Edit**: undo, copy, Find, Rename Device, Add Virtual Device, Clear Log.
-- **Scan**: Rescan, Work Offline, Settings, Flash, Scan Log (the scanner's own messages) and,
-  on a Mac, Set Up / Remove Milan / AVB Access.
+- **Scan**: Rescan, Work Offline, Settings, Flash Front Panel, Scan Log (the scanner's own
+  messages) and, on a Mac, Set Up / Remove Milan / AVB Access.
 - **Network Tools**: Ping, Traceroute, Look Up Name, Trace Path. See
   [Network Tools](#network-tools).
 - **View**: the pages; Network (Primary / Secondary / Both); zoom; Audio Devices Only and Map
@@ -208,8 +208,8 @@ Details**, or the Map Only workspace), the selection is shown in a small Details
 - **Rescan** scans the network again (⌘R (macOS) / F5 (Windows)). This is normally
   unnecessary, because the map updates itself, as Dante Controller, Milan Manager and Hive do
   (see [Keeping up to date](#keeping-up-to-date)). Rescan is provided as a fallback.
-- **Flash** blinks the selected device's front panel (⌘I (macOS) / Ctrl+I (Windows)). See
-  [Flash a device](#flash-a-device).
+- **Flash Front Panel** blinks the selected device's front panel (⌘I (macOS) / Ctrl+I
+  (Windows)). See [Flash a device](#flash-a-device).
 - **Rename a device**: right-click it on the map or in Devices, click **Rename…** in Details,
   or press F2. Your label is stored by the device's MAC address, so it persists across rescans
   and IP address changes. The device's own name remains visible in Details and Find; clearing
@@ -700,7 +700,7 @@ and the bridge are not offered at all.
 
 **Always available, without beta features:**
 
-- **Flash**: it only blinks a device's lights.
+- **Flash Front Panel**: it only blinks a device's lights.
 - **Working offline**: it changes your design, not the network.
 - **Network Tools**: they only read the network.
 
@@ -724,8 +724,8 @@ The plan is described in [docs/bridge.md](docs/bridge.md).
 
 ## Flash a device
 
-Select a device and press **Flash** (⌘I (macOS) / Ctrl+I (Windows)), or right-click the device
-and choose Flash.
+Select a device and press **Flash Front Panel** (⌘I (macOS) / Ctrl+I (Windows)), or right-click
+the device and choose **Flash Front Panel**.
 
 | Device | Method |
 |---|---|

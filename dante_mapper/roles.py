@@ -1,24 +1,27 @@
-"""What a non-audio device is: router, Wi-Fi access point, switch, printer, and so on.
+"""The role of a non-audio device: router, Wi-Fi access point, switch, printer, and so on.
 
-Worked out from what the scan already knows about it, best clue first:
+The role is derived from what the scan already knows about the device, strongest clue first:
 
     the router      this computer's default gateway
     its services    what it advertises over mDNS (_ipp = a printer, _googlecast = a TV, …)
-    its name        the host name it gives (gs308ep, unifi-ap, hp-laserjet, shelly1-…)
-    its maker       from its MAC address (Ubiquiti, Synology, Espressif, …)
+    its name        the host name it reports (gs308ep, unifi-ap, hp-laserjet, shelly1-…)
+    its maker       the manufacturer in its MAC address (Ubiquiti, Synology, Espressif, …)
 
-Routers, access points and switches are "network" devices: the network's own gear, with its
-own colour and tag on the map. Everything else keeps the kind "other", with its role as a
-label. Audio Devices Only hides "other" devices and keeps the network's gear.
+Routers, access points, switches and firewalls are "network" devices: network equipment, with
+its own colour and tag on the map. Every other device keeps the kind "other", with its role as
+a label. Audio Devices Only hides "other" devices and keeps the network equipment.
+
+The role values below are internal keys, used for lookups and comparisons throughout the code;
+display() gives the Title Case name shown to the user.
 """
 
 import re
 
 NETWORK_ROLES = ("Router", "Wi-Fi access point", "Switch", "Firewall")
 
-# (role, regular expression on the device's names, lower case). The first four are the
-# network's own gear, which classify() checks before services. Each pattern is fenced by
-# "not a letter" on both sides so "ap" doesn't match inside "laptop".
+# (role, regular expression on the device's names, lower case). The first four are network
+# equipment, which classify() checks before services. Each pattern is bounded by "not a
+# letter" on both sides, so that "ap" does not match inside "laptop".
 _NAMES = [
     ("Router", r"(^|[^a-z])(gw|gateway|router|docsis|fritz\.?box|edgerouter|er-?\d|udm|uxg|"
                r"dream-?machine|mikrotik|routerboard|archer|nighthawk|livebox|speedport|"
@@ -51,7 +54,7 @@ _NAMES = [
                  r"pc|workstation|thinkpad|surface|raspberrypi|raspberry)([^a-z]|$)"),
 ]
 
-# (role, mDNS service types it advertises)
+# (role, the mDNS service types that identify it)
 _SERVICES = [
     ("Printer", ("_ipp", "_ipps", "_printer", "_pdl-datastream", "_scanner", "_uscan")),
     ("NAS", ("_adisk", "_afpovertcp", "_nfs")),
@@ -61,11 +64,12 @@ _SERVICES = [
                         "_viziocast", "_roku")),
     ("Speaker", ("_sonos",)),
     ("Computer", ("_smb", "_ssh", "_sftp-ssh", "_workstation", "_rfb", "_companion-link")),
-    # AirPlay alone (a receiver, an AV amp, a smart TV): after Computer, as Macs offer it too.
+    # AirPlay alone (a receiver, an AV amplifier, a smart TV): checked after Computer, because
+    # Macs also advertise it.
     ("AirPlay receiver", ("_raop", "_airplay")),
 ]
 
-# (role, regular expression on the maker's name from the MAC address)
+# (role, regular expression on the manufacturer's name from the MAC address)
 _MAKERS = [
     ("Wi-Fi access point", r"ruckus|aruba|meraki|cambium|engenius|eero|ubiquiti"),
     ("Router", r"mikrotik|arris|technicolor|sagemcom|hitron|avm"),
@@ -79,24 +83,39 @@ _MAKERS = [
 ]
 
 
+# Words kept in lower case inside a Title Case name (Apple's Human Interface Guidelines).
+_MINOR_WORDS = {"a", "an", "and", "as", "at", "by", "for", "in", "of", "on", "or", "the", "to"}
+
+
+def display(role):
+    """The Title Case name of a role, as shown to the user: "Wi-Fi access point" becomes
+    "Wi-Fi Access Point", "Phone / tablet" becomes "Phone / Tablet". Words that already begin
+    with a capital letter (NAS, TV, Wi-Fi, AirPlay) are kept as they are. None gives ""."""
+    words = (role or "").split(" ")
+    return " ".join(w[:1].upper() + w[1:] if w and (i == 0 or w not in _MINOR_WORDS) else w
+                    for i, w in enumerate(words))
+
+
 def role_text(device):
-    """A device's role as shown: "Router (default gateway)" for this network's way out."""
-    role = device.get("role") or ""
+    """A device's role as shown to the user, in Title Case. The default gateway (the router
+    that leads off this network) is marked with a note: "Router (default gateway)"."""
+    role = display(device.get("role"))
     return "%s (default gateway)" % role if role and device.get("gateway") else role
 
 
 def classify(device, gateways=()):
-    """The role of a device the scan found but doesn't know as audio gear, or None."""
+    """The role of a device that the scan found but did not identify as audio equipment, or
+    None."""
     if set(device.get("ips") or []) & set(gateways):
         return "Router"
     services = {s.split(".")[0].lower() for s in device.get("services") or []}
-    # Its names, and what it says it is: its model, its web page's title (gear.py).
+    # Its names, and what it reports itself to be: its model and its web page title (gear.py).
     names = " ".join(str(x) for x in (device.get("name"), device.get("host"), device.get("model"),
                                       (device.get("web") or {}).get("web_title")) if x).lower()
-    # A name naming network gear outright beats services (a router may also offer _smb), and
-    # so does one naming a phone, tablet or computer: iPhones and iPads advertise
-    # _companion-link, as Macs do, so their services alone would make them computers; and Macs
-    # advertise AirPlay (_raop), so theirs would make them speakers.
+    # A name that identifies network equipment takes precedence over services (a router may
+    # also offer _smb), as does one that identifies a phone, tablet or computer: iPhones and
+    # iPads advertise _companion-link, as Macs do, so their services alone would classify them
+    # as computers; and Macs advertise AirPlay (_raop), which would classify them as speakers.
     for role, pattern in _NAMES[:4] + [r for r in _NAMES
                                        if r[0] in ("Phone / tablet", "Computer")]:
         if re.search(pattern, names):
@@ -111,6 +130,6 @@ def classify(device, gateways=()):
     for role, pattern in _MAKERS:
         if maker and re.search(pattern, maker):
             return role
-    # An Apple device with nothing else to go on could be a Mac, an iPhone, a TV…: no guess
-    # (it's "Other", named by its maker).
+    # An Apple device with no other clue could be a Mac, an iPhone, an Apple TV, …: no role is
+    # guessed (it remains "Other", named by its manufacturer).
     return None
