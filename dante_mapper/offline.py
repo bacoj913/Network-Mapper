@@ -1,11 +1,11 @@
 """Offline mode: design a system, or change one, with no network (Dante Controller's and Milan
 Manager's offline mode).
 
-A design is an ordinary map (what topology.build makes, saved as JSON): its routing is edited
-the way the live network's is (routes.apply), and devices that aren't on the network yet are
-added as virtual ones. Back online, compare() sets the design beside the network as scanned:
-which devices are missing, extra or a different model, and what it takes to make the
-network's routing match the design's.
+A design is an ordinary map (as topology.build produces it, saved as JSON): its routing is
+edited in the same way as the live network's (routes.apply), and devices not yet on the network
+are added as virtual devices. Back online, compare() sets the design against the scanned
+network: which devices are missing, extra or a different model, and which changes would make
+the network's routing match the design's.
 """
 
 import hashlib
@@ -18,7 +18,7 @@ PROTOCOLS = ("Dante", "Milan", "AVB")
 
 
 def empty_design():
-    """A design with nothing in it yet."""
+    """An empty design."""
     model = topology.build({"devices": {}, "switches": [], "interfaces": []})
     model["generated"] = time.time()
     model["offline"] = True
@@ -26,28 +26,28 @@ def empty_design():
 
 
 def _virtual_mac(name):
-    """A locally administered MAC (02:…) made from the name: a virtual device's own, so labels
-    and groups (kept by MAC) work for it too."""
+    """A locally administered MAC (02:…) derived from the name, so that labels and groups (which
+    are stored by MAC) also work for a virtual device."""
     digest = hashlib.sha1(name.lower().encode()).hexdigest()
     return "02:" + ":".join(digest[i:i + 2] for i in range(0, 10, 2))
 
 
 def _slug(text):
-    """A name made safe for an id: lower case, runs of anything but letters and digits as "-"."""
+    """A name made safe for an id: lower case, with each run of other characters replaced by "-"."""
     return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-") or "device"
 
 
 def add_device(model, name, protocol="Dante", maker=None, model_name=None, tx=0, rx=0,
                switch=None, port=None):
     """Add a virtual device to a design, and return it. `tx` and `rx` count Dante channels or
-    AVB streams; `switch` (an id on the map) and `port` (a number) say where it plugs in."""
+    AVB streams; `switch` (an id on the map) and `port` (a number) give its switch port."""
     name = (name or "").strip()
     if not name:
-        raise ValueError("a device needs a name")
+        raise ValueError("A device needs a name.")
     if any(routes.dante_name(d).lower() == name.lower() for d in model["devices"]):
-        raise ValueError("there's already a device called %s" % name)
+        raise ValueError("A device named %s already exists." % name)
     if protocol not in PROTOCOLS:
-        raise ValueError("protocol: one of %s" % ", ".join(PROTOCOLS))
+        raise ValueError("The protocol must be one of %s." % ", ".join(PROTOCOLS))
     tx, rx = max(0, int(tx)), max(0, int(rx))
     mac = _virtual_mac(name)
     used = {d["id"] for d in model["devices"]}
@@ -79,7 +79,7 @@ def add_device(model, name, protocol="Dante", maker=None, model_name=None, tx=0,
     if switch:
         sw = next((s for s in model["switches"] if s["id"] == switch), None)
         if sw is None:
-            raise ValueError("that switch isn't on the map")
+            raise ValueError("That switch is not on the map.")
         port = int(port) if port else None
         info = (sw.get("ports") or {}).get(str(port)) or {}
         device["attachments"] = [{
@@ -98,7 +98,7 @@ def add_device(model, name, protocol="Dante", maker=None, model_name=None, tx=0,
 
 
 def remove_device(model, device_id):
-    """Take a device out of a design: its flows go, and what other devices took from it."""
+    """Remove a device from a design, with its flows and other devices' subscriptions to it."""
     device = next((d for d in model["devices"] if d["id"] == device_id), None)
     if device is None:
         return False
@@ -126,11 +126,11 @@ def _what(device):
 
 
 def compare(design, live):
-    """The design beside the network as scanned: {"missing": names in the design and not on
-    the network, "extra": audio devices on the network and not in the design, "different":
+    """The design compared with the scanned network: {"missing": names in the design but not on
+    the network, "extra": audio devices on the network but not in the design, "different":
     ["NAME: design's model, network's model"], "routing": the changes that make the network's
-    routing the design's (as routes.changes_to_load), "unroutable": routes the network can't
-    take (a device missing)}."""
+    routing match the design's (as routes.changes_to_load), "unroutable": routes the network
+    cannot accept (because a device is missing)}."""
     want, have = _audio(design), _audio(live)
     different = []
     for key in sorted(set(want) & set(have)):
@@ -161,6 +161,6 @@ def summary(result):
     if result["routing"]:
         lines.append("Routing: %d to connect, %d to clear" % (connect, clear))
     if result["unroutable"]:
-        lines.append("Routes the network can't take yet (a device is missing): %d"
+        lines.append("Routes the network cannot accept yet (a device is missing): %d"
                      % len(result["unroutable"]))
     return lines or ["The network matches the design."]

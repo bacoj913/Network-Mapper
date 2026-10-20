@@ -1,7 +1,8 @@
 """This computer's network interfaces: name, IPv4 address, netmask and MAC.
 
-Linux reads them straight from the kernel. macOS parses `ifconfig`. Windows parses
-`getmac` and `ipconfig`, which is enough to pick an interface and sweep its subnet.
+On Linux they are read directly from the kernel, and on macOS from `ifconfig`. On Windows they
+are read from PowerShell, or else from `getmac` and `ipconfig`, which suffice to select an
+interface and sweep its subnet.
 """
 
 import ipaddress
@@ -102,8 +103,9 @@ def parse_ifconfig(text):
 def parse_windows(getmac_csv, ipconfig_text):
     """Interfaces from `getmac /v /fo csv` and `ipconfig`.
 
-    ipconfig is localised, so it's read by shape: an adapter heading, then IPv4 addresses and
-    masks in order. The adapter's MAC and NPF device name come from getmac, matched by name.
+    ipconfig output is localised, so it is parsed by structure: an adapter heading, then IPv4
+    addresses and masks in order. The adapter's MAC and NPF device name come from getmac,
+    matched by name.
     """
     adapters = {}
     for line in getmac_csv.splitlines()[1:]:
@@ -177,7 +179,7 @@ def parse_powershell(text):
 
 
 def run_command(cmd):
-    """A command's output, or "". Tries /sbin and /usr/sbin too: sudo can leave them off PATH."""
+    """A command's output, or "". Also tries /sbin and /usr/sbin, which sudo may omit from PATH."""
     for program in (cmd[0], "/sbin/" + cmd[0], "/usr/sbin/" + cmd[0]):
         try:
             return subprocess.run([program] + cmd[1:], capture_output=True, text=True,
@@ -190,7 +192,7 @@ def run_command(cmd):
 
 
 def interfaces():
-    """Every interface with an IPv4 address, loopback left out."""
+    """Every interface with an IPv4 address, excluding loopback."""
     if sys.platform.startswith("linux"):
         try:
             found = _linux()
@@ -217,7 +219,7 @@ def find(ip_or_name):
 
 def join_group(sock, group, interface_ips=None):
     """Join a multicast group on each interface address given (a string, a list, or None for
-    the system's default). Raises OSError only if no join worked."""
+    the system's default). Raises OSError only if no join succeeded."""
     if isinstance(interface_ips, str) or interface_ips is None:
         interface_ips = [interface_ips or "0.0.0.0"]
     error = None

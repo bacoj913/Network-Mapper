@@ -1,7 +1,8 @@
-"""Where everything goes on the network map. Pure geometry, no drawing, so it can be tested.
+"""The placement of everything on the network map: pure geometry without drawing, so that it
+can be tested.
 
 Each switch is a node: a header (name, address) with its devices listed under it, one compact
-row each (name, port, status). Switches hang under the switch they connect to, as a tree:
+row each (name, port, status). Switches are placed under the switch they connect to, as a tree:
 
                   [SW-CORE      ]--+     the link leaves the side of the switch
                   | FOH-CONSOLE  1|  |
@@ -12,45 +13,45 @@ row each (name, port, status). Switches hang under the switch they connect to, a
         [SW-STAGE-L ]  [SW-STAGE-R ]         and going into the top of the switch
         | AMP-1      3|| AMP-5      3|
 
-Each switch sits centred over the switches under it, so the top of the tree is at the top in
-the middle. All lines are right angles in the gaps between nodes, so none crosses a node or a
-label. A switch with many switches under it lays them out in rows (CHILD_COLS per row), joined
-by a lane down the left that the link leaves the switch's left side for. Devices on no known
-switch sit under a "Network" node the same way, and switches with no known link to the others
-start new trees, also in rows.
+Each switch is centred over the switches under it, so the root of the tree is at the top
+centre. All lines run at right angles in the gaps between nodes, so none crosses a node or a
+label. A switch with many switches under it arranges them in rows (CHILD_COLS per row), joined
+by a lane on the left, which the link reaches from the switch's left side. Devices on no known
+switch are placed under a "Network" node in the same way, and switches with no known link to
+the others start new trees, also in rows.
 
 build() tries a range of row widths and keeps the layout whose shape best fits the window;
-check() lists any drawing problems (overlaps, lines through nodes), for the tests.
+check() lists any drawing problems (overlaps, lines through nodes) for the tests.
 """
 
 import re
 import math
 
-NODE_W = 230  # a switch card (Settings > Map > Card width: Wide makes it 290)
+NODE_W = 230  # a switch card's width (Settings → Map → Card width: Wide sets 290)
 CARD_WIDTHS = {"standard": 230, "wide": 290}
 # Sizes, in map units (pixels at 100% zoom).
-HEAD_H = 42  # a switch card's header (name and address)
-ROW_H = 24  # one device row under it
-LIST_PAD = 4  # under the last row
-H_GAP = 34  # between neighbouring subtrees
-V_GAP = 76  # from the bottom of a node to the nodes under it
-LANE = 26  # left of a block of child rows, for the line joining them
-DROP_X = 20  # where a link goes into the top of a switch: this far in from its left edge
-SIDE = 16  # how far a link runs out of the side of a switch before turning down
-CHILD_COLS = 24  # most switches side by side under one switch
-ROOT_COLS = 24  # most separate trees side by side
-TARGET_ASPECT = 1.5  # width : height the map aims for, unless told the window's shape
-ROOT_GAP_Y = 110  # between rows of separate trees
+HEAD_H = 42  # a switch card's header height (name and address)
+ROW_H = 24  # the height of one device row
+LIST_PAD = 4  # padding under the last row
+H_GAP = 34  # the gap between neighbouring subtrees
+V_GAP = 76  # the gap from the bottom of a node to the nodes under it
+LANE = 26  # the lane left of a block of child rows, for the line joining them
+DROP_X = 20  # a link enters the top of a switch this far in from its left edge
+SIDE = 16  # the distance a link runs out of the side of a switch before turning down
+CHILD_COLS = 24  # the maximum number of switches side by side under one switch
+ROOT_COLS = 24  # the maximum number of separate trees side by side
+TARGET_ASPECT = 1.5  # the target width : height, unless the window's shape is given
+ROOT_GAP_Y = 110  # the gap between rows of separate trees
 
-# Hidden by Audio Devices Only: devices that are neither audio gear nor the network's own gear
-# (routers, access points and switches, kind "network", stay).
+# Hidden by Audio Devices Only: devices that are neither audio devices nor network equipment
+# (routers, access points and switches, of kind "network", remain visible).
 HIDDEN_KINDS = ("other", "group", "self")
 
 
 def set_card_width(name, fit=None):
-    """Settings > Map > Card width: "standard", "wide" (names shortened to fit, if need be),
-    or "fit": as wide as the widest row needs (`fit`, worked out by the map), every card the
-    same. The next build() lays the map out at it."""
+    """Settings → Map → Card width: "standard", "wide" (names shortened to fit, if necessary),
+    or "fit": as wide as the widest row requires (`fit`, calculated by the map), the same for
+    every card. The next build() uses this width."""
     global NODE_W
     if name == "fit" and fit:
         NODE_W = max(CARD_WIDTHS["standard"], min(int(fit), 520))
@@ -77,7 +78,7 @@ class Rect:
         return self.x + self.w / 2
 
     def intersects(self, other):
-        """Whether the two rectangles overlap (touching edges don't count)."""
+        """Whether the two rectangles overlap (touching edges do not count)."""
         return (self.x < other.right and other.x < self.right and
                 self.y < other.bottom and other.y < self.bottom)
 
@@ -101,8 +102,8 @@ class Hub:
         self.downlink = None  # the parent's end
         self.rect = None  # header + list
         self.head = None
-        self.gear = None  # the device, when this is a router / access point / switch not read
-        self.attached = False  # ... and it's on a managed switch's port
+        self.gear = None  # the device, for a router, access point or switch not read over SNMP
+        self.attached = False  # ... and whether it is on a managed switch's port
 
 
 class Layout:
@@ -135,7 +136,7 @@ def _rows_of(items, size):
 
 
 def speed_text(mbps):
-    """A link speed in Mbit/s as "100 Mb/s" or "1 Gb/s" ("" if unknown)."""
+    """A link speed in Mb/s as "100 Mb/s" or "1 Gb/s" ("" if unknown)."""
     if not mbps:
         return ""
     return "%g Gb/s" % (mbps / 1000) if mbps >= 1000 else "%d Mb/s" % mbps
@@ -154,13 +155,13 @@ def build(model, show_other=True, aspect=TARGET_ASPECT):
     by_id = {h.id: h for h in switches}
     links = list(model["links"])
 
-    # The network's own gear (routers, access points, switches that aren't read over SNMP) is
-    # a node of its own: on the managed switch port it's plugged into (with the devices seen
-    # on that same port under it: they're behind it), or, when no switch knows where it is,
-    # under the router, which is the top of the tree.
+    # Network equipment (routers, access points, switches not read over SNMP) is a node of its
+    # own: on the managed switch port it is connected to (with the devices seen on that same
+    # port under it, because they are behind it), or, when no switch reports its location,
+    # under the router, which is the root of the tree.
     gear = []
     gear_on_port = {}  # (switch id, port key) -> gear hub
-    first_hop = {"Switch": 0, "Router": 1, "Firewall": 2}  # what's likely plugged in first
+    first_hop = {"Switch": 0, "Router": 1, "Firewall": 2}  # likely connection order
     for d in sorted((d for d in devices if d["kind"] == "network"),
                     key=lambda d: (first_hop.get(d.get("role"), 3), d["name"].lower())):
         hub = Hub({"id": d["id"], "name": d["name"], "ip": (d.get("ips") or [""])[0],
@@ -174,7 +175,7 @@ def build(model, show_other=True, aspect=TARGET_ASPECT):
                   a["switch"] not in {g.id for g in gear}), None)
         hub.attached = a is not None
         first = gear_on_port.get((a["switch"], str(a["if"]))) if a else None
-        if first:  # more gear on that port: behind the first
+        if first:  # further equipment on that port: behind the first
             links.append({"a": {"switch": first.id, "if": None, "port": None},
                           "b": {"switch": hub.id, "if": None, "port": None},
                           "speed": None, "source": "gear"})
@@ -196,7 +197,7 @@ def build(model, show_other=True, aspect=TARGET_ASPECT):
     for d in devices:
         if d["kind"] == "network":
             continue
-        # Put somewhere by hand (under an unmanaged switch or access point): there.
+        # Placed manually (under an unmanaged switch or access point): keep it there.
         chosen = by_id.get(d.get("placed_under"))
         if chosen is not None and chosen.gear is not None:
             chosen.devices.append((d, None))
@@ -208,17 +209,17 @@ def build(model, show_other=True, aspect=TARGET_ASPECT):
         elif a:
             by_id[a["switch"]].devices.append((d, str(a["if"])))
         elif by_id.get(d.get("behind")) is not None and by_id[d["behind"]].gear is not None:
-            # Port unknown, but known to be behind some gear (an AVB switch on its clock's
-            # path, the switch this computer hears over LLDP): there.
+            # Port unknown, but known to be behind a network device (an AVB switch on its
+            # clock's path, the switch this computer receives over LLDP): place it there.
             by_id[d["behind"]].devices.append((d, None))
-        else:  # port unknown: under the top of the tree (the router), else the Network node
+        else:  # port unknown: under the root of the tree (the router), else the Network node
             (router or cloud).devices.append((d, None))
     for hub in switches + [cloud]:
         hub.devices.sort(key=lambda dp: (_port_sort(dp[1]) if dp[1] else 10 ** 9,
                                          natural_key(dp[0]["name"])))
 
-    # The tree: each group of connected switches hangs from its most central switch (the core,
-    # usually), so the tree is as shallow as it can be. Neighbours go in port order.
+    # The tree: each group of connected switches is rooted at its most central switch (usually
+    # the core), so that the tree is as shallow as possible. Neighbours are in port order.
     adj = {h.id: [] for h in switches}
     for link in links:
         a, b = link["a"], link["b"]
@@ -238,7 +239,7 @@ def build(model, show_other=True, aspect=TARGET_ASPECT):
                     queue.append(other)
         return dist
 
-    # The switches the PTP clock leaders hang off.
+    # The switches to which the PTP clock leaders are connected.
     leader_hubs = {a["switch"] for d in devices
                    if (d.get("clock") or {}).get("role") == "leader"
                    for a in d["attachments"][:1]}
@@ -250,8 +251,8 @@ def build(model, show_other=True, aspect=TARGET_ASPECT):
         seen.update(group)
         # The centre is the hub with the smallest eccentricity (fewest hops to the farthest
         # hub), then the most links. After that the clock leader, then the router
-        # (ahead of how full a hub is, so hiding devices with Audio Devices Only doesn't move
-        # the top).
+        # (ahead of how full a hub is, so that hiding devices with Audio Devices Only does not
+        # move the root).
         internet = next((i for i in group if (by_id[i].data.get("role") or "") == "Internet"),
                         None)
         center = min((i for i in group if i != internet),
@@ -260,15 +261,15 @@ def build(model, show_other=True, aspect=TARGET_ASPECT):
                                     i not in leader_hubs, not _is_router(by_id[i]),
                                     -len(by_id[i].devices), by_id[i].data["name"]),
                      default=internet)
-        # The Internet (View → Internet) goes on top when the router it hangs from is the top
-        # anyway: a network map reads from the internet down. A router that hangs off a switch
-        # further down (a venue's office network on an access port) keeps the Internet just
-        # above it instead: re-hanging every switch from that branch would stretch the map
-        # into one tall chain.
+        # The Internet node (View → Internet) goes at the top when its router is the root
+        # anyway: a network map reads from the Internet down. A router connected to a switch
+        # further down (a venue's office network on an access port) keeps the Internet node
+        # directly above it instead: re-rooting every switch from that branch would stretch
+        # the map into one tall chain.
         if internet is not None and any(other == center for other, *_ in adj[internet]):
             center = internet
         roots.append(by_id[center])
-    # Biggest trees first. Then hang every hub from its root breadth-first, so each hub's
+    # Largest trees first. Then attach every hub to its root breadth-first, so that each hub's
     # parent is the one nearest the root.
     roots.sort(key=lambda h: (-len(distances(h.id)), -len(h.devices),
                               natural_key(h.data["name"])))
@@ -295,7 +296,7 @@ def build(model, show_other=True, aspect=TARGET_ASPECT):
         return HEAD_H + len(hub.devices) * ROW_H + (LIST_PAD if hub.devices else 0)
 
     def measure(hub, cols):
-        """Work out each hub's child rows and the width and height of its whole subtree
+        """Calculate each hub's child rows and the width and height of its whole subtree
         (tree_w, tree_h), bottom up. cols: (switches per row under a switch whose children
         are all edge switches, under one whose children have switches of their own)."""
         for c in hub.children:
@@ -313,7 +314,7 @@ def build(model, show_other=True, aspect=TARGET_ASPECT):
     def place(hub, x0, y, out):
         """Place `hub`'s subtree with its left edge at x0 and top at y, adding its node,
         rows, lines and labels to `out`."""
-        # The node sits centred over the switches under it (a tree, top in the middle). Its
+        # The node is centred over the switches under it (a tree, root at the top centre). Its
         # link down leaves from the side of its header and drops into the top of each switch
         # under it: with one row of them, from the right side down to a rail over the row;
         # with several rows, from the left side to a lane down the left joining their rails.
@@ -352,8 +353,8 @@ def build(model, show_other=True, aspect=TARGET_ASPECT):
                 out.lines.append({"kind": "link",
                                   "points": [(drop, rail_y), (drop, child.rect.y)],
                                   "link": child.link, "parent": hub.id, "child": child.id})
-                # The link's label ("45 ↔ 24  ·  1 Gb/s") sits just above the child, right of
-                # the drop line, and may run no further than the child's subtree.
+                # The link's label ("45 ↔ 24  ·  1 Gb/s") is placed directly above the child, right
+                # of the drop line, and may extend no further than the child's subtree.
                 ends = [child.downlink.get("port") if child.downlink else None,
                         child.uplink.get("port") if child.uplink else None]
                 text = " ↔ ".join(str(p) for p in ends if p)
@@ -402,7 +403,7 @@ def build(model, show_other=True, aspect=TARGET_ASPECT):
             y += max(r.tree_h for r in row) + ROOT_GAP_Y
         return result
 
-    # Try a few widths and keep the one whose shape best fits the window (aspect).
+    # Try several widths and keep the one whose shape best fits the window (aspect).
     best = None
 
     def most(branch):
@@ -418,8 +419,8 @@ def build(model, show_other=True, aspect=TARGET_ASPECT):
             xs = [h.rect.x for h in trial.hubs] + [h.rect.right for h in trial.hubs]
             ys = [h.rect.y for h in trial.hubs] + [h.rect.bottom for h in trial.hubs]
             w, h = max(xs) - min(xs), max(ys) - min(ys)
-            # How far the shape is from the screen's (log of the ratio, so too wide and too
-            # tall count alike), plus a tiny term for area to break ties toward compact.
+            # The deviation from the window's shape (log of the ratio, so that too wide and too
+            # tall count equally), plus a small area term that breaks ties toward compactness.
             score = abs(math.log(max(w, 1) / max(h, 1) / aspect)) + w * h * 1e-8
             if best is None or score < best[0] - 1e-9:
                 best = (score, cols, root_cols)
@@ -439,13 +440,13 @@ def build(model, show_other=True, aspect=TARGET_ASPECT):
 
 
 def label_rect(label, char_w=6.4, height=13):
-    """Roughly where a label's text goes (the drawing trims it to max_width)."""
+    """The approximate extent of a label's text (the drawing trims it to max_width)."""
     width = min(len(label["text"]) * char_w, label["max_width"])
     return Rect(label["x"], label["y"] - height + 3, width, height)
 
 
 def check(layout):
-    """Drawing problems: nodes that overlap, lines through nodes, labels on top of things."""
+    """Drawing problems: overlapping nodes, lines through nodes, labels overlapping other items."""
     problems = []
     boxes = [(h.id, h.rect) for h in layout.hubs]
     for i, (a, ra) in enumerate(boxes):

@@ -1,4 +1,4 @@
-"""python -m dante_mapper: see dante_mapper/cli.py."""
+"""Entry point for `python -m dante_mapper` (see dante_mapper/cli.py)."""
 
 import sys
 

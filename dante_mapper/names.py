@@ -1,4 +1,4 @@
-"""Names for the devices that aren't audio gear: the best of everything they call themselves.
+"""Names for devices that are not audio equipment: the best of all the names they advertise.
 
     mDNS        the friendly name in a service's TXT record (fn= on a Chromecast, n= on others),
                 the service instance names, the host name
@@ -8,7 +8,7 @@
     DNS         the reverse DNS name
 
 Names that are only an ID (a hex string, a UUID, Amazon's "amzn.dmgr:…") are used only when
-there's nothing better; macOS's sleep-proxy numbers in front of a name are taken off.
+no better name exists; the sleep-proxy numbers that macOS puts in front of a name are removed.
 """
 
 import concurrent.futures
@@ -23,14 +23,14 @@ SSDP_GROUP = ("239.255.255.250", 1900)
 # An SSDP M-SEARCH for every kind of device and service (UPnP Device Architecture §1.3.2).
 SEARCH = ("M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\nMAN: \"ssdp:discover\"\r\n"
           "MX: 2\r\nST: ssdp:all\r\n\r\n").encode()
-MAX_DESCRIPTION = 256 * 1024  # bytes of a device description we're willing to read
+MAX_DESCRIPTION = 256 * 1024  # the maximum number of bytes read from a device description
 
 # How much each source is trusted, best first.
 WEIGHTS = {"friendly": 100, "upnp": 90, "instance": 70, "netbios": 60, "host": 55, "dns": 40}
 
 
 def clean(name):
-    """A name as a device advertises it, tidied: no sleep-proxy prefix ("70-35-60-63.1 Living
+    """A name as a device advertises it, cleaned up: no sleep-proxy prefix ("70-35-60-63.1 Living
     Room"), no AirPlay MAC ("7035606A3B1C@Living Room"), no ".local"."""
     name = (name or "").strip()
     # macOS's sleep proxy (Bonjour Sleep Proxy) puts "a-b-c-d.e " in front of the name.
@@ -43,7 +43,7 @@ def clean(name):
 
 
 def is_id(name):
-    """True if `name` is just an identifier, not something a person would call the device."""
+    """True if `name` is only an identifier, not a name a person would give the device."""
     text = (name or "").strip().lower()
     if not text:
         return True
@@ -59,7 +59,7 @@ def is_id(name):
 
 
 def best(candidates):
-    """The best name of [(source, name)]: the most trusted that isn't just an ID, else the
+    """The best name of [(source, name)]: the most trusted that is not only an ID, else the
     most trusted ID, else None."""
     tidy = [(WEIGHTS.get(source, 10), clean(name)) for source, name in candidates if name]
     tidy = [(w, n) for w, n in tidy if n]
@@ -74,7 +74,7 @@ def best(candidates):
 # --- SSDP / UPnP --------------------------------------------------------------------------
 
 def parse_ssdp_reply(data):
-    """The headers of an SSDP reply, lower-case keys."""
+    """The headers of an SSDP reply, with lower-case keys."""
     headers = {}
     for line in data.decode("utf-8", "replace").split("\r\n")[1:]:
         key, _, value = line.partition(":")
@@ -85,7 +85,7 @@ def parse_ssdp_reply(data):
 
 def parse_description(xml_bytes):
     """friendlyName, manufacturer, modelName and modelDescription of a UPnP device
-    description (the root device's), any namespace."""
+    description (the root device's), in any namespace."""
     root = ET.fromstring(xml_bytes)
     found = {}
     wanted = {"friendlyName": "friendly", "manufacturer": "manufacturer",
@@ -99,14 +99,14 @@ def parse_description(xml_bytes):
 
 def _fetch(url):
     """Download a UPnP device description (no proxy, short timeout, size-capped)."""
-    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))  # straight there
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))  # bypass any proxy
     with opener.open(url, timeout=2.5) as response:
         return response.read(MAX_DESCRIPTION)
 
 
 def ssdp(interface_ips=None, duration=2.5):
     """{ip: {"friendly", "manufacturer", "model", "description"}} for every UPnP device that
-    answers an SSDP search on these network cards."""
+    answers an SSDP search on these network interfaces."""
     locations = {}
     socks = []
     for ip in interface_ips or [None]:
@@ -130,7 +130,7 @@ def ssdp(interface_ips=None, duration=2.5):
             except (BlockingIOError, OSError):
                 continue
             url = parse_ssdp_reply(data).get("location", "")
-            # Only a description on the device that answered, over plain HTTP.
+            # Accept only a description hosted on the device that answered, over plain HTTP.
             if url.startswith("http://%s:" % source) or url.startswith("http://%s/" % source):
                 locations.setdefault(source, url)
         time.sleep(0.02)
@@ -142,7 +142,7 @@ def ssdp(interface_ips=None, duration=2.5):
         for future in concurrent.futures.as_completed(futures):
             try:
                 info = parse_description(future.result())
-            except Exception:  # an unreachable or odd device: no UPnP name for it
+            except Exception:  # an unreachable or nonconforming device: no UPnP name for it
                 continue
             if info:
                 found[futures[future]] = info

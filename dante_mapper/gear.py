@@ -1,19 +1,20 @@
-"""Finding and naming network gear without SNMP: switches, routers and access points that say
-who they are, or can be asked in ways that need no password.
+"""Finding and naming network equipment without SNMP: switches, routers and access points that
+identify themselves, or that can be queried without a password.
 
     LLDP and CDP     a managed switch announces itself on every port every 30 to 60 s: its
                      name, model, management address, and the port this computer is plugged
-                     into (heard by the background monitor: needs raw Ethernet, like AVB)
+                     into (received by the background monitor; requires raw Ethernet, as AVB
+                     does)
     Netgear NSDP     Netgear's "Plus" and smart switches (GS305E, GS308E, GS308EP, …) answer a
                      broadcast with their model, name, address, MAC and firmware
     Ubiquiti         UniFi switches, access points and gateways answer a discovery packet on
                      UDP 10001 with their model, name, address and firmware
-    Web and SSH      a device nothing else identifies is asked for its web page's title (port
-                     80, then 443) and its SSH greeting (port 22): often the model
-                     ("NETGEAR GS308EP", "Cisco CBS250"); one connection each, nothing sent
-                     but a plain request for the page
+    Web and SSH      a device that nothing else identifies is asked for its web page's title
+                     (port 80, then 443) and its SSH greeting (port 22), which often give the
+                     model ("NETGEAR GS308EP", "Cisco CBS250"); one connection each, sending
+                     nothing but a plain request for the page
 
-None of it changes anything on a device. It's done with Settings → Switches → Find switches.
+None of this changes anything on a device. It is enabled in Settings → Switches.
 """
 
 import concurrent.futures
@@ -24,7 +25,7 @@ import ssl
 import struct
 import time
 
-NSDP_PORTS = ((63321, 63322), (63323, 63324))  # (ours, the switch's): older, newer firmware
+NSDP_PORTS = ((63321, 63322), (63323, 63324))  # (local, switch): older, newer firmware
 UBNT_PORT = 10001
 WEB_TIMEOUT = 1.2
 WEB_PORTS = ((80, False), (443, True))  # (port, HTTPS?) tried for a web page's title
@@ -71,8 +72,8 @@ def parse_lldp(payload):
 
 
 def parse_cdp(payload):
-    """A CDP frame's payload (after the 802.3 header: LLC/SNAP, then CDP) as LLDP's, or
-    None."""
+    """A CDP frame's payload (after the 802.3 header: LLC/SNAP, then CDP) in the same form as
+    parse_lldp's, or None."""
     if len(payload) < 12 or payload[:8] != b"\xaa\xaa\x03\x00\x00\x0c\x20\x00":
         return None
     info = {"protocol": "CDP"}
@@ -109,7 +110,7 @@ def parse_cdp(payload):
 
 
 def parse_neighbour(frame):
-    """An Ethernet frame heard as LLDP or CDP, as parse_lldp's dict, or None."""
+    """An Ethernet frame received as LLDP or CDP, as parse_lldp's dict, or None."""
     if len(frame) < 22:
         return None
     if frame[12:14] == b"\x88\xcc":
@@ -125,7 +126,7 @@ NSDP_MODEL, NSDP_NAME, NSDP_MAC, NSDP_IP, NSDP_FIRMWARE = 0x0001, 0x0003, 0x0004
 
 
 def nsdp_request(our_mac, sequence=1):
-    """An NSDP read request, to every switch: their model, name, MAC, address and firmware."""
+    """An NSDP read request to every switch for its model, name, MAC, address and firmware."""
     header = struct.pack(">BBHI6s6sHH4sI", 1, 1, 0, 0, our_mac, b"\x00" * 6, 0, sequence,
                          b"NSDP", 0)
     tlvs = b"".join(struct.pack(">HH", kind, 0) for kind in (
@@ -160,7 +161,7 @@ def parse_nsdp(packet):
 
 
 def nsdp(interface_ip, our_mac, duration=1.5):
-    """Ask every Netgear smart switch on the network: {IP: info}."""
+    """Query every Netgear smart switch on the network: {IP: info}."""
     found = {}
     socks = []
     for ours, theirs in NSDP_PORTS:
@@ -172,7 +173,7 @@ def nsdp(interface_ip, our_mac, duration=1.5):
             sock.sendto(nsdp_request(our_mac), ("255.255.255.255", theirs))
             socks.append(sock)
         except OSError:
-            continue  # the port's taken (Netgear's own tool open?) or no broadcast
+            continue  # the port is in use (perhaps by Netgear's own tool) or broadcast failed
     _collect(socks, duration, parse_nsdp, found)
     return found
 
@@ -208,7 +209,7 @@ def parse_ubnt(packet):
 
 
 def ubnt(duration=1.5):
-    """Ask every Ubiquiti device on the network: {IP: info}."""
+    """Query every Ubiquiti device on the network: {IP: info}."""
     found = {}
     try:
         sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -247,7 +248,7 @@ def _collect(socks, duration, parse, found):
 # --- Web page titles and SSH greetings ----------------------------------------------------
 
 def _title(html):
-    """A web page's <title>, tidied, or None."""
+    """A web page's <title>, with whitespace normalised, or None."""
     match = re.search(rb"<title[^>]*>(.*?)</title>", html, re.I | re.S)
     if not match:
         return None
@@ -256,9 +257,8 @@ def _title(html):
 
 
 def _get(ip, port, secure):
-    """GET / from a device's web page: (title, Server header), or None if it doesn't answer.
-    HTTPS isn't checked (only a title is read, and these devices' certificates are their
-    own)."""
+    """GET / from a device's web server: (title, Server header). HTTPS certificates are not
+    verified (only a title is read, and these devices' certificates are self-signed)."""
     raw = socket.create_connection((ip, port), timeout=WEB_TIMEOUT)
     try:
         sock = raw
@@ -294,8 +294,8 @@ def _ssh(ip):
 
 
 def identify(ip):
-    """What a device's web page and SSH greeting say: {"web_title", "web_server",
-    "ssh"} (each only if given)."""
+    """What a device's web page and SSH greeting report: {"web_title", "web_server",
+    "ssh"} (each only if present)."""
     info = {}
     for port, secure in WEB_PORTS:
         try:
@@ -318,7 +318,7 @@ def identify(ip):
 
 
 def identify_all(ips, workers=32):
-    """identify() for each of `ips`, a few at a time: {IP: info} for those that said
+    """identify() for each of `ips`, a few at a time: {IP: info} for those that returned
     anything."""
     ips = list(ips)
     with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:

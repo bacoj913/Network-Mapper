@@ -1,13 +1,13 @@
-"""Find every device on the network, not just Dante ones.
+"""Find every device on the network, not only Dante devices.
 
     sweep()      send one small UDP packet to every address on each subnet (up to a /22), which
-                 makes this computer ARP for them; whatever answers lands in the ARP table
+                 makes this computer ARP for them; every device that answers enters the ARP table
     heartbeat()  listen to Dante's heartbeat multicast (224.0.0.233:8708), which every Dante
-                 device sends about once a second, even when its mDNS goes unheard
-    vendor()     the manufacturer from the MAC prefix, from the system's OUI list if there is one
+                 device sends about once a second, even when its mDNS is not received
+    vendor()     the manufacturer from the MAC prefix, using the system's OUI list if present
     dns_names()  reverse DNS names, looked up in parallel with a time limit
 
-Nothing here needs root.
+Nothing here requires root.
 """
 
 import concurrent.futures
@@ -22,9 +22,10 @@ HEARTBEAT_GROUP = "224.0.0.233"
 HEARTBEAT_PORT = 8708
 MAX_SWEEP = 1024  # addresses in a /22: the largest subnet swept whole
 
-# Used before the system's OUI list (and when there is none): the pro-audio makers' own MAC
-# prefixes, from the IEEE registry, with their everyday names. (Some makers, RME and Allen &
-# Heath among them, have none of their own: their devices are known by what they report.)
+# Consulted before the system's OUI list (and used when there is none): the professional audio
+# manufacturers' own MAC prefixes, from the IEEE registry, with their common names. (Some
+# manufacturers, including RME and Allen & Heath, have no prefix of their own; their devices are
+# identified by what they report.)
 _BUILTIN_OUI = {
     "c0a8f0": "Adamson",
     "7c6c8f": "AMS Neve",
@@ -104,14 +105,14 @@ _OUI_FILES = (
 _oui = None
 
 
-# Every maker in the IEEE registry, shipped with the app (macOS and Windows have no list of
-# their own): "prefix<TAB>maker" lines, gzipped.
+# Every manufacturer in the IEEE registry, shipped with the application (macOS and Windows have
+# no list of their own): "prefix<TAB>manufacturer" lines, gzipped.
 _BUNDLED_OUI = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "oui.txt.gz")
 
 
 def _load_oui():
-    """{6-hex-digit prefix: maker}: the built-in pro-audio list, then the bundled IEEE list,
-    then the first system OUI file found (each only adds prefixes not already known)."""
+    """{6-hex-digit prefix: manufacturer}: the built-in professional audio list, then the bundled
+    IEEE list, then the first system OUI file found (each adds only prefixes not yet known)."""
     table = dict(_BUILTIN_OUI)
     try:
         import gzip
@@ -122,7 +123,7 @@ def _load_oui():
                     table.setdefault(prefix, name)
     except OSError:
         pass
-    for path in _OUI_FILES:  # the system's (newer prefixes than the bundled list)
+    for path in _OUI_FILES:  # the system's list (which may have newer prefixes)
         if not os.path.exists(path):
             continue
         try:
@@ -141,7 +142,7 @@ def _load_oui():
                         name = parts[-1] if len(parts) > 2 else parts[1]
                         if "/" in key:
                             continue  # longer prefixes (/28, /36)
-                    # (The IEEE's own blocks are shared out to many makers: no maker.)
+                    # (The IEEE's own blocks are shared among many manufacturers: none is recorded.)
                     if len(key) == 6 and "registration authority" not in name.lower():
                         table.setdefault(key, name.strip())
         except OSError:
@@ -151,7 +152,7 @@ def _load_oui():
 
 
 def vendor(mac):
-    """The maker's name for a MAC, "Private (random) address", or None."""
+    """The manufacturer's name for a MAC, "Private (random) address", or None."""
     global _oui
     if not mac:
         return None
@@ -168,19 +169,19 @@ def vendor(mac):
 
 
 def sweep_targets(interfaces):
-    """The addresses to sweep: each interface's subnet, if it's /22 or smaller."""
+    """The addresses to sweep: each interface's subnet, if it is /22 or smaller."""
     targets = []
     for i in interfaces:
         net = i.network
         if net.num_addresses > MAX_SWEEP:
-            # A big network (a 169.254/16 link-local one, say): only our own /24 of it.
+            # A large network (for example, a 169.254/16 link-local one): only this computer's /24.
             net = ipaddress.IPv4Network("%s/24" % i.ip, strict=False)
         targets.extend((i.ip, str(host)) for host in net.hosts() if str(host) != i.ip)
     return targets
 
 
 def sweep(interfaces, settle=1.5):
-    """Make this computer ARP for every address on its subnets. Read the ARP table after."""
+    """Make this computer ARP for every address on its subnets; read the ARP table afterwards."""
     socks = {}
     try:
         for source, target in sweep_targets(interfaces):
@@ -202,7 +203,7 @@ def sweep(interfaces, settle=1.5):
 
 
 def heartbeat(duration=3.0, interface_ip=None):
-    """IPs that sent a Dante heartbeat while we listened. interface_ip: one or a list."""
+    """The IPs that sent a Dante heartbeat while listening (interface_ip: one or a list)."""
     found = set()
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_UDP)
     try:
@@ -230,7 +231,7 @@ def heartbeat(duration=3.0, interface_ip=None):
 
 
 def dns_names(ips, timeout=3.0):
-    """{ip: name} from reverse DNS, giving up on whatever hasn't answered within `timeout`."""
+    """{ip: name} from reverse DNS, abandoning lookups not answered within `timeout`."""
     names = {}
     if not ips:
         return names

@@ -7,12 +7,12 @@ engine (dante_mapper/engine.py):
     switches  managed switches read over SNMP, with their ports
     links     switch-to-switch links (from LLDP, or from where each switch sees the other)
     flows     audio subscriptions, grouped transmitter -> receiver
-    clock     PTP leaders heard on the network
-    issues    things worth a look: slow links, errors, two clock leaders, failed subscriptions
+    clock     PTP leaders received on the network
+    issues    problems to review: slow links, errors, two clock leaders, failed subscriptions
 
 scan() does the discovery (mDNS, heartbeats, ARC, PTP, Unica, AVB, SNMP, ARP and the naming
 lookups, all in parallel) and returns the raw results; build() turns those into the model:
-matching each device to the switch port it sits behind, the links between switches, the audio
+matching each device to the switch port it is behind, the links between switches, the audio
 flows, and the issues.
 """
 
@@ -26,12 +26,12 @@ import time
 from . import (arc, avb, cable, catalogue, gear, hosts, logins, mdns, names as naming, netif,
                ptp, roles, snmp, unica)
 
-GIGABIT = 1000  # Mbit/s: Dante wants gigabit between switches
-UNICAST_FANOUT_WARNING = 4  # unicast flows from one transmitter before suggesting multicast
+GIGABIT = 1000  # Mb/s: Dante requires gigabit links between switches
+UNICAST_FANOUT_WARNING = 4  # unicast flows from one transmitter before multicast is suggested
 
 
 def mac_from_dante_id(value):
-    """MAC from the _netaudio-cmc "id" TXT value (an EUI-64 like 001dc1fffe500ab0)."""
+    """The MAC from the _netaudio-cmc "id" TXT value (an EUI-64 such as 001dc1fffe500ab0)."""
     digits = re.sub(r"[^0-9a-fA-F]", "", value or "").lower()
     # EUI-64 from a MAC (ff:fe in the middle), or a MAC padded with two zero bytes.
     if len(digits) == 16 and digits[6:10] == "fffe":
@@ -44,7 +44,7 @@ def mac_from_dante_id(value):
 
 
 def normalise_mac(value):
-    """Any spelling of a MAC as "aa:bb:cc:dd:ee:ff", or None if it isn't 12 hex digits."""
+    """Any notation of a MAC as "aa:bb:cc:dd:ee:ff", or None if it is not 12 hex digits."""
     digits = re.sub(r"[^0-9a-fA-F]", "", value or "").lower()
     if len(digits) != 12:
         return None
@@ -79,7 +79,7 @@ def parse_arp(out):
                              r"([0-9a-fA-F]{1,2}(?:[:-][0-9a-fA-F]{1,2}){5})\b", out):
         parts = re.split(r"[:-]", match.group(2))
         mac = normalise_mac("".join(p.zfill(2) for p in parts))
-        # Leave out broadcast and multicast entries (low bit of the first byte set).
+        # Omit broadcast and multicast entries (low bit of the first byte set).
         if mac and mac != "ff:ff:ff:ff:ff:ff" and not int(mac[:2], 16) & 1:
             table[match.group(1)] = mac
     return table
@@ -101,18 +101,18 @@ def local_ip(target="224.0.0.251"):
 # --- Scanning --------------------------------------------------------------------------
 
 def _read_switch(client, log, cable_test="off", write_community="private"):
-    """Read a switch, and measure its cables if asked (cable.py)."""
+    """Read a switch, and measure its cables if requested (cable.py)."""
     switch = snmp.read_switch(client, log)
     if cable_test in ("unused", "all"):
         try:
             cable.measure(client, switch, write_community, cable_test, log)
-        except Exception as err:  # a cable test is extra: never lose the switch over it
+        except Exception as err:  # the cable test is supplementary: keep the switch regardless
             log("  %s: cable test failed: %s" % (switch["name"], err))
     return switch
 
 
 def pick_interfaces(interface=None):
-    """The interfaces to scan: the one asked for (by IP or name), else every one with IPv4."""
+    """The interfaces to scan: the one requested (by IP or name), else every one with IPv4."""
     found = netif.interfaces()
     if interface:
         chosen = [i for i in found if interface in (i.ip, i.name)]
@@ -124,7 +124,7 @@ def pick_interfaces(interface=None):
 
 
 def _browse_all(interface, duration, log):
-    """mDNS on one interface: list every service type, then ask for all of them."""
+    """mDNS on one interface: list every service type, then query all of them."""
     ip = interface.ip if interface.name != "default" else None
     cache = mdns.browse_cache(1.5, ip, [mdns.SERVICE_TYPES], log)
     services = list(mdns.DANTE_SERVICES) + [
@@ -135,11 +135,12 @@ def _browse_all(interface, duration, log):
 
 def _find_switches(raw, named, device_logins, write_community, cable_test, mdns_hosts, log,
                    pool, read_community="public"):
-    """The switches nobody listed: every address this computer knows of (the ARP table after
-    the sweep, mDNS, the routers) asked over SNMP with the read communities the app has, then
-    the neighbours those switches see over LLDP. Each one found is read like a listed one."""
+    """The switches not listed in the settings: every address this computer knows of (the ARP
+    table after the sweep, mDNS, the routers) queried over SNMP with the configured read
+    communities, then the neighbours those switches report over LLDP. Each switch found is
+    read in the same way as a listed one."""
     # Communities to try: the read community, "public", any given as "host@community", and
-    # the SNMP logins' (whose community is kept as the user).
+    # those of the SNMP logins (whose community is stored as the user name).
     communities = (
         [read_community, "public"]
         + [c for _, c in (h.partition("@")[::2] for h in named) if c]
@@ -150,7 +151,7 @@ def _find_switches(raw, named, device_logins, write_community, cable_test, mdns_
     candidates = list(arp_table()) + [ip for h in mdns_hosts.values() for ip in h["ips"]]
     gateways = list(raw.get("gateways") or [])
     found_names = []
-    for _round in range(2):  # the addresses found, then what their LLDP neighbours say
+    for _round in range(2):  # the addresses found, then their LLDP neighbours
         todo = [ip for ip in dict.fromkeys(gateways + candidates) if ip not in done]
         if not todo:
             break
@@ -167,13 +168,13 @@ def _find_switches(raw, named, device_logins, write_community, cable_test, mdns_
             try:
                 switch = future.result()
             except (snmp.SnmpError, OSError):
-                continue  # answered the probe, not the read: leave it off the map
+                continue  # answered the probe but not the read: omit it from the map
             switch["community"] = dict(found)[host]
             raw["switches"].append(switch)
             found_names.append(switch["name"])
             candidates += [a for n in switch.get("lldp", []) for a in n.get("addresses", [])]
     raw["found_switches"] = found_names
-    log("  Switches found on their own (SNMP): %d%s" % (
+    log("  Switches found automatically (SNMP): %d%s" % (
         len(found_names), " (%s)" % ", ".join(found_names[:6]) if found_names else
         " (none answered SNMP with community %s)" % " / ".join(communities)))
 
@@ -183,8 +184,8 @@ def scan(interface_ip=None, switches=(), duration=4.0, unica_user="powersoft",
          log=print, secondary=None, cable_test="off", write_community="private",
          device_logins=(), find_switches=True, read_community="public", link_delay=False):
     """Discover everything and return the raw results for build(). `device_logins`: logins for
-    particular devices (see logins.py), over the defaults given. `find_switches`: ask every
-    address found whether it's a switch (SNMP), besides the `switches` named."""
+    particular devices (see logins.py), overriding the given defaults. `find_switches`: ask
+    every address found whether it is a switch (SNMP), in addition to the `switches` named."""
     started = time.time()
     ifaces = pick_interfaces(interface_ip)
     ips = [i.ip for i in ifaces if i.name != "default"] or None
@@ -195,8 +196,8 @@ def scan(interface_ip=None, switches=(), duration=4.0, unica_user="powersoft",
                             "default interface"))
     with concurrent.futures.ThreadPoolExecutor(max_workers=24) as pool:
         log("Searching: mDNS, Dante heartbeats, PTP clocks, Unica amplifiers%s%s" % (
-            ", AVB/Milan" if find_avb else "", ", every address" if sweep else ""))
-        # Everything that only listens or asks once starts now, side by side.
+            ", Milan / AVB" if find_avb else "", ", every address" if sweep else ""))
+        # Everything that only listens or sends a single query starts now, in parallel.
         f_mdns = [pool.submit(_browse_all, i, duration, log) for i in ifaces]
         f_ptp = pool.submit(ptp.listen, duration + 1.5, ips, log=log)
         f_beat = pool.submit(hosts.heartbeat, duration + 1.5, ips)
@@ -206,7 +207,7 @@ def scan(interface_ip=None, switches=(), duration=4.0, unica_user="powersoft",
         f_avb = [(i, pool.submit(avb.scan, i, min(duration, 3.0), log, link_delay,
                                  find_switches))
                  for i in ifaces if find_avb and i.mac]
-        # Network gear that answers without SNMP: Netgear's smart switches, Ubiquiti's gear.
+        # Network equipment that answers without SNMP: Netgear smart switches, Ubiquiti devices.
         f_gear = []
         if find_switches:
             f_gear = [pool.submit(gear.nsdp, i.ip, avb.mac_bytes(i.mac), min(duration, 2.0))
@@ -233,7 +234,7 @@ def scan(interface_ip=None, switches=(), duration=4.0, unica_user="powersoft",
             mdns_hosts.update(cache.hosts())
             names.update(cache.reverse_names())
 
-        # Dante devices heard by heartbeat but not by mDNS: ask them directly.
+        # Dante devices detected by heartbeat but not by mDNS: query them directly.
         heard = f_beat.result()
         known_ips = {ip for d in devices.values() for ip in d["ips"]}
         for ip in sorted(heard - known_ips):
@@ -241,7 +242,7 @@ def scan(interface_ip=None, switches=(), duration=4.0, unica_user="powersoft",
                                           "services": {}, "tx_channels": [], "heartbeat": True}
         log("  Dante devices: %d%s" % (len(devices), " (%d by heartbeat only)" % len(
             heard - known_ips) if heard - known_ips else ""))
-        # Ask each one over ARC for its name, channel counts and subscriptions.
+        # Query each one over ARC for its name, channel counts and subscriptions.
         f_arc = {}
         for key, device in devices.items():
             if device["ips"]:
@@ -249,7 +250,7 @@ def scan(interface_ip=None, switches=(), duration=4.0, unica_user="powersoft",
                 f_arc[key] = pool.submit(arc.ArcClient(device["ips"][0], port).read_all)
         for key, future in f_arc.items():
             devices[key]["arc"] = future.result()
-        # A heartbeat-only address that doesn't answer Dante control isn't a Dante device.
+        # A heartbeat-only address that does not answer Dante control is not a Dante device.
         for key in [k for k, d in devices.items()
                     if d.get("heartbeat") and "arc_name" not in d.get("arc", {})]:
             del devices[key]
@@ -268,7 +269,7 @@ def scan(interface_ip=None, switches=(), duration=4.0, unica_user="powersoft",
             for ip, future in f_state.items():
                 try:
                     raw["unica"][ip]["standby"] = future.result()
-                except Exception as err:  # HTTP, TLS and JSON errors all just mean "unknown"
+                except Exception as err:  # HTTP, TLS and JSON errors all mean "unknown"
                     raw["unica"][ip]["state_error"] = str(err)
 
         raw["avb"] = {"entities": [], "errors": []}
@@ -304,14 +305,14 @@ def scan(interface_ip=None, switches=(), duration=4.0, unica_user="powersoft",
             except OSError as err:
                 log("  Netgear / Ubiquiti discovery: %s" % err)
         if f_gear:
-            log("  Gear answering Netgear / Ubiquiti discovery: %d" % len(raw["gear"]))
+            log("  Devices answering Netgear / Ubiquiti discovery: %d" % len(raw["gear"]))
         try:
             raw["upnp"] = f_ssdp.result()
-        except Exception as err:  # names are a nicety: never fail the scan for them
+        except Exception as err:  # names are supplementary: never fail the scan for them
             raw["upnp"] = {}
             log("  UPnP names: %s" % err)
     # After the sweep, the ARP table holds every device that answered. Find names for those
-    # mDNS didn't name: mDNS reverse lookups, then ordinary reverse DNS, then NetBIOS.
+    # that mDNS did not name: mDNS reverse lookups, then ordinary reverse DNS, then NetBIOS.
     raw["arp"] = arp_table()
     named = {ip for h in mdns_hosts.values() for ip in h["ips"]} | set(names)
     unnamed = sorted(set(raw["arp"]) - named)
@@ -336,21 +337,21 @@ def scan(interface_ip=None, switches=(), duration=4.0, unica_user="powersoft",
 # --- Building the model ----------------------------------------------------------------
 
 def _issue(issues, severity, text, **refs):
-    """Add an issue: severity ("error", "warning", "info"), text, and what it refers to
-    (device=, switch=, ...) so the map can highlight it."""
+    """Add an issue: severity ("error", "warning", "info"), text, and its subject (device=,
+    switch=, ...) so that the map can highlight it."""
     entry = {"severity": severity, "text": text}
     entry.update(refs)
     issues.append(entry)
 
 
-HOT_C = 70  # a switch's sensor hotter than this
-WEAK_RX_DBM = -14.0  # an SFP receiving less light than this is near the end of its reach
+HOT_C = 70  # °C: a switch sensor above this is too hot
+WEAK_RX_DBM = -14.0  # dBm: an SFP receiving less light than this is near its limit
 BUSY_CPU = 90  # percent
 
 
 def _check_health(sw, issues):
-    """Switches > Health's warnings: hot, a fan stopped or a sensor failed, an optic's weak
-    light, a busy CPU."""
+    """The warnings of Switches → Health: overheating, a stopped fan or failed sensor, an
+    optic's weak light, a busy CPU."""
     health = sw.get("health") or {}
     if (health.get("cpu") or 0) >= BUSY_CPU:
         _issue(issues, "warning", "%s's CPU is at %d%%" % (sw["name"], health["cpu"]),
@@ -364,8 +365,8 @@ def _check_health(sw, issues):
         elif s["kind"] == "fan" and s["value"] == 0:
             _issue(issues, "warning", "%s has stopped" % what, switch=sw["id"])
         elif s["kind"] == "optic_rx" and s["value"] < WEAK_RX_DBM:
-            _issue(issues, "warning", "%s: weak light (%g dBm received; a dirty or long "
-                   "fibre?)" % (what, s["value"]), switch=sw["id"])
+            _issue(issues, "warning", "%s: weak light (%g dBm received; possibly a dirty "
+                   "or overlong fibre)" % (what, s["value"]), switch=sw["id"])
 
 
 def few(names, limit=5):
@@ -382,8 +383,9 @@ def _slug(text):
 
 
 def unnamed(maker, ip=None, mac=None):
-    """A name for a device that gives none: "Ubiquiti (192.168.1.23)" from its MAC's maker and
-    its address, "Ubiquiti device" with no address, else the address or MAC alone."""
+    """A name for a device that reports none: "Ubiquiti (192.168.1.23)" from its MAC's
+    manufacturer and its address, "Ubiquiti device" without an address, else the address or
+    MAC alone."""
     if maker and "random" not in maker.lower():
         return "%s (%s)" % (maker, ip) if ip else "%s device" % maker
     return ip or mac
@@ -408,10 +410,10 @@ DANTE_SECONDARY = ipaddress.ip_network("172.31.0.0/16")  # Dante's default secon
 class Networks:
     """Which network an address is on: "primary", "secondary" (the redundant one) or None.
 
-    The networks are the subnets of this computer's network cards. The secondary is the card
-    named in the settings, else one on 172.31.x (Dante's default secondary range); every other
-    card is on the primary. Addresses outside them: 172.31.x is the secondary, others unknown
-    (or the primary, when no card's subnet is known at all)."""
+    The networks are the subnets of this computer's network interfaces. The secondary is the
+    interface named in the settings, else one on 172.31.x (Dante's default secondary range);
+    every other interface is on the primary. For addresses outside them, 172.31.x is the
+    secondary and others are unknown (or the primary, when no interface's subnet is known)."""
 
     def __init__(self, raw):
         chosen = raw.get("secondary_interface")
@@ -460,9 +462,9 @@ LAG_PREFIXES = ("po", "port-channel", "portchannel", "lag", "ch", "trk", "ae", "
 
 
 def port_label(name, index=None):
-    """A switch port as people say it: "Port 6" for Gi1/0/6, 1/0/6, g6, GigabitEthernet0/6,
+    """A switch port in common notation: "Port 6" for Gi1/0/6, 1/0/6, g6, GigabitEthernet0/6,
     ge-0/0/6, port6 or 6; "Port 2/6" for unit 2 of a stack; "LAG 1" for Po1, lag 1, ae1.
-    Anything else (a VLAN interface, a name a person gave) stays as the switch says it."""
+    Anything else (a VLAN interface, a user-assigned name) is kept as the switch reports it."""
     text = (name or "").strip()
     m = PORT_NAME.fullmatch(text)
     if not m:
@@ -474,7 +476,7 @@ def port_label(name, index=None):
         return text
     if prefix in LAG_PREFIXES:
         return "LAG %s" % number
-    # A stack's unit is the first number of the path when it isn't 0 or 1 (the usual
+    # A stack's unit is the first number of the path when it is not 0 or 1 (the usual
     # "first unit / first module" numbers), as in Gi2/0/6.
     unit = next((p for p in path if p not in ("0", "1")), None)
     if unit and path and path[0] not in ("0", "1"):
@@ -501,7 +503,7 @@ def build(raw):
         while device_id in used_ids:
             device_id += "-2"
         used_ids.add(device_id)
-        # TXT values from every Dante service, the ARC service's winning over the others.
+        # TXT values from every Dante service, with the ARC service's taking precedence.
         txt = {}
         for service in ("chan", "dbc", "cmc", "arc"):
             txt.update(d["services"].get(service, {}).get("txt", {}))
@@ -551,10 +553,10 @@ def build(raw):
         if d["name"]:
             by_name.setdefault(d["name"].lower(), device)
         if device["errors"]:
-            _issue(issues, "warning", "%s doesn't answer Dante control: %s"
+            _issue(issues, "warning", "%s does not answer Dante control: %s"
                    % (name, "; ".join(device["errors"])), device=device_id)
 
-    # Unica amplifiers that answered discovery but not Dante mDNS (e.g. Dante on another
+    # Unica amplifiers that answered discovery but not Dante mDNS (for example, Dante on another
     # interface or VLAN, or a model without Dante).
     for ip, info in sorted(unica_found.items()):
         device_id = "amp-" + _slug(info.get("serial") or ip)
@@ -575,8 +577,7 @@ def build(raw):
     by_ip = {}
 
     def index(device):
-        """Make a device findable by its MACs and IPs (the first device to claim one keeps
-        it)."""
+        """Index a device by its MACs and IPs (the first device to claim one keeps it)."""
         for mac in device["macs"]:
             by_mac.setdefault(mac, device)
         for ip in device["ips"]:
@@ -588,7 +589,7 @@ def build(raw):
     for ip, mac in arp.items():
         ip_of_mac.setdefault(mac, ip)
 
-    # AVB / Milan entities ----------------------------------------------------------------
+    # Milan / AVB entities ----------------------------------------------------------------
     by_entity = {}
     for e in raw.get("avb", {}).get("entities", []):
         mac = e.get("mac")
@@ -610,8 +611,8 @@ def build(raw):
         protocol = "Milan" if e.get("milan") else "AVB"
         seen = by_entity.get(e["entity_id"])
         if seen:
-            # The same entity on another network card: a Milan device's second (redundant)
-            # interface. One device, with both MACs.
+            # The same entity on another network interface: a Milan device's second
+            # (redundant) interface. One device, with both MACs.
             seen["avb"].setdefault("interfaces", []).append(
                 {"mac": mac, "interface": e.get("interface")})
             if mac and mac not in seen["macs"]:
@@ -633,8 +634,8 @@ def build(raw):
                 device_id += "-2"
             used_ids.add(device_id)
             ip = ip_of_mac.get(mac)
-            # Its maker: what it calls itself, else the maker its model ID is registered to
-            # (the ID's first 3 bytes are the maker's OUI), else its MAC's.
+            # Its manufacturer: as it reports itself, else the owner of its model ID's prefix
+            # (the ID's first 3 bytes are the manufacturer's OUI), else its MAC's owner.
             model_oui = (e.get("entity_model_id") or "")[:6]
             maker = e.get("vendor_name") or (
                 hosts.vendor(":".join(model_oui[i:i + 2] for i in (0, 2, 4)))
@@ -649,7 +650,7 @@ def build(raw):
         device["avb_rx"] = e.get("rx_streams", [])
         by_entity[e["entity_id"]] = device
     for err in raw.get("avb", {}).get("errors", []):
-        _issue(issues, "info", "AVB/Milan devices not searched: %s" % err)
+        _issue(issues, "info", "Milan / AVB devices not searched: %s" % err)
 
     # gPTP: which grandmaster each AVB entity follows.
     gm_groups = {}
@@ -680,13 +681,14 @@ def build(raw):
     for domain, groups in domains_seen.items():
         if len(groups) > 1:
             _issue(issues, "error", "AVB devices follow %d different gPTP grandmasters in "
-                   "domain %d: %s. A gPTP island is cut off (non-AVB switch or link?)" % (
+                   "domain %d: %s. A gPTP island is isolated (possibly by a non-AVB switch or "
+                   "link)" % (
                        len(groups), domain, "; ".join(
                            "%s (%d devices)" % (g["mac"] or g["grandmaster"],
                                                 len(g["followers"]))
                            for g in groups)))
 
-    # Every other device: anything in the ARP table or advertising over mDNS --------------
+    # Every other device: any address in the ARP table or advertising over mDNS ----------
     own = {i["ip"]: i for i in raw.get("interfaces", [])}
     switch_ips = {s["ip"] for s in raw.get("switches", [])}
     dns = raw.get("names", {})  # reverse names by IP
@@ -706,7 +708,7 @@ def build(raw):
         h = mdns_by_ip.get(ip)
         upnp = raw.get("upnp", {}).get(ip, {})
         me = next((d for d in devices if d["kind"] == "self"), None)
-        if ip in own and me:  # this computer's other network card: the same computer
+        if ip in own and me:  # this computer's other network interface: the same computer
             me["ips"].append(ip)
             if mac and mac not in me["macs"]:
                 me["macs"].append(mac)
@@ -716,7 +718,7 @@ def build(raw):
             name, kind = "This computer", "self"
         else:
             txt = (h or {}).get("txt", {})
-            # Every name it goes by, tagged with where it came from; naming.best picks one.
+            # Every name it uses, tagged with its source; naming.best chooses one.
             called = [("friendly", txt.get("fn")), ("friendly", txt.get("n")),
                       ("upnp", upnp.get("friendly"))]
             called += [("instance", n) for n in (h["names"] if h else [])]
@@ -727,7 +729,7 @@ def build(raw):
         txt = (h or {}).get("txt", {})
         maker = upnp.get("manufacturer") or txt.get("usb_mfg") or txt.get("manufacturer") or \
             hosts.vendor(mac)
-        if not name:  # it gives no name: its maker (from its MAC) and address
+        if not name:  # it reports no name: use its manufacturer (from its MAC) and address
             name = unnamed(maker, ip)
         model = upnp.get("model") or txt.get("md") or txt.get("am") or txt.get("model") or \
             txt.get("usb_mdl") or txt.get("ty") or txt.get("product")
@@ -739,15 +741,15 @@ def build(raw):
         devices.append(device)
         index(device)
 
-    # Network gear that named itself without SNMP (gear.py) -------------------------------
+    # Network equipment that identified itself without SNMP (gear.py) --------------------
     def gear_device(ip, mac, name, maker=None, model=None):
-        """The device at `ip` (or with `mac`), made if the map hasn't one; None for a
-        managed switch (read over SNMP: on the map as a switch already)."""
+        """The device at `ip` (or with `mac`), created if the map has none; None for a managed
+        switch (read over SNMP, so already on the map as a switch)."""
         if ip in switch_ips:
             return None
         device = by_ip.get(ip) or by_mac.get(mac)
         if device is not None and device["kind"] == "self":
-            return None  # this computer itself: never taken for a piece of gear
+            return None  # this computer itself: never treated as network equipment
         if device is None:
             device = _blank("host-" + _slug(ip or mac or name), name or ip or mac, "other",
                             ips=[ip] if ip else [], macs=[mac] if mac else [],
@@ -757,8 +759,8 @@ def build(raw):
         return device
 
     def named_by(device, name, maker, model, how):
-        """What a piece of gear says it is, onto its device: its own name where the map had
-        only an address, its maker and model."""
+        """Apply what a network device reports about itself to its map device: its own name where
+        the map had only an address, and its manufacturer and model."""
         if device["kind"] not in ("other", "network"):
             return
         ips = device.get("ips") or []
@@ -779,7 +781,7 @@ def build(raw):
                      info.get("source"))
             device["firmware"] = device.get("firmware") or info.get("firmware")
             if info.get("source") == "Netgear NSDP":
-                device["gear_role"] = "Switch"  # (only Netgear's switches answer it)
+                device["gear_role"] = "Switch"  # (only Netgear switches answer it)
     for ip, info in (raw.get("web") or {}).items():  # web page titles, SSH greetings
         device = by_ip.get(ip)
         if device and device["kind"] in ("other", "network"):
@@ -800,7 +802,7 @@ def build(raw):
         device["gear_role"] = device.get("gear_role") or "Switch"
         device["descr"] = heard.get("descr")
         if me is not None and not me["attachments"]:
-            me["behind"] = device["id"]  # this computer: under the switch it's plugged into
+            me["behind"] = device["id"]  # this computer: under the switch it is connected to
 
     # Clock -------------------------------------------------------------------------------
     clock = raw.get("clock", {}) or {}
@@ -817,7 +819,7 @@ def build(raw):
             device["clock"] = {"role": "follower", "version": info["version"],
                                "domain": info["domain"]}
     # Two leaders in one domain is a problem; a boundary clock leads its own segment, so it
-    # doesn't count.
+    # does not count.
     domains = {}
     for leader in leaders:
         if not leader.get("boundary"):
@@ -826,14 +828,15 @@ def build(raw):
         if len(group) > 1:
             names = [by_id_name(devices, leader.get("device")) or leader.get("mac") or "?"
                      for leader in group]
-            _issue(issues, "error", "%d clock leaders in PTPv%d domain %s: %s. Check the "
-                   "network is one broadcast domain, or the devices are split on purpose"
+            _issue(issues, "error", "%d clock leaders in PTPv%d domain %s: %s. Check that the "
+                   "network is one broadcast domain, or that the devices are separated "
+                   "intentionally"
                    % (len(group), version, domain or "_DFLT", few(names)))
     if clock.get("error"):
-        _issue(issues, "info", "Clock leader not detected: %s. Run as root/administrator to "
-               "listen to PTP" % clock["error"])
+        _issue(issues, "info", "Clock leader not detected: %s. Run as root / administrator to "
+               "receive PTP" % clock["error"])
     elif not leaders and any(d["dante"] for d in devices):
-        _issue(issues, "warning", "No PTP clock leader heard")
+        _issue(issues, "warning", "No PTP clock leader detected")
 
     # Sample rates: name the devices that differ from the most common one.
     rates = {}
@@ -844,7 +847,7 @@ def build(raw):
         common = max(rates, key=lambda r: len(rates[r]))
         for rate, names in rates.items():
             if rate != common:
-                _issue(issues, "warning", "%s at %d Hz, the rest at %d Hz"
+                _issue(issues, "warning", "%s at %d Hz; all other devices at %d Hz"
                        % (few(names), rate, common))
 
     # Switches and links ------------------------------------------------------------------
@@ -866,7 +869,7 @@ def build(raw):
             "_raw": s,
         })
     for host, error in raw.get("switch_errors", {}).items():
-        _issue(issues, "warning", "Switch %s didn't answer SNMP: %s" % (host, error))
+        _issue(issues, "warning", "Switch %s did not answer SNMP: %s" % (host, error))
     for sw in switches:
         _check_health(sw, issues)
 
@@ -885,7 +888,8 @@ def build(raw):
     links = {}
 
     def add_link(a, a_if, b, b_if, source):
-        """One link per pair of switches; LLDP beats a guess from the MAC tables."""
+        """One link per pair of switches; LLDP takes precedence over an inference from the MAC
+        tables."""
         key = tuple(sorted((a["id"], b["id"])))
         existing = links.get(key)
         if existing and (existing["source"] == "lldp" or source != "lldp"):
@@ -924,9 +928,9 @@ def build(raw):
                         device = device or by_ip.get(addr)
                 if device:
                     direct.setdefault(device["id"], []).append((sw, n["local_if"]))
-    # Without LLDP: a port where this switch has learned another switch's MAC leads to it. A
-    # port can lead to several (a chain: FOH -> STAGE -> MON learns both on its uplink): it's
-    # cabled to the nearest, the one that has the others on ports away from this switch.
+    # Without LLDP: a port on which this switch has learned another switch's MAC leads to it. A
+    # port can lead to several (in a chain FOH -> STAGE -> MON, FOH learns both on its uplink):
+    # it is cabled to the nearest, which has the others on ports facing away from this switch.
     for sw in switches:
         behind = {}  # port -> switches learned on it
         for other in switches:
@@ -943,7 +947,7 @@ def build(raw):
                 return candidate["_raw"]["fdb"].get(sw["mac"]) if sw["mac"] else None
 
             # The nearest is the one that sees each of the others on a port other than its
-            # way back to sw (so they are beyond it, not between).
+            # port back to sw (so they are beyond it, not between).
             nearest = [c for c in others
                        if all(d is c or toward_sw(c) is None or
                               c["_raw"]["fdb"].get(d["mac"]) != toward_sw(c) for d in others)]
@@ -951,7 +955,7 @@ def build(raw):
             uplinks[sw["id"]][port] = other["id"]
             add_link(sw, port, other, toward_sw(other), "fdb")
 
-    # MACs the switches learned on edge ports that nothing else accounts for.
+    # MACs that the switches learned on edge ports and that nothing else accounts for.
     known_macs = set(by_mac) | {sw["mac"] for sw in switches if sw["mac"]}
     for sw in switches:
         for mac, port in sorted(sw["_raw"]["fdb"].items()):
@@ -969,8 +973,8 @@ def build(raw):
 
     # Devices onto switch ports ------------------------------------------------------------
     for device in devices:
-        # Where it is: LLDP says so directly; else every switch port (not an uplink) whose MAC
-        # table has one of its MACs. A device with two network ports can be in two places.
+        # Its location: reported directly by LLDP; else every switch port (not an uplink) whose
+        # MAC table has one of its MACs. A device with two network ports can be in two places.
         spots = list(direct.get(device["id"], []))
         if not spots:
             for mac in device["macs"]:
@@ -995,12 +999,12 @@ def build(raw):
             if device["kind"] in ("other", "self"):
                 continue
             if info.get("speed") and info["speed"] < GIGABIT:
-                _issue(issues, "warning", "%s is on a %d Mb/s port (%s %s). Dante wants "
+                _issue(issues, "warning", "%s is on a %d Mb/s port (%s %s). Dante requires "
                        "gigabit, especially for the clock leader"
                        % (device["name"], info["speed"], sw["name"], info.get("name") or port),
                        device=device["id"])
             if info.get("in_errors"):
-                _issue(issues, "warning", "%s %s has %d input errors (cable?)"
+                _issue(issues, "warning", "%s %s has %d input errors (possibly a cable fault)"
                        % (sw["name"], info.get("name") or port, info["in_errors"]),
                        device=device["id"], counter={
                            "key": "%s:%s:in_errors" % (sw["id"], port),
@@ -1009,15 +1013,15 @@ def build(raw):
     _check_switch_config(switches, links, uplinks, devices, issues)
     for link in links.values():
         if link["speed"] and link["speed"] < GIGABIT:
-            _issue(issues, "warning", "Switch link %s - %s runs at %d Mb/s"
+            _issue(issues, "warning", "Switch link %s ↔ %s runs at %d Mb/s"
                    % (by_id_name(switches, link["a"]["switch"]),
                       by_id_name(switches, link["b"]["switch"]), link["speed"]))
     if switches:
         unplaced = [d["name"] for d in devices
                     if not d["attachments"] and d["kind"] not in ("other", "self")]
         if unplaced:
-            _issue(issues, "info", "Not found on any switch port: %s (unmanaged switch, or "
-                   "its MAC unknown)" % few(unplaced))
+            _issue(issues, "info", "Not found on any switch port: %s (behind an unmanaged switch, "
+                   "or MAC address unknown)" % few(unplaced))
 
     # Flows -------------------------------------------------------------------------------
     flows = {}
@@ -1035,17 +1039,17 @@ def build(raw):
             flow["channels"].append({"rx": ch["name"], "rx_number": ch["number"],
                                      "tx": ch["tx_channel"], "status": ch["status_text"],
                                      "severity": ch["severity"]})
-            # A flow is multicast if any channel in it is; its severity is its worst channel's.
+            # A flow is multicast if any of its channels is; its severity is its worst channel's.
             if ch["transport"] == "multicast" or flow["transport"] is None:
                 flow["transport"] = ch["transport"] or flow["transport"]
             rank = {"ok": 0, "none": 0, "progress": 1, "warning": 2, "error": 3}
             if rank.get(ch["severity"], 2) > rank.get(flow["severity"], 0):
                 flow["severity"] = ch["severity"]
             if ch["severity"] == "error":
-                _issue(issues, "error", "%s ch %s <- %s@%s: %s"
+                _issue(issues, "error", "%s %s ← %s@%s: %s"
                        % (device["name"], ch["name"], ch["tx_channel"], ch["tx_device"],
                           ch["status_text"]), device=device["id"])
-    # A transmitter with many unicast receivers sends the same audio many times over.
+    # A transmitter with many unicast receivers sends the same audio many times.
     fanout = {}
     for flow in flows.values():
         if flow["transport"] == "unicast":
@@ -1078,16 +1082,16 @@ def build(raw):
             if not rx["connected"]:
                 flow["severity"] = "warning"
             if not tx:
-                _issue(issues, "warning", "%s stream in %d is bound to an AVB talker that "
-                       "isn't on the network (%s)"
+                _issue(issues, "warning", "%s Stream in %d is bound to an AVB talker that "
+                       "is not on the network (%s)"
                        % (device["name"], rx["listener_unique_id"], rx["talker"]),
                        device=device["id"])
         device.pop("avb_rx", None)
 
     # AVB switches from the clock's path (Milan GET_AS_PATH): each switch the clock passes
     # through to a device, by its clock identity (usually its MAC with ff:fe in the middle).
-    # The last one before a device is the switch it's plugged into; one not read over SNMP
-    # is put on the map, with the devices behind it under it.
+    # The last one before a device is the switch it is connected to; one not read over SNMP
+    # is added to the map, with the devices behind it placed under it.
     managed_macs = {(s.get("mac") or "").lower() for s in raw.get("switches", [])}
     own_macs = {m for d in devices if d.get("avb") for m in d["macs"]}
     for device in [d for d in devices if (d.get("avb") or {}).get("as_path")]:
@@ -1111,9 +1115,9 @@ def build(raw):
             if not device["attachments"]:
                 device["behind"] = bridge["id"]
 
-    # Cable lengths from gPTP: an AVB device's measured link delay is its cable to the switch
-    # port it's on (interface 0 on the primary network, 1 on the secondary), where the
-    # switch hasn't tested that cable itself.
+    # Cable lengths from gPTP: an AVB device's measured link delay gives its cable to the switch
+    # port it is on (interface 0 on the primary network, 1 on the secondary), where the
+    # switch has not tested that cable itself.
     switches_by_id = {s["id"]: s for s in switches}
     for device in devices:
         delays = (device.get("avb") or {}).get("link_delay_ns") or {}
@@ -1127,8 +1131,8 @@ def build(raw):
                 port["cable"] = {"status": "normal", "min_m": metres, "max_m": metres,
                                  "source": "gptp"}
 
-    # What each audio device is (console, stagebox, amplifier, wireless, …), from its maker and
-    # model; Audinate's own products also get their product name.
+    # The type of each audio device (console, stagebox, amplifier, wireless, …), from its
+    # manufacturer and model; Audinate's own products also receive their product name.
     for device in devices:
         if device["kind"] in AUDIO_KINDS:
             kind, product = catalogue.identify(device)
@@ -1138,18 +1142,19 @@ def build(raw):
                 device["model_code"] = device.get("model")
                 device["model"] = product
 
-    # What each other device is: router, access point, switch, printer, … The network's own gear
-    # (routers, access points, switches) becomes kind "network", shown even with others hidden.
+    # The type of each other device: router, access point, switch, printer, … Network equipment
+    # (routers, access points, switches) becomes kind "network", shown even when others are
+    # hidden.
     for device in devices:
         if device["kind"] == "other":
             device["role"] = roles.classify(device, raw.get("gateways") or []) or \
                 device.get("gear_role")
-            # The router devices send off-network traffic to: noted beside its role.
+            # The default gateway (the router for off-network traffic): noted beside its role.
             device["gateway"] = bool(set(device["ips"]) & set(raw.get("gateways") or []))
             if device["role"] in roles.NETWORK_ROLES:
                 device["kind"] = "network"
 
-    # How each device can be made to flash its lights.
+    # The methods by which each device can be made to flash its lights.
     for device in devices:
         ways = []
         if device["dante"] and device["ips"]:
@@ -1178,7 +1183,7 @@ def build(raw):
 
 
 def _clock_mac(clock_id):
-    """The MAC in a gPTP clock identity built from one (its first and last three bytes,
+    """The MAC in a gPTP clock identity derived from one (its first and last three bytes, with
     "ff:fe" between them), or None."""
     if len(clock_id or "") == 16 and clock_id[6:10].lower() == "fffe":
         raw = clock_id[:6] + clock_id[10:]
@@ -1186,23 +1191,23 @@ def _clock_mac(clock_id):
     return None
 
 
-NS_PER_METRE = 5.1  # a signal's time along a metre of Ethernet cable (about 0.65 c)
+NS_PER_METRE = 5.1  # a signal's propagation time along one metre of Ethernet cable (~0.65 c)
 
 
 def link_metres(delay_ns):
-    """A cable's rough length from gPTP's measured link delay (nanoseconds): within about
-    ±8 m, as timestamps are only so fine. None for no delay, or one too long for a cable."""
+    """A cable's approximate length from gPTP's measured link delay (nanoseconds): within about
+    ±8 m, owing to the timestamp resolution. None for no delay, or one too long for a cable."""
     if not delay_ns or delay_ns > 2000 * NS_PER_METRE:
         return None
     return max(1, int(round(delay_ns / NS_PER_METRE)))
 
 
 def cable_text(cable):
-    """A cable test result in a few words: "12-15 m", "open at 3 m", "short", "failed"."""
+    """A cable test result, briefly: "12-15 m", "open at 3 m", "short", "test failed"."""
     if not cable:
         return ""
     status = cable.get("status")
-    if cable.get("source") == "gptp":  # from the link delay: only roughly
+    if cable.get("source") == "gptp":  # from the link delay: approximate only
         return "≈ %d m" % cable["min_m"]
     if status in ("open", "short"):
         return "%s at %d m" % (status, cable["fault_m"]) if cable.get("fault_m") else status
@@ -1222,7 +1227,7 @@ def port_mode(port):
 
 
 def native_vlan(port):
-    """The VLAN untagged frames on the port belong to: its PVID, else its one untagged VLAN."""
+    """The VLAN of the port's untagged frames: its PVID, else its single untagged VLAN."""
     if port.get("pvid"):
         return port["pvid"]
     untagged = port.get("untagged") or []
@@ -1233,12 +1238,13 @@ AUDIO_KINDS = ("dante", "amplifier", "avb")
 
 
 def _networks(nets, switches, links, devices, issues):
-    """Primary and secondary (redundant) networks: which each switch, port and device is on,
-    and what's wrong with the redundancy."""
+    """Primary and secondary (redundant) networks: the network of each switch, port and device,
+    and any problems with the redundancy."""
     by_id = {sw["id"]: sw for sw in switches}
     for sw in switches:
         sw["network"] = nets.of(sw["ip"])
-    # A switch whose own address says nothing (a management VLAN): by what's plugged into it.
+    # A switch whose own address is inconclusive (a management VLAN): judged by the devices
+    # connected to it.
     for sw in switches:
         if sw["network"] is None:
             seen = [a["network"] for d in devices for a in d["attachments"]
@@ -1256,7 +1262,7 @@ def _networks(nets, switches, links, devices, issues):
         return  # no secondary network here
 
     # The two networks must never meet: a cable between them, or one switch carrying both
-    # (unless on separate VLANs) merges them, and redundancy is gone.
+    # (unless on separate VLANs), merges them and removes the redundancy.
     for link in links.values():
         a, b = by_id[link["a"]["switch"]], by_id[link["b"]["switch"]]
         if {a["network"], b["network"]} == {"primary", "secondary"}:
@@ -1289,21 +1295,21 @@ def _networks(nets, switches, links, devices, issues):
                  .get("redundancy") and len(d["networks"]) < 2]
     if milan_one:
         _issue(issues, "warning", "Milan redundancy, but seen on one network only: %s "
-               "(its other port unplugged?)" % few(milan_one))
+               "(its other port possibly disconnected)" % few(milan_one))
     secondary_only = [d["name"] for d in audio if d["networks"] == ["secondary"]]
     if secondary_only:
-        _issue(issues, "warning", "On the secondary network only: %s (primary port unplugged?)"
-               % few(secondary_only))
+        _issue(issues, "warning", "On the secondary network only: %s (primary port possibly "
+               "disconnected)" % few(secondary_only))
     primary_only = [d["name"] for d in audio if d["networks"] == ["primary"] and
                     d["name"] not in milan_one]
     if primary_only:
         _issue(issues, "info", "On the primary network only: %s (not redundant, or the "
-               "secondary port isn't connected)" % few(primary_only))
+               "secondary port is not connected)" % few(primary_only))
 
 
 def _check_switch_config(switches, links, uplinks, devices, issues):
-    """Mark each port's role, give each device attachment its VLAN, and look for the VLAN,
-    trunk and multicast settings that break an audio network."""
+    """Mark each port's role, give each device attachment its VLAN, and check for VLAN, trunk
+    and multicast settings that break an audio network."""
     by_id = {sw["id"]: sw for sw in switches}
     for sw in switches:
         for index, other in uplinks[sw["id"]].items():
@@ -1313,8 +1319,8 @@ def _check_switch_config(switches, links, uplinks, devices, issues):
         for port in sw["ports"].values():
             port["mode"] = port_mode(port)
             if port.get("duplex") == "half" and port.get("up"):
-                _issue(issues, "warning", "%s %s runs at half duplex (auto-negotiation "
-                       "mismatch?)" % (sw["name"], port.get("name")))
+                _issue(issues, "warning", "%s %s runs at half duplex (possibly an "
+                       "auto-negotiation mismatch)" % (sw["name"], port.get("name")))
             cable = port.get("cable") or {}
             if cable.get("status") in ("open", "short") and (port.get("up") or
                                                              port.get("link_to")):
@@ -1322,7 +1328,7 @@ def _check_switch_config(switches, links, uplinks, devices, issues):
                     sw["name"], port.get("name"), "an open" if cable["status"] == "open"
                     else "a short", "%d m along" % cable["fault_m"] if cable.get("fault_m")
                     else "in the cable"), switch=sw["id"])
-            # (Not from gPTP's link delay: only roughly a length, ±8 m.)
+            # (Not from gPTP's link delay, which gives only an approximate length, ±8 m.)
             if (cable.get("max_m") or 0) > 90 and cable.get("source") != "gptp":
                 _issue(issues, "warning", "%s %s: cable about %s long (Ethernet's limit is "
                        "100 m)" % (sw["name"], port.get("name"), cable_text(cable)),
@@ -1333,11 +1339,11 @@ def _check_switch_config(switches, links, uplinks, devices, issues):
         return "%s %s" % (sw["name"], port.get("name"))
 
     def vlan_name(sw, vid):
-        """"VLAN 10 (Dante)", or "VLAN 10" when the switch gives no name."""
+        """"VLAN 10 (Dante)", or "VLAN 10" when the switch reports no name."""
         name = sw["vlans"].get(str(vid), {}).get("name")
         return "VLAN %s%s" % (vid, " (%s)" % name if name else "")
 
-    # Both ends of a switch link must carry the same VLANs, the same way.
+    # Both ends of a switch link must carry the same VLANs, tagged in the same way.
     for link in links.values():
         a_sw, b_sw = by_id[link["a"]["switch"]], by_id[link["b"]["switch"]]
         a = a_sw["ports"].get(str(link["a"]["if"]))
@@ -1349,16 +1355,16 @@ def _check_switch_config(switches, links, uplinks, devices, issues):
             _issue(issues, "error", "%s is tagged on %s but not on %s: it doesn't cross that "
                    "link" % (vlan_name(has[0], vid), where(*has), where(*lacks)),
                    switch=has[0]["id"])
-        # Untagged frames must land in the same VLAN at both ends.
+        # Untagged frames must belong to the same VLAN at both ends.
         if native_vlan(a) and native_vlan(b) and native_vlan(a) != native_vlan(b):
-            _issue(issues, "error", "Native VLAN mismatch on the link %s - %s: %s vs %s"
+            _issue(issues, "error", "Native VLAN mismatch on the link %s ↔ %s: VLAN %s and VLAN %s"
                    % (where(a_sw, a), where(b_sw, b), native_vlan(a), native_vlan(b)),
                    switch=a_sw["id"])
         if a.get("lag") and not b.get("lag") or b.get("lag") and not a.get("lag"):
-            _issue(issues, "warning", "Link %s - %s is in a LAG on one end only"
+            _issue(issues, "warning", "Link %s ↔ %s is in a LAG at one end only"
                    % (where(a_sw, a), where(b_sw, b)), switch=a_sw["id"])
 
-    # Each device's VLAN, from the port it's on.
+    # Each device's VLAN, from the port it is on.
     dante_vlans = {}
     for device in devices:
         for att in device["attachments"]:
@@ -1374,20 +1380,20 @@ def _check_switch_config(switches, links, uplinks, devices, issues):
             if att["vlan"] and att.get("network") != "secondary":
                 dante_vlans.setdefault(att["vlan"], []).append(device["name"])
             if port.get("out_discards"):
-                _issue(issues, "warning", "%s drops frames going out to %s (%d discards: "
-                       "QoS, or the port is too busy)"
+                _issue(issues, "warning", "%s drops outbound frames to %s (%d discards: "
+                       "QoS, or the port is overloaded)"
                        % (where(sw, port), device["name"], port["out_discards"]),
                        device=device["id"], counter={
                            "key": "%s:%s:out_discards" % (sw["id"], port.get("name")),
                            "value": port["out_discards"]})
     if len(dante_vlans) > 1:
-        _issue(issues, "warning", "Dante devices are on %d VLANs: %s. Devices only see each "
-               "other within one VLAN" % (len(dante_vlans), "; ".join(
+        _issue(issues, "warning", "Dante devices are on %d VLANs: %s. Devices can see each "
+               "other only within one VLAN" % (len(dante_vlans), "; ".join(
                    "VLAN %s: %s" % (vid, few(names, 3))
                    for vid, names in sorted(dante_vlans.items(),
                                             key=lambda kv: -len(kv[1])))))
 
-    # IGMP snooping needs one querier per VLAN, or multicast streams stop after a few minutes.
+    # IGMP snooping requires one querier per VLAN, or multicast streams stop after a few minutes.
     snooped = {}
     for sw in switches:
         for vid, vlan in sw["vlans"].items():
@@ -1403,14 +1409,14 @@ def _check_switch_config(switches, links, uplinks, devices, issues):
         if not entry["queriers"]:
             sw = entry["switches"][0]
             _issue(issues, "error", "%s has IGMP snooping on (%s) but no querier: multicast "
-                   "flows will stop. Turn on the querier on one switch"
+                   "flows will stop. Enable the querier on one switch"
                    % (vlan_name(sw, vid), few([s["name"] for s in entry["switches"]], 3)),
                    switch=sw["id"])
     # PoE: warn above 90% of the budget.
     for sw in switches:
         poe = sw.get("poe")
         if poe and poe.get("power_w") and poe.get("used_w", 0) > 0.9 * poe["power_w"]:
-            _issue(issues, "warning", "%s uses %d of its %d W PoE budget"
+            _issue(issues, "warning", "%s uses %d W of its %d W PoE budget"
                    % (sw["name"], poe["used_w"], poe["power_w"]), switch=sw["id"])
 
 
@@ -1423,8 +1429,8 @@ def has_secondary(model):
 
 def network_model(model, network):
     """The model as the map shows it for one network ("primary" or "secondary"): that
-    network's switches and links, and the devices on it with their ports there. "both", or a
-    network with no secondary: the whole model."""
+    network's switches and links, and the devices on it with their ports there. For "both",
+    or a network without a secondary, the whole model."""
     if not model or network not in ("primary", "secondary") or not has_secondary(model):
         return model
     keep = {s["id"] for s in model["switches"] if s.get("network") in (network, None)}
@@ -1444,7 +1450,7 @@ def network_model(model, network):
 
 
 def primary_attachment(device):
-    """The port a device is on, on the primary network (or its first, if not known)."""
+    """The port a device is on, on the primary network (or its first port, if unknown)."""
     atts = device.get("attachments") or []
     return next((a for a in atts if a.get("network") != "secondary"), atts[0] if atts else {})
 

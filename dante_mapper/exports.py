@@ -1,15 +1,15 @@
 """Exports (File → Export): the network as tables, for Excel, Numbers, Google Sheets or a show
 file.
 
-    Routing         every receive channel and stream: what it takes, from where, and how
+    Routing         every receive channel and stream: its source, and its status
     Devices         every device: type, maker, model, addresses, switch port, rate, clock
-    Switch Ports    every port: up, speed, its VLANs, PoE, errors, cable, what's on it
+    Switch Ports    every port: state, speed, VLANs, PoE, errors, cable, connected devices
     VLANs           every VLAN on every switch: its ports, tagged and untagged, IGMP
     Clocks          every device's clock: Dante's PTP, AVB's gPTP, media clock lock
-    Errors          every problem now
+    Errors          every current problem
 
-Each is a table: (headers, rows). They are written as CSV (one table) or an Excel workbook
-(.xlsx, one sheet each; written here, no extra package needed).
+Each is a table: (headers, rows). The tables are written as CSV (one table) or as an Excel
+workbook (.xlsx, one sheet per table, written here without any extra package).
 """
 
 import csv
@@ -31,7 +31,7 @@ def _names(model):
 
 
 def routing(model):
-    """Every receive channel (Dante) and stream input (AVB / Milan): its source, or none."""
+    """Every receive channel (Dante) and stream input (Milan / AVB), with its source if any."""
     headers = ["Receiver", "Receive channel", "Transmitter", "Transmit channel", "Protocol",
                "Status", "Severity"]
     rows, routed = [], set()
@@ -60,14 +60,13 @@ def routing(model):
 
 
 def _natural(text):
-    """Names in number order: 2 before 10, 192.168.0.9 before 192.168.0.10."""
+    """A sort key for names in numerical order: 2 before 10, 192.168.0.9 before 192.168.0.10."""
     import re
     return re.sub(r"\d+", lambda m: m.group().zfill(10), str(text or "").lower())
 
 
 def devices(model):
-    """Every device: what it is, its addresses, where it's plugged in, its clock and its
-    problems."""
+    """Every device: its type, addresses, switch port, clock and problems."""
     headers = ["Name", "Type", "Protocols", "Maker", "Model", "IP addresses", "MAC addresses",
                "Switch", "Port", "VLAN", "Speed (Mb/s)", "Sample rate", "Clock", "Transmit",
                "Receive", "Errors", "Warnings"]
@@ -95,8 +94,8 @@ def devices(model):
 
 
 def switch_ports(model):
-    """Every port of every switch: its state and settings, its error counters, the cable test, and
-    what's plugged into it."""
+    """Every port of every switch: its state and settings, error counters, cable test result, and
+    the devices connected to it."""
     headers = ["Switch", "Port", "Interface", "Description", "Up", "Speed (Mb/s)", "Mode",
                "VLAN (untagged)", "Tagged VLANs", "PoE", "Input errors", "Output discards",
                "Cable", "Connected to"]
@@ -174,7 +173,7 @@ def clocks(model):
 
 
 def errors(model, issues=None):
-    """Every problem, errors first. `issues`: a different list from the map's own, if given."""
+    """Every problem, errors first. `issues`, if given, replaces the map's own list."""
     headers = ["Severity", "Where", "Problem"]
     names = _names(model)
     order = {"error": 0, "warning": 1, "info": 2}
@@ -211,7 +210,7 @@ def to_csv(headers, rows):
 
 
 def _column(n):
-    """A spreadsheet column's letters from its number counting from 0: 0 is A, 25 Z, 26 AA."""
+    """A spreadsheet column's letters from its zero-based number: 0 is A, 25 is Z, 26 is AA."""
     name = ""
     n += 1
     while n:
@@ -233,8 +232,8 @@ def _cell(ref, value, style=0):
 
 
 def _sheet(headers, rows):
-    """One worksheet's XML: the header row, the rows, column widths to fit (at most 60 characters),
-    the header row frozen and a filter on every column."""
+    """One worksheet's XML: the header row, the rows, fitted column widths (at most 60
+    characters), a frozen header row and a filter on every column."""
     widths = [len(str(h)) for h in headers]
     for row in rows:
         for i, value in enumerate(row[:len(widths)]):
@@ -243,7 +242,7 @@ def _sheet(headers, rows):
                    for i, w in enumerate(widths))
     lines = ['<row r="1">%s</row>' % "".join(_cell("%s1" % _column(i), h, 1)
                                              for i, h in enumerate(headers))]
-    # Rows are numbered from 1 (the headers); empty cells are left out, as Excel does.
+    # Rows are numbered from 1 (the headers); empty cells are omitted, as Excel does.
     for r, row in enumerate(rows, 2):
         lines.append('<row r="%d">%s</row>' % (r, "".join(
             _cell("%s%d" % (_column(i), r), v) for i, v in enumerate(row) if v != "")))
@@ -259,8 +258,8 @@ def _sheet(headers, rows):
 def to_xlsx(sheets):
     """An Excel workbook (bytes) of [(sheet name, (headers, rows))]: a bold, frozen header row
     with filters on each sheet."""
-    # An .xlsx file is a zip of XML files (Office Open XML). The smallest set Excel, Numbers
-    # and Google Sheets all open without complaint is written here by hand:
+    # An .xlsx file is a zip of XML files (Office Open XML). The smallest set of parts that
+    # Excel, Numbers and Google Sheets all open without complaint is written here directly:
     #   [Content_Types].xml          what each part of the zip is
     #   _rels/.rels                  where the workbook and its properties are
     #   docProps/core.xml            title, creator, date
@@ -268,7 +267,8 @@ def to_xlsx(sheets):
     #   xl/_rels/workbook.xml.rels   which file is each sheet, and the styles
     #   xl/styles.xml                two cell styles: 0 normal, 1 bold on grey (the headers)
     #   xl/worksheets/sheetN.xml     each sheet's cells (see _sheet)
-    # Text goes straight into the cells ("inline strings"), so no shared-strings table.
+    # Text is written directly into the cells ("inline strings"), so no shared-strings table
+    # is needed.
     out = io.BytesIO()
     names = [name[:31] for name, _ in sheets]  # Excel allows at most 31 characters
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:

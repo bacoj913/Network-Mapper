@@ -1147,8 +1147,8 @@ class EventLogTest(unittest.TestCase):
     def test_health_warnings(self):
         """A weak SFP optic is a warning, on that switch only."""
         texts = [i["text"] for i in self.before["issues"]]
-        self.assertIn("SW-STAGE SFP 1 Rx Power: weak light (-15.8 dBm received; a dirty or "
-                      "long fibre?)", texts)
+        self.assertIn("SW-STAGE SFP 1 Rx Power: weak light (-15.8 dBm received; possibly a "
+                      "dirty or overlong fibre)", texts)
         self.assertFalse([t for t in texts if "SW-FOH SFP" in t])
 
     def test_first_scan_lists_the_problems(self):

@@ -1,4 +1,4 @@
-"""A small mDNS / DNS-SD browser, enough to find Dante devices.
+"""A small mDNS / DNS-SD browser, sufficient for finding Dante devices.
 
 Dante devices announce themselves with these DNS-SD service types:
 
@@ -8,8 +8,8 @@ Dante devices announce themselves with these DNS-SD service types:
     _netaudio-chan._udp  one record per transmit channel; TXT "rate", "latency_ns"
 
 The queries go out from an ordinary UDP port, so they are "legacy unicast" queries (RFC 6762
-section 6.7): every responder answers straight back to that port. No need to bind port 5353,
-which another mDNS daemon usually holds.
+section 6.7): every responder answers directly to that port. There is no need to bind port
+5353, which another mDNS daemon usually holds.
 """
 
 import select
@@ -27,7 +27,7 @@ SERVICE_CMC = "_netaudio-cmc._udp.local"
 SERVICE_DBC = "_netaudio-dbc._udp.local"
 SERVICE_CHAN = "_netaudio-chan._udp.local"
 DANTE_SERVICES = (SERVICE_ARC, SERVICE_CMC, SERVICE_DBC, SERVICE_CHAN)
-SERVICE_TYPES = "_services._dns-sd._udp.local"  # asking for this lists every service type
+SERVICE_TYPES = "_services._dns-sd._udp.local"  # a query for this lists every service type
 
 # DNS record types and class (RFC 1035, RFC 2782 for SRV, RFC 3596 for AAAA).
 TYPE_A = 1
@@ -88,8 +88,8 @@ def read_name(packet, offset):
     return ".".join(labels), (end if end is not None else offset)
 
 
-# TXT keys that say what a device is called or is: Google Cast fn (friendly name) and md
-# (model), AirPlay am / model, printers' ty / usb_MFG / usb_MDL / product, and the generic ones.
+# TXT keys that give a device's name or type: Google Cast fn (friendly name) and md (model),
+# AirPlay am / model, printers' ty / usb_MFG / usb_MDL / product, and the generic ones.
 TXT_ABOUT = ("fn", "n", "md", "am", "model", "ty", "usb_mfg", "usb_mdl", "product",
              "manufacturer", "mf", "vendor")
 
@@ -98,7 +98,7 @@ def parse_txt(rdata):
     """TXT record data as a dict. Keys are lower case; a key with no '=' maps to ''."""
     props = {}
     i = 0
-    # TXT data is a run of strings, each one length byte then that many bytes.
+    # TXT data is a sequence of strings, each a length byte followed by that many bytes.
     while i < len(rdata):
         length = rdata[i]
         entry = rdata[i + 1:i + 1 + length].decode("utf-8", "replace")
@@ -161,8 +161,8 @@ class RecordCache:
         self.sources = {}  # host name -> set of IPs the replies came from
 
     def add(self, records, source_ip=None):
-        """File parsed records away. `source_ip` is who sent them, kept per SRV target as a
-        fallback address for hosts whose A record we never see."""
+        """Store parsed records. `source_ip` is their sender, kept per SRV target as a fallback
+        address for hosts whose A record is never received."""
         for r in records:
             name = r["name"].lower()
             if r["data"] is None:
@@ -201,7 +201,7 @@ class RecordCache:
                     continue
                 host = srv["target"].lower()
                 txt = self.txt.get(key, {})
-                # The instance name without ".<service>" is the label the device chose.
+                # The instance name without ".<service>" is the label chosen by the device.
                 label = instance[:-(len(service) + 1)] if instance.lower().endswith(
                     "." + service.lower()) else instance
                 device = devices.setdefault(host, {
@@ -251,8 +251,8 @@ class RecordCache:
                     "ips": sorted(self.addr.get(host, ()) or self.sources.get(host, ())),
                     "services": set(), "names": set(), "txt": {}})
                 entry["services"].add(short)
-                # What the device says about itself: its friendly name (fn= on a Chromecast),
-                # model and maker.
+                # What the device reports about itself: its friendly name (fn= on a Chromecast),
+                # model and manufacturer.
                 for key, value in (self.txt.get(instance.lower()) or {}).items():
                     if key in TXT_ABOUT and value and key not in entry["txt"]:
                         entry["txt"][key] = value
@@ -277,12 +277,12 @@ class RecordCache:
 
 
 def reverse_name(ip):
-    """The in-addr.arpa name to ask for an IPv4 address's reverse (PTR) lookup."""
+    """The in-addr.arpa name to query for an IPv4 address's reverse (PTR) lookup."""
     return ".".join(reversed(ip.split("."))) + ".in-addr.arpa"
 
 
 def _socket(interface_ip=None):
-    """A UDP socket on a random port for sending queries (and getting legacy unicast
+    """A UDP socket on a random port for sending queries (and receiving legacy unicast
     answers), on `interface_ip`'s interface if given."""
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_UDP)
     sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_TTL, 255)
@@ -297,7 +297,7 @@ def _socket(interface_ip=None):
 
 def _listener(interface_ip=None):
     """A socket on port 5353 in the mDNS group, for devices that answer by multicast only.
-    Best effort: None if the port can't be shared (another mDNS daemon without SO_REUSEPORT)."""
+    Best effort: None if the port cannot be shared (another mDNS daemon without SO_REUSEPORT)."""
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_UDP)
     try:
         sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -312,13 +312,13 @@ def _listener(interface_ip=None):
 
 
 def browse(duration=3.0, interface_ip=None, services=DANTE_SERVICES, log=None):
-    """Ask for Dante services for `duration` seconds; return RecordCache.devices()."""
+    """Query for Dante services for `duration` seconds; return RecordCache.devices()."""
     return browse_cache(duration, interface_ip, services, log).devices()
 
 
 def browse_cache(duration=3.0, interface_ip=None, services=DANTE_SERVICES, log=None,
                  reverse_ips=(), cache=None):
-    """Ask for `services` (and reverse names of `reverse_ips`) for `duration` seconds.
+    """Query for `services` (and the reverse names of `reverse_ips`) for `duration` seconds.
     Returns the RecordCache."""
     cache = cache or RecordCache()
     services = list(services)
@@ -335,9 +335,9 @@ def browse_cache(duration=3.0, interface_ip=None, services=DANTE_SERVICES, log=N
             if now >= deadline:
                 break
             if now >= next_send:
-                # Each round: ask for the services (15 per packet); in the first two rounds the
-                # reverse names; then whatever earlier answers left out (SRV/TXT for the
-                # instances, A for the hosts). Distinct query ids keep the rounds apart.
+                # Each round queries the services (15 per packet); in the first two rounds, the
+                # reverse names; then whatever earlier answers omitted (SRV/TXT for the
+                # instances, A for the hosts). Distinct query ids keep the rounds separate.
                 packets = [build_query(services[i:i + 15], TYPE_PTR, query_id=rounds + 1)
                            for i in range(0, len(services), 15)]
                 if rounds < 2:
@@ -355,7 +355,7 @@ def browse_cache(duration=3.0, interface_ip=None, services=DANTE_SERVICES, log=N
                         if log:
                             log("mDNS send failed: %s" % err)
                 rounds += 1
-                # Ask quickly at first, then once a second.
+                # Query rapidly at first, then once per second.
                 next_send = now + (0.5 if rounds < 3 else 1.0)
             wait = max(0.05, min(next_send, deadline) - time.monotonic())
             ready, _, _ = select.select(socks, [], [], wait)

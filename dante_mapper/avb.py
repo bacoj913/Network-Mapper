@@ -1,15 +1,15 @@
-"""Find AVB and Milan devices (IEEE 1722.1 / ATDECC), read what they are, and flash them.
+"""Find Milan / AVB devices (IEEE 1722.1 / ATDECC), read their details, and flash them.
 
-AVB devices aren't on IP: they talk in raw Ethernet frames, EtherType 0x22F0.
+AVB devices do not use IP: they communicate in raw Ethernet frames, EtherType 0x22F0.
 
     ADP   ENTITY_DISCOVER to 91:e0:f0:01:00:00; every entity answers ENTITY_AVAILABLE with its
           entity ID, stream counts, gPTP grandmaster and identify control index
     AECP  commands to one entity's MAC: READ_DESCRIPTOR (name, firmware, serial), SET_CONTROL
           on the IDENTIFY control (flash the front panel), and Milan's vendor-unique
           GET_MILAN_INFO (protocol 00:1b:c5:0a:c1:00), which only Milan devices answer
-    ACMP  GET_RX_STATE for each listener stream: which talker stream it's bound to
+    ACMP  GET_RX_STATE for each listener stream: the talker stream to which it is bound
 
-Sending raw frames needs root on Linux and macOS. Linux uses an AF_PACKET socket. macOS and
+Sending raw frames requires root on Linux and macOS. Linux uses an AF_PACKET socket; macOS and
 Windows use libpcap through ctypes (built into macOS; Npcap on Windows).
 """
 
@@ -23,7 +23,7 @@ import sys
 import time
 
 ETHERTYPE = 0x22F0  # IEEE 1722 (AVTP) frames
-# ADP and ACMP go to this multicast address so every entity hears them.
+# ADP and ACMP are sent to this multicast address, so that every entity receives them.
 ADP_ACMP_MULTICAST = bytes.fromhex("91e0f0010000")
 # Where switches send LLDP and Cisco's CDP (neighbour announcements, read by gear.py).
 LLDP_MULTICAST = bytes.fromhex("0180c200000e")
@@ -41,7 +41,7 @@ AECP_VU_COMMAND, AECP_VU_RESPONSE = 6, 7
 ACMP_CONNECT_RX_COMMAND, ACMP_CONNECT_RX_RESPONSE = 6, 7
 ACMP_DISCONNECT_RX_COMMAND, ACMP_DISCONNECT_RX_RESPONSE = 8, 9
 ACMP_GET_RX_STATE_COMMAND, ACMP_GET_RX_STATE_RESPONSE = 14, 15
-ACMP_CONNECT_TIMEOUT = 4.5  # the listener asks the talker first (IEEE 1722.1: 4500 ms)
+ACMP_CONNECT_TIMEOUT = 4.5  # the listener contacts the talker first (IEEE 1722.1: 4500 ms)
 # ACMP status codes (IEEE 1722.1 §8.2), for error messages.
 ACMP_STATUS = {0: "success", 1: "listener unknown", 2: "talker unknown",
                3: "talker destination MAC fail", 4: "talker has no stream index",
@@ -60,7 +60,7 @@ CMD_GET_COUNTERS = 0x0029
 CMD_REGISTER_UNSOLICITED_NOTIFICATION = 0x0024
 CMD_GET_AVB_INFO = 0x0027
 CMD_GET_AS_PATH = 0x0028
-UNSOLICITED = 0x8000  # the "u" bit on an AEM response's command type: sent unasked (a change)
+UNSOLICITED = 0x8000  # the "u" bit on an AEM response's command type: unsolicited (a change)
 DESCRIPTOR_ENTITY = 0x0000
 DESCRIPTOR_STREAM_INPUT = 0x0005
 DESCRIPTOR_LOCALE = 0x000B
@@ -71,7 +71,7 @@ DESCRIPTOR_CONTROL = 0x001A
 DESCRIPTOR_CLOCK_DOMAIN = 0x0024
 
 # GET_COUNTERS: the counters each descriptor keeps (IEEE 1722.1 and Milan), by their bit in
-# counters_valid, which is also their place in the 32 counters that follow.
+# counters_valid, which is also their position in the 32 counters that follow.
 STREAM_INPUT_COUNTERS = {0: "media_locked", 1: "media_unlocked", 2: "stream_interrupted",
                          3: "seq_num_mismatch", 4: "media_reset", 5: "timestamp_uncertain",
                          8: "unsupported_format", 9: "late_timestamp", 10: "early_timestamp",
@@ -79,7 +79,7 @@ STREAM_INPUT_COUNTERS = {0: "media_locked", 1: "media_unlocked", 2: "stream_inte
 AVB_INTERFACE_COUNTERS = {0: "link_up", 1: "link_down", 4: "rx_crc_error", 5: "gptp_gm_changed"}
 CLOCK_DOMAIN_COUNTERS = {0: "locked", 1: "unlocked"}
 
-# AEM status codes (IEEE 1722.1 §7.4). IN_PROGRESS means "still working, wait".
+# AEM status codes (IEEE 1722.1 §7.4). IN_PROGRESS means that the entity is still working.
 STATUS_SUCCESS = 0
 STATUS_IN_PROGRESS = 9
 AECP_STATUS = {0: "success", 1: "not implemented", 2: "no such descriptor", 3: "entity locked",
@@ -104,7 +104,7 @@ IDENTIFY_OFF = 0x00
 
 
 class AvbError(Exception):
-    """Something went wrong talking to an AVB entity (no answer, error status, no access)."""
+    """Communication with an AVB entity failed (no answer, an error status, or no access)."""
 
 
 def mac_str(raw):
@@ -118,7 +118,7 @@ def mac_bytes(text):
 
 
 def eui64_to_mac(eid):
-    """MAC from an EUI-64 made from one (ff:fe in the middle), else None."""
+    """The MAC from an EUI-64 derived from one (ff:fe inserted in the middle), else None."""
     if len(eid) == 8 and eid[3:5] == b"\xff\xfe":
         return mac_str(eid[:3] + eid[5:])
     return None
@@ -150,14 +150,14 @@ def adp_discover():
 
 
 def parse_adp(pdu):
-    """An ADP message (IEEE 1722.1 §6.2.1) as a dict, or None if it isn't one. Offsets are
-    from the start of the AVTP PDU, so the entity ID sits in the header's stream_id slot."""
+    """An ADP message (IEEE 1722.1 §6.2.1) as a dict, or None if it is not one. Offsets are
+    from the start of the AVTP PDU, so the entity ID occupies the header's stream_id field."""
     if len(pdu) < 68 or pdu[0] != SUBTYPE_ADP:
         return None
     caps = struct.unpack(">I", pdu[20:24])[0]
     entity = {
         "message_type": pdu[1] & 0x0F,
-        # valid_time sits where the status goes, in units of 2 seconds.
+        # valid_time occupies the status field, in units of 2 seconds.
         "valid_time": (pdu[2] >> 3) * 2,
         "entity_id": pdu[4:12].hex(),
         "entity_model_id": pdu[12:20].hex(),
@@ -224,7 +224,7 @@ def milan_info_command(target, controller, sequence):
 
 def parse_aecp(pdu):
     """Split an AECP PDU into (message_type, status, target, controller, sequence, body
-    after the sequence id), or None if it isn't AECP."""
+    after the sequence id), or None if it is not AECP."""
     if len(pdu) < 22 or pdu[0] != SUBTYPE_AECP:
         return None
     return (pdu[1] & 0x0F, pdu[2] >> 3, pdu[4:12], pdu[12:20],
@@ -232,8 +232,8 @@ def parse_aecp(pdu):
 
 
 def is_unsolicited(body):
-    """True if an AEM response's body (from parse_aecp) was sent unasked: the entity telling
-    its registered controllers that something changed."""
+    """True if an AEM response's body (from parse_aecp) is unsolicited: the entity informing
+    its registered controllers of a change."""
     return len(body) >= 2 and bool(struct.unpack(">H", body[:2])[0] & UNSOLICITED)
 
 
@@ -244,7 +244,7 @@ def parse_entity_descriptor(descriptor):
     # Field offsets follow IEEE 1722.1 §7.2.1 (64-byte strings, 16-bit counts).
     return {
         "entity_name": _text(descriptor[48:112]),
-        # The maker's and model's names are references into the STRINGS descriptors.
+        # The manufacturer's and model's names are references into the STRINGS descriptors.
         "vendor_name_ref": struct.unpack(">H", descriptor[112:114])[0],
         "model_name_ref": struct.unpack(">H", descriptor[114:116])[0],
         "firmware_version": _text(descriptor[116:180]),
@@ -283,13 +283,13 @@ def acmp_command(message_type, controller, talker, talker_uid, listener, listene
 
 
 def acmp_get_rx_state(controller, listener, listener_uid, sequence):
-    """An ACMP GET_RX_STATE command: ask a listener which talker one of its inputs follows."""
+    """An ACMP GET_RX_STATE command: ask a listener which talker one of its inputs is bound to."""
     return acmp_command(ACMP_GET_RX_STATE_COMMAND, controller, bytes(8), 0, listener,
                         listener_uid, sequence)
 
 
 def parse_acmp(pdu):
-    """An ACMP message (IEEE 1722.1 §8.2.1) as a dict, or None if it isn't one."""
+    """An ACMP message (IEEE 1722.1 §8.2.1) as a dict, or None if it is not one."""
     if len(pdu) < 56 or pdu[0] != SUBTYPE_ACMP:
         return None
     talker_uid, listener_uid = struct.unpack(">HH", pdu[36:40])
@@ -317,7 +317,7 @@ ETH_P_ALL = 0x0003  # every frame (CDP has no EtherType of its own)
 
 class LinuxTransport:
     """AF_PACKET socket on one interface: AVTP frames, or (`ethertype` ETH_P_ALL) every frame,
-    with the multicast MACs `groups` let in."""
+    with the multicast MACs in `groups` admitted."""
 
     def __init__(self, ifname, mac, ethertype=ETHERTYPE, groups=(ADP_ACMP_MULTICAST,)):
         self.mac = mac_bytes(mac)
@@ -362,7 +362,7 @@ class _BpfProgram(ctypes.Structure):
 
 
 def _load_pcap():
-    """Load libpcap (or Npcap's wpcap.dll on Windows) and declare the calls we use."""
+    """Load libpcap (or Npcap's wpcap.dll on Windows) and declare the functions used here."""
     if sys.platform == "win32":
         npcap = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "Npcap")
         if os.path.isdir(npcap) and hasattr(os, "add_dll_directory"):
@@ -372,7 +372,7 @@ def _load_pcap():
         name = "pcap"
     path = ctypes.util.find_library(name)
     if not path and sys.platform == "darwin":
-        # Older Pythons can't see libraries in macOS's shared cache, but dlopen can.
+        # Older Python versions cannot find libraries in macOS's shared cache, but dlopen can.
         path = "/usr/lib/libpcap.A.dylib"
     if not path:
         raise AvbError("libpcap not found (Windows: install Npcap)")
@@ -423,9 +423,9 @@ class PcapTransport:
             message = (lib.pcap_geterr(self.handle) or b"").decode(errors="replace")
             lib.pcap_close(self.handle)
             raise AvbError("pcap: %s (run with sudo / as administrator)" % (
-                message or "can't open %s" % device))
-        # Never block in pcap_next_ex: on some systems its timeout only starts once a frame
-        # arrives, so a quiet network would hang the scan. recv() polls instead.
+                message or "cannot open %s" % device))
+        # Never block in pcap_next_ex: on some systems its timeout starts only when a frame
+        # arrives, so a quiet network would stall the scan. recv() polls instead.
         lib.pcap_setnonblock(self.handle, 1, errbuf)
         program = _BpfProgram()
         if self.lib.pcap_compile(self.handle, ctypes.byref(program), capture, 1, 0) == 0:
@@ -455,9 +455,9 @@ class PcapTransport:
 
 
 def open_transport(interface, frames="avtp"):
-    """A raw transport on a netif.Interface: AF_PACKET where the OS has it, libpcap
-    elsewhere. `frames`: "avtp" (AVB / Milan), or "neighbours" (LLDP and CDP: switches
-    saying who they are, see gear.py)."""
+    """A raw transport on a netif.Interface: AF_PACKET where the OS supports it, libpcap
+    elsewhere. `frames`: "avtp" (Milan / AVB), or "neighbours" (LLDP and CDP: switches
+    identifying themselves; see gear.py)."""
     if not interface.mac:
         raise AvbError("%s has no MAC address" % interface.name)
     if frames == "neighbours":
@@ -469,11 +469,11 @@ def open_transport(interface, frames="avtp"):
         try:
             return LinuxTransport(interface.name, interface.mac, **linux)
         except PermissionError:
-            raise AvbError("raw Ethernet needs root (run with sudo)") from None
+            raise AvbError("raw Ethernet requires root (run with sudo)") from None
     try:
         return PcapTransport(interface.name, interface.mac, capture)
     except OSError as err:
-        raise AvbError("pcap: %s (run as administrator / with sudo)" % err) from None
+        raise AvbError("pcap: %s (run with sudo / as administrator)" % err) from None
 
 
 # --- Controller ------------------------------------------------------------------------
@@ -484,13 +484,14 @@ class Controller:
     def __init__(self, transport, timeout=0.4):
         self.transport = transport
         mac = transport.mac
-        # A controller entity ID from our MAC, marked so it can't clash with a real entity.
+        # A controller entity ID derived from this computer's MAC, marked so that it cannot clash
+        # with a real entity.
         self.entity_id = mac[:3] + b"\xfe\x4d" + mac[3:6]
         self.timeout = timeout
         self._sequence = random.randrange(0x10000)
 
     def _next(self):
-        """The next 16-bit sequence ID, used to match answers to our commands."""
+        """The next 16-bit sequence ID, used to match responses to this controller's commands."""
         self._sequence = (self._sequence + 1) & 0xFFFF
         return self._sequence
 
@@ -523,12 +524,12 @@ class Controller:
         resent = False
         for src, pdu in self._frames(deadline):
             adp = parse_adp(pdu)
-            # Leave out pure controllers (Milan Manager, Hive, ...): only devices with streams.
+            # Omit pure controllers (Milan Manager, Hive, ...): keep only devices with streams.
             if adp and adp["message_type"] == ADP_AVAILABLE and (
                     adp["talker_streams"] or adp["listener_streams"] or not adp["controller"]):
                 adp["mac"] = mac_str(src)
                 entities[adp["entity_id"]] = adp
-            # Ask again half way through, in case the first DISCOVER was lost.
+            # Repeat halfway through, in case the first DISCOVER was lost.
             if not resent and time.monotonic() > deadline - duration / 2:
                 self.transport.send(ethernet(ADP_ACMP_MULTICAST, self.transport.mac,
                                              adp_discover()))
@@ -536,8 +537,8 @@ class Controller:
         return entities
 
     def _aecp(self, entity, frame_for, response_type, sequence):
-        """Send an AECP command to the entity and wait for its answer: (status, body).
-        Raises AvbError if nothing matching comes back in time."""
+        """Send an AECP command to the entity and wait for its response: (status, body).
+        Raises AvbError if no matching response arrives in time."""
         dst = mac_bytes(entity["mac"])
         self.transport.send(ethernet(dst, self.transport.mac, frame_for))
         deadline = time.monotonic() + self.timeout
@@ -548,7 +549,7 @@ class Controller:
             mtype, status, target, controller, seq, body = parsed
             if (mtype == response_type and controller == self.entity_id and seq == sequence
                     and target.hex() == entity["entity_id"]):
-                # IN_PROGRESS: the entity is still working, so give it another second.
+                # IN_PROGRESS: the entity is still working, so allow it another second.
                 if status == STATUS_IN_PROGRESS:
                     deadline = time.monotonic() + 1.0
                     continue
@@ -556,7 +557,7 @@ class Controller:
         raise AvbError("%s: no answer" % (entity.get("name") or entity["entity_id"]))
 
     def read_entity(self, entity):
-        """Read the entity's ENTITY descriptor: name, firmware, serial, group and so on."""
+        """Read the entity's ENTITY descriptor: name, firmware, serial number, group and so on."""
         seq = self._next()
         status, body = self._aecp(entity, read_descriptor_command(
             bytes.fromhex(entity["entity_id"]), self.entity_id, seq, DESCRIPTOR_ENTITY),
@@ -567,7 +568,7 @@ class Controller:
         return parse_entity_descriptor(body[6:])
 
     def read_descriptor(self, entity, descriptor_type, index=0, configuration=0):
-        """A descriptor's bytes (after the read header), or None if the entity hasn't one."""
+        """A descriptor's bytes (after the read header), or None if the entity has none."""
         seq = self._next()
         status, body = self._aecp(entity, read_descriptor_command(
             bytes.fromhex(entity["entity_id"]), self.entity_id, seq, descriptor_type, index,
@@ -576,7 +577,7 @@ class Controller:
 
     def read_string(self, entity, ref, configuration=0, base=None):
         """A localized string (IEEE 1722.1 7.3.6): its reference picks one of the 7 strings in
-        a STRINGS descriptor, counted from the first locale's base. None if there's none."""
+        a STRINGS descriptor, counted from the first locale's base. None if there is none."""
         # The reference's top 13 bits pick the STRINGS descriptor, the low 3 bits the string.
         if ref is None or ref == NO_STRING:
             return None
@@ -595,7 +596,7 @@ class Controller:
         return _text(strings[offset:offset + 64]) or None
 
     def read_names(self, entity):
-        """The maker's and model's names the entity gives itself: {"vendor_name",
+        """The manufacturer and model names that the entity reports: {"vendor_name",
         "model_name"} (either may be None)."""
         configuration = entity.get("current_configuration", 0)
         out = {}
@@ -608,8 +609,8 @@ class Controller:
         return out
 
     def milan_info(self, entity):
-        """Ask GET_MILAN_INFO: Milan version, features and certification, or None if the
-        entity isn't Milan."""
+        """Send GET_MILAN_INFO: the Milan version, features and certification, or None if the
+        entity is not a Milan device."""
         seq = self._next()
         status, body = self._aecp(entity, milan_info_command(
             bytes.fromhex(entity["entity_id"]), self.entity_id, seq), AECP_VU_RESPONSE, seq)
@@ -620,8 +621,8 @@ class Controller:
     def avb_info(self, entity, index=0):
         """GET_AVB_INFO for one of its network interfaces (IEEE 1722.1 7.4.40): the clock
         grandmaster it follows, and the delay gPTP measures on its link to the switch, in
-        nanoseconds (from the peer-delay packets every AVB link exchanges). None if it
-        doesn't say."""
+        nanoseconds (from the peer-delay packets every AVB link exchanges). None if it does not
+        report them."""
         seq = self._next()
         payload = struct.pack(">HH", DESCRIPTOR_AVB_INTERFACE, index)
         status, body = self._aecp(entity, aem_command(
@@ -637,8 +638,8 @@ class Controller:
 
     def as_path(self, entity, index=0):
         """GET_AS_PATH (IEEE 1722.1 7.4.41): the clock identities on the clock's path to this
-        entity, from the grandmaster through each AVB switch, in order. [] if it doesn't
-        say."""
+        entity, from the grandmaster through each AVB switch, in order. [] if it does not
+        report them."""
         seq = self._next()
         status, body = self._aecp(entity, aem_command(
             bytes.fromhex(entity["entity_id"]), self.entity_id, seq, CMD_GET_AS_PATH,
@@ -651,9 +652,9 @@ class Controller:
                 if len(body) >= 14 + 8 * i]
 
     def register_unsolicited(self, entity):
-        """Ask the entity to tell this controller whenever something about it changes (its
+        """Ask the entity to notify this controller whenever something about it changes (its
         name, sample rate, stream connections…), as Milan Manager and Hive do. True if it
-        agreed."""
+        accepted."""
         seq = self._next()
         status, _ = self._aecp(entity, aem_command(
             bytes.fromhex(entity["entity_id"]), self.entity_id, seq,
@@ -673,7 +674,7 @@ class Controller:
             raise AvbError("identify: %s" % AECP_STATUS.get(status, status))
 
     def counters(self, entity, descriptor_type, index, names):
-        """{name: value} from GET_COUNTERS, or None if the entity doesn't keep them."""
+        """{name: value} from GET_COUNTERS, or None if the entity does not keep them."""
         seq = self._next()
         status, body = self._aecp(entity, get_counters_command(
             bytes.fromhex(entity["entity_id"]), self.entity_id, seq, descriptor_type, index),
@@ -687,7 +688,7 @@ class Controller:
         media lock, interruptions, lost packets, late or early timestamps), its network
         interfaces' (link down, CRC errors, grandmaster changes) and its clock domain's
         (lost lock). {"streams_in": {uid: {...}}, "interfaces": {index: {...}},
-        "clock": {...} or None}; whatever it doesn't answer is left out."""
+        "clock": {...} or None}; anything it does not answer is omitted."""
         out = {"streams_in": {}, "interfaces": {}, "clock": None}
         try:
             for uid in range(min(entity["listener_streams"], 64)):
@@ -695,7 +696,7 @@ class Controller:
                                       STREAM_INPUT_COUNTERS)
                 if found is None:
                     if uid == 0:
-                        break  # no counters on this entity: don't ask for every stream
+                        break  # no counters on this entity: do not query every stream
                     continue
                 out["streams_in"][uid] = found
             redundant = bool((entity.get("milan") or {}).get("redundancy"))
@@ -707,7 +708,7 @@ class Controller:
             out["clock"] = self.counters(entity, DESCRIPTOR_CLOCK_DOMAIN, 0,
                                          CLOCK_DOMAIN_COUNTERS)
         except AvbError:
-            pass  # stopped answering: keep what it said
+            pass  # stopped answering: keep what it reported
         return out
 
     def _acmp(self, frame, response_type, sequence, timeout):
@@ -744,11 +745,11 @@ class Controller:
 
 
 def read_full(controller, entity, link_delay=False, as_path=False):
-    """Read everything about one discovered entity (its ADP info, as discover() gives it):
-    names, Milan info, stream inputs and counters; and ask it to report its changes. With
-    `link_delay` (Beta's cable lengths) only, its measured link delay too: without it, that
-    command is never sent. With `as_path` (finding switches), the clock's path through the
-    AVB switches to it. Fills in and returns `entity`."""
+    """Read everything about one discovered entity (its ADP info, as discover() returns it):
+    names, Milan info, stream inputs and counters; and ask it to report its changes. Only with
+    `link_delay` (Beta cable lengths) is its measured link delay also read; otherwise that
+    command is never sent. With `as_path` (finding switches), also the clock's path to it
+    through the AVB switches. Fills in and returns `entity`."""
     entity["errors"] = []
     if entity["capabilities"] & CAP_AEM_SUPPORTED:
         try:
@@ -765,7 +766,7 @@ def read_full(controller, entity, link_delay=False, as_path=False):
         state = controller.rx_state(entity, uid)
         if state is None:
             continue
-        # An all-zero talker ID means the input isn't bound to anything.
+        # An all-zero talker ID means that the input is not bound.
         entity["rx_streams"].append({
             "listener_unique_id": uid,
             "talker": state["talker"] if int(state["talker"], 16) else None,
@@ -775,7 +776,7 @@ def read_full(controller, entity, link_delay=False, as_path=False):
         })
     entity["counters"] = controller.read_counters(entity) \
         if entity["capabilities"] & CAP_AEM_SUPPORTED else None
-    # Each network interface's measured link delay: the cable to its switch, roughly.
+    # Each network interface's measured link delay: approximately the cable to its switch.
     entity["link_delay_ns"] = {}
     if link_delay and entity["capabilities"] & CAP_AEM_SUPPORTED:
         redundant = bool((entity.get("milan") or {}).get("redundancy"))
@@ -801,7 +802,7 @@ def read_full(controller, entity, link_delay=False, as_path=False):
 
 
 def scan(interface, duration=3.0, log=None, link_delay=False, as_path=False):
-    """Discover AVB entities on a netif.Interface and read each one (`link_delay`: see
+    """Discover AVB entities on a netif.Interface and read each one (for `link_delay`, see
     read_full). Returns {"entities": [...], "error": str or None}."""
     try:
         transport = open_transport(interface)
@@ -820,7 +821,7 @@ def scan(interface, duration=3.0, log=None, link_delay=False, as_path=False):
         transport.close()
 
 
-# What discover() knows of an entity (its ADP advertisement), kept to read it again.
+# The parts of an entity known from discover() (its ADP advertisement), kept to read it again.
 ADP_KEYS = ("entity_id", "entity_model_id", "capabilities", "talker_streams",
             "listener_streams", "controller", "available_index", "valid_time", "gptp_domain",
             "gptp_grandmaster", "gptp_grandmaster_mac", "identify_control_index",
@@ -829,7 +830,7 @@ ADP_KEYS = ("entity_id", "entity_model_id", "capabilities", "talker_streams",
 
 def reread(interface, entities, link_delay=False, as_path=False):
     """Read these entities again (as the last scan found them: ADP info and MAC), for the
-    map without a rescan. Returns the fresh copies; one that doesn't answer is left out."""
+    map without a rescan. Returns the fresh copies; an entity that does not answer is omitted."""
     import copy
     transport = open_transport(interface)
     try:
@@ -847,7 +848,7 @@ def reread(interface, entities, link_delay=False, as_path=False):
 
 
 def connect(interface, talker_id, talker_uid, listener_id, listener_uid, on=True):
-    """Connect (or disconnect) one AVB / Milan stream on a netif.Interface."""
+    """Connect (or disconnect) one Milan / AVB stream on a netif.Interface."""
     transport = open_transport(interface)
     try:
         Controller(transport, timeout=1.0).connect(talker_id, talker_uid, listener_id,
@@ -858,7 +859,7 @@ def connect(interface, talker_id, talker_uid, listener_id, listener_uid, on=True
 
 def identify(interface, entity, seconds=10.0):
     """Flash an entity's identify light for `seconds`, then turn it off. The transport is
-    closed while waiting, so the interface isn't held open."""
+    closed while waiting, so that the interface is not held open."""
     transport = open_transport(interface)
     try:
         controller = Controller(transport, timeout=1.0)

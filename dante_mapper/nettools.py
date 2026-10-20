@@ -1,5 +1,5 @@
-"""Network Tools (their own menu, and a device's right-click menu): traceroute, looking up a
-name or address, and the path between two devices through the switches.
+"""Network Tools (in their own menu and in a device's context menu): traceroute, name and
+address lookup, and the path between two devices through the switches.
 """
 
 import re
@@ -9,9 +9,9 @@ import sys
 
 
 def _run(command, timeout):
-    """Run a command and return its output: None if there's no such command, what it said so far
-    if it ran out of time."""
-    # On Windows, 0x08000000 (CREATE_NO_WINDOW) stops a console window flashing up.
+    """Run a command and return its output: None if the command does not exist, or the output so
+    far if it timed out."""
+    # On Windows, 0x08000000 (CREATE_NO_WINDOW) prevents a console window from appearing.
     try:
         return subprocess.run(command, capture_output=True, text=True, timeout=timeout,
                               **({"creationflags": 0x08000000} if sys.platform.startswith("win")
@@ -41,8 +41,8 @@ def parse_traceroute(out):
 
 
 def traceroute(ip, max_hops=20, timeout=40):
-    """The routers on the way to `ip`: [(hop, address or None, ms or None)], or a string
-    saying why not."""
+    """The routers on the path to `ip`: [(hop, address or None, ms or None)], or a string
+    stating why they could not be found."""
     if sys.platform.startswith("win"):
         commands = [["tracert", "-d", "-h", str(max_hops), "-w", "1000", ip]]
     else:
@@ -52,12 +52,12 @@ def traceroute(ip, max_hops=20, timeout=40):
         out = _run(command, timeout)
         if out is not None:
             hops = parse_traceroute(out)
-            return hops or "no answer from any router on the way"
+            return hops or "no reply from any router along the path"
     return "this computer has no traceroute command"
 
 
 def lookup(text):
-    """A name for an address, or the addresses for a name: (what was found, ok)."""
+    """The name for an address, or the addresses for a name: (result text, ok)."""
     text = text.strip()
     try:
         if re.fullmatch(r"\d+\.\d+\.\d+\.\d+", text):
@@ -71,10 +71,10 @@ def lookup(text):
 
 
 def path(model, from_id, to_id, network="primary"):
-    """The way from one device to another through the switches: a list of hops, each
-    {"kind": "device" | "switch", "id", "name", "in", "out"} ("in" / "out": the ports it
-    comes in and goes out on), or None if the map doesn't connect them (a device whose
-    switch port isn't known, or switches not linked)."""
+    """The path from one device to another through the switches: a list of hops, each
+    {"kind": "device" | "switch", "id", "name", "in", "out"} ("in" / "out": the ingress and
+    egress ports), or None if the map does not connect them (a device whose switch port is
+    unknown, or switches that are not linked)."""
     devices = {d["id"]: d for d in model["devices"]}
     switches = {s["id"]: s for s in model["switches"]}
 
@@ -95,8 +95,9 @@ def path(model, from_id, to_id, network="primary"):
         if x["switch"] in adj and y["switch"] in adj and x["switch"] != y["switch"]:
             adj[x["switch"]].append((y["switch"], x, y))
             adj[y["switch"]].append((x["switch"], y, x))
-    # Breadth first: the fewest switches. `came` remembers, for each switch reached, the switch
-    # it was reached from and the two ends of the link between them.
+    # A breadth-first search finds the path through the fewest switches. `came` records, for
+    # each switch reached, the switch it was reached from and the two ends of the link between
+    # them.
     came = {a["switch"]: None}
     queue = [a["switch"]]
     while queue:

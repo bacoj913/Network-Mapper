@@ -1,5 +1,5 @@
-"""The bridge's Dante side: AES67, the open standard Dante devices also speak (with AES67 mode
-turned on in Dante Controller).
+"""The bridge's Dante side: AES67, the open standard that Dante devices also support (with AES67
+mode turned on in Dante Controller).
 
     SDP   a stream's description: its multicast address, L24 audio at 48 or 96 kHz, 1 ms
           packets, timed by PTPv2 (RFC 4566, AES67-2018 section 8)
@@ -8,8 +8,8 @@ turned on in Dante Controller).
     RTP   the audio: 24-bit big-endian samples, channels interleaved, in RTP packets (RFC 3550,
           RFC 3190's L24)
 
-These build and read the packets. Sending and receiving them in time, against the PTP clock,
-is the audio engine's job (not built yet: see docs/bridge.md).
+These functions build and parse the packets. Sending and receiving them in time, against the
+PTP clock, is the audio engine's task (not yet built; see docs/bridge.md).
 """
 
 import ipaddress
@@ -56,7 +56,7 @@ def sdp(name, origin_ip, multicast, port, rate, channels, ptp_clock, domain=0, s
 
 def parse_sdp(text):
     """What a bridge needs of an SDP: {"name", "origin", "multicast", "port", "encoding",
-    "rate", "channels", "ptime", "ptp_clock", "domain"} (None for what's missing)."""
+    "rate", "channels", "ptime", "ptp_clock", "domain"} (None for any field that is missing)."""
     out = dict.fromkeys(("name", "origin", "multicast", "port", "encoding", "rate", "channels",
                          "ptime", "ptp_clock", "domain"))
     for line in text.replace("\r\n", "\n").split("\n"):
@@ -111,7 +111,7 @@ def parse_sap(packet):
 
 def rtp_packet(sequence, timestamp, ssrc, payload, marker=False, payload_type=PAYLOAD_TYPE):
     """An RTP packet (version 2, no extensions) carrying `payload`; the sequence number and
-    timestamp wrap round as RTP's do."""
+    timestamp wrap around as RTP's do."""
     # 0x80: RTP version 2, no padding, extension or contributing sources.
     return struct.pack(">BBHII", 0x80, (0x80 if marker else 0) | payload_type,
                        sequence & 0xFFFF, timestamp & 0xFFFFFFFF, ssrc) + payload

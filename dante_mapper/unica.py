@@ -1,4 +1,4 @@
-"""Find Powersoft Unica amplifiers, read whether they're in standby, and make them blink.
+"""Find Powersoft Unica amplifiers, read whether they are in standby, and make them blink.
 
 The same protocol as the Armonia PoE power button (Powersoft-Armonia-System-powerup-switch):
 a UDP broadcast to port 8004 that every Unica answers with "@?D" model FS firmware FS serial
@@ -19,8 +19,8 @@ DISCOVERY_PORT = 8004
 STANDBY_ID = "/Device/Audio/Presets/Live/Generals/Standby/Value"
 
 _FS = b"\x1c"  # the ASCII "file separator" between the discovery message's fields
-# The public key Powersoft's own tools put in the discovery broadcast: Unicas only answer
-# a request that carries it.
+# The public key that Powersoft's own tools include in the discovery broadcast: Unica
+# amplifiers answer only a request that carries it.
 _DISCOVERY_KEY = (
     b"-----BEGIN PUBLIC KEY-----\n"
     b"MIGfMA0GCSqGSIb3DQEBAQUAA4GNADCBiQKBgQC+FWqPd1LGfQn6dGbWRh//pUZm\n"
@@ -32,8 +32,8 @@ _DISCOVERY_KEY = (
 
 
 def discovery_request(client_name="dante-mapper"):
-    """The discovery broadcast: "@?", empty fields, Powersoft's public key and our name, then
-    "!"."""
+    """The discovery broadcast: "@?", empty fields, Powersoft's public key and the client name,
+    then "!"."""
     return b"@?" + _FS + _FS + _DISCOVERY_KEY + _FS + client_name.encode() + b"!"
 
 
@@ -49,7 +49,7 @@ def parse_discovery_reply(packet):
 
 def discover(duration=2.0, interface_ip=None, broadcast=None):
     """{ip: {"model", "firmware", "serial"}} for every Unica that answers. `broadcast` is the
-    subnet's broadcast address, sent to as well as 255.255.255.255."""
+    subnet's broadcast address, which receives the request in addition to 255.255.255.255."""
     found = {}
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
@@ -57,7 +57,8 @@ def discover(duration=2.0, interface_ip=None, broadcast=None):
         sock.bind((interface_ip or "", 0))
         deadline = time.monotonic() + duration
         sends = 0
-        # Broadcast up to three times (UDP may be lost), collecting replies until the time is up.
+        # Broadcast up to three times (UDP packets may be lost), collecting replies until the
+        # deadline.
         while time.monotonic() < deadline:
             if sends < 3:
                 for target in {"255.255.255.255", broadcast or "255.255.255.255"}:

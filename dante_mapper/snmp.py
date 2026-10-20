@@ -8,8 +8,8 @@ From a managed switch it reads:
     Q-BRIDGE-MIB dot1qTpFdbPort (MAC table per VLAN)
     LLDP-MIB     lldpLocPortId/Desc, lldpRemChassisId, lldpRemPortId, lldpRemSysName
 
-The MAC tables say which port each Dante device sits behind; LLDP says which ports join the
-switches to each other. That's what builds the physical tree.
+The MAC tables show which port each Dante device is behind; LLDP shows which ports connect the
+switches to each other. Together they form the physical tree.
 """
 
 import socket
@@ -48,13 +48,13 @@ IF_IN_ERRORS = "1.3.6.1.2.1.2.2.1.14"
 IF_NAME = "1.3.6.1.2.1.31.1.1.1.1"
 IF_HIGH_SPEED = "1.3.6.1.2.1.31.1.1.1.15"
 # Traffic: bytes in and out of each port. The 64-bit counters (ifHC*) where the switch has
-# them; the 32-bit ones (which wrap in about 34 s at a gigabit) where it doesn't.
+# them; otherwise the 32-bit ones (which wrap in about 34 s at 1 Gb/s).
 IF_HC_IN_OCTETS = "1.3.6.1.2.1.31.1.1.1.6"
 IF_HC_OUT_OCTETS = "1.3.6.1.2.1.31.1.1.1.10"
 IF_IN_OCTETS = "1.3.6.1.2.1.2.2.1.10"
 IF_OUT_OCTETS = "1.3.6.1.2.1.2.2.1.16"
 BRIDGE_ADDRESS = "1.3.6.1.2.1.17.1.1.0"
-BRIDGE_NUM_PORTS = "1.3.6.1.2.1.17.1.2.0"  # dot1dBaseNumPorts: a switch has some
+BRIDGE_NUM_PORTS = "1.3.6.1.2.1.17.1.2.0"  # dot1dBaseNumPorts: nonzero on a switch
 BASE_PORT_IFINDEX = "1.3.6.1.2.1.17.1.4.1.2"
 DOT1D_FDB_PORT = "1.3.6.1.2.1.17.4.3.1.2"
 DOT1Q_FDB_PORT = "1.3.6.1.2.1.17.7.1.2.2.1.2"
@@ -69,7 +69,7 @@ LLDP_REM_MAN_ADDR = "1.0.8802.1.1.2.1.4.2.1.3"
 
 
 class SnmpError(Exception):
-    """No answer, an SNMP error status, or a packet we can't decode."""
+    """No answer, an SNMP error status, or a packet that cannot be decoded."""
 
 
 # --- BER ---------------------------------------------------------------------------------
@@ -115,7 +115,7 @@ def decode_tlv(data, offset=0):
     tag = data[offset]
     length = data[offset + 1]
     offset += 2
-    # Long form: the low 7 bits say how many length bytes follow (we accept up to 4).
+    # Long form: the low 7 bits give the number of length bytes that follow (up to 4 accepted).
     if length & 0x80:
         n = length & 0x7F
         if n == 0 or n > 4 or offset + n > len(data):
@@ -162,7 +162,7 @@ def decode_value(tag, raw):
 
 def build_request(community, pdu_type, request_id, oids, non_repeaters=0, max_repetitions=0):
     """An SNMPv2c message: version 1 (meaning v2c), community, and a PDU of the given type.
-    oids: names to read, or (name, encoded value) pairs to set."""
+    `oids`: the OIDs to read, or (OID, encoded value) pairs to set."""
     varbinds = b"".join(
         tlv(SEQUENCE, encode_oid(o[0]) + o[1]) if isinstance(o, tuple) else
         tlv(SEQUENCE, encode_oid(o) + tlv(NULL, b"")) for o in oids)
@@ -203,7 +203,7 @@ def parse_response(packet):
 
 
 class SnmpClient:
-    """Talks SNMPv2c to one agent over UDP."""
+    """Communicates with one SNMPv2c agent over UDP."""
 
     def __init__(self, host, community="public", port=161, timeout=1.5, retries=1):
         self.host = host
@@ -236,7 +236,7 @@ class SnmpClient:
                     continue
         finally:
             sock.close()
-        raise SnmpError("%s: no SNMP answer (community %r?)" % (self.host, self.community))
+        raise SnmpError("%s: no SNMP answer with community %r" % (self.host, self.community))
 
     def get(self, oid):
         """The value of one OID, or None."""
@@ -244,13 +244,13 @@ class SnmpClient:
         return varbinds[0][2] if varbinds else None
 
     def set(self, oid, value, tag=INTEGER):
-        """Write an integer (or Gauge32 / Unsigned32 with tag=GAUGE32). Needs the write
+        """Write an integer (or Gauge32 / Unsigned32 with tag=GAUGE32). Requires the write
         community."""
         self._send(SET, [(oid, encode_int(value, tag))])
 
     def walk(self, base, max_rows=5000):
         """{suffix oid: value} for everything under `base`, read with GETBULK 25 rows at a
-        time until the answers leave the subtree."""
+        time until the responses leave the subtree."""
         base = base.strip(".")
         prefix = base + "."
         rows = {}
@@ -272,14 +272,14 @@ class SnmpClient:
 
 
 def probe(host, communities=("public",), timeout=0.6, port=161):
-    """Whether `host` is a switch (or router) that answers SNMP: (community, its name, how many
-    bridge ports it has), else None. One small GET per community tried."""
+    """Whether `host` is a switch (or router) that answers SNMP: (community, its name, its number
+    of bridge ports), else None. Sends one small GET per community tried."""
     for community in communities:
         client = SnmpClient(host, community, port=port, timeout=timeout, retries=0)
         try:
             varbinds = client._send(GET, [SYS_NAME, BRIDGE_NUM_PORTS])
         except SnmpError as err:
-            if "SNMP error" in str(err):  # it answered, but has no bridge table (SNMPv1-ish)
+            if "SNMP error" in str(err):  # it answered but has no bridge table (SNMPv1-like)
                 return community, "", 0
             continue
         except OSError:
@@ -293,9 +293,10 @@ def probe(host, communities=("public",), timeout=0.6, port=161):
 
 def find_switches(hosts, communities=("public",), gateways=(), workers=64, timeout=0.6,
                   port=161):
-    """The switches among `hosts`, found by asking each over SNMP: [(IP, community)]. A
-    device with bridge ports is a switch; a gateway that answers at all is read too (a router's
-    ports carry the internet). Nothing to set up: switches with SNMP on are just found."""
+    """The switches among `hosts`, found by querying each over SNMP: [(IP, community)]. A
+    device with bridge ports is a switch; a default gateway that answers at all is also read
+    (a router's ports carry the WAN). No setup is needed: switches with SNMP enabled are found
+    automatically."""
     import concurrent.futures
     hosts = list(dict.fromkeys(list(gateways) + list(hosts)))
     found = []
@@ -312,7 +313,7 @@ def find_switches(hosts, communities=("public",), gateways=(), workers=64, timeo
 # --- Switch tables ---------------------------------------------------------------------
 
 def _text(value):
-    """An SNMP value as text: printable strings as they are, other bytes as hex pairs."""
+    """An SNMP value as text: printable strings unchanged, other bytes as hex pairs."""
     if isinstance(value, bytes):
         try:
             text = value.decode("utf-8")
@@ -363,7 +364,7 @@ def read_switch(client, log=None):
     """
 
     def safe_walk(oid):
-        """Walk a table, or {} (logged) if the switch won't give it."""
+        """Walk a table, or return {} (and log the error) if the switch does not provide it."""
         try:
             return client.walk(oid)
         except SnmpError as err:
@@ -371,7 +372,7 @@ def read_switch(client, log=None):
                 log(str(err))
             return {}
 
-    name = _text(client.get(SYS_NAME))  # raises if the switch doesn't answer at all
+    name = _text(client.get(SYS_NAME))  # raises if the switch does not answer at all
     switch = {"ip": client.host, "name": name or client.host, "descr": "", "mac": None,
               "ports": {}, "fdb": {}, "lldp": []}
     try:
@@ -394,7 +395,7 @@ def read_switch(client, log=None):
             continue
         switch["ports"][int(index)] = {
             "name": _text(value),
-            "speed": speeds.get(index),  # Mbit/s
+            "speed": speeds.get(index),  # Mb/s
             "up": status.get(index) == 1,
             "in_errors": errors.get(index),
         }
@@ -407,7 +408,7 @@ def read_switch(client, log=None):
         if mac and bridge_port:
             switch["fdb"][mac] = bridge_to_if.get(bridge_port, bridge_port)
 
-    # LLDP local port numbers are often the ifIndex; when not, match by the port's name.
+    # LLDP local port numbers are often the ifIndex; when they are not, match by port name.
     loc_ports = safe_walk(LLDP_LOC_PORT_ID)
     loc_desc = safe_walk(LLDP_LOC_PORT_DESC)
     by_name = {p["name"]: i for i, p in switch["ports"].items()}

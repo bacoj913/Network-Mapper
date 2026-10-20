@@ -6,12 +6,12 @@ Packet layout, as documented by the public-domain network-audio-controller proje
     request   protocol(2) length(2) message_id(2) opcode(2) body...
     response  protocol(2) length(2) message_id(2) opcode(2) result(2) body...
 
-All big endian. Result 1 is success, 0x8112 is success with more pages. Strings in a response
-are NUL terminated and referenced by 16-bit offsets from the start of the response.
+All fields are big-endian. Result 1 is success; 0x8112 is success with more pages. Strings in a
+response are NUL-terminated and referenced by 16-bit offsets from the start of the response.
 
     0x1002  device name           body 00 00 -> name
     0x1000  channel counts        body 00 00 -> tx count at byte 12, rx count at byte 14
-    0x3000  receive channels      body 00 00 00 01 <first channel> 00 00, 16 channels a page
+    0x3000  receive channels      body 00 00 00 01 <first channel> 00 00, 16 channels per page
     0x3010  subscribe             body 00 00 02 <count>, then for each: 00 <rx channel>
                                   <tx channel name pointer> <tx device name pointer>, padded
                                   to 44 bytes, then the NUL-terminated names (pointers from
@@ -23,7 +23,7 @@ tx device name pointer, rx channel name pointer, rx status, subscription status,
 A tx device name of "." means the channel is subscribed to the device itself.
 
 Identify (flash the device's panel LEDs) is a fixed "settings" packet to UDP 8700: protocol 0xFFFF,
-then the vendor string "Audinate" and command 0x0731 with value 0x64. The device doesn't reply.
+then the vendor string "Audinate" and command 0x0731 with value 0x64. The device does not reply.
 """
 
 import socket
@@ -51,7 +51,7 @@ HEADER_SIZE = 10  # a response header: protocol, length, message id, opcode, res
 SUBSCRIPTION_STATUS = {
     0x0000: ("none", "Not subscribed"),
     0x0001: ("error", "Unresolved: transmitter not found"),
-    0x0002: ("progress", "Resolved, being set up"),
+    0x0002: ("progress", "Resolved, setting up"),
     0x0003: ("error", "Resolve failed"),
     0x0004: ("ok", "Subscribed to itself"),
     0x0005: ("error", "Source channel not on the network"),
@@ -61,15 +61,15 @@ SUBSCRIPTION_STATUS = {
     0x000A: ("ok", "Subscribed (multicast)"),
     0x000E: ("ok", "Manually configured"),
     0x000F: ("error", "No connection to the transmitter"),
-    0x0010: ("error", "Channel formats don't match"),
-    0x0011: ("error", "Flow formats don't match"),
+    0x0010: ("error", "Channel formats do not match"),
+    0x0011: ("error", "Flow formats do not match"),
     0x0012: ("error", "Receiver out of flows"),
-    0x0013: ("error", "Receiver couldn't set up the flow"),
+    0x0013: ("error", "Receiver could not set up the flow"),
     0x0014: ("error", "Transmitter out of flows"),
-    0x0015: ("error", "Transmitter couldn't set up the flow"),
+    0x0015: ("error", "Transmitter could not set up the flow"),
     0x0016: ("error", "Receiver bandwidth exceeded"),
     0x0017: ("error", "Transmitter bandwidth exceeded"),
-    0x0018: ("error", "Transmitter rejected the address (ARP?)"),
+    0x0018: ("error", "Transmitter rejected the address (possibly ARP)"),
     0x0019: ("error", "Transmitter rejected the request"),
     0x001A: ("error", "Latency too high for the receiver"),
     0x001B: ("error", "Different clock domains"),
@@ -78,7 +78,7 @@ SUBSCRIPTION_STATUS = {
     0x001E: ("error", "Transmitter link down"),
     0x001F: ("error", "No suitable protocol"),
     0x0020: ("error", "No such channel"),
-    0x0021: ("error", "Transmitter scheduler failure (100 Mb link?)"),
+    0x0021: ("error", "Transmitter scheduler failure (possibly a 100 Mb/s link)"),
     0x0022: ("error", "Self-subscription not allowed"),
     0x0023: ("warning", "Transmitter not ready"),
     0x0024: ("warning", "Receiver not ready"),
@@ -90,11 +90,11 @@ STATUS_MULTICAST = 0x000A
 
 
 class ArcError(Exception):
-    """A device didn't answer, or answered with an error or something we can't read."""
+    """A device did not answer, or answered with an error or with data that cannot be parsed."""
 
 
 def build_request(opcode, body, message_id, protocol_id=PROTOCOL_ID):
-    """An ARC request: the 8-byte header (length counts the header too) then the body."""
+    """An ARC request: the 8-byte header (whose length includes the header), then the body."""
     length = 8 + len(body)
     return struct.pack(">HHHH", protocol_id, length, message_id, opcode) + body
 
@@ -105,7 +105,7 @@ def device_name_request(message_id):
 
 
 def channel_count_request(message_id):
-    """Request 0x1000: how many transmit and receive channels the device has."""
+    """Request 0x1000: the device's numbers of transmit and receive channels."""
     return build_request(OPCODE_CHANNEL_COUNT, b"\x00\x00", message_id)
 
 
@@ -119,16 +119,16 @@ def subscribe_request(subscriptions, message_id):
     """Subscribe receive channels: [(rx channel number, tx channel name, tx device name)].
     A tx device name of "." is the device itself."""
     if not 1 <= len(subscriptions) <= 16:
-        raise ArcError("subscribe 1 to 16 channels at a time")
+        raise ArcError("between 1 and 16 channels can be subscribed at a time")
     # Body: a 4-byte head and a 6-byte record per channel (padded to at least 44 bytes),
-    # then the names the records point at. Pointers count from the start of the packet,
-    # so they skip the 8-byte request header too.
+    # then the names the records point to. Pointers count from the start of the packet,
+    # so they also include the 8-byte request header.
     records_size = max(SUBSCRIBE_RECORDS_SIZE, 4 + 6 * len(subscriptions))
     names = b""
     records = b""
     for rx, tx_channel, tx_device in subscriptions:
         if not 1 <= rx <= 255:
-            raise ArcError("receive channel %d can't be subscribed this way" % rx)
+            raise ArcError("receive channel %d cannot be subscribed this way" % rx)
         pointers = []
         for text in (tx_channel, tx_device):
             pointers.append(8 + records_size + len(names))
@@ -162,7 +162,7 @@ def _check(response, opcode, results=(RESULT_SUCCESS,)):
     if got_opcode != opcode:
         raise ArcError("unexpected opcode 0x%04x" % got_opcode)
     if result not in results:
-        raise ArcError("device answered result 0x%04x" % result)
+        raise ArcError("the device returned result 0x%04x" % result)
 
 
 def string_at(response, pointer):
@@ -197,7 +197,7 @@ def parse_rx_page(response):
     body = response[HEADER_SIZE:]
     if len(body) < 2:
         raise ArcError("short receive channel page")
-    # Body: one byte we skip, the record count, then 20-byte records.
+    # Body: one ignored byte, the record count, then 20-byte records.
     count = body[1]
     channels = []
     for i in range(count):
@@ -235,7 +235,7 @@ def identify_request(message_id):
 
 
 def identify(ip, message_id=0x4D49):
-    """Make a Dante device flash its identify LEDs (a few seconds, set by the device)."""
+    """Make a Dante device flash its identify LEDs (for a few seconds, as set by the device)."""
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     try:
         sock.sendto(identify_request(message_id), (ip, SETTINGS_PORT))
@@ -244,7 +244,7 @@ def identify(ip, message_id=0x4D49):
 
 
 class ArcClient:
-    """Talks to one device. Each call sends one request and waits for its answer."""
+    """Communicates with one device. Each call sends one request and waits for its response."""
 
     def __init__(self, ip, port=ARC_PORT, timeout=1.0, retries=2):
         self.ip = ip
@@ -254,15 +254,15 @@ class ArcClient:
         self._message_id = 0x4D00
 
     def _request(self, build):
-        """Send the request `build(message_id)` makes and return the matching response,
+        """Send the request that `build(message_id)` returns and return the matching response,
         retrying on timeout. Raises ArcError if the device never answers."""
         last = None
         sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         sock.settimeout(self.timeout)
         try:
             for _ in range(self.retries + 1):
-                # A fresh 16-bit id each try (never 0), so late answers to an earlier try
-                # are ignored.
+                # A new 16-bit id for each attempt (never 0), so that late answers to an earlier
+                # attempt are ignored.
                 self._message_id = (self._message_id + 1) & 0xFFFF or 1
                 message_id = self._message_id
                 sock.sendto(build(message_id), (self.ip, self.port))
@@ -286,7 +286,7 @@ class ArcClient:
         return parse_channel_count(self._request(channel_count_request))
 
     def rx_channels(self, rx_count):
-        """Every receive channel, as dicts, reading 16 at a time."""
+        """Every receive channel, as dicts, read 16 at a time."""
         channels = []
         first = 1
         while first <= rx_count:
@@ -299,7 +299,7 @@ class ArcClient:
         return channels
 
     def subscribe(self, subscriptions):
-        """[(rx channel number, tx channel name, tx device name)], 16 at a time."""
+        """Subscribe [(rx channel number, tx channel name, tx device name)], 16 at a time."""
         for i in range(0, len(subscriptions), 16):
             _check(self._request(lambda mid, part=subscriptions[i:i + 16]:
                                  subscribe_request(part, mid)), OPCODE_SUBSCRIBE)
@@ -311,7 +311,7 @@ class ArcClient:
                                  unsubscribe_request(part, mid)), OPCODE_UNSUBSCRIBE)
 
     def read_all(self):
-        """name, tx/rx counts and receive channels. Missing pieces are left out."""
+        """The name, tx/rx counts and receive channels; any part that cannot be read is omitted."""
         info = {"errors": []}
         for key, call in (("arc_name", self.device_name), ("counts", self.channel_count)):
             try:

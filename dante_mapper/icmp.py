@@ -1,7 +1,8 @@
-"""Many pings at once from one socket: which addresses answer, for watching devices go offline.
+"""Many pings at once from one socket: which addresses answer, for detecting devices that go
+offline.
 
 macOS (and Linux, where the system allows it) lets any program send pings over an ICMP
-"datagram" socket, without admin rights. One echo request goes to each address; the replies
+"datagram" socket, without administrator rights. One echo request goes to each address; the replies
 are matched by the address they come from. Where no such socket can be opened, each address
 is pinged with the system's ping command instead.
 """
@@ -43,11 +44,11 @@ def is_reply(packet):
 
 
 def open_socket():
-    """An ICMP socket that needs no admin rights, or None if the system won't give one."""
+    """An ICMP socket that needs no administrator rights, or None if the system refuses one."""
     try:
         sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_ICMP)
     except (OSError, AttributeError):
-        try:  # running as root (or with the right to) on a system that refuses the above
+        try:  # running as root (or with that privilege) on a system that refuses the above
             sock = socket.socket(socket.AF_INET, socket.SOCK_RAW, socket.IPPROTO_ICMP)
         except (OSError, AttributeError):
             return None
@@ -59,7 +60,7 @@ class Sweeper:
     """Pings a list of addresses once each, together; reuses one socket."""
 
     def __init__(self):
-        """No socket yet: opened on the first sweep."""
+        """No socket yet; it is opened on the first sweep."""
         self.sock = None
         self.tried = False
         self.seq = 0
@@ -81,7 +82,7 @@ class Sweeper:
             try:
                 self.sock.sendto(packet, (ip, 0))
             except OSError:
-                pass  # no route, a bad address: no answer
+                pass  # no route or an invalid address: treated as no answer
         answered = set()
         wanted = set(ips)
         deadline = time.monotonic() + timeout
@@ -101,7 +102,7 @@ class Sweeper:
         return answered
 
     def _with_command(self, ips, timeout):
-        """No ICMP socket: the system's ping command, a few at a time."""
+        """Without an ICMP socket: use the system's ping command, a few addresses at a time."""
         from . import engine
         with concurrent.futures.ThreadPoolExecutor(max_workers=16) as pool:
             results = pool.map(lambda ip: engine.ping(ip, count=1, timeout=timeout + 1)[0], ips)

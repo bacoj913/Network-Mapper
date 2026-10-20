@@ -1,13 +1,13 @@
-"""A switch's configuration, read over SNMP: what matters on an audio network.
+"""A switch's configuration, read over SNMP: the settings that matter on an audio network.
 
 Standard MIBs, for any managed switch:
 
     SNMPv2-MIB       sysUpTime, sysContact, sysLocation
     ENTITY-MIB       firmware version
-    IF-MIB           port descriptions (ifAlias), admin state, MTU, frames dropped going out
+    IF-MIB           port descriptions (ifAlias), admin state, MTU, outbound frames dropped
     EtherLike-MIB    duplex
     Q-BRIDGE-MIB     VLANs: names, member ports tagged and untagged, each port's native VLAN
-    POWER-ETHERNET   PoE: each port's state, and the switch's budget and use
+    POWER-ETHERNET   PoE: each port's state, and the switch's power budget and consumption
     IEEE8023-LAG     which ports are aggregated together
     IF-MIB           (Statistics) each port's unicast, multicast and broadcast packets in and
                      out, discards and errors
@@ -21,14 +21,14 @@ Netgear's FASTPATH MIBs (M4250, M4300 and other Netgear managed switches), enter
     model and firmware (agentInventory), per-port flow control and auto-negotiation
     (agentPortConfigTable), and IGMP snooping and the snooping querier, globally and per VLAN
     (agentSwitchSnooping*, agentSwitchSnoopingQuerier*): including which switch is the querier
-    on each VLAN and the address of the querier the switch hears.
+    on each VLAN and the address of the querier that the switch receives.
 
-Everything is read-only. A switch that doesn't have a table simply leaves that part out.
+Everything is read-only. If a switch does not support a table, that part is omitted.
 """
 
 import socket
 
-# Standard MIB OIDs (the .0 ones are single values, the rest table columns).
+# Standard MIB OIDs (those ending in .0 are single values; the others are table columns).
 SYS_UPTIME = "1.3.6.1.2.1.1.3.0"
 SYS_CONTACT = "1.3.6.1.2.1.1.4.0"
 SYS_LOCATION = "1.3.6.1.2.1.1.6.0"
@@ -98,8 +98,8 @@ FLOW_CONTROL = {1: "on", 2: "on (asymmetric)", 3: "off"}
 
 
 def port_list(value, bridge_to_if):
-    """ifIndexes in a Q-BRIDGE PortList: a bitmap of bridge ports, port 1 = first byte's top
-    bit."""
+    """The ifIndexes in a Q-BRIDGE PortList: a bitmap of bridge ports, in which port 1 is the
+    first byte's top bit."""
     if not isinstance(value, (bytes, bytearray)):
         return []
     found = []
@@ -130,8 +130,8 @@ def _text(value):
 
 def sensor(kind_code, scale, precision, value, units="", name=""):
     """One ENTITY-SENSOR reading as {"kind", "value", "unit"}: the value scaled and in the
-    unit it's read in. An optic's light (named Rx / Tx power, or in dBm) is "optic_rx" /
-    "optic_tx" in dBm (converted from milliwatts if need be)."""
+    unit in which it is read. An optic's light level (named Rx / Tx power, or in dBm) is
+    "optic_rx" / "optic_tx" in dBm (converted from milliwatts if necessary)."""
     import math
     if not isinstance(value, int):
         return None
@@ -164,14 +164,14 @@ def read(client, switch, bridge_to_if, safe_walk):
     and "vlans" entry, and per-port settings in switch["ports"]."""
 
     def get(oid):
-        """One value, or None if the switch doesn't have it."""
+        """One value, or None if the switch does not provide it."""
         try:
             return client.get(oid)
-        except Exception:  # SnmpError, timeouts: a part this switch doesn't have
+        except Exception:  # SnmpError or a timeout: a part this switch does not support
             return None
 
     def by_index(table):
-        """A walked table keyed by integer index (rows with compound indexes dropped)."""
+        """A walked table keyed by integer index (rows with compound indexes are omitted)."""
         return {int(k): v for k, v in table.items() if k.isdigit()}
 
     ticks = get(SYS_UPTIME)
@@ -180,7 +180,7 @@ def read(client, switch, bridge_to_if, safe_walk):
             "contact": _text(get(SYS_CONTACT)), "vendor": None, "model": "", "firmware": ""}
     object_id = get(SYS_OBJECT_ID)
     model = get(NG_MODEL)
-    # A Netgear FASTPATH switch: its sysObjectID says so, or it answers the model OID.
+    # A Netgear FASTPATH switch: identified by its sysObjectID, or by an answer to the model OID.
     netgear = (isinstance(object_id, str) and object_id.startswith(NETGEAR)) or bool(model)
     if netgear:
         info["vendor"] = "Netgear"
@@ -207,7 +207,7 @@ def read(client, switch, bridge_to_if, safe_walk):
                 ports[index][field] = convert(value) if convert else value
     for index, port in ports.items():
         if port.get("lag") == index or port.get("lag") not in ports:
-            port.pop("lag", None)  # not in a LAG (some switches name the port itself)
+            port.pop("lag", None)  # not in a LAG (some switches report the port itself)
     # Port tables indexed by bridge port.
     for field, table, convert in (
             ("pvid", PORT_PVID, None),
@@ -308,7 +308,8 @@ def read(client, switch, bridge_to_if, safe_walk):
     if health:
         switch["health"] = health
 
-    # PoE: per-port state, then the switch's budget and use summed over its PSE groups.
+    # PoE: per-port state, then the switch's power budget and consumption, summed over its PSE
+    # groups.
     admin = safe_walk(PSE_PORT_ADMIN)
     status = safe_walk(PSE_PORT_STATUS)
     for suffix, value in status.items():

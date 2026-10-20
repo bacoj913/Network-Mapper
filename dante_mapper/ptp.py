@@ -2,11 +2,11 @@
 
 Dante devices clock with PTP version 1 (IEEE 1588-2002) on 224.0.1.129, UDP 319 (event) and
 320 (general). The leader multicasts Sync messages; each follower sends Delay_Req. Both carry the
-sender's UUID, which is its MAC address. Dante with AES67, and Dante Domain Manager setups, also
+sender's UUID, which is its MAC address. Dante with AES67, and Dante Domain Manager systems, also
 use PTP version 2, where the leader sends Announce messages with its 8-byte clock identity.
 
-Binding ports 319 and 320 needs root (or CAP_NET_BIND_SERVICE) on Linux and macOS, and fails if
-a PTP daemon already holds them.
+Binding ports 319 and 320 requires root (or CAP_NET_BIND_SERVICE) on Linux and macOS, and fails
+if a PTP daemon already holds them.
 """
 
 import select
@@ -34,14 +34,14 @@ def mac_str(raw):
 
 
 def clock_identity_to_mac(identity):
-    """EUI-64 clock identity (8 bytes) to a MAC if it was made from one (ff:fe in the middle)."""
+    """An EUI-64 clock identity (8 bytes) as a MAC, if it was derived from one (ff:fe inserted)."""
     if len(identity) == 8 and identity[3:5] == b"\xff\xfe":
         return mac_str(identity[:3] + identity[5:])
     return None
 
 
 def parse(packet):
-    """Describe a PTP packet as a dict, or None if it isn't one we understand."""
+    """Describe a PTP packet as a dict, or None if it is not a supported PTP message."""
     if len(packet) < 34:
         return None
     # v1 starts with a 16-bit versionPTP (so byte 0 is 0, byte 1 is 1); v2 keeps versionPTP
@@ -98,14 +98,14 @@ def parse(packet):
 
 
 class ClockMap:
-    """What was heard: leaders per (version, domain), and every clock that took part."""
+    """The PTP traffic received: leaders per (version, domain), and every participating clock."""
 
     def __init__(self):
         self.leaders = {}  # key -> info
         self.followers = {}  # mac/identity -> {"domain": .., "version": ..}
 
     def add(self, msg, source_ip=None):
-        """Note one parsed PTP message: a Sync (v1) or Announce (v2) records a leader; a
+        """Record one parsed PTP message: a Sync (v1) or Announce (v2) records a leader; a
         Delay_Req records a follower."""
         if msg is None:
             return
@@ -152,7 +152,7 @@ class ClockMap:
 
 def listen(duration=3.0, interface_ip=None, log=None):
     """Listen to PTP for `duration` seconds (interface_ip: one address or a list). Returns
-    ClockMap.summary(), plus "error" if the ports couldn't be opened."""
+    ClockMap.summary(), plus "error" if the ports could not be opened."""
     clocks = ClockMap()
     socks = []
     errors = []
@@ -192,5 +192,5 @@ def listen(duration=3.0, interface_ip=None, log=None):
     if errors:
         result["error"] = "; ".join(errors)
         if log:
-            log(result["error"] + " (clock leader detection needs root)")
+            log(result["error"] + " (clock leader detection requires root)")
     return result

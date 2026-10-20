@@ -1,17 +1,17 @@
-"""The bridge's Milan / AVB side: what it will be on the network, and the packets it will send.
+"""The bridge's Milan / AVB side: how it will appear on the network, and the packets it will send.
 
     entity      an ATDECC entity (IEEE 1722.1), named after the bridge, with a talker stream
                 for every 8 channels going to Milan and a listener stream for every 8 coming
                 from it, in Milan's base format (AAF, 8 channels, 32-bit samples carrying 24
                 bits, at 48 or 96 kHz), clocked by gPTP
-    ADP         its "I'm here" advertisement, to 91:e0:f0:01:00:00
+    ADP         its availability advertisement, sent to 91:e0:f0:01:00:00
     AAF         the audio: IEEE 1722 AAF packets, 6 samples a packet at 48 kHz (12 at 96),
                 8000 packets a second (SR class A), each stamped with its presentation time
 
-These build and read the packets. Answering controllers (AECP), accepting connections (ACMP),
-reserving bandwidth (MSRP) and sending in time against gPTP are the parts still to come (see
-docs/bridge.md): until they're there, nothing here is sent, as a half-built entity would
-confuse Hive and Milan Manager.
+These functions build and parse the packets. Answering controllers (AECP), accepting connections
+(ACMP), reserving bandwidth (MSRP) and sending in time against gPTP are not yet implemented (see
+docs/bridge.md); until they are, nothing here is sent, because a partially implemented entity
+would confuse Hive and Milan Manager.
 """
 
 import struct
@@ -21,7 +21,7 @@ from .. import avb
 SUBTYPE_AAF = 0x02
 AAF_INT_32BIT = 0x02
 NSR = {44100: 4, 48000: 5, 88200: 6, 96000: 7, 176400: 8, 192000: 9}  # nominal sample rate codes
-CLASS_A_PACKETS = 8000  # a second
+CLASS_A_PACKETS = 8000  # per second
 SR_CLASS_A_VLAN, SR_CLASS_A_PCP = 2, 3
 MODEL_ID_LOW = 0x4E4D4252  # "NMBR": the bridge's entity model, under its maker's prefix
 CAP_CLASS_A = 0x00000100
@@ -35,7 +35,8 @@ def samples_per_packet(rate):
 
 
 def entity_id_for(mac):
-    """An entity ID from the computer's MAC, the usual way: its EUI-64 (fffe in the middle)."""
+    """An entity ID derived from the computer's MAC in the usual way: its EUI-64 (fffe inserted
+    in the middle)."""
     raw = mac.replace(":", "").replace("-", "").lower()
     return raw[:6] + "fffe" + raw[6:]
 
@@ -47,7 +48,7 @@ def stream_id(entity_id, unique_id):
 
 
 def entity_model(config, mac):
-    """The ATDECC entity the bridge will be (what its descriptors will say), as a dict."""
+    """The ATDECC entity that the bridge will present (as its descriptors will state), as a dict."""
     eid = entity_id_for(mac)
     fmt = "AAF %d ch, 32-bit (24-bit audio), %g kHz" % (8, config.rate / 1000)
     outs = [{"index": s["index"], "name": s["name"], "channels": s["channels"], "format": fmt}

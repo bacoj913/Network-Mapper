@@ -1,6 +1,6 @@
 """Cable length and faults, from a switch's built-in cable tester (time-domain reflectometry).
 
-Netgear's managed switches (M4250, M4300 and other FASTPATH ones) have one, in
+Netgear's managed switches (M4250, M4300 and other FASTPATH models) have one, in
 NETGEAR-SWITCHING-MIB's agentCableTesterGroup: set the port, start the test, and about two
 seconds later read whether the cable is normal, open or shorted, its length (as a range), and
 how far along a fault is. Starting it needs the SNMP write community.
@@ -8,7 +8,7 @@ how far along a fault is. Starting it needs the SNMP write community.
 The test takes the port's link down while it runs, so by default only ports with no link are
 tested (a cable plugged in at one end only is still measured). Ports that lead to another
 switch are never tested: that would cut off everything behind them. Results are kept for ten
-minutes, or until the port's link changes, so a rescan doesn't test everything again.
+minutes, or until the port's link changes, so that a rescan does not test every port again.
 """
 
 import time
@@ -27,7 +27,7 @@ TEST_ACTIVE = 1  # STATUS: a test is running (writing it starts one)
 TEST_SUCCESS = 2  # STATUS: the test finished and its results are ready
 
 CABLE_STATES = {1: "normal", 2: "open", 3: "short", 4: "unknown"}
-KEEP = 600  # seconds a result is good for
+KEEP = 600  # seconds for which a result remains valid
 _results = {}  # (switch IP, ifIndex) -> (time, link up?, result)
 
 
@@ -41,7 +41,7 @@ def supported(client):
 
 def test_port(read, write, if_index, timeout=6.0):
     """Test one port: {"status": normal/open/short/unknown, "min_m", "max_m", "fault_m"}, or
-    {"status": "failed"} when the switch couldn't."""
+    {"status": "failed"} when the switch could not run the test."""
     write.set(IF_INDEX, if_index, snmp.GAUGE32)
     write.set(STATUS, TEST_ACTIVE)
     # Poll until the test stops running (it takes about two seconds).
@@ -63,7 +63,7 @@ def ports_to_test(switch, scope):
     """The ports worth testing: with no link (scope "unused"), or every port but those leading
     to another switch (scope "all")."""
     # A port leads to another switch if LLDP names a system there, or if more than three
-    # MACs are learned behind it (an unmanaged switch says nothing over LLDP).
+    # MACs are learned behind it (an unmanaged switch sends no LLDP).
     behind = {}
     for port in switch["fdb"].values():
         behind[port] = behind.get(port, 0) + 1
@@ -100,7 +100,7 @@ def measure(read, switch, write_community, scope="unused", log=None, now=None):
         except snmp.SnmpError as err:
             if log:
                 log("  %s: cable test refused (%s). Check the write community in Scan "
-                    "Settings" % (switch["name"], err))
+                    "Settings." % (switch["name"], err))
             return
         tested += 1
         _results[key] = (now, bool(port.get("up")), result)

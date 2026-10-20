@@ -1,12 +1,13 @@
-"""File → Export → Network Report (PDF): the network on a few pages, to hand over or keep with
-a show file. Written here as HTML (the window prints it to PDF with Qt, no extra package):
+"""File → Export → Network Report (PDF): the network on a few pages, to hand over or to keep
+with a show file. It is written here as HTML, which the window prints to PDF with Qt (no extra
+package is needed):
 
     the summary     devices by kind, switches, flows, the clock leader, sample rates, problems
-    the map         a picture of it as it's shown
+    the map         an image of the map as it is displayed
     problems        every error and warning, worst first
     switches        model, firmware, address, uptime, CPU, temperatures, optics
     devices         name, type, address, switch port, rate, clock
-    routing         every receive channel and stream, and what it takes
+    routing         every receive channel and stream, and its source
     VLANs           every VLAN on every switch
 """
 
@@ -18,7 +19,7 @@ from . import exports
 SEVERITY_TEXT = {"error": "Error", "warning": "Warning", "info": "Note"}
 
 
-# The columns a page has room for (the exports have them all).
+# The columns that fit on a page (the exports include every column).
 COLUMNS = {"Devices": ["Name", "Type", "Protocols", "Maker", "Model", "IP addresses", "Switch",
                        "Port", "Sample rate", "Clock", "Errors", "Warnings"],
            "Routing": ["Receiver", "Receive channel", "Transmitter", "Transmit channel",
@@ -35,8 +36,8 @@ def _columns(headers, rows, wanted):
 
 
 def _table(headers, rows, colors=None, limit=None):
-    """An HTML table (no header row if `headers` is None); `colors`: {row index: colour} for
-    a row's text."""
+    """An HTML table (without a header row if `headers` is None); `colors` maps a row index to
+    the colour of that row's text."""
     shown = rows if limit is None else rows[:limit]
     out = ["<table class='t' cellspacing='0' cellpadding='3' width='100%'>"]
     if headers:
@@ -47,8 +48,8 @@ def _table(headers, rows, colors=None, limit=None):
             "<td%s>%s</td>" % (style, escape("" if v is None else str(v))) for v in row)))
     out.append("</table>")
     if limit is not None and len(rows) > limit:
-        out.append("<p class='muted'>… and %d more (File → Export → Everything has them all)"
-                   "</p>" % (len(rows) - limit))
+        out.append("<p class='muted'>… and %d more (File → Export → Everything includes all "
+                   "of them)</p>" % (len(rows) - limit))
     return "".join(out)
 
 
@@ -77,15 +78,15 @@ def summary_rows(model):
         ("Devices", "%d (%d Dante, %d Milan / AVB)" % (len(devices), dante, avb)),
         ("Switches", str(len(model["switches"]))),
         ("Audio flows", str(len(model["flows"]))),
-        ("Clock leader", _leaders(model) or "none found"),
+        ("Clock leader", _leaders(model) or "None found"),
         ("Sample rates", ", ".join("%g kHz" % (r / 1000) for r in rates) or "–"),
         ("Problems", "%d errors, %d warnings" % (errors, warnings)),
     ]
 
 
 def _switch_rows(model):
-    """The switches table: (headers, rows, {row index: colour}), with a switch running hot or with a
-    weak fibre optic in amber."""
+    """The switches table: (headers, rows, {row index: colour}); a switch running hot or with a
+    weak fibre optic is shown in amber."""
     rows, colors = [], {}
     for i, sw in enumerate(sorted(model["switches"],
                                   key=lambda s: exports._natural(s["name"]))):
@@ -93,7 +94,7 @@ def _switch_rows(model):
         health = sw.get("health") or {}
         temps = [s["value"] for s in health.get("sensors") or [] if s["kind"] == "temperature"]
         optics = [s for s in health.get("sensors") or [] if s["kind"] == "optic_rx"]
-        # Received light below -14 dBm is getting close to what most SFPs can still read.
+        # Received light below -14 dBm approaches the sensitivity limit of most SFPs.
         weak = [s for s in optics if s["value"] < -14]
         maker_model = " ".join(x for x in (info.get("vendor"), info.get("model")) if x)
         rows.append([sw["name"], maker_model, info.get("firmware") or "", sw.get("ip") or "",
@@ -104,13 +105,13 @@ def _switch_rows(model):
                      if optics else ""])
         if weak or any(t > 70 for t in temps):
             colors[i] = "#b26b00"
-    return ["Switch", "Model", "Firmware", "Address", "Up", "CPU", "Hottest", "SFP optics"], \
+    return ["Switch", "Model", "Firmware", "Address", "Uptime", "CPU", "Hottest", "SFP optics"], \
         rows, colors
 
 
 def html(model, title="Network Report", image="map.png", issues=None):
-    """The report as HTML. `image`: the map picture's resource name (None: no picture);
-    `issues`: the problems to list (the window's, with live ones), else the map's."""
+    """The report as HTML. `image` is the map image's resource name (None for no image);
+    `issues` are the problems to list (the window's, including live ones), else the map's."""
     when = time.strftime("%d %B %Y, %H:%M",
                          time.localtime(model.get("generated") or time.time()))
     issues = list(issues if issues is not None else model.get("issues") or [])

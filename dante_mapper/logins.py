@@ -1,13 +1,13 @@
-"""Device logins (Settings → Device Logins): the defaults for each kind of device the app logs in
-to, and logins for particular devices.
+"""Device logins (Settings → Device Logins): the defaults for each kind of device that the
+application logs in to, and logins for particular devices.
 
     powersoft   a Powersoft amplifier's API: user and password (read its power state, flash it)
     snmp        a managed switch: its read community (to read it), and its write community
                 (for cable tests)
 
-A login is {"device": the name or IP you gave, "ip": the address it was found at (filled in
-from the map), "kind", "user", "password"}; for a switch, "user" is the read community and
-"password" the write community. The scanner matches logins by IP.
+A login is {"device": the name or IP that the user entered, "ip": the address where it was
+found (filled in from the map), "kind", "user", "password"}; for a switch, "user" is the read
+community and "password" the write community. The scanner matches logins by IP.
 """
 
 KINDS = {
@@ -25,8 +25,8 @@ def find(logins, kind, ip):
 
 
 def credentials(logins, kind, ip, user, password):
-    """(user, password) for a device: its own login's, else the defaults given. A field left
-    empty in its login takes the default."""
+    """(user, password) for a device: those of its own login, else the given defaults. A field
+    left empty in its login takes the default."""
     login = find(logins, kind, ip)
     if not login:
         return user, password
@@ -35,7 +35,7 @@ def credentials(logins, kind, ip, user, password):
 
 def resolve(logins, model):
     """Each login with its device's IP filled in from the map (a login given by name gets the
-    address that device was found at); logins whose device isn't found keep what they had."""
+    address where that device was found); logins whose device is not found are unchanged."""
     by_name = {}
     for d in (model or {}).get("devices", []):
         for name in (d.get("name"), d.get("original_name")):

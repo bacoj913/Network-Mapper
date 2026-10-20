@@ -1,11 +1,11 @@
 """What a Dante or Milan / AVB device is: console, stagebox, amplifier, wireless receiver, …
 
-Matched on what the device reports: its maker and model (Dante's mDNS TXT "mf" and "model",
-or the AVB entity's) and its name. The list covers the gear common on shows and in
-installations; anything else keeps its plain maker and model.
+Devices are matched on what they report: the manufacturer and model (Dante's mDNS TXT "mf" and
+"model", or the AVB entity's) and the device name. The list covers equipment common in live
+production and installations; any other device keeps its reported manufacturer and model.
 
 Audinate's own products report short model codes (an AVIO adapter, Dante Virtual Soundcard);
-those also get their product name.
+these are also given their product name.
 """
 
 import re
@@ -27,8 +27,9 @@ AUDINATE = [
 ]
 
 # (maker pattern, model-or-name pattern, type). The first match wins; "" matches anything.
-# Dante devices report their maker and model in mDNS; Milan / AVB devices in their entity
-# model (read by the AVB scan), else their maker comes from the MAC's registered owner.
+# Dante devices report their manufacturer and model in mDNS; Milan / AVB devices report them
+# in their entity model (read by the AVB scan); otherwise the manufacturer is the MAC's
+# registered owner.
 YAMAHA = r"yamaha"
 L_ACOUSTICS = r"l-?\s?acoustics"
 D_AND_B = r"d\s?&\s?b|d\s?and\s?b|dbaudio|audiotechnik"
@@ -50,7 +51,7 @@ RULES = [
      "Amplifier"),
     (L_ACOUSTICS, r"\b(p1|lm44|l-?isa|processor)", "DSP / processor"),
     (L_ACOUSTICS, r"\b(ls10)", "Network switch"),
-    (L_ACOUSTICS, r"", "Amplifier"),  # most of what L-Acoustics puts on a network
+    (L_ACOUSTICS, r"", "Amplifier"),  # most L-Acoustics devices on a network are amplifiers
     # --- d&b audiotechnik (Dante and Milan) ------------------------------------------------
     (D_AND_B, r"\b(ds10|ds100|ds20|ds-?\d+|soundscape|en-?scene)", "DSP / processor"),
     (D_AND_B, r"\b(d\d+|\d+d|d80|d40|d20|d12|d6|10d|30d|40d|5d)\b", "Amplifier"),
@@ -82,7 +83,7 @@ RULES = [
     (r"direct ?out|ferrofish|appsys|ross|riedel", r"\b(prodigy|exbox|a32|pulse|mediornet)\b",
      "Stagebox / I/O"),
     (r"glensound|sonifex|studio technologies", r"", "Stagebox / I/O"),
-    # --- Amplifiers (Powersoft is found by its own discovery too) ---------------------------
+    # --- Amplifiers (Powersoft is also found by its own discovery) ---------------------------
     (r"powersoft", r"", "Amplifier"),
     (r"lab\.?\s?gruppen", r"", "Amplifier"),
     (r"crown|harman", r"\b(dci|i-?tech|cdi|xti)\b", "Amplifier"),
@@ -151,7 +152,7 @@ def identify(device):
         if not maker_pattern and not model_pattern:
             continue
         return kind, None
-    # Names say a lot on show networks: "STAGEBOX-1", "FOH-CONSOLE", "AMP-L", "IEM-RX".
+    # Device names are informative on show networks: "STAGEBOX-1", "FOH-CONSOLE", "AMP-L", "IEM-RX".
     for pattern, kind in ((r"console|desk|foh|mon(itor)?[- ]?desk", "Console"),
                           (r"stage ?box|rack|i/o|\bio\b", "Stagebox / I/O"),
                           (r"\bamp|amplifier", "Amplifier"),

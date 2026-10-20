@@ -1,15 +1,16 @@
 """Changing the routing: subscribe a Dante receive channel, or connect a Milan / AVB stream.
 
-A change is asked for the way the routing grid shows it (receiver and its channel, transmitter
-and its channel) and planned against the map: which protocol, which address, which channel
-numbers. Then it is sent, and applied to the map so it shows at once (the next scan reads back
-what the devices really did). On a saved map, applying it is all there is: offline editing.
+A change is requested as the routing grid shows it (receiver and its channel, transmitter and
+its channel) and planned against the map: which protocol, which address, which channel
+numbers. It is then sent, and applied to the map so that it appears immediately (the next scan
+reads back what the devices actually did). On a saved map, only the map is changed: offline
+editing.
 
     Dante       ARC 0x3010 (subscribe) or 0x3014 (unsubscribe) to the receiver, UDP 4440
-    AVB/Milan   ACMP CONNECT_RX or DISCONNECT_RX to the listener (raw Ethernet)
+    Milan/AVB   ACMP CONNECT_RX or DISCONNECT_RX to the listener (raw Ethernet)
 
-A Dante receive channel takes one transmit channel: subscribing it again replaces what it had.
-An AVB stream input takes one stream output the same way.
+A Dante receive channel takes one transmit channel: a new subscription replaces the previous
+one. An AVB stream input likewise takes one stream output.
 """
 
 import re
@@ -21,39 +22,39 @@ STREAM_OUT = re.compile(r"^Stream out (\d+)$")
 
 
 class RouteError(ValueError):
-    """A change that can't be made (the reason is the message, shown to the user)."""
+    """A change that cannot be made (the message, shown to the user, gives the reason)."""
     pass
 
 
 def _device(model, device_id):
-    """The device on the map with this id, or RouteError if it's gone."""
+    """The device on the map with this id; raises RouteError if it is no longer there."""
     device = next((d for d in model["devices"] if d["id"] == device_id), None)
     if not device:
-        raise RouteError("that device isn't on the map any more")
+        raise RouteError("that device is no longer on the map")
     return device
 
 
 def dante_name(device):
-    """The name a Dante device answers to on the network (not your own label for it)."""
+    """The name a Dante device uses on the network (not the user's label for it)."""
     return device.get("original_name") or device["name"]
 
 
 def plan(model, rx_id, rx_channel, tx_id, tx_channel, on=True):
-    """What to send to route transmitter `tx_id`'s `tx_channel` to receiver `rx_id`'s
-    `rx_channel` (on), or to clear that receive channel (off). A dict, or RouteError if it
-    can't be done."""
+    """The action that routes transmitter `tx_id`'s `tx_channel` to receiver `rx_id`'s
+    `rx_channel` (on), or clears that receive channel (off), as a dict. Raises RouteError if
+    the change cannot be made."""
     rx = _device(model, rx_id)
     stream_in = STREAM_IN.match(rx_channel or "")
     if stream_in:
         info = rx.get("avb") or {}
         if not info.get("entity_id"):
-            raise RouteError("%s isn't an AVB listener" % rx["name"])
+            raise RouteError("%s is not an AVB listener" % rx["name"])
         talker, talker_uid = None, 0
         if on or tx_id:
             tx = _device(model, tx_id)
             stream_out = STREAM_OUT.match(tx_channel or "")
             if not stream_out or not (tx.get("avb") or {}).get("entity_id"):
-                raise RouteError("an AVB stream in takes an AVB stream out")
+                raise RouteError("an AVB stream input requires an AVB stream output")
             talker, talker_uid = tx["avb"]["entity_id"], int(stream_out.group(1))
         return {"kind": "avb", "on": on, "rx_id": rx_id, "rx_channel": rx_channel,
                 "tx_id": tx_id if on else None, "tx_channel": tx_channel if on else None,
@@ -74,15 +75,15 @@ def plan(model, rx_id, rx_channel, tx_id, tx_channel, on=True):
     if on:
         tx = _device(model, tx_id)
         if not tx.get("dante") or STREAM_OUT.match(tx_channel or ""):
-            raise RouteError("a Dante channel takes a Dante transmit channel")
+            raise RouteError("a Dante receive channel requires a Dante transmit channel")
         action["tx_channel"] = tx_channel
-        # Dante names a device's own transmit channels "." (a loop-back on the same device).
+        # Dante names a device's own transmit channels "." (a loopback on the same device).
         action["tx_device"] = "." if tx_id == rx_id else dante_name(tx)
     return action
 
 
 def _text(model, rx_id, rx_channel, tx_id, tx_channel, on):
-    """"RX-NAME 01 ← TX-NAME 02" (or "RX-NAME 01: cleared"): a change in words, for the log."""
+    """"RX-NAME 01 ← TX-NAME 02" (or "RX-NAME 01: cleared"): a change as text, for the Log."""
     names = {d["id"]: d["name"] for d in model["devices"]}
     if on:
         return "%s %s ← %s %s" % (names.get(rx_id, rx_id), rx_channel,
@@ -91,8 +92,8 @@ def _text(model, rx_id, rx_channel, tx_id, tx_channel, on):
 
 
 def send(action, find_interface, timeout=1.0):
-    """Send a planned change to the device. `find_interface(name)` gives the netif.Interface
-    an AVB listener was found on."""
+    """Send a planned change to the device. `find_interface(name)` returns the netif.Interface
+    on which the AVB listener was found."""
     if action["kind"] == "dante":
         if not action.get("ip"):  # (a virtual device in an offline design has none)
             raise RouteError("%s has no IP address" % action.get("rx_name", "the receiver"))
@@ -102,10 +103,11 @@ def send(action, find_interface, timeout=1.0):
         else:
             client.unsubscribe([action["rx_number"]])
         return
-    from . import avb  # raw sockets: only when there's AVB to change
+    from . import avb  # raw sockets: imported only for an AVB change
     interface = find_interface(action.get("interface") or "")
     if not interface:
-        raise RouteError("the network card %s is gone" % action.get("interface"))
+        raise RouteError("the network interface %s is no longer available"
+                         % action.get("interface"))
     talker = action["talker"]
     if not action["on"] and not talker:
         talker = "00" * 8  # disconnect whatever the listener is bound to
@@ -114,19 +116,19 @@ def send(action, find_interface, timeout=1.0):
 
 
 def apply(model, action):
-    """Show a change on the map, as the device will report it: the receive channel's
+    """Apply a change to the map, as the device will report it: the receive channel's
     subscription and the flows between the two devices. Used for a live change (until the
     next scan reads it back) and for editing a saved map offline."""
     rx_id, rx_channel = action["rx_id"], action["rx_channel"]
     rx = _device(model, rx_id)
-    for flow in model["flows"]:  # what the channel took before
+    for flow in model["flows"]:  # the channel's previous source
         if flow["rx"] == rx_id:
             flow["channels"] = [c for c in flow["channels"] if c["rx"] != rx_channel]
     model["flows"] = [f for f in model["flows"] if f["channels"]]
     if action["kind"] == "dante":
         channel = next(c for c in rx["rx_channels"] if c["name"] == rx_channel)
-        # Dante's own status codes: a channel taking one of the device's own transmit
-        # channels (".") is 0x0004, one from another device unicast, a cleared one 0x0000.
+        # Dante's own status codes: a channel subscribed to one of the device's own transmit
+        # channels (".") is 0x0004, one from another device is unicast, a cleared one 0x0000.
         if action["on"]:
             status = 0x0004 if action["tx_device"] == "." else arc.STATUS_UNICAST
             channel.update(tx_channel=action["tx_channel"], tx_device=action["tx_device"],
@@ -141,7 +143,7 @@ def apply(model, action):
     else:
         severity, label = "ok", "Connected"
         number = action["listener_uid"]
-    # Nothing to draw for a cleared channel, or one fed from its own device.
+    # Nothing to draw for a cleared channel, or for one fed from its own device.
     if not action["on"] or action.get("tx_device") == ".":
         return
     tx = _device(model, action["tx_id"])
@@ -156,7 +158,7 @@ def apply(model, action):
 
 
 def connected(model, rx_id, rx_channel, tx_id, tx_channel):
-    """True if that receive channel takes that transmit channel now."""
+    """True if that receive channel is currently subscribed to that transmit channel."""
     for flow in model["flows"]:
         if flow["rx"] == rx_id and flow["tx"] == tx_id:
             if any(c["rx"] == rx_channel and c["tx"] == tx_channel for c in flow["channels"]):
@@ -171,7 +173,7 @@ STATE_VERSION = 1
 
 def snapshot(model, when=None):
     """Every connection on the map, by device and channel name (and an AVB device's entity
-    ID), to save as JSON and load again later or on another day's network."""
+    ID), to save as JSON and load again later or on another network."""
     import time
     names = {d["id"]: d for d in model["devices"]}
     found = []
@@ -193,8 +195,8 @@ def snapshot(model, when=None):
 
 
 def _find(model, name, entity):
-    """The device a saved route names: by its AVB entity id first (it stays the same if the
-    device is renamed), else by its network name. None if it isn't on the map."""
+    """The device a saved route names: by its AVB entity ID first (which does not change when the
+    device is renamed), else by its network name. None if it is not on the map."""
     for d in model["devices"]:
         if entity and (d.get("avb") or {}).get("entity_id") == entity:
             return d
@@ -205,12 +207,12 @@ def _find(model, name, entity):
 
 
 def changes_to_load(model, state):
-    """What it takes to make the network's routing match a saved one: ([(rx id, rx channel,
-    tx id, tx channel, on)], [what can't be found]). Receivers the file covers end up with
-    exactly its routes: their other channels are cleared. Receivers it doesn't name are left
-    alone."""
+    """The changes that make the network's routing match a saved one: ([(rx id, rx channel,
+    tx id, tx channel, on)], [routes whose devices cannot be found]). Receivers the file covers
+    end up with exactly its routes: their other channels are cleared. Receivers it does not
+    name are left unchanged."""
     if state.get("app") != "network-mapper-routing":
-        raise RouteError("that isn't a routing file saved by this app")
+        raise RouteError("the file is not a routing file saved by Network Mapper")
     todo, missing, wanted = [], [], set()
     for r in state.get("routes") or []:
         rx = _find(model, r.get("rx"), r.get("rx_entity"))

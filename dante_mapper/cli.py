@@ -1,19 +1,19 @@
-"""Network Mapper: the command line, and the scanner helper the app talks to.
+"""Network Mapper: the command line, and the scanner helper that the application uses.
 
-    python -m dante_mapper                       open the app (needs PySide6)
-    python -m dante_mapper --demo                open the app on a made-up network
-    python -m dante_mapper --load map.json       open the app on a saved map
-    python -m dante_mapper --json map.json       scan once, write the map as JSON, and stop
+    python -m dante_mapper                       open the application (requires PySide6)
+    python -m dante_mapper --demo                open the application on a simulated network
+    python -m dante_mapper --load map.json       open the application on a saved map
+    python -m dante_mapper --json map.json       scan once, write the map as JSON, and exit
     python -m dante_mapper --switch 10.0.0.2     also read a managed switch over SNMP (public)
     python -m dante_mapper --switch 10.0.0.2@mycommunity --switch 10.0.0.3
-    python -m dante_mapper --interface en7       only scan this network card (IP or name)
+    python -m dante_mapper --interface en7       scan only this network interface (IP or name)
 
 Run as root / administrator to also find the clock leader (PTP uses ports 319 and 320) and
-AVB / Milan devices (raw Ethernet).
+Milan / AVB devices (raw Ethernet).
 
---helper runs just the scanner, for the macOS app: started as root with the administrator
-password, it answers the app's window over a private connection on 127.0.0.1 that needs the key
-in the NM_TOKEN environment variable.
+--helper runs only the scanner, for the macOS application: started as root with the
+administrator password, it answers the application window over a private connection on
+127.0.0.1 that requires the key in the NM_TOKEN environment variable.
 """
 
 import argparse
@@ -29,10 +29,10 @@ from . import (arc, avb, demo, gear, hosts, logins, monitor, netif, routes, snmp
                unica)
 
 IDENTIFY_SECONDS = 10
-DISCOVER_SECONDS = 5  # between looks for devices that joined since the scan
-# Reading devices again without a rescan (see State.refresh): each one that said it changed
-# at once (but not more often than REFRESH_GAP), and every device anyway now and then, in case
-# a change notice was missed: Dante and AVB devices every AUDIO_SECONDS, switches' port
+DISCOVER_SECONDS = 5  # seconds between searches for devices that joined since the scan
+# Reading devices again without a rescan (see State.refresh): each device that reported a change
+# immediately (but not more often than REFRESH_GAP), and every device periodically, in case a
+# change notification was missed: Dante and AVB devices every AUDIO_SECONDS, and switches' port
 # tables (a device moved to another port) every SWITCH_SECONDS.
 REFRESH_GAP = 2.0
 AUDIO_SECONDS = 30
@@ -42,7 +42,7 @@ APP_ID = "dante-mapper"
 
 
 def out(line):
-    """print(), but safe in a windowed app where there may be no console."""
+    """print(), but safe in a windowed application, where there may be no console."""
     try:
         print(line, flush=True)
     except (AttributeError, OSError, ValueError):
@@ -50,23 +50,23 @@ def out(line):
 
 
 class State:
-    """Everything the scanner knows between requests: the settings, the latest map, the log, and
-    the monitor that keeps watching the network between scans."""
+    """Everything the scanner holds between requests: the settings, the latest map, the log, and
+    the monitor that watches the network between scans."""
     def __init__(self, args):
-        """Start with the command-line (or app) settings and no map yet."""
+        """Start with the command-line (or application) settings and no map."""
         self.args = args
         self.lock = threading.Lock()
         self.model = None
         self.scanning = False
         self.log = []
         self.server = None
-        self.last_seen = time.monotonic()  # when the app window last asked for anything
-        # Watching between scans (like Dante Controller's event log): see monitor.py.
+        self.last_seen = time.monotonic()  # when the application window last made a request
+        # Monitoring between scans (as in Dante Controller's event log): see monitor.py.
         self.monitor = monitor.Monitor(lambda line: self.say(line))
         self.switch_reads = []  # (IP, read community) of the switches the last scan read
-        # Between scans, like Dante Controller: devices that join are added to the map (see
-        # discover). The last scan's raw results, what's been tried, and the routing changes
-        # made since (so a map built again keeps them).
+        # Between scans, as in Dante Controller, devices that join are added to the map (see
+        # discover). The last scan's raw results, the addresses already tried, and the routing
+        # changes made since (so that a rebuilt map keeps them).
         self.raw = None
         self.tried = set()
         self.routed = []
@@ -75,29 +75,29 @@ class State:
         self.round_from = {}  # (kind, key) -> when the slow rounds started counting for it
 
     def say(self, line):
-        """Print a line and keep it in the short log the app window shows (the last 50 lines)."""
+        """Print a line and keep it in the short log that the window shows (the last 50 lines)."""
         out(line)
         self.log = (self.log + [line])[-50:]
 
     def apply(self, options):
-        """Take scan settings from the app (see engine.DEFAULTS)."""
+        """Take scan settings from the application (see engine.DEFAULTS)."""
         from . import engine
         self.args = engine.args_from(options)
 
     def quit(self):
-        """Stop the helper's web server (from another thread, so this request can still answer)."""
+        """Stop the helper's web server (from another thread, so that this request can complete)."""
         self.say("Quitting")
         if self.server:
             threading.Thread(target=self.server.shutdown, daemon=True).start()
 
     def identify(self, device_id):
-        """Flash a device's lights by every way it supports. Returns what was done."""
+        """Flash a device's lights by every method it supports. Returns a description."""
         model = self.model or {}
         device = next((d for d in model.get("devices", []) if d["id"] == device_id), None)
         if not device:
-            raise ValueError("no such device")
+            raise ValueError("No such device")
         if not device.get("identify"):
-            raise ValueError("%s can't be flashed from here" % device["name"])
+            raise ValueError("%s cannot be flashed from this computer" % device["name"])
         if self.args.demo:
             return "Demo network: %s would flash (%s)" % (
                 device["name"], ", ".join(device["identify"]))
@@ -115,7 +115,7 @@ class State:
                     self.args.unica_user, self.args.unica_password)
                 unica.blink(device["ips"][0], True, user, password)
                 done.append("Unica")
-                # Unica blinks until told to stop: switch it off again after a while.
+                # Unica blinks until told to stop: turn it off again after IDENTIFY_SECONDS.
                 threading.Timer(IDENTIFY_SECONDS, self._quietly, (
                     unica.blink, device["ips"][0], False, user, password)).start()
             except Exception as err:  # HTTP, TLS and JSON errors
@@ -130,7 +130,7 @@ class State:
                     avb.identify, interface, entity, IDENTIFY_SECONDS), daemon=True).start()
                 done.append("AVB")
             else:
-                errors.append("AVB: interface %s is gone" % info["interface"])
+                errors.append("AVB: interface %s is no longer available" % info["interface"])
         if not done:
             raise ValueError("; ".join(errors))
         self.say("Identify %s (%s)" % (device["name"], ", ".join(done)))
@@ -138,10 +138,10 @@ class State:
             device["name"], ", ".join(done), "; " + "; ".join(errors) if errors else "")
 
     def route(self, request):
-        """Connect or clear one receive channel or stream, as the routing grid asks:
-        {"rx", "rx_channel", "tx", "tx_channel", "on"}. Returns what was done."""
+        """Connect or clear one receive channel or stream, as the routing grid requests:
+        {"rx", "rx_channel", "tx", "tx_channel", "on"}. Returns a description."""
         if not self.model:
-            raise ValueError("no map yet")
+            raise ValueError("no map is loaded yet")
         action = routes.plan(self.model, str(request.get("rx")), str(request.get("rx_channel")),
                              request.get("tx") and str(request["tx"]),
                              request.get("tx_channel") and str(request["tx_channel"]),
@@ -156,19 +156,19 @@ class State:
             self.monitor.tracker.mark("avb", rx["avb"]["entity_id"])
         elif rx and rx.get("ips"):
             self.monitor.tracker.mark("dante", rx["ips"][0])
-        self.model["generated"] = time.time()  # a changed map: the window takes it again
+        self.model["generated"] = time.time()  # a changed map: the window reloads it
         self.say("Routing: %s" % action["text"])
         return action["text"]
 
     def rates(self):
-        """Each switch port's traffic now: {switch IP: {port: [in bit/s, out bit/s]}} (the
-        demo's worked out from its routing)."""
+        """Each switch port's current traffic: {switch IP: {port: [in bit/s, out bit/s]}} (for the
+        demo, derived from its routing)."""
         if self.args.demo and self.model:
             return monitor.demo_rates(self.model)
         return self.monitor.rates()
 
     def _watch(self):
-        """Keep listening between scans (heartbeats, clock, AVB), with this map's names."""
+        """Continue listening between scans (heartbeats, clock, AVB), with this map's names."""
         try:
             interfaces = topology.pick_interfaces(self.args.interface)
             ips = [i.ip for i in interfaces if i.name != "default"] or None
@@ -181,15 +181,15 @@ class State:
             if not self.discovering and not self.args.demo and not self.args.load:
                 self.discovering = True
                 threading.Thread(target=self._discovering, daemon=True).start()
-        except Exception as err:  # watching is extra: never let it spoil a scan
-            self.say("Watching: %s" % err)
+        except Exception as err:  # monitoring is supplementary: it must never break a scan
+            self.say("Monitoring: %s" % err)
 
     def discover(self, arp=None, heard=None, read=None):
-        """Devices that joined since the scan, onto the map without scanning again: a Dante
-        device heard by its heartbeat is read over Dante control (its name, channels), any
+        """Add devices that joined since the scan to the map without rescanning: a Dante device
+        detected by its heartbeat is read over Dante control (its name, channels), and any
         other new address (from this computer's ARP table) is named by reverse DNS. Returns
-        what joined. `arp`, `heard`, `read`: for tests (the ARP table, the heartbeat IPs, how
-        to read a Dante device)."""
+        the devices that joined. `arp`, `heard`, `read`: for tests (the ARP table, the
+        heartbeat IPs, the function that reads a Dante device)."""
         raw = self.raw
         if not raw or not self.model or self.scanning or self.args.demo:
             return []
@@ -205,7 +205,7 @@ class State:
                 continue
             self.tried.add(ip)
             info = read(ip)
-            if "arc_name" in info:  # answers Dante control: a Dante device
+            if "arc_name" in info:  # it answers Dante control: a Dante device
                 raw["devices"]["heartbeat-" + ip] = {
                     "host": ip, "name": None, "ips": [ip], "services": {}, "tx_channels": [],
                     "heartbeat": True, "arc": info}
@@ -226,13 +226,13 @@ class State:
         return joined
 
     def _publish(self, why):
-        """Build the map again from the raw results (changed since the scan) and make it the
-        map the app shows."""
+        """Rebuild the map from the raw results (changed since the scan) and make it the map that
+        the application shows."""
         model = topology.build(self.raw)
-        for action in self.routed:  # routing changed since the scan stays changed
+        for action in self.routed:  # routing changes made since the scan are kept
             try:
                 routes.apply(model, action)
-            except Exception:  # a device that's gone: that change no longer applies
+            except Exception:  # the device is no longer present: the change no longer applies
                 pass
         model["generated"] = time.time()
         self.model = model
@@ -240,7 +240,7 @@ class State:
         self.say(why)
 
     def due(self, now):
-        """What to read again now: every device that said it changed, and the slow rounds
+        """What to read again now: every device that reported a change, and the slow rounds
         (every Dante and AVB device every AUDIO_SECONDS, every switch every SWITCH_SECONDS).
         A set of (kind, key): ("dante", IP), ("avb", entity id), ("switch", IP)."""
         raw = self.raw or {}
@@ -252,7 +252,7 @@ class State:
         rounds += [("switch", s["ip"], SWITCH_SECONDS) for s in raw.get("switches", [])
                    if s.get("ip")]
         for kind, key, every in rounds:
-            # The rounds count from the scan (or the first look): nothing straight after it.
+            # The rounds count from the scan (or the first check): nothing immediately after it.
             since = self.refreshed.get((kind, key)) or self.round_from.setdefault((kind, key),
                                                                                   now)
             if now - since >= every:
@@ -261,9 +261,9 @@ class State:
                 now - self.refreshed[k] >= REFRESH_GAP}
 
     def refresh(self, wanted, read_dante=None, read_avb=None, read_switch=None):
-        """Read these devices again ((kind, key) as due() gives them) and, if anything about
-        them changed, show the map again. Returns the names of what changed. The readers are
-        for tests."""
+        """Read these devices again ((kind, key) as due() returns them) and, if anything about
+        them changed, publish the map again. Returns the names of the changed devices. The
+        reader arguments are for tests."""
         raw = self.raw
         if not raw or not wanted or self.scanning or self.args.demo or self.args.load:
             return []
@@ -288,7 +288,7 @@ class State:
                                                                              arc.ARC_PORT)
                     info = read_dante(key, port)
                     if "arc_name" not in info:
-                        continue  # no answer: offline, which the watching reports
+                        continue  # no answer: offline, which the monitor reports
                     if _dante_view(info) != _dante_view(device.get("arc") or {}):
                         device["arc"] = info
                         changed.append(info["arc_name"])
@@ -302,13 +302,13 @@ class State:
                     new = read_switch(key, old.get("community") or "public")
                     if _switch_view(new) != _switch_view(old):
                         for port, data in new.get("ports", {}).items():
-                            # Keep what the scan measured that a plain read doesn't (cables).
+                            # Keep what the scan measured that a plain read does not (cables).
                             for k, v in (old.get("ports", {}).get(port) or {}).items():
                                 data.setdefault(k, v)
                         old.update(fdb=new.get("fdb", {}), ports=new.get("ports", {}),
                                    lldp=new.get("lldp", []))
                         changed.append(old.get("name") or key)
-            except Exception as err:  # reading again is extra: the map stays as it was
+            except Exception as err:  # rereading is supplementary: the map stays unchanged
                 self.say("Reading %s again: %s" % (key, err))
         if avb_wanted:
             for fresh in read_avb(avb_wanted):
@@ -323,8 +323,8 @@ class State:
         return changed
 
     def take_neighbours(self, heard):
-        """What the switches this computer is plugged into announce (LLDP / CDP, heard by the
-        monitor), onto the map when it's new or changed."""
+        """Add what the switches this computer is connected to announce (LLDP / CDP, received by
+        the monitor) to the map when it is new or changed."""
         raw = self.raw
         if not raw or not heard or self.scanning or self.args.demo or self.args.load:
             return False
@@ -337,8 +337,8 @@ class State:
         return True
 
     def identify_gear(self, ask=None):
-        """After a scan: the devices nothing named as anything, asked for their web page's
-        title and SSH greeting (gear.py), onto the map. `ask`: for tests."""
+        """After a scan, query the devices that nothing else identified for their web page's
+        title and SSH greeting (gear.py), and add the results to the map. `ask`: for tests."""
         raw, model = self.raw, self.model
         if not raw or not model or self.args.demo or self.args.load or \
                 getattr(self.args, "no_find_switches", False):
@@ -354,7 +354,7 @@ class State:
         return found
 
     def _read_avb(self, entities):
-        """Read these AVB entities again, each on the network card the scan found it on."""
+        """Read these AVB entities again, each on the network interface where the scan found it."""
         cards = {i.name: i for i in topology.pick_interfaces(self.args.interface)}
         fresh = []
         for name in {e.get("interface") for e in entities}:
@@ -371,16 +371,16 @@ class State:
         return fresh
 
     def _forget_routing(self, ips=(), entity=None):
-        """A device read again shows its routing as it really is: changes made from here to
-        it no longer need applying over the scan."""
+        """A device read again shows its actual routing: changes made to it from this application
+        no longer need to be applied over the scan."""
         ids = {d["id"] for d in (self.model or {}).get("devices", [])
                if set(d.get("ips") or []) & set(ips) or
                (entity and (d.get("avb") or {}).get("entity_id") == entity)}
         self.routed = [a for a in self.routed if a.get("rx_id") not in ids]
 
     def _discovering(self):
-        """While watching: every second, read again the devices that changed (see refresh);
-        every few seconds, look for devices that joined since the scan."""
+        """While monitoring: every second, read the changed devices again (see refresh); every
+        few seconds, search for devices that joined since the scan."""
         tick = 0
         while self.monitor.running:
             time.sleep(1.0)
@@ -390,22 +390,22 @@ class State:
                 self.take_neighbours(self.monitor.snapshot_neighbours())
                 if tick % DISCOVER_SECONDS == 0:
                     self.discover()
-            except Exception as err:  # never let watching kill the scanner
-                self.say("Watching for changes: %s" % err)
+            except Exception as err:  # monitoring must never stop the scanner
+                self.say("Monitoring for changes: %s" % err)
 
     def _quietly(self, call, *args):
-        """Run a background call (an identify, or switching it off), logging any error instead of
+        """Run a background call (an identify, or turning it off), logging any error instead of
         raising it."""
         try:
             call(*args)
-        except Exception as err:  # a background identify must not kill the server
+        except Exception as err:  # a background identify must not stop the server
             self.say("Identify: %s" % err)
 
     def scan(self):
         """Scan the network (or load the demo or a saved map) and build the map. Does nothing if a
-        scan is already running; afterwards keeps watching between scans."""
+        scan is already running; afterwards, monitors the network between scans."""
         # Requests arrive on many threads: the lock makes "is a scan running? if not, start
-        # one" a single step, so two rescans can't both start.
+        # one" a single step, so that two rescans cannot both start.
         with self.lock:
             if self.scanning:
                 return
@@ -442,7 +442,7 @@ class State:
                 len(self.model["devices"]), len(self.model["switches"]),
                 len(self.model["flows"]), len(self.model["issues"])))
             self._watch()
-            if not self.args.demo:  # the slow part of naming gear, after the map is shown
+            if not self.args.demo:  # the slow part of naming equipment, after the map is shown
                 threading.Thread(target=self._quietly, args=(self.identify_gear,),
                                  daemon=True).start()
         finally:
@@ -450,14 +450,14 @@ class State:
 
 
 def _dante_view(info):
-    """What matters of a Dante device read over ARC, to see whether it changed: its name,
+    """The relevant parts of a Dante device read over ARC, to detect changes: its name,
     channel counts and receive channels (with their subscriptions)."""
     return (info.get("arc_name"), info.get("tx_count"), info.get("rx_count"),
             json.dumps(info.get("rx_channels"), sort_keys=True, default=str))
 
 
 def _switch_view(switch):
-    """What matters of a switch read, to see whether it changed: which MAC is on which port,
+    """The relevant parts of a switch read, to detect changes: which MAC is on which port,
     each port's speed and link, and its LLDP neighbours (not its counters)."""
     ports = {p: (d.get("speed"), d.get("up")) for p, d in (switch.get("ports") or {}).items()}
     return json.dumps([switch.get("fdb"), ports, switch.get("lldp")], sort_keys=True,
@@ -465,7 +465,7 @@ def _switch_view(switch):
 
 
 def _avb_view(entity):
-    """What matters of an AVB entity read, to see whether it changed (not its counters)."""
+    """The relevant parts of an AVB entity read, to detect changes (not its counters)."""
     return json.dumps({k: v for k, v in entity.items() if k not in (
         "counters", "errors", "notifies", "available_index", "valid_time")},
         sort_keys=True, default=str)
@@ -473,7 +473,7 @@ def _avb_view(entity):
 
 class Server(ThreadingHTTPServer):
     """The helper's web server: one thread per request, so a long scan never blocks the window."""
-    # On Windows, SO_REUSEADDR lets a second program take a port that's in use.
+    # On Windows, SO_REUSEADDR lets a second program take a port that is in use.
     allow_reuse_address = sys.platform != "win32"
     daemon_threads = True
 
@@ -481,16 +481,17 @@ class Server(ThreadingHTTPServer):
 def make_handler(state, token=None):
     """Build the request handler for the helper's private web API, bound to this scanner state.
     Every request must carry `token` in its X-Token header (when there is one)."""
-    # The helper's API, all JSON, all needing the X-Token key:
+    # The helper's API, all JSON, all requiring the X-Token key:
     #   GET  /api/topology?since=N  the map, whether scanning, the log, events after N, rates
     #   POST /api/rescan    {"options": {...}}  start a scan (with new settings)
     #   POST /api/route     {"rx", "rx_channel", "tx", "tx_channel", "on"}  route a channel
     #   POST /api/identify  {"device": id}  flash a device's lights
     #   POST /api/quit      stop the helper
     class Handler(BaseHTTPRequestHandler):
-        """Answers the app window's requests (see the API notes in make_handler)."""
+        """Answers the application window's requests (see the API notes in make_handler)."""
         def log_message(self, *_):
-            """Keep quiet: the window asks every second, which would flood the console."""
+            """Log nothing: the window makes a request every second, which would flood the
+            console."""
             pass
 
         def _send(self, code, body, kind):
@@ -507,8 +508,8 @@ def make_handler(state, token=None):
             self._send(code, json.dumps(value).encode(), "application/json")
 
         def _allowed(self):
-            """Check the request carries the right key; refuse it (403) if not. Returns whether
-            allowed."""
+            """Check that the request carries the correct key, and refuse it (403) if not. Returns
+            whether the request is allowed."""
             if token and self.headers.get("X-Token") != token:
                 self._send(403, b"wrong key", "text/plain")
                 return False
@@ -542,7 +543,7 @@ def make_handler(state, token=None):
             if not self._allowed():
                 return
             state.last_seen = time.monotonic()
-            # JSON only: something a web page can't make a browser send here unasked.
+            # JSON only: a web page cannot make a browser send such a request here unprompted.
             if not (self.headers.get("Content-Type") or "").startswith("application/json"):
                 self._send(415, b"JSON only", "text/plain")
                 return
@@ -576,7 +577,7 @@ def make_handler(state, token=None):
 
 
 def options_from(args):
-    """The app's scan settings from the command line (see engine.DEFAULTS)."""
+    """The application's scan settings from the command line (see engine.DEFAULTS)."""
     return {"interface": args.interface or "", "secondary": args.secondary or "",
             "cable_test": args.cable_test, "write_community": args.write_community,
             "link_delay": args.link_delay,
@@ -589,50 +590,52 @@ def options_from(args):
 
 
 def main(argv=None):
-    """Read the command line, then scan to JSON, run the helper, or open the app. Returns the
-    exit code."""
+    """Read the command line, then scan to JSON, run the helper, or open the application.
+    Returns the exit code."""
     parser = argparse.ArgumentParser(prog="dante_mapper", description="Network Mapper")
-    parser.add_argument("--interface", help="IPv4 address or name of the network card to "
-                        "scan (default: every network card)")
-    parser.add_argument("--secondary", help="the network card (name or IPv4 address) on the "
-                        "secondary (redundant) network, if it isn't found by itself")
+    parser.add_argument("--interface", help="IPv4 address or name of the network interface "
+                        "to scan (default: every interface)")
+    parser.add_argument("--secondary", help="the network interface (name or IPv4 address) on the "
+                        "secondary (redundant) network, if it is not detected automatically")
     parser.add_argument("--cable-test", choices=("off", "unused", "all"), default="off",
                         help="measure cable lengths with the switches' cable tester: on ports "
-                        "with no link (unused), or on every port, dropping each link ~2 s (all)")
+                        "with no link (unused), or on every port, interrupting each link for "
+                        "about 2 s (all)")
     parser.add_argument("--write-community", default="private",
                         help="the switches' SNMP write community, for --cable-test")
     parser.add_argument("--switch", action="append", default=[],
-                        help="managed switch to read over SNMP v2c: IP or IP@community. "
-                        "Repeat for each switch")
+                        help="managed switch to read over SNMPv2c: IP or IP@community; "
+                        "repeat for each switch")
     parser.add_argument("--no-find-switches", action="store_true",
-                        help="read only the --switch ones, instead of asking every address "
-                        "found whether it's a switch")
+                        help="read only the switches given with --switch, instead of asking "
+                        "every address found whether it is a switch")
     parser.add_argument("--read-community", default="public",
-                        help="the SNMP read community switches are found with (and public)")
+                        help="the SNMP read community used to find switches (in addition to "
+                        "public)")
     parser.add_argument("--duration", type=float, default=4.0,
                         help="seconds to listen for devices and clocks (default 4)")
     parser.add_argument("--unica-user", default="powersoft")
     parser.add_argument("--unica-password", default="powersoft")
     parser.add_argument("--no-unica-state", action="store_true",
-                        help="don't ask Unica amplifiers whether they're in standby")
+                        help="do not ask Unica amplifiers whether they are in standby")
     parser.add_argument("--link-delay", action="store_true",
-                        help="ask Milan devices for their measured link delay, for rough cable "
-                        "lengths (the app's Beta)")
+                        help="ask Milan devices for their measured link delay, to estimate "
+                        "cable lengths (a Beta feature in the application)")
     parser.add_argument("--no-avb", action="store_true",
-                        help="don't search for AVB / Milan devices")
+                        help="do not search for Milan / AVB devices")
     parser.add_argument("--no-sweep", action="store_true",
-                        help="don't probe every address on the subnet for other devices")
-    parser.add_argument("--json", metavar="FILE", help="scan once, write the map as JSON, exit")
+                        help="do not probe every address on the subnet for other devices")
+    parser.add_argument("--json", metavar="FILE", help="scan once, write the map as JSON, and exit")
     parser.add_argument("--load", metavar="FILE", help="open a map saved as JSON")
-    parser.add_argument("--demo", action="store_true", help="open a made-up network")
-    # The macOS app's root scanner (see the module docstring).
+    parser.add_argument("--demo", action="store_true", help="open a simulated network")
+    # The macOS application's root scanner (see the module docstring).
     parser.add_argument("--helper", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--port", type=int, default=0, help=argparse.SUPPRESS)
     parser.add_argument("--idle-quit", type=float, help=argparse.SUPPRESS)
-    # Used by the app's build check: draw the window, save a picture of it, and quit.
+    # Used by the application's build check: draw the window, save an image of it, and quit.
     parser.add_argument("--selftest", metavar="PNG", help=argparse.SUPPRESS)
-    # Used by the release build: open the window, then close on its own after this many
-    # seconds (a check that a built app starts).
+    # Used by the release build: open the window, then close automatically after this many
+    # seconds (a check that a built application starts).
     parser.add_argument("--quit-after", type=float, metavar="SECONDS", help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
 
@@ -648,19 +651,19 @@ def main(argv=None):
     try:
         from .gui import window
     except ImportError as err:
-        out("The app needs PySide6 (pip install PySide6-Essentials): %s\n"
-            "Without it, --json map.json scans and saves the map." % err)
+        out("The application requires PySide6 (pip install PySide6-Essentials): %s\n"
+            "Without it, use --json map.json to scan and save the map." % err)
         return 2
     return window.run(options_from(args), selftest=args.selftest, quit_after=args.quit_after)
 
 
 def run_helper(state, args):
-    """Run the scanner as the macOS app's helper: answer its window on 127.0.0.1 until told to
-    quit (or until the window has gone, with --idle-quit). Returns the exit code."""
+    """Run the scanner as the macOS application's helper: answer its window on 127.0.0.1 until
+    told to quit (or, with --idle-quit, until the window has closed). Returns the exit code."""
     try:
         server = Server(("127.0.0.1", args.port), make_handler(state, os.environ.get("NM_TOKEN")))
     except OSError as err:
-        out("Helper can't listen on port %d: %s" % (args.port, err))
+        out("The helper cannot listen on port %d: %s" % (args.port, err))
         return 1
     state.server = server
     if args.idle_quit:
@@ -677,10 +680,10 @@ def run_helper(state, args):
 
 
 def _quit_when_idle(state, seconds):
-    """Stop once the app hasn't asked for anything for `seconds` (it asks every second)."""
+    """Stop once the application has made no request for `seconds` (it requests every second)."""
     while True:
         time.sleep(2)
         if not state.scanning and time.monotonic() - state.last_seen > seconds:
-            state.say("The app has gone; stopping")
+            state.say("The application window has closed; stopping")
             state.quit()
             return

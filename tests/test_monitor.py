@@ -185,7 +185,7 @@ class AvbTest(unittest.TestCase):
         self.assertEqual(self.texts(), [])
         self.adp(1, 4)  # counting from the start again: it rebooted
         self.assertEqual(self.texts(), [("MILAN-AMP-1", "Restarted (its available index "
-                                         "started again)", None)])
+                                         "was reset)", None)])
         self.adp(2, 6, departing=True)
         self.assertEqual(self.texts()[-1], ("MILAN-AMP-1", "Left the network (AVB entity "
                                             "departing)", "offline"))

@@ -1,8 +1,8 @@
 """Ping Times (View → Map Overlays): each device's response time and lost replies, from one
-ping every few seconds. Ping can't measure a device's traffic (that never passes this
-computer on a switched network: the switches' counters show it); it shows whether a device
-answers, and how quickly. One small packet per device per round, a few at a time: nothing an
-audio network notices.
+ping every few seconds. Ping cannot measure a device's traffic (on a switched network that
+traffic never passes this computer; the switches' counters show it); it shows whether a device
+answers, and how quickly. Each round sends one small packet per device, a few at a time, which
+has no noticeable effect on an audio network.
 """
 
 import concurrent.futures
@@ -11,19 +11,19 @@ import time
 import zlib
 
 INTERVAL = 10.0  # seconds between rounds
-KEEP = 10  # replies remembered per device, for its loss
+KEEP = 10  # replies kept per device, from which its loss is calculated
 WORKERS = 16
-SLOW_MS = 20.0  # slower than this on a LAN: worth a look
+SLOW_MS = 20.0  # on a LAN, a slower reply than this merits a warning
 
 
 def ping_once(ip, timeout=1.5):
-    """One ping with the computer's own ping: milliseconds, or None for no reply."""
+    """One ping with the system's ping command: the time in milliseconds, or None for no reply."""
     from . import engine
     ok, text = engine.ping(ip, count=1, timeout=timeout + 1)
     if not ok:
         return None
     try:
-        # engine.ping says "1 of 1 answered · 0.4 ms average, ...": the time after the "·".
+        # engine.ping reports "1 of 1 answered · 0.4 ms average, ...": take the time after the "·".
         return float(text.split("·")[1].split("ms")[0])
     except (IndexError, ValueError):
         return None
@@ -39,11 +39,12 @@ def summary(replies):
 
 
 def text(ms, loss):
-    """(what to show, how bad: None / "warning" / "error") for a row: "0.4 ms", "3 ms · 20%
-    lost", "no reply"."""
+    """(text, severity: None / "warning" / "error") for a row: "0.4 ms", "3 ms · 20% lost",
+    "no reply"."""
     if ms is None:
-        # Never answered: many devices don't (Windows' firewall, a phone asleep, Wi-Fi that
-        # keeps its clients apart), so it's quiet. Stopped answering: that's the red one.
+        # A device that has never answered is not flagged, because many devices do not (the
+        # Windows firewall, a sleeping phone, Wi-Fi client isolation). One that has stopped
+        # answering is an error.
         return "no reply", None if loss >= 1 else "error"
     shown = "%.1f ms" % ms if ms < 10 else "%d ms" % round(ms)
     if loss:
@@ -52,13 +53,13 @@ def text(ms, loss):
 
 
 def demo_replies(model, rounds=KEEP):
-    """Made-up replies for the demo network (it isn't really there to ping): quick, with one
-    amplifier dropping some, and its 100 Mb/s recorder slower."""
+    """Simulated replies for the demo network, which cannot actually be pinged: fast, except that
+    one amplifier drops some and the 100 Mb/s recorder is slower."""
     out = {}
     for d in model.get("devices", []):
         if not d.get("ips") or d["kind"] == "self":
             continue
-        # A steady time for each device, from its name: 0.2 to 1 ms.
+        # A constant time for each device, derived from its name: 0.2 to 1 ms.
         seed = zlib.crc32(d["name"].encode()) % 40
         ms = 0.2 + seed / 50
         if d["name"] == "RECORD-PC":
@@ -71,10 +72,10 @@ def demo_replies(model, rounds=KEEP):
 
 
 class Pinger:
-    """Pings a list of addresses round after round, in a thread of its own, while on."""
+    """Pings a list of addresses in repeated rounds, on its own thread, while running."""
 
     def __init__(self, ping=ping_once, interval=INTERVAL):
-        """Not pinging yet. `ping(ip)` gives milliseconds or None (tests pass a fake one)."""
+        """Not yet pinging. `ping(ip)` returns milliseconds or None (tests pass a stub)."""
         self.ping = ping
         self.interval = interval
         self.lock = threading.Lock()
@@ -84,19 +85,19 @@ class Pinger:
         self.wake = threading.Event()
 
     def watch(self, ips):
-        """Ping these from the next round (the map's devices, as it changes)."""
+        """Ping these addresses from the next round on (the map's devices, as the map changes)."""
         targets = list(dict.fromkeys(ip for ip in ips if ip))
         with self.lock:
             if targets == self.targets:
-                return  # the same devices: the rounds go on as they were
+                return  # the same devices: the rounds continue unchanged
             new = set(targets) - set(self.targets)
             self.targets = targets
             self.replies = {ip: r for ip, r in self.replies.items() if ip in self.targets}
         if new:
-            self.wake.set()  # devices not pinged yet: a round now
+            self.wake.set()  # devices not yet pinged: start a round now
 
     def start(self):
-        """Start the rounds in a background thread, the first one at once (does nothing if
+        """Start the rounds on a background thread, the first one immediately (no effect if already
         running)."""
         if self.running:
             return
@@ -133,12 +134,12 @@ class Pinger:
             return None
         try:
             return self.ping(ip)
-        except Exception:  # no ping command, a bad address: no reply
+        except Exception:  # no ping command or an invalid address: no reply
             return None
 
     def _run(self):
-        """Round after round until stopped: the next one `interval` after this one started, or
-        sooner when wake is set (new devices to ping, or stopping)."""
+        """Run rounds until stopped: each starts `interval` seconds after the previous one started,
+        or sooner when `wake` is set (new devices to ping, or stopping)."""
         while self.running:
             self.wake.clear()
             started = time.monotonic()

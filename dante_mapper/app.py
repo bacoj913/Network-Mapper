@@ -1,8 +1,8 @@
-"""The entry point of the packaged app (Network Mapper.app / NetworkMapper.exe).
+"""The entry point of the packaged application (Network Mapper.app / NetworkMapper.exe).
 
-Opened normally it shows the app window; with options it does what `python -m dante_mapper`
-does with them (see cli.py). On macOS the window asks for the administrator password itself,
-for AVB / Milan discovery (see engine.start_mac_helper).
+Opened without options, it shows the application window; with options, it behaves as
+`python -m dante_mapper` does (see cli.py). On macOS the window itself requests the
+administrator password that Milan / AVB discovery requires (see engine.start_mac_helper).
 """
 
 import sys
@@ -11,8 +11,8 @@ from . import cli
 
 
 def main():
-    """Run the app with the command line it was given (see cli.main). Returns the exit code."""
-    # macOS adds -psn_... when an app is opened from the Finder on some versions.
+    """Run the application with its command line (see cli.main) and return the exit code."""
+    # Some macOS versions add -psn_... when an application is opened from the Finder.
     return cli.main([a for a in sys.argv[1:] if not a.startswith("-psn_")])
 
 

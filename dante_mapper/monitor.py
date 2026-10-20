@@ -1,32 +1,34 @@
-"""Watching the network between scans, like Dante Controller's and Milan Manager's event logs:
-the app keeps listening, and logs what happens as it happens. No rescans.
+"""Monitoring the network between scans, as Dante Controller's and Milan Manager's event logs
+do: the application keeps listening and logs events as they occur, without rescanning.
 
-    Dante heartbeats    every Dante device sends one to 224.0.0.233:8708 all the time: when a
-                        device's heartbeats stop, it's offline (in seconds); when they start
-                        again, it's back; a device not seen before is new
+    Dante heartbeats    every Dante device sends them continuously to 224.0.0.233:8708: when a
+                        device's heartbeats stop, it is offline (within seconds); when they
+                        resume, it is back online; a device not seen before is new
     PTP                 the clock leader's Sync / Announce on 224.0.1.129: a new leader, or none
-    AVB / Milan ADP     entities say they're available (and, rebooting, start counting again)
-                        or departing; one that stops saying so is offline
-    AVB / Milan ACMP    stream connections and disconnections answered to any controller (Hive,
-                        Milan Manager, this app): all ACMP goes to everyone on the network
+    Milan / AVB ADP     entities advertise that they are available (restarting the count after
+                        a reboot) or departing; one that stops advertising is offline
+    Milan / AVB ACMP    stream connections and disconnections answered to any controller (Hive,
+                        Milan Manager, this application): all ACMP reaches every station
     Switch traffic      each managed switch's byte counters, every few seconds: each port's
-                        speed up and down, for the map (like Milan Manager's)
-    Changes             what tells us a device changed, for the map to read that device again
-                        (cli.State.refresh), as Dante Controller, Milan Manager and Hive do:
-                        Dante's control notifications (multicast 224.0.0.231:8702), and a Milan /
-                        AVB entity's unsolicited notifications (it was asked to send them) and
-                        stream connections
-    Neighbours          the switch this computer is plugged into, announcing itself over LLDP or
-                        CDP every 30 to 60 s: its name, model, address and our port (gear.py)
+                        inbound and outbound rate, for the map (as in Milan Manager)
+    Changes             notifications that a device has changed, so that the map reads that
+                        device again (cli.State.refresh), as Dante Controller, Milan Manager and
+                        Hive do: Dante's control notifications (multicast 224.0.0.231:8702), and
+                        a Milan / AVB entity's unsolicited notifications (which it was asked to
+                        send) and stream connections
+    Neighbours          the switch this computer is connected to, announcing itself over LLDP or
+                        CDP every 30 to 60 s: its name, model, address and local port (gear.py)
     Presence            a ping to every device and switch on the map: audio devices, switches
-                        and the rest of the network's gear every second, everything else every
-                        10 s. One that was answering and misses three in a row is offline (a
-                        phone or tablet: "not responding", as they sleep); answering again,
-                        it's back. Devices that never answer ping (many don't) aren't judged.
+                        and other network equipment every second, everything else every 10 s.
+                        One that was answering and misses three in a row is offline (a phone or
+                        tablet is "not responding", because such devices sleep); when it
+                        answers again, it is back online. Devices that never answer ping (many
+                        do not) are not assessed.
 
-Tracker holds the logic (no sockets: it's tested on its own); Monitor runs the listeners.
-Events are the Log's entries (eventlog.entry), each with a "seq" so the app takes each once,
-and a "state" for the ones that change a device's state: "offline" or "online".
+Tracker holds the logic (without sockets, so that it can be tested alone); Monitor runs the
+listeners. Events are the Log's entries (eventlog.entry), each with a "seq" so that the
+application takes each one once, and a "state" ("offline" or "online") for those that change a
+device's state.
 """
 
 import socket
@@ -36,20 +38,20 @@ import time
 from . import eventlog, hosts, icmp, netif, ptp
 
 HEARTBEAT_TIMEOUT = 6.0  # seconds without a Dante heartbeat: offline
-HEARTBEATS_TO_TRUST = 2  # heard at least this often before its silence means anything
+HEARTBEATS_TO_TRUST = 2  # heartbeats required before silence counts as offline
 LEADER_TIMEOUT = 6.0  # seconds without the clock leader
-ADP_GRACE = 2.0  # seconds past an entity's own valid time
-KEEP = 500  # events kept for the app to take
+ADP_GRACE = 2.0  # seconds allowed beyond an entity's own valid time
+KEEP = 500  # events kept for the application to collect
 RATE_INTERVAL = 5.0  # seconds between readings of the switches' byte counters
-PRESENCE_INTERVAL = 1.0  # seconds between pings to audio devices, switches and network gear
-OTHER_EVERY = 10  # everything else: every this many rounds
-MISSES = 3  # pings missed in a row by a device that was answering: offline
+PRESENCE_INTERVAL = 1.0  # seconds between pings to audio devices, switches and network devices
+OTHER_EVERY = 10  # all other devices are pinged every this many rounds
+MISSES = 3  # consecutive pings missed by a device that was answering: offline
 AUDIO_KINDS = ("dante", "amplifier", "avb", "network")  # (with "network": routers, APs, …)
-DANTE_NOTICES = ("224.0.0.231", 8702)  # where Dante devices say something about them changed
+DANTE_NOTICES = ("224.0.0.231", 8702)  # where Dante devices announce their changes
 
 
 class Rates:
-    """Each switch port's traffic from its byte counters: two readings, a rate."""
+    """Each switch port's traffic from its byte counters: two readings give a rate."""
 
     def __init__(self):
         """Start with no readings."""
@@ -69,10 +71,10 @@ class Rates:
             moved = []
             for new, old in ((rx, before[0]), (tx, before[1])):
                 delta = new - old
-                # A counter that went down either wrapped round past its top or the switch
-                # restarted. Only a 32-bit counter near its top (last quarter) can have
-                # wrapped in a few seconds: count on from there past zero. Otherwise it
-                # restarted from zero, so everything it counts now is new.
+                # A counter that decreased either wrapped around or the switch restarted. Only a
+                # 32-bit counter near its maximum (last quarter) can have wrapped within a few
+                # seconds: continue counting past zero. Otherwise it restarted from zero, so
+                # its whole value is new.
                 if delta < 0:
                     delta = new + wrap - old if bits == 32 and old > wrap * 0.75 else new
                 moved.append(delta * 8 / seconds)
@@ -84,13 +86,13 @@ class Rates:
 
 
 AUDIO_BITS = 32  # a Dante or AVB sample on the wire (24 bits in 32), before packet overhead
-OVERHEAD = 1.25  # packet headers and the rest, roughly, at 1 ms (Dante) / 125 µs (AVB)
+OVERHEAD = 1.25  # approximate packet overhead at 1 ms (Dante) / 125 µs (AVB) packets
 
 
 def demo_rates(model, now=None):
-    """Traffic for the demo network, from its routing: each subscription's channels at its
-    sample rate, both ends of each flow, and each switch link carrying what crosses it (with a
-    little movement, as real counters have)."""
+    """Simulated traffic for the demo network, derived from its routing: each subscription's
+    channels at its sample rate, at both ends of each flow, and each switch link carrying the
+    traffic that crosses it (with slight variation, as real counters show)."""
     import math
     now = time.time() if now is None else now
     devices = {d["id"]: d for d in model["devices"]}
@@ -104,7 +106,7 @@ def demo_rates(model, now=None):
     rates = {}
 
     def add(switch, port, rx=0.0, tx=0.0):
-        """Add traffic to one switch port's [in, out] (skipped if the switch or port is unknown)."""
+        """Add traffic to one switch port's [in, out] (ignored if the switch or port is unknown)."""
         ip = switches.get(switch, {}).get("ip")
         if ip and port not in (None, "None"):
             cell = rates.setdefault(ip, {}).setdefault(port, [0.0, 0.0])
@@ -123,24 +125,24 @@ def demo_rates(model, now=None):
             add(*port_of[flow["tx"]], rx=bps)  # into the switch from the transmitter
         if flow["rx"] in port_of:
             add(*port_of[flow["rx"]], tx=bps)  # out of the switch to the receiver
-    # What crosses each switch link, both ways: about half of everything on the far switch's
-    # ports, split 40/60 so the two directions don't look identical.
+    # The traffic crossing each switch link in both directions: about half of the total on the
+    # far switch's ports, split 40/60 so that the two directions differ.
     for link in model.get("links") or []:
         a, b = link["a"], link["b"]
         load = sum(sum(p) for p in rates.get(switches.get(b["switch"], {}).get("ip"), {})
                    .values()) / 2
         add(a["switch"], str(a.get("if")), rx=load * 0.4, tx=load * 0.6)
         add(b["switch"], str(b.get("if")), rx=load * 0.6, tx=load * 0.4)
-    wobble = 1 + 0.03 * math.sin(now / 3)  # +/- 3%, slowly, so the numbers look alive
+    wobble = 1 + 0.03 * math.sin(now / 3)  # a slow +/- 3% variation, as on a live network
     return {ip: {port: [v[0] * wobble, v[1] * wobble] for port, v in ports.items()}
             for ip, ports in rates.items()}
 
 
 class Tracker:
-    """What the listeners heard, turned into events."""
+    """Turns what the listeners receive into events."""
 
     def __init__(self):
-        """Start knowing nothing: no names, nothing heard, no events."""
+        """Start empty: no names, nothing received, no events."""
         self.seq = 0
         self.events = []
         self.names = {}  # IP -> (device id, name), from the last map
@@ -155,11 +157,11 @@ class Tracker:
         # Presence: IP -> {"ref": {"device": id} or {"switch": id}, "name", "often", "sleeps"}
         self.watched = {}
         self.answers = {}  # IP -> {"ever": answered at least once, "misses": in a row}
-        # Devices that said something changed, to be read again: ("dante", IP) or
+        # Devices that reported a change, to be read again: ("dante", IP) or
         # ("avb", entity id)
         self.changed = set()
 
-    # --- the map: names for what's heard ----------------------------------------------------
+    # --- the map: names for what is received ----------------------------------------------
 
     def know(self, model):
         """The devices on the latest map: their names, for the events."""
@@ -190,7 +192,7 @@ class Tracker:
         self.answers = {ip: a for ip, a in self.answers.items() if ip in self.watched}
 
     def _name(self, ip):
-        """The (device id, name) for an IP on the map, or (None, the IP) if it's not on the map."""
+        """The (device id, name) for an IP on the map, or (None, the IP) if it is not on the map."""
         return self.names.get(ip, (None, ip))
 
     def _add(self, severity, source, text, state=None, **refs):
@@ -203,7 +205,7 @@ class Tracker:
         self.events.append(entry)
         del self.events[:-KEEP]
 
-    # --- what the listeners hear ------------------------------------------------------------
+    # --- what the listeners receive ---------------------------------------------------------
 
     def heartbeat(self, ip, now):
         """A Dante heartbeat from `ip` at `now`: logs a device coming back online, or a new one."""
@@ -247,16 +249,16 @@ class Tracker:
             self._add("ok", name, "Back online (AVB entity available)", state="online",
                       device=device_id)
         elif seen and available_index < seen["index"]:
-            self._add("warning", name, "Restarted (its available index started again)",
+            self._add("warning", name, "Restarted (its available index was reset)",
                       device=device_id)
-            self.mark("avb", entity)  # read it again (and ask it for its changes again)
+            self.mark("avb", entity)  # read it again (and request its change notifications again)
         elif seen is None and entity not in self.entities and self.entities:
             self._add("info", name, "New AVB entity on the network")
 
     def acmp(self, kind, listener, listener_uid, talker, talker_uid, status):
-        """A CONNECT_RX / DISCONNECT_RX response, from whichever controller asked."""
+        """A CONNECT_RX / DISCONNECT_RX response, whichever controller sent the command."""
         if status != 0:
-            return  # a failed attempt: the controller that asked reports it
+            return  # a failed attempt: the requesting controller reports it
         rx_id, rx_name = self.entities.get(listener, (None, listener))
         tx_name = self.entities.get(talker, (None, talker))[1]
         self.mark("avb", listener)  # its stream inputs changed: read them again
@@ -268,16 +270,16 @@ class Tracker:
         self._add("info", rx_name, text, device=rx_id)
 
     def mark(self, kind, key):
-        """Note that a device changed ("dante" and its IP, or "avb" and its entity id)."""
+        """Record that a device changed ("dante" and its IP, or "avb" and its entity id)."""
         self.changed.add((kind, key))
 
     def take_changed(self):
-        """The devices that changed since last asked (and forget them)."""
+        """The devices that changed since the previous call (which are then cleared)."""
         changed, self.changed = self.changed, set()
         return changed
 
     def presence(self, pinged, answered):
-        """A round of pings: `pinged` the addresses asked, `answered` those that replied."""
+        """A round of pings: `pinged` are the addresses pinged, `answered` those that replied."""
         for ip in pinged:
             watch = self.watched.get(ip)
             if watch is None:
@@ -291,7 +293,7 @@ class Tracker:
                               state="online", **watch["ref"])
                 continue
             if not seen["ever"]:
-                continue  # never answered: it may just not answer ping
+                continue  # never answered: it may not answer ping at all
             seen["misses"] += 1
             if seen["misses"] >= MISSES and ip not in self.offline:
                 self.offline.add(ip)
@@ -308,10 +310,10 @@ class Tracker:
         return [ip for ip, w in self.watched.items()
                 if w["often"] or round_number % OTHER_EVERY == 0]
 
-    # --- time passing -----------------------------------------------------------------------
+    # --- elapsed time -----------------------------------------------------------------------
 
     def tick(self, now):
-        """What silence means by now: devices offline, a clock leader gone."""
+        """Evaluate silence up to `now`: devices offline, a clock leader lost."""
         for ip, (last, count) in self.heard.items():
             if ip in self.offline or count < HEARTBEATS_TO_TRUST:
                 continue
@@ -339,13 +341,13 @@ class Tracker:
 
 
 class Monitor:
-    """The listeners, in threads of their own, feeding a Tracker."""
+    """The listeners, each on its own thread, feeding a Tracker."""
 
     def __init__(self, log=None):
-        """Not listening yet; `log` is where problems with the listeners are reported."""
+        """Not yet listening; `log` receives reports of problems with the listeners."""
         self.tracker = Tracker()
-        # Every listener thread and the app's requests share the tracker and the traffic
-        # rates: all of them hold this lock while they read or change those.
+        # Every listener thread and the application's requests share the tracker and the traffic
+        # rates, and hold this lock while reading or changing them.
         self.lock = threading.Lock()
         self.running = False
         self.threads = []
@@ -354,13 +356,13 @@ class Monitor:
         self.avb_interfaces = []
         self.switches = []
         self.traffic = Rates()
-        self.neighbours = {}  # network card name -> what its switch says (gear.parse_lldp)
+        self.neighbours = {}  # interface name -> what its switch announces (gear.parse_lldp)
 
     def watch(self, model, interface_ips=None, avb_interfaces=(), switches=(),
               neighbours=False):
         """Start listening (once), and take the latest map's names. `switches`: (IP, read
         community) of each managed switch, for its traffic. `neighbours`: also listen for
-        LLDP / CDP on the cards in `avb_interfaces` (Settings → Switches → Find switches)."""
+        LLDP / CDP on the interfaces in `avb_interfaces` (Settings → Switches)."""
         with self.lock:
             self.tracker.know(model)
             self.switches = list(switches)
@@ -378,22 +380,22 @@ class Monitor:
                 self._thread(self._neighbours, interface)
 
     def _thread(self, target, *args):
-        """Start `target` in a background thread and keep hold of it."""
+        """Start `target` on a background thread and keep a reference to it."""
         thread = threading.Thread(target=target, args=args, daemon=True)
         thread.start()
         self.threads.append(thread)
 
     def stop(self):
-        """Stop listening: each listener thread ends within a second or so."""
+        """Stop listening: each listener thread ends within about a second."""
         self.running = False
 
     def events(self, since=0):
-        """The events after number `since`, for the app to take."""
+        """The events after number `since`, for the application to collect."""
         with self.lock:
             return self.tracker.since(since)
 
     def rates(self):
-        """{switch IP: {port: [in bit/s, out bit/s]}}, as the switch counts them."""
+        """{switch IP: {port: [in bit/s, out bit/s]}}, as counted by the switch."""
         with self.lock:
             return self.traffic.snapshot()
 
@@ -405,7 +407,7 @@ class Monitor:
             for ip, community in list(self.switches):
                 try:
                     octets, bits = snmp.read_octets(snmp.SnmpClient(ip, community, timeout=1.0))
-                except Exception:  # a switch not answering just has no traffic shown
+                except Exception:  # a switch that does not answer shows no traffic
                     continue
                 with self.lock:
                     self.traffic.sample(ip, octets, time.monotonic(), bits)
@@ -431,7 +433,7 @@ class Monitor:
 
     def _udp(self, port, group):
         """A UDP socket on `port` that has joined multicast `group`, sharing the port with other
-        programs (Dante Controller may be listening too)."""
+        programs (Dante Controller may also be listening)."""
         sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_UDP)
         sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         if hasattr(socket, "SO_REUSEPORT"):
@@ -442,12 +444,12 @@ class Monitor:
         return sock
 
     def _dante_notices(self):
-        """Listen for Dante devices saying something about them changed (a subscription, a
-        name, a sample rate): each one is marked to be read again."""
+        """Listen for Dante devices announcing a change (a subscription, a name, a sample rate):
+        each is marked to be read again."""
         try:
             sock = self._udp(DANTE_NOTICES[1], DANTE_NOTICES[0])
         except OSError as err:
-            self.log("Watching: Dante change notifications not heard (%s)" % err)
+            self.log("Monitoring: Dante change notifications unavailable (%s)" % err)
             return
         with sock:
             while self.running:
@@ -460,11 +462,11 @@ class Monitor:
                         self.tracker.mark("dante", ip)
 
     def _heartbeats(self):
-        """Listen for Dante heartbeats and pass each one to the tracker."""
+        """Listen for Dante heartbeats and pass each to the tracker."""
         try:
             sock = self._udp(hosts.HEARTBEAT_PORT, hosts.HEARTBEAT_GROUP)
         except OSError as err:
-            self.log("Watching: Dante heartbeats not heard (%s)" % err)
+            self.log("Monitoring: Dante heartbeats unavailable (%s)" % err)
             return
         with sock:
             while self.running:
@@ -476,14 +478,14 @@ class Monitor:
                     self.tracker.heartbeat(ip, time.monotonic())
 
     def _clock(self):
-        """Listen for PTP Sync (v1) and Announce (v2) messages and pass each clock leader heard to
-        the tracker."""
+        """Listen for PTP Sync (v1) and Announce (v2) messages and pass each clock leader received
+        to the tracker."""
         socks = []
         for port in ptp.PTP_PORTS:
             try:
                 socks.append(self._udp(port, ptp.PTP_GROUP))
             except OSError as err:
-                self.log("Watching: PTP port %d not open (%s)" % (port, err))
+                self.log("Monitoring: PTP port %d could not be opened (%s)" % (port, err))
         if not socks:
             return
         import select
@@ -511,12 +513,12 @@ class Monitor:
                 sock.close()
 
     def _avb(self, interface):
-        """Listen for AVB / Milan frames on one network card (raw Ethernet)."""
+        """Listen for Milan / AVB frames on one network interface (raw Ethernet)."""
         from . import avb
         try:
             transport = avb.open_transport(interface)
-        except Exception as err:  # no raw Ethernet access: AVB isn't watched
-            self.log("Watching: AVB on %s not heard (%s)" % (interface.name, err))
+        except Exception as err:  # no raw Ethernet access: AVB is not monitored
+            self.log("Monitoring: AVB on %s unavailable (%s)" % (interface.name, err))
             return
         try:
             while self.running:
@@ -532,13 +534,13 @@ class Monitor:
             transport.close()
 
     def _neighbours(self, interface):
-        """Listen for LLDP and CDP on one network card: what the switch it's plugged into
-        says about itself."""
+        """Listen for LLDP and CDP on one network interface: what the switch it is connected to
+        announces about itself."""
         from . import avb, gear
         try:
             transport = avb.open_transport(interface, "neighbours")
-        except Exception as err:  # no raw Ethernet access: not heard
-            self.log("Watching: LLDP / CDP on %s not heard (%s)" % (interface.name, err))
+        except Exception as err:  # no raw Ethernet access: not received
+            self.log("Monitoring: LLDP / CDP on %s unavailable (%s)" % (interface.name, err))
             return
         try:
             while self.running:
@@ -551,13 +553,13 @@ class Monitor:
             transport.close()
 
     def snapshot_neighbours(self):
-        """{network card: what its switch says}, as heard so far."""
+        """{interface: what its switch announces}, as received so far."""
         with self.lock:
             return {k: dict(v) for k, v in self.neighbours.items()}
 
     def handle_avb(self, pdu, now):
-        """One AVDECC message (ADP or ACMP, with the Ethernet header removed): pass what matters to
-        the tracker."""
+        """One AVDECC message (ADP, AECP or ACMP, without the Ethernet header): pass the relevant
+        parts to the tracker."""
         from . import avb
         if not pdu:
             return
@@ -584,8 +586,7 @@ class Monitor:
                                       msg["talker"], msg["talker_unique_id"], msg["status"])
 
     def _ticks(self):
-        """Once a second, let the tracker decide what silence means (offline devices, lost
-        clocks)."""
+        """Once per second, let the tracker evaluate silence (offline devices, lost clocks)."""
         while self.running:
             time.sleep(1.0)
             with self.lock:

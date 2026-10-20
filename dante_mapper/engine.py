@@ -1,12 +1,12 @@
-"""The scanner behind the app window.
+"""The scanner behind the application window.
 
 LocalEngine runs the scans in this process (Windows, Linux, or a Mac without the password).
-HelperEngine talks to a scanner running as root (on a Mac given the administrator password),
-over a private connection on this computer that only this app holds the key to.
+HelperEngine communicates with a scanner running as root (on a Mac, after the administrator
+password is entered), over a private connection on this computer whose key only this
+application holds.
 
-Both have the same methods: scan(options), status(), identify(device_id), route(request),
-close().
-Options are a dict: interface, switches (list), duration, unica_user, unica_password,
+Both have the same methods: scan(options), status(), identify(device_id), route(request) and
+close(). The options are a dict: interface, switches (list), duration, unica_user, unica_password,
 unica_state, avb, sweep; or demo / load (a saved map's path).
 """
 
@@ -29,14 +29,14 @@ DEFAULTS = {
     "unica_password": "powersoft", "unica_state": True, "avb": True, "sweep": True,
     "demo": False, "load": None, "logins": [], "find_switches": True,
     "read_community": "public",
-    # Beta's cable lengths from Milan devices' link delay: off, the request is never sent.
+    # Beta: cable lengths from Milan devices' link delay; when off, the request is never sent.
     "link_delay": False,
 }
 
 
 def ping(ip, count=4, timeout=6):
-    """Ping an address with the system's ping: (answered, "4 of 4 answered · 0.4 ms average"
-    or why not). No admin rights needed."""
+    """Ping an address with the system's ping command: (answered, "4 of 4 answered · 0.4 ms
+    average" or the reason for failure). Requires no administrator rights."""
     import re
     import subprocess
     if sys.platform.startswith("win"):
@@ -44,7 +44,7 @@ def ping(ip, count=4, timeout=6):
     else:
         command = ["ping", "-c", str(count), "-i", "0.2", "-W", "1" if sys.platform.startswith(
             "linux") else "1000", ip]
-    # On Windows, 0x08000000 (CREATE_NO_WINDOW) stops a console window flashing up.
+    # On Windows, 0x08000000 (CREATE_NO_WINDOW) prevents a console window from appearing.
     try:
         out = subprocess.run(command, capture_output=True, text=True, timeout=timeout,
                              **({"creationflags": 0x08000000} if sys.platform.startswith("win")
@@ -61,7 +61,7 @@ def ping(ip, count=4, timeout=6):
 
 
 def args_from(options):
-    """The argparse-style namespace cli.State expects."""
+    """The argparse-style namespace that cli.State expects."""
     o = dict(DEFAULTS)
     o.update(options or {})
     return argparse.Namespace(
@@ -78,33 +78,33 @@ def args_from(options):
 
 
 class LocalEngine:
-    """Runs the scanner in this process: the app window calls it directly, no helper needed."""
-    privileged = None  # unknown: depends how this process was started
+    """Runs the scanner in this process: the window calls it directly, without a helper."""
+    privileged = None  # unknown: depends on how this process was started
 
     def __init__(self):
-        """Start with default settings and no map; the log goes to this engine's own longer list."""
+        """Start with default settings and no map; log lines go to this engine's own list."""
         from . import cli
         self.state = cli.State(args_from({}))
         self.state.say = self._say
         self.generation = 0
         self._seen = None
-        self._event_seq = 0  # the monitor's events already passed on
+        self._event_seq = 0  # the last monitor event already passed on
 
     def _say(self, line):
-        """Print a line and keep it in the log the window shows (the last 200 lines)."""
+        """Print a line and keep it in the log that the window shows (the last 200 lines)."""
         from . import cli
         cli.out(line)
         self.state.log = (self.state.log + [line])[-200:]
 
     def scan(self, options):
-        """Start a scan with these settings in the background; status() shows when it's done."""
+        """Start a scan with these settings in the background; status() shows when it is done."""
         self.state.args = args_from(options)
         threading.Thread(target=self.state.scan, daemon=True).start()
 
     def status(self):
-        """What the window shows now: whether scanning, the map, the log, new events and traffic.
-        `generation` goes up by one each time there's a new (or changed) map."""
-        # A new map is a new object: count it here, where it's read, so it's seen exactly once.
+        """The current state for the window: scanning or not, the map, the log, new events and
+        traffic. `generation` increases by one for each new (or changed) map."""
+        # A new map is a new object: count it here, where it is read, so it is counted once.
         model = self.state.model
         if model is not None and model is not self._seen:
             self._seen = model
@@ -117,27 +117,28 @@ class LocalEngine:
                 "rates": self.state.rates()}
 
     def identify(self, device_id):
-        """Flash a device's lights. Returns what was done; raises ValueError if it can't be."""
+        """Flash a device's lights. Returns a description of the action; raises ValueError if it
+        cannot be done."""
         return self.state.identify(device_id)
 
     def route(self, request):
-        """Connect or clear one channel or stream (see cli.State.route). Returns what was done."""
+        """Connect or clear one channel or stream (see cli.State.route). Returns a description."""
         message = self.state.route(request)
-        self._seen = None  # the same map, changed: the window takes it again
+        self._seen = None  # the same map object, changed: the window reloads it
         return message
 
     def close(self):
-        """Nothing to stop: the scanner lives and dies with this process."""
+        """Nothing to stop: the scanner ends with this process."""
         pass
 
 
 class HelperEngine:
-    """Talks to the scanner helper running as root, over its private web API on 127.0.0.1 (see
-    cli.make_handler). Same methods as LocalEngine."""
+    """Communicates with the scanner helper running as root, over its private web API on
+    127.0.0.1 (see cli.make_handler). Has the same methods as LocalEngine."""
     privileged = True
 
     def __init__(self, port, token):
-        """Point at the helper on this port, with the key it was started with."""
+        """Connect to the helper on this port, with the key it was started with."""
         self.base = "http://127.0.0.1:%d/api/" % port
         self.token = token
         self._model = None
@@ -155,18 +156,18 @@ class HelperEngine:
             return json.loads(response.read() or b"{}")
 
     def alive(self):
-        """True if the helper is up and answering."""
+        """True if the helper is running and answering."""
         try:
             return self._call("topology", timeout=1).get("app") is not None
         except (OSError, ValueError):
             return False
 
     def scan(self, options):
-        """Ask the helper to start a scan with these settings."""
+        """Request a scan with these settings from the helper."""
         self._call("rescan", {"options": options})
 
     def status(self):
-        """What the window shows now, as LocalEngine.status(), read from the helper."""
+        """The current state for the window, as LocalEngine.status(), read from the helper."""
         reply = self._call("topology?since=%d" % getattr(self, "_event_seq", 0))
         events = reply.get("events") or []
         if events:
@@ -180,8 +181,8 @@ class HelperEngine:
                 "rates": reply.get("rates") or {}}
 
     def identify(self, device_id):
-        """Ask the helper to flash a device's lights. Returns what was done; raises ValueError with
-        the helper's reason if it can't be."""
+        """Ask the helper to flash a device's lights. Returns a description of the action; raises
+        ValueError with the helper's reason if it cannot be done."""
         try:
             reply = self._call("identify", {"device": device_id})
         except urllib.error.HTTPError as err:
@@ -193,8 +194,8 @@ class HelperEngine:
         return reply["message"]
 
     def route(self, request):
-        """Ask the helper to connect or clear a channel. Returns what was done; raises ValueError
-        with the helper's reason if it can't be."""
+        """Ask the helper to connect or clear a channel. Returns a description of the change;
+        raises ValueError with the helper's reason if it cannot be made."""
         try:
             reply = self._call("route", request, timeout=8)
         except urllib.error.HTTPError as err:
@@ -206,7 +207,7 @@ class HelperEngine:
         return reply["message"]
 
     def close(self):
-        """Tell the helper to quit (fine if it's already gone)."""
+        """Tell the helper to quit (harmless if it has already stopped)."""
         try:
             self._call("quit", {}, timeout=2)
         except (OSError, ValueError):
@@ -215,13 +216,14 @@ class HelperEngine:
 
 # --- Milan / AVB on a Mac without a password each time ---------------------------------------
 #
-# Milan and AVB devices talk raw Ethernet (AVDECC), not IP. On a Mac raw Ethernet goes through
-# the packet filter devices, /dev/bpf*, which only root may open. Wireshark, Hive and Milan
-# Manager get round that once, when they're installed: a small job at every start-up lets the
-# group access_bpf use those devices, and you're put in that group. The same here: set it up
-# once (one password), and from your next login the app scans everything as you.
+# Milan and AVB devices communicate over raw Ethernet (AVDECC), not IP. On a Mac, raw Ethernet
+# goes through the packet filter devices, /dev/bpf*, which only root may open. Wireshark, Hive
+# and Milan Manager solve this once, at installation: a small job at every start-up lets the
+# group access_bpf use those devices, and the user is added to that group. This application
+# does the same: after a one-time setup (one password), from the next login the application
+# scans everything as the user.
 
-BPF_GROUP = "access_bpf"  # the group Wireshark's ChmodBPF uses too
+BPF_GROUP = "access_bpf"  # the group that Wireshark's ChmodBPF also uses
 BPF_LABEL = "com.networkmapper.chmodbpf"
 BPF_PLIST = "/Library/LaunchDaemons/%s.plist" % BPF_LABEL
 BPF_SCRIPT = "/Library/Application Support/Network Mapper/ChmodBPF"
@@ -234,15 +236,15 @@ SYSCTL_MAX=$(sysctl -n debug.bpf_maxdevices 2>/dev/null || echo 256)
 [ "$SYSCTL_MAX" -lt "$MAX" ] && MAX=$SYSCTL_MAX
 i=0
 while [ "$i" -lt "$MAX" ]; do
-    # Opening a device makes the next one: make them all now, so all get the group.
+    # Opening a device creates the next one: create them all now, so that all get the group.
     read -r -n 0 < /dev/bpf$i > /dev/null 2>&1
     i=$((i + 1))
 done
 chgrp %(group)s /dev/bpf*
 chmod g+rw /dev/bpf*
 """ % {"label": BPF_LABEL, "group": BPF_GROUP}
-# The launchd job that runs that script at every start-up. (The DOCTYPE is filled in separately
-# only to keep the lines here short.)
+# The launchd job that runs that script at every start-up. (The DOCTYPE is inserted separately
+# only to keep these lines short.)
 PLIST_DOCTYPE = ('<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" '
                  '"http://www.apple.com/DTDs/PropertyList-1.0.dtd">')
 BPF_DAEMON = """<?xml version="1.0" encoding="UTF-8"?>
@@ -259,25 +261,25 @@ BPF_DAEMON = """<?xml version="1.0" encoding="UTF-8"?>
 
 
 def bpf_ready():
-    """True if this user can already open the Mac's packet filter devices (set up by this app,
-    by Wireshark, or running as root): Milan / AVB without a password."""
+    """True if this user can already open the Mac's packet filter devices (set up by this
+    application or by Wireshark, or when running as root): Milan / AVB without a password."""
     import glob
     devices = sorted(glob.glob("/dev/bpf*"))
     return bool(devices) and all(os.access(d, os.R_OK | os.W_OK) for d in devices[:4])
 
 
 def bpf_installed():
-    """True if this app's start-up job is installed."""
+    """True if this application's start-up job is installed."""
     return os.path.exists(BPF_PLIST)
 
 
 def setup_mac_bpf(timeout=30):
-    """One password, once: install the start-up job, put this user in access_bpf, and (as
-    group membership only counts from the next login) start the scanner as root for this
+    """One password, once: install the start-up job, add this user to access_bpf, and (because
+    group membership takes effect only from the next login) start the scanner as root for this
     session. Returns a HelperEngine, or None if the dialog was cancelled."""
     import getpass
     import tempfile
-    folder = tempfile.mkdtemp()  # only this user can write in it
+    folder = tempfile.mkdtemp()  # writable only by this user
     script, plist = os.path.join(folder, "ChmodBPF"), os.path.join(folder, "daemon.plist")
     with open(script, "w") as f:
         f.write(CHMOD_BPF)
@@ -297,9 +299,9 @@ def setup_mac_bpf(timeout=30):
     ))
     try:
         return start_mac_helper(timeout, before=install,
-                                prompt="Network Mapper needs your password once to let you "
-                                       "find Milan and AVB devices (like Wireshark). You "
-                                       "won't be asked again.")
+                                prompt="Network Mapper requires your password once to "
+                                       "enable Milan / AVB discovery (as Wireshark does). "
+                                       "You will not be asked again.")
     finally:
         for path in (script, plist):
             try:
@@ -313,8 +315,8 @@ def setup_mac_bpf(timeout=30):
 
 
 def remove_mac_bpf():
-    """Undo setup_mac_bpf: stop and remove the start-up job (the group stays: Wireshark may use
-    it). Returns True if it was done."""
+    """Undo setup_mac_bpf: stop and remove the start-up job (the group remains, because Wireshark
+    may use it). Returns True on success."""
     q = shlex.quote
     command = "; ".join((
         "launchctl bootout system/%s 2>/dev/null || launchctl unload %s 2>/dev/null" % (
@@ -324,14 +326,14 @@ def remove_mac_bpf():
     ))
     script = "do shell script %s with prompt %s with administrator privileges" % (
         applescript_string(command), applescript_string(
-            "Network Mapper needs your password to remove its Milan / AVB access."))
+            "Network Mapper requires your password to remove its Milan / AVB access."))
     return subprocess.run(["/usr/bin/osascript", "-e", script], stdout=subprocess.DEVNULL,
                           stderr=subprocess.DEVNULL).returncode == 0
 
 
 LOG = os.path.expanduser("~/Library/Logs/Network Mapper.log")
-PROMPT = ("Network Mapper needs your password to find AVB and Milan devices. "
-          "Cancel to map without them.")
+PROMPT = ("Network Mapper requires your password to find Milan / AVB devices. "
+          "Click Cancel to map the network without them.")
 
 
 def applescript_string(text):
@@ -349,9 +351,10 @@ def free_port():
 
 
 def scanner_command(env=""):
-    """The command that runs this program: the app itself, or (run from the source code, e.g.
-    in VS Code) Python with the package, from the folder it's in. `env` ("NAME=value ") goes
-    right in front of the program, so the program gets it (not a cd before it)."""
+    """The command that runs this program: the application itself, or (when run from the source
+    code, for example in VS Code) Python with the package, from its folder. `env` ("NAME=value ")
+    goes directly in front of the program, so that the program receives it (rather than a cd
+    before it)."""
     if getattr(sys, "frozen", False):
         return env + shlex.quote(sys.executable)
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -361,21 +364,21 @@ def scanner_command(env=""):
 
 def start_mac_helper(timeout=30, before=None, prompt=PROMPT):
     """Ask for the administrator password (the standard macOS dialog) and start the scanner as
-    root. Returns a HelperEngine, or None if the dialog was cancelled or the helper didn't
+    root. Returns a HelperEngine, or None if the dialog was cancelled or the helper did not
     start."""
     port = free_port()
-    token = secrets.token_hex(16)  # the key: only this app and the helper know it
+    token = secrets.token_hex(16)  # the key, known only to this application and the helper
     try:
         os.makedirs(os.path.dirname(LOG), exist_ok=True)
-        with open(LOG, "a") as f:  # made by us, so the user can read it
+        with open(LOG, "a") as f:  # created by this process, so that the user can read it
             f.write("\n--- %s ---\n" % time.ctime())
     except OSError:
         pass
-    # The key goes in the environment: another user's process can't read a root process's.
+    # The key is passed in the environment, which another user's process cannot read.
     command = "(%s --helper --port %d --idle-quit 20 >> %s 2>&1 &)" % (
         scanner_command("NM_TOKEN=%s " % token), port, shlex.quote(LOG))
-    # More to do as administrator first, under the same password (and if it fails, the
-    # dialog's call fails).
+    # Further commands to run as administrator first, under the same password (if they fail,
+    # the dialog's call fails).
     if before:
         command = "%s && %s" % (before, command)
     script = "do shell script %s with prompt %s with administrator privileges" % (
@@ -384,7 +387,7 @@ def start_mac_helper(timeout=30, before=None, prompt=PROMPT):
                            stderr=subprocess.DEVNULL)
     if asked.returncode != 0:
         return None
-    # The helper starts in the background: wait for it to answer.
+    # The helper starts in the background: wait until it answers.
     helper = HelperEngine(port, token)
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:

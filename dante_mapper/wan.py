@@ -1,10 +1,10 @@
-"""The Internet node (View → Internet): this network's way out, above its router.
+"""The Internet node (View → Internet): this network's WAN connection, above its router.
 
-    public IP and provider  asked once a scan from ipinfo.io (one HTTPS request; nothing about
-                            the network is sent), or ip-api.com if that fails
+    public IP and ISP       requested once per scan from ipinfo.io (one HTTPS request; no
+                            information about the network is sent), or ip-api.com if that fails
     response time and loss  a ping to two well-known public resolvers every 10 s
-    down / back up          when neither has answered three times running, and when one does
-                            again: into the Log
+    down / back up          logged when neither has answered three times in a row, and when
+                            one answers again
 """
 
 import json
@@ -14,15 +14,15 @@ import urllib.request
 
 from . import pinger
 
-TARGETS = ("1.1.1.1", "8.8.8.8")  # Cloudflare's and Google's resolvers: up when the internet is
+TARGETS = ("1.1.1.1", "8.8.8.8")  # Cloudflare's and Google's resolvers: up when the Internet is
 INTERVAL = 10.0
-DOWN_AFTER = 3  # rounds with no answer from either
+DOWN_AFTER = 3  # consecutive rounds with no answer from either target
 INFO_URL = "https://ipinfo.io/json"
 FALLBACK_URL = "http://ip-api.com/json/?fields=status,query,isp,org,city,countryCode"
 
 
 def _get_json(url, timeout):
-    """A small JSON answer from `url`."""
+    """The (small) JSON response from `url`."""
     request = urllib.request.Request(url, headers={"Accept": "application/json",
                                                    "User-Agent": "NetworkMapper"})
     with urllib.request.urlopen(request, timeout=timeout) as response:
@@ -30,8 +30,8 @@ def _get_json(url, timeout):
 
 
 def _from_ipinfo(data):
-    """ipinfo.io's answer as {"ip", "isp", "place"}. Its "org" is "AS13335 Cloudflare,
-    Inc.": the provider without its AS number."""
+    """ipinfo.io's response as {"ip", "isp", "place"}. Its "org" is, for example, "AS13335
+    Cloudflare, Inc."; the ISP is that without the AS number."""
     org = data.get("org") or ""
     parts = org.split(" ", 1)
     isp = parts[1] if len(parts) == 2 and parts[0].upper().startswith("AS") else org
@@ -40,7 +40,7 @@ def _from_ipinfo(data):
 
 
 def _from_ip_api(data):
-    """ip-api.com's answer as {"ip", "isp", "place"}."""
+    """ip-api.com's response as {"ip", "isp", "place"}."""
     if data.get("status") not in (None, "success"):
         return {}
     place = ", ".join(x for x in (data.get("city"), data.get("countryCode")) if x)
@@ -49,17 +49,17 @@ def _from_ip_api(data):
 
 
 def public_info(timeout=4.0, fetch=None):
-    """{"ip", "isp", "place"} for this network's internet connection, or {} offline. From
-    ipinfo.io over HTTPS; if that fails (a Python without its certificates installed, say,
-    which can't check HTTPS), from ip-api.com over plain HTTP instead. Either is one small
-    request that tells the service only this network's public address."""
+    """{"ip", "isp", "place"} for this network's Internet connection, or {} when offline. From
+    ipinfo.io over HTTPS; if that fails (for example, a Python installation without its
+    certificates, which cannot verify HTTPS), from ip-api.com over plain HTTP instead. Either
+    is one small request that discloses only this network's public address."""
     sources = [(fetch, _from_ipinfo)] if fetch else [
         (lambda: _get_json(INFO_URL, timeout), _from_ipinfo),
         (lambda: _get_json(FALLBACK_URL, timeout), _from_ip_api)]
     for get, read in sources:
         try:
             info = read(get())
-        except Exception:  # offline, blocked, a captive portal: try the next, else not known
+        except Exception:  # offline, blocked or a captive portal: try the next source
             continue
         if info.get("ip") or info.get("isp"):
             return info
@@ -71,23 +71,23 @@ DEMO = {"ip": "203.0.113.45", "isp": "Demo ISP", "place": "Demo City, GB",
 
 
 class WanWatch:
-    """Whether the internet answers, and how quickly, round after round, in its own thread."""
+    """Whether the Internet answers, and how quickly, measured in rounds on its own thread."""
 
     def __init__(self, ping=pinger.ping_once, interval=INTERVAL):
-        """Not watching yet. `ping(ip)` gives milliseconds or None (tests pass a fake one)."""
+        """Not yet watching. `ping(ip)` returns milliseconds or None (tests pass a stub)."""
         self.ping = ping
         self.interval = interval
         self.lock = threading.Lock()
-        self.replies = []  # the best time each round (ms, or None: neither answered)
+        self.replies = []  # the best time of each round (ms, or None when neither answered)
         self.misses = 0
         self.up = None  # unknown until the first round
-        self.events = []  # (severity, text): the window takes them
+        self.events = []  # (severity, text), collected by the window
         self.info = {}
         self.running = False
         self.wake = threading.Event()
 
     def start(self, lookup=True):
-        """Start the rounds in a background thread; `lookup`: also ask for the public IP first."""
+        """Start the rounds on a background thread; with `lookup`, request the public IP first."""
         if self.running:
             return
         self.running = True
@@ -99,17 +99,17 @@ class WanWatch:
         self.wake.set()
 
     def refresh_info(self):
-        """Ask for the public IP and provider again (each scan)."""
+        """Request the public IP and ISP again (on each scan)."""
         threading.Thread(target=lambda: self._set_info(public_info()), daemon=True).start()
 
     def _set_info(self, info):
-        """Keep the public IP and provider just looked up (unless the lookup found nothing)."""
+        """Keep the public IP and ISP from the latest lookup (unless it found nothing)."""
         with self.lock:
             self.info = info or self.info
 
     def round(self):
-        """Ping each target once and keep the quicker reply; log the internet going down (after
-        DOWN_AFTER silent rounds) or coming back."""
+        """Ping each target once and keep the faster reply; record the WAN going down (after
+        DOWN_AFTER rounds without a reply) or coming back up."""
         times = [t for t in (self.ping(ip) for ip in TARGETS) if t is not None]
         best = min(times) if times else None
         with self.lock:
@@ -133,13 +133,13 @@ class WanWatch:
             return dict(self.info, ms=ms, loss=loss, up=self.up)
 
     def take_events(self):
-        """The events since last asked, [(severity, text)], for the window's Log."""
+        """The events since the previous call, [(severity, text)], for the window's Log."""
         with self.lock:
             events, self.events = self.events, []
             return events
 
     def _run(self, lookup):
-        """Round after round until stopped, every `interval` seconds."""
+        """Run rounds every `interval` seconds until stopped."""
         if lookup:
             self._set_info(public_info())
         while self.running:
