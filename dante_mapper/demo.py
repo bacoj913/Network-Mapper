@@ -1,9 +1,17 @@
 """A simulated show network, for trying the application without hardware:
-python -m dante_mapper --demo
 
-It passes through the same build() as a real scan, so it also serves as a test of the merge.
+    python -m dante_mapper --demo              the show network (console, stage boxes,
+                                               monitor world, a few deliberate problems)
+    python -m dante_mapper --demo pa           a full PA system: L-Acoustics amplifiers in
+                                               amp racks on either side of the stage
+    python -m dante_mapper --demo FILE.json    a PA system described in a file (see
+                                               pa_system), such as one using your company's
+                                               names, kept with your naming profile
+
+Each passes through the same build() as a real scan, so it also serves as a test of the merge.
 """
 
+import functools
 import time
 
 from .arc import SUBSCRIPTION_STATUS
@@ -148,6 +156,47 @@ def _config(switch, model, access, trunk, querier, poe):
     ]}
 
 
+def _counters(listeners, redundant, **errors):
+    """GET_COUNTERS as a Milan device answers them: every stream input locked, plus `errors`
+    (for example, stream 1's lost packets and late timestamps)."""
+    def stream(uid):
+        """One stream input's counters: locked, with an hour's frames, plus that stream's
+        `errors`."""
+        values = {"media_locked": 1, "media_unlocked": 0, "stream_interrupted": 0,
+                  "seq_num_mismatch": 0, "media_reset": 0, "timestamp_uncertain": 0,
+                  "unsupported_format": 0, "late_timestamp": 0, "early_timestamp": 0,
+                  "frames_rx": 8000 * 3600 + uid}
+        values.update(errors.get("stream%d" % uid, {}))
+        return values
+    link = {"link_up": 1, "link_down": 0, "rx_crc_error": 0, "gptp_gm_changed": 1}
+    return {"streams_in": {uid: stream(uid) for uid in range(listeners)},
+            "interfaces": {i: dict(link) for i in range(2 if redundant else 1)},
+            "clock": {"locked": 1, "unlocked": 0}}
+
+
+def _entity(gm, gm_mac, group, entity_id, mac, name, talkers, listeners, milan, rx=(),
+            vendor=None, model=None, redundant=False, **errors):
+    """A Milan / AVB entity as ADP and AEM describe it, following the gPTP grandmaster `gm`
+    (a switch, `gm_mac`). `rx`: its bound listener streams; `errors`: counters to increase (see
+    _counters())."""
+    return {
+        "entity_id": entity_id, "entity_model_id": mac.replace(":", "")[:6] + "0000000001",
+        "mac": mac, "vendor_name": vendor, "model_name": model,
+        "capabilities": 0xC588, "talker_streams": talkers, "listener_streams": listeners,
+        "controller": False, "gptp_grandmaster": gm,
+        "gptp_grandmaster_mac": gm_mac, "gptp_domain": 0,
+        "identify_control_index": 0, "entity_name": name, "firmware_version": "3.1.4",
+        "group_name": group, "serial_number": "SN" + entity_id[-4:],
+        "milan": {"protocol_version": 1, "features": 1, "redundancy": redundant,
+                  "certification": "1.2.0.0"} if milan else None,
+        "rx_streams": list(rx), "errors": [], "interface": "en0",
+        "counters": _counters(listeners, redundant, **errors),
+        # gPTP's measured delay on each link (about 5 ns per metre: 8 to 44 m of cable).
+        "link_delay_ns": {i: 41 + 26 * (int(entity_id[-2:], 16) % 7) + 10 * i
+                          for i in range(2 if redundant else 1)},
+    }
+
+
 def raw():
     """The demo show as a raw scan (as topology.scan returns it, for topology.build): a FOH
     console, stage boxes, amplifiers, monitor world and Milan devices on three managed switches,
@@ -286,45 +335,8 @@ def raw():
             "00:1d:c1:31:00:04", "00:1d:c1:50:00:50", "00:1d:c1:60:00:60",
             *[m for m in SHOWCASE_PORTS.values() if m.startswith("00:1d:c1")])},
     }
-    gm = "001122fffe000003"  # SW-STAGE is an AVB switch and the gPTP grandmaster
-
-    def counters(listeners, redundant, **errors):
-        """GET_COUNTERS as a Milan device answers them: every stream input locked, plus `errors`
-        (for example, stream 1's lost packets and late timestamps)."""
-        def stream(uid):
-            """One stream input's counters: locked, with an hour's frames, plus that stream's
-            `errors`."""
-            values = {"media_locked": 1, "media_unlocked": 0, "stream_interrupted": 0,
-                      "seq_num_mismatch": 0, "media_reset": 0, "timestamp_uncertain": 0,
-                      "unsupported_format": 0, "late_timestamp": 0, "early_timestamp": 0,
-                      "frames_rx": 8000 * 3600 + uid}
-            values.update(errors.get("stream%d" % uid, {}))
-            return values
-        link = {"link_up": 1, "link_down": 0, "rx_crc_error": 0, "gptp_gm_changed": 1}
-        return {"streams_in": {uid: stream(uid) for uid in range(listeners)},
-                "interfaces": {i: dict(link) for i in range(2 if redundant else 1)},
-                "clock": {"locked": 1, "unlocked": 0}}
-
-    def entity(entity_id, mac, name, talkers, listeners, milan, rx=(), vendor=None, model=None,
-               redundant=False, **errors):
-        """A Milan / AVB entity as ADP and AEM describe it, all on SW-STAGE's gPTP. `rx`: its bound
-        listener streams; `errors`: counters to increase (see counters())."""
-        return {
-            "entity_id": entity_id, "entity_model_id": mac.replace(":", "")[:6] + "0000000001",
-            "mac": mac, "vendor_name": vendor, "model_name": model,
-            "capabilities": 0xC588, "talker_streams": talkers, "listener_streams": listeners,
-            "controller": False, "gptp_grandmaster": gm,
-            "gptp_grandmaster_mac": "00:11:22:00:00:03", "gptp_domain": 0,
-            "identify_control_index": 0, "entity_name": name, "firmware_version": "3.1.4",
-            "group_name": "STAGE", "serial_number": "SN" + entity_id[-4:],
-            "milan": {"protocol_version": 1, "features": 1, "redundancy": redundant,
-                      "certification": "1.2.0.0"} if milan else None,
-            "rx_streams": list(rx), "errors": [], "interface": "en0",
-            "counters": counters(listeners, redundant, **errors),
-            # gPTP's measured delay on each link (about 5 ns per metre: 8 to 44 m of cable).
-            "link_delay_ns": {i: 41 + 26 * (int(entity_id[-2:], 16) % 7) + 10 * i
-                              for i in range(2 if redundant else 1)},
-        }
+    # SW-STAGE is an AVB switch and the gPTP grandmaster.
+    entity = functools.partial(_entity, "001122fffe000003", "00:11:22:00:00:03", "STAGE")
 
     avb = {"entities": [
         entity("001b92fffe000071", "00:1b:92:00:00:71", "MILAN-AMP-1", 1, 2, True, [
@@ -502,3 +514,197 @@ def large(switches=20, devices=270, shape="tree", seed=1):
                  "interfaces": [], "names": {}, "clock": {"leaders": [], "followers": {}}})
     _empty_ports_down(base["switches"])
     return base
+
+
+# A full PA system on L-Acoustics amplifiers (Milan), on primary and secondary networks: the
+# FOH drive rack, the amp racks on stage left and stage right (joined by the cross-stage), and
+# a delay rack. Seen from FOH. The amplifiers' names follow no company's convention: their
+# cable colours are set by hand.
+PA_SYSTEM = {
+    "name": "PA system (L-Acoustics)",
+    "switches": [
+        {"name": "FOH-DRIVE-PRI", "devices": [
+            {"name": "FOH-CONSOLE", "mf": "DiGiCo", "model": "SD12", "protocol": "dante"},
+            {"name": "P1-FOH-1", "mf": "L-Acoustics", "model": "P1", "protocol": "milan"},
+            {"name": "P1-FOH-2", "mf": "L-Acoustics", "model": "P1", "protocol": "milan"}]},
+        {"name": "SL-AMP-PRI", "parent": "FOH-DRIVE-PRI", "devices": [
+            {"name": "LA12X SL %d" % n, "mf": "L-Acoustics", "model": "LA12X",
+             "protocol": "milan", "source": "P1-FOH-1"} for n in range(1, 7)] + [
+            {"name": "LA7.16i SL FF", "mf": "L-Acoustics", "model": "LA7.16i",
+             "protocol": "milan", "source": "P1-FOH-1"}]},
+        {"name": "SR-AMP-PRI", "parent": "SL-AMP-PRI", "devices": [
+            {"name": "LA12X SR %d" % n, "mf": "L-Acoustics", "model": "LA12X",
+             "protocol": "milan", "source": "P1-FOH-2"} for n in range(1, 7)] + [
+            {"name": "LA7.16i SR FF", "mf": "L-Acoustics", "model": "LA7.16i",
+             "protocol": "milan", "source": "P1-FOH-2"}]},
+        {"name": "DELAY-RACK-PRI", "parent": "SL-AMP-PRI", "devices": [
+            {"name": "LA4X DELAY %d" % n, "mf": "L-Acoustics", "model": "LA4X",
+             "protocol": "milan", "source": "P1-FOH-1"} for n in range(1, 3)]},
+    ],
+    # Each switch has a twin on the secondary network (-PRI becomes -SEC); every device is on
+    # both, except these.
+    "secondary": True,
+    "not_on_secondary": ["LA12X SR 3"],
+}
+
+
+def raw_for(which):
+    """The demo `which` names: True or "show" (the show network), "pa" (PA_SYSTEM), or the
+    path of a JSON file describing a PA system (see pa_system)."""
+    if which in (True, "show", "", None):
+        return raw()
+    if which == "pa":
+        return pa_system(PA_SYSTEM)
+    import json
+    with open(which) as f:
+        return pa_system(json.load(f))
+
+
+def pa_system(spec):
+    """A raw scan (for topology.build) of the PA system `spec` describes:
+
+        {"name": ...,
+         "switches": [{"name": "SL-AMP-PRI", "parent": "FOH-DRIVE-PRI" (none for the first),
+                       "devices": [{"name", "mf", "model", "protocol": "dante" or "milan",
+                                    "source": the device it receives from (same protocol),
+                                    optional}]}],
+         "secondary": true (each switch has a twin, -PRI becoming -SEC, with every device on
+                      both networks),
+         "not_on_secondary": [device names whose secondary link is not connected]}
+
+    The first switch is at FOH, with this computer on it; the switches form a tree, each
+    joined to its parent over LLDP. The first Dante device leads the Dante clock."""
+    now = time.time()
+    raw = raw_for(True)  # the show network's settings, with everything else replaced
+    raw.update({"devices": {}, "switches": [], "unica": {}, "mdns_hosts": {}, "names": {},
+                "gateways": [], "arp": {}, "avb": {"entities": [], "errors": []},
+                "clock": {"leaders": [], "followers": {}}, "started": now, "finished": now,
+                "interface": "192.168.10.99",
+                "interfaces": [{"name": "en0", "ip": "192.168.10.99",
+                                "netmask": "255.255.255.0", "mac": SELF_MAC}]})
+    switches = spec["switches"]
+    networks = [("", "192.168.10", "00:11:22:00:00:", SELF_MAC)]
+    if spec.get("secondary"):
+        networks.append(("SEC", "172.31.10", "00:11:22:00:01:", SELF_MAC_2))
+        raw["interfaces"].append({"name": "en1", "ip": "172.31.10.99",
+                                  "netmask": "255.255.0.0", "mac": SELF_MAC_2})
+    missing = set(spec.get("not_on_secondary") or ())
+    number = 0  # each device's number, for its addresses
+    placed = []  # (device, its number)
+    for sw in switches:
+        for d in sw.get("devices") or ():
+            number += 1
+            placed.append((sw["name"], d, number))
+    numbers = {d["name"]: n for _, d, n in placed}
+    # A device someone receives from sends a stream (Milan) or eight channels (Dante).
+    sources = {d.get("source") for _, d, _ in placed}
+    for net, (suffix, subnet, mac_prefix, self_mac) in enumerate(networks):
+        def name_of(name):
+            """The switch's name on this network."""
+            return name.replace("-PRI", "-" + suffix) if suffix else name
+        found = {}
+        for i, sw in enumerate(switches):
+            found[sw["name"]] = {
+                "ip": "%s.%d" % (subnet, 2 + i), "name": name_of(sw["name"]),
+                "descr": "Managed gigabit switch", "mac": mac_prefix + "%02x" % (2 + i),
+                "ports": {p: {"name": "Gi1/0/%d" % p, "speed": 1000, "up": True,
+                              "in_errors": 0} for p in range(1, 25)},
+                "fdb": {}, "lldp": []}
+        # Devices on ports 1 upward; switch links counting down from port 24 (the uplink).
+        where = {}  # MAC → switch name (the spec's)
+        used = {n: 0 for n in found}
+        for sw_name, d, n in placed:
+            if net and d["name"] in missing:
+                continue
+            vendor = "00:1b:92" if d.get("protocol") == "milan" else "00:1d:c1"
+            mac = "%s:%02x:%02x:%02x" % (vendor, 0x50 + net, n // 256, n % 256)
+            used[sw_name] += 1
+            found[sw_name]["fdb"][mac] = used[sw_name]
+            where[mac] = sw_name
+            ip = "%s.%d" % (subnet, 20 + n)
+            raw["arp"][ip] = mac
+            if d.get("protocol") == "milan":
+                entity_id = "001b92fffe%06x" % n
+                if net == 0:
+                    rx = [_bound(0, "001b92fffe%06x" % numbers[d["source"]], 0)] \
+                        if d.get("source") in numbers else []
+                    raw["avb"]["entities"].append(_entity(
+                        "001122fffe000002", "00:11:22:00:00:02", "PA", entity_id, mac,
+                        d["name"], 1 if d["name"] in sources else 0, 1, True, rx,
+                        vendor=d.get("mf"), model=d.get("model"),
+                        redundant=bool(spec.get("secondary"))))
+                else:
+                    first = next(e for e in raw["avb"]["entities"]
+                                 if e["entity_id"] == entity_id)
+                    raw["avb"]["entities"].append(dict(first, mac=mac, interface="en1"))
+            elif net == 0:
+                rx = _rx([("In %d" % c, "%02d@%s" % (c, d["source"])) for c in range(1, 5)]) \
+                    if d.get("source") else ()
+                device = _device(d["name"], ip, mac, d.get("mf") or "Audinate",
+                                 d.get("model") or "Dante device", 8, 8, rx)
+                raw["devices"][d["name"].lower().replace(" ", "-") + ".local"] = device
+                if not raw["clock"]["leaders"]:
+                    raw["clock"]["leaders"].append({
+                        "version": 1, "domain": "_DFLT", "mac": mac, "ip": ip,
+                        "grandmaster": mac, "boundary": False, "preferred": True,
+                        "stratum": 2, "steps_removed": 0})
+                else:
+                    raw["clock"]["followers"][mac] = {"version": 1, "domain": "_DFLT",
+                                                      "ip": None}
+            else:
+                device = next(v for v in raw["devices"].values() if v["name"] == d["name"])
+                device["ips"].append(ip)
+        first = switches[0]["name"]
+        used[first] += 1
+        found[first]["fdb"][self_mac] = used[first]
+        where[self_mac] = first
+        # The tree: each switch's uplink (port 24) to its parent, on the parent's next port
+        # down from 23.
+        down = {n: 23 for n in found}
+        uplink = {}  # switch → (its port, parent, parent's port)
+        for sw in switches[1:]:
+            parent = sw["parent"]
+            uplink[sw["name"]] = (24, parent, down[parent])
+            down[parent] -= 1
+        for child, (port, parent, parent_port) in uplink.items():
+            c, p = found[child], found[parent]
+            p["lldp"].append({"local_if": parent_port, "chassis": c["mac"],
+                              "port": "Gi1/0/%d" % port, "sys_name": c["name"],
+                              "addresses": [c["ip"]]})
+            c["lldp"].append({"local_if": port, "chassis": p["mac"],
+                              "port": "Gi1/0/%d" % parent_port, "sys_name": p["name"],
+                              "addresses": [p["ip"]]})
+        for sw in found.values():
+            where[sw["mac"]] = next(n for n, v in found.items() if v is sw)
+        # Each switch learns every other MAC on the port towards it (along the tree).
+        neighbours = {n: {} for n in found}  # switch → {neighbour: its port to it}
+        for child, (port, parent, parent_port) in uplink.items():
+            neighbours[child][parent] = port
+            neighbours[parent][child] = parent_port
+
+        def towards(start, goal):
+            """The port on `start` that leads to switch `goal`."""
+            seen, queue = {start}, [(start, None)]
+            while queue:
+                here, first_port = queue.pop(0)
+                if here == goal:
+                    return first_port
+                for nxt, port in neighbours[here].items():
+                    if nxt not in seen:
+                        seen.add(nxt)
+                        queue.append((nxt, first_port or port))
+            return None
+        for name, sw in found.items():
+            for mac, home in where.items():
+                if home != name and mac not in sw["fdb"]:
+                    port = towards(name, home)
+                    if port:
+                        sw["fdb"][mac] = port
+            trunks = {x["local_if"]: (10,) for x in sw["lldp"]}
+            _config(sw, "M4250-26G4XF-PoE+",
+                    access={10: [p for p in sw["ports"] if p not in trunks]}, trunk=trunks,
+                    querier=(10,) if name == first else (), poe=(480, 6 * used[name]))
+            sw["info"]["location"] = name.replace("-PRI", "").replace("-", " ").title()
+            raw["switches"].append(sw)
+    _empty_ports_down(raw["switches"])
+    return raw

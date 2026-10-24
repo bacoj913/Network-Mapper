@@ -70,7 +70,7 @@ def args_from(options):
         switch=list(o["switches"]),
         duration=float(o["duration"]), unica_user=o["unica_user"],
         unica_password=o["unica_password"], no_unica_state=not o["unica_state"],
-        no_avb=not o["avb"], no_sweep=not o["sweep"], demo=bool(o["demo"]),
+        no_avb=not o["avb"], no_sweep=not o["sweep"], demo=o["demo"] or False,
         load=o["load"] or None, logins=list(o.get("logins") or []),
         no_find_switches=not o.get("find_switches", True),
         read_community=o.get("read_community") or "public",

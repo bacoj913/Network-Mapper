@@ -412,7 +412,7 @@ class State:
             self.scanning = True
         try:
             if self.args.demo:
-                raw = demo.raw()
+                raw = demo.raw_for(self.args.demo)
             elif self.args.load:
                 with open(self.args.load) as f:
                     loaded = json.load(f)
@@ -627,7 +627,9 @@ def main(argv=None):
                         help="do not probe every address on the subnet for other devices")
     parser.add_argument("--json", metavar="FILE", help="scan once, write the map as JSON, and exit")
     parser.add_argument("--load", metavar="FILE", help="open a map saved as JSON")
-    parser.add_argument("--demo", action="store_true", help="open a simulated network")
+    parser.add_argument("--demo", nargs="?", const="show", metavar="pa|FILE",
+                        help="open a simulated network: the show network; \"pa\", a full PA "
+                        "system; or a PA system described in a JSON file")
     # The macOS application's root scanner (see the module docstring).
     parser.add_argument("--helper", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--port", type=int, default=0, help=argparse.SUPPRESS)
