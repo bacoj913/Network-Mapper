@@ -467,19 +467,6 @@ class RowItem(QGraphicsItem):
             p.setPen(port_color)
             p.drawText(QRectF(right - w, r.y(), w, r.height()), Qt.AlignVCenter, text)
             right -= w + 8
-        # Its traffic ("↓12 ↑3.4 Mb/s") and ping time ("0.4 ms"; "no reply", red once it stops
-        # replying), in secondary text, to the left of the port.
-        for text, color in numbers:
-            if budget < MIN_NUMBER:
-                break
-            text = sfm.elidedText(text, Qt.ElideRight, int(budget - 8))
-            tw = sfm.horizontalAdvance(text)
-            p.setFont(small)
-            p.setPen(color)
-            p.drawText(QRectF(right - tw, r.y(), tw, r.height()), Qt.AlignVCenter, text)
-            p.setFont(f)
-            right -= tw + 8
-            budget -= tw + 8
         p.setRenderHint(QPainter.Antialiasing)
         if self.severity in ("error", "warning"):
             p.setBrush(self._light())
@@ -512,6 +499,20 @@ class RowItem(QGraphicsItem):
             p.setFont(f)
             right -= w + 4
         right -= 2
+        # Its traffic ("↓12 ↑3.4 Mb/s") and ping time ("0.4 ms"; "no reply", red once it stops
+        # replying), in secondary text, to the left of the tags and marks, which therefore
+        # keep their place as the numbers change.
+        for text, color in numbers:
+            if budget < MIN_NUMBER:
+                break
+            text = sfm.elidedText(text, Qt.ElideRight, int(budget - 8))
+            tw = sfm.horizontalAdvance(text)
+            p.setFont(small)
+            p.setPen(color)
+            p.drawText(QRectF(right - tw, r.y(), tw, r.height()), Qt.AlignVCenter, text)
+            p.setFont(f)
+            right -= tw + 8
+            budget -= tw + 8
         # Name.
         left = r.x() + 16
         p.setPen(c["text"])  # every name is readable; the grey stripe marks non-audio devices
