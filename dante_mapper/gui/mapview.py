@@ -75,6 +75,8 @@ class HubItem(QGraphicsItem):
             if not hub.devices and used == 0:
                 self.subtitle = data.get("ip", "")
         self.gm = bool(data.get("gptp_grandmaster"))
+        # PA System view: its colour code {"tape": [colours], "side", "side_color", "text"}.
+        self.pa = None
         self.setToolTip(self._tooltip(data))
         self.setAcceptHoverEvents(True)
 
@@ -145,6 +147,31 @@ class HubItem(QGraphicsItem):
         # Title and subtitle.
         x = hr.x() + 12
         width = hr.width() - 24
+        if self.pa:
+            # The cable tape down the header's left edge (two colours split top to bottom),
+            # and the side tag at its right.
+            tape = self.pa["tape"]
+            band = hr.height() / len(tape)
+            p.save()
+            p.setClipPath(head)
+            for i, color in enumerate(tape):
+                p.fillRect(QRectF(hr.x(), hr.y() + i * band, 17, band), QColor(color))
+            p.restore()
+            x += 14
+            width -= 14
+            if self.pa.get("side"):
+                tag = QFont()
+                tag.setPixelSize(10)
+                tag.setBold(True)
+                tw = QFontMetrics(tag).horizontalAdvance(self.pa["side"]) + 10
+                box = QRectF(hr.right() - tw - 8 - (20 if self.gm else 0), hr.y() + 7, tw, 15)
+                p.setPen(QPen(QColor(0, 0, 0, 110), 1))
+                p.setBrush(QColor(self.pa["side_color"]))
+                p.drawRoundedRect(box, 4, 4)
+                p.setFont(tag)
+                p.setPen(QColor("#ffffff"))
+                p.drawText(box, Qt.AlignCenter, self.pa["side"])
+                width -= tw + 6
         if self.gm:
             f = QFont()
             f.setPixelSize(13)
@@ -249,6 +276,9 @@ class RowItem(QGraphicsItem):
         self.ping = None  # ("0.4 ms", None / "warning" / "error"): Map Overlays → Ping Times
         self.control = False  # on a control / management VLAN (its CTL tag)
         self.cable = None  # cable_text(...), when Cable Lengths is on
+        # PA System view: {"tape": [colours], "label", "hand", "spare_color"} (an
+        # amplifier's cable colours and fanout label, either may be missing); None otherwise.
+        self.pa = None
         self.setZValue(3)
         port = ""
         if attachment:
@@ -393,6 +423,8 @@ class RowItem(QGraphicsItem):
         d = self.device
         r = self.rect
         lod = option.levelOfDetailFromTransform(p.worldTransform())
+        if d.get("missing"):  # PA System: expected on this network, but not found on it
+            p.setOpacity(0.45)
         if self.severity in ("error", "warning") and self.state != "selected":
             p.fillRect(r.adjusted(1, 0, -1, 0), self._flash())  # the whole row flashes
         if self.state == "selected":
@@ -401,8 +433,18 @@ class RowItem(QGraphicsItem):
             p.fillRect(r.adjusted(1, 0, -1, 0), c["row_related"])
         elif self.hover:
             p.fillRect(r.adjusted(1, 0, -1, 0), c["row_hover"])
-        # Kind stripe.
-        p.fillRect(QRectF(r.x() + 6, r.y() + 5, 3, r.height() - 10), c.get(d["kind"], c["dante"]))
+        # Kind stripe; in the PA System view, a wider one down the row's edge: an amplifier's
+        # cable colours (split top to bottom), else its kind's colour (grey for an amplifier
+        # with no cable colours).
+        if self.pa is not None:
+            tape = self.pa.get("tape") or [c["faint"] if self.pa.get("amp") else
+                                           c.get(d["kind"], c["dante"])]
+            band = (r.height() - 2) / len(tape)
+            for i, color in enumerate(tape):
+                p.fillRect(QRectF(r.x() + 1, r.y() + 1 + i * band, 8, band), QColor(color))
+        else:
+            p.fillRect(QRectF(r.x() + 6, r.y() + 5, 3, r.height() - 10),
+                       c.get(d["kind"], c["dante"]))
         if lod < ZOOMED_OUT:
             # Too small to read: a bar for the name, and the status light, which remains visible.
             bar = c["faint"] if d["kind"] in ("other", "group") else c["muted"]
@@ -445,6 +487,8 @@ class RowItem(QGraphicsItem):
             numbers.append((rate_text(*self.traffic), c["faint"]))
         if self.ping:
             numbers.append((self.ping[0], c[self.ping[1]] if self.ping[1] else c["faint"]))
+        if d.get("missing"):
+            numbers = [("missing", c["error"])]
         # Right side, the old order reversed so the Dante / Milan tag is at the right edge
         # and nothing moves it: tags, marks, traffic and ping, port, cable.
         right = r.right() - 8
@@ -518,7 +562,32 @@ class RowItem(QGraphicsItem):
         left = r.x() + 16
         p.setPen(c["text"])  # every name is readable; the grey stripe marks non-audio devices
         name = fm.elidedText(d["name"], Qt.ElideRight, int(right - left - 4))
-        p.drawText(QRectF(left, r.y(), right - left, r.height()), Qt.AlignVCenter, name)
+        label = (self.pa or {}).get("label")
+        if not label:
+            p.drawText(QRectF(left, r.y(), right - left, r.height()), Qt.AlignVCenter, name)
+            return
+        # PA System: the name, and under it the fanout label ("BRN 1&2"; pink for a spare,
+        # ✎ when set by hand).
+        p.drawText(QRectF(left, r.y() + 2, right - left, 17), Qt.AlignVCenter, name)
+        chip_font = QFont(f)
+        chip_font.setPixelSize(10)
+        chip_font.setBold(True)
+        cfm = QFontMetrics(chip_font)
+        text = ("✎ " if self.pa.get("hand") else "") + label
+        text = cfm.elidedText(text, Qt.ElideRight, int(right - left - 10))
+        box = QRectF(left, r.y() + 19, cfm.horizontalAdvance(text) + 10, 14)
+        spare = self.pa.get("spare_color")
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(spare) if spare else c["row_hover"])
+        p.drawRoundedRect(box, 3, 3)
+        p.setFont(chip_font)
+        p.setPen(QColor("#ffffff") if spare else c["text"])
+        p.drawText(box, Qt.AlignCenter, text)
+
+
+def _device_id(row):
+    """The id of the device a row shows (a copy's row, its original's)."""
+    return row.device.get("copy_of", row.device["id"])
 
 
 class LabelItem(QGraphicsSimpleTextItem):
@@ -548,10 +617,12 @@ class MapScene(QGraphicsScene):
         self.layout = None
 
     def show_model(self, model, colors, show_other=True, show_labels=True,
-                   aspect=L.TARGET_ASPECT, moved=None):
+                   aspect=L.TARGET_ASPECT, moved=None, pa=None):
         """Redraw the whole map: lay it out for a window of shape `aspect` and add its lines,
         nodes, device rows and (with `show_labels`) link labels. `moved`: {switch id: (dx, dy)},
-        the switches dragged on the map (layout.apply_moves)."""
+        the switches dragged on the map (layout.apply_moves). `pa`: the PA System view,
+        {"switches": {switch id: its colour code}, "amps": {device id: its tape and label}}
+        (see the window's _pa_codes); None for the ordinary map."""
         self.clear()
         self.rows, self.hubs = {}, {}
         self.preview_items = []  # (cleared with everything else)
@@ -560,7 +631,12 @@ class MapScene(QGraphicsScene):
         if not model:
             self.layout = None
             return
-        self.layout = lay = L.build(model, show_other=show_other, aspect=aspect, moved=moved)
+        amps = (pa or {}).get("amps") or {}
+        self.layout = lay = L.build(model, show_other=show_other, aspect=aspect, moved=moved,
+                                    pa=pa is not None,
+                                    tall=[i for i, a in amps.items() if a.get("label")],
+                                    copies=(pa or {}).get("copies") or ())
+        self.copies = {}  # PA System, both networks: a device's row again under another switch
         self.links = {}  # child hub id -> its link's lines and label (for Map Overlays)
         self.ports = {(sw["id"], str(key)): port for sw in model.get("switches", [])
                       for key, port in (sw.get("ports") or {}).items()}  # (cable tests)
@@ -595,18 +671,29 @@ class MapScene(QGraphicsScene):
                 entry["paths"].append(item)
         for hub in lay.hubs:
             item = HubItem(hub, colors, model["issues"])
+            if pa is not None:
+                item.pa = (pa.get("switches") or {}).get(hub.id)
             self.addItem(item)
             self.hubs[hub.id] = item
             for d, port in hub.devices:
                 attachment = next((a for a in d["attachments"] if a["switch"] == hub.id), None)
                 row = RowItem(d, lay.rows[d["id"]], port, attachment, colors,
                               severity.get(d["id"]), issues.get(d["id"], ()))
+                if pa is not None:
+                    row.pa = amps.get(d.get("copy_of", d["id"]), {})
                 vlan = (attachment or {}).get("vlan")
                 row.control = bool(vlan) and bool(CONTROL_VLAN.search(
                     vlan_names.get((hub.id, str(vlan)), "")))
                 if row.control:  # its CTL tag, explained in its tooltip
                     row.setToolTip(row.full_tip())
                 self.addItem(row)
+                if d.get("copy_of"):
+                    if d.get("missing"):
+                        row.setToolTip(
+                            "<b>%s</b><br>Not found on this network: its link to %s is down or "
+                            "not connected." % (_esc(d["name"]), _esc(hub.data["name"])))
+                    self.copies[d["id"]] = row
+                    continue
                 self.rows[d["id"]] = row
         # Each switch link's label: its ports and speed with link labels on, its traffic with
         # Map Overlays → Traffic (set_overlays), or nothing.
@@ -1047,7 +1134,7 @@ class MapView(QGraphicsView):
         scene_pos = self.mapToScene(event.pos())
         for item in self.map.items(scene_pos):
             if isinstance(item, RowItem):
-                self.deviceMenu.emit(item.device["id"], event.globalPos())
+                self.deviceMenu.emit(_device_id(item), event.globalPos())
                 return
             if isinstance(item, HubItem):
                 self.hubMenu.emit(item.hub.id, event.globalPos())
@@ -1090,7 +1177,7 @@ class MapView(QGraphicsView):
                 (event.position() - self._press).manhattanLength() > 6:
             self.viewport().setCursor(Qt.ClosedHandCursor)
             target = self._hub_at(event.position())
-            self.map.highlight(device_id=drag.device["id"],
+            self.map.highlight(device_id=_device_id(drag),
                                hub_id=target.hub.id if target is not None else None)
         super().mouseMoveEvent(event)
 
@@ -1122,10 +1209,10 @@ class MapView(QGraphicsView):
             target = self._hub_at(event.position())
             self._press = None
             super().mouseReleaseEvent(event)
-            if target is not None and target.hub.id != drag.device["id"]:
-                self.deviceDropped.emit(drag.device["id"], target.hub.id)
+            if target is not None and target.hub.id != _device_id(drag):
+                self.deviceDropped.emit(_device_id(drag), target.hub.id)
             else:
-                self.deviceClicked.emit(drag.device["id"])  # not dropped on a node: select it
+                self.deviceClicked.emit(_device_id(drag))  # not dropped on a node: select it
             return
         super().mouseReleaseEvent(event)
         if self._press is not None and (event.position() - self._press).manhattanLength() > 4:
@@ -1136,7 +1223,7 @@ class MapView(QGraphicsView):
         scene_pos = self.mapToScene(event.position().toPoint())
         for item in self.map.items(scene_pos):
             if isinstance(item, RowItem):
-                self.deviceClicked.emit(item.device["id"])
+                self.deviceClicked.emit(_device_id(item))
                 return
             if isinstance(item, HubItem) and item.rect.contains(scene_pos) and \
                     scene_pos.y() < item.rect.y() + L.HEAD_H:

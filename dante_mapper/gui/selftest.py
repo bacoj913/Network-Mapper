@@ -497,6 +497,32 @@ def _try_sidebar(app, win, report):
     return problems
 
 
+def _try_pa_view(app, win, report):
+    """View → PA System View: the map laid out from FOH, each switch with its cable tape; off
+    again, the ordinary map."""
+    win.act_pa.setChecked(True)
+    win._redraw()
+    app.processEvents()
+    hubs = win.view.map.hubs
+    tapes = {h.title: (h.pa or {}).get("text") for h in hubs.values()}
+    lay = win.view.map.layout
+    top = min(lay.hubs, key=lambda h: h.rect.y).data["name"]
+    report["pa_view"] = {"top": top, "tapes": tapes}
+    problems = []
+    if not any(tapes.values()):
+        problems.append("PA System View: no switch has its colour code: %s" % tapes)
+    if top != "SW-FOH":
+        problems.append("PA System View: %s at the top, not the FOH switch" % top)
+    from .. import layout as L
+    problems += ["PA System View: %s" % p for p in L.check(lay)]
+    win.act_pa.setChecked(False)
+    win._redraw()
+    app.processEvents()
+    if any(h.pa for h in win.view.map.hubs.values()):
+        problems.append("PA System View off: switches still drawn with the colour code")
+    return problems
+
+
 def _try_zoom_buttons(app, win, report):
     """The map's zoom buttons are icons (−, +, fit), and fit fits the map."""
     buttons = win.view.zoom_buttons
@@ -1595,6 +1621,7 @@ def run(app, options, png):
         problems += _try_gear_colors(win, report)
         problems += _try_sidebar(app, win, report)
         problems += _try_zoom_buttons(app, win, report)
+        problems += _try_pa_view(app, win, report)
         problems += _try_network_switch_without_secondary(app, win, report)
         problems += _try_lights(app, win, report)
         problems += _try_readable(app, win, report, png)

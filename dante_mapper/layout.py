@@ -22,6 +22,17 @@ the others start new trees, also in rows.
 
 build() tries a range of row widths and keeps the layout whose shape best fits the window;
 check() lists any drawing problems (overlaps, lines through nodes) for the tests.
+
+The PA System view (build(pa=True)) lays out a PA as seen from FOH: the tree rooted at the
+FOH or drive rack, switches on stage right to the left and stage left to the right, and an
+amp rack across the stage from the one it is fed by beside it, joined by the cross-stage
+link straight across between their headers:
+
+                         [FOH-DRIVE-PRI ]--+
+                                           |
+          [SR-AMP-PRI ]------------[SL-AMP-PRI ]--+
+                                                  |
+                                         [MAIN-R-HANG ]
 """
 
 import re
@@ -32,6 +43,7 @@ CARD_WIDTHS = {"standard": 230, "wide": 290}
 # Sizes, in map units (pixels at 100% zoom).
 HEAD_H = 42  # a switch card's header height (name and address)
 ROW_H = 24  # the height of one device row
+TALL_ROW_H = 36  # a row with a second line (PA System: an amplifier's fanout label)
 LIST_PAD = 4  # padding under the last row
 H_GAP = 34  # the gap between neighbouring subtrees
 V_GAP = 76  # the gap from the bottom of a node to the nodes under it
@@ -42,6 +54,8 @@ CHILD_COLS = 24  # the maximum number of switches side by side under one switch
 ROOT_COLS = 24  # the maximum number of separate trees side by side
 TARGET_ASPECT = 1.5  # the target width : height, unless the window's shape is given
 ROOT_GAP_Y = 110  # the gap between rows of separate trees
+ACROSS_GAP = 150  # PA System: the gap between amp racks either side of the cross-stage
+PA_SIDES = {"SR": 0, None: 1, "SL": 2}  # PA System, seen from FOH: stage right on the left
 
 # Hidden by Audio Devices Only: devices that are neither audio devices nor network equipment
 # (routers, access points and switches, of kind "network", remain visible).
@@ -144,15 +158,41 @@ def speed_text(mbps):
     return "%g Gb/s" % (mbps / 1000) if mbps >= 1000 else "%d Mb/s" % mbps
 
 
+def _is_foh(hub):
+    """PA System: whether a switch is at FOH or in the drive rack (from its name)."""
+    from . import colorcode
+    return colorcode.is_foh(hub.data.get("name") or "")
+
+
 def _is_router(hub):
     """A router that is a node of its own: the top of its tree, whatever else is shown."""
     return hub.gear is not None and (hub.data.get("role") or "").lower() == "router"
 
 
-def build(model, show_other=True, aspect=TARGET_ASPECT, moved=None):
+def _pa_side(hub):
+    """PA System: a switch's side of the stage from its name ("SL", "SR" or None), and whether
+    it is an amp rack."""
+    from . import colorcode
+    name = hub.data.get("name") or ""
+    side = colorcode.side_of(name)
+    side = side[0] if side and side[0] in ("SL", "SR") else None
+    return side, colorcode.is_rack(name)
+
+
+def build(model, show_other=True, aspect=TARGET_ASPECT, moved=None, pa=False, tall=(),
+          copies=()):
     """Lay out a map model (topology.build output), in a shape near `aspect` (width : height:
     the window's, so the map fills it). `moved`: {hub id: (dx, dy)}, switches dragged on the
-    map (see apply_moves)."""
+    map (see apply_moves). `pa`: the PA System view (see the module's docstring); `tall`:
+    the ids of devices whose rows have a second line; `copies`: [(device id, switch id,
+    missing)], a device listed again under another switch (PA System, both networks: under
+    its secondary switch too, or greyed as missing from it). A copy's row is keyed
+    "device id@switch id"."""
+    tall = set(tall)
+
+    def row_h(device):
+        """The height of a device's row."""
+        return TALL_ROW_H if device.get("copy_of", device["id"]) in tall else ROW_H
     devices = [d for d in model["devices"] if show_other or d["kind"] not in HIDDEN_KINDS]
     switches = [Hub(s) for s in model["switches"]]
     by_id = {h.id: h for h in switches}
@@ -205,7 +245,8 @@ def build(model, show_other=True, aspect=TARGET_ASPECT, moved=None):
         if chosen is not None and chosen.gear is not None:
             chosen.devices.append((d, None))
             continue
-        a = next((a for a in d["attachments"] if a["switch"] in by_id), None)
+        a = next((a for a in sorted(d["attachments"], key=lambda a: a.get("network") ==
+                                    "secondary") if a["switch"] in by_id), None)
         behind = gear_on_port.get((a["switch"], str(a["if"]))) if a else None
         if behind:
             behind.devices.append((d, None))
@@ -217,6 +258,14 @@ def build(model, show_other=True, aspect=TARGET_ASPECT, moved=None):
             by_id[d["behind"]].devices.append((d, None))
         else:  # port unknown: under the root of the tree (the router), else the Network node
             (router or cloud).devices.append((d, None))
+    shown = {d["id"]: d for d in devices}
+    for device_id, switch_id, missing in copies:
+        d, hub = shown.get(device_id), by_id.get(switch_id)
+        if d is None or hub is None or hub.gear is not None:
+            continue
+        a = next((a for a in d["attachments"] if a["switch"] == switch_id), None)
+        hub.devices.append((dict(d, id="%s@%s" % (device_id, switch_id), copy_of=device_id,
+                                 missing=missing), str(a["if"]) if a else None))
     for hub in switches + [cloud]:
         hub.devices.sort(key=lambda dp: (_port_sort(dp[1]) if dp[1] else 10 ** 9,
                                          natural_key(dp[0]["name"])))
@@ -259,7 +308,8 @@ def build(model, show_other=True, aspect=TARGET_ASPECT, moved=None):
         internet = next((i for i in group if (by_id[i].data.get("role") or "") == "Internet"),
                         None)
         center = min((i for i in group if i != internet),
-                     key=lambda i: (max(d for j, d in distances(i).items() if j != internet),
+                     key=lambda i: (not (pa and _is_foh(by_id[i])),
+                                    max(d for j, d in distances(i).items() if j != internet),
                                     -len(adj[i]),
                                     i not in leader_hubs, not _is_router(by_id[i]),
                                     -len(by_id[i].devices), by_id[i].data["name"]),
@@ -293,16 +343,31 @@ def build(model, show_other=True, aspect=TARGET_ASPECT, moved=None):
                 queue.append(child)
     if cloud.id not in placed and (cloud.devices or not switches):
         roots.append(cloud)
+    for hub in switches + [cloud]:
+        hub.left, hub.right = [], []  # PA System: the amp racks beside it, across the stage
+    if pa:
+        # Seen from FOH: stage right to the left, stage left to the right. An amp rack fed
+        # across the stage from another goes beside it, on its own side.
+        for hub in switches:
+            side, rack = _pa_side(hub)
+            keep = []
+            for child in hub.children:
+                child_side, child_rack = _pa_side(child)
+                if rack and child_rack and side and child_side and side != child_side:
+                    (hub.left if child_side == "SR" else hub.right).append(child)
+                else:
+                    keep.append(child)
+            hub.children = sorted(keep, key=lambda c: PA_SIDES[_pa_side(c)[0]])
 
     def node_h(hub):
         """A switch card's height: header plus a row per device."""
-        return HEAD_H + len(hub.devices) * ROW_H + (LIST_PAD if hub.devices else 0)
+        return HEAD_H + sum(row_h(d) for d, _ in hub.devices) + (LIST_PAD if hub.devices else 0)
 
     def measure(hub, cols):
         """Calculate each hub's child rows and the width and height of its whole subtree
         (tree_w, tree_h), bottom up. cols: (switches per row under a switch whose children
         are all edge switches, under one whose children have switches of their own)."""
-        for c in hub.children:
+        for c in hub.children + hub.left + hub.right:
             measure(c, cols)
         branch = any(c.children for c in hub.children)
         hub.child_rows = _rows_of(hub.children, cols[1] if branch else cols[0])
@@ -311,8 +376,12 @@ def build(model, show_other=True, aspect=TARGET_ASPECT, moved=None):
         hub.rows_w = max(widths) if widths else 0
         # Room beside the node for the line out of its side, when it has switches under it.
         own = NODE_W + (2 * SIDE if hub.children else 0)
-        hub.tree_w = max(own, hub.rows_w + lane)
+        hub.main_w = max(own, hub.rows_w + lane)
         hub.tree_h = node_h(hub) + sum(V_GAP + max(c.tree_h for c in r) for r in hub.child_rows)
+        # The amp racks beside it (PA System), each with its own subtree.
+        hub.left_w = sum(c.tree_w + ACROSS_GAP for c in hub.left)
+        hub.tree_w = hub.left_w + hub.main_w + sum(c.tree_w + ACROSS_GAP for c in hub.right)
+        hub.tree_h = max([hub.tree_h] + [c.tree_h for c in hub.left + hub.right])
 
     def place(hub, x0, y, out):
         """Place `hub`'s subtree with its left edge at x0 and top at y, adding its node,
@@ -322,24 +391,57 @@ def build(model, show_other=True, aspect=TARGET_ASPECT, moved=None):
         # under it: with one row of them, from the right side down to a rail over the row;
         # with several rows, from the left side to a lane down the left joining their rails.
         hub.tree_x = x0
+        # The amp racks beside it (PA System) first, on either side of its own subtree.
+        beside_x = x0
+        for child in hub.left:
+            place(child, beside_x, y, out)
+            beside_x += child.tree_w + ACROSS_GAP
+        x0 += hub.left_w
         many = len(hub.child_rows) > 1
         lane = LANE if many else 0
-        rows_x = x0 + lane + (hub.tree_w - lane - hub.rows_w) / 2
+        rows_x = x0 + lane + (hub.main_w - lane - hub.rows_w) / 2
         if hub.children:
             # Centred over its rows, but kept clear of the lane (or the side run) and inside
             # its own subtree.
             node_x = rows_x + hub.rows_w / 2 - NODE_W / 2
             node_x = min(max(node_x, x0 + (LANE if many else SIDE)),
-                         x0 + hub.tree_w - NODE_W - SIDE)
+                         x0 + hub.main_w - NODE_W - SIDE)
         else:
-            node_x = x0 + (hub.tree_w - NODE_W) / 2
+            node_x = x0 + (hub.main_w - NODE_W) / 2
         hub.rect = Rect(node_x, y, NODE_W, node_h(hub))
         hub.head = Rect(node_x, y, NODE_W, HEAD_H)
         out.hubs.append(hub)
-        for i, (d, port) in enumerate(hub.devices):
-            out.rows[d["id"]] = Rect(node_x, y + HEAD_H + i * ROW_H, NODE_W, ROW_H)
+        row_y = y + HEAD_H
+        for d, port in hub.devices:
+            out.rows[d["id"]] = Rect(node_x, row_y, NODE_W, row_h(d))
             out.row_hub[d["id"]] = hub
             out.row_port[d["id"]] = port
+            row_y += row_h(d)
+        beside_x = x0 + hub.main_w + ACROSS_GAP
+        for child in hub.right:
+            place(child, beside_x, y, out)
+            beside_x += child.tree_w + ACROSS_GAP
+        # The cross-stage links: straight across between the headers (a little higher on the
+        # right when this switch's own link down also leaves its right side).
+        for child in hub.left + hub.right:
+            on_left = child in hub.left
+            line_y = y + HEAD_H / 2 - (8 if not on_left and hub.children and
+                                       len(hub.child_rows) == 1 else 0)
+            start = hub.rect.x if on_left else hub.rect.right
+            end = child.rect.right if on_left else child.rect.x
+            out.lines.append({"kind": "link", "across": True,
+                              "points": [(start, line_y), (end, line_y)],
+                              "link": child.link, "parent": hub.id, "child": child.id})
+            ends = [child.downlink.get("port") if child.downlink else None,
+                    child.uplink.get("port") if child.uplink else None]
+            text = " ↔ ".join(str(p) for p in ends if p)
+            speed = child.link.get("speed") if child.link else None
+            if speed:
+                text = (text + "  ·  " if text else "") + speed_text(speed)
+            if text:
+                out.labels.append({"text": text, "x": min(start, end) + 8, "y": line_y - 6,
+                                   "max_width": abs(end - start) - 16,
+                                   "kind": "link", "child": child.id, "link": child.link})
         if not hub.children:
             return
         top = hub.rect.bottom
@@ -490,6 +592,12 @@ def route(lines, shift):
             continue
         top, child = shift.get(line.get("parent"), (0, 0)), shift.get(line.get("child"), (0, 0))
         (x0, y0), (x1, y1) = line["points"][0], line["points"][-1]
+        if line.get("across"):  # a cross-stage link between two headers: across, bent if need be
+            a, b = (x0 + top[0], y0 + top[1]), (x1 + child[0], y1 + child[1])
+            middle = (a[0] + b[0]) / 2
+            points = [a, b] if a[1] == b[1] else [a, (middle, a[1]), (middle, b[1]), b]
+            out.append(dict(line, points=points))
+            continue
         rail_y = y0 + top[1]
         if top == child:  # moved together (or not at all): as laid out
             points = [(x + top[0], y + top[1]) for x, y in line["points"]]

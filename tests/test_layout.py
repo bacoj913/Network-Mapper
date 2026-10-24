@@ -287,5 +287,45 @@ class AppWindowTest(unittest.TestCase):
             self.assertTrue(os.path.exists(picture.replace(".png", "-large.png")))
 
 
+class PaSystemLayoutTest(unittest.TestCase):
+    """The PA System view: FOH on top, stage right left and stage left right, the cross-stage
+    rack beside the one feeding it, and devices listed again under their secondary switch."""
+
+    def test_end_stage(self):
+        """FOH-DRIVE at the top; SR-AMP left of SL-AMP, level with it, joined straight across;
+        the delay rack below; nothing overlapping."""
+        from dante_mapper import demo, layout as L, topology
+        model = topology.network_model(topology.build(demo.raw_for("pa")), "primary")
+        lay = L.build(model, pa=True)
+        at = {h.data["name"]: h.rect for h in lay.hubs}
+        self.assertLess(at["FOH-DRIVE-PRI"].y, at["SL-AMP-PRI"].y)
+        self.assertEqual(at["SR-AMP-PRI"].y, at["SL-AMP-PRI"].y)
+        self.assertLess(at["SR-AMP-PRI"].right, at["SL-AMP-PRI"].x)
+        self.assertGreater(at["DELAY-RACK-PRI"].y, at["SL-AMP-PRI"].bottom)
+        across = [line for line in lay.lines if line.get("across")]
+        self.assertEqual(len(across), 1)
+        (x0, y0), (x1, y1) = across[0]["points"]
+        self.assertEqual(y0, y1)
+        self.assertEqual(L.check(lay), [])
+        # Dragged lower, the cross-stage bends to reach it.
+        sr = next(h.id for h in lay.hubs if h.data["name"] == "SR-AMP-PRI")
+        moved = L.build(model, pa=True, moved={sr: (0, 60)})
+        self.assertEqual(len(next(line for line in moved.lines
+                                  if line.get("across"))["points"]), 4)
+
+    def test_copies_and_tall_rows(self):
+        """A device listed again under another switch (keyed device@switch), and a tall row
+        for a device with a fanout label."""
+        from dante_mapper import demo, layout as L, topology
+        model = topology.build(demo.raw_for("pa"))
+        amp = next(d for d in model["devices"] if d["name"] == "LA12X SL 1")
+        sec = next(s["id"] for s in model["switches"] if s["name"] == "SL-AMP-SEC")
+        lay = L.build(model, pa=True, tall=[amp["id"]], copies=[(amp["id"], sec, False)])
+        self.assertEqual(lay.rows[amp["id"]].h, L.TALL_ROW_H)
+        copy = lay.rows["%s@%s" % (amp["id"], sec)]
+        self.assertEqual(copy.h, L.TALL_ROW_H)
+        self.assertIs(lay.row_hub["%s@%s" % (amp["id"], sec)].id, sec)
+
+
 if __name__ == "__main__":
     unittest.main()

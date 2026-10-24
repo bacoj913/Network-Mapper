@@ -4,15 +4,18 @@ A naming profile teaches Network Mapper how a company names its amplifiers, so t
 amplifier on the map shows its side (stage left or stage right), the colours of the cable it
 feeds, and the label on that cable's fanout ("BRN 3&4"), read from its Dante name. Network Mapper ships with no profile and knows no company's convention:
 the profile is a file the company keeps and gives to its staff. Without one, an amplifier's
-boxes can be set by hand in its Details panel.
+cable colours and label can be set by hand: in the PA System View, right-click it and choose
+**Set Cable Tape…**.
 
 ## Importing a profile
 
-1. Open **Settings → Colour Code**.
-2. Under **Naming Convention**, choose **Import Profile…** and select the file.
-3. Choose **OK**. Amplifiers whose names follow the convention are labelled at once.
+1. Choose **File → Import Naming Profile…** and select the file.
+2. Turn on **View → PA System View**. Amplifiers whose names follow the convention show their
+   cable colours and fanout labels at once.
 
-The profile is stored in this computer's settings. **Remove Profile** forgets it again.
+The profile is stored in this computer's settings. **File → Remove Naming Profile** forgets
+it again. Keep the file itself out of any shared repository: a folder named `private` in the
+Network Mapper folder is ignored by git for this purpose.
 
 ## Writing a profile
 
@@ -56,7 +59,7 @@ would be `RED/WHT 3&4`:
 | `spare` | `true` if names of this shape are spare or hot-spare amplifiers (shown in the spare colour, pink by default) |
 | `zones` | A name for each zone code, shown in the amplifier's tooltip |
 | `zone_colors` | The colour a zone adds after its cable number's colour (`{"SIDE": "white"}`: cable 1 of the side hang is brown/white) |
-| `left`, `right` | The side codes for left and right. Whether left means stage left or stage right is set in Settings → Colour Code ("L" and "R" in names are the audience's, by default) |
+| `left`, `right` | The side codes for left and right. "L" and "R" in names are the audience's: L is stage right |
 | `join` | Put between box numbers: with `&`, "3-4" is written "3&4" |
 | `about` | A note for the reader; ignored by the application |
 

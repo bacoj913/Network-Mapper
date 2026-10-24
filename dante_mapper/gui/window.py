@@ -34,8 +34,8 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QButtonGroup, QC
                                QPushButton, QSizePolicy, QStyle, QTabWidget, QTableView,
                                QTextBrowser, QToolBar, QToolButton, QVBoxLayout, QWidget)
 
-from .. import (__version__, engine, eventlog, exports, layout as L, logins, netif, nettools,
-                offline, pinger, report, roles, routes, topology, wan)
+from .. import (__version__, colorcode, engine, eventlog, exports, layout as L, logins, netif,
+                nettools, offline, pinger, report, roles, routes, topology, wan)
 from . import (bridgewindow, clockpage, connections, errorswindow, icons, logpage, mapview,
                offlinedialogs, routing, settingsdialog, sidebar, switches, theme, toolswindow)
 from .settingsdialog import SettingsDialog
@@ -635,6 +635,13 @@ class MainWindow(QMainWindow):
         self.act_find = a("Find Device…", self.find, QKeySequence.Find)
         self.act_zoom_in = a("Zoom In", lambda: self.view.zoom(1.25), QKeySequence.ZoomIn)
         self.act_zoom_out = a("Zoom Out", lambda: self.view.zoom(0.8), QKeySequence.ZoomOut)
+        # PA System View: the map laid out as a PA seen from FOH, in the AV colour code
+        # (switches' cable tape and side tags; amplifiers' cable colours and fanout labels).
+        self.act_pa = a("PA System View", self._redraw, "Ctrl+Shift+P", checkable=True,
+                        checked=self.settings.value("pa_view", False, type=bool))
+        self.act_import_profile = a("Import Naming Profile…", self.import_profile)
+        self.act_remove_profile = a("Remove Naming Profile", self.remove_profile)
+        self.load_naming_profile()
         # Audio Devices Only hides computers, printers, phones and the like (not network
         # equipment).
         self.act_audio = a("Audio Devices Only", self._audio_only, "Ctrl+Shift+A", checkable=True,
@@ -749,6 +756,9 @@ class MainWindow(QMainWindow):
         m.addAction(self.act_save_routing)
         m.addAction(self.act_load_routing)
         m.addSeparator()
+        m.addAction(self.act_import_profile)
+        m.addAction(self.act_remove_profile)
+        m.addSeparator()
         export = m.addMenu("Export")
         for name in exports.TABLES:
             export.addAction(self.export_actions[name])
@@ -823,6 +833,7 @@ class MainWindow(QMainWindow):
         m.addSeparator()
         # What the map shows.
         m.addAction(self.act_audio)  # (ISP / WAN is in Settings → Map)
+        m.addAction(self.act_pa)
         overlays = m.addMenu("Map Overlays")
         for act in (self.act_ports, self.act_traffic, self.act_load, self.act_ping,
                     self.act_cable, self.act_labels):
@@ -1590,15 +1601,17 @@ class MainWindow(QMainWindow):
         Labels and the window's shape); `fit` zooms it to fit afterwards."""
         self.settings.setValue("audio_only", self.act_audio.isChecked())
         self.settings.setValue("show_link_labels", self.act_labels.isChecked())
+        self.settings.setValue("pa_view", self.act_pa.isChecked())
         aspect = self.view.aspect()
         view = self._network_switch()
         moved = self.moved()
         self.act_reset_moved.setEnabled(bool(moved))
+        pa = self._pa_codes() if self.act_pa.isChecked() and self.model else None
         self.view.map.show_model(self._with_internet(self._grouped(
                                      topology.network_model(self.model, view))),
                                  self.colors, show_other=not self.act_audio.isChecked(),
                                  show_labels=self.act_labels.isChecked(), aspect=aspect,
-                                 moved=moved)
+                                 moved=moved, pa=pa)
         self.view.laid_out_for = aspect
         self._apply_overlays()  # traffic, load and cables onto the newly drawn map
         if self.prefs.get("card_width") == "fit" and self._fit_cards():
@@ -1606,13 +1619,179 @@ class MainWindow(QMainWindow):
                                          topology.network_model(self.model, view))),
                                      self.colors, show_other=not self.act_audio.isChecked(),
                                      show_labels=self.act_labels.isChecked(), aspect=aspect,
-                                     moved=moved)
+                                     moved=moved, pa=pa)
             self._apply_overlays()
         self.view.make_room()  # the map may have changed size
         if fit or self.view.auto_fit:  # a new map, or one kept zoomed to fit: fit it again
             QTimer.singleShot(0, self.view.show_start)
         if self.selected:
             self._highlight()
+
+    # -- PA System View: the colour code ------------------------------------------------------
+
+    def colour_rules(self):
+        """The colour code's rules: the defaults, with what Settings has saved over them."""
+        try:
+            saved = json.loads(self.settings.value("colour_code", "") or "{}")
+        except ValueError:
+            saved = {}
+        return colorcode.merged(saved if isinstance(saved, dict) else {})
+
+    def load_naming_profile(self):
+        """The imported naming profile (Import Naming Profile…), or None."""
+        data = self.settings.value("naming_profile", "") or ""
+        try:
+            self.naming_profile = colorcode.load_profile(data) if data else None
+        except ValueError:
+            self.naming_profile = None
+        self.act_remove_profile.setEnabled(self.naming_profile is not None)
+        return self.naming_profile
+
+    def import_profile(self):
+        """File → Import Naming Profile…: a company's naming convention for its amplifiers
+        (a JSON file, see docs/naming-profiles.md), kept in this computer's settings."""
+        path, _ = QFileDialog.getOpenFileName(self, "Import Naming Profile", "",
+                                              "Naming profile (*.json);;All files (*)")
+        if not path:
+            return
+        try:
+            with open(path, encoding="utf-8") as f:
+                data = f.read()
+            profile = colorcode.load_profile(data)
+        except (OSError, ValueError) as err:
+            QMessageBox.warning(self, "Import Naming Profile", str(err))
+            return
+        self.settings.setValue("naming_profile", data)
+        self.load_naming_profile()
+        self.log_page.add([eventlog.entry("info", "Settings", "Naming profile imported: %s" % (
+            profile.get("name") or os.path.basename(path)))])
+        if self.model:
+            self._redraw()
+
+    def remove_profile(self):
+        """File → Remove Naming Profile: forget the imported naming convention."""
+        self.settings.remove("naming_profile")
+        self.load_naming_profile()
+        self.log_page.add([eventlog.entry("info", "Settings", "Naming profile removed")])
+        if self.model:
+            self._redraw()
+
+    def _amp_tapes(self):
+        """The cable colours set by hand (Set Cable Tape…): {amplifier MAC: {"tape": [colour
+        names], "label"}}."""
+        try:
+            saved = json.loads(self.settings.value("amp_tapes", "") or "{}")
+        except ValueError:
+            saved = {}
+        return saved if isinstance(saved, dict) else {}
+
+    def _pa_codes(self):
+        """The PA System view's colour code for the map: {"switches": {switch id: {"tape":
+        [colours], "side", "side_color", "text"}}, "amps": {device id: {"tape", "label",
+        "hand", "spare_color"}}}, the colours as drawn (hex). An amplifier's comes from the
+        colours set by hand, else its name read with the naming profile."""
+        rules = self.colour_rules()
+
+        def hex_of(name):
+            """A colour name as drawn."""
+            return colorcode.hex_of(name, rules)
+        switches = {}
+        for switch_id, code in colorcode.assign(self.model, rules).items():
+            switches[switch_id] = {
+                "tape": [hex_of(c) for c in (code["base"], code["stripe"]) if c],
+                "side": code["side"],
+                "side_color": hex_of(code["side_color"]) if code["side_color"] else None,
+                "text": code["text"]}
+        by_hand = self._amp_tapes()
+        amps = {}
+        for d in self.model["devices"]:
+            # Any audio device: the naming profile says which names are amplifiers'.
+            if d["kind"] not in topology.AUDIO_KINDS:
+                continue
+            if d["kind"] == "amplifier" or (d.get("role") or "").lower() == "amplifier":
+                amps[d["id"]] = {"amp": True}  # (no cable colours: a grey stripe)
+            hand = next((by_hand[m] for m in d.get("macs") or [] if m in by_hand), None)
+            if hand:
+                amps[d["id"]] = {"tape": [hex_of(c) for c in hand.get("tape") or []],
+                                 "label": hand.get("label") or "", "hand": True,
+                                 "spare_color": None, "amp": True}
+                continue
+            read = colorcode.amp_label(d.get("original_name") or d["name"],
+                                       self.naming_profile, rules)
+            if read and (read["tape"] or read["label"] != d["name"]):
+                amps[d["id"]] = {"tape": [hex_of(c) for c in read["tape"]],
+                                 "label": read["label"], "hand": False,
+                                 "spare_color": hex_of(read["spare_color"])
+                                 if read["spare_color"] else None, "amp": True}
+        return {"switches": switches, "amps": amps, "copies": self._pa_copies()}
+
+    def _pa_copies(self):
+        """PA System, both networks: each device on both is listed under its secondary switch
+        too; one on the primary only, in a rack whose secondary switch has the others, is
+        listed there greyed, as missing. [(device id, switch id, missing)]."""
+        if self._network_switch() != "both" or not topology.has_secondary(self.model):
+            return []
+        names = {s["id"]: s["name"] for s in self.model["switches"]}
+        twins = {}  # primary switch id → its secondary twin's (by name: -PRI → -SEC)
+        by_name = {n.upper(): i for i, n in names.items()}
+        for i, n in names.items():
+            twin = by_name.get(re.sub(r"PRI(MARY)?\b", lambda m: "SEC" if m.group(0) ==
+                                      "PRI" else "SECONDARY", n.upper()))
+            if twin and twin != i:
+                twins[i] = twin
+        copies, on_twin = [], set()
+        for d in self.model["devices"]:
+            atts = [a for a in d["attachments"] if a["switch"] in names]
+            first = next((a for a in atts if a.get("network") != "secondary"), None)
+            for a in atts:
+                if a is not first and a.get("network") == "secondary":
+                    copies.append((d["id"], a["switch"], False))
+                    on_twin.add(a["switch"])
+        for d in self.model["devices"]:
+            atts = [a for a in d["attachments"] if a["switch"] in names]
+            if len(atts) == 1 and atts[0].get("network") != "secondary" and \
+                    twins.get(atts[0]["switch"]) in on_twin:
+                copies.append((d["id"], twins[atts[0]["switch"]], True))
+        return copies
+
+    def set_cable_tape(self, device_id):
+        """Set Cable Tape…: an amplifier's cable colours and fanout label, by hand (for one
+        whose name does not follow the naming profile, such as a Milan amplifier). Kept by its
+        MAC address; clearing the first colour forgets them."""
+        d = self._device(device_id)
+        if not d or not d.get("macs"):
+            return
+        tapes = self._amp_tapes()
+        mine = next((tapes[m] for m in d["macs"] if m in tapes), {})
+        names = ["(none)"] + [c.capitalize() for c in colorcode.RESISTOR] + ["Pink"]
+        current = (mine.get("tape") or [None, None]) + [None]
+        first, ok = QInputDialog.getItem(
+            self, "Set Cable Tape", "%s: cable colour" % d["name"], names,
+            names.index(current[0].capitalize()) if current[0] else 0, False)
+        if not ok:
+            return
+        if first == "(none)":
+            for m in d["macs"]:
+                tapes.pop(m, None)
+        else:
+            second, ok = QInputDialog.getItem(
+                self, "Set Cable Tape", "%s: second colour" % d["name"], names,
+                names.index(current[1].capitalize()) if current[1] else 0, False)
+            if not ok:
+                return
+            tape = [first.lower()] + ([second.lower()] if second != "(none)" else [])
+            suggested = mine.get("label") or "/".join(colorcode.ABBREVIATIONS[c] for c in tape)
+            label, ok = QInputDialog.getText(
+                self, "Set Cable Tape", "%s: fanout label (for example BRN 1&2)" % d["name"],
+                text=suggested)
+            if not ok:
+                return
+            for m in d["macs"]:
+                tapes.pop(m, None)
+            tapes[d["macs"][0]] = {"tape": tape, "label": label.strip()}
+        self.settings.setValue("amp_tapes", json.dumps(tapes))
+        if self.model:
+            self._redraw()
 
     def _fill_devices(self):
         """Fill the Devices table from the map: a row per device shown, its problems in the
@@ -2422,6 +2601,8 @@ class MainWindow(QMainWindow):
         menu = QMenu(self)
         # Its name, and its front panel.
         menu.addAction("Rename…", lambda: self.rename(device_id))
+        if d["kind"] in topology.AUDIO_KINDS and self.act_pa.isChecked():
+            menu.addAction("Set Cable Tape…", lambda: self.set_cable_tape(device_id))
         if d.get("original_name"):
             menu.addAction("Restore Name “%s”" % d["original_name"], lambda: self.set_label(d, ""))
         flash = menu.addAction("Flash Front Panel", self.flash)

@@ -231,8 +231,7 @@ def assign(model, rules=DEFAULTS):
         order, seen = [], set()
         while len(seen) < len(members):  # each separate tree, from its own first switch
             rest = [s for s in members if s["id"] not in seen]
-            first = next((s for s in rest if _has((s.get("name") or "").upper(),
-                                                  "FOH", "DRIVE")), None) or \
+            first = next((s for s in rest if is_foh(s.get("name"))), None) or \
                 max(rest, key=lambda s: (len(links.get(s["id"], ())), -members.index(s)))
             level = [first["id"]]
             seen.add(first["id"])
@@ -250,7 +249,7 @@ def assign(model, rules=DEFAULTS):
             side = side_of(name, rules)
             if name.upper() in by_hand:
                 stripe = by_hand[name.upper()] or None
-            elif side and side[0] in ("SL", "SR") and _has(name.upper(), "AMP", "RACK"):
+            elif side and side[0] in ("SL", "SR") and is_rack(name):
                 stripe = side[1]  # the amp racks at the ends of the cross-stage
             elif side and side[0] not in ("SL", "SR"):
                 stripe = side[1]  # a zone in the round
@@ -264,6 +263,16 @@ def assign(model, rules=DEFAULTS):
                 "side": side[0] if side else None, "side_color": side[1] if side else None,
                 "text": " / ".join(c.capitalize() for c in (base, stripe) if c)}
     return out
+
+
+def is_rack(name):
+    """Whether a switch's name says it is in an amp rack."""
+    return _has((name or "").upper(), "AMP", "AMPS", "RACK")
+
+
+def is_foh(name):
+    """Whether a switch's name says it is at FOH or in the drive rack."""
+    return _has((name or "").upper(), "FOH", "DRIVE", "DRV")
 
 
 def hex_of(name, rules=DEFAULTS):

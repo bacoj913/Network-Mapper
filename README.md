@@ -196,8 +196,8 @@ Details**, or the Map Only workspace), the selection is shown in a small Details
   messages) and, on a Mac, Set Up / Remove Milan / AVB Access.
 - **Network Tools**: Ping, Traceroute, Look Up Name, Trace Path. See
   [Network Tools](#network-tools).
-- **View**: the pages; Network (Primary / Secondary / Both); zoom; Audio Devices Only and Map
-  Overlays; the panels, the Errors window, the Dante ↔ Milan Bridge and Show Toolbar; full
+- **View**: the pages; Network (Primary / Secondary / Both); zoom; Audio Devices Only, PA
+  System View and Map Overlays; the panels, the Errors window, the Dante ↔ Milan Bridge and Show Toolbar; full
   screen. The application's appearance (theme, colours, text size) is set in **Settings →
   Appearance**.
 - **Workspace**: your saved layouts. See [Workspaces](#workspaces).
@@ -217,6 +217,18 @@ Details**, or the Map Only workspace), the selection is shown in a small Details
 - **Audio Devices Only** (toolbar, View menu, ⇧⌘A (macOS) / Ctrl+Shift+A (Windows)) shows only
   the audio devices and the network's own equipment (routers, access points, switches). It
   hides computers, printers, phones and other devices on the map, in Devices and in Find.
+- **PA System View** (View menu, ⇧⌘P (macOS) / Ctrl+Shift+P (Windows)) lays the map out as a
+  PA seen from FOH, in the AV industry colour code. The FOH or drive rack is at the top, stage
+  right on the left and stage left on the right, and an amp rack fed across the stage sits
+  beside the one feeding it. Each switch carries a piece of cable tape in its header (primary
+  brown, secondary red; an amp rack's second colour is its side's, blue for stage left and red
+  for stage right; a zone's in the round is the zone's) and its side tag. Each amplifier's row
+  edge shows the colours of the cable it feeds, with the fanout label under its name
+  ("BRN 1&2"), read from its name with your company's naming profile (**File → Import Naming
+  Profile…**, see [docs/naming-profiles.md](docs/naming-profiles.md)) or set by hand
+  (right-click → **Set Cable Tape…**). With **Both** networks shown, every amplifier is listed
+  under its secondary switch too, and one missing from the secondary network is shown there
+  greyed, marked *missing*. Other devices keep their usual rows.
 - **Tables sort naturally**: numbers are sorted as numbers, so IP addresses, ports and names
   such as "AMP-2" and "AMP-10" appear in the correct order.
 - **The application retains all settings and state** between sessions.
@@ -831,6 +843,7 @@ for handover or to keep with a show file:
 | Zoom to Fit | ⌘0 | Ctrl+0 |
 | Zoom in / out | ⌘+ / ⌘− | Ctrl++ / Ctrl+− |
 | Audio Devices Only | ⇧⌘A | Ctrl+Shift+A |
+| PA System View | ⇧⌘P | Ctrl+Shift+P |
 | ISP node | ⇧⌘I | Ctrl+Shift+I |
 | Sidebar | ⌃⌘S | Ctrl+Alt+S |
 | Errors window | ⇧⌘E | Ctrl+Shift+E |
