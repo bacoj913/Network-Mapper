@@ -1,8 +1,8 @@
 # Naming profiles
 
 A naming profile teaches Network Mapper how a company names its amplifiers, so that each
-amplifier on the map shows its side (stage left or stage right) and the boxes it drives, read
-from its Dante name. Network Mapper ships with no profile and knows no company's convention:
+amplifier on the map shows its side (stage left or stage right), the colours of the cable it
+feeds, and the label on that cable's fanout ("BRN 3&4"), read from its Dante name. Network Mapper ships with no profile and knows no company's convention:
 the profile is a file the company keeps and gives to its staff. Without one, an amplifier's
 boxes can be set by hand in its Details panel.
 
@@ -17,25 +17,30 @@ The profile is stored in this computer's settings. **Remove Profile** forgets it
 ## Writing a profile
 
 A profile is a JSON file. This example describes a made-up convention in which an amplifier
-named `MAIN.L.2.3-4` drives boxes 3 and 4 on cable 2 of the main left hang:
+named `MAIN.L.2.3-4` drives boxes 3 and 4 on cable 2 of the main left hang. Cable 2 is red
+(cables are numbered in the resistor code: 1 brown, 2 red, 3 orange, ...), so the amplifier
+is shown with red tape and the label `RED 3&4`; on the side hang, whose zone adds white, it
+would be `RED/WHT 3&4`:
 
 ```json
 {
   "name": "Example convention",
   "zones": {"MAIN": "Main", "SIDE": "Side", "SUB": "Sub", "SPARE": "Spare"},
+  "zone_colors": {"SIDE": "white"},
   "left": ["L"],
   "right": ["R"],
   "join": "&",
   "shapes": [
-    {"about": "A hang: MAIN.L.2.3-4 → MAIN L2 3&4",
+    {"about": "A hang: MAIN.L.2.3-4 → RED 3&4",
      "pattern": "^(?P<zone>MAIN|SIDE)\\.(?P<side>[LR])\\.(?P<cable>\\d+)\\.(?P<boxes>\\d+-\\d+)$",
-     "label": "{zone} {side}{cable} {boxes}"},
-    {"about": "Subs: SUB.L.FLOWN → SUB L FLOWN",
-     "pattern": "^(?P<zone>SUB)\\.(?P<side>[LR])\\.(?P<boxes>FLOWN|GROUND)$",
-     "label": "{zone} {side} {boxes}"},
-    {"about": "A spare: SPARE.L → SPARE L",
+     "label": "{tape} {boxes}"},
+    {"about": "Flown subs, forward and reverse cables: SUB.L.FLOWN → Flown Sub",
+     "pattern": "^(?P<zone>SUB)\\.(?P<side>[LR])\\.FLOWN$",
+     "label": "Flown Sub",
+     "tape": ["brown", "red"]},
+    {"about": "A spare: SPARE.L → Spare",
      "pattern": "^(?P<zone>SPARE)\\.(?P<side>[LR])$",
-     "label": "{zone} {side}",
+     "label": "Spare",
      "spare": true}
   ]
 }
@@ -46,9 +51,11 @@ named `MAIN.L.2.3-4` drives boxes 3 and 4 on cable 2 of the main left hang:
 | `name` | The profile's name, shown in Settings |
 | `shapes` | The shapes an amplifier name can take, tried in order; the first that fits is used |
 | `pattern` | A regular expression for one shape (names are compared in upper case). Its named parts: `zone`, `side`, `cable` and `boxes`, each optional |
-| `label` | How the label is written, from those parts, for example `{zone} {side}{cable} {boxes}` |
+| `label` | How the label is written, from those parts and `{tape}` (the cable's colours as written on a label: `BRN`, `RED/WHT`), for example `{tape} {boxes}` |
+| `tape` | The cable's colours, for a shape whose name has no cable number (for example `["brown", "red"]`) |
 | `spare` | `true` if names of this shape are spare or hot-spare amplifiers (shown in the spare colour, pink by default) |
 | `zones` | A name for each zone code, shown in the amplifier's tooltip |
+| `zone_colors` | The colour a zone adds after its cable number's colour (`{"SIDE": "white"}`: cable 1 of the side hang is brown/white) |
 | `left`, `right` | The side codes for left and right. Whether left means stage left or stage right is set in Settings → Colour Code ("L" and "R" in names are the audience's, by default) |
 | `join` | Put between box numbers: with `&`, "3-4" is written "3&4" |
 | `about` | A note for the reader; ignored by the application |

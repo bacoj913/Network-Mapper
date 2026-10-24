@@ -30,17 +30,38 @@ def system():
 
 
 class ColourCodeTest(unittest.TestCase):
-    """Switches coloured by network and by their order along the signal path."""
+    """Switches coloured by network, side or zone, and order along the signal path."""
 
-    def test_along_the_signal_path(self):
-        """FOH first (its colour alone), then the stage left amp rack (white), the stage right
-        amp rack across the stage (grey), then the hang (violet); secondary the same in red."""
+    def test_racks_hangs_and_foh(self):
+        """FOH its network colour alone; the amp racks at the ends of the cross-stage their
+        side's colour (stage left blue, stage right red); the hang the next colour along the
+        signal path (white); secondary the same on red."""
         colours = colorcode.assign(system())
         self.assertEqual({k: v["text"] for k, v in colours.items()}, {
-            "f": "Brown", "l": "Brown / White", "r": "Brown / Grey", "h": "Brown / Violet",
-            "fs": "Red", "ls": "Red / White", "rs": "Red / Grey", "hs": "Red / Violet"})
+            "f": "Brown", "l": "Brown / Blue", "r": "Brown / Red", "h": "Brown / White",
+            "fs": "Red", "ls": "Red / Blue", "rs": "Red / Red", "hs": "Red / White"})
         self.assertEqual((colours["l"]["side"], colours["r"]["side"], colours["h"]["side"]),
                          ("SL", "SR", "SL"))  # MAIN-R: the audience's right, stage left
+
+    def test_in_the_round(self):
+        """Each zone's switch takes the zone's colour (clockwise in resistor order)."""
+        model = {"switches": [{"id": i, "name": n, "network": "primary"} for i, n in
+                              [("f", "FOH-PRI"), ("1", "Z1-HANG-PRI"), ("2", "Z2-HANG-PRI"),
+                               ("3", "Z3-HANG-PRI")]],
+                 "links": [{"a": {"switch": "f"}, "b": {"switch": z}} for z in "123"]}
+        colours = colorcode.assign(model)
+        self.assertEqual([colours[z]["text"] for z in "f123"],
+                         ["Brown", "Brown / Brown", "Brown / Red", "Brown / Orange"])
+
+    def test_second_colour_by_hand(self):
+        """A second colour set by hand (by switch name) wins; "" sets none."""
+        model = system()
+        model["switches"].append({"id": "d", "name": "DELAY-RACK-PRI", "network": "primary"})
+        model["links"].append({"a": {"switch": "l"}, "b": {"switch": "d"}})
+        rules = colorcode.merged({"switch_colors": {"delay-rack-pri": "green", "SL-AMP-PRI": ""}})
+        colours = colorcode.assign(model, rules)
+        self.assertEqual(colours["d"]["text"], "Brown / Green")
+        self.assertEqual(colours["l"]["text"], "Brown")
 
     def test_network_from_the_name_when_unknown(self):
         """Without a known network, PRI / SEC in the name decides."""
@@ -95,10 +116,34 @@ class ColourCodeTest(unittest.TestCase):
         self.assertFalse(colorcode.amp_label("HANG.L.1-2", profile)["spare"])
         self.assertIsNone(colorcode.amp_label("HANG.L", profile))
 
+    def test_cable_tape_and_fanout_label(self):
+        """The cable's colours: its number in the resistor code, then the zone's own colour
+        (a made-up convention, MAIN and SIDE, SIDE adding white); the label written with
+        them; colours a shape lists itself; spares pink."""
+        profile = colorcode.load_profile(json.dumps({
+            "zone_colors": {"SIDE": "white"},
+            "shapes": [
+                {"pattern": r"^(?P<zone>MAIN|SIDE)\.(?P<side>[LR])(?P<cable>\d+)\."
+                            r"(?P<boxes>\d+-\d+)$", "label": "{tape} {boxes}"},
+                {"pattern": r"^SUB\.(?P<side>[LR])\.AIR$", "label": "Flown Sub",
+                 "tape": ["brown", "red"]},
+                {"pattern": r"^HOT\.(?P<side>[LR])$", "label": "Hot Spare", "spare": True}]}))
+        label = colorcode.amp_label
+        main = label("MAIN.L1.1-2", profile)
+        self.assertEqual((main["label"], main["tape"]), ("BRN 1&2", ["brown"]))
+        self.assertEqual(label("MAIN.L2.1-2", profile)["label"], "RED 1&2")
+        side = label("SIDE.L1.3-4", profile)
+        self.assertEqual((side["label"], side["tape"]), ("BRN/WHT 3&4", ["brown", "white"]))
+        sub = label("SUB.R.AIR", profile)
+        self.assertEqual((sub["label"], sub["tape"]), ("Flown Sub", ["brown", "red"]))
+        hot = label("HOT.L", profile)
+        self.assertEqual((hot["label"], hot["tape"], hot["spare"]), ("Hot Spare", ["pink"], True))
+
     def test_not_a_profile(self):
         """A file that is not a naming profile is refused with a reason."""
         for bad in ("not json", "{}", '{"pattern": "(unclosed"}', '{"pattern": "x", "zones": 3}',
-                    '{"shapes": []}', '{"shapes": [{"label": "no pattern"}]}'):
+                    '{"shapes": []}', '{"shapes": [{"label": "no pattern"}]}',
+                    '{"pattern": "x", "zone_colors": []}'):
             with self.assertRaises(ValueError):
                 colorcode.load_profile(bad)
 
@@ -111,7 +156,8 @@ class ColourCodeTest(unittest.TestCase):
         self.assertEqual(rules["palette"]["red"], colorcode.PALETTE["red"])
         self.assertNotIn("bogus", rules)
         colours = colorcode.assign(system(), rules)
-        self.assertEqual(colours["l"]["text"], "Orange / Yellow")
+        self.assertEqual(colours["l"]["text"], "Orange / Blue")
+        self.assertEqual(colours["h"]["text"], "Orange / Yellow")
 
 
 if __name__ == "__main__":
