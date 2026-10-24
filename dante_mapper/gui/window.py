@@ -1011,7 +1011,7 @@ class MainWindow(QMainWindow):
         self.view.buttons.setStyleSheet(
             "QFrame#zoom { border: 1px solid %(border)s; border-radius: 6px;"
             " background: %(panel)s; }"
-            "QToolButton { border: none; color: %(text)s; padding: 2px 8px; }"
+            "QToolButton { border: none; color: %(text)s; padding: 0; }"
             "QToolButton:hover { background: %(row_hover)s; border-radius: 4px; }" % c)
         for dock in (self.status_dock, self.details_dock):
             dock.titleBarWidget().setStyleSheet(

@@ -21,6 +21,25 @@
       "justMyCode": true
     },
     {
+      "name": "Network Mapper: demo PA system (L-Acoustics)",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "dante_mapper",
+      "args": ["--demo", "pa"],
+      "cwd": "${workspaceFolder}",
+      "justMyCode": true
+    },
+    {
+      // Needs private/company-demo.json (not in the repository; see private/README.txt).
+      "name": "Network Mapper: demo PA system (company, private)",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "dante_mapper",
+      "args": ["--demo", "${workspaceFolder}/private/company-demo.json"],
+      "cwd": "${workspaceFolder}",
+      "justMyCode": true
+    },
+    {
       "name": "Network Mapper: choose a network card",
       "type": "debugpy",
       "request": "launch",

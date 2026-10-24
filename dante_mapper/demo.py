@@ -15,6 +15,7 @@ import functools
 import time
 
 from .arc import SUBSCRIPTION_STATUS
+from .switchconfig import optic
 
 SELF_MAC = "a4:83:e7:00:00:99"
 SELF_MAC_2 = "a4:83:e7:00:01:99"  # this computer's second interface, on the secondary network
@@ -154,6 +155,14 @@ def _config(switch, model, access, trunk, querier, poe):
         {"kind": "optic_rx", "name": "SFP 1 Rx Power",
          "value": -15.8 if switch["name"] == "SW-STAGE" else -6.2, "unit": "dBm", "ok": True},
     ]}
+    # The one-fibre link between FOH and the stage: a bidirectional pair, blue at FOH (sends
+    # 1310 nm) and yellow at the stage (sends 1550 nm).
+    if switch["name"] in ("SW-FOH", "SW-STAGE"):
+        text = "1000BASE-BX10-U SFP 1310nm" if switch["name"] == "SW-FOH" else \
+            "1000BASE-BX10-D SFP 1550nm"
+        found = optic(text)
+        found.update(name="SFP 1", text=text)
+        switch["health"]["optics"] = [found]
 
 
 def _counters(listeners, redundant, **errors):

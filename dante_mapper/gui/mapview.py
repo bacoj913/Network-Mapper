@@ -857,8 +857,8 @@ class MapView(QGraphicsView):
         self.buttons.setObjectName("zoomButtons")
         self.buttons.setObjectName("zoom")  # (the name the style sheet uses)
         row = QHBoxLayout(self.buttons)
-        row.setContentsMargins(4, 4, 4, 4)
-        row.setSpacing(2)
+        row.setContentsMargins(2, 2, 2, 2)
+        row.setSpacing(0)
         self.zoom_buttons = {}  # icon name -> button (the window draws the icons in its theme)
         for icon, tip, slot in (("minus", "Zoom Out (Ctrl/⌘ −)", lambda: self.zoom(0.8)),
                                 ("plus", "Zoom In (Ctrl/⌘ +)", lambda: self.zoom(1.25)),
@@ -868,8 +868,8 @@ class MapView(QGraphicsView):
             button.setAccessibleName(tip.split(" (")[0].split(":")[0])
             button.setAutoRaise(True)
             button.setFocusPolicy(Qt.NoFocus)
-            button.setFixedSize(30, 26)
-            button.setIconSize(QSize(18, 18))
+            button.setFixedSize(26, 22)
+            button.setIconSize(QSize(16, 16))
             button.clicked.connect(slot)
             row.addWidget(button)
             self.zoom_buttons[icon] = button

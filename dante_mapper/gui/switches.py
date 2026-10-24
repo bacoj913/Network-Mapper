@@ -17,7 +17,7 @@ from PySide6.QtGui import (QColor, QFont, QFontMetrics, QPainter, QPen, QStandar
 from PySide6.QtWidgets import (QAbstractItemView, QAbstractScrollArea, QComboBox, QFrame,
                                QHBoxLayout, QLabel, QScrollArea, QVBoxLayout, QWidget)
 
-from .. import layout as L, topology
+from .. import colorcode, layout as L, topology
 from . import theme
 from .widgets import EmptyState, Segmented, empty_model
 
@@ -556,6 +556,16 @@ class SwitchesPage(QWidget):
             "  ·  ".join(parts) if parts else
             "<span style='color:%s'>%s reports no CPU or uptime over SNMP.</span>" % (
                 muted, sw["name"].replace("<", "&lt;")))
+        # Its SFP modules: type, wavelength and the colour of their latch.
+        for found in health.get("optics") or []:
+            text = "%d nm %s%s" % (found["wavelength"], found["fibre"],
+                                   " (one-fibre BiDi)" if found.get("bidi") else "")
+            values = [_Item(found.get("name") or "SFP"), _Item("SFP module"),
+                      _Item(text, found["wavelength"]), _Item(found["colour"].capitalize())]
+            values[3].setIcon(_dot(colorcode.PALETTE.get(found["colour"], "#888888")))
+            values[3].setToolTip("The usual latch colour for %d nm. As the switch describes "
+                                 "the module: %s" % (found["wavelength"], found.get("text", "")))
+            self.health_model.appendRow(values)
         for reading in health.get("sensors") or []:
             kind = reading["kind"]
             unit = reading.get("unit") or ""
@@ -583,7 +593,7 @@ class SwitchesPage(QWidget):
                     values[3].setToolTip(limit)
                 values[0].setIcon(_dot(theme.STATUS[severity]))
             self.health_model.appendRow(values)
-        if not health.get("sensors"):
+        if not health.get("sensors") and not health.get("optics"):
             self.health_table.hide()
         else:
             self.health_table.show()

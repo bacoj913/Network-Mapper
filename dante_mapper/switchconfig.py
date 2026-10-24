@@ -12,6 +12,7 @@ Standard MIBs, for any managed switch:
     IF-MIB           (Statistics) each port's unicast, multicast and broadcast packets in and
                      out, discards and errors
     HOST-RESOURCES   (Health) CPU load
+    ENTITY-MIB       (Health) each SFP module's type and wavelength, hence its colour
     ENTITY-SENSOR    (Health) temperatures, fans, SFP optics' transmit and receive power,
                      voltages, as the switch names them
 
@@ -26,6 +27,7 @@ Netgear's FASTPATH MIBs (M4250, M4300 and other Netgear managed switches), enter
 Everything is read-only. If a switch does not support a table, that part is omitted.
 """
 
+import re
 import socket
 
 # Standard MIB OIDs (those ending in .0 are single values; the others are table columns).
@@ -58,6 +60,7 @@ STAT_TABLES = (
 )
 HR_PROCESSOR_LOAD = "1.3.6.1.2.1.25.3.3.1.2"  # % per processor
 ENT_PHYSICAL_NAME = "1.3.6.1.2.1.47.1.1.1.1.7"
+ENT_PHYSICAL_DESCR = "1.3.6.1.2.1.47.1.1.1.1.2"
 SENSOR_TYPE = "1.3.6.1.2.1.99.1.1.1.1"  # celsius(8) rpm(10) voltsDC(4) watts(6) …
 SENSOR_SCALE = "1.3.6.1.2.1.99.1.1.1.2"  # milli(8) units(9) kilo(10) …
 SENSOR_PRECISION = "1.3.6.1.2.1.99.1.1.1.3"
@@ -126,6 +129,51 @@ def _text(value):
     if isinstance(value, bytes):
         return value.decode("utf-8", "replace").strip("\x00 ").strip()
     return "" if value is None else str(value)
+
+
+# The colour of an SFP module's latch, from the wavelength it transmits on: single-mode 1310 nm
+# blue and 1550 nm yellow (a bidirectional pair is one of each: 1310 nm out on one end, 1490 or
+# 1550 nm on the other); multimode 850 nm black; CWDM modules their own colour per wavelength.
+CWDM_COLOURS = {1470: "grey", 1490: "violet", 1510: "blue", 1530: "green", 1550: "yellow",
+                1570: "orange", 1590: "red", 1610: "brown"}
+OPTIC_WORDS = re.compile(r"SFP|XFP|QSFP|GBIC|TRANSCEIVER|\bBX|\d{3,4} ?NM|\b(?:1000|10G)BASE-"
+                         r"|\b(?:SX|LX|LH|ZX|SR|LR|ER)\b")
+
+
+def optic(text):
+    """What an SFP module's description says about it ("1000BASE-BX10-U SFP 1310nm"):
+    {"wavelength": nm it transmits on, "fibre": "single-mode" / "multimode", "colour",
+    "bidi": True for a one-fibre bidirectional module}, or None if `text` names no optic or no
+    wavelength can be told from it."""
+    up = (text or "").upper()
+    if not OPTIC_WORDS.search(up):
+        return None
+    bidi = bool(re.search(r"\bBX|BIDI|\bTX ?\d{4}", up))
+    tx = re.search(r"\bTX ?[:=]? ?(\d{4})", up)
+    nm = re.search(r"(\d{3,4}) ?NM", up)
+    if tx:
+        wavelength = int(tx.group(1))
+    elif re.search(r"\bBX\d*-?U\b", up):
+        wavelength = 1310  # upstream end: sends 1310 nm
+    elif re.search(r"\bBX\d*-?D\b", up):
+        wavelength = int(nm.group(1)) if nm and nm.group(1) != "1310" else 1550
+    elif nm:
+        wavelength = int(nm.group(1))
+    elif re.search(r"\b(?:SX|SR)\b", up):
+        wavelength = 850
+    elif re.search(r"\b(?:LX|LH|LR)\b", up):
+        wavelength = 1310
+    elif re.search(r"\b(?:ZX|ER)\b", up):
+        wavelength = 1550
+    else:
+        return None
+    if wavelength < 1000:
+        fibre, colour = "multimode", "black"
+    elif "CWDM" in up and wavelength in CWDM_COLOURS:
+        fibre, colour = "single-mode", CWDM_COLOURS[wavelength]
+    else:
+        fibre, colour = "single-mode", "blue" if wavelength < 1400 else "yellow"
+    return {"wavelength": wavelength, "fibre": fibre, "colour": colour, "bidi": bidi}
 
 
 def sensor(kind_code, scale, precision, value, units="", name=""):
@@ -305,6 +353,19 @@ def read(client, switch, bridge_to_if, safe_walk):
                 sensors.append(reading)
         if sensors:
             health["sensors"] = sensors
+    # SFP modules, as the switch describes them: type and wavelength, hence their colour.
+    descrs = by_index(safe_walk(ENT_PHYSICAL_DESCR))
+    models = by_index(safe_walk(ENT_MODEL_NAME))
+    names = by_index(safe_walk(ENT_PHYSICAL_NAME)) if descrs else {}
+    optics = []
+    for index in sorted(descrs):
+        text = " ".join(t for t in (_text(descrs.get(index)), _text(models.get(index))) if t)
+        found = optic(text)
+        if found:
+            found.update(name=_text(names.get(index)) or "SFP %d" % index, text=text)
+            optics.append(found)
+    if optics:
+        health["optics"] = optics
     if health:
         switch["health"] = health
 

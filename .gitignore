@@ -6,3 +6,6 @@ __pycache__/
 build/
 dist/
 .venv/
+
+# Company-confidential files (naming profile, company demo): kept here, never committed.
+private/
