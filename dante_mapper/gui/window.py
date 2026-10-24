@@ -242,7 +242,8 @@ def device_text(device, switch_names):
 # Everything else (appearance, panels, overlays, filters, scan settings, the Log) returns to
 # its default.
 KEEP_AT_START = ("pref_start_default", "workspaces", "recent", "labels", "placements",
-                 "map_moved", "groups", "bridge_config", "avb_setup")
+                 "map_moved", "groups", "bridge_config", "avb_setup", "naming_profile",
+                 "amp_tapes", "colour_code")
 # The scan options that are logins and switch addresses rather than settings.
 KEEP_OPTIONS = ("logins", "read_community", "write_community", "unica_user",
                 "unica_password", "switches")
@@ -1683,7 +1684,13 @@ class MainWindow(QMainWindow):
             saved = json.loads(self.settings.value("amp_tapes", "") or "{}")
         except ValueError:
             saved = {}
-        return saved if isinstance(saved, dict) else {}
+        saved = saved if isinstance(saved, dict) else {}
+        if self.options.get("demo") == "pa" and self.model:  # the demo's, under your own
+            from .. import demo
+            for d in self.model["devices"]:
+                if d["name"] in demo.PA_TAPES and d.get("macs"):
+                    saved.setdefault(d["macs"][0], demo.PA_TAPES[d["name"]])
+        return saved
 
     def _pa_codes(self):
         """The PA System view's colour code for the map: {"switches": {switch id: {"tape":
@@ -1709,7 +1716,8 @@ class MainWindow(QMainWindow):
             if d["kind"] not in topology.AUDIO_KINDS:
                 continue
             if d["kind"] == "amplifier" or (d.get("role") or "").lower() == "amplifier":
-                amps[d["id"]] = {"amp": True}  # (no cable colours: a grey stripe)
+                # No cable colours yet: a grey stripe, and a place for its label.
+                amps[d["id"]] = {"amp": True, "placeholder": True}
             hand = next((by_hand[m] for m in d.get("macs") or [] if m in by_hand), None)
             if hand:
                 amps[d["id"]] = {"tape": [hex_of(c) for c in hand.get("tape") or []],

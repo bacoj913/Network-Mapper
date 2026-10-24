@@ -153,7 +153,9 @@ class HubItem(QGraphicsItem):
             tape = self.pa["tape"]
             band = hr.height() / len(tape)
             p.save()
-            p.setClipPath(head)
+            # Clipped to the card's outline (rounded at the top left only, the header's bottom
+            # corners being square over the list).
+            p.setClipPath(path)
             for i, color in enumerate(tape):
                 p.fillRect(QRectF(hr.x(), hr.y() + i * band, 17, band), QColor(color))
             p.restore()
@@ -563,7 +565,8 @@ class RowItem(QGraphicsItem):
         p.setPen(c["text"])  # every name is readable; the grey stripe marks non-audio devices
         name = fm.elidedText(d["name"], Qt.ElideRight, int(right - left - 4))
         label = (self.pa or {}).get("label")
-        if not label:
+        placeholder = not label and (self.pa or {}).get("placeholder")
+        if not label and not placeholder:
             p.drawText(QRectF(left, r.y(), right - left, r.height()), Qt.AlignVCenter, name)
             return
         # PA System: the name, and under it the fanout label ("BRN 1&2"; pink for a spare,
@@ -573,6 +576,19 @@ class RowItem(QGraphicsItem):
         chip_font.setPixelSize(10)
         chip_font.setBold(True)
         cfm = QFontMetrics(chip_font)
+        if placeholder:  # no label yet: a dashed place for one (right-click → Set Cable Tape…)
+            chip_font.setBold(False)
+            chip_font.setItalic(True)
+            cfm = QFontMetrics(chip_font)
+            text = cfm.elidedText("Boxes not set", Qt.ElideRight, int(right - left - 10))
+            box = QRectF(left, r.y() + 19, cfm.horizontalAdvance(text) + 10, 14)
+            p.setPen(QPen(c["faint"], 1, Qt.DashLine))
+            p.setBrush(Qt.NoBrush)
+            p.drawRoundedRect(box, 3, 3)
+            p.setFont(chip_font)
+            p.setPen(c["muted"])
+            p.drawText(box, Qt.AlignCenter, text)
+            return
         text = ("✎ " if self.pa.get("hand") else "") + label
         text = cfm.elidedText(text, Qt.ElideRight, int(right - left - 10))
         box = QRectF(left, r.y() + 19, cfm.horizontalAdvance(text) + 10, 14)
@@ -634,7 +650,8 @@ class MapScene(QGraphicsScene):
         amps = (pa or {}).get("amps") or {}
         self.layout = lay = L.build(model, show_other=show_other, aspect=aspect, moved=moved,
                                     pa=pa is not None,
-                                    tall=[i for i, a in amps.items() if a.get("label")],
+                                    tall=[i for i, a in amps.items()
+                                          if a.get("label") or a.get("placeholder")],
                                     copies=(pa or {}).get("copies") or ())
         self.copies = {}  # PA System, both networks: a device's row again under another switch
         self.links = {}  # child hub id -> its link's lines and label (for Map Overlays)

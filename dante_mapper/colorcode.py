@@ -150,8 +150,9 @@ def amp_label(name, profile, rules=DEFAULTS):
     else:
         left = None
     if left is not None:
-        audience = rules.get("left_right", "audience") == "audience"
-        tag = "SR" if left == audience else "SL"  # the audience's left is stage right
+        # The profile's own reading of L and R, else Settings' (the audience's, by default).
+        audience = profile.get("left_right") or rules.get("left_right", "audience")
+        tag = "SR" if left == (audience == "audience") else "SL"
     return {"label": " ".join(label.split()), "tape": tape, "spare": shape["spare"],
             "spare_color": rules.get("spare", "pink") if shape["spare"] else None,
             "zone": profile.get("zones", {}).get(zone, zone or None),

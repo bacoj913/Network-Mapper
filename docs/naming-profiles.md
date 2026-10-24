@@ -59,7 +59,8 @@ would be `RED/WHT 3&4`:
 | `spare` | `true` if names of this shape are spare or hot-spare amplifiers (shown in the spare colour, pink by default) |
 | `zones` | A name for each zone code, shown in the amplifier's tooltip |
 | `zone_colors` | The colour a zone adds after its cable number's colour (`{"SIDE": "white"}`: cable 1 of the side hang is brown/white) |
-| `left`, `right` | The side codes for left and right. "L" and "R" in names are the audience's: L is stage right |
+| `left`, `right` | The side codes for left and right. "L" and "R" in names are the audience's (L is stage right) unless `left_right` says otherwise |
+| `left_right` | `"stage"` if L and R in names are stage left and stage right; `"audience"` (the default) if they are the audience's |
 | `join` | Put between box numbers: with `&`, "3-4" is written "3&4" |
 | `about` | A note for the reader; ignored by the application |
 

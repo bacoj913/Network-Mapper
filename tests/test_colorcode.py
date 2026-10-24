@@ -139,6 +139,11 @@ class ColourCodeTest(unittest.TestCase):
         hot = label("HOT.L", profile)
         self.assertEqual((hot["label"], hot["tape"], hot["spare"]), ("Hot Spare", ["pink"], True))
 
+    def test_profile_reads_l_and_r_as_stage_sides(self):
+        """A profile with "left_right": "stage" reads L as stage left."""
+        profile = colorcode.load_profile(json.loads(FICTIONAL) | {"left_right": "stage"})
+        self.assertEqual(colorcode.amp_label("MAIN.L.2.3-4", profile)["side"], "SL")
+
     def test_not_a_profile(self):
         """A file that is not a naming profile is refused with a reason."""
         for bad in ("not json", "{}", '{"pattern": "(unclosed"}', '{"pattern": "x", "zones": 3}',

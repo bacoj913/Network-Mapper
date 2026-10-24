@@ -557,6 +557,22 @@ PA_SYSTEM = {
 }
 
 
+# The PA demo's amplifiers, as if their cable colours had been set by hand (Set Cable Tape…):
+# Milan amplifiers' names follow no naming profile. LA4X DELAY 2 is left unset.
+PA_TAPES = {
+    **{"LA12X %s %d" % (side, n): tape for side in ("SL", "SR") for n, tape in (
+        (1, {"tape": ["brown"], "label": "BRN 1&2"}),
+        (2, {"tape": ["brown"], "label": "BRN 3&4"}),
+        (3, {"tape": ["red"], "label": "RED 1&2"}),
+        (4, {"tape": ["red"], "label": "RED 3&4"}),
+        (5, {"tape": ["brown", "red"], "label": "FLOWN SUB"}),
+        (6, {"tape": ["orange", "yellow"], "label": "GROUND SUB"}))},
+    "LA7.16i SL FF": {"tape": ["brown"], "label": "BRN"},
+    "LA7.16i SR FF": {"tape": ["brown"], "label": "BRN"},
+    "LA4X DELAY 1": {"tape": ["brown"], "label": "BRN 1&2"},
+}
+
+
 def raw_for(which):
     """The demo `which` names: True or "show" (the show network), "pa" (PA_SYSTEM), or the
     path of a JSON file describing a PA system (see pa_system)."""

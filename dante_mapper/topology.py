@@ -1294,17 +1294,17 @@ def _networks(nets, switches, links, devices, issues):
     milan_one = [d["name"] for d in audio if ((d.get("avb") or {}).get("milan") or {})
                  .get("redundancy") and len(d["networks"]) < 2]
     if milan_one:
-        _issue(issues, "warning", "Milan redundancy, but seen on one network only: %s "
-               "(its other port possibly disconnected)" % few(milan_one))
+        _issue(issues, "warning", "Redundancy lost: %s (Milan redundant, but one network "
+               "link is down)" % few(milan_one))
     secondary_only = [d["name"] for d in audio if d["networks"] == ["secondary"]]
     if secondary_only:
-        _issue(issues, "warning", "On the secondary network only: %s (primary port possibly "
-               "disconnected)" % few(secondary_only))
+        _issue(issues, "warning", "Primary link down: %s (seen on the secondary network "
+               "only)" % few(secondary_only))
     primary_only = [d["name"] for d in audio if d["networks"] == ["primary"] and
                     d["name"] not in milan_one]
     if primary_only:
-        _issue(issues, "info", "On the primary network only: %s (not redundant, or the "
-               "secondary port is not connected)" % few(primary_only))
+        _issue(issues, "info", "Secondary link down: %s (or not a redundant device)"
+               % few(primary_only))
 
 
 def _check_switch_config(switches, links, uplinks, devices, issues):

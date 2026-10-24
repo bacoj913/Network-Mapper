@@ -814,7 +814,7 @@ class RedundancyTest(unittest.TestCase):
         self.assertEqual(devices["AMP-FILL"]["networks"], ["primary"])
         self.assertEqual([d["name"] for d in model["devices"]].count("MILAN-AMP-1"), 1)
         texts = [i["text"] for i in model["issues"]]
-        self.assertTrue(any(t.startswith("On the primary network only: AMP-FILL") for t in texts))
+        self.assertTrue(any(t.startswith("Secondary link down: AMP-FILL") for t in texts))
         self.assertFalse(any("meet" in t or "cabled together" in t for t in texts))
 
     def test_secondary_card_chosen_in_settings(self):
@@ -875,8 +875,8 @@ class RedundancyTest(unittest.TestCase):
         """A Milan device with redundancy seen on one network only is reported."""
         raw = demo.raw()
         raw["avb"]["entities"].pop()  # the Milan amp's secondary interface
-        self.assertTrue(any(t.startswith("Milan redundancy, but seen on one network only: "
-                                         "MILAN-AMP-1") for t in self.texts(raw)))
+        self.assertTrue(any(t.startswith("Redundancy lost: MILAN-AMP-1")
+                            for t in self.texts(raw)))
 
     def test_map_shows_one_network(self):
         """The map can show just one network, or both."""
