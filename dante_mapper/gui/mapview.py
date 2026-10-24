@@ -445,49 +445,12 @@ class RowItem(QGraphicsItem):
             numbers.append((rate_text(*self.traffic), c["faint"]))
         if self.ping:
             numbers.append((self.ping[0], c[self.ping[1]] if self.ping[1] else c["faint"]))
-        # Right side: cable and port (each if shown), then badges to their left.
+        # Right side, the old order reversed so the Dante / Milan tag is at the right edge
+        # and nothing moves it: tags, marks, traffic and ping, port, cable.
         right = r.right() - 8
-        if show_cable:  # its cable, rightmost: "Port 3 · 49 m", or only "49 m"
-            cable, fault = self.cable
-            cw = sfm.horizontalAdvance(cable)
-            p.setFont(small)
-            p.setPen(c["error"] if fault else c["muted"])
-            p.drawText(QRectF(right - cw, r.y(), cw, r.height()), Qt.AlignVCenter, cable)
-            p.setFont(f)
-            right -= cw + 5
-        if port_shown:
-            a = self.attachment or {}
-            port_color = c["muted"]  # amber: slower than a gigabit; red: input errors
-            if a.get("in_errors"):
-                port_color = c["error"]
-            elif a.get("speed") and a["speed"] < GIGABIT:
-                port_color = c["warning"]
-            text = port_shown
-            w = fm.horizontalAdvance(text)
-            p.setPen(port_color)
-            p.drawText(QRectF(right - w, r.y(), w, r.height()), Qt.AlignVCenter, text)
-            right -= w + 8
         p.setRenderHint(QPainter.Antialiasing)
-        if self.severity in ("error", "warning"):
-            p.setBrush(self._light())
-            p.setPen(Qt.NoPen)
-            theme.draw_mark(p, QPointF(right - 4, r.center().y()), 4, self.c[self.severity])
-            right -= 12
-        u = d.get("unica")
-        if u:
-            color = c["warning"] if u.get("standby") is True else c["ok"] \
-                if u.get("standby") is False else c["faint"]
-            p.setBrush(Qt.NoBrush)
-            p.setPen(QPen(color, 1.6))
-            p.drawEllipse(QPointF(right - 4, r.center().y()), 3.5, 3.5)
-            right -= 12
-        clock = d.get("clock")
-        if clock and clock.get("role") == "leader":
-            p.setPen(c["leader"])
-            p.drawText(QRectF(right - 12, r.y(), 12, r.height()), Qt.AlignCenter, "★")
-            right -= 14
         f2 = tag_font
-        for tag, color in reversed(tags):  # drawn right to left
+        for tag, color in tags:  # drawn right to left: the first tag is at the right edge
             p.setFont(f2)
             w = QFontMetrics(f2).horizontalAdvance(tag) + 6
             box = QRectF(right - w, r.center().y() - 7, w, 14)
@@ -498,6 +461,24 @@ class RowItem(QGraphicsItem):
             p.drawText(box, Qt.AlignCenter, tag)
             p.setFont(f)
             right -= w + 4
+        clock = d.get("clock")
+        if clock and clock.get("role") == "leader":
+            p.setPen(c["leader"])
+            p.drawText(QRectF(right - 12, r.y(), 12, r.height()), Qt.AlignCenter, "★")
+            right -= 14
+        u = d.get("unica")
+        if u:
+            color = c["warning"] if u.get("standby") is True else c["ok"] \
+                if u.get("standby") is False else c["faint"]
+            p.setBrush(Qt.NoBrush)
+            p.setPen(QPen(color, 1.6))
+            p.drawEllipse(QPointF(right - 4, r.center().y()), 3.5, 3.5)
+            right -= 12
+        if self.severity in ("error", "warning"):
+            p.setBrush(self._light())
+            p.setPen(Qt.NoPen)
+            theme.draw_mark(p, QPointF(right - 4, r.center().y()), 4, self.c[self.severity])
+            right -= 12
         right -= 2
         # Its traffic ("↓12 ↑3.4 Mb/s") and ping time ("0.4 ms"; "no reply", red once it stops
         # replying), in secondary text, to the left of the tags and marks, which therefore
@@ -513,6 +494,26 @@ class RowItem(QGraphicsItem):
             p.setFont(f)
             right -= tw + 8
             budget -= tw + 8
+        if port_shown:
+            a = self.attachment or {}
+            port_color = c["muted"]  # amber: slower than a gigabit; red: input errors
+            if a.get("in_errors"):
+                port_color = c["error"]
+            elif a.get("speed") and a["speed"] < GIGABIT:
+                port_color = c["warning"]
+            text = port_shown
+            w = fm.horizontalAdvance(text)
+            p.setPen(port_color)
+            p.drawText(QRectF(right - w, r.y(), w, r.height()), Qt.AlignVCenter, text)
+            right -= w + 8
+        if show_cable:  # its cable, leftmost of these: "49 m", or "short at 23 m"
+            cable, fault = self.cable
+            cw = sfm.horizontalAdvance(cable)
+            p.setFont(small)
+            p.setPen(c["error"] if fault else c["muted"])
+            p.drawText(QRectF(right - cw, r.y(), cw, r.height()), Qt.AlignVCenter, cable)
+            p.setFont(f)
+            right -= cw + 8
         # Name.
         left = r.x() + 16
         p.setPen(c["text"])  # every name is readable; the grey stripe marks non-audio devices
