@@ -458,22 +458,26 @@ def apply_moves(lay, moved):
     for device_id, rect in list(lay.rows.items()):
         lay.rows[device_id] = move(rect, shift.get(lay.row_hub[device_id].id, (0, 0)))
     for line in lay.lines:
-        if line["kind"] == "rail":
-            d = shift.get(line.get("hub"), (0, 0))
-            line["points"] = [(x + d[0], y + d[1]) for x, y in line["points"]]
-            continue
-        top, child = shift.get(line.get("parent"), (0, 0)), shift.get(line.get("child"), (0, 0))
-        (x0, y0), (x1, y1) = line["points"][0], line["points"][-1]
-        if top == child:
-            line["points"] = [(x + top[0], y + top[1]) for x, y in line["points"]]
-            continue
-        # From the parent's rail to the child's header, square-cornered.
-        start, end = (x0 + top[0], y0 + top[1]), (x1 + child[0], y1 + child[1])
-        middle = start[1] + (end[1] - start[1]) / 2
-        line["points"] = [start, (start[0], middle), (end[0], middle), end]
+        line["points"] = moved_points(line, shift)
     for label in lay.labels:
         d = shift.get(label.get("child"), (0, 0))
         label["x"], label["y"] = label["x"] + d[0], label["y"] + d[1]
+
+
+def moved_points(line, shift):
+    """A line's points with the hubs in `shift` ({hub id: (dx, dy)}) moved: a rail moves with
+    its hub; a link moves whole when both its ends moved alike, and otherwise runs from the
+    parent's rail to the child's header with two square corners."""
+    if line["kind"] == "rail":
+        d = shift.get(line.get("hub"), (0, 0))
+        return [(x + d[0], y + d[1]) for x, y in line["points"]]
+    top, child = shift.get(line.get("parent"), (0, 0)), shift.get(line.get("child"), (0, 0))
+    if top == child:
+        return [(x + top[0], y + top[1]) for x, y in line["points"]]
+    (x0, y0), (x1, y1) = line["points"][0], line["points"][-1]
+    start, end = (x0 + top[0], y0 + top[1]), (x1 + child[0], y1 + child[1])
+    middle = start[1] + (end[1] - start[1]) / 2
+    return [start, (start[0], middle), (end[0], middle), end]
 
 
 def set_bounds(out):

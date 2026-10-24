@@ -3247,7 +3247,7 @@ class MainWindow(QMainWindow):
                     "blink", "tooltip_delay",
                     "track_offline", "keep_log", "log_limit", "show_notes", "beta",
                     "beta_routing",
-                    "beta_bridge", "confirm_changes"):
+                    "beta_bridge", "confirm_changes", "round_corners"):
             self.settings.setValue("pref_" + key, p[key])
         app = QApplication.instance()
         L.set_card_width(p["card_width"])
@@ -3289,6 +3289,12 @@ class MainWindow(QMainWindow):
         if self.act_internet.isChecked() != bool(p["show_internet"]):
             self.act_internet.setChecked(bool(p["show_internet"]))
             self._internet_toggled()
+        # Settings → Map → Rounded line corners.
+        radius = 8 if p["round_corners"] else 0
+        if self.view.map.corner_radius != radius:
+            self.view.map.corner_radius = radius
+            if self.model:
+                self._redraw()
         if p["network_view"] in self.net_actions:
             self.net_actions[p["network_view"]].setChecked(True)
         if p["workspace"] != self.settings.value("workspace", "Default"):

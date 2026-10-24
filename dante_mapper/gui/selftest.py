@@ -249,8 +249,14 @@ def _try_drag_switch(app, win, report):
                    QMouseEvent.MouseButtonRelease: view.mouseReleaseEvent}[kind]
         handler(QMouseEvent(kind, QPointF(at), QPointF(view.viewport().mapToGlobal(at)),
                             button, buttons, Qt.NoModifier))
+    up = next((item for line, item in scene.line_items if line.get("child") == hub.id), None)
+    straight = up.path().elementCount() if up is not None else 0
     send(QMouseEvent.MouseButtonPress, start, Qt.LeftButton, Qt.LeftButton)
     send(QMouseEvent.MouseMove, start + QPoint(60, 45), Qt.NoButton, Qt.LeftButton)
+    # Mid-drag, before the drop: the link up to it already follows (bent, not left behind).
+    if up is None or up.path().elementCount() <= straight:
+        problems.append("Dragging %s: its link does not follow during the drag"
+                        % hub.data["name"])
     send(QMouseEvent.MouseMove, end, Qt.NoButton, Qt.LeftButton)
     send(QMouseEvent.MouseButtonRelease, end, Qt.LeftButton, Qt.NoButton)
     app.processEvents()
@@ -486,6 +492,13 @@ def _try_zoom_buttons(app, win, report):
     report["zoom_buttons"] = {k: (b.text(), not b.icon().isNull()) for k, b in buttons.items()}
     problems = ["zoom button %s isn't an icon" % k for k, b in buttons.items()
                 if b.text() or b.icon().isNull()]
+    # Vector icons keep their shape in a wider space (a button's whole width): never stretched.
+    from PySide6.QtCore import QSize
+    for name, button in buttons.items():
+        drawn = button.icon().actualSize(QSize(40, 18))
+        if drawn.width() != drawn.height():
+            problems.append("Zoom button %s: icon drawn %dx%d, stretched"
+                            % (name, drawn.width(), drawn.height()))
     win.view.zoom(2.0)
     app.processEvents()
     buttons["fit"].click()

@@ -34,6 +34,7 @@ PREFS = {
     "startup": "scan", "start_default": False, "auto_rescan": 0, "text_size": "default",
     "blink": True,
     "tooltip_delay": "normal", "link_labels": False, "audio_only": False, "show_internet": False,
+    "round_corners": True,
     "network_view": "primary", "card_width": "standard", "track_offline": True,
     "keep_log": False, "log_limit": 1000,
     "show_notes": True,
@@ -365,6 +366,9 @@ class SettingsDialog(QDialog):
         self.show_internet = QCheckBox("Show the ISP: provider, WAN address and latency")
         self.show_internet.setChecked(bool(self.prefs["show_internet"]))
         form.addRow("ISP / WAN", self.show_internet)
+        self.round_corners = QCheckBox("Rounded line corners")
+        self.round_corners.setChecked(bool(self.prefs["round_corners"]))
+        form.addRow("Lines", self.round_corners)
         form.addRow("Network shown", self.network_view)
         self.card_width = _combo(CARD_WIDTHS, self.prefs["card_width"])
         form.addRow("Card width", self.card_width)
@@ -555,6 +559,7 @@ class SettingsDialog(QDialog):
             self.link_labels.setChecked(d["link_labels"])
             self.audio_only.setChecked(d["audio_only"])
             self.show_internet.setChecked(d["show_internet"])
+            self.round_corners.setChecked(d["round_corners"])
             set_combo(self.network_view, d["network_view"])
             set_combo(self.card_width, d["card_width"])
         elif page == "Errors & Log":
@@ -603,6 +608,7 @@ class SettingsDialog(QDialog):
             "link_labels": self.link_labels.isChecked(),
             "audio_only": self.audio_only.isChecked(),
             "show_internet": self.show_internet.isChecked(),
+            "round_corners": self.round_corners.isChecked(),
             "network_view": self.network_view.currentData(),
             "card_width": self.card_width.currentData(),
             "track_offline": self.track_offline.isChecked(),

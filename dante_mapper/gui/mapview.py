@@ -535,6 +535,8 @@ class MapScene(QGraphicsScene):
     # Routers and access points are nodes of their own (the Internet appears under the
     # router); the original map style draws them as device cards.
     gear_nodes = True
+    # Settings → Map → Rounded line corners: the radius of each corner, 0 for square ones.
+    corner_radius = 8
 
     def __init__(self):
         """An empty map."""
@@ -571,12 +573,10 @@ class MapScene(QGraphicsScene):
                 if severity.get(issue["device"]) != "error":
                     severity[issue["device"]] = issue["severity"]
         # Lines first (beneath everything), then nodes, rows and labels.
+        self.line_items = []  # (layout line, its drawn path), to redraw one while dragging
+        self.label_items = []  # (layout label, its drawn text, where it was drawn)
         for line in lay.lines:
-            path = QPainterPath()
-            pts = line["points"]
-            path.moveTo(*pts[0])
-            for x, y in pts[1:]:
-                path.lineTo(x, y)
+            path = self.line_path(line["points"])
             color, width = colors["line"], 1.5
             if line["kind"] == "link":
                 link = line.get("link") or {}
@@ -585,6 +585,7 @@ class MapScene(QGraphicsScene):
                     color = colors["warning"]
             item = self.addPath(path, QPen(color, width, Qt.SolidLine, Qt.FlatCap, Qt.MiterJoin))
             item.setZValue(0)
+            self.line_items.append((line, item))
             if line["kind"] == "link" and line.get("link"):
                 entry = self.links.setdefault(line.get("child"), {
                     "paths": [], "label": None, "line": line, "color": color, "width": width})
@@ -618,6 +619,7 @@ class MapScene(QGraphicsScene):
             item.setBrush(colors["label"])
             item.setPos(label["x"], label["y"] - fm.ascent())
             item.setZValue(1)
+            self.label_items.append((label, item, item.pos()))
             if label.get("kind") == "link" and label.get("child") in self.links:
                 self.links[label["child"]].update(label=item, text=label["text"],
                                                   max_width=label["max_width"],
@@ -632,13 +634,36 @@ class MapScene(QGraphicsScene):
         b = lay.bounds
         self.setSceneRect(QRectF(b.x, b.y, b.w, b.h))
 
+    def line_path(self, points):
+        """A line through `points`, its corners rounded (corner_radius) or square."""
+        path = QPainterPath()
+        path.moveTo(*points[0])
+        radius = self.corner_radius
+        for i in range(1, len(points)):
+            x, y = points[i]
+            if radius <= 0 or i == len(points) - 1:
+                path.lineTo(x, y)
+                continue
+            # Stop short of the corner, curve round it, and carry on from the other side:
+            # never more than half of either segment, so short ones still meet.
+            (px, py), (nx, ny) = points[i - 1], points[i + 1]
+            before = math.hypot(x - px, y - py)
+            after = math.hypot(nx - x, ny - y)
+            r = min(radius, before / 2, after / 2)
+            if r <= 0.5:
+                path.lineTo(x, y)
+                continue
+            path.lineTo(x - (x - px) / before * r, y - (y - py) / before * r)
+            path.quadTo(x, y, x + (nx - x) / after * r, y + (ny - y) / after * r)
+        return path
+
     def group(self, hub_id):
-        """The items that move when a switch is dragged: its node and everything under it
-        (its devices, and the switches below it with theirs)."""
+        """What moves when a switch is dragged: its node and everything under it (its devices,
+        and the switches below it with theirs), as (their ids, their items)."""
         lay = self.layout
         top = next((h for h in (lay.hubs if lay else []) if h.id == hub_id), None)
         if top is None:
-            return []
+            return set(), []
         hubs, todo = [], [top]
         while todo:
             hub = todo.pop()
@@ -646,7 +671,20 @@ class MapScene(QGraphicsScene):
             todo.extend(hub.children)
         items = [self.hubs[h.id] for h in hubs if h.id in self.hubs]
         items += [self.rows[d["id"]] for h in hubs for d, _ in h.devices if d["id"] in self.rows]
-        return items
+        return {h.id for h in hubs}, items
+
+    def drag_preview(self, ids, items, dx, dy):
+        """While a switch is dragged: its group (`ids`, `items`) drawn moved by (dx, dy), with
+        the lines and link labels following, as they will be when it is dropped."""
+        for item in items:
+            item.setPos(dx, dy)
+        shift = dict.fromkeys(ids, (dx, dy))
+        for line, item in self.line_items:
+            if line.get("hub") in ids or line.get("parent") in ids or line.get("child") in ids:
+                item.setPath(self.line_path(L.moved_points(line, shift)))
+        for label, item, pos in self.label_items:
+            if label.get("child") in ids:
+                item.setPos(pos.x() + dx, pos.y() + dy)
 
     def _link_tip(self, line):
         """A switch link's tooltip: the two ports it joins, then its speed."""
@@ -1026,8 +1064,8 @@ class MapView(QGraphicsView):
                 (event.position() - self._press).manhattanLength() > 6:
             self.viewport().setCursor(Qt.ClosedHandCursor)
             delta = self.mapToScene(event.position().toPoint()) - moving[2]
-            for item in moving[1]:  # moved as one while dragging; the lines follow on release
-                item.setPos(delta)
+            # The group moves as one, its lines and link labels following.
+            self.map.drag_preview(*moving[1], delta.x(), delta.y())
             return
         drag = getattr(self, "_dragging", None)
         if drag is not None and self._press is not None and \

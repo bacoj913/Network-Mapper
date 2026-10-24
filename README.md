@@ -460,8 +460,9 @@ You can place devices manually:
 ### Arranging the map
 
 To arrange the map yourself, drag a switch by its title bar. Everything under it moves with
-it: its devices, and the switches below it with their devices. The link to the switch above
-follows the new position.
+it: its devices, and the switches below it with their devices. The lines follow while you
+drag, and the link to the switch above bends to reach the new position. Line corners are
+rounded; for square corners, turn off **Settings → Map → Rounded line corners**.
 
 - The positions are stored, and remain after a rescan or restart.
 - To return a single switch to its original position, right-click it and choose **Reset

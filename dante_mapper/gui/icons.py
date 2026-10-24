@@ -23,13 +23,22 @@ class VectorEngine(QIconEngine):
         self.draw = draw
 
     def paint(self, painter, rect, mode, state):
-        """Draw the icon into `rect` (faded when disabled)."""
+        """Draw the icon centred in `rect`, square (never stretched to a wider or taller
+        space), faded when disabled."""
+        side = min(rect.width(), rect.height())
+        square = QRectF(rect.x() + (rect.width() - side) / 2,
+                        rect.y() + (rect.height() - side) / 2, side, side)
         painter.save()
         painter.setRenderHint(QPainter.Antialiasing)
         if mode == QIcon.Disabled:
             painter.setOpacity(0.4)
-        self.draw(painter, QRectF(rect))
+        self.draw(painter, square)
         painter.restore()
+
+    def actualSize(self, size, mode, state):
+        """The size it is drawn at within `size`: square."""
+        side = min(size.width(), size.height())
+        return QSize(side, side)
 
     def pixmap(self, size, mode, state):
         """A pixmap of the icon, `size` pixels across, for any caller that requests one."""
@@ -43,6 +52,7 @@ class VectorEngine(QIconEngine):
         pix.fill(Qt.transparent)
         painter = QPainter(pix)
         self.paint(painter, QRectF(0, 0, size.width(), size.height()).toRect(), mode, state)
+        # (paint keeps it square and centred, whatever the size asked for)
         painter.end()
         return pix
 
