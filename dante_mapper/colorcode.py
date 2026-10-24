@@ -26,7 +26,7 @@ RESISTOR = ("black", "brown", "red", "orange", "yellow", "green", "blue", "viole
             "white")
 PALETTE = {"black": "#1c1c1c", "brown": "#7a4a26", "red": "#d23b33", "orange": "#f08a24",
            "yellow": "#f2c623", "green": "#2f9e44", "blue": "#2c6fd6", "violet": "#8a3fd1",
-           "grey": "#9a9a9a", "white": "#f2f2f2"}
+           "grey": "#9a9a9a", "white": "#f2f2f2", "pink": "#e8609e"}
 
 # Compass points, clockwise from north (each takes the next zone colour).
 COMPASS = ("N", "NE", "E", "SE", "S", "SW", "W", "NW")
@@ -46,6 +46,8 @@ DEFAULTS = {
     "stage_right": "red",
     # Zones and compass points, clockwise from zone 1 / north: the resistor code from 1.
     "zones": ["brown", "red", "orange", "yellow", "green", "blue", "violet", "grey"],
+    # Spare and hot-spare amplifiers (a naming profile says which names are spares).
+    "spare": "pink",
     # "L" and "R" in a name are the audience's left and right (as in "Main L"): L is
     # stage right. "stage": L is stage left.
     "left_right": "audience",
@@ -97,14 +99,19 @@ def amp_label(name, profile, rules=DEFAULTS):
     and right say which side codes mean left and right."""
     if not profile:
         return None
-    match = profile["regex"].match((name or "").strip().upper())
-    if not match:
+    up = (name or "").strip().upper()
+    # The first of the profile's name shapes that fits.
+    found = next(((m, label, spare) for regex, label, spare in profile["shapes"]
+                  for m in [regex.match(up)] if m), None)
+    if found is None:
         return None
+    match, template, spare = found
     parts = {k: v or "" for k, v in match.groupdict().items()}
     if parts.get("boxes"):
         parts["boxes"] = parts["boxes"].replace("-", profile.get("join", "&"))
     try:
-        label = profile.get("label", "{zone}-{side}{cable} {boxes}").format(**parts).strip()
+        label = template.format(**dict(dict.fromkeys(("zone", "side", "cable", "boxes"), ""),
+                                       **parts)).strip()
     except (KeyError, IndexError, ValueError):
         return None
     side = parts.get("side", "")
@@ -118,7 +125,8 @@ def amp_label(name, profile, rules=DEFAULTS):
     if left is not None:
         audience = rules.get("left_right", "audience") == "audience"
         tag = "SR" if left == audience else "SL"  # the audience's left is stage right
-    return {"label": " ".join(label.split()),
+    return {"label": " ".join(label.split()), "spare": spare,
+            "spare_color": rules.get("spare", "pink") if spare else None,
             "zone": profile.get("zones", {}).get(parts.get("zone"), parts.get("zone") or None),
             "side": tag,
             "side_color": None if tag is None else
@@ -126,21 +134,33 @@ def amp_label(name, profile, rules=DEFAULTS):
 
 
 def load_profile(data):
-    """A naming profile from its file's contents (JSON): {"name", "pattern" (a regular
-    expression with named parts: zone, side, cable, boxes), "label" (a template such as
-    "{zone}-{side}{cable} {boxes}"), "zones" ({code: name}), "left" and "right" (the side
-    codes), "join" (put between box numbers)}. Raises ValueError if it is not one."""
+    """A naming profile from its file's contents (JSON): {"name", "shapes" (a list of the
+    name shapes the convention uses, first match wins: each {"pattern": a regular expression
+    with named parts, any of zone / side / cable / boxes, "label": a template such as
+    "{zone}-{side}{cable} {boxes}", "spare": true for a spare's name}), "zones" ({code:
+    name}), "left" and "right" (the side codes), "join" (put between box numbers)}. A single
+    "pattern" and "label" may stand for a one-shape list. Raises ValueError if it is not a
+    profile."""
     import json
     try:
         profile = json.loads(data) if isinstance(data, (str, bytes)) else dict(data)
-        if not isinstance(profile, dict) or not isinstance(profile.get("pattern"), str):
-            raise ValueError("no pattern")
-        profile["regex"] = re.compile(profile["pattern"])
+        if not isinstance(profile, dict):
+            raise ValueError("not a JSON object")
+        shapes = profile.get("shapes")
+        if shapes is None and isinstance(profile.get("pattern"), str):
+            shapes = [{"pattern": profile["pattern"],
+                       "label": profile.get("label", "{zone}-{side}{cable} {boxes}")}]
+        if not isinstance(shapes, list) or not shapes:
+            raise ValueError("no name shapes")
+        profile["shapes"] = [(re.compile(shape["pattern"]),
+                              shape.get("label", "{zone}-{side}{cable} {boxes}"),
+                              bool(shape.get("spare")))
+                             for shape in shapes]
         for key in ("left", "right"):
             profile[key] = tuple(profile.get(key) or (("L",) if key == "left" else ("R",)))
         if not isinstance(profile.get("zones", {}), dict):
             raise ValueError("zones must name each zone code")
-    except (ValueError, TypeError, re.error) as err:
+    except (ValueError, TypeError, KeyError, re.error) as err:
         raise ValueError("Not a naming profile: %s" % err) from None
     return profile
 

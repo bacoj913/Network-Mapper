@@ -81,9 +81,24 @@ class ColourCodeTest(unittest.TestCase):
         stage = dict(colorcode.DEFAULTS, left_right="stage")
         self.assertEqual(label("SUB.R.1", profile, stage)["side"], "SR")
 
+    def test_several_name_shapes(self):
+        """A convention with several name shapes: the first that fits labels the name."""
+        profile = colorcode.load_profile(json.dumps({"shapes": [
+            {"pattern": r"^(?P<zone>HANG)\.(?P<side>[LR])\.(?P<boxes>\d+-\d+)$",
+             "label": "{zone} {side} {boxes}"},
+            {"pattern": r"^SPARE\.(?P<side>[LR])$", "label": "Spare {side}", "spare": True}]}))
+        self.assertEqual(colorcode.amp_label("HANG.L.1-2", profile)["label"], "HANG L 1&2")
+        self.assertEqual(colorcode.amp_label("SPARE.R", profile)["label"], "Spare R")
+        # Spares are marked, in the spare colour (pink); the others are not.
+        spare = colorcode.amp_label("SPARE.R", profile)
+        self.assertEqual((spare["spare"], spare["spare_color"]), (True, "pink"))
+        self.assertFalse(colorcode.amp_label("HANG.L.1-2", profile)["spare"])
+        self.assertIsNone(colorcode.amp_label("HANG.L", profile))
+
     def test_not_a_profile(self):
         """A file that is not a naming profile is refused with a reason."""
-        for bad in ("not json", "{}", '{"pattern": "(unclosed"}', '{"pattern": "x", "zones": 3}'):
+        for bad in ("not json", "{}", '{"pattern": "(unclosed"}', '{"pattern": "x", "zones": 3}',
+                    '{"shapes": []}', '{"shapes": [{"label": "no pattern"}]}'):
             with self.assertRaises(ValueError):
                 colorcode.load_profile(bad)
 
