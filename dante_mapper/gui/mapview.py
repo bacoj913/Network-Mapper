@@ -552,6 +552,7 @@ class MapScene(QGraphicsScene):
         the switches dragged on the map (layout.apply_moves)."""
         self.clear()
         self.rows, self.hubs = {}, {}
+        self.preview_items = []  # (cleared with everything else)
         self.colors = colors
         self.setBackgroundBrush(QBrush(colors["map_bg"]))
         if not model:
@@ -673,15 +674,30 @@ class MapScene(QGraphicsScene):
         items += [self.rows[d["id"]] for h in hubs for d, _ in h.devices if d["id"] in self.rows]
         return {h.id for h in hubs}, items
 
-    def drag_preview(self, ids, items, dx, dy):
-        """While a switch is dragged: its group (`ids`, `items`) drawn moved by (dx, dy), with
-        the lines and link labels following, as they will be when it is dropped."""
+    def drag_preview(self, hub_id, ids, items, dx, dy):
+        """While switch `hub_id` is dragged: its group (`ids`, `items`) drawn moved by
+        (dx, dy), with the lines routed and the link labels placed as they will be when it is
+        dropped."""
         for item in items:
             item.setPos(dx, dy)
-        shift = dict.fromkeys(ids, (dx, dy))
-        for line, item in self.line_items:
-            if line.get("hub") in ids or line.get("parent") in ids or line.get("child") in ids:
-                item.setPath(self.line_path(L.moved_points(line, shift)))
+        lay = self.layout
+        moved = dict(lay.moved)
+        old = moved.get(hub_id, (0, 0))
+        moved[hub_id] = (old[0] + dx, old[1] + dy)
+        lines = L.route(lay.base_lines, L.shifts(lay.hubs, moved))
+        for i, (_line, item) in enumerate(self.line_items):
+            item.setPath(self.line_path(lines[i]["points"]) if i < len(lines) else
+                         QPainterPath())
+        # A rail the move makes necessary (beyond those drawn): drawn for now, until the drop.
+        for item in getattr(self, "preview_items", []):
+            self.removeItem(item)
+        self.preview_items = []
+        for line in lines[len(self.line_items):]:
+            item = self.addPath(self.line_path(line["points"]),
+                                QPen(self.colors["line"], 1.5, Qt.SolidLine, Qt.FlatCap,
+                                     Qt.MiterJoin))
+            item.setZValue(0)
+            self.preview_items.append(item)
         for label, item, pos in self.label_items:
             if label.get("child") in ids:
                 item.setPos(pos.x() + dx, pos.y() + dy)
@@ -1065,7 +1081,7 @@ class MapView(QGraphicsView):
             self.viewport().setCursor(Qt.ClosedHandCursor)
             delta = self.mapToScene(event.position().toPoint()) - moving[2]
             # The group moves as one, its lines and link labels following.
-            self.map.drag_preview(*moving[1], delta.x(), delta.y())
+            self.map.drag_preview(moving[0].hub.id, *moving[1], delta.x(), delta.y())
             return
         drag = getattr(self, "_dragging", None)
         if drag is not None and self._press is not None and \

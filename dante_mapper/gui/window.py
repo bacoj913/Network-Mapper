@@ -630,7 +630,8 @@ class MainWindow(QMainWindow):
         # -- the map: zoom, find, and what it shows --
         self.act_fit = a("Zoom to Fit", self.view.fit, "Ctrl+0")
         # Switches dragged on the map: {switch id: [dx, dy]}, kept until reset.
-        self.act_reset_moved = a("Reset Switch Positions", self.reset_moved)
+        # (A lambda: the menu passes its checked state, which reset_moved would take for an id.)
+        self.act_reset_moved = a("Reset Switch Positions", lambda: self.reset_moved())
         self.act_find = a("Find Device…", self.find, QKeySequence.Find)
         self.act_zoom_in = a("Zoom In", lambda: self.view.zoom(1.25), QKeySequence.ZoomIn)
         self.act_zoom_out = a("Zoom Out", lambda: self.view.zoom(0.8), QKeySequence.ZoomOut)

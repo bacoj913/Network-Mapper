@@ -250,11 +250,11 @@ def _try_drag_switch(app, win, report):
         handler(QMouseEvent(kind, QPointF(at), QPointF(view.viewport().mapToGlobal(at)),
                             button, buttons, Qt.NoModifier))
     up = next((item for line, item in scene.line_items if line.get("child") == hub.id), None)
-    straight = up.path().elementCount() if up is not None else 0
+    still = up.path().boundingRect() if up is not None else None
     send(QMouseEvent.MouseButtonPress, start, Qt.LeftButton, Qt.LeftButton)
     send(QMouseEvent.MouseMove, start + QPoint(60, 45), Qt.NoButton, Qt.LeftButton)
-    # Mid-drag, before the drop: the link up to it already follows (bent, not left behind).
-    if up is None or up.path().elementCount() <= straight:
+    # Mid-drag, before the drop: the link up to it already follows (not left behind).
+    if up is None or up.path().boundingRect() == still:
         problems.append("Dragging %s: its link does not follow during the drag"
                         % hub.data["name"])
     send(QMouseEvent.MouseMove, end, Qt.NoButton, Qt.LeftButton)
@@ -271,12 +271,23 @@ def _try_drag_switch(app, win, report):
     elif any(abs(scene.rows[i].rect.x() - p.x() - shift.x()) > 2 for i, p in rows_before.items()
              if i in scene.rows):
         problems.append("Dragging %s: its devices stayed behind" % hub.data["name"])
+    # Dropped below its parent's rail: the link drops straight down from that rail, which now
+    # reaches across to it (no detour back to where the switch was).
     link = next((ln for ln in scene.layout.lines if ln.get("child") == hub.id), None)
-    if link is None or len(link["points"]) != 4:
-        problems.append("Dragging %s: the link up to it does not follow" % hub.data["name"])
+    item = scene.hubs.get(hub.id)
+    if link is None or item is None or len(link["points"]) != 2 or \
+            abs(link["points"][-1][0] - link["points"][0][0]) > 0.5 or \
+            not item.rect.x() <= link["points"][0][0] <= item.rect.right():
+        problems.append("Dragging %s: the link up to it is %s"
+                        % (hub.data["name"], link and link["points"]))
+    rail_y = link["points"][0][1] if link else None
+    if link and not any(ln["kind"] == "rail" and ln["points"][0][1] == rail_y and
+                        min(p[0] for p in ln["points"]) <= link["points"][0][0] <=
+                        max(p[0] for p in ln["points"]) for ln in scene.layout.lines):
+        problems.append("Dragging %s: its parent's rail does not reach it" % hub.data["name"])
     if not win.act_reset_moved.isEnabled():
         problems.append("Reset Switch Positions: not available after a drag")
-    win.reset_moved()
+    win.act_reset_moved.trigger()  # as from the menu (which passes its checked state)
     app.processEvents()
     item = scene.hubs.get(hub.id)
     if win.moved() or item is None or abs(item.rect.x() - before.x()) > 2:

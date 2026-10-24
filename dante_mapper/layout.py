@@ -117,6 +117,8 @@ class Layout:
         self.lines = []  # {"kind": "link"|"rail", "points": [...], ...}
         self.labels = []  # {"text", "x", "y" (baseline), "max_width", ...}
         self.bounds = Rect(0, 0, 0, 0)
+        self.base_lines = []  # the lines as first laid out, before switches were moved
+        self.moved = {}  # the moves applied: {hub id: (dx, dy)}
 
 
 def natural_key(text):
@@ -427,6 +429,8 @@ def build(model, show_other=True, aspect=TARGET_ASPECT, moved=None):
                 best = (score, cols, root_cols)
     out = arrange(best[1], best[2])
     out.columns = best[1]
+    out.base_lines = [dict(line) for line in out.lines]  # as laid out, before any moves
+    out.moved = dict(moved or {})
     if moved:
         apply_moves(out, moved)
     set_bounds(out)
@@ -435,49 +439,85 @@ def build(model, show_other=True, aspect=TARGET_ASPECT, moved=None):
 
 def apply_moves(lay, moved):
     """Move switches the user dragged: each by its (dx, dy) from where the layout put it, and
-    everything under it (its devices, and the switches below it) with it. Lines within a moved
-    group move with it; a link whose two ends moved differently is redrawn as a bend from the
-    parent's rail to the child's new place. Ids no longer on the map are ignored."""
-    shift = {}
-
-    def offset(hub):
-        """A hub's total move: its own, plus everything above it."""
-        if hub.id not in shift:
-            own = moved.get(hub.id) or (0, 0)
-            up = offset(hub.parent) if hub.parent is not None else (0, 0)
-            shift[hub.id] = (own[0] + up[0], own[1] + up[1])
-        return shift[hub.id]
+    everything under it (its devices, and the switches below it) with it; then route the lines
+    again (route). Ids no longer on the map are ignored."""
+    shift = shifts(lay.hubs, moved)
 
     def move(rect, d):
         """`rect`, moved by `d`."""
         return Rect(rect.x + d[0], rect.y + d[1], rect.w, rect.h) if rect else rect
 
     for hub in lay.hubs:
-        d = offset(hub)
+        d = shift[hub.id]
         hub.rect, hub.head = move(hub.rect, d), move(hub.head, d)
     for device_id, rect in list(lay.rows.items()):
         lay.rows[device_id] = move(rect, shift.get(lay.row_hub[device_id].id, (0, 0)))
-    for line in lay.lines:
-        line["points"] = moved_points(line, shift)
+    lay.lines = route(lay.base_lines, shift)
     for label in lay.labels:
         d = shift.get(label.get("child"), (0, 0))
         label["x"], label["y"] = label["x"] + d[0], label["y"] + d[1]
 
 
-def moved_points(line, shift):
-    """A line's points with the hubs in `shift` ({hub id: (dx, dy)}) moved: a rail moves with
-    its hub; a link moves whole when both its ends moved alike, and otherwise runs from the
-    parent's rail to the child's header with two square corners."""
-    if line["kind"] == "rail":
-        d = shift.get(line.get("hub"), (0, 0))
-        return [(x + d[0], y + d[1]) for x, y in line["points"]]
-    top, child = shift.get(line.get("parent"), (0, 0)), shift.get(line.get("child"), (0, 0))
-    if top == child:
-        return [(x + top[0], y + top[1]) for x, y in line["points"]]
-    (x0, y0), (x1, y1) = line["points"][0], line["points"][-1]
-    start, end = (x0 + top[0], y0 + top[1]), (x1 + child[0], y1 + child[1])
-    middle = start[1] + (end[1] - start[1]) / 2
-    return [start, (start[0], middle), (end[0], middle), end]
+def shifts(hubs, moved):
+    """{hub id: (dx, dy)}: each hub's total move, its own plus that of every hub above it."""
+    shift = {}
+
+    def offset(hub):
+        """A hub's total move."""
+        if hub.id not in shift:
+            own = moved.get(hub.id) or (0, 0)
+            up = offset(hub.parent) if hub.parent is not None else (0, 0)
+            shift[hub.id] = (own[0] + up[0], own[1] + up[1])
+        return shift[hub.id]
+    for hub in hubs:
+        offset(hub)
+    return shift
+
+
+def route(lines, shift):
+    """The layout's lines (as first laid out) with the hubs in `shift` moved, routed as the tree
+    draws them: a moved switch drops straight down from its parent's rail, which now reaches
+    across to it; one moved above that rail is reached with a bend. The lines come back in
+    the same order, one for one, then any rail a move made necessary."""
+    out, reach, trunk = [], {}, {}
+    for line in lines:
+        if line["kind"] == "rail":
+            d = shift.get(line.get("hub"), (0, 0))
+            points = [(x + d[0], y + d[1]) for x, y in line["points"]]
+            if len(points) == 3:  # the trunk, down the side of the hub
+                trunk[line["hub"]] = points[-1][0]
+            out.append(dict(line, points=points))
+            continue
+        top, child = shift.get(line.get("parent"), (0, 0)), shift.get(line.get("child"), (0, 0))
+        (x0, y0), (x1, y1) = line["points"][0], line["points"][-1]
+        rail_y = y0 + top[1]
+        if top == child:  # moved together (or not at all): as laid out
+            points = [(x + top[0], y + top[1]) for x, y in line["points"]]
+        else:
+            x, y = x1 + child[0], y1 + child[1]
+            if y > rail_y + 6:  # below the rail: straight down from it
+                points = [(x, rail_y), (x, y)]
+            else:  # level with it or above: a bend from the rail where it was
+                middle = rail_y + (y - rail_y) / 2
+                points = [(x0 + top[0], rail_y), (x0 + top[0], middle), (x, middle), (x, y)]
+        reach.setdefault((line.get("parent"), rail_y), []).append(points[0][0])
+        out.append(dict(line, points=points))
+    # Each rail runs from the trunk across every drop on it, wherever the drops now are.
+    done = set()
+    for i, line in enumerate(out):
+        pts = line["points"]
+        if line["kind"] == "rail" and len(pts) == 2 and pts[0][1] == pts[1][1]:
+            key = (line["hub"], pts[0][1])
+            xs = reach.get(key, []) + ([trunk[key[0]]] if key[0] in trunk else [])
+            if xs:
+                out[i] = dict(line, points=[(min(xs), key[1]), (max(xs), key[1])])
+            done.add(key)
+    for key, xs in reach.items():
+        xs = xs + ([trunk[key[0]]] if key[0] in trunk else [])
+        if key not in done and max(xs) > min(xs):
+            out.append({"kind": "rail", "points": [(min(xs), key[1]), (max(xs), key[1])],
+                        "hub": key[0]})
+    return out
 
 
 def set_bounds(out):

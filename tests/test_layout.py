@@ -186,7 +186,15 @@ class LayoutTest(unittest.TestCase):
         device = below.devices[0][0]["id"]  # a device two levels down moves too
         self.assertEqual(lay.rows[device].x - plain.rows[device].x, 300)
         up = next(ln for ln in lay.lines if ln.get("child") == hub.id)
-        self.assertEqual(len(up["points"]), 4)  # from the parent's rail, bent, to the switch
+        # Straight down from the parent's rail, which reaches across to it.
+        (x0, y0), (x1, y1) = up["points"]
+        self.assertEqual(x0, x1)
+        self.assertTrue(any(ln["kind"] == "rail" and ln["points"][0][1] == y0 and
+                            ln["points"][0][0] <= x0 <= ln["points"][-1][0] for ln in lay.lines))
+        # Moved up above the rail instead: reached with a bend.
+        high = layout.build(model, moved={hub.id: (300, -400)})
+        self.assertEqual(len(next(ln for ln in high.lines if ln.get("child") == hub.id)
+                             ["points"]), 4)
         inside = next(ln for ln in lay.lines if ln.get("child") == below.id)
         self.assertEqual(len(inside["points"]), 2)  # within the group: moved, not bent
         self.assertGreaterEqual(lay.bounds.right, max(h.rect.right for h in lay.hubs))
