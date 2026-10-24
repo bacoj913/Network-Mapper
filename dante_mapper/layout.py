@@ -147,9 +147,10 @@ def _is_router(hub):
     return hub.gear is not None and (hub.data.get("role") or "").lower() == "router"
 
 
-def build(model, show_other=True, aspect=TARGET_ASPECT):
+def build(model, show_other=True, aspect=TARGET_ASPECT, moved=None):
     """Lay out a map model (topology.build output), in a shape near `aspect` (width : height:
-    the window's, so the map fills it)."""
+    the window's, so the map fills it). `moved`: {hub id: (dx, dy)}, switches dragged on the
+    map (see apply_moves)."""
     devices = [d for d in model["devices"] if show_other or d["kind"] not in HIDDEN_KINDS]
     switches = [Hub(s) for s in model["switches"]]
     by_id = {h.id: h for h in switches}
@@ -426,17 +427,65 @@ def build(model, show_other=True, aspect=TARGET_ASPECT):
                 best = (score, cols, root_cols)
     out = arrange(best[1], best[2])
     out.columns = best[1]
+    if moved:
+        apply_moves(out, moved)
+    set_bounds(out)
+    return out
 
-    # The map's bounds: every node and line, with a 30-unit margin.
+
+def apply_moves(lay, moved):
+    """Move switches the user dragged: each by its (dx, dy) from where the layout put it, and
+    everything under it (its devices, and the switches below it) with it. Lines within a moved
+    group move with it; a link whose two ends moved differently is redrawn as a bend from the
+    parent's rail to the child's new place. Ids no longer on the map are ignored."""
+    shift = {}
+
+    def offset(hub):
+        """A hub's total move: its own, plus everything above it."""
+        if hub.id not in shift:
+            own = moved.get(hub.id) or (0, 0)
+            up = offset(hub.parent) if hub.parent is not None else (0, 0)
+            shift[hub.id] = (own[0] + up[0], own[1] + up[1])
+        return shift[hub.id]
+
+    def move(rect, d):
+        """`rect`, moved by `d`."""
+        return Rect(rect.x + d[0], rect.y + d[1], rect.w, rect.h) if rect else rect
+
+    for hub in lay.hubs:
+        d = offset(hub)
+        hub.rect, hub.head = move(hub.rect, d), move(hub.head, d)
+    for device_id, rect in list(lay.rows.items()):
+        lay.rows[device_id] = move(rect, shift.get(lay.row_hub[device_id].id, (0, 0)))
+    for line in lay.lines:
+        if line["kind"] == "rail":
+            d = shift.get(line.get("hub"), (0, 0))
+            line["points"] = [(x + d[0], y + d[1]) for x, y in line["points"]]
+            continue
+        top, child = shift.get(line.get("parent"), (0, 0)), shift.get(line.get("child"), (0, 0))
+        (x0, y0), (x1, y1) = line["points"][0], line["points"][-1]
+        if top == child:
+            line["points"] = [(x + top[0], y + top[1]) for x, y in line["points"]]
+            continue
+        # From the parent's rail to the child's header, square-cornered.
+        start, end = (x0 + top[0], y0 + top[1]), (x1 + child[0], y1 + child[1])
+        middle = start[1] + (end[1] - start[1]) / 2
+        line["points"] = [start, (start[0], middle), (end[0], middle), end]
+    for label in lay.labels:
+        d = shift.get(label.get("child"), (0, 0))
+        label["x"], label["y"] = label["x"] + d[0], label["y"] + d[1]
+
+
+def set_bounds(out):
+    """The map's bounds: every node and line, with a 30-unit margin."""
     rects = [h.rect for h in out.hubs]
     if rects:
         pts = [p for ln in out.lines for p in ln["points"]]
         x1 = min([r.x for r in rects] + [p[0] for p in pts]) - 30
-        y1 = min(r.y for r in rects) - 30
+        y1 = min([r.y for r in rects] + [p[1] for p in pts]) - 30
         x2 = max([r.right for r in rects] + [p[0] for p in pts]) + 30
-        y2 = max(r.bottom for r in rects) + 30
+        y2 = max([r.bottom for r in rects] + [p[1] for p in pts]) + 30
         out.bounds = Rect(x1, y1, x2 - x1, y2 - y1)
-    return out
 
 
 def label_rect(label, char_w=6.4, height=13):

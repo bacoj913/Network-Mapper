@@ -242,7 +242,7 @@ def device_text(device, switch_names):
 # Everything else (appearance, panels, overlays, filters, scan settings, the Log) returns to
 # its default.
 KEEP_AT_START = ("pref_start_default", "workspaces", "recent", "labels", "placements",
-                 "groups", "bridge_config", "avb_setup")
+                 "map_moved", "groups", "bridge_config", "avb_setup")
 # The scan options that are logins and switch addresses rather than settings.
 KEEP_OPTIONS = ("logins", "read_community", "write_community", "unica_user",
                 "unica_password", "switches")
@@ -372,6 +372,7 @@ class MainWindow(QMainWindow):
         self.view.hubMenu.connect(self._hub_menu)
         self.view.backgroundMenu.connect(self._background_menu)
         self.view.deviceDropped.connect(self._device_dropped)
+        self.view.hubMoved.connect(self._hub_moved)
         self.view.reshaped.connect(self._redraw)  # the window changed shape: fill it again
         # Primary | Secondary | Both: the network that the map shows, when there is a secondary.
         self.net_switch = QFrame(self.view)
@@ -628,6 +629,8 @@ class MainWindow(QMainWindow):
 
         # -- the map: zoom, find, and what it shows --
         self.act_fit = a("Zoom to Fit", self.view.fit, "Ctrl+0")
+        # Switches dragged on the map: {switch id: [dx, dy]}, kept until reset.
+        self.act_reset_moved = a("Reset Switch Positions", self.reset_moved)
         self.act_find = a("Find Device…", self.find, QKeySequence.Find)
         self.act_zoom_in = a("Zoom In", lambda: self.view.zoom(1.25), QKeySequence.ZoomIn)
         self.act_zoom_out = a("Zoom Out", lambda: self.view.zoom(0.8), QKeySequence.ZoomOut)
@@ -814,7 +817,7 @@ class MainWindow(QMainWindow):
             network_menu.addAction(act)
             self.net_actions[key] = act
         m.addSeparator()
-        for act in (self.act_zoom_in, self.act_zoom_out, self.act_fit):
+        for act in (self.act_zoom_in, self.act_zoom_out, self.act_fit, self.act_reset_moved):
             m.addAction(act)
         m.addSeparator()
         # What the map shows.
@@ -1588,17 +1591,21 @@ class MainWindow(QMainWindow):
         self.settings.setValue("show_link_labels", self.act_labels.isChecked())
         aspect = self.view.aspect()
         view = self._network_switch()
+        moved = self.moved()
+        self.act_reset_moved.setEnabled(bool(moved))
         self.view.map.show_model(self._with_internet(self._grouped(
                                      topology.network_model(self.model, view))),
                                  self.colors, show_other=not self.act_audio.isChecked(),
-                                 show_labels=self.act_labels.isChecked(), aspect=aspect)
+                                 show_labels=self.act_labels.isChecked(), aspect=aspect,
+                                 moved=moved)
         self.view.laid_out_for = aspect
         self._apply_overlays()  # traffic, load and cables onto the newly drawn map
         if self.prefs.get("card_width") == "fit" and self._fit_cards():
             self.view.map.show_model(self._with_internet(self._grouped(
                                          topology.network_model(self.model, view))),
                                      self.colors, show_other=not self.act_audio.isChecked(),
-                                     show_labels=self.act_labels.isChecked(), aspect=aspect)
+                                     show_labels=self.act_labels.isChecked(), aspect=aspect,
+                                     moved=moved)
             self._apply_overlays()
         self.view.make_room()  # the map may have changed size
         if fit or self.view.auto_fit:  # a new map, or one kept zoomed to fit: fit it again
@@ -2477,6 +2484,35 @@ class MainWindow(QMainWindow):
                 topology.primary_attachment(d).get("if")))
         return menu.exec(pos) if show else menu
 
+    def moved(self):
+        """The switches dragged on the map: {switch id: (dx, dy)} from where the layout puts
+        them, each moving everything under it too."""
+        try:
+            found = json.loads(self.settings.value("map_moved") or "{}")
+        except (TypeError, ValueError):
+            return {}
+        return {k: tuple(v) for k, v in found.items()
+                if isinstance(v, list) and len(v) == 2} if isinstance(found, dict) else {}
+
+    def _hub_moved(self, hub_id, dx, dy):
+        """A switch dragged by its title bar: keep it there (with everything under it), added
+        to any earlier move, and draw the map again with its lines following."""
+        moved = self.moved()
+        old = moved.get(hub_id, (0, 0))
+        moved[hub_id] = (round(old[0] + dx), round(old[1] + dy))
+        self.settings.setValue("map_moved", json.dumps(moved))
+        self._redraw()
+
+    def reset_moved(self, hub_id=None):
+        """Put one dragged switch (`hub_id`), or every one, back where the layout puts it."""
+        moved = self.moved()
+        if hub_id is None:
+            moved = {}
+        else:
+            moved.pop(hub_id, None)
+        self.settings.setValue("map_moved", json.dumps(moved))
+        self._redraw(fit=hub_id is None)
+
     def _device_dropped(self, device_id, hub_id):
         """A device dragged onto a node on the map: place it under that node, if it is a
         router, access point or unmanaged switch (managed switches report their ports
@@ -2530,6 +2566,8 @@ class MainWindow(QMainWindow):
                 tools.addAction(text, lambda k=kind: self.tool(k, s["name"], s["ip"]))
         if self.offline_mode:
             menu.addAction("Add Virtual Device Here…", lambda: self.add_virtual(hub_id))
+        if hub_id in self.moved():
+            menu.addAction("Reset Position", lambda: self.reset_moved(hub_id))
         menu.addSeparator()
         menu.addAction("Copy Name", lambda: self._copy(s["name"]))
         menu.addAction("Copy IP Address", lambda: self._copy(s["ip"]))
@@ -2543,7 +2581,7 @@ class MainWindow(QMainWindow):
         """The map background's context menu: zoom, find, rescan, offline design and export.
         Returns as _device_menu does."""
         menu = QMenu(self)
-        for act in (self.act_fit, self.act_zoom_in, self.act_zoom_out):
+        for act in (self.act_fit, self.act_zoom_in, self.act_zoom_out, self.act_reset_moved):
             menu.addAction(act)
         menu.addSeparator()
         menu.addAction(self.act_find)

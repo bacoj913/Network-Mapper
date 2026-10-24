@@ -544,9 +544,10 @@ class MapScene(QGraphicsScene):
         self.layout = None
 
     def show_model(self, model, colors, show_other=True, show_labels=True,
-                   aspect=L.TARGET_ASPECT):
+                   aspect=L.TARGET_ASPECT, moved=None):
         """Redraw the whole map: lay it out for a window of shape `aspect` and add its lines,
-        nodes, device rows and (with `show_labels`) link labels."""
+        nodes, device rows and (with `show_labels`) link labels. `moved`: {switch id: (dx, dy)},
+        the switches dragged on the map (layout.apply_moves)."""
         self.clear()
         self.rows, self.hubs = {}, {}
         self.colors = colors
@@ -554,7 +555,7 @@ class MapScene(QGraphicsScene):
         if not model:
             self.layout = None
             return
-        self.layout = lay = L.build(model, show_other=show_other, aspect=aspect)
+        self.layout = lay = L.build(model, show_other=show_other, aspect=aspect, moved=moved)
         self.links = {}  # child hub id -> its link's lines and label (for Map Overlays)
         self.ports = {(sw["id"], str(key)): port for sw in model.get("switches", [])
                       for key, port in (sw.get("ports") or {}).items()}  # (cable tests)
@@ -630,6 +631,22 @@ class MapScene(QGraphicsScene):
                 item["label"].setToolTip(tip)
         b = lay.bounds
         self.setSceneRect(QRectF(b.x, b.y, b.w, b.h))
+
+    def group(self, hub_id):
+        """The items that move when a switch is dragged: its node and everything under it
+        (its devices, and the switches below it with theirs)."""
+        lay = self.layout
+        top = next((h for h in (lay.hubs if lay else []) if h.id == hub_id), None)
+        if top is None:
+            return []
+        hubs, todo = [], [top]
+        while todo:
+            hub = todo.pop()
+            hubs.append(hub)
+            todo.extend(hub.children)
+        items = [self.hubs[h.id] for h in hubs if h.id in self.hubs]
+        items += [self.rows[d["id"]] for h in hubs for d, _ in h.devices if d["id"] in self.rows]
+        return items
 
     def _link_tip(self, line):
         """A switch link's tooltip: the two ports it joins, then its speed."""
@@ -759,6 +776,7 @@ class MapView(QGraphicsView):
     hubMenu = Signal(str, QPoint)  # ... on a switch
     backgroundMenu = Signal(QPoint)  # ... on the map's background
     deviceDropped = Signal(str, str)  # a device dragged onto a node: device id, node id
+    hubMoved = Signal(str, float, float)  # a switch dragged by its title bar: id, dx, dy
     hubClicked = Signal(str)
     backgroundClicked = Signal()
 
@@ -985,16 +1003,32 @@ class MapView(QGraphicsView):
         self._press = event.position()
         # Pressing on a device starts dragging it (to move it under a switch), not the map.
         self._dragging = None
+        self._moving = None  # a switch dragged by its title bar: (its node, its group)
         if event.button() == Qt.LeftButton:
-            for item in self.map.items(self.mapToScene(event.position().toPoint())):
+            scene_pos = self.mapToScene(event.position().toPoint())
+            for item in self.map.items(scene_pos):
                 if isinstance(item, RowItem):
                     self._dragging = item
+                    self.setDragMode(QGraphicsView.NoDrag)
+                    break
+                if isinstance(item, HubItem) and \
+                        scene_pos.y() < item.rect.y() + L.HEAD_H:
+                    # Its title bar: drag the switch, with everything under it.
+                    self._moving = (item, self.map.group(item.hub.id), scene_pos)
                     self.setDragMode(QGraphicsView.NoDrag)
                     break
         super().mousePressEvent(event)
 
     def mouseMoveEvent(self, event):
         """While a device is dragged, highlight the node it would be dropped onto."""
+        moving = getattr(self, "_moving", None)
+        if moving is not None and self._press is not None and \
+                (event.position() - self._press).manhattanLength() > 6:
+            self.viewport().setCursor(Qt.ClosedHandCursor)
+            delta = self.mapToScene(event.position().toPoint()) - moving[2]
+            for item in moving[1]:  # moved as one while dragging; the lines follow on release
+                item.setPos(delta)
+            return
         drag = getattr(self, "_dragging", None)
         if drag is not None and self._press is not None and \
                 (event.position() - self._press).manhattanLength() > 6:
@@ -1015,9 +1049,18 @@ class MapView(QGraphicsView):
         """Finish a click or drag: drop a dragged device on a node, or select what was clicked
         (a device, a node's title bar, or nothing)."""
         drag = getattr(self, "_dragging", None)
-        self._dragging = None
+        moving = getattr(self, "_moving", None)
+        self._dragging = self._moving = None
         self.setDragMode(QGraphicsView.ScrollHandDrag)
         self.viewport().unsetCursor()
+        if moving is not None and self._press is not None and \
+                (event.position() - self._press).manhattanLength() > 6:
+            delta = self.mapToScene(event.position().toPoint()) - moving[2]
+            self._press = None
+            self.auto_fit = False  # keep the view where it is when the map is redrawn
+            super().mouseReleaseEvent(event)
+            self.hubMoved.emit(moving[0].hub.id, delta.x(), delta.y())
+            return
         if drag is not None and self._press is not None and \
                 (event.position() - self._press).manhattanLength() > 6:
             target = self._hub_at(event.position())

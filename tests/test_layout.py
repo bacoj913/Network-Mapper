@@ -170,6 +170,27 @@ class LayoutTest(unittest.TestCase):
         self.assertIsNone(hubs["__internet"].parent)
         self.assertIs(hubs[router].parent, hubs["__internet"])
 
+    def test_dragged_switch_moves_its_group(self):
+        """A switch moved by hand takes its devices and the switches below it along; the link
+        up to it bends to reach it; ids no longer on the map are ignored."""
+        model = topology.build(demo.large(shape="tree"))
+        plain = layout.build(model)
+        hub = next(h for h in plain.hubs if h.parent is not None and
+                   any(c.devices for c in h.children))
+        below = next(c for c in hub.children if c.devices)
+        lay = layout.build(model, moved={hub.id: (300, 120), "gone": (5, 5)})
+        moved = {h.id: h for h in lay.hubs}
+        for h in (hub, below):
+            self.assertEqual((moved[h.id].rect.x - h.rect.x, moved[h.id].rect.y - h.rect.y),
+                             (300, 120))
+        device = below.devices[0][0]["id"]  # a device two levels down moves too
+        self.assertEqual(lay.rows[device].x - plain.rows[device].x, 300)
+        up = next(ln for ln in lay.lines if ln.get("child") == hub.id)
+        self.assertEqual(len(up["points"]), 4)  # from the parent's rail, bent, to the switch
+        inside = next(ln for ln in lay.lines if ln.get("child") == below.id)
+        self.assertEqual(len(inside["points"]), 2)  # within the group: moved, not bent
+        self.assertGreaterEqual(lay.bounds.right, max(h.rect.right for h in lay.hubs))
+
     def test_empty(self):
         """An empty map lays out with nothing in it, without errors."""
         model = topology.build(demo.raw())

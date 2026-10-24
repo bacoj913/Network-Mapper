@@ -227,6 +227,57 @@ def _try_beta_off_sends_nothing(app, win, report):
     return problems
 
 
+def _try_drag_switch(app, win, report):
+    """Dragging a switch by its title bar moves it and everything under it (its devices, and
+    the switches below it); the link up to it bends to follow; it stays after a redraw; Reset
+    Switch Positions puts it back."""
+    problems = []
+    win.tabs.setCurrentIndex(0)
+    app.processEvents()
+    view, scene = win.view, win.view.map
+    hub = next(h for h in scene.layout.hubs if h.parent is not None and h.devices)
+    item = scene.hubs[hub.id]
+    before = item.rect.topLeft()
+    rows_before = {d["id"]: scene.rows[d["id"]].rect.topLeft() for d, _ in hub.devices}
+    start = view.mapFromScene(QPointF(item.rect.x() + 40, item.rect.y() + 8))
+    end = start + QPoint(120, 90)
+
+    def send(kind, at, button, buttons):
+        """A mouse event on the map, as a person's hand would give it."""
+        handler = {QMouseEvent.MouseButtonPress: view.mousePressEvent,
+                   QMouseEvent.MouseMove: view.mouseMoveEvent,
+                   QMouseEvent.MouseButtonRelease: view.mouseReleaseEvent}[kind]
+        handler(QMouseEvent(kind, QPointF(at), QPointF(view.viewport().mapToGlobal(at)),
+                            button, buttons, Qt.NoModifier))
+    send(QMouseEvent.MouseButtonPress, start, Qt.LeftButton, Qt.LeftButton)
+    send(QMouseEvent.MouseMove, start + QPoint(60, 45), Qt.NoButton, Qt.LeftButton)
+    send(QMouseEvent.MouseMove, end, Qt.NoButton, Qt.LeftButton)
+    send(QMouseEvent.MouseButtonRelease, end, Qt.LeftButton, Qt.NoButton)
+    app.processEvents()
+    moved = win.moved()
+    item = scene.hubs.get(hub.id)
+    shift = (view.mapToScene(end) - view.mapToScene(start))
+    report["drag_switch"] = [hub.data["name"], moved.get(hub.id)]
+    if hub.id not in moved or item is None or \
+            abs(item.rect.x() - before.x() - shift.x()) > 2 or \
+            abs(item.rect.y() - before.y() - shift.y()) > 2:
+        problems.append("Dragging %s: not moved (%s)" % (hub.data["name"], moved))
+    elif any(abs(scene.rows[i].rect.x() - p.x() - shift.x()) > 2 for i, p in rows_before.items()
+             if i in scene.rows):
+        problems.append("Dragging %s: its devices stayed behind" % hub.data["name"])
+    link = next((ln for ln in scene.layout.lines if ln.get("child") == hub.id), None)
+    if link is None or len(link["points"]) != 4:
+        problems.append("Dragging %s: the link up to it does not follow" % hub.data["name"])
+    if not win.act_reset_moved.isEnabled():
+        problems.append("Reset Switch Positions: not available after a drag")
+    win.reset_moved()
+    app.processEvents()
+    item = scene.hubs.get(hub.id)
+    if win.moved() or item is None or abs(item.rect.x() - before.x()) > 2:
+        problems.append("Reset Switch Positions: %s not back" % hub.data["name"])
+    return problems
+
+
 def _try_flows_empty(app, win, report):
     """Flows with no devices: Dante and Milan / AVB can still be picked, each with its own
     empty page."""
@@ -1543,6 +1594,7 @@ def run(app, options, png):
         problems += _try_overlays(app, win, report, png)
         problems += _try_network_tools(app, win, report, png)
         problems += _try_beta_off_sends_nothing(app, win, report)
+        problems += _try_drag_switch(app, win, report)
         win.selftest_png = png
         problems += _try_report(app, win, report)
         problems += _try_internet(app, win, report, png)

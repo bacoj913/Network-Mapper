@@ -457,6 +457,18 @@ You can place devices manually:
 - The placement is stored by MAC address. **Restore Original Location** reverses it.
 - Devices whose port is unknown are listed under the router.
 
+### Arranging the map
+
+To arrange the map yourself, drag a switch by its title bar. Everything under it moves with
+it: its devices, and the switches below it with their devices. The link to the switch above
+follows the new position.
+
+- The positions are stored, and remain after a rescan or restart.
+- To return a single switch to its original position, right-click it and choose **Reset
+  Position**. To return all of them, choose **View → Reset Switch Positions**, or right-click
+  the map background.
+- Dragging a device (rather than a switch) still places it under a switch, as described above.
+
 ### Map Overlays
 
 Open **View → Map Overlays**. Each overlay is turned on and off independently, and its state is
