@@ -166,6 +166,14 @@ def _try_workspaces(app, win, report):
         win.tabs.setCurrentIndex(page)
         if view is win.routing_view:
             view.routing.set_all(False)  # devices only: room round the grid to click on
+        hidden = []
+        if view is win.devices_table:
+            # An empty part of the table: below the last row. On a small screen the rows fill
+            # it, so show only the first few while clicking.
+            for row in range(5, view.model().rowCount()):
+                if not view.isRowHidden(row):
+                    view.setRowHidden(row, True)
+                    hidden.append(row)
         win.select("device", device["id"])
         app.processEvents()
         corner = view.viewport().rect().bottomRight() - QPoint(3, 3)
@@ -173,6 +181,8 @@ def _try_workspaces(app, win, report):
         app.processEvents()
         if win.details_dock.isVisible() or win.selected:
             problems.append("clicking off on page %s left Details showing" % W.PAGES[page])
+        for row in hidden:
+            view.setRowHidden(row, False)
         if view is win.routing_view:
             view.routing.set_all(True)
     win.tabs.setCurrentIndex(W.PAGES.index("Connections"))

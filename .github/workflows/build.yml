@@ -74,8 +74,10 @@ jobs:
           for i in $(seq 30); do curl -sf -H 'X-Token: k123' http://127.0.0.1:8481/api/topology >/dev/null && break; sleep 1; done
           test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8481/api/topology)" = 403
           curl -sf -X POST -H 'X-Token: k123' -H 'Content-Type: application/json' -d '{"options": {"demo": true}}' http://127.0.0.1:8481/api/rescan
-          for i in $(seq 30); do curl -sf -H 'X-Token: k123' http://127.0.0.1:8481/api/topology | python -c "import json,sys; m=json.load(sys.stdin)['model']; sys.exit(0 if m and len(m['devices']) == 13 else 1)" && break; sleep 1; done
-          curl -sf -H 'X-Token: k123' http://127.0.0.1:8481/api/topology | python -c "import json,sys; m=json.load(sys.stdin)['model']; assert len(m['devices']) == 19, len(m['devices']); print('helper OK:', len(m['devices']), 'devices')"
+          # The demo's device count, from the source (it changes as the demo grows).
+          N=$(python -c "from dante_mapper import demo, topology; print(len(topology.build(demo.raw())['devices']))")
+          for i in $(seq 30); do curl -sf -H 'X-Token: k123' http://127.0.0.1:8481/api/topology | python -c "import json,sys; m=json.load(sys.stdin)['model']; sys.exit(0 if m and len(m['devices']) == $N else 1)" && break; sleep 1; done
+          curl -sf -H 'X-Token: k123' http://127.0.0.1:8481/api/topology | python -c "import json,sys; m=json.load(sys.stdin)['model']; assert len(m['devices']) == $N, (len(m['devices']), $N); print('helper OK:', len(m['devices']), 'devices')"
           curl -sf -X POST -H 'X-Token: k123' -H 'Content-Type: application/json' -d '{}' http://127.0.0.1:8481/api/quit
 
       - name: Try the app (Windows)

@@ -212,6 +212,9 @@ DEVICE_COLUMN_TIPS = {
     "Secondary": "Switch port on the secondary network",
 }
 MAX_COLUMN = 180  # px: longer text is truncated, and shown in full in the cell's tooltip
+# Narrower for Status and Type, so the key columns (Name to Switch) fit on a laptop screen beside
+# the sidebar and Details, with macOS's wider font too.
+COLUMN_CAPS = {"Status": 120, "Type": 120}
 STATE_VERSION = 2  # of the saved window layout
 # Built-in workspaces: the panels shown, and the page.
 WORKSPACES = {
@@ -1976,8 +1979,9 @@ class MainWindow(QMainWindow):
             m.appendRow(row)
         self.devices_table.resizeColumnsToContents()
         for column in range(m.columnCount()):  # a long model or type must not push others away
-            if self.devices_table.columnWidth(column) > MAX_COLUMN:
-                self.devices_table.setColumnWidth(column, MAX_COLUMN)
+            cap = COLUMN_CAPS.get(m.horizontalHeaderItem(column).text(), MAX_COLUMN)
+            if self.devices_table.columnWidth(column) > cap:
+                self.devices_table.setColumnWidth(column, cap)
         # A new scan: the selected device remains selected.
         if self.selected and self.selected[0] == "device":
             for row in range(self.devices_proxy.rowCount()):
