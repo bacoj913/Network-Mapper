@@ -961,9 +961,8 @@ writes to the switch.
 - Status warns when:
   - the two networks are cabled together or meet on one switch (on the same VLAN);
   - redundancy lost: a Milan device with redundancy is detected on one network only;
-  - primary link down: a device is on the secondary network only.
-
-  It also lists the devices whose secondary link is down (or that are not redundant).
+  - primary link down: a device is on the secondary network only;
+  - secondary link down: a device is on the primary network only.
 
 ### AVB / Milan
 
@@ -1107,8 +1106,8 @@ Every problem is shown in Errors, in the device's status, and in the Log.
 
 - The primary and secondary networks cabled together, or meeting on one switch (same VLAN).
 - Redundancy lost: a Milan device with redundancy detected on one network only.
-- Primary link down: a device on the secondary network only. Devices with no secondary link
-  (secondary link down, or not redundant) are listed.
+- Primary link down: a device on the secondary network only.
+- Secondary link down: a device on the primary network only.
 
 ---
 

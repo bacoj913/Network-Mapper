@@ -17,6 +17,21 @@ The profile is stored in this computer's settings. **File → Remove Naming Prof
 it again. Keep the file itself out of any shared repository: a folder named `private` in the
 Network Mapper folder is ignored by git for this purpose.
 
+## Locking a profile with a vendor key
+
+A company can lock its profile so that the file alone reveals nothing of its convention: it is
+encrypted, and opens only with a vendor key the company gives its staff.
+
+```
+python -m dante_mapper.profilelock lock company.json company.nmprofile
+```
+
+asks for the key (twice) and writes `company.nmprofile`. **File → Import Naming Profile…**
+then asks for the key once; the profile and key are kept in that computer's settings, so the
+key is not asked for again. A wrong key, or a file that has been changed, is refused. Keep
+the unlocked `.json` (to edit the convention) somewhere private, and lock it again after
+changing it.
+
 ## Writing a profile
 
 A profile is a JSON file. This example describes a made-up convention in which an amplifier

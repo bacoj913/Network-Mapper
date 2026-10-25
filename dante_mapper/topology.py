@@ -1303,8 +1303,7 @@ def _networks(nets, switches, links, devices, issues):
     primary_only = [d["name"] for d in audio if d["networks"] == ["primary"] and
                     d["name"] not in milan_one]
     if primary_only:
-        _issue(issues, "info", "Secondary link down: %s (or not a redundant device)"
-               % few(primary_only))
+        _issue(issues, "warning", "Secondary link down: %s" % few(primary_only))
 
 
 def _check_switch_config(switches, links, uplinks, devices, issues):

@@ -35,7 +35,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QButtonGroup, QC
                                QTextBrowser, QToolBar, QToolButton, QVBoxLayout, QWidget)
 
 from .. import (__version__, colorcode, engine, eventlog, exports, layout as L, logins, netif,
-                nettools, offline, pinger, report, roles, routes, topology, wan)
+                nettools, offline, pinger, profilelock, report, roles, routes, topology, wan)
 from . import (bridgewindow, clockpage, connections, errorswindow, icons, logpage, mapview,
                offlinedialogs, routing, settingsdialog, sidebar, switches, theme, toolswindow)
 from .settingsdialog import SettingsDialog
@@ -243,7 +243,7 @@ def device_text(device, switch_names):
 # its default.
 KEEP_AT_START = ("pref_start_default", "workspaces", "recent", "labels", "placements",
                  "map_moved", "groups", "bridge_config", "avb_setup", "naming_profile",
-                 "amp_tapes", "colour_code")
+                 "naming_profile_key", "amp_tapes", "colour_code")
 # The scan options that are logins and switch addresses rather than settings.
 KEEP_OPTIONS = ("logins", "read_community", "write_community", "unica_user",
                 "unica_password", "switches")
@@ -1639,9 +1639,12 @@ class MainWindow(QMainWindow):
         return colorcode.merged(saved if isinstance(saved, dict) else {})
 
     def load_naming_profile(self):
-        """The imported naming profile (Import Naming Profile…), or None."""
+        """The imported naming profile (Import Naming Profile…), or None. A locked one is
+        opened with the vendor key kept with it."""
         data = self.settings.value("naming_profile", "") or ""
         try:
+            if data and profilelock.is_locked(data):
+                data = profilelock.unlock(data, self.settings.value("naming_profile_key", ""))
             self.naming_profile = colorcode.load_profile(data) if data else None
         except ValueError:
             self.naming_profile = None
@@ -1651,18 +1654,30 @@ class MainWindow(QMainWindow):
     def import_profile(self):
         """File → Import Naming Profile…: a company's naming convention for its amplifiers
         (a JSON file, see docs/naming-profiles.md), kept in this computer's settings."""
-        path, _ = QFileDialog.getOpenFileName(self, "Import Naming Profile", "",
-                                              "Naming profile (*.json);;All files (*)")
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Import Naming Profile", "",
+            "Naming profile (*.nmprofile *.json);;All files (*)")
         if not path:
             return
+        key = ""
         try:
             with open(path, encoding="utf-8") as f:
                 data = f.read()
-            profile = colorcode.load_profile(data)
+            text = data
+            if profilelock.is_locked(data):
+                # A company's locked profile: it opens only with the vendor key, asked once.
+                key, ok = QInputDialog.getText(
+                    self, "Import Naming Profile",
+                    "This naming profile is locked. Vendor key:", QLineEdit.Password)
+                if not ok:
+                    return
+                text = profilelock.unlock(data, key)
+            profile = colorcode.load_profile(text)
         except (OSError, ValueError) as err:
             QMessageBox.warning(self, "Import Naming Profile", str(err))
             return
         self.settings.setValue("naming_profile", data)
+        self.settings.setValue("naming_profile_key", key)
         self.load_naming_profile()
         self.log_page.add([eventlog.entry("info", "Settings", "Naming profile imported: %s" % (
             profile.get("name") or os.path.basename(path)))])
@@ -1672,6 +1687,7 @@ class MainWindow(QMainWindow):
     def remove_profile(self):
         """File → Remove Naming Profile: forget the imported naming convention."""
         self.settings.remove("naming_profile")
+        self.settings.remove("naming_profile_key")
         self.load_naming_profile()
         self.log_page.add([eventlog.entry("info", "Settings", "Naming profile removed")])
         if self.model:
