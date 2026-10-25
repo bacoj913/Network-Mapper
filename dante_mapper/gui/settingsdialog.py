@@ -30,7 +30,7 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox,
                                QPushButton, QScrollArea, QSpinBox, QStackedWidget, QTableWidget,
                                QTableWidgetItem, QVBoxLayout, QWidget)
 
-from .. import engine, logins as logins_module, netif
+from .. import engine, logins as logins_module, netif, usm
 
 PAGES = ("General", "Appearance", "Workspace", "Map", "PA Mode", "Scan", "Switches",
          "Device Logins", "Errors & Log", "Beta")
@@ -240,19 +240,60 @@ class SettingsDialog(QDialog):
     def _switches(self, form):
         """The Switches page: switch discovery, the SNMP read community and additional switches."""
         self.find_switches = QCheckBox("Find switches automatically")
-        self.find_switches.setToolTip("SNMP v2c, LLDP / CDP, Netgear and Ubiquiti discovery, "
+        self.find_switches.setToolTip("SNMPv2c / v3, LLDP / CDP, Netgear and Ubiquiti discovery, "
                                       "web page titles, Milan clock paths")
         self.find_switches.setChecked(bool(self.prefs.get("find_switches", True)))
         form.addRow("Switches", self.find_switches)
         form.addRow("", _note("Reads ports, VLANs, IGMP, PoE, MAC tables and traffic. SNMP must "
                               "be enabled on the switch."))
         self.read_community = QLineEdit(self.prefs.get("read_community") or "public")
-        self.read_community.setToolTip("SNMP v2c read community. Default: public")
+        self.read_community.setToolTip("SNMPv2c read community. Default: public")
         form.addRow("Read community", self.read_community)
         self.switches = QPlainTextEdit("\n".join(self.prefs.get("switches") or []))
         self.switches.setPlaceholderText("One per line: 192.168.10.2 or 192.168.10.2@community")
         self.switches.setFixedHeight(80)
         form.addRow("Additional switches", self.switches)
+
+        v3 = dict(self.prefs.get("snmp_v3") or {})
+        form.addRow(_heading("SNMPv3"))
+        self.v3_user = QLineEdit(v3.get("user") or "")
+        self.v3_user.setPlaceholderText("Not used")
+        self.v3_user.setToolTip("Tried before the read community. Per-switch users: Device "
+                                "Logins")
+        form.addRow("User", self.v3_user)
+        self.v3_auth = _combo([(k, k) for k in usm.AUTH] + [(None, "None")],
+                              v3.get("auth", "SHA"))
+        form.addRow("Authentication", self.v3_auth)
+        self.v3_auth_password = QLineEdit(v3.get("auth_password") or "")
+        self.v3_auth_password.setEchoMode(QLineEdit.Password)
+        form.addRow("Auth password", self.v3_auth_password)
+        self.v3_priv = _combo([(k, k) for k in usm.PRIV] + [(None, "None")],
+                              v3.get("priv", "AES-128"))
+        form.addRow("Privacy", self.v3_priv)
+        self.v3_priv_password = QLineEdit(v3.get("priv_password") or "")
+        self.v3_priv_password.setEchoMode(QLineEdit.Password)
+        self.v3_priv_password.setPlaceholderText("Same as auth password")
+        form.addRow("Privacy password", self.v3_priv_password)
+        form.addRow("", _note("Stored on this computer. Not saved in maps or exports."))
+        self.v3_auth.currentIndexChanged.connect(self._v3_toggled)
+        self.v3_priv.currentIndexChanged.connect(self._v3_toggled)
+        self._v3_toggled()
+
+    def _v3_toggled(self):
+        """Privacy needs authentication; each password only with its protocol."""
+        auth = self.v3_auth.currentData() is not None
+        self.v3_auth_password.setEnabled(auth)
+        self.v3_priv.setEnabled(auth)
+        self.v3_priv_password.setEnabled(auth and self.v3_priv.currentData() is not None)
+
+    def snmp_v3(self):
+        """The SNMPv3 settings ({} with no user)."""
+        if not self.v3_user.text().strip():
+            return {}
+        return {"user": self.v3_user.text().strip(), "auth": self.v3_auth.currentData(),
+                "auth_password": self.v3_auth_password.text(),
+                "priv": self.v3_priv.currentData(),
+                "priv_password": self.v3_priv_password.text()}
 
     def _logins(self, form):
         """The Device Logins page: the default amplifier login and logins for particular devices."""
@@ -264,10 +305,12 @@ class SettingsDialog(QDialog):
         self.unica_password.setToolTip("For amplifiers without a login below")
         form.addRow("Powersoft user", self.unica_user)
         form.addRow("Powersoft password", self.unica_password)
-        self.logins = QTableWidget(0, 4)
-        self.logins.setHorizontalHeaderLabels(["Device", "Kind", "User", "Password"])
-        for column, tip in ((2, "Amplifier user or SNMP read community"),
-                            (3, "Amplifier password or SNMP write community")):
+        self.logins = QTableWidget(0, 5)
+        self.logins.setHorizontalHeaderLabels(["Device", "Kind", "User", "Password", "Privacy"])
+        for column, tip in ((2, "Amplifier user, SNMPv2c read community or SNMPv3 user"),
+                            (3, "Amplifier password, SNMPv2c write community or SNMPv3 auth "
+                                "password"),
+                            (4, "SNMPv3 privacy password (empty: same as the auth password)")):
             # Set through the model: horizontalHeaderItem would give the header item a Python
             # wrapper that outlives it (see widgets.empty_model).
             self.logins.model().setHeaderData(column, Qt.Horizontal, tip, Qt.ToolTipRole)
@@ -324,9 +367,19 @@ class SettingsDialog(QDialog):
         password.setEchoMode(QLineEdit.Password)
         password.setFrame(False)
         self.logins.setCellWidget(row, 3, password)
+        priv = QLineEdit(login.get("priv_password") or "")
+        priv.setEchoMode(QLineEdit.Password)
+        priv.setFrame(False)
+        self.logins.setCellWidget(row, 4, priv)
+
+        def kind_changed():
+            priv.setEnabled(kind.currentData() == "snmpv3")
+        kind.currentIndexChanged.connect(kind_changed)
+        kind_changed()
 
     def login_rows(self):
-        """The logins in the table as dicts (device, kind, user, password), without blank rows."""
+        """The logins in the table as dicts (device, kind, user, password; priv_password for
+        SNMPv3), without blank rows."""
         out = []
         for row in range(self.logins.rowCount()):
             cell = self.logins.item(row, 0)
@@ -336,6 +389,8 @@ class SettingsDialog(QDialog):
             out.append({"device": device, "kind": self.logins.cellWidget(row, 1).currentData(),
                         "user": self.logins.item(row, 2).text() if self.logins.item(row, 2)
                         else "", "password": self.logins.cellWidget(row, 3).text()})
+            if out[-1]["kind"] == "snmpv3":
+                out[-1]["priv_password"] = self.logins.cellWidget(row, 4).text()
         return out
 
     def _appearance(self, form):
@@ -558,6 +613,11 @@ class SettingsDialog(QDialog):
             self.find_switches.setChecked(d["find_switches"])
             self.read_community.setText(d["read_community"])
             self.switches.setPlainText("")
+            self.v3_user.setText("")
+            set_combo(self.v3_auth, "SHA")
+            set_combo(self.v3_priv, "AES-128")
+            self.v3_auth_password.setText("")
+            self.v3_priv_password.setText("")
         elif page == "Device Logins":  # the defaults (logins for particular devices are kept)
             self.unica_user.setText(d["unica_user"])
             self.unica_password.setText(d["unica_password"])
@@ -603,6 +663,7 @@ class SettingsDialog(QDialog):
                 self.cable.isChecked() else "off",
                 "find_switches": self.find_switches.isChecked(),
                 "read_community": self.read_community.text().strip() or "public",
+                "snmp_v3": self.snmp_v3(),
                 "write_community": self.write_community.text().strip() or "private",
                 "duration": self.duration.value(), "avb": self.avb.isChecked(),
                 "sweep": self.sweep.isChecked(), "unica_state": self.unica_state.isChecked(),

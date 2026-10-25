@@ -46,7 +46,8 @@ the one-time Milan / AVB access setup on a Mac (see
 | `roles.py` | The type of a non-audio device: router, access point, switch, printer, … |
 | `catalog.py` | The type of an audio device (console, stagebox, amplifier, …), determined from its manufacturer and model |
 | `netif.py` | This computer's network cards (Linux, macOS, Windows) |
-| `snmp.py` | A minimal SNMP v2c client, and the switch tables the mapper reads (IF-MIB, BRIDGE, Q-BRIDGE, LLDP) |
+| `snmp.py` | A minimal SNMP client (v2c, and v3 through `usm.py`), and the switch tables the mapper reads (IF-MIB, BRIDGE, Q-BRIDGE, LLDP) |
+| `usm.py` | SNMPv3 security (RFC 3414, 3826, 7860): engine discovery, localized keys, HMAC authentication, DES and AES-128 privacy |
 | `switchconfig.py` | A switch's configuration and health over SNMP: VLANs, trunks, LAGs, PoE, sensors, statistics, Netgear IGMP |
 | `cable.py` | Cable lengths and faults from a switch's cable tester (Netgear FASTPATH) |
 | `unica.py` | Powersoft Unica discovery, standby state and blink |

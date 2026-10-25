@@ -24,7 +24,7 @@ import sys
 import time
 
 from . import (arc, avb, cable, catalog, gear, hosts, logins, mdns, names as naming, netif,
-               ptp, roles, snmp, unica)
+               ptp, roles, snmp, unica, usm)
 
 GIGABIT = 1000  # Mb/s: Dante requires gigabit links between switches
 UNICAST_FANOUT_WARNING = 4  # unicast flows from one transmitter before multicast is suggested
@@ -133,59 +133,72 @@ def _browse_all(interface, duration, log):
     return mdns.browse_cache(duration, ip, services, log, cache=cache)
 
 
+def _read_named(host, candidates, log, cable_test, write):
+    """Read a switch listed in the settings: with the first of `candidates` that it answers
+    (the first one when it answers none, so that its error is reported). Returns (switch,
+    credential)."""
+    credential = candidates[0]
+    if len(candidates) > 1:
+        answer = snmp.probe(host, candidates, timeout=1.0)
+        if answer:
+            credential = answer[0]
+    return _read_switch(snmp.SnmpClient(host, credential), log, cable_test, write), credential
+
+
 def _find_switches(raw, named, device_logins, write_community, cable_test, mdns_hosts, log,
-                   pool, read_community="public"):
+                   pool, read_community="public", snmp_v3=None):
     """The switches not listed in the settings: every address this computer knows of (the ARP
-    table after the sweep, mDNS, the routers) queried over SNMP with the configured read
-    communities, then the neighbors those switches report over LLDP. Each switch found is
-    read in the same way as a listed one."""
-    # Communities to try: the read community, "public", any given as "host@community", and
-    # those of the SNMP logins (whose community is stored as the user name).
-    communities = (
-        [read_community, "public"]
-        + [c for _, c in (h.partition("@")[::2] for h in named) if c]
-        + [login.get("user") for login in device_logins or []
-           if login.get("kind") == "snmp" and login.get("user")])
-    communities = list(dict.fromkeys(communities))
+    table after the sweep, mDNS, the routers) queried over SNMP with the configured SNMPv3
+    user and read communities, then the neighbors those switches report over LLDP. Each switch
+    found is read in the same way as a listed one."""
+    # Also tried everywhere: any community given as "host@community".
+    extra = [c for _, c in (h.partition("@")[::2] for h in named) if c]
+
+    def candidates(host):
+        return list(dict.fromkeys(logins.snmp_candidates(device_logins, host, read_community,
+                                                         snmp_v3) + extra))
     done = {h.partition("@")[0] for h in named} | set(raw["switch_errors"])
-    candidates = list(arp_table()) + [ip for h in mdns_hosts.values() for ip in h["ips"]]
+    candidates_ips = list(arp_table()) + [ip for h in mdns_hosts.values() for ip in h["ips"]]
     gateways = list(raw.get("gateways") or [])
     found_names = []
     for _round in range(2):  # the addresses found, then their LLDP neighbors
-        todo = [ip for ip in dict.fromkeys(gateways + candidates) if ip not in done]
+        todo = [ip for ip in dict.fromkeys(gateways + candidates_ips) if ip not in done]
         if not todo:
             break
         done.update(todo)
-        found = snmp.find_switches(todo, communities, gateways=gateways)
+        found = snmp.find_switches(todo, candidates, gateways=gateways)
         futures = {}
-        for host, community in found:
-            read, write = logins.credentials(device_logins, "snmp", host, community,
-                                             write_community)
-            futures[host] = pool.submit(_read_switch, snmp.SnmpClient(host, read), log,
+        for host, credential in found:
+            _, write = logins.credentials(device_logins, "snmp", host, None, write_community)
+            futures[host] = pool.submit(_read_switch, snmp.SnmpClient(host, credential), log,
                                         cable_test, write)
-        candidates = []
+        candidates_ips = []
         for host, future in futures.items():
             try:
                 switch = future.result()
             except (snmp.SnmpError, OSError):
                 continue  # answered the probe but not the read: omit it from the map
-            switch["community"] = dict(found)[host]
+            switch.update(logins.stored(dict(found)[host]))
             raw["switches"].append(switch)
             found_names.append(switch["name"])
-            candidates += [a for n in switch.get("lldp", []) for a in n.get("addresses", [])]
+            candidates_ips += [a for n in switch.get("lldp", []) for a in n.get("addresses", [])]
     raw["found_switches"] = found_names
+    tried = candidates("")
     log("  Switches found automatically (SNMP): %d%s" % (
         len(found_names), " (%s)" % ", ".join(found_names[:6]) if found_names else
-        " (none answered SNMP with community %s)" % " / ".join(communities)))
+        " (none answered SNMP: %s)" % ", ".join(
+            str(c) if isinstance(c, usm.User) else "community %s" % c for c in tried)))
 
 
 def scan(interface_ip=None, switches=(), duration=4.0, unica_user="powersoft",
          unica_password="powersoft", read_unica_state=True, find_avb=True, sweep=True,
          log=print, secondary=None, cable_test="off", write_community="private",
-         device_logins=(), find_switches=True, read_community="public", link_delay=False):
+         device_logins=(), find_switches=True, read_community="public", link_delay=False,
+         snmp_v3=None):
     """Discover everything and return the raw results for build(). `device_logins`: logins for
     particular devices (see logins.py), overriding the given defaults. `find_switches`: ask
-    every address found whether it is a switch (SNMP), in addition to the `switches` named."""
+    every address found whether it is a switch (SNMP), in addition to the `switches` named.
+    `snmp_v3`: the default SNMPv3 user (see logins.v3_user)."""
     started = time.time()
     ifaces = pick_interfaces(interface_ip)
     ips = [i.ip for i in ifaces if i.name != "default"] or None
@@ -216,14 +229,12 @@ def scan(interface_ip=None, switches=(), duration=4.0, unica_user="powersoft",
         f_sweep = pool.submit(hosts.sweep, ifaces) if sweep else None
         f_ssdp = pool.submit(naming.ssdp, ips, min(duration, 3.0))
         f_switches = {}
-        host_communities = {}
         for entry in switches:
             host, _, community = entry.partition("@")
-            read, write = logins.credentials(device_logins, "snmp", host, community or "public",
-                                             write_community)
-            client = snmp.SnmpClient(host, community or read)
-            host_communities[host] = community or read
-            f_switches[host] = pool.submit(_read_switch, client, log, cable_test, write)
+            _, write = logins.credentials(device_logins, "snmp", host, None, write_community)
+            tries = [community] if community else logins.snmp_candidates(
+                device_logins, host, read_community, snmp_v3)
+            f_switches[host] = pool.submit(_read_named, host, tries, log, cable_test, write)
 
         caches = [f.result() for f in f_mdns]
         devices = {}
@@ -287,8 +298,8 @@ def scan(interface_ip=None, switches=(), duration=4.0, unica_user="powersoft",
         raw["switch_errors"] = {}
         for host, future in f_switches.items():
             try:
-                raw["switches"].append(dict(future.result(), community=(
-                    host_communities.get(host))))
+                switch, credential = future.result()
+                raw["switches"].append(dict(switch, **logins.stored(credential)))
             except (snmp.SnmpError, OSError) as err:
                 raw["switch_errors"][host] = str(err)
                 log("  Switch %s: %s" % (host, err))
@@ -296,7 +307,7 @@ def scan(interface_ip=None, switches=(), duration=4.0, unica_user="powersoft",
             f_sweep.result()
         if find_switches:
             _find_switches(raw, switches, device_logins, write_community, cable_test,
-                           mdns_hosts, log, pool, read_community)
+                           mdns_hosts, log, pool, read_community, snmp_v3)
         raw["clock"] = f_ptp.result()
         raw["gear"] = {}
         for future in f_gear:

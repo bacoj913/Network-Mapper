@@ -248,7 +248,7 @@ KEEP_AT_START = ("pref_start_default", "workspaces", "recent", "labels", "placem
                  "naming_profile_key", "use_naming_profile", "amp_tapes", "color_code")
 # The scan options that are logins and switch addresses rather than settings.
 KEEP_OPTIONS = ("logins", "read_community", "write_community", "unica_user",
-                "unica_password", "switches")
+                "unica_password", "switches", "snmp_v3")
 
 
 def start_from_defaults(settings):
@@ -3367,7 +3367,7 @@ class MainWindow(QMainWindow):
         if hub_id == "__net":
             n = sum(1 for d in self.model["devices"] if not d["attachments"])
             return ("Network", "<p>%d device%s not on a managed switch port.</p><p>Enable "
-                    "SNMP v2c on your switches (read community: <b>Settings → Switches</b>) "
+                    "SNMP on your switches (community or SNMPv3 user: <b>Settings → Switches</b>) "
                     "to show each device's port.</p>" % (n, "" if n == 1 else "s"))
         s = next(x for x in self.model["switches"] if x["id"] == hub_id)
         info = s.get("info") or {}

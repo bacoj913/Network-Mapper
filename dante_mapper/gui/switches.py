@@ -240,7 +240,7 @@ class SwitchesPage(QWidget):
         box.addWidget(self.scroll, 1)
         self.empty = EmptyState(
             "No managed switches found",
-            "Switches are read over SNMP v2c (read community: Settings → Switches). Switches "
+            "Switches are read over SNMPv2c or SNMPv3 (Settings → Switches). Switches "
             "that cannot be read still appear on the map.")
         box.addWidget(self.empty, 1)
         self.show_section(0)

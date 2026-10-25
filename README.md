@@ -887,14 +887,20 @@ use the arrow keys to pan.
 
 ### Turn on SNMP and LLDP
 
-**Turn on SNMP (read-only, v2c) and LLDP on your managed switches.** No other configuration is
-required for the application to find them.
+**Turn on SNMP (read-only, v2c or v3) and LLDP on your managed switches.** No other
+configuration is required for the application to find them.
 
 - **No switch list needs to be maintained.** Each scan queries every address it finds, and the
   router, to determine whether it is a switch. It then reads the switches that those switches
   detect over LLDP.
 - **Read community** (**Settings → Switches**) is the switches' **SNMP read community**. It is
   tried first, followed by "public".
+- **SNMPv3** (**Settings → Switches**): user, authentication (MD5, SHA, SHA-224 to SHA-512) and
+  privacy (DES, AES-128), with their passwords. When a user is set, it is tried before the
+  communities. A switch with its own SNMPv3 user takes a **Switch (SNMPv3)** login in
+  **Settings → Device Logins** (user, auth password, privacy password; the protocols are those
+  on the Switches page). Cable tests on an SNMPv3 switch use the same user. The passwords are
+  stored on this computer only; maps keep only the user name.
 - **Additional switches** (**Settings → Switches**) is needed only for a switch that is not found
   automatically: `192.168.10.2` or `192.168.10.2@read-password`.
 - A switch that the application finds provides the map with its ports, VLANs, IGMP, PoE, the
@@ -930,8 +936,8 @@ switches and other network equipment automatically**, and none of them changes a
   enabled in the Dashboard (**Network-wide → General → SNMP**, v2c, with a community). Enter
   that community in **Settings → Switches → Read community**.
 - **Netgear M4250**: in the switch's web interface, add a read-only SNMP v1/v2 community
-  (**SNMP → Community Configuration**) that permits the laptop's address, and leave LLDP on (the
-  default). The VLANs, trunks and IGMP querier are then shown on the Switches page. Netgear does
+  (**SNMP → Community Configuration**) that permits the laptop's address, or an SNMPv3 user
+  (**SNMP → SNMPv3 → User Configuration**, SHA and AES-128), and leave LLDP on (the default). The VLANs, trunks and IGMP querier are then shown on the Switches page. Netgear does
   not publish an API for the M4250, so it is read over SNMP; QoS / DSCP trust and EEE are not
   shown.
 - **Unmanaged switches** between managed switches: the devices behind an unmanaged switch are
@@ -1016,10 +1022,10 @@ cannot show a device's traffic.
 
 | What | Source |
 |---|---|
-| **Switches** and their ports | SNMP v2c: `sysName`, `ifName`, `ifHighSpeed`, `ifOperStatus`, `ifInErrors` |
+| **Switches** and their ports | SNMPv2c or SNMPv3: `sysName`, `ifName`, `ifHighSpeed`, `ifOperStatus`, `ifInErrors` |
 | **Links between switches** | LLDP neighbors. Without LLDP, the port on which each switch has learned the other's MAC address |
 | **The port each device is on** | The switches' MAC tables (Q-BRIDGE / BRIDGE MIB), matched against each device's MAC address |
-| **Switch configuration**: VLANs, tagged / untagged ports, native VLAN (PVID), LAGs, port descriptions, duplex, PoE, model, firmware | SNMP v2c, standard MIBs: Q-BRIDGE (`dot1qVlanStaticTable`, `dot1qPvid`), IEEE 802.3 LAG, IF-MIB `ifAlias`, EtherLike duplex, POWER-ETHERNET, ENTITY |
+| **Switch configuration**: VLANs, tagged / untagged ports, native VLAN (PVID), LAGs, port descriptions, duplex, PoE, model, firmware | SNMP, standard MIBs: Q-BRIDGE (`dot1qVlanStaticTable`, `dot1qPvid`), IEEE 802.3 LAG, IF-MIB `ifAlias`, EtherLike duplex, POWER-ETHERNET, ENTITY |
 | **Switch health**: sensors, CPU, uptime | ENTITY-SENSOR-MIB and the standard MIBs |
 | **Netgear M4250 / M4300 extras**: IGMP snooping and querier per VLAN, flow control, model, firmware, cable tests | Netgear's FASTPATH MIB (`NETGEAR-SWITCHING-MIB`, 1.3.6.1.4.1.4526.10.1) |
 | **Dante devices**: name, model, IP address, channels, sample rate | mDNS (`_netaudio-arc`, `-cmc`, `-chan`) and Dante's heartbeat multicast, then Dante's control protocol on UDP 4440 |
@@ -1144,9 +1150,12 @@ python3 -m dante_mapper [options]
 | `--json map.json` | Scan once, save the map, and exit (no window; Qt is not required) |
 | `--interface en7` | Scan only this network card (name or IP address). Default: every card |
 | `--secondary en8` | The card on the secondary (redundant) network, if it is not found automatically |
-| `--switch IP` or `IP@community` | Also read this managed switch over SNMP v2c. Repeat for each switch |
+| `--switch IP` or `IP@community` | Also read this managed switch over SNMP. Repeat for each switch |
 | `--no-find-switches` | Read only the `--switch` switches, instead of querying every address found |
 | `--read-community NAME` | The SNMP read community used to find switches (followed by public). Default: public |
+| `--snmp-user NAME` | The SNMPv3 user, tried before the communities. Passwords: the `NM_SNMP_AUTH_PASSWORD` and `NM_SNMP_PRIV_PASSWORD` environment variables |
+| `--snmp-auth SHA` | SNMPv3 authentication: MD5, SHA, SHA-224, SHA-256, SHA-384 or SHA-512. Default: SHA |
+| `--snmp-priv AES-128` | SNMPv3 privacy: DES or AES-128. Default: AES-128 |
 | `--cable-test off\|unused\|all` | Cable tests: off (default), ports with no link, or every port (each link drops for ~2 s) |
 | `--write-community NAME` | The switches' SNMP write community, for `--cable-test`. Default: private |
 | `--duration 4` | Seconds to listen for devices and clocks (default 4) |
@@ -1199,9 +1208,11 @@ information.
 
 **No switches (devices listed under the router, no ports or speeds)**
 
-- Turn on SNMP v2c and LLDP on the switches.
+- Turn on SNMP (v2c or v3) and LLDP on the switches.
 - Verify that **Settings → Switches → Read community** matches the switches' SNMP read
-  community. The Log shows which community was tried.
+  community, or that the SNMPv3 user, protocols and passwords match the switch. The Log shows
+  what was tried. For a switch under **Additional switches**, it also shows why an SNMPv3 user
+  was refused (unknown user, wrong authentication password, decryption error).
 - Meraki: SNMP must first be enabled in the Dashboard (see
   [Notes on specific switches](#notes-on-specific-switches)).
 - If a switch is still not found, enter its address in **Settings → Switches → Additional switches**.

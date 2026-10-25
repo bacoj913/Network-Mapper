@@ -2,17 +2,23 @@
 application logs in to, and logins for particular devices.
 
     powersoft   a Powersoft amplifier's API: user and password (read its power state, flash it)
-    snmp        a managed switch: its read community (to read it), and its write community
-                (for cable tests)
+    snmp        a managed switch over SNMPv2c: its read community (to read it), and its write
+                community (for cable tests)
+    snmpv3      a managed switch over SNMPv3: user, authentication password and privacy
+                password (the protocols are those set in Settings → Switches)
 
 A login is {"device": the name or IP that the user entered, "ip": the address where it was
-found (filled in from the map), "kind", "user", "password"}; for a switch, "user" is the read
-community and "password" the write community. The scanner matches logins by IP.
+found (filled in from the map), "kind", "user", "password", "priv_password"}; for an SNMPv2c
+switch, "user" is the read community and "password" the write community. The scanner matches
+logins by IP.
 """
+
+from . import usm
 
 KINDS = {
     "powersoft": ("Powersoft amp", "User", "Password"),
-    "snmp": ("Switch (SNMP)", "Read community", "Write community"),
+    "snmp": ("Switch (SNMPv2c)", "Read community", "Write community"),
+    "snmpv3": ("Switch (SNMPv3)", "User", "Password"),
 }
 
 
@@ -54,3 +60,53 @@ def resolve(logins, model):
             login["ip"] = by_name[device.lower()]
         out.append(login)
     return out
+
+
+def v3_user(logins, ip, default=None):
+    """The SNMPv3 user for a switch: its own SNMPv3 login (with the default's protocols), else
+    the default user from Settings → Switches ({"user", "auth", "auth_password", "priv",
+    "priv_password"}). None when neither is set."""
+    default = default or {}
+    login = find(logins, "snmpv3", ip)
+    if login and login.get("user"):
+        return usm.User(login["user"], default.get("auth") or "SHA", login.get("password"),
+                        default.get("priv") if "priv" in default else "AES-128",
+                        login.get("priv_password"))
+    return usm.User.from_dict(default)
+
+
+def snmp_candidates(logins, ip, read_community="public", v3=None):
+    """What to try when asking a switch over SNMP, in order: its own logins (SNMPv3, then the
+    SNMPv2c read community), the default SNMPv3 user, the read community and "public". Every
+    SNMPv2c read community of the logins is tried as well, for switches found by address."""
+    out = []
+    own = find(logins, "snmpv3", ip)
+    if own:
+        out.append(v3_user(logins, ip, v3))
+    login = find(logins, "snmp", ip)
+    if login and login.get("user"):
+        out.append(login["user"])
+    default = usm.User.from_dict(v3)
+    if default:
+        out.append(default)
+    out += [read_community or "public", "public"]
+    out += [x.get("user") for x in logins or [] if x.get("kind") == "snmp" and x.get("user")]
+    return list(dict.fromkeys(c for c in out if c))
+
+
+def switch_credential(switch, logins, read_community="public", v3=None):
+    """The community or SNMPv3 user to read a switch from the map with again: the SNMPv3 user
+    it was read with (by name), else its community."""
+    if switch.get("snmp_user"):
+        user = v3_user(logins, switch.get("ip"), v3)
+        if user and user.name == switch["snmp_user"]:
+            return user
+    return switch.get("community") or read_community or "public"
+
+
+def stored(credential):
+    """What a map keeps of the credential a switch was read with: {"community": ...} for
+    SNMPv2c, {"snmp_user": name} for SNMPv3 (never a password)."""
+    if isinstance(credential, usm.User):
+        return {"snmp_user": credential.name}
+    return {"community": credential}

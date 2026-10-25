@@ -1,4 +1,5 @@
-"""A minimal SNMPv2c client (GET and GETBULK walks), and the switch tables the mapper reads.
+"""A minimal SNMP client (GET and GETBULK walks; SNMPv2c with a community, or SNMPv3 with a user,
+see usm.py), and the switch tables the mapper reads.
 
 From a managed switch it reads:
 
@@ -160,9 +161,8 @@ def decode_value(tag, raw):
     return bytes(raw)
 
 
-def build_request(community, pdu_type, request_id, oids, non_repeaters=0, max_repetitions=0):
-    """An SNMPv2c message: version 1 (meaning v2c), community, and a PDU of the given type.
-    `oids`: the OIDs to read, or (OID, encoded value) pairs to set."""
+def build_pdu(pdu_type, request_id, oids, non_repeaters=0, max_repetitions=0):
+    """A PDU of the given type. `oids`: the OIDs to read, or (OID, encoded value) pairs to set."""
     varbinds = b"".join(
         tlv(SEQUENCE, encode_oid(o[0]) + o[1]) if isinstance(o, tuple) else
         tlv(SEQUENCE, encode_oid(o) + tlv(NULL, b"")) for o in oids)
@@ -171,21 +171,11 @@ def build_request(community, pdu_type, request_id, oids, non_repeaters=0, max_re
     else:
         # error-status and error-index, zero in a request.
         fields = encode_int(0) + encode_int(0)
-    pdu = tlv(pdu_type, encode_int(request_id) + fields + tlv(SEQUENCE, varbinds))
-    return tlv(SEQUENCE, encode_int(1) + tlv(OCTET_STRING, community.encode()) + pdu)
+    return tlv(pdu_type, encode_int(request_id) + fields + tlv(SEQUENCE, varbinds))
 
 
-def parse_response(packet):
-    """(request_id, error_status, [(oid, tag, value)])."""
-    tag, message, _ = decode_tlv(packet)
-    if tag != SEQUENCE:
-        raise SnmpError("not an SNMP message")
-    _, _, offset = decode_tlv(message, 0)  # version
-    _, _, offset = decode_tlv(message, offset)  # community
-    pdu_tag, pdu, _ = decode_tlv(message, offset)
-    if pdu_tag != RESPONSE:
-        raise SnmpError("not a response PDU")
-    # PDU: request-id, error-status, error-index, then the varbind list.
+def parse_pdu(pdu):
+    """(request_id, error_status, [(oid, tag, value)]) of a PDU's body."""
     _, rid, o = decode_tlv(pdu, 0)
     _, err, o = decode_tlv(pdu, o)
     _, _, o = decode_tlv(pdu, o)
@@ -202,8 +192,35 @@ def parse_response(packet):
             out)
 
 
+def credential_name(credential):
+    """A community or SNMPv3 user as it may be shown: the community, or "SNMPv3 user NAME"
+    (never a password)."""
+    return str(credential)
+
+
+def build_request(community, pdu_type, request_id, oids, non_repeaters=0, max_repetitions=0):
+    """An SNMPv2c message: version 1 (meaning v2c), community, and a PDU of the given type.
+    `oids`: the OIDs to read, or (OID, encoded value) pairs to set."""
+    pdu = build_pdu(pdu_type, request_id, oids, non_repeaters, max_repetitions)
+    return tlv(SEQUENCE, encode_int(1) + tlv(OCTET_STRING, community.encode()) + pdu)
+
+
+def parse_response(packet):
+    """(request_id, error_status, [(oid, tag, value)])."""
+    tag, message, _ = decode_tlv(packet)
+    if tag != SEQUENCE:
+        raise SnmpError("not an SNMP message")
+    _, _, offset = decode_tlv(message, 0)  # version
+    _, _, offset = decode_tlv(message, offset)  # community
+    pdu_tag, pdu, _ = decode_tlv(message, offset)
+    if pdu_tag != RESPONSE:
+        raise SnmpError("not a response PDU")
+    return parse_pdu(pdu)
+
+
 class SnmpClient:
-    """Communicates with one SNMPv2c agent over UDP."""
+    """Communicates with one SNMP agent over UDP. `community`: an SNMPv2c community, or a
+    usm.User for SNMPv3."""
 
     def __init__(self, host, community="public", port=161, timeout=1.5, retries=1):
         self.host = host
@@ -212,10 +229,17 @@ class SnmpClient:
         self.timeout = timeout
         self.retries = retries
         self._request_id = 0x1A00
+        self._engine = None
+
+    @property
+    def v3(self):
+        return not isinstance(self.community, str)
 
     def _send(self, pdu_type, oids, **kw):
         """Send one request (retrying on timeout) and return the response's varbinds as
         [(oid, tag, value)]. Raises SnmpError on an error status or no answer."""
+        if self.v3:
+            return self._send_v3(pdu_type, oids, **kw)
         sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         sock.settimeout(self.timeout)
         try:
@@ -237,6 +261,57 @@ class SnmpClient:
         finally:
             sock.close()
         raise SnmpError("%s: no SNMP answer with community %r" % (self.host, self.community))
+
+    def _exchange(self, sock, message_for):
+        """Send `message_for(msg_id)` (retrying on timeout) and return the parsed answer with
+        the same message ID: (engine (id, boots, time), PDU tag, PDU body)."""
+        from . import usm
+        for _ in range(self.retries + 1):
+            self._request_id = (self._request_id + 1) & 0x7FFFFFFF
+            msg_id = self._request_id
+            sock.sendto(message_for(msg_id), (self.host, self.port))
+            try:
+                while True:
+                    data, _ = sock.recvfrom(65535)
+                    got, engine, tag, pdu = usm.parse(self._engine, data)
+                    if got == msg_id:
+                        return engine, tag, pdu
+            except socket.timeout:
+                continue
+        raise SnmpError("%s: no SNMP answer for %s" % (self.host, self.community))
+
+    def _send_v3(self, pdu_type, oids, **kw):
+        """An SNMPv3 request: the engine is discovered first (once per client), and a request
+        outside the engine's time window is sent again with its time."""
+        from . import usm
+        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        sock.settimeout(self.timeout)
+        try:
+            if self._engine is None or not self._engine.engine_id:
+                self._engine = usm.Engine(self.community)
+                engine, _, _ = self._exchange(sock, lambda mid: usm.build(
+                    self._engine, mid, build_pdu(GET, mid, []), discovery=True))
+                if not engine[0]:
+                    raise SnmpError("%s: SNMPv3 engine discovery failed" % self.host)
+                self._engine.learn(*engine)
+            for attempt in range(2):
+                engine, tag, pdu = self._exchange(sock, lambda mid: usm.build(
+                    self._engine, mid, build_pdu(pdu_type, mid, oids, **kw)))
+                if tag == usm.REPORT:
+                    reason = usm.report_reason(pdu)
+                    if reason == "not in time window" and attempt == 0:
+                        self._engine.learn(*engine)
+                        continue
+                    raise SnmpError("%s: SNMPv3 %s (%s)" % (self.host, reason, self.community))
+                if tag != RESPONSE:
+                    raise SnmpError("not a response PDU")
+                _, error, varbinds = parse_pdu(pdu)
+                if error:
+                    raise SnmpError("%s: SNMP error %d" % (self.host, error))
+                return varbinds
+        finally:
+            sock.close()
+        raise SnmpError("%s: SNMPv3 not in time window" % self.host)
 
     def get(self, oid):
         """The value of one OID, or None."""
@@ -272,8 +347,9 @@ class SnmpClient:
 
 
 def probe(host, communities=("public",), timeout=0.6, port=161):
-    """Whether `host` is a switch (or router) that answers SNMP: (community, its name, its number
-    of bridge ports), else None. Sends one small GET per community tried."""
+    """Whether `host` is a switch (or router) that answers SNMP: (the community or SNMPv3 user
+    it answered, its name, its number of bridge ports), else None. Sends one small GET per
+    community tried (an SNMPv3 user takes two: the engine discovery first)."""
     for community in communities:
         client = SnmpClient(host, community, port=port, timeout=timeout, retries=0)
         try:
@@ -293,16 +369,18 @@ def probe(host, communities=("public",), timeout=0.6, port=161):
 
 def find_switches(hosts, communities=("public",), gateways=(), workers=64, timeout=0.6,
                   port=161):
-    """The switches among `hosts`, found by querying each over SNMP: [(IP, community)]. A
-    device with bridge ports is a switch; a default gateway that answers at all is also read
-    (a router's ports carry the WAN). No setup is needed: switches with SNMP enabled are found
+    """The switches among `hosts`, found by querying each over SNMP: [(IP, community or
+    SNMPv3 user)]. `communities`: what to try, or a function giving that for a host. A device
+    with bridge ports is a switch; a default gateway that answers at all is also read (a
+    router's ports carry the WAN). No setup is needed: switches with SNMP enabled are found
     automatically."""
     import concurrent.futures
     hosts = list(dict.fromkeys(list(gateways) + list(hosts)))
     found = []
     with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
         answers = dict(zip(hosts, pool.map(
-            lambda h: probe(h, communities, timeout, port), hosts)))
+            lambda h: probe(h, communities(h) if callable(communities) else communities,
+                            timeout, port), hosts)))
     for host in hosts:
         answer = answers.get(host)
         if answer and (answer[2] > 0 or host in gateways):

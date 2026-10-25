@@ -29,6 +29,8 @@ DEFAULTS = {
     "unica_password": "powersoft", "unica_state": True, "avb": True, "sweep": True,
     "demo": False, "load": None, "logins": [], "find_switches": True,
     "read_community": "public",
+    # The default SNMPv3 user: {"user", "auth", "auth_password", "priv", "priv_password"}.
+    "snmp_v3": {},
     # Beta: cable lengths from Milan devices' link delay; when off, the request is never sent.
     "link_delay": False,
 }
@@ -74,6 +76,7 @@ def args_from(options):
         load=o["load"] or None, logins=list(o.get("logins") or []),
         no_find_switches=not o.get("find_switches", True),
         read_community=o.get("read_community") or "public",
+        snmp_v3=dict(o.get("snmp_v3") or {}),
         link_delay=bool(o.get("link_delay")))
 
 

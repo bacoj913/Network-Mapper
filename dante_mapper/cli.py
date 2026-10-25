@@ -26,7 +26,7 @@ import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from . import (arc, avb, demo, gear, hosts, logins, monitor, netif, routes, snmp, topology,
-               unica)
+               unica, usm)
 
 IDENTIFY_SECONDS = 10
 DISCOVER_SECONDS = 5  # seconds between searches for devices that joined since the scan
@@ -184,6 +184,13 @@ class State:
         except Exception as err:  # monitoring is supplementary: it must never break a scan
             self.say("Monitoring: %s" % err)
 
+    def _switch_credential(self, switch):
+        """The community or SNMPv3 user to read a switch on the map with again."""
+        return logins.switch_credential(
+            switch, getattr(self.args, "logins", None) or [],
+            getattr(self.args, "read_community", None) or "public",
+            getattr(self.args, "snmp_v3", None) or {})
+
     def discover(self, arp=None, heard=None, read=None):
         """Add devices that joined since the scan to the map without rescanning: a Dante device
         detected by its heartbeat is read over Dante control (its name, channels), and any
@@ -299,7 +306,7 @@ class State:
                     old = next((s for s in raw.get("switches", []) if s.get("ip") == key), None)
                     if old is None:
                         continue
-                    new = read_switch(key, old.get("community") or "public")
+                    new = read_switch(key, self._switch_credential(old))
                     if _switch_view(new) != _switch_view(old):
                         for port, data in new.get("ports", {}).items():
                             # Keep what the scan measured that a plain read does not (cables).
@@ -432,8 +439,9 @@ class State:
                     device_logins=getattr(self.args, "logins", None) or [],
                     find_switches=not getattr(self.args, "no_find_switches", False),
                     read_community=getattr(self.args, "read_community", None) or "public",
-                    link_delay=bool(getattr(self.args, "link_delay", False)))
-            self.switch_reads = [(s["ip"], s.get("community") or "public")
+                    link_delay=bool(getattr(self.args, "link_delay", False)),
+                    snmp_v3=getattr(self.args, "snmp_v3", None) or {})
+            self.switch_reads = [(s["ip"], self._switch_credential(s))
                                  for s in raw.get("switches", []) if s.get("ip")]
             self.raw, self.tried, self.routed = raw, set(), []
             self.refreshed, self.round_from = {}, {}
@@ -586,7 +594,17 @@ def options_from(args):
             "unica_password": args.unica_password, "unica_state": not args.no_unica_state,
             "avb": not args.no_avb, "sweep": not args.no_sweep, "demo": args.demo,
             "load": args.load, "find_switches": not args.no_find_switches,
-            "read_community": args.read_community}
+            "read_community": args.read_community, "snmp_v3": _snmp_v3(args)}
+
+
+def _snmp_v3(args):
+    """The default SNMPv3 user from the command line; the passwords come from the environment
+    (NM_SNMP_AUTH_PASSWORD, NM_SNMP_PRIV_PASSWORD), not the command line."""
+    if not getattr(args, "snmp_user", None):
+        return {}
+    return {"user": args.snmp_user, "auth": args.snmp_auth, "priv": args.snmp_priv,
+            "auth_password": os.environ.get("NM_SNMP_AUTH_PASSWORD", ""),
+            "priv_password": os.environ.get("NM_SNMP_PRIV_PASSWORD", "")}
 
 
 def main(argv=None):
@@ -604,7 +622,7 @@ def main(argv=None):
     parser.add_argument("--write-community", default="private",
                         help="the switches' SNMP write community, for --cable-test")
     parser.add_argument("--switch", action="append", default=[],
-                        help="managed switch to read over SNMPv2c: IP or IP@community; "
+                        help="managed switch to read over SNMP: IP or IP@community; "
                         "repeat for each switch")
     parser.add_argument("--no-find-switches", action="store_true",
                         help="read only the switches given with --switch, instead of asking "
@@ -612,6 +630,12 @@ def main(argv=None):
     parser.add_argument("--read-community", default="public",
                         help="the SNMP read community used to find switches (in addition to "
                         "public)")
+    parser.add_argument("--snmp-user", help="SNMPv3 user for the switches (passwords: "
+                        "NM_SNMP_AUTH_PASSWORD and NM_SNMP_PRIV_PASSWORD)")
+    parser.add_argument("--snmp-auth", choices=sorted(usm.AUTH), default="SHA",
+                        help="SNMPv3 authentication protocol (default SHA)")
+    parser.add_argument("--snmp-priv", choices=usm.PRIV, default="AES-128",
+                        help="SNMPv3 privacy protocol (default AES-128)")
     parser.add_argument("--duration", type=float, default=4.0,
                         help="seconds to listen for devices and clocks (default 4)")
     parser.add_argument("--unica-user", default="powersoft")
@@ -640,6 +664,7 @@ def main(argv=None):
     # seconds (a check that a built application starts).
     parser.add_argument("--quit-after", type=float, metavar="SECONDS", help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
+    args.snmp_v3 = _snmp_v3(args)
 
     state = State(args)
     if args.json:

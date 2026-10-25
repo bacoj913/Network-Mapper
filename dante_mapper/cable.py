@@ -83,8 +83,9 @@ def measure(read, switch, write_community, scope="unused", log=None, now=None):
     Quietly does nothing on a switch without a cable tester."""
     if not supported(read):
         return
-    write = snmp.SnmpClient(read.host, write_community, port=read.port, timeout=read.timeout,
-                            retries=read.retries)
+    # An SNMPv3 user writes with its own login; SNMPv2c uses the write community.
+    write = read if getattr(read, "v3", False) else snmp.SnmpClient(
+        read.host, write_community, port=read.port, timeout=read.timeout, retries=read.retries)
     now = now or time.time()
     tested = 0
     for index in ports_to_test(switch, scope):
@@ -99,8 +100,8 @@ def measure(read, switch, write_community, scope="unused", log=None, now=None):
             result = test_port(read, write, index)
         except snmp.SnmpError as err:
             if log:
-                log("  %s: cable test refused (%s). Check the write community in Scan "
-                    "Settings." % (switch["name"], err))
+                log("  %s: cable test refused (%s). Check the write community or SNMPv3 "
+                    "user (Settings)." % (switch["name"], err))
             return
         tested += 1
         _results[key] = (now, bool(port.get("up")), result)
