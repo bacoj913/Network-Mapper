@@ -1,16 +1,18 @@
 """The Settings window, modelled on macOS System Settings: the pages are listed on the left.
 
+The pages, in groups: the application, what the map shows, the network, then the rest.
+
     General        startup behaviour and automatic rescans
+    Appearance     theme, colours, colour-blind mode, text size, flashing lights and tooltips
+    Workspace      the panels and page shown: choose one, save the current one, delete your own
+    Map            link labels, Audio Devices Only and the network shown
+    PA Mode        the PA System View: its AV colour code, like a Vectorworks class list, and
+                   the naming profile (import, use, remove)
     Scan           the network cards used, the listening time and what to look for
     Switches       discovery of managed switches (SNMP), and switches to read that are not found
     Device Logins  the logins the app uses (the amplifier API, switch SNMP communities): the
                    defaults, and logins for particular devices
-    Appearance     theme, colours, colour-blind mode, text size, flashing lights and tooltips
-    Map            link labels, Audio Devices Only and the network shown
-    Colour Code    the PA System View's AV colour code, like a Vectorworks class list, and the
-                   naming profile (import, use, remove)
     Errors & Log   offline devices, notes in the Errors list and the length of the Log
-    Workspace      the panels and page shown: choose one, save the current one, delete your own
     Beta           features still in testing, each enabled separately: routing changes, cable
                    tests and the Dante ↔ Milan bridge
 
@@ -30,8 +32,8 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox,
 
 from .. import engine, logins as logins_module, netif
 
-PAGES = ("General", "Scan", "Switches", "Device Logins", "Appearance", "Map", "Colour Code",
-         "Errors & Log", "Workspace", "Beta")
+PAGES = ("General", "Appearance", "Workspace", "Map", "PA Mode", "Scan", "Switches",
+         "Device Logins", "Errors & Log", "Beta")
 
 # Every setting that is not a scan option, with its default.
 PREFS = {
@@ -125,12 +127,13 @@ class SettingsDialog(QDialog):
         self.list.setFixedWidth(180)
         self.stack = QStackedWidget()
         self.pages = {}
-        for name, build in (("General", self._general), ("Scan", self._scan),
-                            ("Switches", self._switches), ("Device Logins", self._logins),
-                            ("Appearance", self._appearance), ("Map", self._map),
-                            ("Colour Code", self._colour_code),
-                            ("Errors & Log", self._errors), ("Workspace", self._workspace),
-                            ("Beta", self._beta)):
+        builders = {"General": self._general, "Appearance": self._appearance,
+                    "Workspace": self._workspace, "Map": self._map, "PA Mode": self._pa_mode,
+                    "Scan": self._scan, "Switches": self._switches,
+                    "Device Logins": self._logins, "Errors & Log": self._errors,
+                    "Beta": self._beta}
+        for name in PAGES:
+            build = builders[name]
             widget = QWidget()
             outer = QVBoxLayout(widget)
             outer.setContentsMargins(18, 14, 18, 14)
@@ -421,10 +424,10 @@ class SettingsDialog(QDialog):
         form.addRow("", row)
         self._fill_workspaces(self.prefs.get("workspace") or "Default")
         form.addRow("", _note("Saved workspaces also keep whether the PA System View is on "
-                              "and the naming profile is used (Settings → Colour Code)."))
+                              "and the naming profile is used (Settings → PA Mode)."))
 
-    def _colour_code(self, form):
-        """The Colour Code page (colourpage.py)."""
+    def _pa_mode(self, form):
+        """The PA Mode page (colourpage.py)."""
         from .colourpage import ColourCodePage
         self.colour = ColourCodePage(self, form, self.prefs.get("colour_code") or "", self.prefs)
 
@@ -583,7 +586,7 @@ class SettingsDialog(QDialog):
             self.log_limit.setValue(d["log_limit"])
         elif page == "Workspace":
             set_combo(self.workspace, "Default")
-        elif page == "Colour Code":
+        elif page == "PA Mode":
             self.colour.restore()
         elif page == "Beta":
             self.beta.setChecked(d["beta"])

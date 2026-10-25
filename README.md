@@ -269,7 +269,7 @@ The **Workspace** menu (or **Settings → Workspace**) offers the following:
   Primary / Secondary / Both, the filters, the PA System View and whether the naming profile
   is used.
 
-**Settings → Colour Code** holds the PA System settings: the PA System View and its style
+**Settings → PA Mode** holds the PA System settings: the PA System View and its style
 (cable tape, or split header), each class's colour (primary, secondary, stage left, stage
 right, spares, amplifiers with no cable colour), the second colours in signal-path order, the
 zones, what L and R in names mean, second colours set by hand for particular switches (a delay
@@ -699,14 +699,14 @@ page for each area:
 | Page | What it sets |
 |---|---|
 | **General** | The action taken when the application opens (scan, open the last map, or start a new offline design); starting with default settings each time; automatic rescanning (never, or every 30 s to 15 min) |
+| **Appearance** | Dark theme, Vibrant colours, Colour-blind mode, text size, flashing lights on or off, tooltip delay |
+| **Workspace** | Select a workspace, save the current layout as a workspace, delete your own workspaces |
+| **Map** | Link labels, Audio Devices Only, the network shown, card width |
+| **PA Mode** | The PA System View: its style, the colour of each class, signal-path and zone colours, switches' second colours, amplifier rows, the naming profile, the palette |
 | **Scan** | The network card and the secondary network's card; the listening duration; AVB / Milan; probing every address on the subnet; querying Powersoft amplifiers for their on or standby state (read only) |
 | **Switches** | **Find switches and other network equipment automatically** (on by default), the **Read password** used to find them, and **Additional switches** for any switch that is not found automatically |
 | **Device Logins** | The user and password for Powersoft amplifiers; logins for specific devices (by name or IP address) |
-| **Appearance** | Dark theme, Vibrant colours, Colour-blind mode, text size, flashing lights on or off, tooltip delay |
-| **Map** | Link labels, Audio Devices Only, the network shown, card width |
-| **Colour Code** | The PA System View: its style, the colour of each class, signal-path and zone colours, switches' second colours, amplifier rows, the naming profile, the palette |
 | **Errors & Log** | Keeping devices that went offline in Errors; notes (blue) in the Errors list; the number of Log entries to keep |
-| **Workspace** | Select a workspace, save the current layout as a workspace, delete your own workspaces |
 | **Beta** | Each beta feature, turned on individually (see [Beta features](#beta-features)) |
 
 - **Restore Defaults** restores the current page to its default settings.

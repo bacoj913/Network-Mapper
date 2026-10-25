@@ -292,8 +292,8 @@ class PaSystemLayoutTest(unittest.TestCase):
     rack beside the one feeding it, and devices listed again under their secondary switch."""
 
     def test_end_stage(self):
-        """FOH-DRIVE at the top; SR-AMP left of SL-AMP, level with it, joined straight across;
-        the delay rack below; nothing overlapping."""
+        """FOH-DRIVE at the top; SR-AMP left of SL-AMP, level with it, fed from SL-AMP as every
+        switch is fed; the delay rack below; nothing overlapping."""
         from dante_mapper import demo, layout as L, topology
         model = topology.network_model(topology.build(demo.raw_for("pa")), "primary")
         lay = L.build(model, pa=True)
@@ -304,14 +304,16 @@ class PaSystemLayoutTest(unittest.TestCase):
         self.assertGreater(at["DELAY-RACK-PRI"].y, at["SL-AMP-PRI"].bottom)
         across = [line for line in lay.lines if line.get("across")]
         self.assertEqual(len(across), 1)
-        (x0, y0), (x1, y1) = across[0]["points"]
-        self.assertEqual(y0, y1)
+        # As every link: out of the side of SL-AMP's header, and down into the top of SR-AMP.
+        start, end = across[0]["points"][0], across[0]["points"][-1]
+        self.assertEqual(start, (at["SL-AMP-PRI"].x, at["SL-AMP-PRI"].y + L.HEAD_H / 2))
+        self.assertEqual(end, (at["SR-AMP-PRI"].x + L.DROP_X, at["SR-AMP-PRI"].y))
         self.assertEqual(L.check(lay), [])
-        # Dragged lower, the cross-stage bends to reach it.
+        # Dragged lower, it still drops into the top of the rack.
         sr = next(h.id for h in lay.hubs if h.data["name"] == "SR-AMP-PRI")
         moved = L.build(model, pa=True, moved={sr: (0, 60)})
-        self.assertEqual(len(next(line for line in moved.lines
-                                  if line.get("across"))["points"]), 4)
+        line = next(line for line in moved.lines if line.get("across"))
+        self.assertEqual(line["points"][-1][1], at["SR-AMP-PRI"].y + 60)
 
     def test_copies_and_tall_rows(self):
         """A device listed again under another switch (keyed device@switch), and a tall row

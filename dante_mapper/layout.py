@@ -158,6 +158,15 @@ def speed_text(mbps):
     return "%g Gb/s" % (mbps / 1000) if mbps >= 1000 else "%d Mb/s" % mbps
 
 
+def across_points(start, top, side):
+    """A cross-stage link's line: out of the side of the feeding switch's header (`start`,
+    going `side`: -1 left, 1 right), up to a rail above the rack it feeds, and down into the
+    top of that rack (`top`, its drop point), as every link enters a switch."""
+    rail_y = min(start[1], top[1]) - V_GAP / 2
+    out_x = start[0] + side * SIDE
+    return [start, (out_x, start[1]), (out_x, rail_y), (top[0], rail_y), top]
+
+
 def _is_foh(hub):
     """PA System: whether a switch is at FOH or in the drive rack (from its name)."""
     from . import colorcode
@@ -421,16 +430,15 @@ def build(model, show_other=True, aspect=TARGET_ASPECT, moved=None, pa=False, ta
         for child in hub.right:
             place(child, beside_x, y, out)
             beside_x += child.tree_w + ACROSS_GAP
-        # The cross-stage links: straight across between the headers (a little higher on the
-        # right when this switch's own link down also leaves its right side).
+        # The cross-stage links, drawn as every link is: out of the side of this switch's
+        # header, along a rail above, and down into the top of the rack beside it.
         for child in hub.left + hub.right:
             on_left = child in hub.left
-            line_y = y + HEAD_H / 2 - (8 if not on_left and hub.children and
-                                       len(hub.child_rows) == 1 else 0)
-            start = hub.rect.x if on_left else hub.rect.right
-            end = child.rect.right if on_left else child.rect.x
-            out.lines.append({"kind": "link", "across": True,
-                              "points": [(start, line_y), (end, line_y)],
+            side = -1 if on_left else 1
+            start = (hub.rect.x if on_left else hub.rect.right, y + HEAD_H / 2)
+            drop = child.rect.x + DROP_X
+            out.lines.append({"kind": "link", "across": True, "side": side,
+                              "points": across_points(start, (drop, child.rect.y), side),
                               "link": child.link, "parent": hub.id, "child": child.id})
             ends = [child.downlink.get("port") if child.downlink else None,
                     child.uplink.get("port") if child.uplink else None]
@@ -439,8 +447,8 @@ def build(model, show_other=True, aspect=TARGET_ASPECT, moved=None, pa=False, ta
             if speed:
                 text = (text + "  ·  " if text else "") + speed_text(speed)
             if text:
-                out.labels.append({"text": text, "x": min(start, end) + 8, "y": line_y - 6,
-                                   "max_width": abs(end - start) - 16,
+                out.labels.append({"text": text, "x": drop + 7, "y": child.rect.y - 9,
+                                   "max_width": child.tree_x + child.tree_w - drop - 13,
                                    "kind": "link", "child": child.id, "link": child.link})
         if not hub.children:
             return
@@ -592,11 +600,9 @@ def route(lines, shift):
             continue
         top, child = shift.get(line.get("parent"), (0, 0)), shift.get(line.get("child"), (0, 0))
         (x0, y0), (x1, y1) = line["points"][0], line["points"][-1]
-        if line.get("across"):  # a cross-stage link between two headers: across, bent if need be
+        if line.get("across"):  # a cross-stage link: from the side, along a rail, down
             a, b = (x0 + top[0], y0 + top[1]), (x1 + child[0], y1 + child[1])
-            middle = (a[0] + b[0]) / 2
-            points = [a, b] if a[1] == b[1] else [a, (middle, a[1]), (middle, b[1]), b]
-            out.append(dict(line, points=points))
+            out.append(dict(line, points=across_points(a, b, line.get("side", 1))))
             continue
         rail_y = y0 + top[1]
         if top == child:  # moved together (or not at all): as laid out

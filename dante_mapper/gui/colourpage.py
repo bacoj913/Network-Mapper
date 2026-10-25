@@ -1,4 +1,4 @@
-"""Settings → Colour Code: the AV colour code used by the PA System View, set like a
+"""Settings → PA Mode: the PA System View and the AV colour code it uses, set like a
 Vectorworks class list. Each class (primary network, secondary network, stage left, stage right,
 spares) has a colour, chosen from the palette; then the second colours in signal-path order,
 the zones clockwise, which switches have a second colour set by hand, what L and R in names
@@ -39,7 +39,7 @@ def _swatch(hex_color, size=14):
 
 
 class ColourCodePage:
-    """The Colour Code page's controls, built into a Settings form (see SettingsDialog)."""
+    """The PA Mode page's controls, built into a Settings form (see SettingsDialog)."""
 
     def __init__(self, dialog, form, saved, prefs):
         """Build the page into `form`. `saved`: the colour code as stored (JSON text, or

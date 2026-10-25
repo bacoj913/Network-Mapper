@@ -17,10 +17,10 @@ round, a zone or compass direction, coloured in resistor order going clockwise.
 
 Amplifiers get a side, the colours of the cable they feed, and a label for its fanout
 ("BRN 1&2"). These come from a naming profile: a file your company keeps and imports in
-Settings → Colour Code, which says how its amplifier names read (which parts are the zone, the
+Settings → PA Mode, which says how its amplifier names read (which parts are the zone, the
 side, the cable and the boxes, and what colour each zone adds). The app ships with no profile
 and knows no company's convention; without one, amplifiers' colours and labels are set by
-hand. Every colour can be changed in Settings → Colour Code; these are the defaults.
+hand. Every colour can be changed in Settings → PA Mode; these are the defaults.
 """
 
 import re
@@ -283,7 +283,7 @@ def is_foh(name):
 
 
 def hex_of(name, rules=DEFAULTS):
-    """The colour drawn for a colour name (the palette in Settings → Colour Code)."""
+    """The colour drawn for a colour name (the palette in Settings → PA Mode)."""
     return (rules.get("palette") or PALETTE).get(name) or PALETTE.get(name) or "#888888"
 
 
