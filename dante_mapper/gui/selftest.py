@@ -515,6 +515,10 @@ def _try_pa_view(app, win, report):
         problems.append("PA System View: %s at the top, not the FOH switch" % top)
     from .. import layout as L
     problems += ["PA System View: %s" % p for p in L.check(lay)]
+    # Every corner rounded alike (Settings → Map → Rounded line corners is on by default).
+    square = L.square_corners(L.join_corners(lay.lines, win.view.map.corner_radius or 8))
+    if square:
+        problems.append("PA System View: square corners at %s" % square[:3])
     win.act_pa.setChecked(False)
     win._redraw()
     app.processEvents()

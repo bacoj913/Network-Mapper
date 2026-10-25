@@ -628,6 +628,98 @@ def route(lines, shift):
     return out
 
 
+def join_corners(lines, radius):
+    """The lines as drawn with rounded corners (radius > 0): a corner where two lines meet end
+    to end (a rail and the drop at its end, a trunk and the rail it turns into) is otherwise
+    drawn as two separate lines, and stays square. At each such corner one line is cut back a
+    little and the other extended round the corner, so that the corner belongs to one line and
+    is rounded like every other. The lines come back one for one (in the same order); a point
+    where three or more lines meet (a rail passing a drop) is left as it is."""
+    if radius <= 0:
+        return [dict(line) for line in lines]
+    out = [dict(line, points=list(line["points"])) for line in lines]
+
+    def key(point):
+        """A point, to the hundredth: lines meeting there share it."""
+        return (round(point[0], 2), round(point[1], 2))
+
+    ends = {}  # point → [(line index, 0 for its start, -1 for its end)]
+    for i, line in enumerate(out):
+        pts = line["points"]
+        if len(pts) < 2:
+            continue
+        ends.setdefault(key(pts[0]), []).append((i, 0))
+        ends.setdefault(key(pts[-1]), []).append((i, -1))
+
+    def inside(point, skip):
+        """Whether `point` lies inside a segment of another line (where lines meet in a T)."""
+        x, y = point
+        for j, line in enumerate(out):
+            if j in skip:
+                continue
+            pts = line["points"]
+            for (ax, ay), (bx, by) in zip(pts, pts[1:]):
+                if abs(ax - bx) < 0.01 and abs(x - ax) < 0.01 and \
+                        min(ay, by) + 0.01 < y < max(ay, by) - 0.01:
+                    return True
+                if abs(ay - by) < 0.01 and abs(y - ay) < 0.01 and \
+                        min(ax, bx) + 0.01 < x < max(ax, bx) - 0.01:
+                    return True
+        return False
+
+    def toward(line_index, end):
+        """The point next to a line's end, along it."""
+        pts = out[line_index]["points"]
+        return pts[1] if end == 0 else pts[-2]
+
+    for point, meeting in list(ends.items()):
+        if len(meeting) != 2 or meeting[0][0] == meeting[1][0]:
+            continue
+        (i, end_i), (j, end_j) = meeting
+        p = out[i]["points"][end_i]
+        qi, qj = toward(i, end_i), toward(j, end_j)
+        di = (qi[0] - p[0], qi[1] - p[1])
+        dj = (qj[0] - p[0], qj[1] - p[1])
+        if abs(di[0] * dj[0] + di[1] * dj[1]) > 0.01 or inside(p, {i, j}):
+            continue  # not a right angle, or a T
+        # The link (the drop) carries the corner; the rail is cut back.
+        carrier, cut = (j, i) if out[j]["kind"] == "link" or out[i]["kind"] != "link" else (i, j)
+        end_cut = end_i if cut == i else end_j
+        end_carrier = end_j if carrier == j else end_i
+        q = toward(cut, end_cut)
+        length = ((q[0] - p[0]) ** 2 + (q[1] - p[1]) ** 2) ** 0.5
+        if length < 1:
+            continue
+        t = min(2 * radius, length / 2)
+        trimmed = (p[0] + (q[0] - p[0]) / length * t, p[1] + (q[1] - p[1]) / length * t)
+        out[cut]["points"][end_cut] = trimmed
+        if end_carrier == 0:
+            out[carrier]["points"].insert(0, trimmed)
+        else:
+            out[carrier]["points"].append(trimmed)
+    return out
+
+
+def square_corners(lines):
+    """The points where exactly two lines meet end to end at a right angle: corners drawn
+    square however Rounded line corners is set (join_corners leaves none)."""
+    ends = {}
+    for i, line in enumerate(lines):
+        pts = line["points"]
+        if len(pts) < 2:
+            continue
+        for end, nxt in ((pts[0], pts[1]), (pts[-1], pts[-2])):
+            ends.setdefault((round(end[0], 2), round(end[1], 2)), []).append(
+                (i, (nxt[0] - end[0], nxt[1] - end[1])))
+    corners = []
+    for point, meeting in ends.items():
+        if len(meeting) == 2 and meeting[0][0] != meeting[1][0]:
+            (_, a), (_, b) = meeting
+            if abs(a[0] * b[0] + a[1] * b[1]) < 0.01:
+                corners.append(point)
+    return corners
+
+
 def set_bounds(out):
     """The map's bounds: every node and line, with a 30-unit margin."""
     rects = [h.rect for h in out.hubs]

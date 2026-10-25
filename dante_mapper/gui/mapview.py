@@ -519,15 +519,21 @@ class RowItem(QGraphicsItem):
             # Centred on the letters' own outline (not the font's line height, which differs
             # between systems and leaves the letter off centre), the box on whole pixels so
             # its 1 px border is sharp, and at least square.
-            tight = QFontMetrics(f2).tightBoundingRect(tag)
             w = _tag_w(QFontMetrics(f2), tag)
             box = QRectF(round(right - w) + 0.5, round(r.center().y() - 7) + 0.5, w - 1, 13)
             p.setPen(QPen(color, 1))
             p.setBrush(Qt.NoBrush)
             p.drawRoundedRect(box, 3, 3)
-            p.setPen(color)
-            p.drawText(QPointF(box.center().x() - tight.width() / 2 - tight.x(),
-                               box.center().y() - tight.height() / 2 - tight.y()), tag)
+            # The letters as an outline, centred on its exact bounds: the font's measurements
+            # are those of its small hinted size, which differ from the letters drawn when
+            # zoomed in (on macOS especially), and leave them off centre.
+            letters = QPainterPath()
+            letters.addText(0, 0, f2, tag)
+            bounds = letters.boundingRect()
+            letters.translate(box.center().x() - bounds.center().x(),
+                              box.center().y() - bounds.center().y())
+            p.setPen(Qt.NoPen)
+            p.fillPath(letters, color)
             p.setFont(f)
             right -= w + 4
         clock = d.get("clock")
@@ -699,8 +705,9 @@ class MapScene(QGraphicsScene):
         # Lines first (beneath everything), then nodes, rows and labels.
         self.line_items = []  # (layout line, its drawn path), to redraw one while dragging
         self.label_items = []  # (layout label, its drawn text, where it was drawn)
-        for line in lay.lines:
-            path = self.line_path(line["points"])
+        drawn = L.join_corners(lay.lines, self.corner_radius)
+        for line, shown in zip(lay.lines, drawn):
+            path = self.line_path(shown["points"])
             color, width = colors["line"], 1.5
             if line["kind"] == "link":
                 link = line.get("link") or {}
@@ -819,7 +826,8 @@ class MapScene(QGraphicsScene):
         moved = dict(lay.moved)
         old = moved.get(hub_id, (0, 0))
         moved[hub_id] = (old[0] + dx, old[1] + dy)
-        lines = L.route(lay.base_lines, L.shifts(lay.hubs, moved))
+        lines = L.join_corners(L.route(lay.base_lines, L.shifts(lay.hubs, moved)),
+                               self.corner_radius)
         for i, (_line, item) in enumerate(self.line_items):
             item.setPath(self.line_path(lines[i]["points"]) if i < len(lines) else
                          QPainterPath())

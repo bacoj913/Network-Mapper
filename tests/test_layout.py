@@ -327,5 +327,26 @@ class PaSystemLayoutTest(unittest.TestCase):
         self.assertIs(lay.row_hub["%s@%s" % (amp["id"], sec)].id, sec)
 
 
+class RoundedCornersTest(unittest.TestCase):
+    """layout.join_corners: every right-angle corner belongs to one line, so it is rounded."""
+
+    def test_no_square_corners(self):
+        """The tree, the PA System View and a dragged switch: no square corner is left, the
+        lines come back one for one, and with square corners chosen nothing changes."""
+        model = topology.build(demo.raw())
+        pa = topology.network_model(topology.build(demo.raw_for("pa")), "primary")
+        sr = None
+        for lay in (layout.build(model), layout.build(pa, pa=True)):
+            self.assertTrue(layout.square_corners(lay.lines))  # drawn as is: square corners
+            joined = layout.join_corners(lay.lines, 8)
+            self.assertEqual(len(joined), len(lay.lines))
+            self.assertEqual(layout.square_corners(joined), [])
+            self.assertEqual([x["points"] for x in layout.join_corners(lay.lines, 0)],
+                             [x["points"] for x in lay.lines])
+            sr = sr or next((h.id for h in lay.hubs if h.data["name"] == "SR-AMP-PRI"), None)
+        moved = layout.build(pa, pa=True, moved={sr: (40, 90)})
+        self.assertEqual(layout.square_corners(layout.join_corners(moved.lines, 8)), [])
+
+
 if __name__ == "__main__":
     unittest.main()

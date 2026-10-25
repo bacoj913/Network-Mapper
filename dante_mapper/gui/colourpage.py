@@ -17,17 +17,17 @@ from PySide6.QtWidgets import (QCheckBox, QColorDialog, QComboBox, QFileDialog, 
 
 from .. import colorcode
 
-STYLES = (("tape", "Cable tape (a piece of tape in the switch's header)"),
-          ("split", "Split header (the header in the tape's colours)"))
-LEFT_RIGHT = (("audience", "The audience's (L is stage right)"),
-              ("stage", "The stage's (L is stage left)"))
+STYLES = (("tape", "Cable tape: a strip of the tape's colours in each switch's header"),
+          ("split", "Split header: each switch's header in the tape's colours"))
+LEFT_RIGHT = (("audience", "House left and house right (L is stage right)"),
+              ("stage", "Stage left and stage right (L is stage left)"))
 # (rules key, class, matched in names)
-CLASSES = (("primary", "Primary network", "PRI (or the network it is on)"),
-           ("secondary", "Secondary network", "SEC (or the network it is on)"),
-           ("stage_left", "Stage left (amp racks)", "SL, STAGE LEFT, with AMP or RACK"),
-           ("stage_right", "Stage right (amp racks)", "SR, STAGE RIGHT, with AMP or RACK"),
-           ("spare", "Spares and hot spares", "From the naming profile"),
-           ("no_tape", "Amplifier with no cable colour", "Neither the profile nor set by hand"))
+CLASSES = (("primary", "Primary network", "The switch's network, or PRI in its name"),
+           ("secondary", "Secondary network", "The switch's network, or SEC in its name"),
+           ("stage_left", "Stage left amplifier racks", "SL or STAGE LEFT, with AMP or RACK"),
+           ("stage_right", "Stage right amplifier racks", "SR or STAGE RIGHT, with AMP or RACK"),
+           ("spare", "Spare and hot spare amplifiers", "As defined by the naming profile"),
+           ("no_tape", "Amplifiers without a cable colour", "Not in the profile or set manually"))
 ZONE_NAMES = ("Z1 · N", "Z2 · NE", "Z3 · E", "Z4 · SE", "Z5 · S", "Z6 · SW", "Z7 · W", "Z8 · NW")
 
 
@@ -54,10 +54,11 @@ class ColourCodePage:
         self.style = stored.get("style", "tape") if isinstance(stored, dict) else "tape"
         self.combos = []  # every colour pop-up menu, refilled when the palette changes
 
-        self.pa_view = QCheckBox("PA System View (View menu, ⇧⌘P)")
-        self.pa_view.setToolTip("The map as a PA seen from FOH, in this colour code")
+        self.pa_view = QCheckBox("Show the PA System View (View menu, ⇧⌘P)")
+        self.pa_view.setToolTip("Lays out the map as a PA system seen from FOH, in this colour "
+                                "code")
         self.pa_view.setChecked(bool(prefs.get("pa_view")))
-        form.addRow("Map", self.pa_view)
+        form.addRow("View", self.pa_view)
         self.style_box = QComboBox()
         for key, text in STYLES:
             self.style_box.addItem(text, key)
@@ -88,30 +89,33 @@ class ColourCodePage:
 
         # The second colours in signal-path order, and the zones clockwise.
         self.sequence = [self._colour_box(c) for c in self.rules["sequence"]]
-        form.addRow("Second colour, in\nsignal-path order", self._grid(
+        form.addRow("Signal-path order", self._grid(
             self.sequence, [str(i + 1) for i in range(len(self.sequence))], columns=3))
-        form.addRow("", _note("For switches that are not an amp rack on stage left or right, "
-                              "nor in a zone: the first along the signal path from FOH takes "
-                              "no second colour, the next the first of these, and so on."))
+        form.addRow("", _note("The second colours of switches that are neither stage left or "
+                              "stage right amplifier racks nor zone switches. The first switch "
+                              "along the signal path from FOH has no second colour; each "
+                              "subsequent switch takes the next colour in this order."))
         self.zones = [self._colour_box(c) for c in self.rules["zones"]]
-        form.addRow("Zones, clockwise\n(zone 1 / north first)", self._grid(
+        form.addRow("Zones (clockwise)", self._grid(
             self.zones, ZONE_NAMES, columns=3))
         self.left_right = QComboBox()
         for key, text in LEFT_RIGHT:
             self.left_right.addItem(text, key)
         self.left_right.setCurrentIndex(max(0, self.left_right.findData(
             self.rules["left_right"])))
-        form.addRow("\"L\" and \"R\" in names are", self.left_right)
+        form.addRow("L and R in names", self.left_right)
+        form.addRow("", _note("Zone 1 (or north) is at the top of the map; the zones and "
+                              "compass points follow clockwise."))
 
         # Second colours set by hand, switch by switch (a delay rack, say).
-        form.addRow(_heading("Switches' Second Colours"))
+        form.addRow(_heading("Switch Second Colours"))
         self.by_hand = QTableWidget(0, 2)
         self.by_hand.setHorizontalHeaderLabels(["Switch", "Second colour"])
         self.by_hand.verticalHeader().hide()
         self.by_hand.setEditTriggers(QTableWidget.NoEditTriggers)
         self.by_hand.horizontalHeader().setSectionResizeMode(0, QHeaderView.Stretch)
         self.by_hand.horizontalHeader().setSectionResizeMode(1, QHeaderView.Fixed)
-        self.by_hand.setColumnWidth(1, 130)
+        self.by_hand.setColumnWidth(1, 150)
         self.by_hand.setFixedHeight(130)
         for name, colour in sorted(self.rules["switch_colors"].items()):
             self._add_switch_row(name, colour)
@@ -121,29 +125,30 @@ class ColourCodePage:
         remove = QPushButton("Remove")
         remove.clicked.connect(lambda: self.by_hand.removeRow(self.by_hand.currentRow()))
         form.addRow("", self._row(add, remove))
-        form.addRow("", _note("Overrides the rule above for that switch (its name, as on the "
-                              "map). “None” leaves it its network colour alone."))
+        form.addRow("", _note("A second colour set here replaces the one the rules above would "
+                              "assign to that switch (identified by its name on the map). "
+                              "“None” shows the network colour alone."))
 
         # Amplifier rows.
         form.addRow(_heading("Amplifier Rows"))
-        self.placeholder = QCheckBox("Show “Boxes not set” under an unlabelled amplifier")
+        self.placeholder = QCheckBox("Show “Boxes not set” under amplifiers without a label")
         self.placeholder.setChecked(bool(self.rules["placeholder"]))
         form.addRow("Labels", self.placeholder)
-        self.secondary_rows = QCheckBox("List each device under its secondary switch too")
-        self.secondary_rows.setToolTip("With Both networks shown; a device missing from the "
-                                       "secondary network is listed there greyed")
+        self.secondary_rows = QCheckBox("List each device under its secondary switch as well")
+        self.secondary_rows.setToolTip("Applies when both networks are shown. A device missing "
+                                       "from the secondary network is listed there dimmed.")
         self.secondary_rows.setChecked(bool(self.rules["secondary_rows"]))
-        form.addRow("Both", self.secondary_rows)
+        form.addRow("Both networks", self.secondary_rows)
         self.tapes_note = _note("")
-        form.addRow("Set by hand", self.tapes_note)
+        form.addRow("Set manually", self.tapes_note)
         self.clear_tapes = QPushButton("Clear All…")
         self.clear_tapes.clicked.connect(self._clear_tapes)
         form.addRow("", self._row(self.clear_tapes))
         self._show_tapes()
 
         # The naming convention.
-        form.addRow(_heading("Naming Convention (Amplifier Labels)"))
-        self.use_profile = QCheckBox("Use the naming profile")
+        form.addRow(_heading("Naming Profile"))
+        self.use_profile = QCheckBox("Label amplifiers using the naming profile")
         self.use_profile.setChecked(bool(prefs.get("use_naming_profile", True)))
         form.addRow("Profile", self.use_profile)
         self.profile_note = _note("")
@@ -153,11 +158,10 @@ class ColourCodePage:
         self.unload = QPushButton("Remove")
         self.unload.clicked.connect(lambda: self._profile("remove_profile"))
         form.addRow("", self._row(load, self.unload))
-        form.addRow("", _note("A profile file from your company teaches the app its naming "
-                              "convention (how \"A-L1-1-2\" reads as zone, side, cable and "
-                              "boxes). A locked profile asks for its vendor key once. The app "
-                              "ships with none, so nothing confidential is in the app or its "
-                              "code."))
+        form.addRow("", _note("A naming profile, supplied by your company, describes how its "
+                              "amplifier names are read: zone, side, cable and boxes. A profile "
+                              "locked with a vendor key requests the key once, on import. The "
+                              "application includes no profile."))
         self._show_profile()
 
         # The palette: what each colour name looks like on screen.
@@ -177,10 +181,10 @@ class ColourCodePage:
         imported = QPushButton("Import…")
         imported.clicked.connect(self._import)
         form.addRow("Colour code", self._row(imported, export))
-        form.addRow("", _note("Like a Vectorworks class list: each class has a colour, chosen "
-                              "from the palette. Export / Import share a colour code between "
-                              "computers; Restore Defaults returns this page to the AV "
-                              "industry colour code."))
+        form.addRow("", _note("Each class is assigned a colour from the palette, as in a "
+                              "Vectorworks class list. Export and Import transfer the colour "
+                              "code between computers. Restore Defaults returns this page to "
+                              "the standard AV industry colour code."))
 
     # --- building blocks --------------------------------------------------------------------
 
@@ -200,6 +204,10 @@ class ColourCodePage:
         for name in self.rules["palette"]:
             box.addItem(_swatch(self.rules["palette"][name]), name.capitalize(), name)
         box.setCurrentIndex(max(0, box.findData(current)))
+        # Wide enough for the longest name beside its swatch, clear of the arrow.
+        longest = max(box.fontMetrics().horizontalAdvance(box.itemText(i))
+                      for i in range(box.count()))
+        box.setMinimumWidth(longest + box.iconSize().width() + 48)
         box.blockSignals(False)
 
     @staticmethod
@@ -249,8 +257,8 @@ class ColourCodePage:
             "switches", [])) if main is not None else []
         taken = {self.by_hand.item(r, 0).text() for r in range(self.by_hand.rowCount())}
         names = [n for n in names if n not in taken]
-        name, ok = QInputDialog.getItem(self.dialog, "Add Switch", "Switch (as named on the "
-                                        "map):", names, 0, True)
+        name, ok = QInputDialog.getItem(self.dialog, "Add Switch", "Switch name (as shown "
+                                        "on the map):", names, 0, True)
         if ok and name.strip():
             self._add_switch_row(name.strip(), "green")
 
@@ -261,18 +269,19 @@ class ColourCodePage:
         main = self.dialog._main()
         count = len(main._amp_tapes()) if main is not None else 0
         self.tapes_note.setText(
-            "%d amplifier%s with cable colours set by hand (right-click an amplifier on the "
-            "map → Set Cable Tape…)." % (count, "" if count == 1 else "s") if count else
-            "No amplifier has its cable colours set by hand (right-click one on the map → Set "
-            "Cable Tape…).")
+            "Cable colours are set manually on %d amplifier%s (on the map, right-click an "
+            "amplifier and choose Set Cable Tape…)." % (count, "" if count == 1 else "s")
+            if count else
+            "No amplifier has manually set cable colours (on the map, right-click an amplifier "
+            "and choose Set Cable Tape…).")
         self.clear_tapes.setEnabled(bool(count))
 
     def _clear_tapes(self):
         """Clear All…: forget every cable colour set by hand."""
         main = self.dialog._main()
         if main is None or QMessageBox.question(
-                self.dialog, "Clear Cable Tapes", "Forget the cable colours and labels set by "
-                "hand on every amplifier?") != QMessageBox.Yes:
+                self.dialog, "Clear Cable Tapes", "Remove the manually set cable colours and "
+                "labels from every amplifier?") != QMessageBox.Yes:
             return
         main.settings.remove("amp_tapes")
         if main.model:
@@ -293,12 +302,14 @@ class ColourCodePage:
         main = self.dialog._main()
         profile = getattr(main, "naming_profile", None) if main is not None else None
         if profile is None:
-            self.profile_note.setText("None imported: amplifiers' cable colours and labels are "
-                                      "set by hand (right-click → Set Cable Tape…).")
+            self.profile_note.setText("No naming profile is imported. Amplifier cable colours and "
+                                      "labels can be set manually (on the map, right-click an "
+                                      "amplifier and choose Set Cable Tape…).")
         else:
             locked = main.settings.value("naming_profile_key", "")
             self.profile_note.setText("%s%s" % (profile.get("name") or "Imported profile",
-                                                " (locked with a vendor key)" if locked else ""))
+                                                " (locked with a vendor key)" if locked else "")
+                                      + " is imported.")
         self.use_profile.setEnabled(profile is not None)
         self.unload.setEnabled(profile is not None)
 
@@ -314,7 +325,7 @@ class ColourCodePage:
     def _pick(self, name):
         """Choose what a colour name looks like on screen."""
         chosen = QColorDialog.getColor(QColor(self.rules["palette"][name]), self.dialog,
-                                       "%s on screen" % name.capitalize())
+                                       "%s: Display Colour" % name.capitalize())
         if chosen.isValid():
             self.rules["palette"][name] = chosen.name()
             self._show_palette()
