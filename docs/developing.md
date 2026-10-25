@@ -107,7 +107,7 @@ See [bridge.md](bridge.md) for the plan.
 | Path | Contents |
 |---|---|
 | `tests/` | The unit tests, fake devices (`fake_avb.py`) and large made-up networks (`big_network.py`) |
-| `packaging/` | `network_mapper.spec` (the PyInstaller recipe), `launch.py`, `icon.png` |
+| `packaging/` | `network_mapper.spec` (the PyInstaller recipe), `build.py` (the local build), `launch.py`, `icon.png` |
 | `.github/workflows/build.yml` | Builds, tests and (optionally) releases the applications |
 | `.vscode/` | Run configurations and tasks |
 | `setup.cfg` | Code style settings |
@@ -315,11 +315,12 @@ The build workflow runs the self-test on every platform and uploads the images.
   `dist/Network Mapper.app` on macOS (for the architecture of the Mac it is built on: Apple
   Silicon or Intel) and `dist/NetworkMapper.exe` (a single file) on Windows. It bundles
   `data/oui.txt.gz`.
-- To build manually:
+- `packaging/build.py` builds on your own computer, with the same steps as the workflow:
+  `.venv`, requirements, tests, PyInstaller, a start check (`--demo --quit-after 6`), and the
+  `.dmg` or `.exe` in `dist/`. VS Code runs it as the default build task.
 
   ```
-  python3 -m pip install pyinstaller==6.22.3 pillow -r requirements.txt
-  pyinstaller --noconfirm packaging/network_mapper.spec
+  python3 packaging/build.py [--skip-tests] [--no-check]
   ```
 
 - `.github/workflows/build.yml` runs only when started manually (**Actions → Build apps → Run

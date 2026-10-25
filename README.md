@@ -134,9 +134,12 @@ ports 319 and 320) when running from the command line, run as root / administrat
 
    On Windows, run VS Code as administrator for AVB / Milan, and install
    [Npcap](https://npcap.com).
-5. **Terminal → Run Task… → Build the app** builds the Mac application or Windows `.exe` in
-   `dist/` (**Open the built app** runs it). This is the same build as **Run workflow** on
-   GitHub, but it does not consume Actions minutes.
+5. **Terminal → Run Build Task** (⇧⌘B on macOS, Ctrl+Shift+B on Windows) builds the app. It
+   makes `.venv` if needed, installs what the build needs, runs the tests, builds, opens the
+   built app on the demo network to check it, and packages it in `dist/`:
+   `NetworkMapper-macOS-AppleSilicon.dmg` (or `-Intel.dmg`) on a Mac, `NetworkMapper-Windows.exe`
+   on Windows. **Open the built app** runs it. The Mac build makes the app for the Mac it runs
+   on; the Windows build needs a Windows computer. No GitHub Actions minutes are used.
 
 ---
 
@@ -1187,14 +1190,20 @@ The workflow runs only when started manually: on the **Actions** page, choose **
 Run workflow**, select the branch, and enter a version to publish a release (or leave it empty
 to build only).
 
-To build the application yourself:
+To build the application on your own computer (VS Code: **Terminal → Run Build Task**):
 
 ```
-python3 -m pip install pyinstaller==6.22.3 pillow -r requirements.txt
-pyinstaller --noconfirm packaging/network_mapper.spec
+python3 packaging/build.py          # macOS
+py -3 packaging\build.py            # Windows
 ```
 
-The application is written to `dist/`. See [docs/developing.md](docs/developing.md) for more
+It sets up `.venv`, runs the tests, builds, checks that the app opens and packages it in
+`dist/` (a `.dmg` on macOS, `NetworkMapper-Windows.exe` on Windows). `--skip-tests` leaves the
+tests out.
+
+If **Run workflow** fails within seconds and the job has no log, GitHub did not start a
+runner. Check **Settings → Billing and plans** on GitHub (Actions spending limit or payment
+method); macOS runners use minutes at ten times the Linux rate. See [docs/developing.md](docs/developing.md) for more
 information.
 
 ---

@@ -22,13 +22,19 @@
     },
     {
       "label": "Build the app",
-      "detail": "The Mac .app or Windows .exe, in dist/",
+      "detail": "Sets up .venv, runs the tests, builds, checks and packages the app in dist/ (packaging/build.py)",
       "type": "shell",
-      "command": ".venv/bin/python -m pip install pyinstaller==6.22.3 pillow && .venv/bin/python -m PyInstaller --noconfirm packaging/network_mapper.spec",
-      "windows": {
-        "command": ".venv\\Scripts\\python -m pip install pyinstaller==6.22.3 pillow; .venv\\Scripts\\python -m PyInstaller --noconfirm packaging/network_mapper.spec"
-      },
+      "command": "python3 packaging/build.py",
+      "windows": {"command": "py -3 packaging\\build.py"},
       "group": {"kind": "build", "isDefault": true},
+      "problemMatcher": []
+    },
+    {
+      "label": "Build the app (skip tests)",
+      "type": "shell",
+      "command": "python3 packaging/build.py --skip-tests",
+      "windows": {"command": "py -3 packaging\\build.py --skip-tests"},
+      "group": "build",
       "problemMatcher": []
     },
     {
