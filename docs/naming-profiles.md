@@ -13,8 +13,8 @@ cable colours and label can be set by hand: in the PA System View, right-click i
 2. Turn on **View → PA System View**. Amplifiers whose names follow the convention show their
    cable colours and fanout labels at once.
 
-The profile is stored in this computer's settings. **File → Remove Naming Profile** forgets
-it again. Keep the file itself out of any shared repository: a folder named `private` in the
+The profile is stored in this computer's settings. **View → Use Naming Profile** turns it off
+and on without forgetting it; **File → Remove Naming Profile** forgets it (and its key). Keep the file itself out of any shared repository: a folder named `private` in the
 Network Mapper folder is ignored by git for this purpose.
 
 ## Locking a profile with a vendor key

@@ -233,7 +233,8 @@ Details**, or the Map Only workspace), the selection is shown in a small Details
   (`python -m dante_mapper.profilelock lock company.json company.nmprofile`), so that the
   file reveals nothing of its convention and opens only with the key (it is encrypted with
   AES-256-GCM). **File → Import Naming Profile…** asks for the key once; the profile and key
-  are then kept in that computer's settings, so it is not asked for again. Ordinary
+  are then kept in that computer's settings, so it is not asked for again. **View → Use
+  Naming Profile** turns it off and on without forgetting it. Ordinary
   (unlocked) `.json` profiles import without a key. See
   [docs/naming-profiles.md](docs/naming-profiles.md#locking-a-profile-with-a-vendor-key).
 - **Tables sort naturally**: numbers are sorted as numbers, so IP addresses, ports and names
@@ -263,8 +264,14 @@ The **Workspace** menu (or **Settings → Workspace**) offers the following:
 - **Default**: both side panels.
 - **Map Only**: no side panels.
 - **Troubleshooting**: both panels, on the Devices page.
+- **PA System**: both panels, the map in the PA System View, both networks shown.
 - **Your own**: **Save Workspace…** stores which panels are shown and their sizes, the page,
-  Primary / Secondary / Both, and the filters.
+  Primary / Secondary / Both, the filters, the PA System View and whether the naming profile
+  is used.
+
+**Settings → Workspace** also holds the PA System settings: the PA System View, whether the
+naming profile is used, and the profile itself (Import…, Remove). The profile and its vendor
+key belong to the computer, not to a workspace.
 
 The Details panel opens automatically when you select an item.
 

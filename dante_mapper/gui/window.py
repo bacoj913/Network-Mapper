@@ -218,6 +218,8 @@ WORKSPACES = {
     "Default": {"status": True, "details": True, "page": "Network"},
     "Map Only": {"status": False, "details": False, "page": "Network"},
     "Troubleshooting": {"status": True, "details": True, "page": "Devices"},
+    "PA System": {"status": True, "details": True, "page": "Network", "pa_view": True,
+                  "network": "both"},
 }
 
 
@@ -243,7 +245,7 @@ def device_text(device, switch_names):
 # its default.
 KEEP_AT_START = ("pref_start_default", "workspaces", "recent", "labels", "placements",
                  "map_moved", "groups", "bridge_config", "avb_setup", "naming_profile",
-                 "naming_profile_key", "amp_tapes", "colour_code")
+                 "naming_profile_key", "use_naming_profile", "amp_tapes", "colour_code")
 # The scan options that are logins and switch addresses rather than settings.
 KEEP_OPTIONS = ("logins", "read_community", "write_community", "unica_user",
                 "unica_password", "switches")
@@ -640,6 +642,11 @@ class MainWindow(QMainWindow):
         # (switches' cable tape and side tags; amplifiers' cable colours and fanout labels).
         self.act_pa = a("PA System View", self._redraw, "Ctrl+Shift+P", checkable=True,
                         checked=self.settings.value("pa_view", False, type=bool))
+        # Use Naming Profile: the imported profile on or off, kept loaded (with its key).
+        self.act_use_profile = a("Use Naming Profile", self._use_profile_toggled,
+                                 checkable=True,
+                                 checked=self.settings.value("use_naming_profile", True,
+                                                             type=bool))
         self.act_import_profile = a("Import Naming Profile…", self.import_profile)
         self.act_remove_profile = a("Remove Naming Profile", self.remove_profile)
         self.load_naming_profile()
@@ -835,6 +842,7 @@ class MainWindow(QMainWindow):
         # What the map shows.
         m.addAction(self.act_audio)  # (ISP / WAN is in Settings → Map)
         m.addAction(self.act_pa)
+        m.addAction(self.act_use_profile)
         overlays = m.addMenu("Map Overlays")
         for act in (self.act_ports, self.act_traffic, self.act_load, self.act_ping,
                     self.act_cable, self.act_labels):
@@ -1649,7 +1657,20 @@ class MainWindow(QMainWindow):
         except ValueError:
             self.naming_profile = None
         self.act_remove_profile.setEnabled(self.naming_profile is not None)
+        self.act_use_profile.setEnabled(self.naming_profile is not None)
+        if self.naming_profile is not None:
+            self.act_use_profile.setText("Use Naming Profile: %s" % (
+                self.naming_profile.get("name") or "imported"))
+        else:
+            self.act_use_profile.setText("Use Naming Profile")
         return self.naming_profile
+
+    def _use_profile_toggled(self):
+        """View → Use Naming Profile: amplifiers' names read with the profile, or not (it
+        stays imported, with its key)."""
+        self.settings.setValue("use_naming_profile", self.act_use_profile.isChecked())
+        if self.model:
+            self._redraw()
 
     def import_profile(self):
         """File → Import Naming Profile…: a company's naming convention for its amplifiers
@@ -1740,8 +1761,9 @@ class MainWindow(QMainWindow):
                                  "label": hand.get("label") or "", "hand": True,
                                  "spare_color": None, "amp": True}
                 continue
-            read = colorcode.amp_label(d.get("original_name") or d["name"],
-                                       self.naming_profile, rules)
+            read = colorcode.amp_label(
+                d.get("original_name") or d["name"],
+                self.naming_profile if self.act_use_profile.isChecked() else None, rules)
             if read and (read["tape"] or read["label"] != d["name"]):
                 amps[d["id"]] = {"tape": [hex_of(c) for c in read["tape"]],
                                  "label": read["label"], "hand": False,
@@ -3422,7 +3444,8 @@ class MainWindow(QMainWindow):
         older = {"dark": "dark", "vibrant": "vibrant", "colorblind": "colorblind",
                  "audio_only": "audio_only", "show_internet": "show_internet",
                  "link_labels": "show_link_labels",
-                 "network_view": "network_view", "workspace": "workspace"}
+                 "network_view": "network_view", "workspace": "workspace",
+                 "pa_view": "pa_view", "use_naming_profile": "use_naming_profile"}
         for key, default in settingsdialog.PREFS.items():
             name = older.get(key, "pref_" + key)
             value = self.settings.value(name)
@@ -3495,6 +3518,13 @@ class MainWindow(QMainWindow):
         if self.act_internet.isChecked() != bool(p["show_internet"]):
             self.act_internet.setChecked(bool(p["show_internet"]))
             self._internet_toggled()
+        if self.act_use_profile.isChecked() != bool(p["use_naming_profile"]):
+            self.act_use_profile.setChecked(bool(p["use_naming_profile"]))
+            self._use_profile_toggled()
+        if self.act_pa.isChecked() != bool(p["pa_view"]):
+            self.act_pa.setChecked(bool(p["pa_view"]))
+            if self.model:
+                self._redraw()
         # Settings → Map → Rounded line corners.
         radius = 8 if p["round_corners"] else 0
         if self.view.map.corner_radius != radius:
@@ -3715,7 +3745,9 @@ class MainWindow(QMainWindow):
                 "details": not self.details_user_hidden,
                 "page": PAGES[self.tabs.currentIndex()], "network": self.network_view,
                 "audio_only": self.act_audio.isChecked(),
-                "labels": self.act_labels.isChecked()}
+                "labels": self.act_labels.isChecked(),
+                "pa_view": self.act_pa.isChecked(),
+                "use_naming_profile": self.act_use_profile.isChecked()}
 
     def save_workspace(self):
         """Ask for a name and save the window's current layout as a workspace. True if
@@ -3773,6 +3805,15 @@ class MainWindow(QMainWindow):
         if "labels" in space and space["labels"] != self.act_labels.isChecked():
             self.act_labels.setChecked(space["labels"])
             self._redraw()
+        if "use_naming_profile" in space and \
+                space["use_naming_profile"] != self.act_use_profile.isChecked():
+            self.act_use_profile.setChecked(space["use_naming_profile"])
+            self._use_profile_toggled()
+        # The PA System View: as the workspace says (the built-in ones without it: off).
+        if bool(space.get("pa_view")) != self.act_pa.isChecked():
+            self.act_pa.setChecked(bool(space.get("pa_view")))
+            if self.model:
+                self._redraw()
         self.settings.setValue("workspace", name)
 
     # --- recent maps, edit commands, the window -------------------------------------------
