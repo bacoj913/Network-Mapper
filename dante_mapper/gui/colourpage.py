@@ -54,7 +54,8 @@ class ColourCodePage:
         self.style = stored.get("style", "tape") if isinstance(stored, dict) else "tape"
         self.combos = []  # every colour pop-up menu, refilled when the palette changes
 
-        self.pa_view = QCheckBox("Show the PA System View (View menu, ⇧⌘P)")
+        self.pa_view = QCheckBox("Show PA System View")
+        self.pa_view.setStatusTip("View menu, ⇧⌘P")
         self.pa_view.setToolTip("Lays out the map as a PA system seen from FOH, in this colour "
                                 "code")
         self.pa_view.setChecked(bool(prefs.get("pa_view")))
@@ -81,7 +82,10 @@ class ColourCodePage:
             self.table.setItem(row, 2, QTableWidgetItem(matched))
         header = self.table.horizontalHeader()
         header.setSectionResizeMode(0, QHeaderView.ResizeToContents)
-        header.setSectionResizeMode(1, QHeaderView.ResizeToContents)
+        # The colour column as wide as its pop-ups (a cell widget does not widen its column).
+        header.setSectionResizeMode(1, QHeaderView.Fixed)
+        self.table.setColumnWidth(1, max(b.minimumWidth() for b in self.class_boxes.values())
+                                  + 8)
         header.setSectionResizeMode(2, QHeaderView.Stretch)
         self.table.setFixedHeight(self.table.horizontalHeader().height() + 4 +
                                   sum(self.table.rowHeight(r) for r in range(len(CLASSES))))

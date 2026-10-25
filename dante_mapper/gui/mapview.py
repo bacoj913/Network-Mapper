@@ -708,8 +708,9 @@ class MapScene(QGraphicsScene):
         drawn = L.join_corners(lay.lines, self.corner_radius)
         for line, shown in zip(lay.lines, drawn):
             path = self.line_path(shown["points"])
-            # Every connecting line alike: the rails and trunks as the links into each switch.
-            color, width = colors["link"], 2.2
+            # One colour for every line; two widths: the link into each switch, thicker, and the
+            # rails and trunks that lead to it.
+            color, width = colors["link"], 1.5
             if line["kind"] == "link":
                 link = line.get("link") or {}
                 color, width = colors["link"], 2.2
@@ -838,7 +839,7 @@ class MapScene(QGraphicsScene):
         self.preview_items = []
         for line in lines[len(self.line_items):]:
             item = self.addPath(self.line_path(line["points"]),
-                                QPen(self.colors["link"], 2.2, Qt.SolidLine, Qt.FlatCap,
+                                QPen(self.colors["link"], 1.5, Qt.SolidLine, Qt.FlatCap,
                                      Qt.MiterJoin))
             item.setZValue(0)
             self.preview_items.append(item)
