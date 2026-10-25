@@ -11,7 +11,7 @@ Qt (`--json`).
 ## Running from source
 
 ```
-python3 -m pip install -r requirements.txt     # PySide6-Essentials, pinned
+python3 -m pip install -r requirements.txt     # PySide6-Essentials (pinned), cryptography
 python3 -m dante_mapper --demo                 # the app on a made-up network, no hardware
 python3 -m dante_mapper                        # the app, scanning
 python3 -m dante_mapper --json map.json        # one scan, saved as JSON, no window

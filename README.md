@@ -229,6 +229,13 @@ Details**, or the Map Only workspace), the selection is shown in a small Details
   (right-click → **Set Cable Tape…**). With **Both** networks shown, every amplifier is listed
   under its secondary switch too, and one missing from the secondary network is shown there
   greyed, marked *missing*. Other devices keep their usual rows.
+- **Vendor-locked naming profiles**: a company can lock its naming profile with a vendor key
+  (`python -m dante_mapper.profilelock lock company.json company.nmprofile`), so that the
+  file reveals nothing of its convention and opens only with the key (it is encrypted with
+  AES-256-GCM). **File → Import Naming Profile…** asks for the key once; the profile and key
+  are then kept in that computer's settings, so it is not asked for again. Ordinary
+  (unlocked) `.json` profiles import without a key. See
+  [docs/naming-profiles.md](docs/naming-profiles.md#locking-a-profile-with-a-vendor-key).
 - **Tables sort naturally**: numbers are sorted as numbers, so IP addresses, ports and names
   such as "AMP-2" and "AMP-10" appear in the correct order.
 - **The application retains all settings and state** between sessions.
