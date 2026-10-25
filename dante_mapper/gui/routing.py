@@ -31,7 +31,7 @@ def natural(text):
 
 
 def status_color(severity):
-    """The status colour for a severity: green for OK, amber for a warning or a connection in
+    """The status color for a severity: green for OK, amber for a warning or a connection in
     progress, red for an error."""
     return QColor(theme.STATUS.get({"none": "ok", "progress": "warning"}.get(severity, severity),
                                    theme.STATUS["warning"]))
@@ -268,7 +268,7 @@ class RoutingModel(QAbstractTableModel):
 
     def headerData(self, section, orientation, role=Qt.DisplayRole):
         """A row or column heading: its text (a device's with ▾ expanded or ▸ collapsed), font,
-        colour (a receiver with an issue in its colour), status word and tooltip."""
+        color (a receiver with an issue in its color), status word and tooltip."""
         entries = self.cols if orientation == Qt.Horizontal else self.rows
         if not 0 <= section < len(entries):
             return None
@@ -287,7 +287,7 @@ class RoutingModel(QAbstractTableModel):
         if orientation == Qt.Vertical and role in (Qt.ForegroundRole, Qt.ToolTipRole,
                                                    STATUS_ROLE):
             worst, lines = self.rx_problem(dev, channel)
-            if role == Qt.ForegroundRole:  # a receiver with an issue: its row in the issue's colour
+            if role == Qt.ForegroundRole:  # a receiver with an issue: its row in the issue's color
                 return status_color(worst) if worst else None
             if role == STATUS_ROLE:
                 return self.rx_status(dev, channel) if channel is not None else None
@@ -306,7 +306,7 @@ class RoutingModel(QAbstractTableModel):
 
 
 class MarkDelegate(QStyledItemDelegate):
-    """A crosspoint: a tick in a status-coloured disc where channels are routed; where a
+    """A crosspoint: a tick in a status-colored disc where channels are routed; where a
     device's own row or column meets another, a smaller dot (routing between the two)."""
 
     def __init__(self, view):
@@ -370,7 +370,7 @@ class TopHeader(QHeaderView):
         if font:
             painter.setFont(font)
         painter.setPen(self.palette().windowText().color())
-        # Rotate the text: from the section's bottom, reading upwards, centred horizontally.
+        # Rotate the text: from the section's bottom, reading upwards, centered horizontally.
         painter.translate(rect.x() + rect.width() / 2 + 5, rect.bottom() - 6)
         painter.rotate(-90)
         painter.drawText(QRect(0, -rect.width(), rect.height() - 10, rect.width()),
@@ -437,7 +437,7 @@ class CornerLabels(QWidget):
         """The corner labels over the grid `view`'s corner."""
         super().__init__(view)
         self.view = view
-        # Not transparent to the mouse, so that it can show its colour key as a tooltip (a
+        # Not transparent to the mouse, so that it can show its color key as a tooltip (a
         # click on it does nothing either way: the grid's own corner button is disabled).
         self.setToolTip("✓ green: OK · amber: warning · red: failed")
 
@@ -535,8 +535,7 @@ class RoutingPage(QWidget):
         bar.row.addStretch(1)
         self.empty = EmptyState(
             "No audio routing",
-            "Dante and Milan / AVB devices and their routing appear here once a scan finds "
-            "them.")
+            "Routing appears here after a scan.")
         self.stack = QStackedWidget()
         self.stack.addWidget(view)
         self.stack.addWidget(self.empty)
@@ -582,10 +581,10 @@ class RoutingPage(QWidget):
         nothing = not grid.tx_devices and not grid.rx_devices
         if grid.domain == "avb":
             self.empty.title.setText("No Milan or AVB devices")
-            self.empty.detail.setText("Milan / AVB talkers and listeners, and their stream "
-                                      "connections, appear here once a scan finds them.")
+            self.empty.detail.setText("Milan / AVB talkers, listeners and streams appear here "
+                                      "after a scan.")
         else:
             self.empty.title.setText("No Dante devices")
-            self.empty.detail.setText("Dante transmitters and receivers, and their "
-                                      "subscriptions, appear here once a scan finds them.")
+            self.empty.detail.setText("Dante transmitters, receivers and subscriptions appear "
+                                      "here after a scan.")
         self.stack.setCurrentWidget(self.empty if nothing else self.view)

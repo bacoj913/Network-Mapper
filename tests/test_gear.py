@@ -44,14 +44,14 @@ class ParseTest(unittest.TestCase):
 
     def test_lldp(self):
         """An LLDP announcement: the switch's name, port, address and chassis MAC."""
-        info = gear.parse_neighbour(lldp_frame())
+        info = gear.parse_neighbor(lldp_frame())
         self.assertEqual((info["protocol"], info["name"], info["port"], info["address"],
                           info["chassis_mac"]),
                          ("LLDP", "SW-STAGE", "gi1/0/12", "192.168.10.99", "00:11:22:33:44:55"))
 
     def test_cdp(self):
         """A CDP announcement: the switch's name, port, address and platform."""
-        info = gear.parse_neighbour(cdp_frame())
+        info = gear.parse_neighbor(cdp_frame())
         self.assertEqual((info["protocol"], info["name"], info["port"], info["address"],
                           info["platform"]),
                          ("CDP", "SW-FOH", "GigabitEthernet0/7", "192.168.10.98",
@@ -155,8 +155,8 @@ class MapTest(unittest.TestCase):
             "10.0.0.20": {"ip": "10.0.0.20", "model": "U6-Lite", "name": "ap-foh",
                           "maker": "Ubiquiti", "source": "Ubiquiti discovery"}}
         raw["web"] = {"10.0.0.30": {"web_title": "Cisco CBS250-24P switch"}}
-        raw["neighbours"] = {"en0": {"protocol": "LLDP", "name": "SW-STAGE",
-                                     "port": "gi1/0/12", "address": "192.168.10.97"}}
+        raw["neighbors"] = {"en0": {"protocol": "LLDP", "name": "SW-STAGE",
+                                    "port": "gi1/0/12", "address": "192.168.10.97"}}
         model = topology.build(raw)
         by_ip = {d["ips"][0]: d for d in model["devices"] if d.get("ips")}
         self.assertEqual((by_ip["10.0.0.9"]["name"], by_ip["10.0.0.9"]["role"],
@@ -199,13 +199,13 @@ class ScannerTest(unittest.TestCase):
         self.state.raw = demo.raw()
         self.state.model = topology.build(self.state.raw)
 
-    def test_neighbours(self):
+    def test_neighbors(self):
         """A switch heard over LLDP goes onto the map once; the same again changes nothing."""
         heard = {"en0": {"protocol": "LLDP", "name": "SW-EDGE", "address": "192.168.10.97",
                          "port": "Port 3"}}
-        self.assertTrue(self.state.take_neighbours(heard))
+        self.assertTrue(self.state.take_neighbors(heard))
         self.assertIn("SW-EDGE", [d["name"] for d in self.state.model["devices"]])
-        self.assertFalse(self.state.take_neighbours(dict(heard)))
+        self.assertFalse(self.state.take_neighbors(dict(heard)))
 
     def test_identify_gear(self):
         """Devices nothing typed are asked for their web page (and only those)."""

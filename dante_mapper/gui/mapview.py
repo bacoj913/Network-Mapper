@@ -26,7 +26,7 @@ ROLE_TAGS = {"Router": "Router", "Wi-Fi access point": "Wi-Fi AP", "Switch": "Sw
 
 def device_tooltip(d, port_text, issues=()):
     """The tooltip for a device on the map, in rich text: its name, then "IP · switch
-    port · speed", then its issues, each in its colour."""
+    port · speed", then its issues, each in its color."""
     lines = ["<b>%s</b>" % _esc(d["name"])]
     facts = [", ".join(d.get("ips") or [])]
     if port_text:
@@ -36,7 +36,7 @@ def device_tooltip(d, port_text, issues=()):
     facts = [x for x in facts if x]
     if facts:
         lines.append(_esc(" · ".join(facts)))
-    if issues:  # its issues, each in its colour
+    if issues:  # its issues, each in its color
         lines.append(issue_lines(issues, short_for=d["name"]))
     return "<br>".join(lines)
 
@@ -76,7 +76,7 @@ class HubItem(QGraphicsItem):
             if not hub.devices and used == 0:
                 self.subtitle = data.get("ip", "")
         self.gm = bool(data.get("gptp_grandmaster"))
-        # PA System view: its colour code {"tape": [colours], "side", "side_color", "text"}.
+        # PA System view: its color code {"tape": [colors], "side", "side_color", "text"}.
         self.pa = None
         self.setToolTip(self._tooltip(data))
         self.setAcceptHoverEvents(True)
@@ -105,7 +105,7 @@ class HubItem(QGraphicsItem):
         return self.rect.adjusted(-2, -2, 2, 2)
 
     def _gear_color(self):
-        """The colour key of this node's kind: a router, access point or switch (managed or
+        """The color key of this node's kind: a router, access point or switch (managed or
         not); None for the "Network" catch-all."""
         if self.hub.cloud:
             return None
@@ -114,7 +114,7 @@ class HubItem(QGraphicsItem):
         return "switch"
 
     def paint(self, p, option, widget=None):
-        """Draw the node: its panel, its coloured title bar, and its name and subtitle (or,
+        """Draw the node: its panel, its colored title bar, and its name and subtitle (or,
         when zoomed out, only its name, as large as fits)."""
         c = self.c
         # Screen pixels per map pixel: below ZOOMED_OUT, text cannot be read.
@@ -130,12 +130,12 @@ class HubItem(QGraphicsItem):
         head.addRoundedRect(hr, 6, 6)
         kind = self._gear_color()
         fill, ink = c["node_head"], c["text"]
-        if kind:  # routers, switches and access points: the whole bar in their colour
+        if kind:  # routers, switches and access points: the whole bar in their color
             fill, ink = theme.bar_colors(kind, c)
         split = bool(self.pa) and self.pa.get("style") == "split"
         if split:
-            # PA System, split header: the bar in the tape's colours (the network's, then the
-            # second colour on a slant at the right), the text in whichever of white and
+            # PA System, split header: the bar in the tape's colors (the network's, then the
+            # second color on a slant at the right), the text in whichever of white and
             # black reads best on the first.
             tape = [QColor(t) for t in self.pa["tape"]]
             grad = QLinearGradient(hr.topLeft(), QPointF(hr.right(), hr.bottom() + 40))
@@ -164,8 +164,8 @@ class HubItem(QGraphicsItem):
         x = hr.x() + 12
         width = hr.width() - 24
         if self.pa:
-            # The cable tape down the header's left edge (two colours split top to bottom),
-            # unless the whole header is in its colours; and the side tag at its right.
+            # The cable tape down the header's left edge (two colors split top to bottom),
+            # unless the whole header is in its colors; and the side tag at its right.
             if not split:
                 tape = self.pa["tape"]
                 band = hr.height() / len(tape)
@@ -196,13 +196,13 @@ class HubItem(QGraphicsItem):
             f.setPixelSize(13)
             f.setBold(True)
             p.setFont(f)
-            # The grandmaster's gold star, unless it lacks contrast against the bar's colour.
+            # The grandmaster's gold star, unless it lacks contrast against the bar's color.
             under = QColor(self.pa["tape"][-1]) if split else fill
             p.setPen(c["leader"] if theme.contrast(c["leader"], under) >= 2 else ink)
             p.drawText(QRectF(hr.right() - 26, hr.y() + 4, 18, 18), Qt.AlignCenter, "★")
             width -= 18
         # Two lines, spaced by the fonts' real heights (fonts differ between systems) and
-        # centred in the header.
+        # centered in the header.
         f = QFont()
         f.setPixelSize(13)
         f.setBold(True)
@@ -216,7 +216,7 @@ class HubItem(QGraphicsItem):
                                           Qt.ElideRight, int(width))
         p.drawText(QRectF(x, top, width, h1), Qt.AlignLeft | Qt.AlignVCenter, name)
         p.setFont(f2)
-        p.setPen(ink if kind else c["muted"])  # on a coloured bar, full strength
+        p.setPen(ink if kind else c["muted"])  # on a colored bar, full strength
         sub = QFontMetrics(f2).elidedText(self.subtitle, Qt.ElideRight, int(width))
         p.drawText(QRectF(x, top + h1, width, h2), Qt.AlignLeft | Qt.AlignVCenter, sub)
 
@@ -296,8 +296,8 @@ class RowItem(QGraphicsItem):
         self.ping = None  # ("0.4 ms", None / "warning" / "error"): Map Overlays → Ping Times
         self.control = False  # on a control / management VLAN (its CTL tag)
         self.cable = None  # cable_text(...), when Cable Lengths is on
-        # PA System view: {"tape": [colours], "label", "hand", "spare_color"} (an
-        # amplifier's cable colours and fanout label, either may be missing); None otherwise.
+        # PA System view: {"tape": [colors], "label", "hand", "spare_color"} (an
+        # amplifier's cable colors and fanout label, either may be missing); None otherwise.
         self.pa = None
         self.setZValue(3)
         port = ""
@@ -350,7 +350,7 @@ class RowItem(QGraphicsItem):
 
     def needed_width(self):
         """The width this row needs to show everything with its full name (for Settings →
-        Map → Card width: Fit everything). Traffic is measured at its widest, so the cards
+        Map → Card width: Fit contents). Traffic is measured at its widest, so the cards
         do not change size as the numbers change."""
         d = self.device
         f = QFont()
@@ -454,8 +454,8 @@ class RowItem(QGraphicsItem):
         elif self.hover:
             p.fillRect(r.adjusted(1, 0, -1, 0), c["row_hover"])
         # Kind stripe; in the PA System view, a wider one down the row's edge: an amplifier's
-        # cable colours (split top to bottom), else its kind's colour (grey for an amplifier
-        # with no cable colours).
+        # cable colors (split top to bottom), else its kind's color (gray for an amplifier
+        # with no cable colors).
         if self.pa is not None:
             tape = self.pa.get("tape") or [c["faint"] if self.pa.get("amp") else
                                            c.get(d["kind"], c["dante"])]
@@ -478,7 +478,7 @@ class RowItem(QGraphicsItem):
         p.setFont(f)
         fm = QFontMetrics(f)
         # Everything is drawn; a long name is shortened to fit the remaining space (Settings →
-        # Map → Card width: Fit everything makes the cards wide enough for all of it).
+        # Map → Card width: Fit contents makes the cards wide enough for all of it).
         small = QFont(f)
         small.setPixelSize(10)
         tags = self.tags()
@@ -502,7 +502,7 @@ class RowItem(QGraphicsItem):
         fixed += 14 if (d.get("clock") or {}).get("role") == "leader" else 0
         fixed += sum(_tag_w(tfm, t) + 4 for t, _ in tags)
         budget = r.width() - fixed - min(fm.horizontalAdvance(d["name"]), NAME_MIN)
-        numbers = []  # (text, colour), port side first
+        numbers = []  # (text, color), port side first
         if self.traffic:
             numbers.append((rate_text(*self.traffic), c["faint"]))
         if self.ping:
@@ -516,17 +516,17 @@ class RowItem(QGraphicsItem):
         f2 = tag_font
         for tag, color in tags:  # drawn right to left: the first tag is at the right edge
             p.setFont(f2)
-            # Centred on the letters' own outline (not the font's line height, which differs
-            # between systems and leaves the letter off centre), the box on whole pixels so
+            # Centered on the letters' own outline (not the font's line height, which differs
+            # between systems and leaves the letter off center), the box on whole pixels so
             # its 1 px border is sharp, and at least square.
             w = _tag_w(QFontMetrics(f2), tag)
             box = QRectF(round(right - w) + 0.5, round(r.center().y() - 7) + 0.5, w - 1, 13)
             p.setPen(QPen(color, 1))
             p.setBrush(Qt.NoBrush)
             p.drawRoundedRect(box, 3, 3)
-            # The letters as an outline, centred on its exact bounds: the font's measurements
+            # The letters as an outline, centered on its exact bounds: the font's measurements
             # are those of its small hinted size, which differ from the letters drawn when
-            # zoomed in (on macOS especially), and leave them off centre.
+            # zoomed in (on macOS especially), and leave them off center.
             letters = QPainterPath()
             letters.addText(0, 0, f2, tag)
             bounds = letters.boundingRect()
@@ -591,7 +591,7 @@ class RowItem(QGraphicsItem):
             right -= cw + 8
         # Name.
         left = r.x() + 16
-        p.setPen(c["text"])  # every name is readable; the grey stripe marks non-audio devices
+        p.setPen(c["text"])  # every name is readable; the gray stripe marks non-audio devices
         name = fm.elidedText(d["name"], Qt.ElideRight, int(right - left - 4))
         label = (self.pa or {}).get("label")
         placeholder = not label and (self.pa or {}).get("placeholder")
@@ -671,7 +671,7 @@ class MapScene(QGraphicsScene):
         """Redraw the whole map: lay it out for a window of shape `aspect` and add its lines,
         nodes, device rows and (with `show_labels`) link labels. `moved`: {switch id: (dx, dy)},
         the switches dragged on the map (layout.apply_moves). `pa`: the PA System view,
-        {"switches": {switch id: its colour code}, "amps": {device id: its tape and label}}
+        {"switches": {switch id: its color code}, "amps": {device id: its tape and label}}
         (see the window's _pa_codes); None for the ordinary map."""
         self.clear()
         self.rows, self.hubs = {}, {}
@@ -708,7 +708,7 @@ class MapScene(QGraphicsScene):
         drawn = L.join_corners(lay.lines, self.corner_radius)
         for line, shown in zip(lay.lines, drawn):
             path = self.line_path(shown["points"])
-            # One colour for every line; two widths: the link into each switch, thicker, and the
+            # One color for every line; two widths: the link into each switch, thicker, and the
             # rails and trunks that lead to it.
             color, width = colors["link"], 1.5
             if line["kind"] == "link":
@@ -745,8 +745,8 @@ class MapScene(QGraphicsScene):
                 if d.get("copy_of"):
                     if d.get("missing"):
                         row.setToolTip(
-                            "<b>%s</b><br>Not found on this network: its link to %s is down or "
-                            "not connected." % (_esc(d["name"]), _esc(hub.data["name"])))
+                            "<b>%s</b><br>Not on this network: link to %s down or not "
+                            "connected." % (_esc(d["name"]), _esc(hub.data["name"])))
                     self.copies[d["id"]] = row
                     continue
                 self.rows[d["id"]] = row
@@ -872,7 +872,7 @@ class MapScene(QGraphicsScene):
                      ports=False):
         """Apply Map Overlays to the map as drawn (without a new layout): each device's
         traffic, cable and ping time, and each switch link's traffic (in its label) and load (its
-        colour). `rates`: {switch id: {port: [in bit/s, out bit/s]}}, as the switches count
+        color). `rates`: {switch id: {port: [in bit/s, out bit/s]}}, as the switches count
         them; `pings`: {device id: (text, level)}, or None with Ping Times off."""
         for row in self.rows.values():
             row.show_port = ports
@@ -946,7 +946,7 @@ class MapScene(QGraphicsScene):
 
     def show_path(self, hops):
         """Network Tools → Trace Path: mark its two devices and its switches, and draw the
-        cables between those switches in the accent colour. Returns the number of links lit."""
+        cables between those switches in the accent color. Returns the number of links lit."""
         ids = [h["id"] for h in hops if h["kind"] == "switch"]
         ends = [h["id"] for h in hops if h["kind"] == "device"]
         self.highlight(device_id=ends[0], related=set(ends[1:]), hubs=set(ids))

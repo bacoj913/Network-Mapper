@@ -146,7 +146,7 @@ ports 319 and 320) when running from the command line, run as root / administrat
 
 - **On the left** are icon buttons (hover over each to see its name): **Sidebar**,
   **Settings**, **Rescan**, **Audio Devices Only** and **Flash Front Panel**.
-- **In the centre** are the seven pages: Network, Devices, Flows, Connections, Clock, Switches
+- **In the center** are the seven pages: Network, Devices, Flows, Connections, Clock, Switches
   and Log (⌘1–⌘7 (macOS) / Ctrl+1–Ctrl+7 (Windows)).
 - **On the right** is the search field (⌘F (macOS) / Ctrl+F (Windows)). On the map, it finds a
   device; in Devices, Flows, Connections and Log, it filters the displayed content.
@@ -157,7 +157,7 @@ The sidebar provides navigation, similar to the sidebars in Finder and Mail. Cli
 heading to collapse or expand it. To hide the entire sidebar, use the toolbar's sidebar button
 or **View → Sidebar** (⌃⌘S (macOS) / Ctrl+Alt+S (Windows)).
 
-- **Errors**: items that require attention, each shown in the colour of its severity. Click an
+- **Errors**: items that require attention, each shown in the color of its severity. Click an
   item to go to it. See [Errors and the Log](#errors-and-the-log).
 - **Groups**: your quick-select groups. Select a group to show only its devices on every page
   (the map, Devices, Flows); select **All Devices** to show all devices again.
@@ -198,7 +198,7 @@ Details**, or the Map Only workspace), the selection is shown in a small Details
   [Network Tools](#network-tools).
 - **View**: the pages; Network (Primary / Secondary / Both); zoom; Audio Devices Only, PA
   System View and Map Overlays; the panels, the Errors window, the Dante ↔ Milan Bridge and Show Toolbar; full
-  screen. The application's appearance (theme, colours, text size) is set in **Settings →
+  screen. The application's appearance (theme, colors, text size) is set in **Settings →
   Appearance**.
 - **Workspace**: your saved layouts. See [Workspaces](#workspaces).
 - **Help**: this page, Keyboard Shortcuts (a list of every shortcut), Report a Problem.
@@ -218,17 +218,17 @@ Details**, or the Map Only workspace), the selection is shown in a small Details
   the audio devices and the network's own equipment (routers, access points, switches). It
   hides computers, printers, phones and other devices on the map, in Devices and in Find.
 - **PA System View** (View menu, ⇧⌘P (macOS) / Ctrl+Shift+P (Windows)) lays the map out as a
-  PA seen from FOH, in the AV industry colour code. The FOH or drive rack is at the top, stage
-  right on the left and stage left on the right, and an amp rack fed across the stage sits
-  beside the one feeding it. Each switch carries a piece of cable tape in its header (primary
-  brown, secondary red; an amp rack's second colour is its side's, blue for stage left and red
-  for stage right; a zone's in the round is the zone's) and its side tag. Each amplifier's row
-  edge shows the colours of the cable it feeds, with the fanout label under its name
-  ("BRN 1&2"), read from its name with your company's naming profile (**File → Import Naming
+  PA seen from FOH, in the AV industry color code. FOH or the drive rack is at the top, stage
+  right on the left and stage left on the right. An amp rack fed across the stage sits beside
+  the rack that feeds it. Each switch header shows its cable tape and side tag. The first color
+  is the network (primary brown, secondary red). The second color is the side for an amp rack
+  (blue for stage left, red for stage right) or the zone in the round. Each amplifier row shows
+  the colors of the cable it feeds, with the fanout label under its name ("BRN 1&2"). The
+  colors come from the amplifier name and your company's naming profile (**File → Import Naming
   Profile…**, see [docs/naming-profiles.md](docs/naming-profiles.md)) or set by hand
   (right-click → **Set Cable Tape…**). With **Both** networks shown, every amplifier is listed
   under its secondary switch too, and one missing from the secondary network is shown there
-  greyed, marked *missing*. Other devices keep their usual rows.
+  grayed, marked *missing*. Other devices keep their usual rows.
 - **Vendor-locked naming profiles**: a company can lock its naming profile with a vendor key
   (`python -m dante_mapper.profilelock lock company.json company.nmprofile`), so that the
   file reveals nothing of its convention and opens only with the key (it is encrypted with
@@ -270,12 +270,12 @@ The **Workspace** menu (or **Settings → Workspace**) offers the following:
   is used.
 
 **Settings → PA Mode** holds the PA System settings: the PA System View and its style
-(cable tape, or split header), each class's colour (primary, secondary, stage left, stage
-right, spares, amplifiers with no cable colour), the second colours in signal-path order, the
-zones, what L and R in names mean, second colours set by hand for particular switches (a delay
-rack, say), the amplifier rows (the "Boxes not set" placeholder, listing devices under their
+(cable tape, or split header), each class's color (primary, secondary, stage left, stage
+right, spares, amplifiers with no cable color), the second colors in signal-path order, the
+zones, what L and R in names mean, second colors set by hand for particular switches (for
+example, a delay rack), the amplifier rows (the "Boxes not set" placeholder, listing devices under their
 secondary switch too), the naming profile (use, import, remove), the palette, and Import… /
-Export… of the whole colour code. The profile and its vendor key belong to the computer;
+Export… of the whole color code. The profile and its vendor key belong to the computer;
 saved workspaces keep whether the PA System View is on and the profile is used.
 
 The Details panel opens automatically when you select an item.
@@ -289,14 +289,14 @@ labels, placements, groups and Open Recent.
 #### Appearance
 
 - **Dark Theme** (**Settings → Appearance**) switches between the dark and light themes.
-- **Vibrant Colours** (**Settings → Appearance**) shows routers, switches and access points with
-  header bars in their full colour; when it is off, a more subdued tint is used.
-- **Colour-blind mode** (**Settings → Appearance**) replaces the colours with a set that is
-  distinguishable regardless of the type of colour blindness (the Okabe and Ito palette, which
+- **Vibrant Colors** (**Settings → Appearance**) shows routers, switches and access points with
+  header bars in their full color; when it is off, a more subdued tint is used.
+- **Color-blind mode** (**Settings → Appearance**) replaces the colors with a set that is
+  distinguishable regardless of the type of color blindness (the Okabe and Ito palette, which
   does not place red against green). Errors become vermillion and warnings yellow, and their
   marks also change shape: errors are squares and warnings are triangles, wherever a status
   light is shown.
-- Every colour is verified to be clearly legible against its background in both themes.
+- Every color is verified to be clearly legible against its background in both themes.
 
 ---
 
@@ -307,8 +307,8 @@ labels, placements, groups and Open Recent.
 Each switch is a node with its devices listed beneath it, showing name, port and status.
 
 - Switches are arranged as a tree beneath the switch they connect to, with the top-level switch
-  at the top centre.
-- Each link leaves the side of a switch and enters the top of the switch beneath it, labelled
+  at the top center.
+- Each link leaves the side of a switch and enters the top of the switch beneath it, labeled
   with the ports and speed.
 - The map is laid out to match the shape of the window and scaled to fill it. It continues to
   fit as you resize the window or rescan. Once you zoom or pan, the map remains in that
@@ -322,7 +322,7 @@ Every device is listed in one table. Click a column heading to sort; the search 
 the table. Long text is truncated, and the full text is shown on hover.
 
 - **First**, the most frequently needed information: name, **status** (its errors and warnings,
-  in colour, each shown in full on hover; sort by status to see the most severe first), type
+  in color, each shown in full on hover; sort by status to see the most severe first), type
   and protocol, IP address, switch and port, model.
 - **Next**: sample rate, clock (leader or follower, and whether an AVB / Milan device's media
   clock is locked or unlocked, as shown in Hive), channels and power.
@@ -367,7 +367,7 @@ To change routing:
 An overview of which devices send to which, similar to Milan Manager's overview.
 
 - Talkers are listed on the left and listeners on the right, with a line for each connection
-  in its status colour.
+  in its status color.
 - Two dots on each device indicate whether it is on the primary and the secondary network.
 - **Streams** draws one line per pair of devices; **Channels** expands every device into its
   channels, with one line each.
@@ -385,7 +385,7 @@ The clocks that the audio is synchronized to.
     and the sample rates in use.
   - Milan / AVB gPTP: its grandmaster (often an AVB switch), its followers, and how many media
     clocks are locked.
-- **The clock problems**, in their severity colours.
+- **The clock problems**, in their severity colors.
 - **Every clocked device**: its role (★ leader), domain, leader or grandmaster, sample rate (a
   rate that differs from the rest is shown in amber) and media clock (unlocked is shown in
   red). Click a device for its details.
@@ -403,7 +403,7 @@ sections with the segmented control beside the switch's name:
   - LAG, PoE, cable, flow control, errors and drops.
 
   The **front panel** at the bottom shows every port in its physical position on the switch.
-  - Green indicates a link at one gigabit or faster, amber a slower link, and grey no link.
+  - Green indicates a link at one gigabit or faster, amber a slower link, and gray no link.
   - A red frame indicates errors, a bar indicates a trunk or LAG, and ⚡ indicates PoE.
   - Hover over a port for its details; click it to locate it in the table.
 - **Statistics**: each port's unicast, multicast and broadcast packets in and out since the
@@ -413,7 +413,7 @@ sections with the segmented control beside the switch's name:
 - **Health**: CPU, uptime, PoE usage, and every sensor the switch reports (ENTITY-SENSOR-MIB).
   - Temperatures (amber above 70 °C), fans (amber when stopped), voltages.
   - Transmitted and received light levels of SFP optics (amber below −14 dBm received, which
-    indicates a dirty or long fibre).
+    indicates a dirty or long fiber).
   - Each warning is also listed in Errors.
 
 A switch that restarted between scans (indicated by a decrease in its uptime) is recorded in
@@ -428,11 +428,11 @@ The network's history, similar to the event logs in Dante Controller and Milan M
 
 ## The map
 
-### Colours and symbols
+### Colors and symbols
 
 | On the map | Means |
 |---|---|
-| Coloured bar at the left of a row | Blue: Dante. Orange: amplifier. Green: AVB / Milan. Grey: other device |
+| Colored bar at the left of a row | Blue: Dante. Orange: amplifier. Green: AVB / Milan. Gray: other device |
 | Port on the right of a row (Switch Ports overlay) | Amber: slower than one gigabit (for example, 100 Mb/s). Red: the port has input errors |
 | ★ | Clock leader (on a switch: the gPTP grandmaster, an AVB switch) |
 | ● red / amber | A problem with that device (see its status) |
@@ -440,13 +440,13 @@ The network's history, similar to the event logs in Dante Controller and Milan M
 | **D** / **M** / **AVB** | A Dante device / a Milan device / an AVB device |
 | **CTL** | On a control network (a VLAN named control, ctrl, mgmt, …) |
 | **NEW** | A virtual device added to an offline design |
-| **Router** (pink) | A router. The router this computer uses as its default gateway is labelled "Router (default gateway)" |
+| **Router** (pink) | A router. The router this computer uses as its default gateway is labeled "Router (default gateway)" |
 | **Switch** (steel blue) | A switch, managed or unmanaged |
 | **Wi-Fi AP** (terracotta) | A wireless access point |
 | **ISP** (sky blue) | The internet service provider beyond the default gateway (see [The ISP node](#the-isp-node)) |
 
 Routers, switches and access points are the network's own equipment. Each type has its own
-colour on its node and tag, and Audio Devices Only continues to show them.
+color on its node and tag, and Audio Devices Only continues to show them.
 
 A device with an **error** flashes its entire row; a device with only **warnings** flashes only
 its status light (see [Errors](#errors)). Flashing lights can be turned off in **Settings →
@@ -512,10 +512,10 @@ retained.
 - **Traffic (Up / Down)**: each device's traffic ("↓12 ↑3.4 Mb/s") beside its port, and each
   switch link's traffic in both directions above the link. The values come from the switches'
   byte counters, read over SNMP every 5 s while the application is monitoring.
-- **Link Load Colours**: a switch link turns amber above half of its capacity and red above
+- **Link Load Colors**: a switch link turns amber above half of its capacity and red above
   80%.
 - **Ping Times** (off by default): each device's response time ("0.4 ms"), in amber when slow
-  or losing replies. "No reply" is shown in red when a device stops responding, and in grey for
+  or losing replies. "No reply" is shown in red when a device stops responding, and in gray for
   a device that has never responded. Many devices do not respond to pings (for example, because
   of the Windows firewall, a phone in sleep mode, or Wi-Fi client isolation, which Meraki and
   other venue Wi-Fi networks often use). A device that stops responding is shown in Errors and
@@ -536,7 +536,7 @@ occupy the remaining space and are shortened if necessary (the full text is show
 **Settings → Map → Card width** sets the width of each switch's card:
 
 - **Standard** or **Wide** (long names are shortened);
-- **Fit everything**: each card is as wide as its longest row requires, and grows and shrinks
+- **Fit contents**: each card is as wide as its longest row requires, and grows and shrinks
   as overlays are turned on and off.
 
 ---
@@ -595,7 +595,7 @@ line beneath it shows the WAN (public) address and latency ("WAN 203.0.113.45 ·
 
 ### Errors
 
-The **Errors** list in the sidebar shows items that require attention, each in the colour of
+The **Errors** list in the sidebar shows items that require attention, each in the color of
 its severity. Click an item to go to it.
 
 - A device with an **error** (a condition that stops audio now, such as a failed subscription,
@@ -671,7 +671,7 @@ cable test failing) and your own actions: rescans, routing changes, flashes and 
 
 **Reading the Log**:
 
-- Each severity has its own colour, on the row and on the event itself: red for errors, amber
+- Each severity has its own color, on the row and on the event itself: red for errors, amber
   for warnings, blue for information, and green when a problem clears.
 - You can show all events, errors and warnings, or errors only. The search field filters the
   Log.
@@ -699,12 +699,12 @@ page for each area:
 | Page | What it sets |
 |---|---|
 | **General** | The action taken when the application opens (scan, open the last map, or start a new offline design); starting with default settings each time; automatic rescanning (never, or every 30 s to 15 min) |
-| **Appearance** | Dark theme, Vibrant colours, Colour-blind mode, text size, flashing lights on or off, tooltip delay |
+| **Appearance** | Dark theme, Vibrant colors, Color-blind mode, text size, flashing lights on or off, tooltip delay |
 | **Workspace** | Select a workspace, save the current layout as a workspace, delete your own workspaces |
 | **Map** | Link labels, Audio Devices Only, the network shown, card width |
-| **PA Mode** | The PA System View: its style, the colour of each class, signal-path and zone colours, switches' second colours, amplifier rows, the naming profile, the palette |
+| **PA Mode** | The PA System View: its style, the color of each class, signal-path and zone colors, switches' second colors, amplifier rows, the naming profile, the palette |
 | **Scan** | The network card and the secondary network's card; the listening duration; AVB / Milan; probing every address on the subnet; querying Powersoft amplifiers for their on or standby state (read only) |
-| **Switches** | **Find switches and other network equipment automatically** (on by default), the **Read password** used to find them, and **Additional switches** for any switch that is not found automatically |
+| **Switches** | **Find switches and other network equipment automatically** (on by default), the **Read community** used to find them, and **Additional switches** for any switch that is not found automatically |
 | **Device Logins** | The user and password for Powersoft amplifiers; logins for specific devices (by name or IP address) |
 | **Errors & Log** | Keeping devices that went offline in Errors; notes (blue) in the Errors list; the number of Log entries to keep |
 | **Beta** | Each beta feature, turned on individually (see [Beta features](#beta-features)) |
@@ -733,7 +733,7 @@ you want. Each feature can be enabled individually:
 - **Cable tests**: measure cable lengths with the switches' own cable tester.
   - **Test**: "Ports with no link only" (safe during a show) or "All ports" (each device's link
     drops for about 2 s).
-  - **Write password**: the switches' SNMP write community (the Netgear default is "private").
+  - **Write community**: the switches' SNMP write community (the Netgear default is "private").
     Reading a switch never requires it.
   - See [Cable lengths](#cable-lengths) for details.
 - **Dante ↔ Milan Bridge**: enables **View → Dante ↔ Milan Bridge** (see
@@ -893,7 +893,7 @@ required for the application to find them.
 - **No switch list needs to be maintained.** Each scan queries every address it finds, and the
   router, to determine whether it is a switch. It then reads the switches that those switches
   detect over LLDP.
-- **Read password** (**Settings → Switches**) is the switches' **SNMP read community**. It is
+- **Read community** (**Settings → Switches**) is the switches' **SNMP read community**. It is
   tried first, followed by "public".
 - **Additional switches** (**Settings → Switches**) is needed only for a switch that is not found
   automatically: `192.168.10.2` or `192.168.10.2@read-password`.
@@ -921,14 +921,14 @@ switches and other network equipment automatically**, and none of them changes a
   beneath it.
 - Without switches, devices are listed under the router, with flows and clock, but without
   ports or speeds. The Log shows which community was tried.
-- **Write password** (**Settings → Beta → Cable tests**) is the switches' **SNMP write
+- **Write community** (**Settings → Beta → Cable tests**) is the switches' **SNMP write
   community**. It is required only for cable tests.
 
 ### Notes on specific switches
 
 - **Cisco Meraki**: switches and security appliances respond to SNMP only after it has been
   enabled in the Dashboard (**Network-wide → General → SNMP**, v2c, with a community). Enter
-  that community in **Settings → Switches → Read password**.
+  that community in **Settings → Switches → Read community**.
 - **Netgear M4250**: in the switch's web interface, add a read-only SNMP v1/v2 community
   (**SNMP → Community Configuration**) that permits the laptop's address, and leave LLDP on (the
   default). The VLANs, trunks and IGMP querier are then shown on the Switches page. Netgear does
@@ -945,7 +945,7 @@ Cable lengths come from two sources and are shown with the Cable Lengths overlay
 **From Milan / AVB devices (no switch access required).** Every AVB link continuously measures
 its own delay for the clock protocol (gPTP peer-delay packets). The application queries each
 Milan device for this value (ATDECC GET_AVB_INFO) and converts it into a length at
-approximately 5.1 ns per metre, shown as "≈ 12 m". The result is approximate, within about
+approximately 5.1 ns per meter, shown as "≈ 12 m". The result is approximate, within about
 ±8 m, because of the limited timestamp resolution: it can distinguish a 10 m run from an 80 m
 run, but not 10 m from 15 m. It applies only to AVB links (each Milan device's cable to its
 switch port), it reads only what the device measures in any case, and it is likely the method
@@ -1017,7 +1017,7 @@ cannot show a device's traffic.
 | What | Source |
 |---|---|
 | **Switches** and their ports | SNMP v2c: `sysName`, `ifName`, `ifHighSpeed`, `ifOperStatus`, `ifInErrors` |
-| **Links between switches** | LLDP neighbours. Without LLDP, the port on which each switch has learned the other's MAC address |
+| **Links between switches** | LLDP neighbors. Without LLDP, the port on which each switch has learned the other's MAC address |
 | **The port each device is on** | The switches' MAC tables (Q-BRIDGE / BRIDGE MIB), matched against each device's MAC address |
 | **Switch configuration**: VLANs, tagged / untagged ports, native VLAN (PVID), LAGs, port descriptions, duplex, PoE, model, firmware | SNMP v2c, standard MIBs: Q-BRIDGE (`dot1qVlanStaticTable`, `dot1qPvid`), IEEE 802.3 LAG, IF-MIB `ifAlias`, EtherLike duplex, POWER-ETHERNET, ENTITY |
 | **Switch health**: sensors, CPU, uptime | ENTITY-SENSOR-MIB and the standard MIBs |
@@ -1200,7 +1200,7 @@ information.
 **No switches (devices listed under the router, no ports or speeds)**
 
 - Turn on SNMP v2c and LLDP on the switches.
-- Verify that **Settings → Switches → Read password** matches the switches' SNMP read
+- Verify that **Settings → Switches → Read community** matches the switches' SNMP read
   community. The Log shows which community was tried.
 - Meraki: SNMP must first be enabled in the Dashboard (see
   [Notes on specific switches](#notes-on-specific-switches)).
@@ -1224,7 +1224,7 @@ Anyway** (see [On a Mac](#on-a-mac)). **Windows SmartScreen**: click **More info
 Turn on **Settings → Beta → Change routing on the network**.
 
 **No cable lengths**: Milan / AVB devices provide their cable lengths when Beta is on. For other
-devices, turn on **Settings → Beta → Cable tests**, verify the Write password, and ensure that
+devices, turn on **Settings → Beta → Cable tests**, verify the Write community, and ensure that
 the switch has a cable tester (Netgear M4250, M4300 and other FASTPATH switches). Ports with a
 link are tested only with **All ports**.
 

@@ -160,7 +160,7 @@ def vendor(mac):
     if len(digits) != 12:
         return None
     # The locally administered bit (second-lowest bit of the first byte): phones and
-    # computers that randomise their MAC per network.
+    # computers that randomize their MAC per network.
     if int(digits[1], 16) & 0x2:
         return "Private (random) address"
     if _oui is None:

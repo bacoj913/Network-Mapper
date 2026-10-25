@@ -44,7 +44,7 @@ the one-time Milan / AVB access setup on a Mac (see
 | `hosts.py` | All other devices: subnet sweep, Dante heartbeats, MAC manufacturers (OUI list), reverse DNS |
 | `names.py` | Names for non-audio devices: mDNS, SSDP / UPnP, NetBIOS, DNS |
 | `roles.py` | The type of a non-audio device: router, access point, switch, printer, … |
-| `catalogue.py` | The type of an audio device (console, stagebox, amplifier, …), determined from its manufacturer and model |
+| `catalog.py` | The type of an audio device (console, stagebox, amplifier, …), determined from its manufacturer and model |
 | `netif.py` | This computer's network cards (Linux, macOS, Windows) |
 | `snmp.py` | A minimal SNMP v2c client, and the switch tables the mapper reads (IF-MIB, BRIDGE, Q-BRIDGE, LLDP) |
 | `switchconfig.py` | A switch's configuration and health over SNMP: VLANs, trunks, LAGs, PoE, sensors, statistics, Netgear IGMP |
@@ -83,7 +83,7 @@ the one-time Milan / AVB access setup on a Mac (see
 | `bridgewindow.py` | The Dante ↔ Milan bridge window (Beta) |
 | `widgets.py` | Small shared components: the bar above a page, the segmented control, empty states |
 | `icons.py` | The toolbar icons, drawn in code |
-| `theme.py` | Colours: dark and light themes, vibrant and colour-blind sets |
+| `theme.py` | Colors: dark and light themes, vibrant and color-blind sets |
 | `selftest.py` | The GUI self-test (`--selftest`) |
 
 ### `dante_mapper/bridge/`: the Dante ↔ Milan bridge (beta, groundwork)
@@ -135,7 +135,7 @@ See [bridge.md](bridge.md) for the plan.
    merged.
 4. **`topology.build(raw)`** merges the raw results into one **model**: it matches devices by
    MAC and IP address, places them on switch ports, determines the links, flows and clock,
-   classifies devices (`catalogue`, `roles`), and runs every check into `issues`. `demo.py`
+   classifies devices (`catalog`, `roles`), and runs every check into `issues`. `demo.py`
    passes through the same `build()`, so the demo also tests the merge.
 5. **The window polls.** Every 0.7 s, `window.poll()` calls `engine.status()`. When the model is
    new (its `generation` has changed), the window logs the differences (`eventlog`) and calls

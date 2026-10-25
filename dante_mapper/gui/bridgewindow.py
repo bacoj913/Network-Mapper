@@ -17,7 +17,7 @@ from .. import bridge as B
 from ..bridge import aes67, milan
 from . import theme
 
-# Each readiness state's mark in the checklist, and the colour (theme.STATUS) it is drawn in.
+# Each readiness state's mark in the checklist, and the color (theme.STATUS) it is drawn in.
 MARKS = {"ok": ("●", "ok"), "warning": ("●", "warning"), "blocked": ("✕", "error"),
          "todo": ("○", "other")}
 
@@ -37,10 +37,9 @@ class BridgeWindow(QDialog):
         self.allow_changes = False
         # Placeholders until set_network() provides this computer's actual address.
         self.computer = {"ip": "192.168.10.99", "mac": "02:00:00:00:00:01"}
-        intro = QLabel("Connects Dante and Milan / AVB devices through this computer: Dante "
-                       "devices in AES67 mode on one side, Milan streams on the other. "
-                       "<b>Preview:</b> the settings, checks and announcements are available; "
-                       "audio is not yet bridged.")
+        intro = QLabel("Connects Dante (AES67) and Milan / AVB devices through this computer. "
+                       "<b>Preview:</b> settings, checks and announcements only; audio is not "
+                       "bridged yet.")
         intro.setWordWrap(True)
         self.name = QLineEdit()
         self.rate = QComboBox()

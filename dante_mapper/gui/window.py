@@ -75,16 +75,16 @@ def _vlan_text(attachment):
 
 
 def dot_icon(color, size=10):
-    """A small round status light in `color` (also a shape, in colour-blind mode), as an
+    """A small round status light in `color` (also a shape, in color-blind mode), as an
     icon. It is a vector icon, drawn afresh at the size and on the screen where it is shown, so
     that it is also sharp on a Retina display. `size` is the light's size within its space."""
     def draw(p, rect):
-        """The light, centred in `rect`."""
+        """The light, centered in `rect`."""
         across = min(rect.width(), rect.height(), size)
         p.setBrush(QColor(color))
         p.setPen(Qt.NoPen)
         theme.draw_mark(p, rect.center(), across / 2 - 1, color)
-    # (Colour-blind mode draws other shapes, so it has a separate icon.)
+    # (Color-blind mode draws other shapes, so it has a separate icon.)
     return icons.vector_icon(("dot", str(color), size, theme.MODE["colorblind"]), draw)
 
 
@@ -245,7 +245,7 @@ def device_text(device, switch_names):
 # its default.
 KEEP_AT_START = ("pref_start_default", "workspaces", "recent", "labels", "placements",
                  "map_moved", "groups", "bridge_config", "avb_setup", "naming_profile",
-                 "naming_profile_key", "use_naming_profile", "amp_tapes", "colour_code")
+                 "naming_profile_key", "use_naming_profile", "amp_tapes", "color_code")
 # The scan options that are logins and switch addresses rather than settings.
 KEEP_OPTIONS = ("logins", "read_community", "write_community", "unica_user",
                 "unica_password", "switches")
@@ -281,7 +281,12 @@ class MainWindow(QMainWindow):
         """Load the saved settings and options (`options` from the command line take
         precedence), build the window, and start polling the scanner."""
         super().__init__()
-        self.settings = QSettings()  # the app's own (organisation and name set in run())
+        self.settings = QSettings()  # the app's own (organization and name set in run())
+        # Settings saved by earlier versions under their old names.
+        for old, new in (("colour_code", "color_code"),):
+            if self.settings.contains(old) and not self.settings.contains(new):
+                self.settings.setValue(new, self.settings.value(old))
+            self.settings.remove(old)
         if self.settings.value("pref_start_default") in (True, "true", "1", 1):
             start_from_defaults(self.settings)
         self.options = dict(engine.DEFAULTS)
@@ -638,8 +643,8 @@ class MainWindow(QMainWindow):
         self.act_find = a("Find Device…", self.find, QKeySequence.Find)
         self.act_zoom_in = a("Zoom In", lambda: self.view.zoom(1.25), QKeySequence.ZoomIn)
         self.act_zoom_out = a("Zoom Out", lambda: self.view.zoom(0.8), QKeySequence.ZoomOut)
-        # PA System View: the map laid out as a PA seen from FOH, in the AV colour code
-        # (switches' cable tape and side tags; amplifiers' cable colours and fanout labels).
+        # PA System View: the map laid out as a PA seen from FOH, in the AV color code
+        # (switches' cable tape and side tags; amplifiers' cable colors and fanout labels).
         self.act_pa = a("PA System View", self._redraw, "Ctrl+Shift+P", checkable=True,
                         checked=self.settings.value("pa_view", False, type=bool))
         # Use Naming Profile: the imported profile on or off, kept loaded (with its key).
@@ -678,7 +683,7 @@ class MainWindow(QMainWindow):
         # Traffic and link load from the switches' counters: links amber past half full,
         # red past 80%.
         self.act_traffic = overlay("Traffic (Up / Down)", "overlay_traffic", True)
-        self.act_load = overlay("Link Load Colours", "overlay_load", True)
+        self.act_load = overlay("Link Load Colors", "overlay_load", True)
         # Cable lengths from the switches' cable tests (Beta).
         self.act_cable = overlay("Cable Lengths", "overlay_cable", True)
         # One small ping per device every 10 s, while the overlay is on.
@@ -700,8 +705,8 @@ class MainWindow(QMainWindow):
 
         # -- appearance, the selected device, and the other windows --
         self.act_dark = a("Dark Theme", self._toggle_theme, checkable=True, checked=self.dark)
-        # Vibrant Colours: routers, switches and access points in their full colour.
-        self.act_vibrant = a("Vibrant Colours", self.set_vibrant, checkable=True,
+        # Vibrant Colors: routers, switches and access points in their full color.
+        self.act_vibrant = a("Vibrant Colors", self.set_vibrant, checkable=True,
                              checked=self.vibrant)
         self.act_flash = a("Flash Front Panel", self.flash, "Ctrl+I")
         self.act_flash.setEnabled(False)  # until a device that can flash is selected
@@ -856,7 +861,7 @@ class MainWindow(QMainWindow):
         m.addAction(self.act_errors)
         m.addAction(self.act_bridge)
         self.toolbar_slot = m.addSeparator()  # Show Toolbar goes here, once the toolbar exists
-        # Dark Theme and Vibrant Colours are in Settings → Appearance (set once, not during a
+        # Dark Theme and Vibrant Colors are in Settings → Appearance (set once, not during a
         # show). Toolbar icons belong on the toolbar, not in the menu.
         for act in (self.act_audio, self.act_sidebar):
             act.setIconVisibleInMenu(False)
@@ -897,7 +902,7 @@ class MainWindow(QMainWindow):
         big.setPointSizeF(max(big.pointSizeF() * 1.1, 13))  # easy to read at a glance
         # Three columns: icon buttons at the left (like Dante Controller's), the pages in the
         # middle of the window, search at the right. The two sides are kept at the same width,
-        # so that the pages are centred in the window.
+        # so that the pages are centered in the window.
         bar = QWidget()
         bar.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
         grid = QGridLayout(bar)
@@ -984,8 +989,8 @@ class MainWindow(QMainWindow):
         self.panels_menu.insertAction(self.toolbar_slot, show)
 
     def apply_theme(self):
-        """Apply the current theme (dark or light, colour-blind, vibrant) to everything: the
-        app's palette and style, the icons, the toolbar, the map, and each page's colours."""
+        """Apply the current theme (dark or light, color-blind, vibrant) to everything: the
+        app's palette and style, the icons, the toolbar, the map, and each page's colors."""
         app = QApplication.instance()
         theme.set_mode(self.dark, self.colorblind, self.vibrant)
         app.setPalette(theme.palette(self.dark))
@@ -1008,7 +1013,7 @@ class MainWindow(QMainWindow):
                 "QToolButton#tool:hover { background: %(row_hover)s; }"
                 "QToolButton#tool:checked { background: %(row_selected)s; }" % c)
         self.search_icon.setIcon(icons.icon("search", c["muted"], 16))
-        # The segmented control and search field, in the theme's colours.
+        # The segmented control and search field, in the theme's colors.
         segmented = (
             "QToolButton { border: 1px solid %(border)s; background: %(panel)s; color: %(text)s;"
             " padding: 4px 16px; margin: 0; border-left-width: 0; }"
@@ -1038,7 +1043,7 @@ class MainWindow(QMainWindow):
                 "color: %(muted)s; font-weight: 600; padding: 8px 10px 4px 10px;" % c)
         self._redraw()
         if self.model and hasattr(self, "clock_page"):
-            # Every page in the new colours (the map is redrawn above).
+            # Every page in the new colors (the map is redrawn above).
             self._fill_devices()
             self._fill_flows()
             self.switches_page.show_model(self.model, self.colors)
@@ -1048,18 +1053,18 @@ class MainWindow(QMainWindow):
             self._show_connection()
 
     def set_colorblind(self, on):
-        """Colour-blind mode (Settings): colours that everyone can distinguish, with errors and
+        """Color-blind mode (Settings): colors that everyone can distinguish, with errors and
         warnings also marked by shape."""
         self.colorblind = on
         self.settings.setValue("colorblind", on)
-        self.log_page.add([eventlog.entry("info", "Settings", "Colour-blind mode %s"
+        self.log_page.add([eventlog.entry("info", "Settings", "Color-blind mode %s"
                                           % ("on" if on else "off"))])
         self.apply_theme()
         self.log_page.recolor()
 
     def set_vibrant(self, on):
-        """Vibrant Colours (Settings → Appearance): network equipment's header bars in their
-        full colour."""
+        """Vibrant Colors (Settings → Appearance): network equipment's header bars in their
+        full color."""
         self.vibrant = on
         self.settings.setValue("vibrant", on)
         self.apply_theme()
@@ -1105,10 +1110,9 @@ class MainWindow(QMainWindow):
         box.setWindowTitle("Milan / AVB Devices")
         box.setText("Also discover Milan / AVB devices?")
         box.setInformativeText(
-            "Milan / AVB devices communicate over raw Ethernet, which macOS restricts to "
-            "administrators. After a one-time setup, as for Wireshark, your password is not "
-            "requested again. Dante devices, switches and all other devices are discovered "
-            "either way.")
+            "Milan / AVB uses raw Ethernet, which macOS limits to administrators. A one-time "
+            "setup (as for Wireshark) removes the password prompt. Dante devices and switches "
+            "are found either way.")
         setup = box.addButton("Set Up…", QMessageBox.AcceptRole)
         box.addButton("Not Now", QMessageBox.RejectRole)
         box.setDefaultButton(setup)
@@ -1273,8 +1277,8 @@ class MainWindow(QMainWindow):
                              "secondary" if self.network_view == "secondary" else "primary")
         title = "Trace Path %s → %s" % (start["name"], end["name"])
         if not hops:
-            self.toolDone.emit(title, ["No path on the map: a device's switch port is "
-                                       "unknown, or the switches are not linked"], False)
+            self.toolDone.emit(title, ["No path: a device's switch port is unknown, or the "
+                                       "switches are not linked"], False)
             return
         self.path = hops
         self.act_clear_path.setEnabled(True)
@@ -1291,12 +1295,12 @@ class MainWindow(QMainWindow):
 
     def clear_path(self):
         """Network Tools → Clear Path: remove the traced path and restore the map's own
-        colours."""
+        colors."""
         if self.path is None:
             return
         self.path = None
         self.act_clear_path.setEnabled(False)
-        self._apply_overlays()  # the links' own colours back
+        self._apply_overlays()  # the links' own colors back
         self._highlight()
 
     def _ping_done(self, name, text, reached):
@@ -1475,7 +1479,7 @@ class MainWindow(QMainWindow):
             had = {k for k, ports in self.rates.items() for p in ports}
             self.rates = rates
             self._apply_overlays()
-            # Card width "Fit everything": traffic appearing on a row can make it the widest.
+            # Card width "Fit contents": traffic appearing on a row can make it the widest.
             if had != {k for k, ports in rates.items() for p in ports} and \
                     self.prefs.get("card_width") == "fit" and self._fit_cards():
                 self._redraw()
@@ -1492,7 +1496,7 @@ class MainWindow(QMainWindow):
             self._redraw()  # the rows now need another width
 
     def _fit_cards(self):
-        """Card width "Fit everything": True if the cards need another width (set here) for
+        """Card width "Fit contents": True if the cards need another width (set here) for
         the widest row to be shown in full."""
         rows = getattr(self.view.map, "rows", {}).values()
         need = max((row.needed_width() for row in rows if hasattr(row, "needed_width")),
@@ -1583,7 +1587,7 @@ class MainWindow(QMainWindow):
         """Show a new map (`model`, as scanned) on every page, with the user's labels and
         groups and the live errors heard since; the selection is kept if it still exists."""
         self.raw_model = model  # as scanned; self.model has the user's labels on it
-        self.model = self._labelled(model)
+        self.model = self._labeled(model)
         ids = {d["id"] for d in self.model["devices"]} | \
             {s["id"] for s in self.model.get("switches", [])}
         live = [i for device, i in self.live_issues.items() if device in ids]
@@ -1636,12 +1640,12 @@ class MainWindow(QMainWindow):
         if self.selected:
             self._highlight()
 
-    # -- PA System View: the colour code ------------------------------------------------------
+    # -- PA System View: the color code ------------------------------------------------------
 
-    def colour_rules(self):
-        """The colour code's rules: the defaults, with what Settings has saved over them."""
+    def color_rules(self):
+        """The color code's rules: the defaults, with what Settings has saved over them."""
         try:
-            saved = json.loads(self.settings.value("colour_code", "") or "{}")
+            saved = json.loads(self.settings.value("color_code", "") or "{}")
         except ValueError:
             saved = {}
         return colorcode.merged(saved if isinstance(saved, dict) else {})
@@ -1715,7 +1719,7 @@ class MainWindow(QMainWindow):
             self._redraw()
 
     def _amp_tapes(self):
-        """The cable colours set by hand (Set Cable Tape…): {amplifier MAC: {"tape": [colour
+        """The cable colors set by hand (Set Cable Tape…): {amplifier MAC: {"tape": [color
         names], "label"}}."""
         try:
             saved = json.loads(self.settings.value("amp_tapes", "") or "{}")
@@ -1730,14 +1734,14 @@ class MainWindow(QMainWindow):
         return saved
 
     def _pa_codes(self):
-        """The PA System view's colour code for the map: {"switches": {switch id: {"tape":
-        [colours], "side", "side_color", "text"}}, "amps": {device id: {"tape", "label",
-        "hand", "spare_color"}}}, the colours as drawn (hex). An amplifier's comes from the
-        colours set by hand, else its name read with the naming profile."""
-        rules = self.colour_rules()
+        """The PA System view's color code for the map: {"switches": {switch id: {"tape":
+        [colors], "side", "side_color", "text"}}, "amps": {device id: {"tape", "label",
+        "hand", "spare_color"}}}, the colors as drawn (hex). An amplifier's comes from the
+        colors set by hand, else its name read with the naming profile."""
+        rules = self.color_rules()
 
         def hex_of(name):
-            """A colour name as drawn."""
+            """A color name as drawn."""
             return colorcode.hex_of(name, rules)
         switches = {}
         for switch_id, code in colorcode.assign(self.model, rules).items():
@@ -1753,7 +1757,7 @@ class MainWindow(QMainWindow):
             if d["kind"] not in topology.AUDIO_KINDS:
                 continue
             if d["kind"] == "amplifier" or (d.get("role") or "").lower() == "amplifier":
-                # No cable colours yet: the no-tape stripe, and (if wanted) a place for its
+                # No cable colors yet: the no-tape stripe, and (if wanted) a place for its
                 # label.
                 amps[d["id"]] = {"amp": True, "tape": [hex_of(rules["no_tape"])],
                                  "placeholder": bool(rules["placeholder"])}
@@ -1772,7 +1776,7 @@ class MainWindow(QMainWindow):
                                  "spare_color": hex_of(read["spare_color"])
                                  if read["spare_color"] else None, "amp": True}
         try:
-            style = json.loads(self.settings.value("colour_code", "") or "{}").get("style")
+            style = json.loads(self.settings.value("color_code", "") or "{}").get("style")
         except (ValueError, AttributeError):
             style = None
         return {"switches": switches, "amps": amps,
@@ -1782,7 +1786,7 @@ class MainWindow(QMainWindow):
     def _pa_copies(self):
         """PA System, both networks: each device on both is listed under its secondary switch
         too; one on the primary only, in a rack whose secondary switch has the others, is
-        listed there greyed, as missing. [(device id, switch id, missing)]."""
+        listed there grayed, as missing. [(device id, switch id, missing)]."""
         if self._network_switch() != "both" or not topology.has_secondary(self.model):
             return []
         names = {s["id"]: s["name"] for s in self.model["switches"]}
@@ -1809,9 +1813,9 @@ class MainWindow(QMainWindow):
         return copies
 
     def set_cable_tape(self, device_id):
-        """Set Cable Tape…: an amplifier's cable colours and fanout label, by hand (for one
+        """Set Cable Tape…: an amplifier's cable colors and fanout label, by hand (for one
         whose name does not follow the naming profile, such as a Milan amplifier). Kept by its
-        MAC address; clearing the first colour forgets them."""
+        MAC address; clearing the first color forgets them."""
         d = self._device(device_id)
         if not d or not d.get("macs"):
             return
@@ -1820,7 +1824,7 @@ class MainWindow(QMainWindow):
         names = ["(none)"] + [c.capitalize() for c in colorcode.RESISTOR] + ["Pink"]
         current = (mine.get("tape") or [None, None]) + [None]
         first, ok = QInputDialog.getItem(
-            self, "Set Cable Tape", "%s: cable colour" % d["name"], names,
+            self, "Set Cable Tape", "%s: cable color" % d["name"], names,
             names.index(current[0].capitalize()) if current[0] else 0, False)
         if not ok:
             return
@@ -1829,7 +1833,7 @@ class MainWindow(QMainWindow):
                 tapes.pop(m, None)
         else:
             second, ok = QInputDialog.getItem(
-                self, "Set Cable Tape", "%s: second colour" % d["name"], names,
+                self, "Set Cable Tape", "%s: second color" % d["name"], names,
                 names.index(current[1].capitalize()) if current[1] else 0, False)
             if not ok:
                 return
@@ -1933,7 +1937,7 @@ class MainWindow(QMainWindow):
             sev = severity.get(d["id"])
             if sev:
                 row[0].setIcon(dot_icon(theme.STATUS[sev]))
-            if sev:  # only a problem receives a colour and a light; "OK" stays plain
+            if sev:  # only a problem receives a color and a light; "OK" stays plain
                 row[1].setIcon(dot_icon(theme.STATUS[sev]))
                 row[1].setForeground(QColor(theme.STATUS[sev]))
             else:
@@ -2231,9 +2235,9 @@ class MainWindow(QMainWindow):
         """Add a virtual device to the design (going offline first, if online)."""
         if not self.offline_mode:
             if QMessageBox.question(
-                    self, "Add Virtual Device", "Virtual devices are added offline: the map "
-                    "becomes a design that you can change and save, and the network is not "
-                    "changed until you go back online.\n\nWork offline now?",
+                    self, "Add Virtual Device", "Virtual devices are added offline. The map "
+                    "becomes a design; the network is not changed until you go online.\n\n"
+                    "Work offline now?",
                     QMessageBox.Yes | QMessageBox.Cancel, QMessageBox.Yes) != QMessageBox.Yes:
                 return
             self.set_offline(True)
@@ -2573,7 +2577,7 @@ class MainWindow(QMainWindow):
         self.settings.setValue("placements", json.dumps(placements))
         self.set_model(self.raw_model)
 
-    def _labelled(self, model):
+    def _labeled(self, model):
         """The model with the user's labels as the devices' names (their own names kept as
         original_name), and the user's placements (placed_under: a network device's id)."""
         if not model:
@@ -2616,7 +2620,7 @@ class MainWindow(QMainWindow):
             return
         own = d.get("original_name") or d["name"]
         text, ok = QInputDialog.getText(
-            self, "Rename Device", "Name for %s (leave empty to use its own name):" % own,
+            self, "Rename Device", "Label for %s (empty: device name):" % own,
             QLineEdit.Normal, d["name"] if d.get("original_name") else "")
         if not ok:
             return
@@ -2758,11 +2762,11 @@ class MainWindow(QMainWindow):
             self.place(d, gear)
             self.select("device", device_id)
         elif d:
-            self.mode_label.setText("Drop a device on a router, access point or unmanaged "
-                                    "switch to place it there")
+            self.mode_label.setText("Drop on a router, access point or unmanaged switch to place "
+                                    "the device there")
 
     def show_on_map(self, device_id):
-        """Show the map, centred on the device, which is selected and briefly flashes a ring
+        """Show the map, centered on the device, which is selected and briefly flashes a ring
         so that it can be seen."""
         self.tabs.setCurrentWidget(self.view)
         self.select("device", device_id, True)
@@ -2935,14 +2939,13 @@ class MainWindow(QMainWindow):
                  if state.get("loss") else "")]
         body = "".join("<tr><td style='color:%s'>%s</td><td>%s</td></tr>" % (
             self.colors["muted"].name(), k, html.escape(str(v))) for k, v in rows if v)
-        note = ("<p style='color:%s'>The WAN address and ISP are obtained from ipinfo.io "
-                "once per scan; the latency is measured by pinging 1.1.1.1 and 8.8.8.8 every "
-                "10 s.</p>"
+        note = ("<p style='color:%s'>WAN address and ISP: ipinfo.io, once per scan. "
+                "Latency: ping to 1.1.1.1 and 8.8.8.8 every 10 s.</p>"
                 % self.colors["muted"].name())
         return "ISP", "<table>%s</table>%s" % (body, note)
 
     def _audio_only(self, *_args):
-        """Audio Devices Only: the map, the Devices table and Find show only audio devices."""
+        """Audio devices only: the map, the Devices table and Find show only audio devices."""
         self._redraw()
         if self.model:
             self._fill_devices()
@@ -3230,7 +3233,7 @@ class MainWindow(QMainWindow):
         return "<table cellspacing=0>%s</table>" % cells
 
     def _chip(self, text, color):
-        """A coloured square and its text, as HTML, for the row of badges at the top of the
+        """A colored square and its text, as HTML, for the row of badges at the top of the
         Details panel."""
         return "<span style='color:%s'>■</span>&nbsp;%s&nbsp;&nbsp;" % (color, esc(text))
 
@@ -3363,10 +3366,9 @@ class MainWindow(QMainWindow):
         model, VLANs and the ports in use."""
         if hub_id == "__net":
             n = sum(1 for d in self.model["devices"] if not d["attachments"])
-            return ("Network", "<p>%d device%s not found on a managed switch port.</p><p>Add "
-                    "your managed switches in <b>Scan → Settings</b> (SNMP v2c, with LLDP) "
-                    "to show the port that each device is connected to.</p>"
-                    % (n, "" if n == 1 else "s"))
+            return ("Network", "<p>%d device%s not on a managed switch port.</p><p>Enable "
+                    "SNMP v2c on your switches (read community: <b>Settings → Switches</b>) "
+                    "to show each device's port.</p>" % (n, "" if n == 1 else "s"))
         s = next(x for x in self.model["switches"] if x["id"] == hub_id)
         info = s.get("info") or {}
         trunks = [p.get("name") or i for i, p in s["ports"].items() if p.get("mode") == "trunk"]
@@ -3454,7 +3456,7 @@ class MainWindow(QMainWindow):
                  "link_labels": "show_link_labels",
                  "network_view": "network_view", "workspace": "workspace",
                  "pa_view": "pa_view", "use_naming_profile": "use_naming_profile",
-                 "colour_code": "colour_code"}
+                 "color_code": "color_code"}
         for key, default in settingsdialog.PREFS.items():
             name = older.get(key, "pref_" + key)
             value = self.settings.value(name)
@@ -3527,8 +3529,8 @@ class MainWindow(QMainWindow):
         if self.act_internet.isChecked() != bool(p["show_internet"]):
             self.act_internet.setChecked(bool(p["show_internet"]))
             self._internet_toggled()
-        if (self.settings.value("colour_code", "") or "") != p["colour_code"]:
-            self.settings.setValue("colour_code", p["colour_code"])
+        if (self.settings.value("color_code", "") or "") != p["color_code"]:
+            self.settings.setValue("color_code", p["color_code"])
             if self.model and self.act_pa.isChecked():
                 self._redraw()
         if self.act_use_profile.isChecked() != bool(p["use_naming_profile"]):
@@ -3572,7 +3574,7 @@ class MainWindow(QMainWindow):
                  workspace=self.settings.value("workspace", "Default"),
                  pa_view=self.act_pa.isChecked(),
                  use_naming_profile=self.act_use_profile.isChecked(),
-                 colour_code=self.settings.value("colour_code", "") or "")
+                 color_code=self.settings.value("color_code", "") or "")
         return p
 
     def edit_settings(self, page="General"):
@@ -3658,10 +3660,10 @@ class MainWindow(QMainWindow):
             if not getattr(self, "_told_locked", False):
                 self._told_locked = True
                 box = QMessageBox(QMessageBox.Information, APP_NAME,
-                                  "Routing changes are off.\n\n%s would change a device "
-                                  "on the network. To allow it, turn on Settings → Beta → "
-                                  "Change routing on the network, or work offline to change "
-                                  "a design instead." % what, QMessageBox.Close, self)
+                                  "Routing changes are off.\n\n%s changes a device on the "
+                                  "network. Turn on Settings → Beta → Change routing on the "
+                                  "network, or work offline to edit a design." % what,
+                                  QMessageBox.Close, self)
                 open_settings = box.addButton("Open Beta Settings", QMessageBox.AcceptRole)
                 box.exec()
                 if box.clickedButton() is open_settings:
@@ -3902,7 +3904,7 @@ class MainWindow(QMainWindow):
         super().changeEvent(event)
 
     def _zoom_window(self):
-        """Window → Zoom: maximise the window, or restore it."""
+        """Window → Zoom: maximize the window, or restore it."""
         if self.isMaximized():
             self.showNormal()
         else:

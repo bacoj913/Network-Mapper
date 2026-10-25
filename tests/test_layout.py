@@ -135,8 +135,8 @@ class LayoutTest(unittest.TestCase):
         self.assertIn("TALKBACK", [d["name"] for d, _ in hub.devices])
         self.assertEqual(layout.check(lay), [])
 
-    def test_switch_links_are_labelled(self):
-        """Links between switches, and to the router, are labelled with their ports and speed."""
+    def test_switch_links_are_labeled(self):
+        """Links between switches, and to the router, are labeled with their ports and speed."""
         lay = layout.build(topology.build(demo.raw()))  # a link on each network
         # Switch to switch, on each network (and SW-STAGE to SW-MON); and the router's port.
         self.assertEqual(sorted(lb["text"] for lb in lay.labels),

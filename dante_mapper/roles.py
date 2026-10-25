@@ -8,7 +8,7 @@ The role is derived from what the scan already knows about the device, strongest
     its maker       the manufacturer in its MAC address (Ubiquiti, Synology, Espressif, …)
 
 Routers, access points, switches and firewalls are "network" devices: network equipment, with
-its own colour and tag on the map. Every other device keeps the kind "other", with its role as
+its own color and tag on the map. Every other device keeps the kind "other", with its role as
 a label. Audio Devices Only hides "other" devices and keeps the network equipment.
 
 The role values below are internal keys, used for lookups and comparisons throughout the code;

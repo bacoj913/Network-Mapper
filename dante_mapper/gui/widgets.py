@@ -51,7 +51,7 @@ class Segmented(QWidget):
 
 
 class EmptyState(QWidget):
-    """An empty page: what would appear here, and why it does not, centred."""
+    """An empty page: what would appear here, and why it does not, centered."""
 
     def __init__(self, title, detail=""):
         """A title, and a line or two of secondary detail below it."""
@@ -158,7 +158,7 @@ def short_issue(text, name=None):
 
 
 def issue_lines(issues, colors=None, short_for=None):
-    """A device's issues for a tooltip: each on its own line, in its colour. With `short_for`
+    """A device's issues for a tooltip: each on its own line, in its color. With `short_for`
     (the device's name), each is shortened to a few words (short_issue)."""
     from . import theme
     lines = []

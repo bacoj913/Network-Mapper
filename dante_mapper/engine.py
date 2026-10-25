@@ -276,7 +276,7 @@ def bpf_installed():
 def setup_mac_bpf(timeout=30):
     """One password, once: install the start-up job, add this user to access_bpf, and (because
     group membership takes effect only from the next login) start the scanner as root for this
-    session. Returns a HelperEngine, or None if the dialog was cancelled."""
+    session. Returns a HelperEngine, or None if the dialog was canceled."""
     import getpass
     import tempfile
     folder = tempfile.mkdtemp()  # writable only by this user
@@ -364,7 +364,7 @@ def scanner_command(env=""):
 
 def start_mac_helper(timeout=30, before=None, prompt=PROMPT):
     """Ask for the administrator password (the standard macOS dialog) and start the scanner as
-    root. Returns a HelperEngine, or None if the dialog was cancelled or the helper did not
+    root. Returns a HelperEngine, or None if the dialog was canceled or the helper did not
     start."""
     port = free_port()
     token = secrets.token_hex(16)  # the key, known only to this application and the helper

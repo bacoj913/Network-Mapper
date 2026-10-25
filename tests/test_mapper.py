@@ -382,7 +382,7 @@ class FakeAgent:
 
 def switch_table():
     """What a small switch answers over SNMP: its name, three ports (port 2 at 100 Mb/s with
-    errors), two MACs it has learnt, and an LLDP neighbour (SW-STAGE) on port 9."""
+    errors), two MACs it has learned, and an LLDP neighbor (SW-STAGE) on port 9."""
     mac = bytes.fromhex("001dc1310001")
     other = bytes.fromhex("001122000003")
     t = {
@@ -512,7 +512,7 @@ class SnmpTest(unittest.TestCase):
         self.assertEqual((tag, raw, end), (snmp.OCTET_STRING, value, 304))
 
     def test_read_switch(self):
-        """A switch is read with its name, MAC, ports, learnt MACs and LLDP neighbours."""
+        """A switch is read with its name, MAC, ports, learned MACs and LLDP neighbors."""
         agent = FakeAgent(switch_table())
         try:
             switch = snmp.read_switch(snmp.SnmpClient("127.0.0.1", port=agent.port, timeout=0.5))
@@ -577,8 +577,8 @@ class SnmpTest(unittest.TestCase):
 
         model = topology.build({"devices": {}, "switches": [switch]})
         texts = [i["text"] for i in model["issues"]]
-        self.assertTrue(any("VLAN 20 (CONTROL) has IGMP snooping on" in t for t in texts))
-        self.assertTrue(any("Port 2 runs at half duplex" in t for t in texts))
+        self.assertTrue(any("VLAN 20 (CONTROL): IGMP snooping on" in t for t in texts))
+        self.assertTrue(any("Port 2: half duplex" in t for t in texts))
         sw = model["switches"][0]
         self.assertEqual((sw["ports"]["9"]["mode"], sw["ports"]["1"]["mode"]),
                          ("trunk", "access"))
@@ -625,7 +625,7 @@ class TopologyTest(unittest.TestCase):
         texts = [i["text"] for i in self.model["issues"]]
         self.assertIn("VLAN 99 (OFFICE) is tagged on SW-FOH Port 9 but not on SW-STAGE "
                       "Port 9: it doesn't cross that link", texts)
-        self.assertTrue(any(t.startswith("VLAN 20 (CONTROL) has IGMP snooping on") for t in texts))
+        self.assertTrue(any(t.startswith("VLAN 20 (CONTROL): IGMP snooping on") for t in texts))
         self.assertFalse(any(t.startswith("VLAN 10 (DANTE) has IGMP") for t in texts))
         self.assertTrue(any(t.startswith("Dante devices are on 2 VLANs") and "TALKBACK" in t
                             for t in texts))
@@ -831,9 +831,9 @@ class RedundancyTest(unittest.TestCase):
         """A Milan device's gPTP link delay is its cable's rough length, on the switch port it's
         on (interface 0 primary, 1 secondary); a switch's own cable test is kept over it."""
         from dante_mapper import demo
-        self.assertEqual(topology.link_metres(61), 12)
-        self.assertIsNone(topology.link_metres(0))
-        self.assertIsNone(topology.link_metres(10 ** 6))  # far too long for a cable
+        self.assertEqual(topology.link_meters(61), 12)
+        self.assertIsNone(topology.link_meters(0))
+        self.assertIsNone(topology.link_meters(10 ** 6))  # far too long for a cable
         raw = demo.raw()
         amp = next(e for e in raw["avb"]["entities"] if e["entity_name"] == "MILAN-AMP-1")
         amp["link_delay_ns"] = {0: 61, 1: 255}
@@ -1058,12 +1058,12 @@ class CableTest(unittest.TestCase):
         self.assertIn("SW-STAGE Port 6: cable test found a short 23 m along", texts)
 
 
-class CatalogueTest(unittest.TestCase):
+class CatalogTest(unittest.TestCase):
     """What a Dante / Milan device is, from its maker, model and name."""
 
     def test_common_gear(self):
-        """Common Dante and Milan gear is recognised by maker and model (or name)."""
-        from dante_mapper import catalogue
+        """Common Dante and Milan gear is recognized by maker and model (or name)."""
+        from dante_mapper import catalog
         cases = [
             (("Yamaha", "CL5", "FOH"), ("Console", None)),
             (("Yamaha", "Rio3224-D2", "SB"), ("Stagebox / I/O", None)),
@@ -1114,8 +1114,8 @@ class CatalogueTest(unittest.TestCase):
         ]
         for (maker, model, name), want in cases:
             with self.subTest(model or name):
-                self.assertEqual(catalogue.identify({"manufacturer": maker, "model": model,
-                                                     "name": name}), want)
+                self.assertEqual(catalog.identify({"manufacturer": maker, "model": model,
+                                                   "name": name}), want)
 
     def test_in_the_model(self):
         """The map's devices have their roles and full model names."""
@@ -1147,8 +1147,8 @@ class EventLogTest(unittest.TestCase):
     def test_health_warnings(self):
         """A weak SFP optic is a warning, on that switch only."""
         texts = [i["text"] for i in self.before["issues"]]
-        self.assertIn("SW-STAGE SFP 1 Rx Power: weak light (-15.8 dBm received; possibly a "
-                      "dirty or overlong fibre)", texts)
+        self.assertIn("SW-STAGE SFP 1 Rx Power: weak light (-15.8 dBm received; dirty or "
+                      "overlong fiber?)", texts)
         self.assertFalse([t for t in texts if "SW-FOH SFP" in t])
 
     def test_first_scan_lists_the_problems(self):
@@ -1350,7 +1350,7 @@ class MacAvbAccessTest(unittest.TestCase):
             for path in __import__("re").findall(r"install -o root -g wheel -m \d+ (\S+)",
                                                  command):
                 self.assertTrue(os.path.exists(path.strip("'\\\\")), path)
-            return mock.Mock(returncode=1)  # the password dialog cancelled
+            return mock.Mock(returncode=1)  # the password dialog canceled
 
         with mock.patch.object(engine.subprocess, "run", fake_run), \
                 mock.patch("getpass.getuser", return_value="jacob"):

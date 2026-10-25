@@ -25,7 +25,7 @@ import time
 ETHERTYPE = 0x22F0  # IEEE 1722 (AVTP) frames
 # ADP and ACMP are sent to this multicast address, so that every entity receives them.
 ADP_ACMP_MULTICAST = bytes.fromhex("91e0f0010000")
-# Where switches send LLDP and Cisco's CDP (neighbour announcements, read by gear.py).
+# Where switches send LLDP and Cisco's CDP (neighbor announcements, read by gear.py).
 LLDP_MULTICAST = bytes.fromhex("0180c200000e")
 CDP_MULTICAST = bytes.fromhex("01000ccccccc")
 
@@ -456,11 +456,11 @@ class PcapTransport:
 
 def open_transport(interface, frames="avtp"):
     """A raw transport on a netif.Interface: AF_PACKET where the OS supports it, libpcap
-    elsewhere. `frames`: "avtp" (Milan / AVB), or "neighbours" (LLDP and CDP: switches
+    elsewhere. `frames`: "avtp" (Milan / AVB), or "neighbors" (LLDP and CDP: switches
     identifying themselves; see gear.py)."""
     if not interface.mac:
         raise AvbError("%s has no MAC address" % interface.name)
-    if frames == "neighbours":
+    if frames == "neighbors":
         linux = {"ethertype": ETH_P_ALL, "groups": (LLDP_MULTICAST, CDP_MULTICAST)}
         capture = b"ether proto 0x88cc or ether dst 01:00:0c:cc:cc:cc"
     else:

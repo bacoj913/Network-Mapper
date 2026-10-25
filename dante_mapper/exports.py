@@ -265,7 +265,7 @@ def to_xlsx(sheets):
     #   docProps/core.xml            title, creator, date
     #   xl/workbook.xml              the sheets' names, and each sheet's filter range
     #   xl/_rels/workbook.xml.rels   which file is each sheet, and the styles
-    #   xl/styles.xml                two cell styles: 0 normal, 1 bold on grey (the headers)
+    #   xl/styles.xml                two cell styles: 0 normal, 1 bold on gray (the headers)
     #   xl/worksheets/sheetN.xml     each sheet's cells (see _sheet)
     # Text is written directly into the cells ("inline strings"), so no shared-strings table
     # is needed.

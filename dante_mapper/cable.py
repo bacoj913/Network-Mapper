@@ -19,9 +19,9 @@ NG_CABLE = "1.3.6.1.4.1.4526.10.1.4"  # agentCableTesterGroup
 STATUS = NG_CABLE + ".1.0"  # active(1) success(2) failure(3) uninitialized(4); set 1 to start
 IF_INDEX = NG_CABLE + ".2.0"
 CABLE_STATUS = NG_CABLE + ".3.0"  # normal(1) open(2) short(3) unknown(4)
-LENGTH_MIN = NG_CABLE + ".4.0"  # metres
+LENGTH_MIN = NG_CABLE + ".4.0"  # meters
 LENGTH_MAX = NG_CABLE + ".5.0"
-FAULT_AT = NG_CABLE + ".6.0"  # metres from the end of the cable to the fault
+FAULT_AT = NG_CABLE + ".6.0"  # meters from the end of the cable to the fault
 
 TEST_ACTIVE = 1  # STATUS: a test is running (writing it starts one)
 TEST_SUCCESS = 2  # STATUS: the test finished and its results are ready

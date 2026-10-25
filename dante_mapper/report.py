@@ -37,7 +37,7 @@ def _columns(headers, rows, wanted):
 
 def _table(headers, rows, colors=None, limit=None):
     """An HTML table (without a header row if `headers` is None); `colors` maps a row index to
-    the colour of that row's text."""
+    the color of that row's text."""
     shown = rows if limit is None else rows[:limit]
     out = ["<table class='t' cellspacing='0' cellpadding='3' width='100%'>"]
     if headers:
@@ -85,8 +85,8 @@ def summary_rows(model):
 
 
 def _switch_rows(model):
-    """The switches table: (headers, rows, {row index: colour}); a switch running hot or with a
-    weak fibre optic is shown in amber."""
+    """The switches table: (headers, rows, {row index: color}); a switch running hot or with a
+    weak fiber optic is shown in amber."""
     rows, colors = [], {}
     for i, sw in enumerate(sorted(model["switches"],
                                   key=lambda s: exports._natural(s["name"]))):
@@ -118,7 +118,7 @@ def html(model, title="Network Report", image="map.png", issues=None):
     order = {"error": 0, "warning": 1}
     issues.sort(key=lambda i: order.get(i["severity"], 2))
     colors = {"error": "#c62828", "warning": "#b26b00"}
-    # Qt's HTML printing understands only simple CSS: plain tables and colours.
+    # Qt's HTML printing understands only simple CSS: plain tables and colors.
     parts = ["""<html><head><style>
         body { font-family: Helvetica, Arial, sans-serif; font-size: 9pt; color: #1b1f24; }
         h1 { font-size: 18pt; margin: 0; }

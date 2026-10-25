@@ -144,7 +144,7 @@ def _config(switch, model, access, trunk, querier, poe):
                          "in_mcast": 2100000 * weight, "out_mcast": 8800000 * weight,
                          "in_bcast": 1200 + 37 * index, "out_bcast": 5100 + 52 * index,
                          "in_discards": 0, "out_errors": 0}
-    # Health: CPU, temperatures, fans; SW-STAGE's fibre to the stage boxes has a weak light level.
+    # Health: CPU, temperatures, fans; SW-STAGE's fiber to the stage boxes has a weak light level.
     switch["health"] = {"cpu": {"SW-FOH": 7, "SW-STAGE": 12}.get(switch["name"], 5),
                         "sensors": [
         {"kind": "temperature", "name": "System", "value": 41.0, "unit": "°C", "ok": True},
@@ -155,7 +155,7 @@ def _config(switch, model, access, trunk, querier, poe):
         {"kind": "optic_rx", "name": "SFP 1 Rx Power",
          "value": -15.8 if switch["name"] == "SW-STAGE" else -6.2, "unit": "dBm", "ok": True},
     ]}
-    # The one-fibre link between FOH and the stage: a bidirectional pair, blue at FOH (sends
+    # The one-fiber link between FOH and the stage: a bidirectional pair, blue at FOH (sends
     # 1310 nm) and yellow at the stage (sends 1550 nm).
     if switch["name"] in ("SW-FOH", "SW-STAGE"):
         text = "1000BASE-BX10-U SFP 1310nm" if switch["name"] == "SW-FOH" else \
@@ -200,7 +200,7 @@ def _entity(gm, gm_mac, group, entity_id, mac, name, talkers, listeners, milan, 
                   "certification": "1.2.0.0"} if milan else None,
         "rx_streams": list(rx), "errors": [], "interface": "en0",
         "counters": _counters(listeners, redundant, **errors),
-        # gPTP's measured delay on each link (about 5 ns per metre: 8 to 44 m of cable).
+        # gPTP's measured delay on each link (about 5 ns per meter: 8 to 44 m of cable).
         "link_delay_ns": {i: 41 + 26 * (int(entity_id[-2:], 16) % 7) + 10 * i
                           for i in range(2 if redundant else 1)},
     }
@@ -237,7 +237,7 @@ def raw():
     for name, device in amps:
         devices[name.lower() + ".local"] = device
     # Monitor world and delays, on SW-MON: common Dante devices (Yamaha, Focusrite, d&b, Shure,
-    # Sennheiser, Allen & Heath), each recognised by its manufacturer and model.
+    # Sennheiser, Allen & Heath), each recognized by its manufacturer and model.
     for name, ip, mac, mf, model, tx, rx, rx_channels in [
         ("MON-DESK", "192.168.10.11", "00:1d:c1:11:00:11", "Allen & Heath", "dLive S5000", 64,
          64, _rx([("Ch %d" % i, "%02d@STAGEBOX-1" % i) for i in range(1, 9)])),
@@ -528,7 +528,7 @@ def large(switches=20, devices=270, shape="tree", seed=1):
 # A full PA system on L-Acoustics amplifiers (Milan), on primary and secondary networks: the
 # FOH drive rack, the amp racks on stage left and stage right (joined by the cross-stage), and
 # a delay rack. Seen from FOH. The amplifiers' names follow no company's convention: their
-# cable colours are set by hand.
+# cable colors are set by hand.
 PA_SYSTEM = {
     "name": "PA system (L-Acoustics)",
     "switches": [
@@ -557,7 +557,7 @@ PA_SYSTEM = {
 }
 
 
-# The PA demo's amplifiers, as if their cable colours had been set by hand (Set Cable Tape…):
+# The PA demo's amplifiers, as if their cable colors had been set by hand (Set Cable Tape…):
 # Milan amplifiers' names follow no naming profile. LA4X DELAY 2 is left unset.
 PA_TAPES = {
     **{"LA12X %s %d" % (side, n): tape for side in ("SL", "SR") for n, tape in (
@@ -702,10 +702,10 @@ def pa_system(spec):
         for sw in found.values():
             where[sw["mac"]] = next(n for n, v in found.items() if v is sw)
         # Each switch learns every other MAC on the port towards it (along the tree).
-        neighbours = {n: {} for n in found}  # switch → {neighbour: its port to it}
+        neighbors = {n: {} for n in found}  # switch → {neighbor: its port to it}
         for child, (port, parent, parent_port) in uplink.items():
-            neighbours[child][parent] = port
-            neighbours[parent][child] = parent_port
+            neighbors[child][parent] = port
+            neighbors[parent][child] = parent_port
 
         def towards(start, goal):
             """The port on `start` that leads to switch `goal`."""
@@ -714,7 +714,7 @@ def pa_system(spec):
                 here, first_port = queue.pop(0)
                 if here == goal:
                     return first_port
-                for nxt, port in neighbours[here].items():
+                for nxt, port in neighbors[here].items():
                     if nxt not in seen:
                         seen.add(nxt)
                         queue.append((nxt, first_port or port))

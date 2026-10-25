@@ -1,6 +1,6 @@
 """The sidebar: a source list for navigation, like the sidebars in Finder and Mail.
 
-    ERRORS      the current problems, each in the colour of its severity; click one to go to it
+    ERRORS      the current problems, each in the color of its severity; click one to go to it
     GROUPS      the user's quick-select groups: select one and every page shows only its devices
     DEVICES     every device, by type; click one to locate it on the map
     SWITCHES    the switches, routers and access points: a switch opens its ports
@@ -46,10 +46,10 @@ class Sidebar(QTreeWidget):
     deviceMenu = Signal(str, object)  # device id, global position
 
     def __init__(self, dot_icon):
-        """Build the empty sections, collapsed or expanded as they were left. `dot_icon(colour)`
-        makes the small coloured dot shown beside each item."""
+        """Build the empty sections, collapsed or expanded as they were left. `dot_icon(color)`
+        makes the small colored dot shown beside each item."""
         super().__init__()
-        self.dot_icon = dot_icon  # colour -> QIcon
+        self.dot_icon = dot_icon  # color -> QIcon
         self.setHeaderHidden(True)
         self.setRootIsDecorated(False)
         self.setIndentation(14)
@@ -74,7 +74,7 @@ class Sidebar(QTreeWidget):
         except ValueError:
             self.folded = set()
         self.group = None  # the selected group, or None
-        self.issues, self.blinking = {}, []  # problems by device; the (item, colour) that flash
+        self.issues, self.blinking = {}, []  # problems by device; the (item, color) that flash
         Blinker.shared().tick.connect(self._blink)
         self.sections = {}
         bold = QFont()
@@ -117,7 +117,7 @@ class Sidebar(QTreeWidget):
         self.setUpdatesEnabled(True)
 
     def _fill_problems(self, issues):
-        """The Errors section: each problem in the colour of its severity (or "No errors")."""
+        """The Errors section: each problem in the color of its severity (or "No errors")."""
         section = self.sections["problems"]
         count = sum(1 for i in issues if i["severity"] in ("error", "warning"))
         section.setText(0, "ERRORS  (%d)" % count)  # errors and warnings (not notes)

@@ -20,9 +20,9 @@ class ToolsWindow(QDialog):
         self.text = QPlainTextEdit()
         self.text.setReadOnly(True)
         self.text.setFont(QFontDatabase.systemFont(QFontDatabase.FixedFont))
-        self.text.setPlaceholderText("Results from Ping, Traceroute, Look Up Name and Trace "
-                                     "Path appear here. Choose a tool from the Network Tools "
-                                     "menu, or right-click a device.")
+        self.text.setPlaceholderText("Ping, Traceroute, Look Up Name and Trace Path results. "
+                                     "Choose a tool from Network Tools, or right-click a "
+                                     "device.")
         copy = QPushButton("Copy")
         copy.clicked.connect(lambda: QGuiApplication.clipboard().setText(
             self.text.toPlainText()))

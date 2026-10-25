@@ -20,13 +20,13 @@ SEVERITY_ROLE = Qt.UserRole + 3
 SHOW = (("All Events", ("error", "warning", "info", "ok")),
         ("Errors and Warnings", ("error", "warning")),
         ("Errors Only", ("error",)))
-TINT = {"error": 46, "warning": 30}  # row tint (alpha of the severity colour)
-COLOURED = ("error", "warning")  # the severities whose lines are coloured
+TINT = {"error": 46, "warning": 30}  # row tint (alpha of the severity color)
+COLORED = ("error", "warning")  # the severities whose lines are colored
 COLUMNS = ["Time", "Severity", "Source", "Event"]
 
 
 def severity_color(severity):
-    """The colour in which a severity's lines are drawn."""
+    """The color in which a severity's lines are drawn."""
     return QColor(theme.STATUS.get(severity, theme.STATUS["info"]))
 
 
@@ -154,11 +154,11 @@ class LogPage(QWidget):
         self._count()
 
     def recolor(self):
-        """Redraw every entry in the new theme's colours, after a theme change."""
+        """Redraw every entry in the new theme's colors, after a theme change."""
         self.set_entries(self.entries)
 
     def _row(self, e):
-        """The table cells for one entry: coloured and tinted if it is an error or warning."""
+        """The table cells for one entry: colored and tinted if it is an error or warning."""
         severity = e["severity"]
         color = severity_color(severity)
         tint = QColor(color)
@@ -174,7 +174,7 @@ class LogPage(QWidget):
             item.setData(e, Qt.UserRole + 4)
             item.setData((e.get("device"), e.get("switch")), Qt.UserRole)
             item.setToolTip(e["text"] if column == 3 else value)
-            if severity in COLOURED:  # the whole line, from time to event, in its colour
+            if severity in COLORED:  # the whole line, from time to event, in its color
                 item.setForeground(QBrush(color))
                 if column == 1:
                     item.setFont(bold)
@@ -190,7 +190,7 @@ class LogPage(QWidget):
         self._count()
 
     def _count(self):
-        """"● 2 errors  ● 5 warnings  ·  34 entries": errors and warnings in their colours,
+        """"● 2 errors  ● 5 warnings  ·  34 entries": errors and warnings in their colors,
         then the total number of entries (and the number the filters show)."""
         tally = {}
         for e in self.entries:

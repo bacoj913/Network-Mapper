@@ -359,7 +359,7 @@ def _try_routing(app, win, report, png):
 
 def _try_log(app, win, report, png):
     """The Log page: the first scan's problems, then what a changed scan adds, each
-    severity in its own colour."""
+    severity in its own color."""
     problems = []
     page = win.log_page
     if win.log_last is None:  # the demo came from a file, not a scan: log it as one
@@ -405,15 +405,15 @@ def _try_log(app, win, report, png):
     win.tabs.setCurrentWidget(page)
     app.processEvents()
     model = page.model
-    for row in range(model.rowCount()):  # errors and warnings: the whole line in colour
+    for row in range(model.rowCount()):  # errors and warnings: the whole line in color
         severity = model.index(row, 0).data(logpage.SEVERITY_ROLE)
         brushes = [model.index(row, c).data(Qt.ForegroundRole) for c in range(4)]
         if severity in ("error", "warning"):
             if any(b is None or b.color() != QColor(theme.STATUS[severity]) for b in brushes):
-                problems.append("log: a %s line isn't all in its colour" % severity)
+                problems.append("log: a %s line isn't all in its color" % severity)
                 break
         elif any(b is not None for b in brushes):
-            problems.append("log: a %s line is coloured" % severity)
+            problems.append("log: a %s line is colored" % severity)
             break
     page.show_box.setCurrentIndex(2)  # errors only
     shown = {page.proxy.index(r, 0).data(logpage.SEVERITY_ROLE)
@@ -427,7 +427,7 @@ def _try_log(app, win, report, png):
 
 
 def _try_gear_colors(win, report):
-    """Routers, switches and access points each in their own colour on the map."""
+    """Routers, switches and access points each in their own color on the map."""
     kinds = {}
     for item in win.view.map.items():
         if isinstance(item, mapview.HubItem):
@@ -435,7 +435,7 @@ def _try_gear_colors(win, report):
     report["gear_colors"] = {k: kinds.get(k) for k in (
         "venue-gateway.venue.lan", "SW-FOH", "u6-lite-foh.venue.lan")}
     if list(report["gear_colors"].values()) != ["router", "switch", "access_point"]:
-        return ["map: router / switch / access point colours are %s" % report["gear_colors"]]
+        return ["map: router / switch / access point colors are %s" % report["gear_colors"]]
     return []
 
 
@@ -510,7 +510,7 @@ def _try_pa_view(app, win, report):
     report["pa_view"] = {"top": top, "tapes": tapes}
     problems = []
     if not any(tapes.values()):
-        problems.append("PA System View: no switch has its colour code: %s" % tapes)
+        problems.append("PA System View: no switch has its color code: %s" % tapes)
     if top != "SW-FOH":
         problems.append("PA System View: %s at the top, not the FOH switch" % top)
     from .. import layout as L
@@ -523,7 +523,7 @@ def _try_pa_view(app, win, report):
     win._redraw()
     app.processEvents()
     if any(h.pa for h in win.view.map.hubs.values()):
-        problems.append("PA System View off: switches still drawn with the colour code")
+        problems.append("PA System View off: switches still drawn with the color code")
     return problems
 
 
@@ -550,7 +550,7 @@ def _try_zoom_buttons(app, win, report):
 
 
 def _try_network_switch_without_secondary(app, win, report):
-    """No secondary network: the switch still shows, Secondary and Both greyed out, and the
+    """No secondary network: the switch still shows, Secondary and Both grayed out, and the
     map on the primary even if Secondary was picked before."""
     problems = []
     model = topology.build(demo.raw())
@@ -603,31 +603,31 @@ def _try_clock(app, win, report, png):
 
 
 def _try_readable(app, win, report, png):
-    """Every colour reads on its background, in both themes and in colour-blind mode; colour-
-    blind mode (Settings) swaps the colours and marks errors and warnings by shape too."""
+    """Every color reads on its background, in both themes and in color-blind mode; color-
+    blind mode (Settings) swaps the colors and marks errors and warnings by shape too."""
     problems = []
     for dark in (True, False):
         base = theme.DARK if dark else theme.LIGHT
         for colorblind in (False, True):
             for key, value in theme.fitted(dark, colorblind).items():
                 if key in theme.KEEP and not colorblind:
-                    continue  # the error and warning colours stay as they are
+                    continue  # the error and warning colors stay as they are
                 worst = min(theme.contrast(value, base[b]) for b in (
                     "base", "window", "panel", "node_head", "node_body", "row_hover"))
                 if worst < 4.5:
                     problems.append("%s %s%s is hard to read (%.1f:1)" % (
-                        "dark" if dark else "light", key, " (colour-blind)" if colorblind
+                        "dark" if dark else "light", key, " (color-blind)" if colorblind
                         else "", worst))
         for fg in ("text", "muted"):
             if theme.contrast(base[fg], base["node_head"]) < 4.5:
                 problems.append("a map card's %s is hard to read on its header" % fg)
-    for on in (False, True):  # Vibrant Colours: full-colour bars, or a quieter tint
+    for on in (False, True):  # Vibrant Colors: full-color bars, or a quieter tint
         win.act_vibrant.setChecked(on)
         app.processEvents()
         fill, ink = theme.bar_colors("switch", win.colors)
         vivid = fill.hslSaturationF() > 0.6
         if vivid != on or theme.contrast(fill, ink) < 4.5:
-            problems.append("Vibrant Colours %s: switch bar %s, text %s" % (
+            problems.append("Vibrant Colors %s: switch bar %s, text %s" % (
                 "on" if on else "off", fill.name(), ink.name()))
     dialog = W.SettingsDialog(dict(win.options, **win.prefs_now()), win, "Appearance",
                               list(W.WORKSPACES))
@@ -648,15 +648,15 @@ def _try_readable(app, win, report, png):
     report["colorblind_status"] = dict(theme.STATUS)
     if theme.STATUS["error"] == normal_error or win.colors["error"].name() != theme.STATUS[
             "error"]:
-        problems.append("colour-blind mode doesn't change the error colour")
+        problems.append("color-blind mode doesn't change the error color")
     if (theme.shape(theme.STATUS["error"]), theme.shape(theme.STATUS["warning"])) != (
             "square", "triangle"):
-        problems.append("colour-blind mode doesn't mark errors and warnings by shape")
+        problems.append("color-blind mode doesn't mark errors and warnings by shape")
     win.grab().save(png.replace(".png", "-colorblind.png"))
     win.set_colorblind(False)
     app.processEvents()
     if theme.STATUS["error"] != normal_error or theme.shape(normal_error) != "circle":
-        problems.append("turning colour-blind mode off doesn't bring the colours back")
+        problems.append("turning color-blind mode off doesn't bring the colors back")
     return problems
 
 
@@ -700,7 +700,7 @@ def _try_live_events(app, win, report):
 
 def _try_overlays(app, win, report, png):
     """Map Overlays: traffic on rows and switch links (the demo's, from its routing), cable
-    lengths (Beta), link load colours; each its own toggle."""
+    lengths (Beta), link load colors; each its own toggle."""
     problems = []
     win.tabs.setCurrentIndex(0)
     _wait(app, lambda: bool(win.rates), 5)
@@ -755,7 +755,7 @@ def _try_overlays(app, win, report, png):
     link = win.view.map.links.get(stage)
     color = link and link["paths"][0].pen().color()
     if not link or color != win.colors["error"]:
-        problems.append("Link Load Colours: a 95%% full link is %s" % (color and color.name()))
+        problems.append("Link Load Colors: a 95%% full link is %s" % (color and color.name()))
     win.grab().save(png.replace(".png", "-overlays.png"))
     problems += _try_card_width(app, win, report, png)
     win.rates = {}
@@ -764,7 +764,7 @@ def _try_overlays(app, win, report, png):
 
 def _try_card_width(app, win, report, png):
     """Settings > Map > Card width: Standard shortens long names and keeps every extra;
-    Fit everything widens the cards to the fullest row."""
+    Fit contents widens the cards to the fullest row."""
     from .. import layout as L
     problems = []
     tags = {t for row in win.view.map.rows.values() for t, _ in row.tags()}
@@ -939,7 +939,7 @@ def _try_bridge(app, win, report, png):
 
 
 def _try_flow_errors(app, win, report, png):
-    """Flows: a receive channel with a problem shows it on its row (in its colour, the problem
+    """Flows: a receive channel with a problem shows it on its row (in its color, the problem
     named), and its device's row too."""
     problems = []
     win.tabs.setCurrentIndex(W.PAGES.index("Flows"))
@@ -964,7 +964,7 @@ def _try_flow_errors(app, win, report, png):
         problems.append("Flows: AMP-FILL In 1 doesn't show its error (%s, %s)" % (status, tip))
     ok = rows.get((fill, "In 2"))
     if ok is not None and model.headerData(ok, Qt.Vertical, Qt.ForegroundRole) is not None:
-        problems.append("Flows: a channel with no problem is coloured")
+        problems.append("Flows: a channel with no problem is colored")
     win.routing_view.scrollTo(model.index(max(0, device), 0))
     app.processEvents()
     win.grab().save(png.replace(".png", "-flow-errors.png"))
@@ -1173,7 +1173,7 @@ def _try_lights(app, win, report):
 
 
 def _try_errors_window(app, win, report):
-    """View → Errors Window: every problem in full, errors in their colour; Clear Log."""
+    """View → Errors Window: every problem in full, errors in their color; Clear Log."""
     problems = []
     win.act_errors.trigger()
     app.processEvents()
@@ -1363,10 +1363,10 @@ def _try_toolbar_and_sorting(app, win, report):
     """The page switcher in the middle of the window; IPs sorted as numbers."""
     import ipaddress
     problems = []
-    centre = win.pages.mapTo(win, win.pages.rect().center()).x()
-    report["pages_off_centre"] = centre - win.width() // 2
-    if abs(report["pages_off_centre"]) > 4:
-        problems.append("page switcher %d px off centre" % report["pages_off_centre"])
+    center = win.pages.mapTo(win, win.pages.rect().center()).x()
+    report["pages_off_center"] = center - win.width() // 2
+    if abs(report["pages_off_center"]) > 4:
+        problems.append("page switcher %d px off center" % report["pages_off_center"])
     model = win.devices_model
     ip_column = next(c for c in range(model.columnCount())
                      if model.horizontalHeaderItem(c).text() == "IP")
@@ -1388,7 +1388,7 @@ def _try_toolbar_and_sorting(app, win, report):
 
 
 def _try_audio_only(app, win, report):
-    """Audio Devices Only: no computer, router or printer left on the map or in Devices."""
+    """Audio devices only: no computer, router or printer left on the map or in Devices."""
     problems = []
     win.act_audio.setChecked(True)
     win._audio_only()

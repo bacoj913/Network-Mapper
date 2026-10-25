@@ -1,43 +1,43 @@
-"""The AV industry colour code for switches, and the side and boxes of each amplifier.
+"""The AV industry color code for switches, and the side and boxes of each amplifier.
 
-Each switch gets two colours, like the tape on a cable:
+Each switch gets two colors, like the tape on a cable:
 
     its network      primary brown, secondary red (from the network the switch is on; a
                      name with PRI or SEC decides when the network is not known)
-    its place        an amp rack on stage left or right: the side's colour (blue, red); a
-                     switch in a zone or compass direction (in the round): the zone's colour;
+    its place        an amp rack on stage left or right: the side's color (blue, red); a
+                     switch in a zone or compass direction (in the round): the zone's color;
                      any other: the first switch of a network along the signal path is its
-                     colour alone, and each further one adds a second colour, counting back
-                     through the resistor code: white, grey, violet, blue, green, yellow,
-                     orange, red, black (a network's own colour is skipped). Any switch's
-                     second colour can be set by hand.
+                     color alone, and each further one adds a second color, counting back
+                     through the resistor code: white, gray, violet, blue, green, yellow,
+                     orange, red, black (a network's own color is skipped). Any switch's
+                     second color can be set by hand.
 
 and a side tag from its name: stage left (blue), stage right (red), or, for shows in the
-round, a zone or compass direction, coloured in resistor order going clockwise.
+round, a zone or compass direction, colored in resistor order going clockwise.
 
-Amplifiers get a side, the colours of the cable they feed, and a label for its fanout
+Amplifiers get a side, the colors of the cable they feed, and a label for its fanout
 ("BRN 1&2"). These come from a naming profile: a file your company keeps and imports in
 Settings → PA Mode, which says how its amplifier names read (which parts are the zone, the
-side, the cable and the boxes, and what colour each zone adds). The app ships with no profile
-and knows no company's convention; without one, amplifiers' colours and labels are set by
-hand. Every colour can be changed in Settings → PA Mode; these are the defaults.
+side, the cable and the boxes, and what color each zone adds). The app ships with no profile
+and knows no company's convention; without one, amplifiers' colors and labels are set by
+hand. Every color can be changed in Settings → PA Mode; these are the defaults.
 """
 
 import re
 
-# The resistor colour code, 0 to 9, with the colour drawn for each.
-RESISTOR = ("black", "brown", "red", "orange", "yellow", "green", "blue", "violet", "grey",
+# The resistor color code, 0 to 9, with the color drawn for each.
+RESISTOR = ("black", "brown", "red", "orange", "yellow", "green", "blue", "violet", "gray",
             "white")
 PALETTE = {"black": "#1c1c1c", "brown": "#7a4a26", "red": "#d23b33", "orange": "#f08a24",
            "yellow": "#f2c623", "green": "#2f9e44", "blue": "#2c6fd6", "violet": "#8a3fd1",
-           "grey": "#9a9a9a", "white": "#f2f2f2", "pink": "#e8609e"}
+           "gray": "#9a9a9a", "white": "#f2f2f2", "pink": "#e8609e"}
 
 # The short names written on cable labels.
 ABBREVIATIONS = {"black": "BLK", "brown": "BRN", "red": "RED", "orange": "ORG", "yellow": "YEL",
-                 "green": "GRN", "blue": "BLU", "violet": "VIO", "grey": "GRY", "white": "WHT",
+                 "green": "GRN", "blue": "BLU", "violet": "VIO", "gray": "GRY", "white": "WHT",
                  "pink": "PNK"}
 
-# Compass points, clockwise from north (each takes the next zone colour).
+# Compass points, clockwise from north (each takes the next zone color).
 COMPASS = ("N", "NE", "E", "SE", "S", "SW", "W", "NW")
 COMPASS_WORDS = {"NORTH": "N", "NORTHEAST": "NE", "EAST": "E", "SOUTHEAST": "SE",
                  "SOUTH": "S", "SOUTHWEST": "SW", "WEST": "W", "NORTHWEST": "NW"}
@@ -48,24 +48,24 @@ DEFAULTS = {
     "palette": dict(PALETTE),
     "primary": "brown",
     "secondary": "red",
-    # The second colours, in order along the signal path: the resistor code backwards.
-    "sequence": ["white", "grey", "violet", "blue", "green", "yellow", "orange", "red",
+    # The second colors, in order along the signal path: the resistor code backwards.
+    "sequence": ["white", "gray", "violet", "blue", "green", "yellow", "orange", "red",
                  "black"],
     "stage_left": "blue",
     "stage_right": "red",
     # Zones and compass points, clockwise from zone 1 / north: the resistor code from 1.
-    "zones": ["brown", "red", "orange", "yellow", "green", "blue", "violet", "grey"],
+    "zones": ["brown", "red", "orange", "yellow", "green", "blue", "violet", "gray"],
     # Spare and hot-spare amplifiers (a naming profile says which names are spares).
     "spare": "pink",
     # "L" and "R" in a name are the audience's left and right (as in "Main L"): L is
     # stage right. "stage": L is stage left.
     "left_right": "audience",
-    # Second colours set by hand, by switch name: {"DELAY-RACK-PRI": "green"} ("" for none).
+    # Second colors set by hand, by switch name: {"DELAY-RACK-PRI": "green"} ("" for none).
     "switch_colors": {},
-    # PA System View: the stripe of an amplifier with no cable colours; a "Boxes not set"
+    # PA System View: the stripe of an amplifier with no cable colors; a "Boxes not set"
     # place for its label; and, with both networks shown, each device listed under its
-    # secondary switch too (greyed there, as missing, when it is not on that network).
-    "no_tape": "grey",
+    # secondary switch too (grayed there, as missing, when it is not on that network).
+    "no_tape": "gray",
     "placeholder": True,
     "secondary_rows": True,
 }
@@ -79,8 +79,8 @@ def _has(name, *words):
 
 
 def side_of(name, rules=DEFAULTS):
-    """A switch's or amplifier's side from its name: ("SL" or "SR", colour name), ("Z2" or
-    "NE", colour name) in the round, or None."""
+    """A switch's or amplifier's side from its name: ("SL" or "SR", color name), ("Z2" or
+    "NE", color name) in the round, or None."""
     up = (name or "").upper().replace("_", " ")
     if _has(up, "SL", "STAGE LEFT", "STAGE-LEFT", "STAGELEFT"):
         return "SL", rules["stage_left"]
@@ -113,10 +113,10 @@ def amp_label(name, profile, rules=DEFAULTS):
     {"label", "tape", "spare", "spare_color", "zone", "side", "side_color"}, or None without a
     profile or when the name does not follow it. The profile's name shapes name the parts
     (zone, side, cable, boxes); a shape's label template puts them together, with {tape} for
-    the cable's colours as written on a label ("BRN", "BRN/WHT"). The cable's colours ("tape",
-    a list of colour names) are the cable number in the resistor code (1 brown, 2 red, ...)
-    followed by the zone's own colour from the profile's zone_colors, unless the shape lists
-    them itself; a spare's are the spare colour (pink)."""
+    the cable's colors as written on a label ("BRN", "BRN/WHT"). The cable's colors ("tape",
+    a list of color names) are the cable number in the resistor code (1 brown, 2 red, ...)
+    followed by the zone's own color from the profile's zone_colors, unless the shape lists
+    them itself; a spare's are the spare color (pink)."""
     if not profile:
         return None
     up = (name or "").strip().upper()
@@ -171,9 +171,9 @@ def load_profile(data):
     """A naming profile from its file's contents (JSON): {"name", "shapes" (a list of the
     name shapes the convention uses, first match wins: each {"pattern": a regular expression
     with named parts, any of zone / side / cable / boxes, "label": a template such as
-    "{tape} {boxes}", "tape": the cable's colours when the cable number does not give them,
+    "{tape} {boxes}", "tape": the cable's colors when the cable number does not give them,
     "spare": true for a spare's name}), "zones" ({code: name}), "zone_colors" ({code: the
-    colour the zone adds to its cables}), "left" and "right" (the side codes), "join" (put
+    color the zone adds to its cables}), "left" and "right" (the side codes), "join" (put
     between box numbers)}. A single "pattern" and "label" may stand for a one-shape list.
     Raises ValueError if it is not a profile."""
     import json
@@ -190,7 +190,7 @@ def load_profile(data):
         profile["shapes"] = [(re.compile(shape["pattern"]),
                               {"label": shape.get("label", "{zone}-{side}{cable} {boxes}"),
                                "tape": None if shape.get("tape") is None else
-                               [str(c) for c in shape["tape"]],
+                               [canonical(str(c)) for c in shape["tape"]],
                                "spare": bool(shape.get("spare"))})
                              for shape in shapes]
         for key in ("left", "right"):
@@ -198,6 +198,7 @@ def load_profile(data):
         for key in ("zones", "zone_colors"):
             if not isinstance(profile.get(key, {}), dict):
                 raise ValueError("%s must be given for each zone code" % key)
+        profile["zone_colors"] = canonical(profile.get("zone_colors") or {})
     except (ValueError, TypeError, KeyError, re.error) as err:
         raise ValueError("Not a naming profile: %s" % err) from None
     return profile
@@ -214,10 +215,10 @@ def family(switch, rules=DEFAULTS):
 
 
 def assign(model, rules=DEFAULTS):
-    """Every switch's colours: {switch id: {"base", "stripe" (or None), "side", "side_color",
-    "text" ("Brown / Blue")}}. The second colour ("stripe"): one set by hand (the rules'
-    switch_colors, by name); else an amp rack's side colour, or a switch's zone colour in the
-    round; else the next colour along the signal path. The path starts at the switch named
+    """Every switch's colors: {switch id: {"base", "stripe" (or None), "side", "side_color",
+    "text" ("Brown / Blue")}}. The second color ("stripe"): one set by hand (the rules'
+    switch_colors, by name); else an amp rack's side color, or a switch's zone color in the
+    round; else the next color along the signal path. The path starts at the switch named
     for FOH or the drive rack (else the best-connected one) and goes outward, link by link;
     switches the same number of links away go in name order."""
     switches = {s["id"]: s for s in model.get("switches", [])}
@@ -250,7 +251,7 @@ def assign(model, rules=DEFAULTS):
                 seen.update(nxt)
                 level = nxt
         by_hand = {k.upper(): v for k, v in (rules.get("switch_colors") or {}).items()}
-        counted = 0  # the switches given a second colour along the path so far
+        counted = 0  # the switches given a second color along the path so far
         for i, switch_id in enumerate(order):
             name = switches[switch_id].get("name") or ""
             side = side_of(name, rules)
@@ -282,8 +283,24 @@ def is_foh(name):
     return _has((name or "").upper(), "FOH", "DRIVE", "DRV")
 
 
+# Color names saved by earlier versions, and their current names.
+OLD_NAMES = {"grey": "gray"}
+
+
+def canonical(value):
+    """A color name (or a list or dict of them) with old names replaced ("grey" → "gray")."""
+    if isinstance(value, str):
+        return OLD_NAMES.get(value, value)
+    if isinstance(value, list):
+        return [canonical(v) for v in value]
+    if isinstance(value, dict):
+        return {OLD_NAMES.get(k, k): canonical(v) for k, v in value.items()}
+    return value
+
+
 def hex_of(name, rules=DEFAULTS):
-    """The colour drawn for a colour name (the palette in Settings → PA Mode)."""
+    """The color drawn for a color name (the palette in Settings → PA Mode)."""
+    name = canonical(name)
     return (rules.get("palette") or PALETTE).get(name) or PALETTE.get(name) or "#888888"
 
 
@@ -291,7 +308,7 @@ def merged(saved):
     """The rules: the defaults, with whatever Settings has saved over them."""
     rules = {k: (dict(v) if isinstance(v, dict) else list(v) if isinstance(v, list) else v)
              for k, v in DEFAULTS.items()}
-    for key, value in (saved or {}).items():
+    for key, value in canonical(saved or {}).items():
         if key in rules and type(value) is type(rules[key]):
             if isinstance(value, dict):
                 rules[key].update(value)

@@ -12,7 +12,7 @@ community and "password" the write community. The scanner matches logins by IP.
 
 KINDS = {
     "powersoft": ("Powersoft amp", "User", "Password"),
-    "snmp": ("Switch (SNMP)", "Read password", "Write password"),
+    "snmp": ("Switch (SNMP)", "Read community", "Write community"),
 }
 
 

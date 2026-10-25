@@ -103,7 +103,7 @@ def parse_ifconfig(text):
 def parse_windows(getmac_csv, ipconfig_text):
     """Interfaces from `getmac /v /fo csv` and `ipconfig`.
 
-    ipconfig output is localised, so it is parsed by structure: an adapter heading, then IPv4
+    ipconfig output is localized, so it is parsed by structure: an adapter heading, then IPv4
     addresses and masks in order. The adapter's MAC and NPF device name come from getmac,
     matched by name.
     """

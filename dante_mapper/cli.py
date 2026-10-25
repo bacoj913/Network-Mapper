@@ -177,7 +177,7 @@ class State:
             # traffic, every few seconds.
             switches = list(self.switch_reads)
             self.monitor.watch(self.model, ips, avb_interfaces, switches,
-                               neighbours=not getattr(self.args, "no_find_switches", False))
+                               neighbors=not getattr(self.args, "no_find_switches", False))
             if not self.discovering and not self.args.demo and not self.args.load:
                 self.discovering = True
                 threading.Thread(target=self._discovering, daemon=True).start()
@@ -322,15 +322,15 @@ class State:
                           (" and %d more" % (len(changed) - 8) if len(changed) > 8 else ""))
         return changed
 
-    def take_neighbours(self, heard):
+    def take_neighbors(self, heard):
         """Add what the switches this computer is connected to announce (LLDP / CDP, received by
         the monitor) to the map when it is new or changed."""
         raw = self.raw
         if not raw or not heard or self.scanning or self.args.demo or self.args.load:
             return False
-        if heard == raw.get("neighbours"):
+        if heard == raw.get("neighbors"):
             return False
-        raw["neighbours"] = heard
+        raw["neighbors"] = heard
         self._publish("Plugged into: %s" % ", ".join(
             "%s %s" % (n.get("name") or n.get("address") or "a switch", n.get("port") or "")
             for n in heard.values()))
@@ -387,7 +387,7 @@ class State:
             tick += 1
             try:
                 self.refresh(self.due(time.monotonic()))
-                self.take_neighbours(self.monitor.snapshot_neighbours())
+                self.take_neighbors(self.monitor.snapshot_neighbors())
                 if tick % DISCOVER_SECONDS == 0:
                     self.discover()
             except Exception as err:  # monitoring must never stop the scanner
@@ -458,7 +458,7 @@ def _dante_view(info):
 
 def _switch_view(switch):
     """The relevant parts of a switch read, to detect changes: which MAC is on which port,
-    each port's speed and link, and its LLDP neighbours (not its counters)."""
+    each port's speed and link, and its LLDP neighbors (not its counters)."""
     ports = {p: (d.get("speed"), d.get("up")) for p, d in (switch.get("ports") or {}).items()}
     return json.dumps([switch.get("fdb"), ports, switch.get("lldp")], sort_keys=True,
                       default=str)

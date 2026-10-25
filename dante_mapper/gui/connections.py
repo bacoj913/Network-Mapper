@@ -1,7 +1,7 @@
 """The Connections page: which devices send to which, like Milan Manager's overview.
 
 Talkers (devices that transmit) are listed on the left, listeners (devices that receive) on the
-right, with a line for each connection between them in its status colour: green when audio
+right, with a line for each connection between them in its status color: green when audio
 flows, amber for a warning, red when it fails. Two dots on each device show whether it is on the
 primary and the secondary network.
 
@@ -424,8 +424,7 @@ class ConnectionsPage(QWidget):
         self.scroll.viewport().installEventFilter(self)  # follow its width as it changes
         self.empty = EmptyState(
             "No audio devices",
-            "Dante and Milan / AVB devices and the connections between them appear here once "
-            "a scan finds them.")
+            "Connections appear here after a scan.")
         self.stack = QStackedWidget()
         self.stack.addWidget(self.scroll)
         self.stack.addWidget(self.empty)

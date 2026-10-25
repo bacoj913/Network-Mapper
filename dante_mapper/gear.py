@@ -42,7 +42,7 @@ def _mac(raw):
     return ":".join("%02x" % b for b in raw[:6])
 
 
-# --- LLDP and CDP (neighbour announcements) ------------------------------------------------
+# --- LLDP and CDP (neighbor announcements) ------------------------------------------------
 
 def parse_lldp(payload):
     """An LLDP frame's payload (after the Ethernet header) as {"protocol", "name", "descr",
@@ -109,7 +109,7 @@ def parse_cdp(payload):
     return info if len(info) > 1 else None
 
 
-def parse_neighbour(frame):
+def parse_neighbor(frame):
     """An Ethernet frame received as LLDP or CDP, as parse_lldp's dict, or None."""
     if len(frame) < 22:
         return None
@@ -248,7 +248,7 @@ def _collect(socks, duration, parse, found):
 # --- Web page titles and SSH greetings ----------------------------------------------------
 
 def _title(html):
-    """A web page's <title>, with whitespace normalised, or None."""
+    """A web page's <title>, with whitespace normalized, or None."""
     match = re.search(rb"<title[^>]*>(.*?)</title>", html, re.I | re.S)
     if not match:
         return None

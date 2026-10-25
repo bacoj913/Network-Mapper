@@ -12,7 +12,7 @@ import hashlib
 import re
 import time
 
-from . import catalogue, routes, topology
+from . import catalog, routes, topology
 
 PROTOCOLS = ("Dante", "Milan", "AVB")
 
@@ -88,7 +88,7 @@ def add_device(model, name, protocol="Dante", maker=None, model_name=None, tx=0,
             "mac": mac, "network": sw.get("network") or "primary", "vlan": None, "tagged": [],
             "mode": "access"}]
         device["networks"] = [sw.get("network") or "primary"]
-    kind, product = catalogue.identify(device)
+    kind, product = catalog.identify(device)
     if kind:
         device["role"] = kind
     if product:

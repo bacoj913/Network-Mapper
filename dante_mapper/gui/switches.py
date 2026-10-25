@@ -40,7 +40,7 @@ SENSOR_KIND_TEXT = {"temperature": "Temperature", "fan": "Fan", "optic_rx": "SFP
                     "power": "Power", "other": "Other"}
 BROADCAST_SHARE = 0.01  # the share of a port's incoming packets above which broadcast is flagged
 
-# Tooltips for the column headers that need one (abbreviations, colours).
+# Tooltips for the column headers that need one (abbreviations, colors).
 PORT_TIPS = {
     "Link": "Amber: under 1 Gb/s or half duplex",
     "Mode": "Access, Trunk (blue: several VLANs) or LAG",
@@ -240,9 +240,8 @@ class SwitchesPage(QWidget):
         box.addWidget(self.scroll, 1)
         self.empty = EmptyState(
             "No managed switches found",
-            "Switches are found automatically when SNMP (v2c, read-only) is enabled on them; "
-            "the read password is in Settings → Switches. Switches that cannot be read still "
-            "appear on the map.")
+            "Switches are read over SNMP v2c (read community: Settings → Switches). Switches "
+            "that cannot be read still appear on the map.")
         box.addWidget(self.empty, 1)
         self.show_section(0)
 
@@ -338,7 +337,7 @@ class SwitchesPage(QWidget):
         self.faceplate.select(index)
 
     def _summary(self, sw):
-        """The summary line above the switch's tables (rich text, in the secondary colour)."""
+        """The summary line above the switch's tables (rich text, in the secondary color)."""
         info = sw.get("info") or {}
         muted = self.colors["muted"].name() if self.colors else "#888"
         parts = [x for x in (" ".join(y for y in (info.get("vendor"), info.get("model")) if y),
@@ -353,7 +352,7 @@ class SwitchesPage(QWidget):
         if poe and poe.get("power_w"):
             parts.append("PoE %d of %d W" % (poe.get("used_w") or 0, poe["power_w"]))
         if not sw.get("vlans"):
-            parts.append("no VLAN table (Q-BRIDGE-MIB not available over SNMP)")
+            parts.append("no VLAN table (no Q-BRIDGE-MIB over SNMP)")
         return "<span style='color:%s'>%s</span>" % (muted, "  ·  ".join(
             p.replace("&", "&amp;").replace("<", "&lt;") for p in parts))
 
@@ -375,7 +374,7 @@ class SwitchesPage(QWidget):
         return out
 
     def _fill_ports(self, sw):
-        """Fill the Ports table: a row per port, coloured where something needs attention."""
+        """Fill the Ports table: a row per port, colored where something needs attention."""
         connected = self._connected(sw)
         ports = sw["ports"]
         # A port's worst issue in Errors, found by "<switch> <port>" in the issue's text.
@@ -530,14 +529,14 @@ class SwitchesPage(QWidget):
                 values[7].setForeground(QColor(theme.STATUS["error"]))
             self.stats_model.appendRow(values)
         self.stats_note.setText(
-            "Packets passed by each port since %s started (%s). Audio is mostly multicast; "
-            "broadcast above 1%% of a port's incoming packets is worth investigating." % (
+            "Packets per port since %s started (%s). Audio is mostly multicast; check any "
+            "port with broadcast above 1%% of incoming packets." % (
                 sw["name"], "up %s" % (sw.get("info") or {}).get("uptime")
                 if (sw.get("info") or {}).get("uptime") else "uptime unknown")
             if counted else "%s does not report port packet counts over SNMP." % sw["name"])
 
     def _fill_health(self, sw):
-        """Fill the Health line (CPU, uptime, PoE) and the sensor table, with warnings coloured."""
+        """Fill the Health line (CPU, uptime, PoE) and the sensor table, with warnings colored."""
         health = sw.get("health") or {}
         info = sw.get("info") or {}
         muted = self.colors["muted"].name() if self.colors else "#888"
@@ -556,15 +555,15 @@ class SwitchesPage(QWidget):
             "  ·  ".join(parts) if parts else
             "<span style='color:%s'>%s reports no CPU or uptime over SNMP.</span>" % (
                 muted, sw["name"].replace("<", "&lt;")))
-        # Its SFP modules: type, wavelength and the colour of their latch.
+        # Its SFP modules: type, wavelength and the color of their latch.
         for found in health.get("optics") or []:
-            text = "%d nm %s%s" % (found["wavelength"], found["fibre"],
-                                   " (one-fibre BiDi)" if found.get("bidi") else "")
+            text = "%d nm %s%s" % (found["wavelength"], found["fiber"],
+                                   " (one-fiber BiDi)" if found.get("bidi") else "")
             values = [_Item(found.get("name") or "SFP"), _Item("SFP module"),
-                      _Item(text, found["wavelength"]), _Item(found["colour"].capitalize())]
-            values[3].setIcon(_dot(colorcode.PALETTE.get(found["colour"], "#888888")))
-            values[3].setToolTip("The usual latch colour for %d nm. As the switch describes "
-                                 "the module: %s" % (found["wavelength"], found.get("text", "")))
+                      _Item(text, found["wavelength"]), _Item(found["color"].capitalize())]
+            values[3].setIcon(_dot(colorcode.PALETTE.get(found["color"], "#888888")))
+            values[3].setToolTip("Typical latch color for %d nm. Module: %s"
+                                 % (found["wavelength"], found.get("text", "")))
             self.health_model.appendRow(values)
         for reading in health.get("sensors") or []:
             kind = reading["kind"]
@@ -663,7 +662,7 @@ def _fit(table, width, elastic=()):
 
 
 def _dot(color):
-    """A small round icon in this colour (from window, imported late to avoid a circular import)."""
+    """A small round icon in this color (from window, imported late to avoid a circular import)."""
     from .window import dot_icon
     return dot_icon(color)
 
@@ -671,13 +670,13 @@ def _dot(color):
 # --- The faceplate: the switch's ports as they appear on its front ------------------------------
 
 PORT_W, PORT_H, PORT_GAP, GROUP_GAP = 30, 24, 4, 12
-FAST = ("te", "xe", "xg", "fo", "hu", "tw", "sfp")  # fibre / uplink ports, in a block of their own
+FAST = ("te", "xe", "xg", "fo", "hu", "tw", "sfp")  # fiber / uplink ports, in a block of their own
 
 
 class Faceplate(QWidget):
     """Every port drawn in its position on the switch: odd ports on top, even below, in groups
     of eight, with the fast (SFP) ports in a block of their own. Green when linked at 1 Gb/s or
-    more, amber when slower or half duplex, grey when down, dark when disabled; a red frame for
+    more, amber when slower or half duplex, gray when down, dark when disabled; a red frame for
     input errors; a blue bar for a trunk, purple for a LAG, ⚡ for PoE. Hover over a port for
     its details; click it to select it in the table."""
 
@@ -726,7 +725,7 @@ class Faceplate(QWidget):
         self.update()
 
     def _state(self, port):
-        """The port's colour state: "up", "slow" (under 1 Gb/s or half duplex), "down" or
+        """The port's color state: "up", "slow" (under 1 Gb/s or half duplex), "down" or
         "off"."""
         if port.get("admin_up") is False:
             return "off"
@@ -737,7 +736,7 @@ class Faceplate(QWidget):
         return "up"
 
     def paintEvent(self, _event):
-        """Draw the panel, each port in its colour with its marks, and the key underneath."""
+        """Draw the panel, each port in its color with its marks, and the key underneath."""
         c = self.colors
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
@@ -768,7 +767,7 @@ class Faceplate(QWidget):
             elif mode == "trunk":
                 p.fillRect(QRectF(rect.x() + 3, rect.bottom() - 4, rect.width() - 6, 3),
                            c["info"])
-            # Errors: a red frame. Selected or under the pointer: the accent colour.
+            # Errors: a red frame. Selected or under the pointer: the accent color.
             if port.get("in_errors"):
                 p.setPen(QPen(c["error"], 2))
                 p.setBrush(Qt.NoBrush)

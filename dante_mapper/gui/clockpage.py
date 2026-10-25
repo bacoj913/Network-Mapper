@@ -1,4 +1,4 @@
-"""The Clock page: the clocks that the network's audio is synchronised to.
+"""The Clock page: the clocks that the network's audio is synchronized to.
 
     Dante        PTP (v1, and v2 on newer devices): one leader per domain, with every other
                  device following it; the sample rate of each device
@@ -87,8 +87,7 @@ class ClockPage(QWidget):
         self.scroll.setWidgetResizable(True)
         self.scroll.setFrameShape(QFrame.NoFrame)
         self.empty = EmptyState("No clocks",
-                                "Dante and Milan / AVB devices and the clocks they follow "
-                                "appear here once a scan finds them.")
+                                "Clocks appear here after a scan.")
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         outer.addWidget(self.scroll)
@@ -168,7 +167,7 @@ class ClockPage(QWidget):
             self._card("Milan / AVB · gPTP · domain %s" % g.get("domain", 0), lines)
         self.cards.addStretch(1)
 
-        # The clock issues, in their colours.
+        # The clock issues, in their colors.
         issues = [i for i in model.get("issues", []) if CLOCK_WORDS.search(i["text"])]
         self.problems.setText("<br>".join(self._bad(i["text"], i["severity"]) for i in issues))
         self.problems.setVisible(bool(issues))
@@ -230,7 +229,7 @@ class ClockPage(QWidget):
         return "Locked" if counters["locked"] > counters["unlocked"] else "Unlocked"
 
     def _bad(self, text, severity):
-        """`text` as rich text in the colour of `severity`."""
+        """`text` as rich text in the color of `severity`."""
         return "<span style='color:%s'>%s</span>" % (theme.STATUS.get(severity, "#888"),
                                                      _esc(text))
 

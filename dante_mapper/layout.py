@@ -9,12 +9,12 @@ row each (name, port, status). Switches are placed under the switch they connect
                   | RECORDER     5|  |
                                      |
           +------------+-------------+       a rail over the switches under it
-          | 45 ↔ 24    | 46 ↔ 24             each link labelled with its ports and speed
+          | 45 ↔ 24    | 46 ↔ 24             each link labeled with its ports and speed
         [SW-STAGE-L ]  [SW-STAGE-R ]         and going into the top of the switch
         | AMP-1      3|| AMP-5      3|
 
-Each switch is centred over the switches under it, so the root of the tree is at the top
-centre. All lines run at right angles in the gaps between nodes, so none crosses a node or a
+Each switch is centered over the switches under it, so the root of the tree is at the top
+center. All lines run at right angles in the gaps between nodes, so none crosses a node or a
 label. A switch with many switches under it arranges them in rows (CHILD_COLS per row), joined
 by a lane on the left, which the link reaches from the switch's left side. Devices on no known
 switch are placed under a "Network" node in the same way, and switches with no known link to
@@ -45,7 +45,7 @@ HEAD_H = 42  # a switch card's header height (name and address)
 ROW_H = 24  # the height of one device row
 TALL_ROW_H = 36  # a row with a second line (PA System: an amplifier's fanout label)
 LIST_PAD = 4  # padding under the last row
-H_GAP = 34  # the gap between neighbouring subtrees
+H_GAP = 34  # the gap between neighboring subtrees
 V_GAP = 76  # the gap from the bottom of a node to the nodes under it
 LANE = 26  # the lane left of a block of child rows, for the line joining them
 DROP_X = 20  # a link enters the top of a switch this far in from its left edge
@@ -57,7 +57,7 @@ ROOT_GAP_Y = 110  # the gap between rows of separate trees
 ACROSS_GAP = 150  # PA System: the gap between amp racks either side of the cross-stage
 PA_SIDES = {"SR": 0, None: 1, "SL": 2}  # PA System, seen from FOH: stage right on the left
 
-# Hidden by Audio Devices Only: devices that are neither audio devices nor network equipment
+# Hidden by Audio devices only: devices that are neither audio devices nor network equipment
 # (routers, access points and switches, of kind "network", remain visible).
 HIDDEN_KINDS = ("other", "group", "self")
 
@@ -195,7 +195,7 @@ def build(model, show_other=True, aspect=TARGET_ASPECT, moved=None, pa=False, ta
     map (see apply_moves). `pa`: the PA System view (see the module's docstring); `tall`:
     the ids of devices whose rows have a second line; `copies`: [(device id, switch id,
     missing)], a device listed again under another switch (PA System, both networks: under
-    its secondary switch too, or greyed as missing from it). A copy's row is keyed
+    its secondary switch too, or grayed as missing from it). A copy's row is keyed
     "device id@switch id"."""
     tall = set(tall)
 
@@ -280,7 +280,7 @@ def build(model, show_other=True, aspect=TARGET_ASPECT, moved=None, pa=False, ta
                                          natural_key(dp[0]["name"])))
 
     # The tree: each group of connected switches is rooted at its most central switch (usually
-    # the core), so that the tree is as shallow as possible. Neighbours are in port order.
+    # the core), so that the tree is as shallow as possible. Neighbors are in port order.
     adj = {h.id: [] for h in switches}
     for link in links:
         a, b = link["a"], link["b"]
@@ -310,7 +310,7 @@ def build(model, show_other=True, aspect=TARGET_ASPECT, moved=None, pa=False, ta
             continue
         group = distances(hub.id)
         seen.update(group)
-        # The centre is the hub with the smallest eccentricity (fewest hops to the farthest
+        # The center is the hub with the smallest eccentricity (fewest hops to the farthest
         # hub), then the most links. After that the clock leader, then the router
         # (ahead of how full a hub is, so that hiding devices with Audio Devices Only does not
         # move the root).
@@ -395,7 +395,7 @@ def build(model, show_other=True, aspect=TARGET_ASPECT, moved=None, pa=False, ta
     def place(hub, x0, y, out):
         """Place `hub`'s subtree with its left edge at x0 and top at y, adding its node,
         rows, lines and labels to `out`."""
-        # The node is centred over the switches under it (a tree, root at the top centre). Its
+        # The node is centered over the switches under it (a tree, root at the top center). Its
         # link down leaves from the side of its header and drops into the top of each switch
         # under it: with one row of them, from the right side down to a rail over the row;
         # with several rows, from the left side to a lane down the left joining their rails.
@@ -410,7 +410,7 @@ def build(model, show_other=True, aspect=TARGET_ASPECT, moved=None, pa=False, ta
         lane = LANE if many else 0
         rows_x = x0 + lane + (hub.main_w - lane - hub.rows_w) / 2
         if hub.children:
-            # Centred over its rows, but kept clear of the lane (or the side run) and inside
+            # Centered over its rows, but kept clear of the lane (or the side run) and inside
             # its own subtree.
             node_x = rows_x + hub.rows_w / 2 - NODE_W / 2
             node_x = min(max(node_x, x0 + (LANE if many else SIDE)),

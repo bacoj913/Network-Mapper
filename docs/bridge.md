@@ -22,7 +22,7 @@ performing this function on the computer running Network Mapper.
 
 Dante devices also support **AES67**, the open standard, once AES67 mode is enabled in Dante
 Controller (**Device View → AES67 Config**, followed by a reboot). This provides the bridge
-with a standard input and output path that requires no Audinate licence:
+with a standard input and output path that requires no Audinate license:
 
 - **From Dante to the bridge:** Dante devices send AES67 multicast streams, which the bridge
   receives.

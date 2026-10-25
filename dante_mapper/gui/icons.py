@@ -1,4 +1,4 @@
-"""The toolbar icons, drawn in code: simple line icons in the theme's text colour, sharp on
+"""The toolbar icons, drawn in code: simple line icons in the theme's text color, sharp on
 both Retina and standard screens (no image files to ship)."""
 
 import os
@@ -23,7 +23,7 @@ class VectorEngine(QIconEngine):
         self.draw = draw
 
     def paint(self, painter, rect, mode, state):
-        """Draw the icon centred in `rect`, square (never stretched to a wider or taller
+        """Draw the icon centered in `rect`, square (never stretched to a wider or taller
         space), faded when disabled."""
         side = min(rect.width(), rect.height())
         square = QRectF(rect.x() + (rect.width() - side) / 2,
@@ -52,7 +52,7 @@ class VectorEngine(QIconEngine):
         pix.fill(Qt.transparent)
         painter = QPainter(pix)
         self.paint(painter, QRectF(0, 0, size.width(), size.height()).toRect(), mode, state)
-        # (paint keeps it square and centred, whatever the size asked for)
+        # (paint keeps it square and centered, whatever the size asked for)
         painter.end()
         return pix
 
@@ -164,7 +164,7 @@ def image_file(name, color, size=12):
     for scale in (1, 2, 3):
         target = path if scale == 1 else "%s@%dx.png" % (stem, scale)
         if os.path.exists(target):
-            continue  # kept, so that each is drawn only once per colour and size
+            continue  # kept, so that each is drawn only once per color and size
         pix = QPixmap(size * scale, size * scale)
         pix.fill(Qt.transparent)
         painter = QPainter(pix)

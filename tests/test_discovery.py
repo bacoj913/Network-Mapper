@@ -138,11 +138,11 @@ class AvbLoopbackTest(unittest.TestCase):
         self.assertEqual(amp["link_delay_ns"], {0: 61, 1: 61})
 
     def test_hears_lldp(self):
-        """The background monitor's neighbour capture receives a switch's LLDP announcement
+        """The background monitor's neighbor capture receives a switch's LLDP announcement
         over raw Ethernet and reads it."""
         from dante_mapper import gear
         from test_gear import lldp_frame
-        transport = avb.open_transport(self.LO, "neighbours")
+        transport = avb.open_transport(self.LO, "neighbors")
         sender = socket.socket(socket.AF_PACKET, socket.SOCK_RAW)
         sender.bind(("lo", 0))
         try:
@@ -151,7 +151,7 @@ class AvbLoopbackTest(unittest.TestCase):
             deadline = time.monotonic() + 2
             while heard is None and time.monotonic() < deadline:
                 frame = transport.recv(0.2)
-                heard = frame and gear.parse_neighbour(frame)
+                heard = frame and gear.parse_neighbor(frame)
         finally:
             sender.close()
             transport.close()
@@ -579,8 +579,8 @@ class MacHelperStartTest(unittest.TestCase):
         # Run from the source code: Python with the package, from the project folder.
         self.assertIn("-m dante_mapper --helper", script)
 
-    def test_cancelled(self):
-        """Cancelling the dialog gives no helper."""
+    def test_canceled(self):
+        """Canceling the dialog gives no helper."""
         self.assertIsNone(self.run_with(1)[0])
 
     def test_helper_never_answers(self):
@@ -625,7 +625,7 @@ class TopologyAvbTest(unittest.TestCase):
         raw = demo.raw()
         raw["avb"]["entities"][1]["gptp_grandmaster"] = "001b92fffe0000ff"
         model = topology.build(raw)
-        self.assertTrue(any("different gPTP grandmasters" in i["text"] for i in model["issues"]))
+        self.assertTrue(any("gPTP grandmasters in domain" in i["text"] for i in model["issues"]))
 
     def test_other_devices_and_this_computer(self):
         """Devices that aren't audio are named from mDNS, and this computer is one device on both

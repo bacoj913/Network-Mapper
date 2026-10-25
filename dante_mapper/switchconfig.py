@@ -12,7 +12,7 @@ Standard MIBs, for any managed switch:
     IF-MIB           (Statistics) each port's unicast, multicast and broadcast packets in and
                      out, discards and errors
     HOST-RESOURCES   (Health) CPU load
-    ENTITY-MIB       (Health) each SFP module's type and wavelength, hence its colour
+    ENTITY-MIB       (Health) each SFP module's type and wavelength, hence its color
     ENTITY-SENSOR    (Health) temperatures, fans, SFP optics' transmit and receive power,
                      voltages, as the switch names them
 
@@ -131,19 +131,19 @@ def _text(value):
     return "" if value is None else str(value)
 
 
-# The colour of an SFP module's latch, from the wavelength it transmits on: single-mode 1310 nm
+# The color of an SFP module's latch, from the wavelength it transmits on: single-mode 1310 nm
 # blue and 1550 nm yellow (a bidirectional pair is one of each: 1310 nm out on one end, 1490 or
-# 1550 nm on the other); multimode 850 nm black; CWDM modules their own colour per wavelength.
-CWDM_COLOURS = {1470: "grey", 1490: "violet", 1510: "blue", 1530: "green", 1550: "yellow",
-                1570: "orange", 1590: "red", 1610: "brown"}
+# 1550 nm on the other); multimode 850 nm black; CWDM modules their own color per wavelength.
+CWDM_COLORS = {1470: "gray", 1490: "violet", 1510: "blue", 1530: "green", 1550: "yellow",
+               1570: "orange", 1590: "red", 1610: "brown"}
 OPTIC_WORDS = re.compile(r"SFP|XFP|QSFP|GBIC|TRANSCEIVER|\bBX|\d{3,4} ?NM|\b(?:1000|10G)BASE-"
                          r"|\b(?:SX|LX|LH|ZX|SR|LR|ER)\b")
 
 
 def optic(text):
     """What an SFP module's description says about it ("1000BASE-BX10-U SFP 1310nm"):
-    {"wavelength": nm it transmits on, "fibre": "single-mode" / "multimode", "colour",
-    "bidi": True for a one-fibre bidirectional module}, or None if `text` names no optic or no
+    {"wavelength": nm it transmits on, "fiber": "single-mode" / "multimode", "color",
+    "bidi": True for a one-fiber bidirectional module}, or None if `text` names no optic or no
     wavelength can be told from it."""
     up = (text or "").upper()
     if not OPTIC_WORDS.search(up):
@@ -168,12 +168,12 @@ def optic(text):
     else:
         return None
     if wavelength < 1000:
-        fibre, colour = "multimode", "black"
-    elif "CWDM" in up and wavelength in CWDM_COLOURS:
-        fibre, colour = "single-mode", CWDM_COLOURS[wavelength]
+        fiber, color = "multimode", "black"
+    elif "CWDM" in up and wavelength in CWDM_COLORS:
+        fiber, color = "single-mode", CWDM_COLORS[wavelength]
     else:
-        fibre, colour = "single-mode", "blue" if wavelength < 1400 else "yellow"
-    return {"wavelength": wavelength, "fibre": fibre, "colour": colour, "bidi": bidi}
+        fiber, color = "single-mode", "blue" if wavelength < 1400 else "yellow"
+    return {"wavelength": wavelength, "fiber": fiber, "color": color, "bidi": bidi}
 
 
 def sensor(kind_code, scale, precision, value, units="", name=""):
@@ -353,7 +353,7 @@ def read(client, switch, bridge_to_if, safe_walk):
                 sensors.append(reading)
         if sensors:
             health["sensors"] = sensors
-    # SFP modules, as the switch describes them: type and wavelength, hence their colour.
+    # SFP modules, as the switch describes them: type and wavelength, hence their color.
     descrs = by_index(safe_walk(ENT_PHYSICAL_DESCR))
     models = by_index(safe_walk(ENT_MODEL_NAME))
     names = by_index(safe_walk(ENT_PHYSICAL_NAME)) if descrs else {}

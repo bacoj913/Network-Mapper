@@ -1,4 +1,4 @@
-"""The app's colours: a dark theme (the default, comfortable at a dark control position) and a
+"""The app's colors: a dark theme (the default, comfortable at a dark control position) and a
 light one. Qt's Fusion style looks the same on macOS and Windows."""
 
 from PySide6.QtGui import QColor, QPalette
@@ -23,19 +23,19 @@ LIGHT = {
     "row_hover": "#eef2f8", "row_selected": "#cfe0ff", "row_related": "#e3ecfb",
     "line": "#7a8597", "link": "#4d5a6e", "label": "#3e4655",
 }
-# Status and kind colours: clear, saturated hues (no pastels). set_mode() fits them to the
-# theme, so that each is readable as text on its background, and substitutes the colour-blind
+# Status and kind colors: clear, saturated hues (no pastels). set_mode() fits them to the
+# theme, so that each is readable as text on its background, and substitutes the color-blind
 # set when required.
 NORMAL = {
     "ok": "#22b35e", "warning": "#e09a1a", "error": "#e24b4b", "info": "#3b82f6",
     "dante": "#3b82f6", "amplifier": "#f97316", "avb": "#14b8a6", "other": "#94a3b8",
     "group": "#94a3b8", "network": "#ec4899", "self": "#22b35e", "leader": "#facc15",
     "unicast": "#3b82f6", "multicast": "#c026d3",
-    # Network equipment, each kind in its own colour: routers pink, switches violet, access
+    # Network equipment, each kind in its own color: routers pink, switches violet, access
     # points lime (other kinds use "network").
     "router": "#ec4899", "switch": "#8b5cf6", "access_point": "#84cc16", "internet": "#0ea5e9",
 }
-# Colour-blind safe (the Okabe-Ito palette, distinguishable with any type of colour blindness):
+# Color-blind safe (the Okabe-Ito palette, distinguishable with any type of color blindness):
 # no red against green; errors vermilion, warnings yellow, OK bluish green.
 COLORBLIND = {
     "ok": "#009e73", "warning": "#f0e442", "error": "#d55e00", "info": "#0072b2",
@@ -44,14 +44,14 @@ COLORBLIND = {
     "unicast": "#0072b2", "multicast": "#aa4499",
     "router": "#aa4499", "switch": "#56b4e9", "access_point": "#999933", "internet": "#44aa99",
 }
-STATUS = dict(NORMAL)  # the colours currently in use (set_mode changes them in place)
+STATUS = dict(NORMAL)  # the colors currently in use (set_mode changes them in place)
 MODE = {"dark": True, "colorblind": False, "vibrant": True}
-READABLE = 4.5  # the minimum contrast of every status colour against its theme's backgrounds
-KEEP = ("error", "warning")  # left unchanged (outside colour-blind mode)
+READABLE = 4.5  # the minimum contrast of every status color against its theme's backgrounds
+KEEP = ("error", "warning")  # left unchanged (outside color-blind mode)
 
 
 def luminance(color):
-    """A colour's relative luminance, 0 (black) to 1 (white), as WCAG defines it."""
+    """A color's relative luminance, 0 (black) to 1 (white), as WCAG defines it."""
     def channel(v):
         v /= 255
         return v / 12.92 if v <= 0.03928 else ((v + 0.055) / 1.055) ** 2.4
@@ -61,7 +61,7 @@ def luminance(color):
 
 
 def contrast(a, b):
-    """The WCAG contrast ratio of two colours: 1 (the same) to 21 (black on white)."""
+    """The WCAG contrast ratio of two colors: 1 (the same) to 21 (black on white)."""
     la, lb = sorted((luminance(a), luminance(b)), reverse=True)
     return (la + 0.05) / (lb + 0.05)
 
@@ -72,7 +72,7 @@ def readable(color, backgrounds, ratio=READABLE):
     c = QColor(color)
     dark = luminance(backgrounds[0]) < 0.2
     h, s, lightness, _ = c.getHslF()
-    h = max(h, 0)  # a grey has no hue (-1)
+    h = max(h, 0)  # a gray has no hue (-1)
     for _ in range(100):
         if all(contrast(c, bg) >= ratio for bg in backgrounds):
             break
@@ -82,7 +82,7 @@ def readable(color, backgrounds, ratio=READABLE):
 
 
 def fitted(dark, colorblind):
-    """The status colours for a theme, each readable on its backgrounds."""
+    """The status colors for a theme, each readable on its backgrounds."""
     base = DARK if dark else LIGHT
     backgrounds = [base[k] for k in ("base", "window", "panel", "node_body", "node_head",
                                      "row_hover", "row_related")]
@@ -92,7 +92,7 @@ def fitted(dark, colorblind):
 
 
 def set_mode(dark, colorblind=None, vibrant=None):
-    """Fit the status colours to a theme (and to colour-blind mode and vibrant bars, if
+    """Fit the status colors to a theme (and to color-blind mode and vibrant bars, if
     given)."""
     MODE["dark"] = dark
     if colorblind is not None:
@@ -103,10 +103,10 @@ def set_mode(dark, colorblind=None, vibrant=None):
 
 
 def bar_colors(kind, c):
-    """The header bar colour of a router, switch or access point, and its text colour.
-    Vibrant (the default): the kind's colour at full strength, with the most readable text on
-    it (white, or near-black on light colours). Otherwise: the theme's header, tinted with that
-    colour, and the theme's text. `c` is colors()."""
+    """The header bar color of a router, switch or access point, and its text color.
+    Vibrant (the default): the kind's color at full strength, with the most readable text on
+    it (white, or near-black on light colors). Otherwise: the theme's header, tinted with that
+    color, and the theme's text. `c` is colors()."""
     if not MODE["vibrant"]:
         base, tint = c["node_head"], c[kind]
         mix = 0.3 if base.lightness() < 128 else 0.22
@@ -121,8 +121,8 @@ def bar_colors(kind, c):
 
 
 def shape(color):
-    """In colour-blind mode an error's mark is a square and a warning's a triangle, so that
-    they differ by more than colour; otherwise every mark is a round dot."""
+    """In color-blind mode an error's mark is a square and a warning's a triangle, so that
+    they differ by more than color; otherwise every mark is a round dot."""
     if not MODE["colorblind"]:
         return "circle"
     rgb = QColor(color).name()
@@ -147,26 +147,26 @@ def draw_mark(p, center, radius, color):
         p.drawEllipse(center, radius, radius)
 
 
-set_mode(True)  # the dark theme's colours until Settings specifies otherwise
-# Network equipment roles -> the colour key of their header bars.
+set_mode(True)  # the dark theme's colors until Settings specifies otherwise
+# Network equipment roles -> the color key of their header bars.
 GEAR_COLORS = {"Router": "router", "Firewall": "router", "Switch": "switch",
                "Wi-Fi access point": "access_point", "Internet": "internet"}
 
 
 def gear_color_key(role):
-    """The colour key for a network device by its role ("Router", "Switch", …)."""
+    """The color key for a network device by its role ("Router", "Switch", …)."""
     return GEAR_COLORS.get(role or "", "network")
 
 
 def colors(dark):
-    """Every colour of a theme (its own and the status colours) as QColors, by key."""
+    """Every color of a theme (its own and the status colors) as QColors, by key."""
     c = dict(DARK if dark else LIGHT)
     c.update(STATUS if dark == MODE["dark"] else fitted(dark, MODE["colorblind"]))
     return {k: QColor(v) for k, v in c.items()}
 
 
 def palette(dark):
-    """A QPalette in a theme's colours, for widgets the style sheet does not reach."""
+    """A QPalette in a theme's colors, for widgets the style sheet does not reach."""
     c = colors(dark)
     p = QPalette()
     p.setColor(QPalette.Window, c["window"])
@@ -189,7 +189,7 @@ def palette(dark):
 
 
 def stylesheet(c):
-    """A consistent appearance for every standard widget, in the theme's colours: flat,
+    """A consistent appearance for every standard widget, in the theme's colors: flat,
     rounded and understated, like a current macOS or Windows 11 app (Qt's own Fusion style is
     dated). `c` is colors() as names ("#rrggbb")."""
     return """
