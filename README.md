@@ -190,7 +190,8 @@ Details**, or the Map Only workspace), the selection is shown in a small Details
 
 ### Menus
 
-- **File**: new offline design, open and save maps, Save / Load Routing, Export.
+- **File**: new offline design, open and save maps, Save / Load Routing, Import / Remove
+  Company Profile, Company Profile Builder, Export.
 - **Edit**: undo, copy, Find, Rename Device, Add Virtual Device, Clear Log.
 - **Scan**: Rescan, Work Offline, Settings, Flash Front Panel, Scan Log (the scanner's own
   messages) and, on a Mac, Set Up / Remove Milan / AVB Access.
@@ -224,19 +225,22 @@ Details**, or the Map Only workspace), the selection is shown in a small Details
   is the network (primary brown, secondary red). The second color is the side for an amp rack
   (blue for stage left, red for stage right) or the zone in the round. Each amplifier row shows
   the colors of the cable it feeds, with the fanout label under its name ("BRN 1&2"). The
-  colors come from the amplifier name and your company's naming profile (**File → Import Naming
-  Profile…**, see [docs/naming-profiles.md](docs/naming-profiles.md)) or set by hand
+  colors come from the amplifier name and the naming convention in your company profile
+  (**File → Import Company Profile…**, see [docs/naming-profiles.md](docs/naming-profiles.md))
+  or set by hand
   (right-click → **Set Cable Tape…**). With **Both** networks shown, every amplifier is listed
   under its secondary switch too, and one missing from the secondary network is shown there
   grayed, marked *missing*. Other devices keep their usual rows.
-- **Vendor-locked naming profiles**: a company can lock its naming profile with a vendor key
-  (`python -m dante_mapper.profilelock lock company.json company.nmprofile`), so that the
-  file reveals nothing of its convention and opens only with the key (it is encrypted with
-  AES-256-GCM). **File → Import Naming Profile…** asks for the key once; the profile and key
-  are then kept in that computer's settings, so it is not asked for again. **View → Use
-  Naming Profile** turns it off and on without forgetting it. Ordinary
-  (unlocked) `.json` profiles import without a key. See
-  [docs/naming-profiles.md](docs/naming-profiles.md#locking-a-profile-with-a-vendor-key).
+- **Company profiles, locked with a vendor key**: one file with a company's naming
+  convention, switch logins (SNMP communities, SNMPv3 users), device logins and PA Mode
+  settings. It fills in what the user has not set; the user's own settings come first. A
+  company writes it with the **Company Profile Builder** (**File → Company Profile
+  Builder…**, or `python -m dante_mapper.profilebuilder`) and locks it with a vendor key, so
+  that the file reveals nothing and opens only with the key (AES-256-GCM). **File → Import
+  Company Profile…** asks for the key once; the profile and key are then kept in that
+  computer's settings. **View → Use Company Profile** turns it off and on without forgetting
+  it. Its passwords are not shown in Settings or written to maps, exports or the Log. See
+  [docs/company-profiles.md](docs/company-profiles.md).
 - **Tables sort naturally**: numbers are sorted as numbers, so IP addresses, ports and names
   such as "AMP-2" and "AMP-10" appear in the correct order.
 - **The application retains all settings and state** between sessions.
@@ -266,17 +270,18 @@ The **Workspace** menu (or **Settings → Workspace**) offers the following:
 - **Troubleshooting**: both panels, on the Devices page.
 - **PA System**: both panels, the map in the PA System View, both networks shown.
 - **Your own**: **Save Workspace…** stores which panels are shown and their sizes, the page,
-  Primary / Secondary / Both, the filters, the PA System View and whether the naming profile
-  is used.
+  Primary / Secondary / Both, the filters, the PA System View and whether the company
+  profile is used.
 
 **Settings → PA Mode** holds the PA System settings: the PA System View and its style
 (cable tape, or split header), each class's color (primary, secondary, stage left, stage
 right, spares, amplifiers with no cable color), the second colors in signal-path order, the
 zones, what L and R in names mean, second colors set by hand for particular switches (for
 example, a delay rack), the amplifier rows (the "Boxes not set" placeholder, listing devices under their
-secondary switch too), the naming profile (use, import, remove), the palette, and Import… /
-Export… of the whole color code. The profile and its vendor key belong to the computer;
-saved workspaces keep whether the PA System View is on and the profile is used.
+secondary switch too), the palette, and Import… / Export… of the whole color code. A company
+profile's PA Mode settings sit under these. The company profile (with its naming convention)
+is in **Settings → General**; it and its vendor key belong to the computer. Saved workspaces
+keep whether the PA System View is on and the profile is used.
 
 The Details panel opens automatically when you select an item.
 
@@ -698,14 +703,14 @@ page for each area:
 
 | Page | What it sets |
 |---|---|
-| **General** | The action taken when the application opens (scan, open the last map, or start a new offline design); starting with default settings each time; automatic rescanning (never, or every 30 s to 15 min) |
+| **General** | The action taken when the application opens (scan, open the last map, or start a new offline design); starting with default settings each time; automatic rescanning (never, or every 30 s to 15 min); the company profile (use, import, remove, builder) |
 | **Appearance** | Dark theme, Vibrant colors, Color-blind mode, text size, flashing lights on or off, tooltip delay |
 | **Workspace** | Select a workspace, save the current layout as a workspace, delete your own workspaces |
 | **Map** | Link labels, Audio Devices Only, the network shown, card width |
-| **PA Mode** | The PA System View: its style, the color of each class, signal-path and zone colors, switches' second colors, amplifier rows, the naming profile, the palette |
+| **PA Mode** | The PA System View: its style, the color of each class, signal-path and zone colors, switches' second colors, amplifier rows, the palette |
 | **Scan** | The network card and the secondary network's card; the listening duration; AVB / Milan; probing every address on the subnet; querying Powersoft amplifiers for their on or standby state (read only) |
-| **Switches** | **Find switches and other network equipment automatically** (on by default), the **Read community** used to find them, and **Additional switches** for any switch that is not found automatically |
-| **Device Logins** | The user and password for Powersoft amplifiers; logins for specific devices (by name or IP address) |
+| **Switches** | **Find switches and other network equipment automatically** (on by default), the **Read community** used to find them, **Additional switches** for any switch that is not found automatically, and the **SNMPv3** user (authentication and privacy) |
+| **Device Logins** | The user and password for Powersoft amplifiers; logins for specific devices (by name or IP address): Powersoft, Switch (SNMPv2c), Switch (SNMPv3) |
 | **Errors & Log** | Keeping devices that went offline in Errors; notes (blue) in the Errors list; the number of Log entries to keep |
 | **Beta** | Each beta feature, turned on individually (see [Beta features](#beta-features)) |
 

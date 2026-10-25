@@ -2,16 +2,17 @@
 
 The pages, in groups: the application, what the map shows, the network, then the rest.
 
-    General        startup behavior and automatic rescans
+    General        startup behavior, automatic rescans and the company profile
     Appearance     theme, colors, color-blind mode, text size, flashing lights and tooltips
     Workspace      the panels and page shown: choose one, save the current one, delete your own
     Map            link labels, Audio Devices Only and the network shown
     PA Mode        the PA System View: its AV color code, like a Vectorworks class list, and
-                   the naming profile (import, use, remove)
+                   the palette
     Scan           the network cards used, the listening time and what to look for
-    Switches       discovery of managed switches (SNMP), and switches to read that are not found
-    Device Logins  the logins the app uses (the amplifier API, switch SNMP communities): the
-                   defaults, and logins for particular devices
+    Switches       discovery of managed switches (SNMP), switches to read that are not found, and
+                   the SNMPv3 user
+    Device Logins  the logins the app uses (the amplifier API, switch SNMP communities and
+                   SNMPv3 users): the defaults, and logins for particular devices
     Errors & Log   offline devices, notes in the Errors list and the length of the Log
     Beta           features still in testing, each enabled separately: routing changes, cable
                    tests and the Dante ↔ Milan bridge
@@ -30,7 +31,7 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox,
                                QPushButton, QScrollArea, QSpinBox, QStackedWidget, QTableWidget,
                                QTableWidgetItem, QVBoxLayout, QWidget)
 
-from .. import engine, logins as logins_module, netif, usm
+from .. import company, engine, logins as logins_module, netif, usm
 
 PAGES = ("General", "Appearance", "Workspace", "Map", "PA Mode", "Scan", "Switches",
          "Device Logins", "Errors & Log", "Beta")
@@ -186,7 +187,7 @@ class SettingsDialog(QDialog):
     # --- the pages --------------------------------------------------------------------------
 
     def _general(self, form):
-        """The General page: startup behavior and automatic rescans."""
+        """The General page: startup behavior, automatic rescans and the company profile."""
         self.startup = _combo(STARTUP, self.prefs["startup"])
         form.addRow("When the app opens", self.startup)
         self.start_default = QCheckBox("Start with default settings each time")
@@ -196,6 +197,50 @@ class SettingsDialog(QDialog):
         self.auto_rescan = _combo(AUTO_RESCAN, self.prefs["auto_rescan"])
         self.auto_rescan.setToolTip("Paused while working offline")
         form.addRow("Rescan automatically", self.auto_rescan)
+
+        # The company profile: naming, switch logins and defaults for the whole application.
+        form.addRow(_heading("Company Profile"))
+        self.use_profile = QCheckBox("Use company profile")
+        self.use_profile.setChecked(bool(self.prefs.get("use_naming_profile", True)))
+        form.addRow("Profile", self.use_profile)
+        self.profile_note = _note("")
+        form.addRow("", self.profile_note)
+        load = QPushButton("Import…")
+        load.clicked.connect(lambda: self._profile("import_profile"))
+        self.unload = QPushButton("Remove")
+        self.unload.clicked.connect(lambda: self._profile("remove_profile"))
+        build = QPushButton("Profile Builder…")
+        build.clicked.connect(lambda: self._profile("open_profile_builder"))
+        row = QHBoxLayout()
+        for button in (load, self.unload, build):
+            row.addWidget(button)
+        row.addStretch(1)
+        form.addRow("", row)
+        form.addRow("", _note("Naming convention, switch logins (SNMP, SNMPv3) and defaults, "
+                              "supplied by your company. Your own settings come first. A "
+                              "locked profile asks for its vendor key once."))
+        self._show_profile()
+
+    def _profile(self, action):
+        """Import, remove or build the company profile (the main window keeps it)."""
+        main = self._main()
+        if main is not None:
+            getattr(main, action)()
+        self._show_profile()
+
+    def _show_profile(self):
+        """Which company profile is imported, what it carries, and whether it is locked."""
+        main = self._main()
+        profile = getattr(main, "company", None) if main is not None else None
+        if profile is None:
+            self.profile_note.setText("None imported.")
+        else:
+            locked = main.settings.value("naming_profile_key", "")
+            self.profile_note.setText("%s%s: %s." % (
+                profile.get("name") or "Imported profile", " (locked)" if locked else "",
+                company.summary(profile)))
+        self.use_profile.setEnabled(profile is not None)
+        self.unload.setEnabled(profile is not None)
 
     def _scan(self, form):
         """The Scan page: the network cards used, the listening time and what to look for."""
@@ -602,6 +647,7 @@ class SettingsDialog(QDialog):
             set_combo(self.startup, d["startup"])
             self.start_default.setChecked(d["start_default"])
             set_combo(self.auto_rescan, d["auto_rescan"])
+            self.use_profile.setChecked(True)
         elif page == "Scan":
             self.interface.setCurrentIndex(0)
             self.secondary.setCurrentIndex(0)
@@ -695,6 +741,6 @@ class SettingsDialog(QDialog):
             "dark": self.dark.isChecked(), "vibrant": self.vibrant.isChecked(),
             "colorblind": self.colorblind.isChecked(), "workspace": self.workspace_chosen(),
             "pa_view": self.color.pa_view.isChecked(),
-            "use_naming_profile": self.color.use_profile.isChecked(),
+            "use_naming_profile": self.use_profile.isChecked(),
             "color_code": json.dumps(self.color.values()),
         }

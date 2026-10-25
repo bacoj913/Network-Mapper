@@ -34,8 +34,8 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QButtonGroup, QC
                                QPushButton, QSizePolicy, QStyle, QTabWidget, QTableView,
                                QTextBrowser, QToolBar, QToolButton, QVBoxLayout, QWidget)
 
-from .. import (__version__, colorcode, engine, eventlog, exports, layout as L, logins, netif,
-                nettools, offline, pinger, profilelock, report, roles, routes, topology, wan)
+from .. import (__version__, colorcode, company, engine, eventlog, exports, layout as L, logins,
+                netif, nettools, offline, pinger, profilelock, report, roles, routes, topology, wan)
 from . import (bridgewindow, clockpage, connections, errorswindow, icons, logpage, mapview,
                offlinedialogs, routing, settingsdialog, sidebar, switches, theme, toolswindow)
 from .settingsdialog import SettingsDialog
@@ -647,13 +647,15 @@ class MainWindow(QMainWindow):
         # (switches' cable tape and side tags; amplifiers' cable colors and fanout labels).
         self.act_pa = a("PA System View", self._redraw, "Ctrl+Shift+P", checkable=True,
                         checked=self.settings.value("pa_view", False, type=bool))
-        # Use Naming Profile: the imported profile on or off, kept loaded (with its key).
-        self.act_use_profile = a("Use Naming Profile", self._use_profile_toggled,
+        # Use Company Profile: the imported profile on or off, kept loaded (with its key).
+        self.act_use_profile = a("Use Company Profile", self._use_profile_toggled,
                                  checkable=True,
                                  checked=self.settings.value("use_naming_profile", True,
                                                              type=bool))
-        self.act_import_profile = a("Import Naming Profile…", self.import_profile)
-        self.act_remove_profile = a("Remove Naming Profile", self.remove_profile)
+        self.act_import_profile = a("Import Company Profile…", self.import_profile)
+        self.act_remove_profile = a("Remove Company Profile", self.remove_profile)
+        self.act_profile_builder = a("Company Profile Builder…", self.open_profile_builder)
+        self.profile_builder = None
         self.load_naming_profile()
         # Audio Devices Only hides computers, printers, phones and the like (not network
         # equipment).
@@ -771,6 +773,7 @@ class MainWindow(QMainWindow):
         m.addSeparator()
         m.addAction(self.act_import_profile)
         m.addAction(self.act_remove_profile)
+        m.addAction(self.act_profile_builder)
         m.addSeparator()
         export = m.addMenu("Export")
         for name in exports.TABLES:
@@ -1332,6 +1335,8 @@ class MainWindow(QMainWindow):
         options = dict(self.options)
         options["load"] = None
         # Logins given by device name: the address that device was found at.
+        # The company profile fills in what Settings leaves unset (its logins after yours).
+        options = company.apply_options(options, self.active_company())
         options["logins"] = logins.resolve(options.get("logins"), self.model)
         if not self.prefs.get("beta"):
             options["cable_test"] = "off"  # it writes to the switches (Settings → Beta)
@@ -1648,40 +1653,58 @@ class MainWindow(QMainWindow):
             saved = json.loads(self.settings.value("color_code", "") or "{}")
         except ValueError:
             saved = {}
-        return colorcode.merged(saved if isinstance(saved, dict) else {})
+        company_code = (self.active_company() or {}).get("color_code")
+        return colorcode.merged(saved if isinstance(saved, dict) else {}, company_code)
+
+    def active_company(self):
+        """The company profile when it is imported and in use, else None."""
+        if getattr(self, "company", None) is None or not hasattr(self, "act_use_profile"):
+            return None
+        return self.company if self.act_use_profile.isChecked() else None
 
     def load_naming_profile(self):
-        """The imported naming profile (Import Naming Profile…), or None. A locked one is
-        opened with the vendor key kept with it."""
+        """The imported company profile (Import Company Profile…) and its naming convention,
+        or None. A locked one is opened with the vendor key kept with it."""
         data = self.settings.value("naming_profile", "") or ""
         try:
             if data and profilelock.is_locked(data):
                 data = profilelock.unlock(data, self.settings.value("naming_profile_key", ""))
-            self.naming_profile = colorcode.load_profile(data) if data else None
+            self.company = company.load(data) if data else None
         except ValueError:
-            self.naming_profile = None
-        self.act_remove_profile.setEnabled(self.naming_profile is not None)
-        self.act_use_profile.setEnabled(self.naming_profile is not None)
-        if self.naming_profile is not None:
-            self.act_use_profile.setText("Use Naming Profile: %s" % (
-                self.naming_profile.get("name") or "imported"))
+            self.company = None
+        self.naming_profile = (self.company or {}).get("naming")
+        self.act_remove_profile.setEnabled(self.company is not None)
+        self.act_use_profile.setEnabled(self.company is not None)
+        if self.company is not None:
+            self.act_use_profile.setText("Use Company Profile: %s" % (
+                self.company.get("name") or "imported"))
         else:
-            self.act_use_profile.setText("Use Naming Profile")
-        return self.naming_profile
+            self.act_use_profile.setText("Use Company Profile")
+        return self.company
 
     def _use_profile_toggled(self):
-        """View → Use Naming Profile: amplifiers' names read with the profile, or not (it
-        stays imported, with its key)."""
+        """View → Use Company Profile: the profile's naming, logins and defaults used, or not
+        (it stays imported, with its key). Logins take effect at the next scan."""
         self.settings.setValue("use_naming_profile", self.act_use_profile.isChecked())
         if self.model:
             self._redraw()
 
+    def open_profile_builder(self):
+        """File → Company Profile Builder…: write and lock a company profile."""
+        from . import profilebuilder
+        if self.profile_builder is None:
+            self.profile_builder = profilebuilder.BuilderWindow(self.settings)
+        self.profile_builder.show()
+        self.profile_builder.raise_()
+        self.profile_builder.activateWindow()
+
     def import_profile(self):
-        """File → Import Naming Profile…: a company's naming convention for its amplifiers
-        (a JSON file, see docs/naming-profiles.md), kept in this computer's settings."""
+        """File → Import Company Profile…: a company's naming convention, switch logins and
+        defaults (a JSON file, see docs/company-profiles.md), kept in this computer's
+        settings. A plain naming profile is accepted too."""
         path, _ = QFileDialog.getOpenFileName(
-            self, "Import Naming Profile", "",
-            "Naming profile (*.nmprofile *.json);;All files (*)")
+            self, "Import Company Profile", "",
+            "Company profile (*.nmprofile *.json);;All files (*)")
         if not path:
             return
         key = ""
@@ -1692,29 +1715,30 @@ class MainWindow(QMainWindow):
             if profilelock.is_locked(data):
                 # A company's locked profile: it opens only with the vendor key, asked once.
                 key, ok = QInputDialog.getText(
-                    self, "Import Naming Profile",
-                    "This naming profile is locked. Vendor key:", QLineEdit.Password)
+                    self, "Import Company Profile",
+                    "This profile is locked. Vendor key:", QLineEdit.Password)
                 if not ok:
                     return
                 text = profilelock.unlock(data, key)
-            profile = colorcode.load_profile(text)
+            profile = company.load(text)
         except (OSError, ValueError) as err:
-            QMessageBox.warning(self, "Import Naming Profile", str(err))
+            QMessageBox.warning(self, "Import Company Profile", str(err))
             return
         self.settings.setValue("naming_profile", data)
         self.settings.setValue("naming_profile_key", key)
         self.load_naming_profile()
-        self.log_page.add([eventlog.entry("info", "Settings", "Naming profile imported: %s" % (
-            profile.get("name") or os.path.basename(path)))])
+        self.log_page.add([eventlog.entry(
+            "info", "Settings", "Company profile imported: %s (%s)" % (
+                profile.get("name") or os.path.basename(path), company.summary(profile)))])
         if self.model:
             self._redraw()
 
     def remove_profile(self):
-        """File → Remove Naming Profile: forget the imported naming convention."""
+        """File → Remove Company Profile: forget the imported profile and its key."""
         self.settings.remove("naming_profile")
         self.settings.remove("naming_profile_key")
         self.load_naming_profile()
-        self.log_page.add([eventlog.entry("info", "Settings", "Naming profile removed")])
+        self.log_page.add([eventlog.entry("info", "Settings", "Company profile removed")])
         if self.model:
             self._redraw()
 

@@ -304,16 +304,18 @@ def hex_of(name, rules=DEFAULTS):
     return (rules.get("palette") or PALETTE).get(name) or PALETTE.get(name) or "#888888"
 
 
-def merged(saved):
-    """The rules: the defaults, with whatever Settings has saved over them."""
+def merged(saved, base=None):
+    """The rules: the defaults, with `base` (a company profile's color code) over them, then
+    whatever Settings has saved."""
     rules = {k: (dict(v) if isinstance(v, dict) else list(v) if isinstance(v, list) else v)
              for k, v in DEFAULTS.items()}
-    for key, value in canonical(saved or {}).items():
-        if key in rules and type(value) is type(rules[key]):
-            if isinstance(value, dict):
-                rules[key].update(value)
-            else:
-                rules[key] = value
+    for layer in (base, saved):
+        for key, value in canonical(layer or {}).items():
+            if key in rules and type(value) is type(rules[key]):
+                if isinstance(value, dict):
+                    rules[key].update(value)
+                else:
+                    rules[key] = value
     return rules
 
 

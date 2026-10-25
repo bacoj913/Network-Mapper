@@ -2,20 +2,24 @@
 
 A naming profile teaches Network Mapper how a company names its amplifiers, so that each
 amplifier on the map shows its side (stage left or stage right), the colors of the cable it
-feeds, and the label on that cable's fanout ("BRN 3&4"), read from its Dante name. Network Mapper ships with no profile and knows no company's convention:
-the profile is a file the company keeps and gives to its staff. Without one, an amplifier's
-cable colors and label can be set by hand: in the PA System View, right-click it and choose
-**Set Cable Tape…**.
+feeds, and the label on that cable's fanout ("BRN 3&4"), read from its Dante name. Network
+Mapper ships with no profile and knows no company's convention. The naming profile is the
+`naming` part of a [company profile](company-profiles.md), which the company writes with the
+Company Profile Builder and gives to its staff. Without one, an amplifier's cable colors and
+label can be set by hand: in the PA System View, right-click it and choose **Set Cable
+Tape…**.
 
 ## Importing a profile
 
-1. Choose **File → Import Naming Profile…** and select the file.
+1. Choose **File → Import Company Profile…** and select the file. A plain naming profile (only
+   the keys below) is accepted too.
 2. Turn on **View → PA System View**. Amplifiers whose names follow the convention show their
    cable colors and fanout labels at once.
 
-The profile is stored in this computer's settings. **View → Use Naming Profile** turns it off
-and on without forgetting it; **File → Remove Naming Profile** forgets it (and its key). Keep the file itself out of any shared repository: a folder named `private` in the
-Network Mapper folder is ignored by git for this purpose.
+The profile is stored in this computer's settings. **View → Use Company Profile** turns it
+off and on without forgetting it; **File → Remove Company Profile** forgets it (and its key).
+Keep the file itself out of any shared repository: a folder named `private` in the Network
+Mapper folder is ignored by git for this purpose.
 
 ## Locking a profile with a vendor key
 
@@ -26,7 +30,8 @@ encrypted, and opens only with a vendor key the company gives its staff.
 python -m dante_mapper.profilelock lock company.json company.nmprofile
 ```
 
-asks for the key (twice) and writes `company.nmprofile`. **File → Import Naming Profile…**
+asks for the key (twice) and writes `company.nmprofile` (the Company Profile Builder's
+**Save Locked…** does the same). **File → Import Company Profile…**
 then asks for the key once; the profile and key are kept in that computer's settings, so the
 key is not asked for again. A wrong key, or a file that has been changed, is refused. Keep
 the unlocked `.json` (to edit the convention) somewhere private, and lock it again after

@@ -2,8 +2,8 @@
 Vectorworks class list. Each class (primary network, secondary network, stage left, stage right,
 spares) has a color, chosen from the palette; then the second colors in signal-path order,
 the zones clockwise, which switches have a second color set by hand, what L and R in names
-mean, and what each color name looks like on screen. The naming profile (its import, use and
-removal) is here too. Export / Import share a color code between computers.
+mean, and what each color name looks like on screen. Export / Import share a color code between
+computers. The naming convention comes from the company profile (Settings → General).
 
 The color code is kept as JSON in the settings ("color_code"), over colorcode.DEFAULTS.
 """
@@ -42,7 +42,7 @@ class ColorCodePage:
 
     def __init__(self, dialog, form, saved, prefs):
         """Build the page into `form`. `saved`: the color code as stored (JSON text, or
-        ""); `prefs`: Settings' values (the PA System View and Use Naming Profile)."""
+        ""); `prefs`: Settings' values (the PA System View)."""
         from .settingsdialog import _heading, _note
         self.dialog = dialog
         try:
@@ -144,21 +144,10 @@ class ColorCodePage:
         form.addRow("", self._row(self.clear_tapes))
         self._show_tapes()
 
-        # The naming convention.
-        form.addRow(_heading("Naming Profile"))
-        self.use_profile = QCheckBox("Use naming profile")
-        self.use_profile.setChecked(bool(prefs.get("use_naming_profile", True)))
-        form.addRow("Profile", self.use_profile)
-        self.profile_note = _note("")
-        form.addRow("", self.profile_note)
-        load = QPushButton("Import Profile…")
-        load.clicked.connect(lambda: self._profile("import_profile"))
-        self.unload = QPushButton("Remove")
-        self.unload.clicked.connect(lambda: self._profile("remove_profile"))
-        form.addRow("", self._row(load, self.unload))
-        form.addRow("", _note("Reads amp names as zone, side, cable and boxes. Supplied by "
-                              "your company; a locked profile asks for its vendor key once."))
-        self._show_profile()
+        # The naming convention: part of the company profile.
+        form.addRow(_heading("Naming"))
+        form.addRow("", _note("Amp names are read with the company profile's naming "
+                              "convention (Settings → General → Company Profile)."))
 
         # The palette: what each color name looks like on screen.
         form.addRow(_heading("Palette"))
@@ -279,28 +268,6 @@ class ColorCodePage:
             main._redraw()
         self._show_tapes()
 
-    # --- the naming profile -----------------------------------------------------------------
-
-    def _profile(self, action):
-        """Import or remove the naming profile (the main window keeps it)."""
-        main = self.dialog._main()
-        if main is not None:
-            getattr(main, action)()
-        self._show_profile()
-
-    def _show_profile(self):
-        """Which naming profile is imported, and whether it is locked with a vendor key."""
-        main = self.dialog._main()
-        profile = getattr(main, "naming_profile", None) if main is not None else None
-        if profile is None:
-            self.profile_note.setText("None imported.")
-        else:
-            locked = main.settings.value("naming_profile_key", "")
-            self.profile_note.setText("%s%s" % (profile.get("name") or "Imported profile",
-                                                " (locked)" if locked else ""))
-        self.use_profile.setEnabled(profile is not None)
-        self.unload.setEnabled(profile is not None)
-
     # --- the palette ------------------------------------------------------------------------
 
     def _show_palette(self):
@@ -358,10 +325,9 @@ class ColorCodePage:
         self._show_palette()
 
     def restore(self):
-        """Restore Defaults: the AV industry color code; the view off, the profile used."""
+        """Restore Defaults: the AV industry color code; the view off."""
         self.load({})
         self.pa_view.setChecked(False)
-        self.use_profile.setChecked(True)
 
     def _export(self):
         """Export…: the color code as a JSON file, to share with other computers."""

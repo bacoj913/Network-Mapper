@@ -1,0 +1,38 @@
+{
+ "company_profile": 1,
+ "name": "Example Audio Co.",
+ "naming": {
+  "name": "Example convention",
+  "zones": {"MAIN": "Main", "SIDE": "Side", "SUB": "Sub", "SPARE": "Spare"},
+  "zone_colors": {"SIDE": "white"},
+  "left": ["L"],
+  "right": ["R"],
+  "join": "&",
+  "shapes": [
+   {"about": "A hang: MAIN.L.2.3-4 → RED 3&4",
+    "pattern": "^(?P<zone>MAIN|SIDE)\\.(?P<side>[LR])\\.(?P<cable>\\d+)\\.(?P<boxes>\\d+-\\d+)$",
+    "label": "{tape} {boxes}"},
+   {"about": "Flown subs: SUB.L.FLOWN → Flown Sub",
+    "pattern": "^(?P<zone>SUB)\\.(?P<side>[LR])\\.FLOWN$",
+    "label": "Flown Sub",
+    "tape": ["brown", "red"]},
+   {"about": "A spare: SPARE.L → Spare",
+    "pattern": "^(?P<zone>SPARE)\\.(?P<side>[LR])$",
+    "label": "Spare",
+    "spare": true}
+  ]
+ },
+ "switches": {
+  "read_community": "example-ro",
+  "write_community": "example-rw",
+  "snmp_v3": {"user": "netmapper", "auth": "SHA", "auth_password": "example-auth-pass",
+              "priv": "AES-128", "priv_password": "example-priv-pass"},
+  "switches": ["192.168.10.2"]
+ },
+ "logins": [
+  {"device": "SW-FOH-PRI", "kind": "snmpv3", "user": "foh", "password": "example-foh-pass"},
+  {"device": "192.168.10.40", "kind": "powersoft", "user": "admin", "password": "example"}
+ ],
+ "powersoft": {"user": "powersoft", "password": "example"},
+ "color_code": {"stage_left": "blue", "stage_right": "red"}
+}

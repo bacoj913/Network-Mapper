@@ -40,6 +40,14 @@
       "justMyCode": true
     },
     {
+      "name": "Company Profile Builder",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "dante_mapper.profilebuilder",
+      "cwd": "${workspaceFolder}",
+      "justMyCode": true
+    },
+    {
       "name": "Network Mapper: choose a network card",
       "type": "debugpy",
       "request": "launch",

@@ -1,0 +1,106 @@
+"""Company profiles (company.py): reading them, what they fill in, and the builder's round
+trip through a locked file."""
+
+import json
+import os
+import sys
+import unittest
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+
+from dante_mapper import colorcode, company, engine, logins, profilelock  # noqa: E402
+
+EXAMPLE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "docs",
+                       "example-company-profile.json")
+
+
+def example():
+    with open(EXAMPLE, encoding="utf-8") as f:
+        return f.read()
+
+
+class LoadTest(unittest.TestCase):
+
+    def test_example(self):
+        """The documented example loads, and its naming reads an amplifier name."""
+        profile = company.load(example())
+        self.assertEqual(profile["name"], "Example Audio Co.")
+        read = colorcode.amp_label("SIDE.L.2.3-4", profile["naming"])
+        self.assertEqual((read["label"], read["tape"]), ("RED/WHT 3&4", ["red", "white"]))
+        self.assertEqual(company.summary(profile), "naming, SNMPv3, SNMP communities, 1 switch, "
+                         "2 device logins, Powersoft login, PA Mode")
+
+    def test_plain_naming_profile(self):
+        """A plain naming profile is a company profile with naming only."""
+        naming = json.loads(example())["naming"]
+        profile = company.load(json.dumps(naming))
+        self.assertEqual(profile["name"], "Example convention")
+        self.assertIsNotNone(profile["naming"])
+        self.assertEqual(company.summary(profile), "naming")
+
+    def test_problems(self):
+        data = json.loads(example())
+        data["switches"]["snmp_v3"]["auth"] = "SHA-1"
+        data["logins"].append({"device": "AMP", "kind": "telnet"})
+        problems = company.check(data)
+        self.assertEqual(len(problems), 2)
+        with self.assertRaises(ValueError):
+            company.load(json.dumps(data))
+        with self.assertRaises(ValueError):
+            company.load('{"something": "else"}')
+
+    def test_locked_round_trip(self):
+        """Locked with a vendor key, as the builder's Save Locked… writes it."""
+        text = json.dumps(company.clean(company.parse(example())))
+        locked = profilelock.lock(text, "L4M5T-EXAMPLE", iterations=1000)
+        self.assertNotIn("example-auth-pass", locked)
+        self.assertEqual(company.load(profilelock.unlock(locked, "L4M5T-EXAMPLE"))["name"],
+                         "Example Audio Co.")
+
+    def test_clean(self):
+        """Empty values are left out of a saved profile."""
+        data = company.template()
+        data["name"] = "X"
+        self.assertEqual(company.clean(data), {"company_profile": 1, "name": "X"})
+
+
+class ApplyTest(unittest.TestCase):
+    """What a company profile fills in: only what the user has not set."""
+
+    def setUp(self):
+        self.profile = company.load(example())
+
+    def test_fills_defaults(self):
+        options = company.apply_options(dict(engine.DEFAULTS), self.profile)
+        self.assertEqual((options["read_community"], options["write_community"]),
+                         ("example-ro", "example-rw"))
+        self.assertEqual(options["snmp_v3"]["user"], "netmapper")
+        self.assertEqual(options["switches"], ["192.168.10.2"])
+        self.assertEqual([x["device"] for x in options["logins"]],
+                         ["SW-FOH-PRI", "192.168.10.40"])
+
+    def test_user_first(self):
+        own = dict(engine.DEFAULTS, read_community="mine", snmp_v3={"user": "me"},
+                   unica_user="tech", unica_password="pw",
+                   logins=[{"device": "SW-FOH-PRI", "kind": "snmpv3", "user": "me"}])
+        options = company.apply_options(own, self.profile)
+        self.assertEqual(options["read_community"], "mine")
+        self.assertEqual(options["snmp_v3"], {"user": "me"})
+        self.assertEqual(options["unica_user"], "tech")
+        self.assertEqual(options["logins"][0]["user"], "me")  # found first by logins.find
+        resolved = logins.resolve(options["logins"], {"switches": [
+            {"name": "SW-FOH-PRI", "ip": "10.0.0.2"}], "devices": []})
+        self.assertEqual(logins.find(resolved, "snmpv3", "10.0.0.2")["user"], "me")
+
+    def test_no_profile(self):
+        self.assertEqual(company.apply_options({"a": 1}, None), {"a": 1})
+
+    def test_color_code_layer(self):
+        """PA Mode: the defaults, then the company's, then this computer's settings."""
+        rules = colorcode.merged({"stage_left": "green"}, {"stage_left": "violet",
+                                                           "spare": "white"})
+        self.assertEqual((rules["stage_left"], rules["spare"]), ("green", "white"))
+
+
+if __name__ == "__main__":
+    unittest.main()

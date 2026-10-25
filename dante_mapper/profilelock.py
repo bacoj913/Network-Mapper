@@ -1,11 +1,12 @@
-"""Naming profiles locked with a vendor key: the profile encrypted, so that the file alone
-reveals nothing of a company's convention and opens only with the key.
+"""Company profiles (and plain naming profiles) locked with a vendor key: the profile
+encrypted, so that the file alone reveals nothing of a company's convention or logins and
+opens only with the key.
 
     python -m dante_mapper.profilelock lock company.json company.nmprofile
 
-asks for the key twice and writes the locked file. In the application, File → Import Naming
-Profile… asks for the key once; the profile and its key are then kept in that computer's
-settings.
+asks for the key twice and writes the locked file (the Company Profile Builder's Save
+Locked… does the same). In the application, File → Import Company Profile… asks for the key
+once; the profile and its key are then kept in that computer's settings.
 
 The file is JSON: {"network_mapper_profile": 2, "kdf", "iterations", "salt", "nonce",
 "data"} (the binary fields in base64). The key is stretched with PBKDF2-HMAC-SHA256 into a
@@ -33,7 +34,7 @@ def _aes(key, salt, iterations):
         from cryptography.hazmat.primitives.ciphers.aead import AESGCM
         from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
     except ImportError:
-        raise ValueError("Locked naming profiles need the cryptography package: "
+        raise ValueError("Locked profiles need the cryptography package: "
                          "pip install -r requirements.txt") from None
     kdf = PBKDF2HMAC(algorithm=hashes.SHA256(), length=32, salt=salt, iterations=iterations)
     return AESGCM(kdf.derive(key.encode("utf-8")))
@@ -71,7 +72,7 @@ def unlock(text, key):
         salt, nonce, data = (base64.b64decode(box[k]) for k in ("salt", "nonce", "data"))
         iterations = int(box["iterations"])
     except (ValueError, KeyError, TypeError, AttributeError):
-        raise ValueError("Not a locked naming profile") from None
+        raise ValueError("Not a locked profile") from None
     from cryptography.exceptions import InvalidTag
     try:
         plain = _aes(key or "", salt, iterations).decrypt(nonce, data, CONTEXT)
@@ -90,15 +91,19 @@ def main(argv=None):
         return 2
     with open(args[1], encoding="utf-8") as f:
         text = f.read()
-    from . import colorcode
-    colorcode.load_profile(text)  # refuse a file that is not a profile
+    from . import company
+    try:
+        company.load(text)  # refuse a file that is not a profile
+    except ValueError as err:
+        print(err)
+        return 1
     key = getpass.getpass("Vendor key: ")
     if key != getpass.getpass("Vendor key again: "):
         print("The keys differ.")
         return 1
     with open(args[2], "w", encoding="utf-8") as f:
         f.write(lock(text, key))
-    print("Wrote %s. Import it with File → Import Naming Profile…, with this key." % args[2])
+    print("Wrote %s. Import it with File → Import Company Profile…, with this key." % args[2])
     return 0
 
 

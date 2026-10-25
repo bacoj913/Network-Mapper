@@ -3,6 +3,7 @@ __pycache__/
 .ruff_cache/
 *.json
 !.vscode/*.json
+!docs/example-company-profile.json
 build/
 dist/
 .venv/

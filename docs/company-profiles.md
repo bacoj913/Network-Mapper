@@ -1,0 +1,106 @@
+# Company profiles
+
+A company profile is one file that sets up Network Mapper for a company's staff:
+
+- the **naming convention** for amplifiers (see [naming-profiles.md](naming-profiles.md)),
+- the **switch logins**: SNMP read and write communities, the SNMPv3 user, switches to read,
+- **logins for particular devices**: Powersoft amplifiers, SNMPv2c and SNMPv3 switches,
+- the default **Powersoft login**,
+- the company's **PA Mode** settings (colors, zones, PA System View options).
+
+Network Mapper ships with no profile. A company writes its profile with the Company Profile
+Builder, locks it with a vendor key, and gives the locked file and the key to its staff.
+
+## Using a profile
+
+1. Choose **File → Import Company Profile…** (or **Settings → General → Company Profile →
+   Import…**) and select the file. A locked file asks for the vendor key once.
+2. The profile is kept in this computer's settings, with its key. **View → Use Company
+   Profile** turns it off and on without forgetting it. **File → Remove Company Profile**
+   forgets it and its key.
+
+What the profile fills in, when it is in use:
+
+| Setting | Used when |
+|---|---|
+| Read community, write community | Settings still has the default (public, private) |
+| SNMPv3 user | Settings → Switches has no SNMPv3 user |
+| Powersoft login | Settings → Device Logins still has the default login |
+| Additional switches | Always, added to the user's list |
+| Per-device logins | Always, after the user's own (a user's login for the same device wins) |
+| PA Mode | Always, under the user's own PA Mode settings |
+
+The profile's passwords are not shown in Settings, and are not written to maps, exports or
+the Log. A map keeps only the SNMPv3 user name a switch was read with.
+
+A plain naming profile (from earlier versions) is still accepted: it is a company profile with
+naming only.
+
+## The Company Profile Builder
+
+Open it with **File → Company Profile Builder…**, **Settings → General → Profile Builder…**,
+the VS Code launch entry "Company Profile Builder", or:
+
+```
+python -m dante_mapper.profilebuilder
+```
+
+| Tab | What it holds |
+|---|---|
+| Company | The profile's name, what it contains, and any problems |
+| Naming | Name shapes (pattern, label, cable colors, spare), zones and their added colors, side codes, how L and R are read, the box join, and a test field: enter an amplifier name to see its label, cable colors, side and zone |
+| Switches | Read and write communities, additional switches, the SNMPv3 user (authentication and privacy protocols and passwords) |
+| Logins | The default Powersoft login, and logins for particular devices (by name or IP address) |
+| PA Mode | Take this computer's PA Mode settings, import a color code exported from Settings → PA Mode, or clear it |
+
+**Save…** writes plain JSON, to keep and edit. Keep it private: it holds passwords.
+**Save Locked…** asks for the vendor key twice and writes a `.nmprofile` file encrypted with
+AES-256-GCM (the key is stretched with PBKDF2-SHA256). The locked file opens only with the
+key; a lost key cannot be recovered. **Open…** opens either kind.
+
+From the command line, a JSON profile can also be locked with:
+
+```
+python -m dante_mapper.profilelock lock company.json company.nmprofile
+```
+
+## The file
+
+A company profile is JSON. [example-company-profile.json](example-company-profile.json) is a
+complete, made-up example:
+
+```json
+{
+ "company_profile": 1,
+ "name": "Example Audio Co.",
+ "naming": {"name": "Example convention", "shapes": ["..."], "zones": {"MAIN": "Main"}},
+ "switches": {
+  "read_community": "example-ro",
+  "write_community": "example-rw",
+  "snmp_v3": {"user": "netmapper", "auth": "SHA", "auth_password": "example-auth-pass",
+              "priv": "AES-128", "priv_password": "example-priv-pass"},
+  "switches": ["192.168.10.2"]
+ },
+ "logins": [
+  {"device": "SW-FOH-PRI", "kind": "snmpv3", "user": "foh", "password": "example-foh-pass"},
+  {"device": "192.168.10.40", "kind": "powersoft", "user": "admin", "password": "example"}
+ ],
+ "powersoft": {"user": "powersoft", "password": "example"},
+ "color_code": {"stage_left": "blue", "stage_right": "red"}
+}
+```
+
+| Key | Meaning |
+|---|---|
+| `company_profile` | The format version: 1 |
+| `name` | The profile's name, shown in Settings and the View menu |
+| `naming` | The naming convention, as in [naming-profiles.md](naming-profiles.md) |
+| `switches.read_community`, `write_community` | SNMPv2c communities |
+| `switches.snmp_v3` | `user`; `auth`: MD5, SHA, SHA-224, SHA-256, SHA-384 or SHA-512 (or none); `auth_password`; `priv`: DES or AES-128 (or none); `priv_password` (empty: the auth password) |
+| `switches.switches` | Switches to read that are not found automatically: `IP` or `IP@community` |
+| `logins` | `device` (name or IP address), `kind` (`powersoft`, `snmp`, `snmpv3`), `user`, `password`, and for `snmpv3` `priv_password`. An SNMPv3 login uses the protocols of `switches.snmp_v3` (SHA and AES-128 if none) |
+| `powersoft` | The default Powersoft amplifier login: `user`, `password` |
+| `color_code` | PA Mode settings, as written by Settings → PA Mode → Export… |
+
+Keep company profiles out of any shared repository. A folder named `private` in the Network
+Mapper folder is ignored by git for this purpose.

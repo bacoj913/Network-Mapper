@@ -51,7 +51,10 @@ the one-time Milan / AVB access setup on a Mac (see
 | `switchconfig.py` | A switch's configuration and health over SNMP: VLANs, trunks, LAGs, PoE, sensors, statistics, Netgear IGMP |
 | `cable.py` | Cable lengths and faults from a switch's cable tester (Netgear FASTPATH) |
 | `unica.py` | Powersoft Unica discovery, standby state and blink |
-| `logins.py` | Device logins (**Settings → Device Logins**): Powersoft users and passwords, switches' SNMP communities |
+| `logins.py` | Device logins (**Settings → Device Logins**): Powersoft users and passwords, switches' SNMP communities and SNMPv3 users |
+| `company.py` | Company profiles: naming, switch logins, device logins and PA Mode settings, filled in under the user's own (see [company-profiles.md](company-profiles.md)) |
+| `profilelock.py` | Locking a profile with a vendor key (AES-256-GCM, PBKDF2-SHA256) |
+| `profilebuilder.py` | `python -m dante_mapper.profilebuilder`: the Company Profile Builder on its own (the window is `gui/profilebuilder.py`) |
 | `routes.py` | Routing changes: plan, send and apply a Dante subscription or an AVB / Milan connection |
 | `monitor.py` | Monitoring between scans: Dante heartbeats, PTP, AVB ADP and ACMP, switch traffic, reported as events |
 | `eventlog.py` | The Log: the changes from one scan to the next, as entries |
@@ -80,6 +83,7 @@ the one-time Milan / AVB access setup on a Mac (see
 | `errorswindow.py` | The Errors window |
 | `toolswindow.py` | The Network Tools results window |
 | `settingsdialog.py` | Settings, one page each (`PAGES`), and the defaults (`PREFS`) |
+| `profilebuilder.py` | The Company Profile Builder window: Company, Naming (with a name test), Switches, Logins and PA Mode tabs; Save, Save Locked |
 | `offlinedialogs.py` | Offline mode's dialogs: adding a virtual device, comparing with the network |
 | `bridgewindow.py` | The Dante ↔ Milan bridge window (Beta) |
 | `widgets.py` | Small shared components: the bar above a page, the segmented control, empty states |
