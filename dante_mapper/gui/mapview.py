@@ -76,7 +76,7 @@ class HubItem(QGraphicsItem):
             if not hub.devices and used == 0:
                 self.subtitle = data.get("ip", "")
         self.gm = bool(data.get("gptp_grandmaster"))
-        # PA System view: its color code {"tape": [colors], "side", "side_color", "text"}.
+        # PA Mode: its color code {"tape": [colors], "side", "side_color", "text"}.
         self.pa = None
         self.setToolTip(self._tooltip(data))
         self.setAcceptHoverEvents(True)
@@ -296,7 +296,7 @@ class RowItem(QGraphicsItem):
         self.ping = None  # ("0.4 ms", None / "warning" / "error"): Map Overlays → Ping Times
         self.control = False  # on a control / management VLAN (its CTL tag)
         self.cable = None  # cable_text(...), when Cable Lengths is on
-        # PA System view: {"tape": [colors], "label", "hand", "spare_color"} (an
+        # PA Mode: {"tape": [colors], "label", "hand", "spare_color"} (an
         # amplifier's cable colors and fanout label, either may be missing); None otherwise.
         self.pa = None
         self.setZValue(3)
@@ -453,7 +453,7 @@ class RowItem(QGraphicsItem):
             p.fillRect(r.adjusted(1, 0, -1, 0), c["row_related"])
         elif self.hover:
             p.fillRect(r.adjusted(1, 0, -1, 0), c["row_hover"])
-        # Kind stripe; in the PA System view, a wider one down the row's edge: an amplifier's
+        # Kind stripe; in PA Mode, a wider one down the row's edge: an amplifier's
         # cable colors (split top to bottom), else its kind's color (gray for an amplifier
         # with no cable colors).
         if self.pa is not None:
@@ -670,7 +670,7 @@ class MapScene(QGraphicsScene):
                    aspect=L.TARGET_ASPECT, moved=None, pa=None):
         """Redraw the whole map: lay it out for a window of shape `aspect` and add its lines,
         nodes, device rows and (with `show_labels`) link labels. `moved`: {switch id: (dx, dy)},
-        the switches dragged on the map (layout.apply_moves). `pa`: the PA System view,
+        the switches dragged on the map (layout.apply_moves). `pa`: PA Mode,
         {"switches": {switch id: its color code}, "amps": {device id: its tape and label}}
         (see the window's _pa_codes); None for the ordinary map."""
         self.clear()

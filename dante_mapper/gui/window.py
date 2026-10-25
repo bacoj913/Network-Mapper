@@ -643,9 +643,9 @@ class MainWindow(QMainWindow):
         self.act_find = a("Find Device…", self.find, QKeySequence.Find)
         self.act_zoom_in = a("Zoom In", lambda: self.view.zoom(1.25), QKeySequence.ZoomIn)
         self.act_zoom_out = a("Zoom Out", lambda: self.view.zoom(0.8), QKeySequence.ZoomOut)
-        # PA System View: the map laid out as a PA seen from FOH, in the AV color code
+        # PA Mode: the map laid out as a PA seen from FOH, in the AV color code
         # (switches' cable tape and side tags; amplifiers' cable colors and fanout labels).
-        self.act_pa = a("PA System View", self._redraw, "Ctrl+Shift+P", checkable=True,
+        self.act_pa = a("PA Mode", self._redraw, "Ctrl+Shift+P", checkable=True,
                         checked=self.settings.value("pa_view", False, type=bool))
         # Use Company Profile: the imported profile on or off, kept loaded (with its key).
         self.act_use_profile = a("Use Company Profile", self._use_profile_toggled,
@@ -1645,7 +1645,7 @@ class MainWindow(QMainWindow):
         if self.selected:
             self._highlight()
 
-    # -- PA System View: the color code ------------------------------------------------------
+    # -- PA Mode: the color code ------------------------------------------------------
 
     def color_rules(self):
         """The color code's rules: the defaults, with what Settings has saved over them."""
@@ -1758,7 +1758,7 @@ class MainWindow(QMainWindow):
         return saved
 
     def _pa_codes(self):
-        """The PA System view's color code for the map: {"switches": {switch id: {"tape":
+        """PA Mode's color code for the map: {"switches": {switch id: {"tape":
         [colors], "side", "side_color", "text"}}, "amps": {device id: {"tape", "label",
         "hand", "spare_color"}}}, the colors as drawn (hex). An amplifier's comes from the
         colors set by hand, else its name read with the naming profile."""
@@ -3851,7 +3851,7 @@ class MainWindow(QMainWindow):
                 space["use_naming_profile"] != self.act_use_profile.isChecked():
             self.act_use_profile.setChecked(space["use_naming_profile"])
             self._use_profile_toggled()
-        # The PA System View: as the workspace says (the built-in ones without it: off).
+        # PA Mode: as the workspace says (the built-in ones without it: off).
         if bool(space.get("pa_view")) != self.act_pa.isChecked():
             self.act_pa.setChecked(bool(space.get("pa_view")))
             if self.model:

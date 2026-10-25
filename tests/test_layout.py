@@ -288,7 +288,7 @@ class AppWindowTest(unittest.TestCase):
 
 
 class PaSystemLayoutTest(unittest.TestCase):
-    """The PA System view: FOH on top, stage right left and stage left right, the cross-stage
+    """PA Mode: FOH on top, stage right left and stage left right, the cross-stage
     rack beside the one feeding it, and devices listed again under their secondary switch."""
 
     def test_end_stage(self):
@@ -333,7 +333,7 @@ class RoundedCornersTest(unittest.TestCase):
     """layout.join_corners: every right-angle corner belongs to one line, so it is rounded."""
 
     def test_no_square_corners(self):
-        """The tree, the PA System View and a dragged switch: no square corner is left, the
+        """The tree, PA Mode and a dragged switch: no square corner is left, the
         lines come back one for one, and with square corners chosen nothing changes."""
         model = topology.build(demo.raw())
         pa = topology.network_model(topology.build(demo.raw_for("pa")), "primary")

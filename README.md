@@ -218,7 +218,7 @@ Details**, or the Map Only workspace), the selection is shown in a small Details
 - **Audio Devices Only** (toolbar, View menu, ⇧⌘A (macOS) / Ctrl+Shift+A (Windows)) shows only
   the audio devices and the network's own equipment (routers, access points, switches). It
   hides computers, printers, phones and other devices on the map, in Devices and in Find.
-- **PA System View** (View menu, ⇧⌘P (macOS) / Ctrl+Shift+P (Windows)) lays the map out as a
+- **PA Mode** (View menu, ⇧⌘P (macOS) / Ctrl+Shift+P (Windows)) lays the map out as a
   PA seen from FOH, in the AV industry color code. FOH or the drive rack is at the top, stage
   right on the left and stage left on the right. An amp rack fed across the stage sits beside
   the rack that feeds it. Each switch header shows its cable tape and side tag. The first color
@@ -268,12 +268,12 @@ The **Workspace** menu (or **Settings → Workspace**) offers the following:
 - **Default**: both side panels.
 - **Map Only**: no side panels.
 - **Troubleshooting**: both panels, on the Devices page.
-- **PA System**: both panels, the map in the PA System View, both networks shown.
+- **PA System**: both panels, the map in PA Mode, both networks shown.
 - **Your own**: **Save Workspace…** stores which panels are shown and their sizes, the page,
-  Primary / Secondary / Both, the filters, the PA System View and whether the company
+  Primary / Secondary / Both, the filters, PA Mode and whether the company
   profile is used.
 
-**Settings → PA Mode** holds the PA System settings: the PA System View and its style
+**Settings → PA Mode** holds the PA Mode settings: on or off, its style
 (cable tape, or split header), each class's color (primary, secondary, stage left, stage
 right, spares, amplifiers with no cable color), the second colors in signal-path order, the
 zones, what L and R in names mean, second colors set by hand for particular switches (for
@@ -281,7 +281,7 @@ example, a delay rack), the amplifier rows (the "Boxes not set" placeholder, lis
 secondary switch too), the palette, and Import… / Export… of the whole color code. A company
 profile's PA Mode settings sit under these. The company profile (with its naming convention)
 is in **Settings → General**; it and its vendor key belong to the computer. Saved workspaces
-keep whether the PA System View is on and the profile is used.
+keep whether PA Mode is on and the profile is used.
 
 The Details panel opens automatically when you select an item.
 
@@ -707,7 +707,7 @@ page for each area:
 | **Appearance** | Dark theme, Vibrant colors, Color-blind mode, text size, flashing lights on or off, tooltip delay |
 | **Workspace** | Select a workspace, save the current layout as a workspace, delete your own workspaces |
 | **Map** | Link labels, Audio Devices Only, the network shown, card width |
-| **PA Mode** | The PA System View: its style, the color of each class, signal-path and zone colors, switches' second colors, amplifier rows, the palette |
+| **PA Mode** | On or off, its style, the color of each class, signal-path and zone colors, switches' second colors, amplifier rows, the palette |
 | **Scan** | The network card and the secondary network's card; the listening duration; AVB / Milan; probing every address on the subnet; querying Powersoft amplifiers for their on or standby state (read only) |
 | **Switches** | **Find switches and other network equipment automatically** (on by default), the **Read community** used to find them, **Additional switches** for any switch that is not found automatically, and the **SNMPv3** user (authentication and privacy) |
 | **Device Logins** | The user and password for Powersoft amplifiers; logins for specific devices (by name or IP address): Powersoft, Switch (SNMPv2c), Switch (SNMPv3) |
@@ -868,7 +868,7 @@ for handover or to keep with a show file:
 | Zoom to Fit | ⌘0 | Ctrl+0 |
 | Zoom in / out | ⌘+ / ⌘− | Ctrl++ / Ctrl+− |
 | Audio Devices Only | ⇧⌘A | Ctrl+Shift+A |
-| PA System View | ⇧⌘P | Ctrl+Shift+P |
+| PA Mode | ⇧⌘P | Ctrl+Shift+P |
 | ISP node | ⇧⌘I | Ctrl+Shift+I |
 | Sidebar | ⌃⌘S | Ctrl+Alt+S |
 | Errors window | ⇧⌘E | Ctrl+Shift+E |

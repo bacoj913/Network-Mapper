@@ -3,7 +3,7 @@
 ## Writing (interface text, docs, comments, commit messages)
 
 - Use simple, technical wording: short sentences, the plain name for each thing, no filler
-  ("Show PA System View", not "Show the PA System View (the map as a PA seen from FOH)").
+  ("Use PA Mode", not "Use PA Mode (the map laid out as a PA seen from FOH)").
 - Use the terms an audio and network engineer uses: switch, port, link, VLAN, SNMP community,
   stage left / stage right, amp rack, cable tape, fanout, primary / secondary network,
   "Secondary link down", "Redundancy lost".

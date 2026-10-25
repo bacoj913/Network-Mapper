@@ -216,7 +216,7 @@ class BuilderWindow(QMainWindow):
         form.addRow("", _buttons(("Use This Computer's", self._pa_from_settings),
                                  ("Import Color Code…", self._pa_from_file),
                                  ("Clear", lambda: self._set_pa({}))))
-        form.addRow("", _note("The company's colors, zones and PA System View options. Each "
+        form.addRow("", _note("The company's colors, zones and PA Mode options. Each "
                               "user's own PA Mode settings come first."))
 
     # --- table rows -----------------------------------------------------------------------

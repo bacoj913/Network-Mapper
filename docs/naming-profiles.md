@@ -6,14 +6,14 @@ feeds, and the label on that cable's fanout ("BRN 3&4"), read from its Dante nam
 Mapper ships with no profile and knows no company's convention. The naming profile is the
 `naming` part of a [company profile](company-profiles.md), which the company writes with the
 Company Profile Builder and gives to its staff. Without one, an amplifier's cable colors and
-label can be set by hand: in the PA System View, right-click it and choose **Set Cable
+label can be set by hand: in PA Mode, right-click it and choose **Set Cable
 Tape…**.
 
 ## Importing a profile
 
 1. Choose **File → Import Company Profile…** and select the file. A plain naming profile (only
    the keys below) is accepted too.
-2. Turn on **View → PA System View**. Amplifiers whose names follow the convention show their
+2. Turn on **View → PA Mode**. Amplifiers whose names follow the convention show their
    cable colors and fanout labels at once.
 
 The profile is stored in this computer's settings. **View → Use Company Profile** turns it

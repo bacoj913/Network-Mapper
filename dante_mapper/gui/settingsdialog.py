@@ -6,7 +6,7 @@ The pages, in groups: the application, what the map shows, the network, then the
     Appearance     theme, colors, color-blind mode, text size, flashing lights and tooltips
     Workspace      the panels and page shown: choose one, save the current one, delete your own
     Map            link labels, Audio Devices Only and the network shown
-    PA Mode        the PA System View: its AV color code, like a Vectorworks class list, and
+    PA Mode        the PA layout and its AV color code, like a Vectorworks class list, and
                    the palette
     Scan           the network cards used, the listening time and what to look for
     Switches       discovery of managed switches (SNMP), switches to read that are not found, and
@@ -520,8 +520,8 @@ class SettingsDialog(QDialog):
         form.addRow("", self.workspace_note)
         form.addRow("", row)
         self._fill_workspaces(self.prefs.get("workspace") or "Default")
-        form.addRow("", _note("Saved workspaces also store PA System View and Use Naming "
-                              "Profile (Settings → PA Mode)."))
+        form.addRow("", _note("Saved workspaces also store PA Mode and Use Company "
+                              "Profile."))
 
     def _pa_mode(self, form):
         """The PA Mode page (colorpage.py)."""
@@ -608,10 +608,10 @@ class SettingsDialog(QDialog):
                  "Map Only": "The map without side panels; the Details panel opens in its own "
                              "window.",
                  "Troubleshooting": "The sidebar and the Details panel, on the Devices page.",
-                 "PA System": "The map in the PA System View, both networks shown."}
+                 "PA System": "The map in PA Mode, both networks shown."}
         self.workspace_note.setText(notes.get(name, "Your own workspace: its panels and their "
                                               "sizes, the page, the network shown, the "
-                                              "filters and the PA System View."))
+                                              "filters and PA Mode."))
         self.delete_workspace.setEnabled(name not in self.builtin_workspaces)
 
     def workspace_chosen(self):

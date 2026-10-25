@@ -1,4 +1,4 @@
-"""Settings → PA Mode: the PA System View and the AV color code it uses, set like a
+"""Settings → PA Mode: the PA layout and the AV color code it uses, set like a
 Vectorworks class list. Each class (primary network, secondary network, stage left, stage right,
 spares) has a color, chosen from the palette; then the second colors in signal-path order,
 the zones clockwise, which switches have a second color set by hand, what L and R in names
@@ -42,7 +42,7 @@ class ColorCodePage:
 
     def __init__(self, dialog, form, saved, prefs):
         """Build the page into `form`. `saved`: the color code as stored (JSON text, or
-        ""); `prefs`: Settings' values (the PA System View)."""
+        ""); `prefs`: Settings' values (PA Mode)."""
         from .settingsdialog import _heading, _note
         self.dialog = dialog
         try:
@@ -53,7 +53,7 @@ class ColorCodePage:
         self.style = stored.get("style", "tape") if isinstance(stored, dict) else "tape"
         self.combos = []  # every color pop-up menu, refilled when the palette changes
 
-        self.pa_view = QCheckBox("Show PA System View")
+        self.pa_view = QCheckBox("Use PA Mode")
         self.pa_view.setStatusTip("View menu, ⇧⌘P")
         self.pa_view.setToolTip("Map laid out from FOH, in the AV color code")
         self.pa_view.setChecked(bool(prefs.get("pa_view")))

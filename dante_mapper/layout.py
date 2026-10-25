@@ -23,7 +23,7 @@ the others start new trees, also in rows.
 build() tries a range of row widths and keeps the layout whose shape best fits the window;
 check() lists any drawing problems (overlaps, lines through nodes) for the tests.
 
-The PA System view (build(pa=True)) lays out a PA as seen from FOH: the tree rooted at the
+PA Mode (build(pa=True)) lays out a PA as seen from FOH: the tree rooted at the
 FOH or drive rack, switches on stage right to the left and stage left to the right, and an
 amp rack across the stage from the one it is fed by beside it, joined by the cross-stage
 link straight across between their headers:
@@ -192,7 +192,7 @@ def build(model, show_other=True, aspect=TARGET_ASPECT, moved=None, pa=False, ta
           copies=()):
     """Lay out a map model (topology.build output), in a shape near `aspect` (width : height:
     the window's, so the map fills it). `moved`: {hub id: (dx, dy)}, switches dragged on the
-    map (see apply_moves). `pa`: the PA System view (see the module's docstring); `tall`:
+    map (see apply_moves). `pa`: PA Mode (see the module's docstring); `tall`:
     the ids of devices whose rows have a second line; `copies`: [(device id, switch id,
     missing)], a device listed again under another switch (PA System, both networks: under
     its secondary switch too, or grayed as missing from it). A copy's row is keyed

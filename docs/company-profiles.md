@@ -6,7 +6,7 @@ A company profile is one file that sets up Network Mapper for a company's staff:
 - the **switch logins**: SNMP read and write communities, the SNMPv3 user, switches to read,
 - **logins for particular devices**: Powersoft amplifiers, SNMPv2c and SNMPv3 switches,
 - the default **Powersoft login**,
-- the company's **PA Mode** settings (colors, zones, PA System View options).
+- the company's **PA Mode** settings (colors, zones, PA Mode options).
 
 Network Mapper ships with no profile. A company writes its profile with the Company Profile
 Builder, locks it with a vendor key, and gives the locked file and the key to its staff.
