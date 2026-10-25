@@ -1753,8 +1753,10 @@ class MainWindow(QMainWindow):
             if d["kind"] not in topology.AUDIO_KINDS:
                 continue
             if d["kind"] == "amplifier" or (d.get("role") or "").lower() == "amplifier":
-                # No cable colours yet: a grey stripe, and a place for its label.
-                amps[d["id"]] = {"amp": True, "placeholder": True}
+                # No cable colours yet: the no-tape stripe, and (if wanted) a place for its
+                # label.
+                amps[d["id"]] = {"amp": True, "tape": [hex_of(rules["no_tape"])],
+                                 "placeholder": bool(rules["placeholder"])}
             hand = next((by_hand[m] for m in d.get("macs") or [] if m in by_hand), None)
             if hand:
                 amps[d["id"]] = {"tape": [hex_of(c) for c in hand.get("tape") or []],
@@ -1769,7 +1771,13 @@ class MainWindow(QMainWindow):
                                  "label": read["label"], "hand": False,
                                  "spare_color": hex_of(read["spare_color"])
                                  if read["spare_color"] else None, "amp": True}
-        return {"switches": switches, "amps": amps, "copies": self._pa_copies()}
+        try:
+            style = json.loads(self.settings.value("colour_code", "") or "{}").get("style")
+        except (ValueError, AttributeError):
+            style = None
+        return {"switches": switches, "amps": amps,
+                "copies": self._pa_copies() if rules["secondary_rows"] else [],
+                "style": style or "tape"}
 
     def _pa_copies(self):
         """PA System, both networks: each device on both is listed under its secondary switch
@@ -3445,7 +3453,8 @@ class MainWindow(QMainWindow):
                  "audio_only": "audio_only", "show_internet": "show_internet",
                  "link_labels": "show_link_labels",
                  "network_view": "network_view", "workspace": "workspace",
-                 "pa_view": "pa_view", "use_naming_profile": "use_naming_profile"}
+                 "pa_view": "pa_view", "use_naming_profile": "use_naming_profile",
+                 "colour_code": "colour_code"}
         for key, default in settingsdialog.PREFS.items():
             name = older.get(key, "pref_" + key)
             value = self.settings.value(name)
@@ -3518,6 +3527,10 @@ class MainWindow(QMainWindow):
         if self.act_internet.isChecked() != bool(p["show_internet"]):
             self.act_internet.setChecked(bool(p["show_internet"]))
             self._internet_toggled()
+        if (self.settings.value("colour_code", "") or "") != p["colour_code"]:
+            self.settings.setValue("colour_code", p["colour_code"])
+            if self.model and self.act_pa.isChecked():
+                self._redraw()
         if self.act_use_profile.isChecked() != bool(p["use_naming_profile"]):
             self.act_use_profile.setChecked(bool(p["use_naming_profile"]))
             self._use_profile_toggled()
@@ -3556,7 +3569,10 @@ class MainWindow(QMainWindow):
                  link_labels=self.act_labels.isChecked(), audio_only=self.act_audio.isChecked(),
                  show_internet=self.act_internet.isChecked(),
                  network_view=self.network_view,
-                 workspace=self.settings.value("workspace", "Default"))
+                 workspace=self.settings.value("workspace", "Default"),
+                 pa_view=self.act_pa.isChecked(),
+                 use_naming_profile=self.act_use_profile.isChecked(),
+                 colour_code=self.settings.value("colour_code", "") or "")
         return p
 
     def edit_settings(self, page="General"):

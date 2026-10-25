@@ -269,9 +269,14 @@ The **Workspace** menu (or **Settings → Workspace**) offers the following:
   Primary / Secondary / Both, the filters, the PA System View and whether the naming profile
   is used.
 
-**Settings → Workspace** also holds the PA System settings: the PA System View, whether the
-naming profile is used, and the profile itself (Import…, Remove). The profile and its vendor
-key belong to the computer, not to a workspace.
+**Settings → Colour Code** holds the PA System settings: the PA System View and its style
+(cable tape, or split header), each class's colour (primary, secondary, stage left, stage
+right, spares, amplifiers with no cable colour), the second colours in signal-path order, the
+zones, what L and R in names mean, second colours set by hand for particular switches (a delay
+rack, say), the amplifier rows (the "Boxes not set" placeholder, listing devices under their
+secondary switch too), the naming profile (use, import, remove), the palette, and Import… /
+Export… of the whole colour code. The profile and its vendor key belong to the computer;
+saved workspaces keep whether the PA System View is on and the profile is used.
 
 The Details panel opens automatically when you select an item.
 
@@ -699,6 +704,7 @@ page for each area:
 | **Device Logins** | The user and password for Powersoft amplifiers; logins for specific devices (by name or IP address) |
 | **Appearance** | Dark theme, Vibrant colours, Colour-blind mode, text size, flashing lights on or off, tooltip delay |
 | **Map** | Link labels, Audio Devices Only, the network shown, card width |
+| **Colour Code** | The PA System View: its style, the colour of each class, signal-path and zone colours, switches' second colours, amplifier rows, the naming profile, the palette |
 | **Errors & Log** | Keeping devices that went offline in Errors; notes (blue) in the Errors list; the number of Log entries to keep |
 | **Workspace** | Select a workspace, save the current layout as a workspace, delete your own workspaces |
 | **Beta** | Each beta feature, turned on individually (see [Beta features](#beta-features)) |

@@ -7,9 +7,10 @@
                    defaults, and logins for particular devices
     Appearance     theme, colours, colour-blind mode, text size, flashing lights and tooltips
     Map            link labels, Audio Devices Only and the network shown
+    Colour Code    the PA System View's AV colour code, like a Vectorworks class list, and the
+                   naming profile (import, use, remove)
     Errors & Log   offline devices, notes in the Errors list and the length of the Log
-    Workspace      the panels and page shown: choose one, save the current one, delete your own;
-                   the PA System View and the naming profile (import, use, remove)
+    Workspace      the panels and page shown: choose one, save the current one, delete your own
     Beta           features still in testing, each enabled separately: routing changes, cable
                    tests and the Dante ↔ Milan bridge
 
@@ -17,6 +18,8 @@ Every feature that changes a device (a Dante subscription, a Milan / AVB connect
 cable test, the bridge) is a Beta feature and is off until it is enabled there. Flashing a
 device's lights to identify it (its "ping") changes nothing and is always available.
 """
+
+import json
 
 from PySide6.QtCore import QSize, Qt
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox,
@@ -27,8 +30,8 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox,
 
 from .. import engine, logins as logins_module, netif
 
-PAGES = ("General", "Scan", "Switches", "Device Logins", "Appearance", "Map", "Errors & Log",
-         "Workspace", "Beta")
+PAGES = ("General", "Scan", "Switches", "Device Logins", "Appearance", "Map", "Colour Code",
+         "Errors & Log", "Workspace", "Beta")
 
 # Every setting that is not a scan option, with its default.
 PREFS = {
@@ -42,7 +45,7 @@ PREFS = {
     "beta": False, "beta_routing": False, "beta_bridge": False, "confirm_changes": False,
     "dark": True,
     "vibrant": True, "colorblind": False, "workspace": "Default",
-    "pa_view": False, "use_naming_profile": True,
+    "pa_view": False, "use_naming_profile": True, "colour_code": "",
 }
 # The choices in the Settings pop-up menus: (saved value, displayed text[, extra]).
 STARTUP = (("scan", "Scan the network"), ("last", "Open the last saved or opened map"),
@@ -125,6 +128,7 @@ class SettingsDialog(QDialog):
         for name, build in (("General", self._general), ("Scan", self._scan),
                             ("Switches", self._switches), ("Device Logins", self._logins),
                             ("Appearance", self._appearance), ("Map", self._map),
+                            ("Colour Code", self._colour_code),
                             ("Errors & Log", self._errors), ("Workspace", self._workspace),
                             ("Beta", self._beta)):
             widget = QWidget()
@@ -416,52 +420,13 @@ class SettingsDialog(QDialog):
         form.addRow("", self.workspace_note)
         form.addRow("", row)
         self._fill_workspaces(self.prefs.get("workspace") or "Default")
-        # The PA System View and the naming profile (both kept in saved workspaces; the
-        # profile itself, and its vendor key, belong to this computer).
-        form.addRow(_heading("PA System"))
-        self.pa_view = QCheckBox("PA System View: the map as a PA seen from FOH, in the AV "
-                                 "colour code")
-        self.pa_view.setChecked(bool(self.prefs["pa_view"]))
-        form.addRow("Map", self.pa_view)
-        self.use_naming_profile = QCheckBox("Use the naming profile for amplifier labels")
-        self.use_naming_profile.setChecked(bool(self.prefs["use_naming_profile"]))
-        form.addRow("Naming profile", self.use_naming_profile)
-        self.profile_note = QLabel()
-        self.profile_note.setWordWrap(True)
-        self.profile_note.setObjectName("emptyDetail")
-        form.addRow("", self.profile_note)
-        import_profile = QPushButton("Import…")
-        import_profile.clicked.connect(lambda: self._profile("import_profile"))
-        self.remove_profile = QPushButton("Remove")
-        self.remove_profile.clicked.connect(lambda: self._profile("remove_profile"))
-        buttons = QHBoxLayout()
-        buttons.addWidget(import_profile)
-        buttons.addWidget(self.remove_profile)
-        buttons.addStretch(1)
-        form.addRow("", buttons)
-        self._show_profile()
+        form.addRow("", _note("Saved workspaces also keep whether the PA System View is on "
+                              "and the naming profile is used (Settings → Colour Code)."))
 
-    def _profile(self, action):
-        """Import or remove the naming profile (through the main window, which keeps it)."""
-        main = self._main()
-        if main is not None:
-            getattr(main, action)()
-        self._show_profile()
-
-    def _show_profile(self):
-        """Which naming profile is imported, and whether it is locked with a vendor key."""
-        main = self._main()
-        profile = getattr(main, "naming_profile", None) if main is not None else None
-        if profile is None:
-            self.profile_note.setText("No naming profile imported. Amplifiers' cable colours "
-                                      "can still be set by hand (right-click → Set Cable "
-                                      "Tape…).")
-        else:
-            locked = main.settings.value("naming_profile_key", "") if main else ""
-            self.profile_note.setText("%s%s" % (profile.get("name") or "Imported profile",
-                                                " (locked with a vendor key)" if locked else ""))
-        self.use_naming_profile.setEnabled(profile is not None)
-        self.remove_profile.setEnabled(profile is not None)
+    def _colour_code(self, form):
+        """The Colour Code page (colourpage.py)."""
+        from .colourpage import ColourCodePage
+        self.colour = ColourCodePage(self, form, self.prefs.get("colour_code") or "", self.prefs)
 
     def _beta(self, form):
         """The Beta page: the main Beta setting, then routing, cable tests and the bridge."""
@@ -618,8 +583,8 @@ class SettingsDialog(QDialog):
             self.log_limit.setValue(d["log_limit"])
         elif page == "Workspace":
             set_combo(self.workspace, "Default")
-            self.pa_view.setChecked(d["pa_view"])
-            self.use_naming_profile.setChecked(d["use_naming_profile"])
+        elif page == "Colour Code":
+            self.colour.restore()
         elif page == "Beta":
             self.beta.setChecked(d["beta"])
             self.beta_routing.setChecked(d["beta_routing"])
@@ -671,6 +636,7 @@ class SettingsDialog(QDialog):
             "confirm_changes": self.confirm_changes.isChecked(),
             "dark": self.dark.isChecked(), "vibrant": self.vibrant.isChecked(),
             "colorblind": self.colorblind.isChecked(), "workspace": self.workspace_chosen(),
-            "pa_view": self.pa_view.isChecked(),
-            "use_naming_profile": self.use_naming_profile.isChecked(),
+            "pa_view": self.colour.pa_view.isChecked(),
+            "use_naming_profile": self.colour.use_profile.isChecked(),
+            "colour_code": json.dumps(self.colour.values()),
         }

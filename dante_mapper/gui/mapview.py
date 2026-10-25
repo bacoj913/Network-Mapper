@@ -5,7 +5,8 @@ import math
 import re
 
 from PySide6.QtCore import QEvent, QPoint, QPointF, QRectF, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QBrush, QColor, QFont, QFontMetrics, QPainter, QPainterPath, QPen
+from PySide6.QtGui import (QBrush, QColor, QFont, QFontMetrics, QLinearGradient, QPainter,
+                           QPainterPath, QPen)
 from PySide6.QtWidgets import (QFrame, QGraphicsItem, QGraphicsScene, QGraphicsSimpleTextItem,
                                QGraphicsView, QHBoxLayout, QToolButton)
 
@@ -131,6 +132,21 @@ class HubItem(QGraphicsItem):
         fill, ink = c["node_head"], c["text"]
         if kind:  # routers, switches and access points: the whole bar in their colour
             fill, ink = theme.bar_colors(kind, c)
+        split = bool(self.pa) and self.pa.get("style") == "split"
+        if split:
+            # PA System, split header: the bar in the tape's colours (the network's, then the
+            # second colour on a slant at the right), the text in whichever of white and
+            # black reads best on the first.
+            tape = [QColor(t) for t in self.pa["tape"]]
+            grad = QLinearGradient(hr.topLeft(), QPointF(hr.right(), hr.bottom() + 40))
+            grad.setColorAt(0, tape[0])
+            grad.setColorAt(0.64, tape[0])
+            grad.setColorAt(0.6401, tape[-1])
+            grad.setColorAt(1, tape[-1])
+            fill = QBrush(grad)
+            white, black = QColor("#ffffff"), QColor("#111111")
+            ink = white if theme.contrast(white, tape[0]) >= theme.contrast(black, tape[0]) \
+                else black
         p.fillPath(head, fill)
         if self.hub.devices:
             p.fillRect(QRectF(hr.x(), hr.bottom() - 8, hr.width(), 8), fill)
@@ -149,18 +165,19 @@ class HubItem(QGraphicsItem):
         width = hr.width() - 24
         if self.pa:
             # The cable tape down the header's left edge (two colours split top to bottom),
-            # and the side tag at its right.
-            tape = self.pa["tape"]
-            band = hr.height() / len(tape)
-            p.save()
-            # Clipped to the card's outline (rounded at the top left only, the header's bottom
-            # corners being square over the list).
-            p.setClipPath(path)
-            for i, color in enumerate(tape):
-                p.fillRect(QRectF(hr.x(), hr.y() + i * band, 17, band), QColor(color))
-            p.restore()
-            x += 14
-            width -= 14
+            # unless the whole header is in its colours; and the side tag at its right.
+            if not split:
+                tape = self.pa["tape"]
+                band = hr.height() / len(tape)
+                p.save()
+                # Clipped to the card's outline (rounded at the top left only, the header's
+                # bottom corners being square over the list).
+                p.setClipPath(path)
+                for i, color in enumerate(tape):
+                    p.fillRect(QRectF(hr.x(), hr.y() + i * band, 17, band), QColor(color))
+                p.restore()
+                x += 14
+                width -= 14
             if self.pa.get("side"):
                 tag = QFont()
                 tag.setPixelSize(10)
@@ -180,7 +197,8 @@ class HubItem(QGraphicsItem):
             f.setBold(True)
             p.setFont(f)
             # The grandmaster's gold star, unless it lacks contrast against the bar's colour.
-            p.setPen(c["leader"] if theme.contrast(c["leader"], fill) >= 2 else ink)
+            under = QColor(self.pa["tape"][-1]) if split else fill
+            p.setPen(c["leader"] if theme.contrast(c["leader"], under) >= 2 else ink)
             p.drawText(QRectF(hr.right() - 26, hr.y() + 4, 18, 18), Qt.AlignCenter, "★")
             width -= 18
         # Two lines, spaced by the fonts' real heights (fonts differ between systems) and
@@ -358,7 +376,7 @@ class RowItem(QGraphicsItem):
         width += 12 if self.severity in ("error", "warning") else 0
         width += 12 if d.get("unica") else 0
         width += 14 if (d.get("clock") or {}).get("role") == "leader" else 0
-        width += sum(tfm.horizontalAdvance(t) + 10 for t, _ in self.tags()) + 2
+        width += sum(_tag_w(tfm, t) + 4 for t, _ in self.tags()) + 2
         return width
 
     def tags(self):
@@ -482,7 +500,7 @@ class RowItem(QGraphicsItem):
         fixed += 12 if self.severity in ("error", "warning") else 0
         fixed += 12 if d.get("unica") else 0
         fixed += 14 if (d.get("clock") or {}).get("role") == "leader" else 0
-        fixed += sum(tfm.horizontalAdvance(t) + 10 for t, _ in tags)
+        fixed += sum(_tag_w(tfm, t) + 4 for t, _ in tags)
         budget = r.width() - fixed - min(fm.horizontalAdvance(d["name"]), NAME_MIN)
         numbers = []  # (text, colour), port side first
         if self.traffic:
@@ -498,13 +516,18 @@ class RowItem(QGraphicsItem):
         f2 = tag_font
         for tag, color in tags:  # drawn right to left: the first tag is at the right edge
             p.setFont(f2)
-            w = QFontMetrics(f2).horizontalAdvance(tag) + 6
-            box = QRectF(right - w, r.center().y() - 7, w, 14)
+            # Centred on the letters' own outline (not the font's line height, which differs
+            # between systems and leaves the letter off centre), the box on whole pixels so
+            # its 1 px border is sharp, and at least square.
+            tight = QFontMetrics(f2).tightBoundingRect(tag)
+            w = _tag_w(QFontMetrics(f2), tag)
+            box = QRectF(round(right - w) + 0.5, round(r.center().y() - 7) + 0.5, w - 1, 13)
             p.setPen(QPen(color, 1))
             p.setBrush(Qt.NoBrush)
             p.drawRoundedRect(box, 3, 3)
             p.setPen(color)
-            p.drawText(box, Qt.AlignCenter, tag)
+            p.drawText(QPointF(box.center().x() - tight.width() / 2 - tight.x(),
+                               box.center().y() - tight.height() / 2 - tight.y()), tag)
             p.setFont(f)
             right -= w + 4
         clock = d.get("clock")
@@ -601,6 +624,11 @@ class RowItem(QGraphicsItem):
         p.drawText(box, Qt.AlignCenter, text)
 
 
+def _tag_w(metrics, tag):
+    """A row tag's width (D, M, AVB, CTL...): its letters plus padding, at least square."""
+    return max(round(metrics.tightBoundingRect(tag).width()) + 8, 14)
+
+
 def _device_id(row):
     """The id of the device a row shows (a copy's row, its original's)."""
     return row.device.get("copy_of", row.device["id"])
@@ -689,7 +717,8 @@ class MapScene(QGraphicsScene):
         for hub in lay.hubs:
             item = HubItem(hub, colors, model["issues"])
             if pa is not None:
-                item.pa = (pa.get("switches") or {}).get(hub.id)
+                code = (pa.get("switches") or {}).get(hub.id)
+                item.pa = dict(code, style=pa.get("style") or "tape") if code else None
             self.addItem(item)
             self.hubs[hub.id] = item
             for d, port in hub.devices:

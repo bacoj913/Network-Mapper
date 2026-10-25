@@ -62,6 +62,12 @@ DEFAULTS = {
     "left_right": "audience",
     # Second colours set by hand, by switch name: {"DELAY-RACK-PRI": "green"} ("" for none).
     "switch_colors": {},
+    # PA System View: the stripe of an amplifier with no cable colours; a "Boxes not set"
+    # place for its label; and, with both networks shown, each device listed under its
+    # secondary switch too (greyed there, as missing, when it is not on that network).
+    "no_tape": "grey",
+    "placeholder": True,
+    "secondary_rows": True,
 }
 
 _WORD = r"(?:^|[^A-Z0-9])%s(?:[^A-Z0-9]|$)"
