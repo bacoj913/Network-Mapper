@@ -46,11 +46,10 @@ def ping(ip, count=4, timeout=6):
     else:
         command = ["ping", "-c", str(count), "-i", "0.2", "-W", "1" if sys.platform.startswith(
             "linux") else "1000", ip]
-    # On Windows, 0x08000000 (CREATE_NO_WINDOW) prevents a console window from appearing.
     try:
+        from . import netif  # (its hidden(): no console window on Windows)
         out = subprocess.run(command, capture_output=True, text=True, timeout=timeout,
-                             **({"creationflags": 0x08000000} if sys.platform.startswith("win")
-                                else {})).stdout
+                             **netif.hidden()).stdout
     except FileNotFoundError:
         return False, "this computer has no ping command"
     except subprocess.TimeoutExpired:

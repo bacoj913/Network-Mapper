@@ -275,6 +275,7 @@ class MainWindow(QMainWindow):
     Details panel, the menus and toolbar, and the scanner behind them."""
 
     engineReady = Signal(object, str)
+    interfacesFound = Signal(list)  # from the thread that lists the network cards
     flashDone = Signal(str)  # from the thread that sent the identify
     pingDone = Signal(str, str, bool)  # name, result, reached (from the ping's thread)
     toolDone = Signal(str, object, bool)  # title, result lines, ok (Network Tools' threads)
@@ -552,6 +553,7 @@ class MainWindow(QMainWindow):
         self.interfaces = []
         self.scanning = False
         self.engine_error = None
+        self.interfacesFound.connect(self._take_interfaces)
         self._refresh_interfaces()
         self.iface_timer = QTimer(self)  # detects a cable unplugged, a Wi-Fi network joined, …
         self.iface_timer.timeout.connect(self._refresh_interfaces)
@@ -723,6 +725,7 @@ class MainWindow(QMainWindow):
         self.act_errors = a("Errors Window", self.show_errors, "Ctrl+Shift+E")
         self.act_clear_log = a("Clear Log", lambda: self.log_page.clear())
         self.act_about = a("About Network Mapper", self.about)
+        self.act_log_file = a("Show Log File", self.show_log_file)
         self.act_about.setMenuRole(QAction.AboutRole)
 
         # More actions, for a complete menu bar (on a Mac, the app menu receives About,
@@ -892,6 +895,7 @@ class MainWindow(QMainWindow):
         m.addAction(self.act_help)
         m.addAction(self.act_keys)
         m.addAction(self.act_report)
+        m.addAction(self.act_log_file)
         m.addSeparator()
         m.addAction(self.act_about)
         self._key_tips()  # every action's tooltip: its name and shortcut
@@ -1391,12 +1395,24 @@ class MainWindow(QMainWindow):
     # --- network card and connection (bottom left) ------------------------------------------
 
     def _refresh_interfaces(self):
-        """Every 10 s: list the computer's network cards again and, if they changed, refill
-        the network card menu (the chosen card is kept, even when it is unplugged)."""
-        try:
-            found = netif.interfaces()
-        except Exception:  # unexpected output from a system tool must not break the window
-            found = []
+        """Every 10 s: list the computer's network cards again, in a thread (on Windows this
+        starts PowerShell, which takes a second or more; the window must not wait for it)."""
+        if getattr(self, "_listing_interfaces", False):
+            return
+        self._listing_interfaces = True
+
+        def work():
+            try:
+                found = netif.interfaces()
+            except Exception:  # unexpected output from a system tool must not break the window
+                found = []
+            self.interfacesFound.emit(found)
+        threading.Thread(target=work, daemon=True).start()
+
+    def _take_interfaces(self, found):
+        """The network cards listed: if they changed, refill the network card menu (the chosen
+        card is kept, even when it is unplugged)."""
+        self._listing_interfaces = False
         if [(i.name, i.ip) for i in found] != [(i.name, i.ip) for i in self.interfaces] or \
                 not self.iface_box.count():
             self.interfaces = found
@@ -4087,6 +4103,15 @@ class MainWindow(QMainWindow):
         QVBoxLayout(dialog).addWidget(text)
         dialog.exec()
 
+    def show_log_file(self):
+        """Help → Show Log File: the folder of the app's log (the scanner's lines and any crash,
+        written when the app has no console), for a problem report."""
+        from .. import cli
+        path = cli.log_path()
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        QDesktopServices.openUrl(QUrl.fromLocalFile(os.path.dirname(path)))
+        self.mode_label.setText("Log file: %s" % path)
+
     def about(self):
         """Help → About Network Mapper: the app's name and version."""
         QMessageBox.about(self, APP_NAME, "<b>%s %s</b><p>Maps Dante, Milan / AVB and "
@@ -4174,6 +4199,16 @@ def run(options, selftest=None, quit_after=None):
     `selftest`, run the GUI self-test instead (from the source code only: the downloadable
     apps do not include it). With `quit_after` (seconds), close automatically: the release
     build's check that a built app opens. Returns the exit code."""
+    if sys.stdout is None:  # the built app (no console): a crash goes to the log file
+        def logged(kind, value, tb):
+            import traceback
+            from .. import cli
+            cli.to_log("Crash:\n" + "".join(traceback.format_exception(kind, value, tb)))
+        sys.excepthook = logged
+        from .. import __version__ as version, cli
+        cli.to_log("Network Mapper %s started (%s)" % (version, sys.platform))
+        threading.excepthook = lambda args: logged(args.exc_type, args.exc_value,
+                                                   args.exc_traceback)
     app = QApplication.instance() or QApplication(sys.argv[:1])
     app.setApplicationName(APP_NAME)
     app.setOrganizationName("NetworkMapper")

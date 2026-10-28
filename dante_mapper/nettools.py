@@ -11,11 +11,10 @@ import sys
 def _run(command, timeout):
     """Run a command and return its output: None if the command does not exist, or the output so
     far if it timed out."""
-    # On Windows, 0x08000000 (CREATE_NO_WINDOW) prevents a console window from appearing.
-    try:
+    from . import netif
+    try:  # (no console window on Windows)
         return subprocess.run(command, capture_output=True, text=True, timeout=timeout,
-                              **({"creationflags": 0x08000000} if sys.platform.startswith("win")
-                                 else {})).stdout
+                              **netif.hidden()).stdout
     except FileNotFoundError:
         return None
     except subprocess.TimeoutExpired as err:

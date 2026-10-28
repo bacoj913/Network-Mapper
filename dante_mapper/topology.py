@@ -253,6 +253,11 @@ def scan(interface_ip=None, switches=(), duration=4.0, unica_user="powersoft",
                                           "services": {}, "tx_channels": [], "heartbeat": True}
         log("  Dante devices: %d%s" % (len(devices), " (%d by heartbeat only)" % len(
             heard - known_ips) if heard - known_ips else ""))
+        if sys.platform == "win32" and not devices and not mdns_hosts:
+            # Nothing heard at all: on Windows, most often the firewall dropping the replies.
+            log("  Nothing answered mDNS or sent a Dante heartbeat. If devices are on this "
+                "network, allow Network Mapper in Windows Firewall (Private networks) and run "
+                "it as administrator.")
         # Query each one over ARC for its name, channel counts and subscriptions.
         f_arc = {}
         for key, device in devices.items():

@@ -244,7 +244,9 @@ class SettingsDialog(QDialog):
 
     def _scan(self, form):
         """The Scan page: the network cards used, the listening time and what to look for."""
-        cards = netif.interfaces()
+        # The main window's list (it is kept up to date in a thread), else read now.
+        main = self._main()
+        cards = main.interfaces if main is not None and main.interfaces else netif.interfaces()
         self.interface = QComboBox()
         self.interface.addItem("Every network card", "")
         self.secondary = QComboBox()

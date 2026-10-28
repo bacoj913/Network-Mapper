@@ -91,7 +91,15 @@ and stops when the application quits.
 2. Run `NetworkMapper-Windows.exe`. Because the application is not signed, Windows SmartScreen
    reports that it "protected your PC". Click **More info → Run anyway**.
 3. If Windows Firewall prompts you, allow the application on **private networks**. It must be
-   able to receive the devices' announcements.
+   able to receive the devices' announcements. If the prompt was closed, or the scan finds
+   nothing: **Windows Security → Firewall & network protection → Allow an app through
+   firewall → Change settings**, and tick **Private** for Network Mapper (or remove its entry
+   and run the app again to get the prompt back). The network must also be set to **Private**
+   in Windows' network settings, not Public.
+4. For Milan / AVB, run the app as administrator (right-click → **Run as administrator**).
+5. **Help → Show Log File** opens the folder of the app's log
+   (`%LOCALAPPDATA%\Network Mapper\Network Mapper.log`): what each scan found and any
+   crash. Send it with a problem report.
 
 ### From the source code
 

@@ -12,6 +12,8 @@ import socket
 import struct
 import subprocess
 import sys
+import threading
+import time
 
 # Linux ioctls that read an interface's address, netmask and hardware address. Each takes a
 # struct ifreq: the 16-byte name, then a sockaddr whose bytes 4-8 hold an IPv4 address
@@ -178,12 +180,23 @@ def parse_powershell(text):
     return found
 
 
-def run_command(cmd):
+def hidden():
+    """Arguments for subprocess.run that keep a command's console window from opening on Windows
+    (the app has no console, so each command would otherwise open its own window)."""
+    if not sys.platform.startswith("win"):
+        return {}
+    info = subprocess.STARTUPINFO()
+    info.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+    info.wShowWindow = 0  # SW_HIDE
+    return {"creationflags": 0x08000000, "startupinfo": info}  # CREATE_NO_WINDOW
+
+
+def run_command(cmd, timeout=10):
     """A command's output, or "". Also tries /sbin and /usr/sbin, which sudo may omit from PATH."""
     for program in (cmd[0], "/sbin/" + cmd[0], "/usr/sbin/" + cmd[0]):
         try:
             return subprocess.run([program] + cmd[1:], capture_output=True, text=True,
-                                  timeout=5).stdout
+                                  timeout=timeout, **hidden()).stdout
         except FileNotFoundError:
             continue
         except (OSError, subprocess.SubprocessError):
@@ -191,8 +204,25 @@ def run_command(cmd):
     return ""
 
 
+# On Windows the list comes from PowerShell, which takes a second or more to start: it is kept
+# for a few seconds, so that one scan (which asks several times) starts it once.
+_cache = {"at": 0.0, "found": None}
+_cache_lock = threading.Lock()
+CACHE_SECONDS = 5.0
+
+
 def interfaces():
     """Every interface with an IPv4 address, excluding loopback."""
+    if sys.platform != "win32":
+        return _interfaces()
+    with _cache_lock:
+        if _cache["found"] is None or time.monotonic() - _cache["at"] > CACHE_SECONDS:
+            _cache["found"] = _interfaces()
+            _cache["at"] = time.monotonic()
+        return list(_cache["found"])
+
+
+def _interfaces():
     if sys.platform.startswith("linux"):
         try:
             found = _linux()

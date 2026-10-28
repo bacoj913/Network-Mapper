@@ -41,12 +41,47 @@ SWITCH_SECONDS = 60
 APP_ID = "dante-mapper"
 
 
+def log_path():
+    """The app's log file: the scanner's lines and any crash, when there is no console to print
+    them to (the built app). Windows: %LOCALAPPDATA%\\Network Mapper; macOS: ~/Library/Logs."""
+    if sys.platform == "win32":
+        base = os.environ.get("LOCALAPPDATA") or os.path.expanduser("~")
+        return os.path.join(base, "Network Mapper", "Network Mapper.log")
+    if sys.platform == "darwin":
+        return os.path.expanduser("~/Library/Logs/Network Mapper.log")
+    return os.path.expanduser("~/.cache/network-mapper/network-mapper.log")
+
+
+LOG_LIMIT = 2_000_000  # bytes: the log starts again when it is larger
+_log_started = False
+
+
+def to_log(text):
+    """Add text to the log file, with the time (quietly does nothing if it cannot)."""
+    global _log_started
+    path = log_path()
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        if not _log_started:
+            _log_started = True
+            if os.path.exists(path) and os.path.getsize(path) > LOG_LIMIT:
+                os.remove(path)
+        with open(path, "a", encoding="utf-8") as f:
+            f.write("%s  %s\n" % (time.strftime("%Y-%m-%d %H:%M:%S"), text))
+    except OSError:
+        pass
+
+
 def out(line):
-    """print(), but safe in a windowed application, where there may be no console."""
+    """print(), but safe in a windowed application, where there may be no console: there, the
+    line goes to the log file (log_path)."""
+    if sys.stdout is None:
+        to_log(line)
+        return
     try:
         print(line, flush=True)
     except (AttributeError, OSError, ValueError):
-        pass
+        to_log(line)
 
 
 class State:
