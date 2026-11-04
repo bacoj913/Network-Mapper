@@ -143,6 +143,15 @@ class LayoutTest(unittest.TestCase):
                          ["Port 10 ↔ Port 10  ·  1 Gb/s", "Port 8  ·  1 Gb/s"] +
                          ["Port 9 ↔ Port 9  ·  1 Gb/s"] * 2)
 
+    def test_clock_leader_on_top(self):
+        """Without a router, the tree starts at the clock leader's switch (FOH), not at the
+        switch in the middle (the stage left rack that feeds stage right and the delays)."""
+        model = topology.build(demo.raw_for("pa"))
+        names = {s["id"]: s["name"] for s in model["switches"]}
+        roots = [names[h.id] for h in layout.build(model).hubs
+                 if h.parent is None and h.id in names]
+        self.assertEqual(roots[0], "FOH-DRIVE-PRI")
+
     def test_internet_on_top_of_the_router(self):
         """The Internet is the top of the map when the router is the top anyway; when the
         router hangs off a switch further down, it hangs from the router and the switches

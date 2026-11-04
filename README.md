@@ -229,7 +229,7 @@ Details**, or the Map Only workspace), the selection is shown in a small Details
 - **Audio Devices Only** (toolbar, View menu, ⇧⌘A (macOS) / Ctrl+Shift+A (Windows)) shows only
   the audio devices and the network's own equipment (routers, access points, switches). It
   hides computers, printers, phones and other devices on the map, in Devices and in Find.
-- **PA Mode** (View menu, ⇧⌘P (macOS) / Ctrl+Shift+P (Windows)) lays the map out as a
+- **PA Mode** (toolbar, View menu, ⇧⌘P (macOS) / Ctrl+Shift+P (Windows)) lays the map out as a
   PA seen from FOH, in the AV industry color code. FOH or the drive rack is at the top, stage
   right on the left and stage left on the right. An amp rack fed across the stage sits beside
   the rack that feeds it. Each switch header shows its cable tape and side tag. The first color
@@ -322,8 +322,9 @@ labels, placements, groups and Open Recent.
 
 Each switch is a node with its devices listed beneath it, showing name, port and status.
 
-- Switches are arranged as a tree beneath the switch they connect to, with the top-level switch
-  at the top center.
+- Switches are arranged as a tree beneath the switch they connect to. The top is the switch of
+  the clock leader (★), else a switch named FOH or DRIVE, else the switch in the middle of the
+  network. On a venue network whose router is in the middle, the router is at the top.
 - Each link leaves the side of a switch and enters the top of the switch beneath it, labeled
   with the ports and speed.
 - The map is laid out to match the shape of the window and scaled to fill it. It continues to

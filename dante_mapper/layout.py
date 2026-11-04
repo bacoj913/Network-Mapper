@@ -168,7 +168,7 @@ def across_points(start, top, side):
 
 
 def _is_foh(hub):
-    """PA System: whether a switch is at FOH or in the drive rack (from its name)."""
+    """Whether a switch is at FOH or in the drive rack (from its name): the root of the tree."""
     from . import colorcode
     return colorcode.is_foh(hub.data.get("name") or "")
 
@@ -311,9 +311,8 @@ def build(model, show_other=True, aspect=TARGET_ASPECT, moved=None, pa=False, ta
         group = distances(hub.id)
         seen.update(group)
         # The center is the hub with the smallest eccentricity (fewest hops to the farthest
-        # hub), then the most links. After that the clock leader, then the router
-        # (ahead of how full a hub is, so that hiding devices with Audio Devices Only does not
-        # move the root).
+        # hub), then the most links, then the router (ahead of how full a hub is, so that
+        # hiding devices with Audio Devices Only does not move the root).
         internet = next((i for i in group if (by_id[i].data.get("role") or "") == "Internet"),
                         None)
         center = min((i for i in group if i != internet),
@@ -323,6 +322,15 @@ def build(model, show_other=True, aspect=TARGET_ASPECT, moved=None, pa=False, ta
                                     i not in leader_hubs, not _is_router(by_id[i]),
                                     -len(by_id[i].devices), by_id[i].data["name"]),
                      default=internet)
+        # An audio network reads from the clock leader down: unless the center is the router
+        # (a venue network, read from the Internet down), the root is the clock leader's
+        # switch, else the managed switch at FOH or in the drive rack (by its name).
+        if center != internet and not _is_router(by_id[center]):
+            audio = [i for i in group if by_id[i].gear is None and
+                     (i in leader_hubs or _is_foh(by_id[i]))]
+            if audio:
+                center = min(audio, key=lambda i: (i not in leader_hubs,
+                                                   natural_key(by_id[i].data["name"])))
         # The Internet node (View → Internet) goes at the top when its router is the root
         # anyway: a network map reads from the Internet down. A router connected to a switch
         # further down (a venue's office network on an access port) keeps the Internet node

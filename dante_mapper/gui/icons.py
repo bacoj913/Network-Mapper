@@ -94,6 +94,11 @@ def _paths(name):
         for x, h in ((4, 4), (8, 10), (12, 16), (16, 8), (20, 12)):
             p.moveTo(x, 12 - h / 2)
             p.lineTo(x, 12 + h / 2)
+    elif name == "pa":  # a line-array hang (a J of boxes under its frame): PA Mode
+        p.moveTo(5, 3.5)
+        p.lineTo(17, 3.5)
+        for i, dx in enumerate((0, 0, 0.8, 2.2)):
+            p.addRect(QRectF(6 + dx, 5.5 + i * 4, 10, 3))
     elif name == "globe":  # the internet
         p.addEllipse(QRectF(3.5, 3.5, 17, 17))
         p.addEllipse(QRectF(8, 3.5, 8, 17))

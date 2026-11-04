@@ -872,7 +872,7 @@ class MainWindow(QMainWindow):
         self.toolbar_slot = m.addSeparator()  # Show Toolbar goes here, once the toolbar exists
         # Dark Theme and Vibrant Colors are in Settings → Appearance (set once, not during a
         # show). Toolbar icons belong on the toolbar, not in the menu.
-        for act in (self.act_audio, self.act_sidebar):
+        for act in (self.act_audio, self.act_pa, self.act_sidebar):
             act.setIconVisibleInMenu(False)
         self.addAction(self.act_internet)  # its shortcut works without a menu item
         if sys.platform == "darwin":
@@ -925,7 +925,7 @@ class MainWindow(QMainWindow):
         row.setSpacing(4)
         self.tool_buttons = []
         for act in (self.act_sidebar, None, self.act_settings, self.act_rescan, None,
-                    self.act_audio, self.act_flash):
+                    self.act_audio, self.act_pa, self.act_flash):
             if act is None:
                 row.addSpacing(10)
                 continue
@@ -1013,6 +1013,7 @@ class MainWindow(QMainWindow):
         self.act_settings.setIcon(icons.icon("settings", text))
         self.act_flash.setIcon(icons.icon("flash", text))
         self.act_audio.setIcon(icons.icon("audio", text))
+        self.act_pa.setIcon(icons.icon("pa", text))
         self.act_internet.setVisible(self.view.map.gear_nodes)  # (not in the original style)
         self.act_sidebar.setIcon(icons.icon("sidebar", text))
         for name, button in self.view.zoom_buttons.items():
