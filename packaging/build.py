@@ -12,10 +12,13 @@ In VS Code: Terminal → Run Build Task (⇧⌘B / Ctrl+Shift+B).
 5. Packages it: dist/NetworkMapper-macOS-<arch>.dmg on macOS, dist/NetworkMapper-Windows.exe on
    Windows.
 
-Uses only the standard library, so it runs with any Python 3.10 or newer.
+Uses only the standard library. Started with an older Python (macOS's built-in python3 is
+3.9), it finds Python 3.10 or newer on this computer (python3.13 … python3.10, Homebrew,
+python.org) and runs itself with that.
 """
 
 import argparse
+import glob
 import os
 import platform
 import shutil
@@ -42,6 +45,37 @@ def run(*command, **kw):
         sys.exit("Build stopped: the step above failed (exit code %d)." % result.returncode)
 
 
+MINIMUM = (3, 10)
+
+
+def version_of(python):
+    """A Python's (major, minor), or None if it does not run."""
+    try:
+        out = subprocess.run([python, "-c", "import sys; print(*sys.version_info[:2])"],
+                             capture_output=True, text=True, timeout=20).stdout.split()
+        return int(out[0]), int(out[1])
+    except (OSError, subprocess.SubprocessError, ValueError, IndexError):
+        return None
+
+
+def newer_python():
+    """The newest Python 3.10 or later on this computer, or None."""
+    names = ["python3.%d" % n for n in range(14, 9, -1)]
+    found = [shutil.which(n) for n in names]
+    if WINDOWS:
+        found.append(shutil.which("py"))
+    found += sorted(glob.glob("/opt/homebrew/bin/python3.1*") +
+                    glob.glob("/usr/local/bin/python3.1*") +
+                    glob.glob("/Library/Frameworks/Python.framework/Versions/3.1*/bin/python3"),
+                    reverse=True)
+    best = None
+    for python in dict.fromkeys(p for p in found if p):
+        version = version_of(python)
+        if version and version >= MINIMUM and (best is None or version > best[0]):
+            best = (version, python)
+    return best[1] if best else None
+
+
 def venv_python():
     return os.path.join(VENV, "Scripts", "python.exe") if WINDOWS else \
         os.path.join(VENV, "bin", "python")
@@ -53,12 +87,21 @@ def main():
     parser.add_argument("--no-check", action="store_true",
                         help="do not open the built app to check that it starts")
     args = parser.parse_args()
-    if sys.version_info < (3, 10):
-        sys.exit("Python 3.10 or newer is needed (this is %s)." % platform.python_version())
+    if sys.version_info < MINIMUM:
+        python = newer_python()
+        if not python:
+            sys.exit("Build stopped: Python 3.10 or newer is needed, and this computer has only "
+                     "%s. Install it from https://www.python.org/downloads/ (or `brew install "
+                     "python@3.12`), then run the build again." % platform.python_version())
+        print("Python %s is too old; using %s." % (platform.python_version(), python), flush=True)
+        sys.exit(subprocess.run([python, os.path.abspath(__file__)] + sys.argv[1:]).returncode)
     started = time.time()
 
     step("Python environment (.venv)")
     python = venv_python()
+    if os.path.exists(python) and (version_of(python) or (0, 0)) < MINIMUM:
+        print("Removing .venv: it was made with an older Python.", flush=True)
+        shutil.rmtree(VENV)
     if not os.path.exists(python):
         run(sys.executable, "-m", "venv", VENV)
     run(python, "-m", "pip", "install", "--upgrade", "pip")
