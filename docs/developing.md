@@ -39,6 +39,7 @@ the one-time Milan / AVB access setup on a Mac (see
 | `topology.py` | Runs every discovery (`scan`) and merges the results into one model (`build`); the checks that produce issues |
 | `mdns.py` | A small mDNS / DNS-SD browser, sufficient to find Dante devices (and every other service) |
 | `arc.py` | Dante's control protocol (ARC, UDP 4440): names, channel counts, subscriptions; identify |
+| `dantesettings.py` | A Dante device's settings: name, channel names, sample rate, encoding, latency, AES67, preferred leader, IP addresses, redundancy, reboot (ARC on UDP 4440, settings on UDP 8700) |
 | `avb.py` | AVB / Milan (IEEE 1722.1 / ATDECC) over raw Ethernet: ADP, AECP descriptors, Milan info, stream bindings, counters, identify |
 | `ptp.py` | Listens to PTP for the Dante clock leader and followers |
 | `hosts.py` | All other devices: subnet sweep, Dante heartbeats, MAC manufacturers (OUI list), reverse DNS |
@@ -83,6 +84,7 @@ the one-time Milan / AVB access setup on a Mac (see
 | `errorswindow.py` | The Errors window |
 | `toolswindow.py` | The Network Tools results window |
 | `settingsdialog.py` | Settings, one page each (`PAGES`), and the defaults (`PREFS`) |
+| `devicesettings.py` | Device Settings…: a Dante device's Device, Channels and Network tabs (dantesettings.py), each change allowed by the main window |
 | `profilemanager.py` | The Company Profile Manager window: General, PA View (the color code, as in Settings, and the naming convention with a name test), Switches, Device Logins and Beta pages; Save, Save Locked |
 | `offlinedialogs.py` | Offline mode's dialogs: adding a virtual device, comparing with the network |
 | `bridgewindow.py` | The Dante ↔ Milan bridge window (Beta) |

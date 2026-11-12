@@ -1041,7 +1041,7 @@ def _try_settings(app, win, report, png):
     QMessageBox.exec = lambda self: told.append(self.text()) or 0
     try:
         ids = {d["name"]: d["id"] for d in win.model["devices"]}
-        win._told_locked = False
+        win._told_locked_routing = False
         win.route(ids["AMP-SUB"], "In 2", ids["FOH-CONSOLE"], "L", True)
         win.route_batch([(ids["AMP-SUB"], "In 2", ids["FOH-CONSOLE"], "L", True)])
         _wait(app, lambda: False, 0.3)

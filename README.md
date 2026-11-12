@@ -752,6 +752,9 @@ you want. Each feature can be enabled individually:
   - **File → Load Routing** onto the network.
   - When going back online: Apply Design Routing.
   - **Ask before each change** adds a confirmation to every change.
+- **Change device settings**: right-click a Dante device → **Device Settings…** (see
+  [Dante device settings](#dante-device-settings-beta)). **Ask before each change** applies here
+  too.
 - **Cable tests**: measure cable lengths with the switches' own cable tester.
   - **Test**: "Ports with no link only" (safe during a show) or "All ports" (each device's link
     drops for about 2 s).
@@ -770,6 +773,25 @@ and the bridge are not offered at all.
 - **Flash Front Panel**: it only blinks a device's lights.
 - **Working offline**: it changes your design, not the network.
 - **Network Tools**: they only read the network.
+
+### Dante device settings (beta)
+
+Right-click a Dante device → **Device Settings…**. The window has three tabs, and each setting
+has its own **Apply** button. Every change is written to the Log.
+
+| Tab | Settings |
+|---|---|
+| Device | **Rename**, **Reset Name**; sample rate (44.1 to 192 kHz), encoding (PCM 16, 24 or 32), latency (0.25 to 5 ms; the window reads the device's current values and range); preferred leader; AES67 mode; **Reboot…** |
+| Channels | Transmit and receive channel names: edit names, then **Apply Names**; **Reset Selected** restores the default names |
+| Network | Redundant or switched; each interface's address: DHCP or static (IP address, subnet mask, gateway, DNS server) |
+
+- Changes are sent with Dante's own control messages (UDP 4440 and 8700), as Dante Controller
+  sends them, from the network card that reaches the device.
+- AES67, the network mode and addresses take effect after a reboot. A wrong static address
+  can make a device unreachable from this computer: check the subnet first.
+- A device locked by Dante Domain Manager refuses these changes.
+- The map shows the new name, channel names, sample rate and latency after the next scan
+  (the window starts one).
 
 ### Dante ↔ Milan bridge (beta, groundwork)
 

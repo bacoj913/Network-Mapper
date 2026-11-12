@@ -2779,6 +2779,10 @@ class MainWindow(QMainWindow):
             menu.addAction("Restore Name “%s”" % d["original_name"], lambda: self.set_label(d, ""))
         flash = menu.addAction("Flash Front Panel", self.flash)
         flash.setEnabled(bool(d.get("identify")))
+        if d.get("dante"):
+            settings = menu.addAction("Device Settings…",
+                                      lambda: self.open_device_settings(device_id))
+            settings.setEnabled(bool(d.get("ips")) and not d.get("virtual"))
         # Network Tools, on this device.
         tools = menu.addMenu("Network Tools")
         for text, kind in (("Ping", "ping"), ("Traceroute", "traceroute"),
@@ -3602,7 +3606,7 @@ class MainWindow(QMainWindow):
         for key in ("startup", "start_default", "auto_rescan", "card_width", "text_size",
                     "blink", "tooltip_delay",
                     "track_offline", "keep_log", "log_limit", "show_notes", "beta",
-                    "beta_routing",
+                    "beta_routing", "beta_device",
                     "beta_bridge", "confirm_changes", "round_corners", "vlan_labels"):
             self.settings.setValue("pref_" + key, p[key])
         app = QApplication.instance()
@@ -3769,20 +3773,44 @@ class MainWindow(QMainWindow):
         on the network). Flash Front Panel is always allowed: it changes nothing."""
         return self.beta_on("routing")
 
-    def _may_change(self, what):
+    def open_device_settings(self, device_id):
+        """Device Settings…: a Dante device's name, channel names, audio, clock and network
+        settings (devicesettings.py)."""
+        d = next((x for x in (self.model or {}).get("devices", []) if x["id"] == device_id),
+                 None)
+        if d is None:
+            return
+        from .devicesettings import DeviceSettingsDialog
+        dialog = DeviceSettingsDialog(self, d)
+        dialog.setAttribute(Qt.WA_DeleteOnClose)
+        dialog.show()
+
+    def device_settings_logged(self, severity, message):
+        """A Device Settings change's result, in the Log and the status bar."""
+        self.mode_label.setText(message)
+        self.log_page.add([eventlog.entry(severity, "Device Settings", message)])
+        self._save_event_log()
+
+    def _may_change(self, what, feature="routing"):
         """True if `what` may be sent to the network now; if not, explain why (once, with a
-        button that opens Settings) and log it."""
-        if not self.changes_allowed():
-            self.mode_label.setText("%s: routing changes are off (Settings → Beta)" % what)
-            self.log_page.add([eventlog.entry("info", "Settings", "Not sent (routing changes "
-                                              "are off): %s" % what)])
+        button that opens Settings) and log it. `feature`: "routing", or "device" (device
+        settings)."""
+        allowed = self.changes_allowed() if feature == "routing" else self.beta_on(feature)
+        if not allowed:
+            box_name = "Change routing on the network" if feature == "routing" else \
+                "Change device settings"
+            kind = "routing changes" if feature == "routing" else "device settings changes"
+            self.mode_label.setText("%s: %s are off (Settings → Beta)" % (what, kind))
+            self.log_page.add([eventlog.entry("info", "Settings", "Not sent (%s are off): %s"
+                                              % (kind, what))])
             self._save_event_log()
-            if not getattr(self, "_told_locked", False):
-                self._told_locked = True
+            told = "_told_locked_" + feature
+            if not getattr(self, told, False):
+                setattr(self, told, True)
                 box = QMessageBox(QMessageBox.Information, APP_NAME,
-                                  "Routing changes are off.\n\n%s changes a device on the "
-                                  "network. Turn on Settings → Beta → Change routing on the "
-                                  "network, or work offline to edit a design." % what,
+                                  "%s are off.\n\n%s changes a device on the network. Turn on "
+                                  "Settings → Beta → %s, or work offline to edit a design."
+                                  % (kind.capitalize(), what, box_name),
                                   QMessageBox.Close, self)
                 open_settings = box.addButton("Open Beta Settings", QMessageBox.AcceptRole)
                 box.exec()

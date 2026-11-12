@@ -47,7 +47,8 @@ PREFS = {
     "network_view": "primary", "card_width": "standard", "track_offline": True,
     "keep_log": False, "log_limit": 1000,
     "show_notes": True,
-    "beta": False, "beta_routing": False, "beta_bridge": False, "confirm_changes": False,
+    "beta": False, "beta_routing": False, "beta_device": False, "beta_bridge": False,
+    "confirm_changes": False,
     "dark": True,
     "vibrant": True, "colorblind": False, "workspace": "Default",
     "pa_view": False, "use_naming_profile": True, "color_code": "",
@@ -690,6 +691,15 @@ class SettingsDialog(QDialog):
         form.addRow(_heading("Routing"))
         form.addRow("", self.beta_routing)
         form.addRow("", _note("• " + "<br>• ".join(ROUTING_CHANGES)))
+        # Device settings.
+        self.beta_device = QCheckBox("Change device settings")
+        self.beta_device.setToolTip("Dante devices: name, channel names, sample rate, encoding, "
+                                    "latency, AES67, preferred leader, IP address, reboot")
+        self.beta_device.setChecked(bool(self.prefs.get("beta_device")))
+        self.beta_device.toggled.connect(self._beta_toggled)
+        form.addRow(_heading("Device Settings"))
+        form.addRow("", self.beta_device)
+        form.addRow("", _note("Right-click a Dante device → Device Settings…"))
         self.confirm_changes = QCheckBox("Ask before each change")
         self.confirm_changes.setChecked(bool(self.prefs["confirm_changes"]))
         form.addRow("", self.confirm_changes)
@@ -722,9 +732,10 @@ class SettingsDialog(QDialog):
     def _beta_toggled(self, *_args):
         """Enable each Beta feature only while Beta is on, and its options only while it is on."""
         on = self.beta.isChecked()
-        for box in (self.beta_routing, self.cable, self.beta_bridge):
+        for box in (self.beta_routing, self.beta_device, self.cable, self.beta_bridge):
             box.setEnabled(on)
-        self.confirm_changes.setEnabled(on and self.beta_routing.isChecked())
+        self.confirm_changes.setEnabled(on and (self.beta_routing.isChecked() or
+                                                self.beta_device.isChecked()))
         self.cable_scope.setEnabled(on and self.cable.isChecked())
         self.write_community.setEnabled(on and self.cable.isChecked())
 
@@ -844,6 +855,7 @@ class SettingsDialog(QDialog):
         elif page == "Beta":
             self.beta.setChecked(d["beta"])
             self.beta_routing.setChecked(d["beta_routing"])
+            self.beta_device.setChecked(d["beta_device"])
             self.beta_bridge.setChecked(d["beta_bridge"])
             self.confirm_changes.setChecked(d["confirm_changes"])
             self.cable.setChecked(False)
@@ -893,6 +905,7 @@ class SettingsDialog(QDialog):
             "log_limit": self.log_limit.value(), "show_notes": self.show_notes.isChecked(),
             "beta": self.beta.isChecked(),
             "beta_routing": self.beta_routing.isChecked(),
+            "beta_device": self.beta_device.isChecked(),
             "beta_bridge": self.beta_bridge.isChecked(),
             "confirm_changes": self.confirm_changes.isChecked(),
             "dark": self.dark.isChecked(), "vibrant": self.vibrant.isChecked(),
