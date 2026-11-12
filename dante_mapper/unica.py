@@ -8,11 +8,14 @@ module's notes on the Unica protocol.
 """
 
 import base64
+import http.client
 import json
 import socket
 import ssl
 import time
-import urllib.request
+import urllib.error
+
+from . import netif
 
 PORT = 4843
 DISCOVERY_PORT = 8004
@@ -47,14 +50,23 @@ def parse_discovery_reply(packet):
     return tuple(field.decode("utf-8", "replace") for field in fields[:3])
 
 
-def discover(duration=2.0, interface_ip=None, broadcast=None):
+def discover(duration=2.0, interface_ip=None, broadcast=None, card=None):
     """{ip: {"model", "firmware", "serial"}} for every Unica that answers. `broadcast` is the
-    subnet's broadcast address, which receives the request in addition to 255.255.255.255."""
+    subnet's broadcast address, which receives the request in addition to 255.255.255.255.
+    `card`: the network card to broadcast from (its name). Without it, macOS sends a broadcast
+    out of one card only (often Wi-Fi), so amplifiers on the others never hear it."""
     found = {}
-    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
     try:
-        sock.bind((interface_ip or "", 0))
+        if card:
+            from .gear import broadcast_socket
+            sock = broadcast_socket(0, card, interface_ip)
+        else:
+            sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+            sock.bind((interface_ip or "", 0))
+    except OSError:
+        return found
+    try:
         deadline = time.monotonic() + duration
         sends = 0
         # Broadcast up to three times (UDP packets may be lost), collecting replies until the
@@ -84,18 +96,29 @@ def discover(duration=2.0, interface_ip=None, broadcast=None):
 
 def _post(ip, payload, user, password, timeout):
     """POST a request to the amplifier's HTTPS API (/am, logged in with `user` and `password`).
-    Returns the JSON reply."""
+    Returns the JSON reply. Sent from this computer's address on the amplifier's card
+    (netif.source_for): macOS otherwise routes link-local traffic out of one card only."""
     body = json.dumps({"clientId": "dante-mapper", "payload": payload}).encode()
     login = base64.b64encode(("%s:%s" % (user, password)).encode()).decode()
-    request = urllib.request.Request(
-        "https://%s:%d/am" % (ip, PORT), data=body, method="POST",
-        headers={"Authorization": "Basic " + login, "Content-Type": "application/json"})
     # Unica amplifiers use a self-signed certificate.
     context = ssl.create_default_context()
     context.check_hostname = False
     context.verify_mode = ssl.CERT_NONE
-    with urllib.request.urlopen(request, timeout=timeout, context=context) as response:
-        return json.loads(response.read())
+    source = netif.source_for(ip)
+    connection = http.client.HTTPSConnection(
+        ip, PORT, timeout=timeout, context=context,
+        source_address=(source, 0) if source else None)
+    try:
+        connection.request("POST", "/am", body=body, headers={
+            "Authorization": "Basic " + login, "Content-Type": "application/json"})
+        response = connection.getresponse()
+        data = response.read()
+        if response.status >= 400:
+            raise urllib.error.HTTPError("https://%s:%d/am" % (ip, PORT), response.status,
+                                         response.reason, response.headers, None)
+        return json.loads(data)
+    finally:
+        connection.close()
 
 
 def read_standby(ip, user="powersoft", password="powersoft", timeout=3.0):

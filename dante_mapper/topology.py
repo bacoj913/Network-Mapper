@@ -327,7 +327,8 @@ def scan(interface_ip=None, switches=(), duration=4.0, unica_user="powersoft",
         f_beat = pool.submit(hosts.heartbeat, duration + 1.5, ips)
         f_unica = [pool.submit(unica.discover, min(duration, 3.0),
                                i.ip if i.name != "default" else None,
-                               str(i.network.broadcast_address)) for i in ifaces]
+                               str(i.network.broadcast_address),
+                               i.name if i.name != "default" else None) for i in ifaces]
         f_avb = [(i, pool.submit(avb.scan, i, min(duration, 3.0), log, link_delay,
                                  find_switches))
                  for i in ifaces if find_avb and i.mac]

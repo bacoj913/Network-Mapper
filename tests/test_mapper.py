@@ -642,6 +642,77 @@ class UnicaTest(unittest.TestCase):
                          ("X8", "1.6.2", "X8A001"))
         self.assertIsNone(unica.parse_discovery_reply(b"hello"))
 
+    def test_api_request(self):
+        """The HTTPS API: a standby read against an amplifier with a self-signed
+        certificate, logged in; a refusal (409, Dante Domain Manager) is raised."""
+        import datetime
+        import http.server
+        import ssl
+        import tempfile
+        from cryptography import x509
+        from cryptography.hazmat.primitives import hashes, serialization
+        from cryptography.hazmat.primitives.asymmetric import ec
+        from cryptography.x509.oid import NameOID
+        key = ec.generate_private_key(ec.SECP256R1())
+        name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "unica")])
+        now = datetime.datetime.now(datetime.timezone.utc)
+        cert = (x509.CertificateBuilder().subject_name(name).issuer_name(name)
+                .public_key(key.public_key()).serial_number(1)
+                .not_valid_before(now).not_valid_after(now + datetime.timedelta(days=1))
+                .sign(key, hashes.SHA256()))
+        folder = tempfile.mkdtemp()
+        cert_path, key_path = os.path.join(folder, "c.pem"), os.path.join(folder, "k.pem")
+        with open(cert_path, "wb") as f:
+            f.write(cert.public_bytes(serialization.Encoding.PEM))
+        with open(key_path, "wb") as f:
+            f.write(key.private_bytes(serialization.Encoding.PEM,
+                                      serialization.PrivateFormat.PKCS8,
+                                      serialization.NoEncryption()))
+        seen = []
+
+        class Amp(http.server.BaseHTTPRequestHandler):
+            def do_POST(self):
+                body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                seen.append((self.path, self.headers["Authorization"], body))
+                if body["clientId"] == "locked":
+                    self.send_response(409)
+                    self.end_headers()
+                    return
+                reply = json.dumps({"payload": {"action": {"values": [
+                    {"data": {"boolValue": True}}]}}}).encode()
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(reply)))
+                self.end_headers()
+                self.wfile.write(reply)
+
+            def log_message(self, *args):
+                pass
+        server = http.server.HTTPServer(("127.0.0.1", 0), Amp)
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.load_cert_chain(cert_path, key_path)
+        server.socket = context.wrap_socket(server.socket, server_side=True)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        old_port = unica.PORT
+        unica.PORT = server.server_address[1]
+        try:
+            self.assertTrue(unica.read_standby("127.0.0.1", "powersoft", "secret"))
+            path, login, body = seen[0]
+            self.assertEqual(path, "/am")
+            self.assertEqual(login, "Basic cG93ZXJzb2Z0OnNlY3JldA==")
+            self.assertEqual(body["payload"]["action"]["type"], "READ")
+            import urllib.error
+            original = json.dumps
+            try:
+                json.dumps = lambda value: original(dict(value, clientId="locked"))
+                with self.assertRaises(urllib.error.HTTPError) as caught:
+                    unica.read_standby("127.0.0.1")
+            finally:
+                json.dumps = original
+            self.assertEqual(caught.exception.code, 409)
+        finally:
+            unica.PORT = old_port
+            server.shutdown()
+
     def test_request_matches_the_button(self):
         """The discovery request is what the Armonia power button sends."""
         request = unica.discovery_request("armonia-button")
