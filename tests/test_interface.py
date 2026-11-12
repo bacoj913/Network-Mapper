@@ -90,6 +90,24 @@ class PlacementTest(unittest.TestCase):
         self.assertFalse([i for i in model["issues"] if "not on this computer's subnet"
                           in i["text"]])
 
+    def test_switch_with_two_addresses_is_one(self):
+        """The switch's VLAN 1 address (from mDNS / ARP) and its management address (LLDP) are
+        one switch, and no subnet warning when one of them is reachable."""
+        raw = raw_with_switch_heard()
+        raw["interfaces"] = [
+            {"name": "en16", "ip": "169.254.185.102", "netmask": "255.255.0.0", "mac": "aa"},
+            {"name": "en16", "ip": "10.249.81.50", "netmask": "255.252.0.0", "mac": "aa"}]
+        raw["arp"]["169.254.100.100"] = "00:11:22:33:44:55"
+        raw["neighbors"]["en16"].update(address="10.249.81.44",
+                                        addresses=["169.254.100.100", "10.249.81.44"],
+                                        mgmt_vlan=4000)
+        model = topology.build(raw)
+        switches = [d for d in model["devices"] if "169.254.100.100" in d["ips"] or
+                    "10.249.81.44" in d["ips"]]
+        self.assertEqual([sorted(d["ips"]) for d in switches],
+                         [["10.249.81.44", "169.254.100.100"]])
+        self.assertFalse([i for i in model["issues"] if "management address" in i["text"]])
+
     def test_other_subnet_named(self):
         """The amplifier and the switch's management address: both out of reach, and why."""
         texts = [i["text"] for i in topology.build(raw_with_switch_heard())["issues"]]
@@ -142,12 +160,18 @@ class WiFiTest(unittest.TestCase):
                          [("10.0.0.5", True), ("192.168.0.130", False)])
 
     def test_pick_wired(self):
+        """Wi-Fi, and virtual cards (macOS's Thunderbolt Bridge with its own 169.254 address),
+        are left out."""
         from unittest import mock
+        bridge = netif.Interface("bridge0", "169.254.20.1", "255.255.0.0")
+        bridge.virtual = True
         with mock.patch.object(netif, "interfaces", return_value=[
-                netif.Interface("en0", "10.0.0.5", wifi=True),
+                netif.Interface("en0", "10.0.0.5", wifi=True), bridge,
                 netif.Interface("en16", "192.168.0.130")]):
             self.assertEqual([i.name for i in topology.pick_interfaces(topology.WIRED)],
                              ["en16"])
+        self.assertTrue(netif.VIRTUAL.match("bridge0") and netif.VIRTUAL.match("utun3"))
+        self.assertFalse(netif.VIRTUAL.match("en16"))
 
 
 class TxChannelsTest(unittest.TestCase):

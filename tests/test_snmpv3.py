@@ -298,6 +298,25 @@ class ReadTest(unittest.TestCase):
         self.assertFalse(snmp.SnmpClient("127.0.0.1", "public").v3)
 
 
+class NoCryptographyTest(unittest.TestCase):
+
+    def test_missing_package_is_an_snmp_error(self):
+        """Without the cryptography package, SNMPv3 privacy fails as an SNMP error (a scan
+        reports it and goes on), not an ImportError that stops the scan."""
+        from unittest import mock
+        import builtins
+        real = builtins.__import__
+
+        def no_crypto(name, *args, **kw):
+            if name.startswith("cryptography"):
+                raise ImportError(name)
+            return real(name, *args, **kw)
+        with mock.patch.object(builtins, "__import__", no_crypto):
+            with self.assertRaises(snmp.SnmpError) as caught:
+                usm._aes(bytes(16), bytes(16), b"x", True)
+        self.assertIn("pip install -r requirements.txt", str(caught.exception))
+
+
 class LoginsTest(unittest.TestCase):
     """Which credentials are tried, and what a map keeps of them."""
 

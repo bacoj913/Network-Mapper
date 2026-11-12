@@ -154,7 +154,7 @@ def pick_interfaces(interface=None):
     address) gives []."""
     found = netif.interfaces()
     if interface == WIRED:
-        return [i for i in found if not i.wifi]
+        return [i for i in found if not i.wifi and not getattr(i, "virtual", False)]
     if interface:
         chosen = [i for i in found if interface in (i.ip, i.name)]
         if chosen:
@@ -280,6 +280,12 @@ def scan(interface_ip=None, switches=(), duration=4.0, unica_user="powersoft",
            "gateways": netif.default_gateways(), "secondary_interface": secondary}
     log("Scanning on %s" % (", ".join("%s (%s)" % (i.name, i.ip) for i in ifaces) or "the "
                             "default interface"))
+    if (snmp_v3 or {}).get("user") and (snmp_v3 or {}).get("priv"):
+        try:
+            usm._ciphers()
+        except snmp.SnmpError as err:  # the user's switches cannot be read until it is installed
+            log("  %s" % err)
+            raw["scan_notes"] = [str(err)]
     with concurrent.futures.ThreadPoolExecutor(max_workers=24) as pool:
         log("Searching: mDNS, Dante heartbeats, PTP clocks, Unica amplifiers%s%s" % (
             ", Milan / AVB" if find_avb else "", ", every address" if sweep else ""))
@@ -624,6 +630,8 @@ def build(raw):
     issues = []
     if raw.get("scan_error"):  # the scan could not run (the chosen card is not connected)
         _issue(issues, "error", raw["scan_error"])
+    for note in raw.get("scan_notes") or []:  # something missing on this computer
+        _issue(issues, "warning", note)
     nets = Networks(raw)
     arp = raw.get("arp", {})
     unica_found = dict(raw.get("unica", {}))
@@ -951,17 +959,35 @@ def build(raw):
             mine.setdefault("uplinks", []).append(
                 {"card": card, "switch": name, "port": port, "protocol": heard["protocol"]})
         model = heard.get("platform") or (heard.get("descr") or "").split(",")[0][:60] or None
+        addresses = heard.get("addresses") or ([ip] if ip else [])
+        if any(a in switch_ips for a in addresses):
+            continue  # read over SNMP: already on the map as a managed switch
         device = gear_device(ip, heard.get("chassis_mac"), name, model=model)
         if device is None:
             continue
+        # Every management address it announced is this switch (one per VLAN): a device the
+        # map made for another of them (from mDNS or the ARP cache) is the same switch.
+        for other in addresses:
+            if other in device["ips"]:
+                continue
+            twin = by_ip.get(other)
+            if twin is not None and twin is not device and twin["kind"] in ("other", "network"):
+                devices.remove(twin)
+                for mac in twin["macs"]:
+                    if mac not in device["macs"]:
+                        device["macs"].append(mac)
+                    by_mac[mac] = device
+            device["ips"].append(other)
+            by_ip[other] = device
+        device["mgmt_vlan"] = heard.get("mgmt_vlan")
         named_by(device, heard.get("name"), None, model, heard["protocol"])
         device["gear_role"] = device.get("gear_role") or "Switch"
         device["descr"] = heard.get("descr")
         if mine is not None and not mine["attachments"]:
             mine["behind"] = device["id"]  # this computer: under the switch it is plugged into
         heard_on[card] = device["id"]
-        if ip and not switch_ips & {ip}:
-            off = nets.off_subnet([ip])
+        if ip:
+            off = nets.off_subnet(addresses)
             if off:  # heard, but out of reach: SNMP to it goes nowhere
                 note = " (a Netgear switch's address when DHCP gives it none)" \
                     if ip == "169.254.100.100" else ""

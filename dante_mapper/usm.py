@@ -93,7 +93,7 @@ def localize(key, engine_id, auth):
 
 def _des(key, iv, data, encrypt):
     """DES-CBC (the 3DES cipher with three equal keys)."""
-    from cryptography.hazmat.primitives.ciphers import Cipher, modes
+    Cipher, modes = _ciphers()[0], _ciphers()[2]
     try:
         from cryptography.hazmat.decrepit.ciphers.algorithms import TripleDES
     except ImportError:  # cryptography before 43
@@ -101,6 +101,17 @@ def _des(key, iv, data, encrypt):
     cipher = Cipher(TripleDES(key * 3), modes.CBC(iv))
     op = cipher.encryptor() if encrypt else cipher.decryptor()
     return op.update(data) + op.finalize()
+
+
+def _ciphers():
+    """cryptography's Cipher, algorithms and modes. Raises SnmpError (not ImportError) when the
+    package is missing, so a scan reports it instead of stopping."""
+    try:
+        from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
+    except ImportError:
+        raise snmp.SnmpError("SNMPv3 privacy needs the cryptography package: "
+                             "pip install -r requirements.txt") from None
+    return Cipher, algorithms, modes
 
 
 def cfb(iv):
@@ -114,7 +125,7 @@ def cfb(iv):
 
 def _aes(key, iv, data, encrypt):
     """AES-128-CFB."""
-    from cryptography.hazmat.primitives.ciphers import Cipher, algorithms
+    Cipher, algorithms = _ciphers()[:2]
     cipher = Cipher(algorithms.AES(key), cfb(iv))
     op = cipher.encryptor() if encrypt else cipher.decryptor()
     return op.update(data) + op.finalize()

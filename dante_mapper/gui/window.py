@@ -1479,7 +1479,7 @@ class MainWindow(QMainWindow):
             return "ok", "Demo network"
         chosen = self.options.get("interface") or ""
         up = [i for i in self.interfaces if not chosen or chosen in (i.name, i.ip) or
-              (chosen == topology.WIRED and not i.wifi)]
+              (chosen == topology.WIRED and not i.wifi and not i.virtual)]
         if not up:
             return "error", "Not connected" + (
                 " (no wired card)" if chosen == topology.WIRED else

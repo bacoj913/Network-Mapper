@@ -33,6 +33,7 @@ class Interface:
         self.netmask = netmask
         self.mac = mac
         self.wifi = wifi  # a Wi-Fi card (see wifi_names)
+        self.virtual = False  # a bridge, tunnel or VM card: not a wired network card
 
     @property
     def network(self):
@@ -245,17 +246,30 @@ def parse_hardware_ports(text):
     return found
 
 
+def port_names(text):
+    """{device: hardware port} from macOS's `networksetup -listallhardwareports`."""
+    found, port = {}, None
+    for line in text.splitlines():
+        if line.startswith("Hardware Port:"):
+            port = line.split(":", 1)[1].strip()
+        elif line.startswith("Device:") and port:
+            found[line.split(":", 1)[1].strip()] = port
+    return found
+
+
 _mac_wifi = None
+_mac_ports = None  # macOS: card name -> its hardware port's name
 
 
 def wifi_names():
     """The names of this computer's Wi-Fi cards (macOS and Linux; on Windows the card list
     says so itself)."""
-    global _mac_wifi
+    global _mac_wifi, _mac_ports
     if sys.platform == "darwin":
-        if _mac_wifi is None:
-            _mac_wifi = parse_hardware_ports(run_command(
-                ["networksetup", "-listallhardwareports"]))
+        if not _mac_ports:  # (read again until it answers)
+            text = run_command(["networksetup", "-listallhardwareports"])
+            _mac_wifi = parse_hardware_ports(text)
+            _mac_ports = port_names(text)
         return _mac_wifi
     if sys.platform.startswith("linux"):
         try:
@@ -267,11 +281,19 @@ def wifi_names():
     return set()
 
 
+# Cards that are not a cable to a network: bridges (macOS's Thunderbolt Bridge often has a
+# 169.254 address of its own), VPN tunnels, virtual machines and containers, AirDrop.
+VIRTUAL = re.compile(r"^(bridge|utun|tun|tap|gif|stf|awdl|llw|anpi|ap\d|vmnet|vboxnet|veth|"
+                     r"docker|br-|virbr|lo)", re.I)
+
+
 def _interfaces():
     found = _cards()
     names = wifi_names()
     for i in found:
         i.wifi = i.wifi or i.name in names
+        i.virtual = bool(VIRTUAL.match(i.name or "")) or "Thunderbolt Bridge" in (
+            _mac_ports or {}).get(i.name, "")
     return found
 
 

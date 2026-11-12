@@ -42,6 +42,23 @@ def cdp_frame(name="SW-FOH", port="GigabitEthernet0/7", address="192.168.10.98")
 class ParseTest(unittest.TestCase):
     """What gear says, read from the bytes it sends."""
 
+    def test_lldp_addresses_per_vlan(self):
+        """A Netgear M4250 announces 169.254.100.100 (VLAN 1, no DHCP) and its real management
+        address on VLAN 4000: both are kept, the real one is the address, and the management
+        VLAN and port VLAN are read."""
+        def tlv(kind, value):
+            return struct.pack(">H", (kind << 9) | len(value)) + value
+
+        def mgmt(ip):
+            return tlv(8, b"\x05\x01" + socket.inet_aton(ip) + b"\x02\x00\x00\x00\x01\x00")
+        body = (tlv(1, b"\x04" + bytes(6)) + tlv(2, b"\x05g1") + tlv(3, b"\x00\x78") +
+                tlv(5, b"switch") + mgmt("169.254.100.100") + mgmt("10.249.81.44") +
+                tlv(127, b"\x00\x80\xc2\x01\x00\x01") +
+                tlv(127, b"\x00\x80\xc2\x06\x0f\xa0") + tlv(0, b""))
+        info = gear.parse_lldp(body)
+        self.assertEqual((info["address"], info["addresses"], info["pvid"], info["mgmt_vlan"]),
+                         ("10.249.81.44", ["169.254.100.100", "10.249.81.44"], 1, 4000))
+
     def test_lldp(self):
         """An LLDP announcement: the switch's name, port, address and chassis MAC."""
         info = gear.parse_neighbor(lldp_frame())
@@ -225,7 +242,8 @@ class ScannerTest(unittest.TestCase):
         self.state.read_heard(heard, probe=lambda ip, tries: None)
         texts = [i["text"] for i in self.state.model["issues"]]
         self.assertTrue(any(t.startswith("Switch 169.254.100.100 did not answer SNMP: no answer "
-                                         "(tried community public") for t in texts), texts)
+                                         "at 169.254.100.100 (tried community public")
+                            for t in texts), texts)
 
     def test_identify_gear(self):
         """Devices nothing typed are asked for their web page (and only those)."""

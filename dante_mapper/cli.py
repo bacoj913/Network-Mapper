@@ -399,20 +399,29 @@ class State:
         known = {s.get("ip") for s in raw.get("switches", [])}
         changed = []
         for n in heard.values():
-            ip = n.get("address")
-            if not ip or ip in known or ip in self.heard_tried:
+            # Each management address it announced (one per VLAN), the real one first.
+            addresses = list(dict.fromkeys([a for a in [n.get("address")] +
+                                            list(n.get("addresses") or []) if a]))
+            if not addresses or known & set(addresses) or addresses[0] in self.heard_tried:
                 continue
-            self.heard_tried.add(ip)
-            tries = logins.snmp_candidates(getattr(self.args, "logins", None) or [], ip,
-                                           getattr(self.args, "read_community", None) or "public",
-                                           getattr(self.args, "snmp_v3", None) or {})
-            answer = probe(ip, tries)
+            self.heard_tried.add(addresses[0])
+            answer = tries = None
+            for ip in addresses:
+                tries = logins.snmp_candidates(
+                    getattr(self.args, "logins", None) or [], ip,
+                    getattr(self.args, "read_community", None) or "public",
+                    getattr(self.args, "snmp_v3", None) or {})
+                answer = probe(ip, tries)
+                if answer:
+                    break
+            ip = ip if answer else addresses[0]
             if not answer:
                 raw.setdefault("switch_errors", {})[ip] = (
-                    "no answer (tried %s). Turn on SNMP on the switch, or set its community or "
-                    "SNMPv3 user in Settings → Switches" % ", ".join(
-                        str(t) if isinstance(t, usm.User) else "community %s" % t
-                        for t in tries))
+                    "no answer at %s (tried %s). Turn on SNMP on the switch, or set its "
+                    "community or SNMPv3 user in Settings → Switches" % (
+                        " or ".join(addresses), ", ".join(
+                            str(t) if isinstance(t, usm.User) else "community %s" % t
+                            for t in tries)))
                 changed.append(n.get("name") or ip)
                 continue
             try:

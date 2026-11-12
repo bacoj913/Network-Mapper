@@ -46,8 +46,12 @@ def _mac(raw):
 
 def parse_lldp(payload):
     """An LLDP frame's payload (after the Ethernet header) as {"protocol", "name", "descr",
-    "port", "port_descr", "chassis_mac", "address"}, or None."""
+    "port", "port_descr", "chassis_mac", "address", "addresses", "pvid", "mgmt_vlan"}, or None.
+    A switch can announce a management address per VLAN (a Netgear M4250: 169.254.100.100 on
+    VLAN 1 with no DHCP, and its real one on the management VLAN): all are in "addresses", and
+    "address" is the first that is not link-local."""
     info = {"protocol": "LLDP"}
+    addresses = []
     i = 0
     while i + 2 <= len(payload):
         header = struct.unpack(">H", payload[i:i + 2])[0]
@@ -67,8 +71,24 @@ def parse_lldp(payload):
         elif kind == 6:
             info["descr"] = _text(value)
         elif kind == 8 and len(value) >= 6 and value[1] == 1 and value[0] >= 5:  # IPv4
-            info.setdefault("address", socket.inet_ntoa(value[2:6]))
+            addresses.append(socket.inet_ntoa(value[2:6]))
+        elif kind == 127 and len(value) >= 6 and value[:3] == b"\x00\x80\xc2":  # IEEE 802.1
+            if value[3] == 1:  # Port VLAN ID: the port's untagged VLAN
+                info["pvid"] = struct.unpack(">H", value[4:6])[0]
+            elif value[3] == 6:  # Management VID: the VLAN its management address is on
+                info["mgmt_vlan"] = struct.unpack(">H", value[4:6])[0]
+    _addresses(info, addresses)
     return info if len(info) > 1 else None
+
+
+def _addresses(info, addresses):
+    """Put the announced management addresses in `info`: "addresses" (all, in order) and
+    "address" (the first that is not link-local, else the first)."""
+    addresses = list(dict.fromkeys(addresses))
+    if addresses:
+        info["addresses"] = addresses
+        info["address"] = next((a for a in addresses if not a.startswith("169.254.")),
+                               addresses[0])
 
 
 def parse_cdp(payload):
@@ -77,6 +97,7 @@ def parse_cdp(payload):
     if len(payload) < 12 or payload[:8] != b"\xaa\xaa\x03\x00\x00\x0c\x20\x00":
         return None
     info = {"protocol": "CDP"}
+    addresses = []
     data = payload[8 + 4:]  # past the SNAP header and CDP's version, TTL and checksum
     i = 0
     while i + 4 <= len(data):
@@ -93,7 +114,7 @@ def parse_cdp(payload):
             info["descr"] = _text(value)
         elif kind == 0x0006:
             info["platform"] = _text(value)
-        elif kind == 0x0002 and len(value) >= 4:  # addresses: the first IPv4 one
+        elif kind == 0x0002 and len(value) >= 4:  # addresses: the IPv4 ones
             j = 4
             for _ in range(struct.unpack(">I", value[:4])[0]):
                 if j + 2 > len(value):
@@ -105,7 +126,8 @@ def parse_cdp(payload):
                 addr = value[j + 2:j + 2 + addr_len]
                 j += 2 + addr_len
                 if proto == b"\xcc" and addr_len == 4:
-                    info.setdefault("address", socket.inet_ntoa(addr))
+                    addresses.append(socket.inet_ntoa(addr))
+    _addresses(info, addresses)
     return info if len(info) > 1 else None
 
 
