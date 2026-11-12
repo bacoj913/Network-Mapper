@@ -460,6 +460,12 @@ def _issue(issues, severity, text, **refs):
     issues.append(entry)
 
 
+# Netgear M4250 factory addresses, used when DHCP gives the switch none (Installation Guide).
+NETGEAR_DEFAULTS = {
+    "169.254.100.100": " (a Netgear switch's address on its network ports when DHCP gives it none)",
+    "192.168.0.239": " (a Netgear switch's address on its OOB port when DHCP gives it none)",
+}
+
 HOT_C = 70  # °C: a switch sensor above this is too hot
 WEAK_RX_DBM = -14.0  # dBm: an SFP receiving less light than this is near its limit
 BUSY_CPU = 90  # percent
@@ -992,8 +998,7 @@ def build(raw):
         if ip:
             off = nets.off_subnet(addresses)
             if off:  # heard, but out of reach: SNMP to it goes nowhere
-                note = " (a Netgear switch's address when DHCP gives it none)" \
-                    if ip == "169.254.100.100" else ""
+                note = NETGEAR_DEFAULTS.get(ip, "")
                 _issue(issues, "warning", "%s: management address %s%s is not on this "
                        "computer's subnet (%s), so its ports cannot be read. Give the switch an "
                        "address on that subnet, or give this computer one on the switch's"
