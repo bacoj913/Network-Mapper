@@ -198,7 +198,7 @@ EXPORT_TITLES = {"Routing": "Routing Table…", "Devices": "Devices…",
 # The Devices table's columns: the most important at the left (Name and Status remain the
 # first two), the network details after them.
 DEVICE_COLUMNS = ["Name", "Status", "Type", "IP", "Switch", "Model", "Rate", "Clock",
-                  "Channels", "Power", "Speed", "VLAN", "Secondary", "MAC"]
+                  "Channels", "Power", "Speed", "VLAN", "VLAN Label", "Secondary", "MAC"]
 # Tooltips for the headers that need one (abbreviated or not self-evident).
 DEVICE_COLUMN_TIPS = {
     "Status": "Red: error · Amber: warning",
@@ -209,6 +209,7 @@ DEVICE_COLUMN_TIPS = {
     "Power": "Powersoft amplifier power state",
     "Speed": "Switch port link speed",
     "VLAN": "Native and tagged VLANs",
+    "VLAN Label": "The native VLAN's label (Settings → Switches → VLANs)",
     "Secondary": "Switch port on the secondary network",
 }
 MAX_COLUMN = 180  # px: longer text is truncated, and shown in full in the cell's tooltip
@@ -1931,6 +1932,7 @@ class MainWindow(QMainWindow):
             if column in DEVICE_COLUMN_TIPS:
                 m.setHeaderData(i, Qt.Horizontal, DEVICE_COLUMN_TIPS[column], Qt.ToolTipRole)
         switches = {s["id"]: s["name"] for s in self.model["switches"]}
+        vlan_labels = self.vlan_labels()
         severity = self._severity()
         # Each device's errors and warnings, for its Status cell and tooltips.
         self.blinking_rows = []
@@ -1965,6 +1967,8 @@ class MainWindow(QMainWindow):
                 "Switch": "  ".join(x for x in (switches.get(a.get("switch"), ""),
                                                 a.get("port") or "") if x),
                 "VLAN": _vlan_text(a), "Speed": L.speed_text(a.get("speed")),
+                "VLAN Label": vlan_labels.get(str(a.get("vlan"))) or "" if a.get("vlan")
+                else "",
                 "Secondary": ("%s %s" % (switches.get(second["switch"], ""), second["port"]))
                 if second else ("Seen" if "secondary" in (d.get("networks") or []) else ""),
                 "Channels": "%s × %s" % (d["tx_count"], d["rx_count"])
@@ -2652,9 +2656,9 @@ class MainWindow(QMainWindow):
         if not model:
             return model
         vlan_labels = self.vlan_labels()
-        if vlan_labels:  # Settings → Switches → VLANs: a label is the VLAN's name
+        if vlan_labels:  # Settings → Switches → VLANs: each VLAN's label, beside its name
             model = dict(model, switches=[
-                dict(s, vlans={vid: dict(v, name=vlan_labels.get(str(vid)) or v.get("name"))
+                dict(s, vlans={vid: dict(v, label=vlan_labels.get(str(vid), ""))
                                for vid, v in (s.get("vlans") or {}).items()})
                 for s in model.get("switches", [])])
         labels = self.labels()
@@ -3464,8 +3468,10 @@ class MainWindow(QMainWindow):
                 ("Location", esc(info.get("location") or "")),
                 ("Description", esc((s.get("descr") or "")[:200]) if not info.get("model")
                  else ""),
-                ("VLANs", esc(", ".join("%s %s" % (v, x.get("name") or "")
-                                        for v, x in s.get("vlans", {}).items()))),
+                ("VLANs", esc(", ".join(
+                    " ".join(p for p in (str(v), x.get("name") or "", "(%s)" % x["label"]
+                                         if x.get("label") else "") if p)
+                    for v, x in s.get("vlans", {}).items()))),
                 ("Trunks", esc(", ".join(trunks))),
                 ("gPTP", "★ Grandmaster" if s.get("gptp_grandmaster") else "")]
         html = self._kv(rows) + "<p><a href='switch:%s'>All Ports and VLANs…</a></p>" % esc(

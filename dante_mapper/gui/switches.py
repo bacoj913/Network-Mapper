@@ -27,7 +27,8 @@ PORT_COLUMNS = ["Port", "Connected To", "Link", "Mode", "Native", "Tagged", "LAG
 # (half duplex, flow control on), and a column that no port on this switch fills is hidden.
 POE_TEXT = {"delivering power": "On", "searching": "Searching", "disabled": "Off",
             "fault": "Fault", "test": "Test"}
-VLAN_COLUMNS = ["VLAN", "Name", "Untagged Ports", "Tagged Ports", "IGMP Snooping", "Querier"]
+VLAN_COLUMNS = ["VLAN", "Label", "Name", "Untagged Ports", "Tagged Ports", "IGMP Snooping",
+                "Querier"]
 STAT_COLUMNS = ["Port", "Connected To", "Unicast In / Out", "Multicast In / Out",
                 "Broadcast In / Out", "Broadcast", "Discards", "Errors"]
 HEALTH_COLUMNS = ["Sensor", "Kind", "Reading", "State"]
@@ -54,6 +55,7 @@ PORT_TIPS = {
     "Drops": "Packets dropped going out; amber if any",
 }
 VLAN_TIPS = {
+    "Label": "Settings → Switches → VLANs",
     "IGMP Snooping": "Multicast only to ports that join",
     "Querier": "Red: snooping on, but no querier",
 }
@@ -482,13 +484,14 @@ class SwitchesPage(QWidget):
                     querier = "None"
             untagged = vlan.get("untagged") or []
             tagged = vlan.get("tagged") or []
-            values = [_Item(vid, int(vid)), _Item(vlan.get("name") or ""),
+            values = [_Item(vid, int(vid)), _Item(vlan.get("label") or ""),
+                      _Item(vlan.get("name") or ""),
                       _Item(port_list(sw, untagged), len(untagged)),
                       _Item(port_list(sw, tagged), len(tagged)),
                       _Item(snoop), _Item(querier)]
             if igmp.get("snooping") and querier == "None":
-                values[5].setForeground(QColor(theme.STATUS["error"]))
-                values[5].setToolTip("No IGMP querier on this VLAN")
+                values[6].setForeground(QColor(theme.STATUS["error"]))
+                values[6].setToolTip("No IGMP querier on this VLAN")
             self.vlans_model.appendRow(values)
 
     def _fill_stats(self, sw):

@@ -691,7 +691,7 @@ class MapScene(QGraphicsScene):
         self.links = {}  # child hub id -> its link's lines and label (for Map Overlays)
         self.ports = {(sw["id"], str(key)): port for sw in model.get("switches", [])
                       for key, port in (sw.get("ports") or {}).items()}  # (cable tests)
-        vlan_names = {(sw["id"], str(vid)): v.get("name") or ""
+        vlan_names = {(sw["id"], str(vid)): " ".join((v.get("label") or "", v.get("name") or ""))
                       for sw in model.get("switches", [])
                       for vid, v in (sw.get("vlans") or {}).items()}
         # Each device's issues, and the worst of them (an error outranks a warning).

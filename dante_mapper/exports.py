@@ -135,14 +135,14 @@ def switch_ports(model):
 
 def vlans(model):
     """Every VLAN on every switch: its ports (untagged and tagged) and IGMP."""
-    headers = ["Switch", "VLAN", "Name", "Untagged Ports", "Tagged Ports", "IGMP Snooping",
-               "IGMP Querier"]
+    headers = ["Switch", "VLAN", "Label", "Name", "Untagged Ports", "Tagged Ports",
+               "IGMP Snooping", "IGMP Querier"]
     rows = []
     for s in sorted(model["switches"], key=lambda s: _natural(s["name"])):
         for vid in sorted(s.get("vlans") or {}, key=lambda v: int(v)):
             v = s["vlans"][vid]
             igmp = v.get("igmp") or {}
-            rows.append([s["name"], int(vid), v.get("name") or "",
+            rows.append([s["name"], int(vid), v.get("label") or "", v.get("name") or "",
                          ", ".join(str(p) for p in v.get("untagged") or []),
                          ", ".join(str(p) for p in v.get("tagged") or []),
                          "on" if igmp.get("snooping") else "off" if igmp else "",

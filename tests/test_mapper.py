@@ -1560,7 +1560,7 @@ class ExportsTest(unittest.TestCase):
         self.assertIn("AMP-FILL", ports[("SW-STAGE", "Port 6")][-1])
         self.assertIn("short", ports[("SW-STAGE", "Port 6")][12])
         vlans = {(r[0], r[1]): r for r in tables["VLANs"][1]}
-        self.assertEqual(vlans[("SW-FOH", 10)][2], "DANTE")
+        self.assertEqual(vlans[("SW-FOH", 10)][3], "DANTE")  # (after Label)
         self.assertEqual(len(tables["Errors"][1]), len(self.model["issues"]))
         csv_text = self.exports.to_csv(*tables["Devices"])
         self.assertTrue(csv_text.startswith("Name,Type,Protocols,Maker,Model,"))
