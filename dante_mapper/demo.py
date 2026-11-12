@@ -120,6 +120,7 @@ def _config(switch, model, access, trunk, querier, poe):
     for index, port in ports.items():
         port.update({"alias": "", "mtu": 9216, "admin_up": True, "out_discards": 0,
                      "duplex": "full", "flow_control": "off", "autoneg": True,
+                     "eee": False, "qos_trust": "DSCP",
                      "untagged": [v for v in vlans if index in vlans[v]["untagged"]],
                      "tagged": [v for v in vlans if index in vlans[v]["tagged"]]})
         port.setdefault("pvid", 1)

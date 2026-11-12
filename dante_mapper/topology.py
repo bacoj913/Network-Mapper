@@ -1590,10 +1590,16 @@ def _check_switch_config(switches, links, uplinks, devices, issues):
 
     # Each device's VLAN, from the port it is on.
     dante_vlans = {}
+    eee_on, untrusted = {}, {}  # switch id -> {port name: device name}
     for device in devices:
         for att in device["attachments"]:
             sw = by_id[att["switch"]]
             port = sw["ports"].get(str(att["if"]), {})
+            if device["kind"] not in ("other", "self", "group"):
+                if port.get("eee"):
+                    eee_on.setdefault(sw["id"], {})[port.get("name")] = device["name"]
+                if device.get("dante") and port.get("qos_trust") not in (None, "DSCP"):
+                    untrusted.setdefault(sw["id"], {})[port.get("name")] = device["name"]
             if port.get("mode") is None:
                 continue
             att["vlan"] = native_vlan(port)
@@ -1610,6 +1616,25 @@ def _check_switch_config(switches, links, uplinks, devices, issues):
                        device=device["id"], counter={
                            "key": "%s:%s:out_discards" % (sw["id"], port.get("name")),
                            "value": port["out_discards"]})
+    # Energy Efficient Ethernet sleeps the link between frames: PTP timing suffers.
+    for sw in switches:
+        ports = list(dict.fromkeys([p.get("name") for p in sw["ports"].values()
+                                    if p.get("eee") and p.get("link_to")] +
+                                   list(eee_on.get(sw["id"], {}))))
+        if ports:
+            _issue(issues, "warning", "%s: Energy Efficient Ethernet (EEE) is on for %s. Turn it "
+                   "off on audio ports and switch links: it disturbs PTP clock sync"
+                   % (sw["name"], few(ports, 4)), switch=sw["id"])
+        trust = {}  # trust mode -> Dante ports with it
+        for name in untrusted.get(sw["id"], {}):
+            mode = next(p.get("qos_trust") for p in sw["ports"].values() if p.get("name") == name)
+            trust.setdefault(mode, []).append(name)
+        for mode, ports in sorted(trust.items()):
+            _issue(issues, "warning", "%s: %s %s %s, not DSCP: Dante's clock and audio priority "
+                   "is not used. Set QoS trust to DSCP on Dante ports"
+                   % (sw["name"], few(ports, 4), "is" if len(ports) == 1 else "are",
+                      mode if mode == "untrusted" else "set to trust " + mode),
+                   switch=sw["id"])
     if len(dante_vlans) > 1:
         _issue(issues, "warning", "Dante devices are on %d VLANs: %s. Devices only see each "
                "other within a VLAN" % (len(dante_vlans), "; ".join(

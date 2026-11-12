@@ -20,7 +20,9 @@ Netgear's FASTPATH MIBs (M4250, M4300 and other Netgear managed switches), enter
 1.3.6.1.4.1.4526.10.1 (fastPathSwitching in NETGEAR-SWITCHING-MIB):
 
     model and firmware (agentInventory), per-port flow control and auto-negotiation
-    (agentPortConfigTable), and IGMP snooping and the snooping querier, globally and per VLAN
+    (agentPortConfigTable), Energy Efficient Ethernet per port (agentGreenEeeMode, in
+    NETGEAR-GREENETHERNET-PRIVATE-MIB), the QoS trust mode per port (agentCosMapIntfTrustMode,
+    in NETGEAR-QOS-COS-MIB), and IGMP snooping and the snooping querier, globally and per VLAN
     (agentSwitchSnooping*, agentSwitchSnoopingQuerier*): including which switch is the querier
     on each VLAN and the address of the querier that the switch receives.
 
@@ -77,6 +79,9 @@ NG_MODEL = NG + ".1.1.3.0"  # agentInventoryMachineModel
 NG_SOFTWARE = NG + ".1.1.13.0"  # agentInventorySoftwareVersion
 NG_PORT_AUTONEG = NG + ".2.13.1.13"  # by bridge port: enable(1) disable(2)
 NG_PORT_FLOW_CONTROL = NG + ".2.13.1.14"  # symmetric(1) asymmetric(2) disable(3)
+NG_EEE = "1.3.6.1.4.1.4526.10.55.1.1.1.9"  # by ifIndex: disable(0) enable(1) n/a(2)
+NG_TRUST = "1.3.6.1.4.1.4526.10.3.3.1.3.1.2"  # by ifIndex (0: global)
+TRUST = {1: "untrusted", 2: "802.1p", 3: "IP precedence", 4: "DSCP", 5: "MPLS EXP"}
 IGMP = 1  # the snooping tables' protocol index: 1 = IPv4 (IGMP), 2 = IPv6 (MLD)
 NG_SNOOPING = NG + ".2.8.6.1.1.2.%d" % IGMP  # enable(1) disable(2)
 NG_PROXY_QUERIER = NG + ".2.8.6.1.1.5.%d" % IGMP  # enable(1) disable(2)
@@ -249,7 +254,11 @@ def read(client, switch, bridge_to_if, safe_walk):
             ("admin_up", IF_ADMIN_STATUS, lambda v: v == 1),
             ("out_discards", IF_OUT_DISCARDS, None),
             ("duplex", DOT3_DUPLEX, lambda v: {2: "half", 3: "full"}.get(v)),
-            ("lag", LAG_ATTACHED_AGG, lambda v: v or None)):
+            ("lag", LAG_ATTACHED_AGG, lambda v: v or None),
+            ("eee", NG_EEE if netgear else None, {0: False, 1: True}.get),
+            ("qos_trust", NG_TRUST if netgear else None, TRUST.get)):
+        if not table:
+            continue
         for index, value in by_index(safe_walk(table)).items():
             if index in ports:
                 ports[index][field] = convert(value) if convert else value

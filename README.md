@@ -421,7 +421,7 @@ sections with the segmented control beside the switch's name:
   and its description are shown on hover), with:
   - the connected device, link state and speed (half duplex is flagged);
   - **access or trunk**, the **native (untagged) VLAN** and **tagged VLANs**;
-  - LAG, PoE, cable, flow control, errors and drops.
+  - LAG, PoE, cable, flow control, EEE, QoS trust, errors and drops.
 
   The **front panel** at the bottom shows every port in its physical position on the switch.
   - Green indicates a link at one gigabit or faster, amber a slower link, and gray no link.
@@ -1055,7 +1055,7 @@ cannot show a device's traffic.
 | **The port each device is on** | The switches' MAC tables (Q-BRIDGE / BRIDGE MIB), matched against each device's MAC address |
 | **Switch configuration**: VLANs, tagged / untagged ports, native VLAN (PVID), LAGs, port descriptions, duplex, PoE, model, firmware | SNMP, standard MIBs: Q-BRIDGE (`dot1qVlanStaticTable`, `dot1qPvid`), IEEE 802.3 LAG, IF-MIB `ifAlias`, EtherLike duplex, POWER-ETHERNET, ENTITY |
 | **Switch health**: sensors, CPU, uptime | ENTITY-SENSOR-MIB and the standard MIBs |
-| **Netgear M4250 / M4300 extras**: IGMP snooping and querier per VLAN, flow control, model, firmware, cable tests | Netgear's FASTPATH MIB (`NETGEAR-SWITCHING-MIB`, 1.3.6.1.4.1.4526.10.1) |
+| **Netgear M4250 / M4300 extras**: IGMP snooping and querier per VLAN, flow control, Energy Efficient Ethernet, QoS trust mode, model, firmware, cable tests | Netgear's FASTPATH MIBs (`NETGEAR-SWITCHING-MIB` 1.3.6.1.4.1.4526.10.1, `NETGEAR-GREENETHERNET-PRIVATE-MIB` .10.55, `NETGEAR-QOS-COS-MIB` .10.3.3) |
 | **Dante devices**: name, model, IP address, channels, sample rate | mDNS (`_netaudio-arc`, `-cmc`, `-chan`) and Dante's heartbeat multicast, then Dante's control protocol on UDP 4440 |
 | **AVB and Milan devices**: name, firmware, serial number, streams, Milan version | IEEE 1722.1 over raw Ethernet: ADP discovery, AECP descriptors, Milan's `GET_MILAN_INFO` |
 | **Powersoft amplifiers** and their on / standby state | Unica discovery on UDP 8004, and Powersoft's third-party HTTPS API on port 4843 |
@@ -1152,6 +1152,8 @@ Every problem is shown in Errors, in the device's status, and in the Log.
 - Dante devices on more than one VLAN (they can only see each other within one VLAN).
 - A VLAN with IGMP snooping on and no querier anywhere (multicast flows stop after several
   minutes).
+- Energy Efficient Ethernet (EEE) on for an audio device's port or a switch link (Netgear).
+- A Dante device's port not trusting DSCP (Netgear).
 - A PoE budget more than 90 % used.
 - Switch health: excessive temperature (above 70 °C), a stopped fan, an SFP receiving too little
   light (below −14 dBm), a busy CPU; a switch restarting.

@@ -430,6 +430,9 @@ def m4250_table():
         t["%s.%d" % (C.PORT_PVID, bridge_port)] = (snmp.GAUGE32, pvid)
         t["%s.%d" % (C.NG_PORT_FLOW_CONTROL, bridge_port)] = 3
     t["%s.%d" % (C.IF_OUT_DISCARDS, 2)] = (snmp.COUNTER32, 55)
+    for i, eee, trust in ((1, 0, 4), (2, 1, 2), (9, 2, 4)):
+        t["%s.%d" % (C.NG_EEE, i)] = eee
+        t["%s.%d" % (C.NG_TRUST, i)] = trust
     t["%s.1" % C.VLAN_STATIC_NAME] = b"default"
     t["%s.10" % C.VLAN_STATIC_NAME] = b"DANTE"
     t["%s.20" % C.VLAN_STATIC_NAME] = b"CONTROL"
@@ -564,6 +567,8 @@ class SnmpTest(unittest.TestCase):
         self.assertEqual(ports[9]["alias"], "Uplink")
         self.assertEqual((ports[2]["duplex"], ports[2]["out_discards"]), ("half", 55))
         self.assertEqual(ports[1]["flow_control"], "off")
+        self.assertEqual([(ports[i].get("eee"), ports[i].get("qos_trust")) for i in (1, 2, 9)],
+                         [(False, "DSCP"), (True, "802.1p"), (None, "DSCP")])
         self.assertEqual(ports[1]["poe"], {"enabled": True, "status": "delivering power"})
         self.assertEqual(switch["poe"], {"power_w": 125, "used_w": 12})
         vlans = switch["vlans"]
@@ -582,6 +587,26 @@ class SnmpTest(unittest.TestCase):
         sw = model["switches"][0]
         self.assertEqual((sw["ports"]["9"]["mode"], sw["ports"]["1"]["mode"]),
                          ("trunk", "access"))
+
+    def test_eee_and_qos_trust_warnings(self):
+        """EEE on an audio port or a switch link, and a Dante port not trusting DSCP, warn."""
+        ports = {"1": {"name": "Port 1", "eee": True, "qos_trust": "DSCP"},
+                 "2": {"name": "Port 2", "eee": False, "qos_trust": "802.1p"},
+                 "3": {"name": "Port 3", "eee": True, "link_to": "SW-2"},
+                 "4": {"name": "Port 4", "eee": True, "qos_trust": "untrusted"}}
+        sw = {"id": "sw-1", "name": "SW-1", "ports": ports, "vlans": {}}
+        devices = [{"id": "d%d" % i, "name": "AMP-%d" % i, "kind": "dante", "dante": True,
+                    "attachments": [{"switch": "sw-1", "if": i}]} for i in (1, 2)]
+        devices.append({"id": "pc", "name": "PC", "kind": "other",
+                        "attachments": [{"switch": "sw-1", "if": 4}]})
+        issues = []
+        topology._check_switch_config([sw], {}, {"sw-1": {}}, devices, issues)
+        texts = [i["text"] for i in issues]
+        self.assertIn("SW-1: Energy Efficient Ethernet (EEE) is on for Port 3, Port 1. Turn it "
+                      "off on audio ports and switch links: it disturbs PTP clock sync", texts)
+        self.assertIn("SW-1: Port 2 is set to trust 802.1p, not DSCP: Dante's clock and audio "
+                      "priority is not used. Set QoS trust to DSCP on Dante ports", texts)
+        self.assertFalse(any("Port 4" in t for t in texts))
 
     def test_wrong_community_times_out(self):
         """A switch asked with the wrong community never answers: an error after the timeout."""

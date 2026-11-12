@@ -22,9 +22,11 @@ from . import theme
 from .widgets import EmptyState, Segmented, empty_model
 
 PORT_COLUMNS = ["Port", "Connected To", "Link", "Mode", "Native", "Tagged", "LAG", "PoE",
-                "Cable", "Flow Control", "Errors", "Drops"]
+                "Cable", "Flow Control", "EEE", "QoS Trust", "Errors", "Drops"]
 # Columns: a detail that does not merit a column of its own is shown only when it is unusual
 # (half duplex, flow control on), and a column that no port on this switch fills is hidden.
+TRUST_TEXT = {"untrusted": "Untrusted", "802.1p": "802.1p", "IP precedence": "IP Precedence",
+              "DSCP": "DSCP", "MPLS EXP": "MPLS EXP"}
 POE_TEXT = {"delivering power": "On", "searching": "Searching", "disabled": "Off",
             "fault": "Fault", "test": "Test"}
 VLAN_COLUMNS = ["VLAN", "Label", "Name", "Untagged Ports", "Tagged Ports", "IGMP Snooping",
@@ -51,6 +53,8 @@ PORT_TIPS = {
     "PoE": "Power over Ethernet",
     "Cable": "Cable test; amber: fault or over 90 m",
     "Flow Control": "Pause frames",
+    "EEE": "Energy Efficient Ethernet; amber: on (it disturbs PTP)",
+    "QoS Trust": "Priority the port trusts; amber: a Dante port not on DSCP",
     "Errors": "Bad packets in; red if any",
     "Drops": "Packets dropped going out; amber if any",
 }
@@ -388,6 +392,7 @@ class SwitchesPage(QWidget):
         """Fill the Ports table: a row per port, colored where something needs attention."""
         connected = self._connected(sw)
         ports = sw["ports"]
+        self.dante_ids = {d["id"] for d in self.model["devices"] if d.get("dante")}
         # A port's worst issue in Errors, found by "<switch> <port>" in the issue's text.
         problems = {}
         for issue in self.model["issues"]:
@@ -436,6 +441,8 @@ class SwitchesPage(QWidget):
                       (port.get("cable") or {}).get("max_m") or 0),
                 _Item(port["flow_control"] if (port.get("flow_control") or "off") != "off"
                       else ""),
+                _Item("On" if port.get("eee") else ""),
+                _Item(TRUST_TEXT.get(port.get("qos_trust"), port.get("qos_trust") or "")),
                 _Item(str(port["in_errors"]) if port.get("in_errors") else "",
                       port.get("in_errors") or 0),
                 _Item(str(port["out_discards"]) if port.get("out_discards") else "",
@@ -460,8 +467,13 @@ class SwitchesPage(QWidget):
                 tip = values[0].toolTip()
                 values[0].setToolTip((tip + "\n" if tip else "") + "Listed in Errors")
             if port.get("in_errors"):
-                values[10].setForeground(QColor(theme.STATUS["error"]))
+                values[12].setForeground(QColor(theme.STATUS["error"]))
             if port.get("out_discards"):
+                values[13].setForeground(QColor(theme.STATUS["warning"]))
+            if port.get("eee"):
+                values[10].setForeground(QColor(theme.STATUS["warning"]))
+            dante_here = any(i and i in self.dante_ids for _, i in on)
+            if dante_here and port.get("qos_trust") not in (None, "DSCP"):
                 values[11].setForeground(QColor(theme.STATUS["warning"]))
             cable = port.get("cable") or {}
             if cable.get("status") in ("open", "short") or (cable.get("max_m") or 0) > 90:
