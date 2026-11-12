@@ -1542,6 +1542,16 @@ def _check_switch_config(switches, links, uplinks, devices, issues):
                 port["link_to"] = by_id[other]["name"]
         for port in sw["ports"].values():
             port["mode"] = port_mode(port)
+            if port.get("shut_down"):
+                _issue(issues, "error", "%s %s: shut down by the switch (%s). Fix the cause, then "
+                       "enable the port again" % (sw["name"], port.get("name"), port["shut_down"]),
+                       switch=sw["id"])
+            if port.get("loop"):
+                count = port.get("loop_count") or 0
+                _issue(issues, "error", "%s %s: loop detected%s. Check for a cable plugged back "
+                       "into the network" % (sw["name"], port.get("name"),
+                                             " (%d times)" % count if count > 1 else ""),
+                       switch=sw["id"])
             if port.get("duplex") == "half" and port.get("up"):
                 _issue(issues, "warning", "%s %s: half duplex (auto-negotiation mismatch?)"
                        % (sw["name"], port.get("name")))

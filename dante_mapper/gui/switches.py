@@ -45,7 +45,7 @@ BROADCAST_SHARE = 0.01  # the share of a port's incoming packets above which bro
 
 # Tooltips for the column headers that need one (abbreviations, colors).
 PORT_TIPS = {
-    "Link": "Amber: under 1 Gb/s or half duplex",
+    "Link": "Amber: under 1 Gb/s or half duplex; red: shut down by the switch",
     "Mode": "Access, Trunk (blue: several VLANs) or LAG",
     "Native": "Untagged VLAN",
     "Tagged": "Tagged (802.1Q) VLANs",
@@ -418,6 +418,8 @@ class SwitchesPage(QWidget):
             status = "Disabled" if port.get("admin_up") is False else \
                 "Up" if port.get("up") else "Down"
             link = status
+            if port.get("shut_down"):
+                status = link = "Shut down"
             if status == "Up" and port.get("speed"):
                 link = L.speed_text(port["speed"])
                 if port.get("duplex") == "half":
@@ -459,6 +461,9 @@ class SwitchesPage(QWidget):
             if status == "Down" or status == "Disabled":
                 for item in values[2:]:
                     item.setForeground(self.colors["muted"] if self.colors else Qt.gray)
+            if port.get("shut_down"):
+                values[2].setForeground(QColor(theme.STATUS["error"]))
+                values[2].setToolTip("Shut down by the switch: %s" % port["shut_down"])
             if mode == "trunk":
                 values[3].setForeground(QColor(theme.STATUS["info"]))
             sev = problems.get(index)

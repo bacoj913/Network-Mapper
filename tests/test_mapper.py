@@ -433,6 +433,12 @@ def m4250_table():
     for i, eee, trust in ((1, 0, 4), (2, 1, 2), (9, 2, 4)):
         t["%s.%d" % (C.NG_EEE, i)] = eee
         t["%s.%d" % (C.NG_TRUST, i)] = trust
+    t["%s.2" % C.NG_DDISABLE_COMPONENTS] = b"Storm-Control"
+    t["%s.2" % C.NG_DDISABLE_REASON] = 8
+    t["%s.1" % C.NG_DDISABLE_COMPONENTS] = b""
+    t["%s.9" % C.NG_LOOP] = 1
+    t["%s.9" % C.NG_LOOP_COUNT] = (snmp.COUNTER32, 3)
+    t["%s.1" % C.NG_LOOP] = 2
     t["%s.1" % C.VLAN_STATIC_NAME] = b"default"
     t["%s.10" % C.VLAN_STATIC_NAME] = b"DANTE"
     t["%s.20" % C.VLAN_STATIC_NAME] = b"CONTROL"
@@ -569,6 +575,10 @@ class SnmpTest(unittest.TestCase):
         self.assertEqual(ports[1]["flow_control"], "off")
         self.assertEqual([(ports[i].get("eee"), ports[i].get("qos_trust")) for i in (1, 2, 9)],
                          [(False, "DSCP"), (True, "802.1p"), (None, "DSCP")])
+        self.assertEqual([ports[i].get("shut_down") for i in (1, 2)],
+                         [None, "multicast storm control"])
+        self.assertEqual((ports[9]["loop"], ports[9]["loop_count"], ports[1]["loop"]),
+                         (True, 3, False))
         self.assertEqual(ports[1]["poe"], {"enabled": True, "status": "delivering power"})
         self.assertEqual(switch["poe"], {"power_w": 125, "used_w": 12})
         vlans = switch["vlans"]
@@ -584,6 +594,9 @@ class SnmpTest(unittest.TestCase):
         texts = [i["text"] for i in model["issues"]]
         self.assertTrue(any("VLAN 20 (CONTROL): IGMP snooping on" in t for t in texts))
         self.assertTrue(any("Port 2: half duplex" in t for t in texts))
+        self.assertIn("SW-FOH Port 2: shut down by the switch (multicast storm control). Fix "
+                      "the cause, then enable the port again", texts)
+        self.assertTrue(any("Port 9: loop detected (3 times)" in t for t in texts))
         sw = model["switches"][0]
         self.assertEqual((sw["ports"]["9"]["mode"], sw["ports"]["1"]["mode"]),
                          ("trunk", "access"))

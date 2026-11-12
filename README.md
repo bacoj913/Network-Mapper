@@ -1152,6 +1152,8 @@ Every problem is shown in Errors, in the device's status, and in the Log.
 - Dante devices on more than one VLAN (they can only see each other within one VLAN).
 - A VLAN with IGMP snooping on and no querier anywhere (multicast flows stop after several
   minutes).
+- A port the switch has shut down (BPDU guard, storm control, link flap...), with the reason,
+  and a loop detected by loop protection (Netgear).
 - Energy Efficient Ethernet (EEE) on for an audio device's port or a switch link (Netgear).
 - A Dante device's port not trusting DSCP (Netgear).
 - A PoE budget more than 90 % used.

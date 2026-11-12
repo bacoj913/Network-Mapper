@@ -20,11 +20,13 @@ Netgear's FASTPATH MIBs (M4250, M4300 and other Netgear managed switches), enter
 1.3.6.1.4.1.4526.10.1 (fastPathSwitching in NETGEAR-SWITCHING-MIB):
 
     model and firmware (agentInventory), per-port flow control and auto-negotiation
-    (agentPortConfigTable), Energy Efficient Ethernet per port (agentGreenEeeMode, in
-    NETGEAR-GREENETHERNET-PRIVATE-MIB), the QoS trust mode per port (agentCosMapIntfTrustMode,
-    in NETGEAR-QOS-COS-MIB), and IGMP snooping and the snooping querier, globally and per VLAN
-    (agentSwitchSnooping*, agentSwitchSnoopingQuerier*): including which switch is the querier
-    on each VLAN and the address of the querier that the switch receives.
+    (agentPortConfigTable), ports the switch has shut down and why (agentPortDDisable*: BPDU
+    guard, storm control...), loops detected (agentKeepalivePortTable), Energy Efficient
+    Ethernet per port (agentGreenEeeMode, in NETGEAR-GREENETHERNET-PRIVATE-MIB), the QoS trust
+    mode per port (agentCosMapIntfTrustMode, in NETGEAR-QOS-COS-MIB), and IGMP snooping and the
+    snooping querier, globally and per VLAN (agentSwitchSnooping*,
+    agentSwitchSnoopingQuerier*): including which switch is the querier on each VLAN and the
+    address of the querier that the switch receives.
 
 Everything is read-only. If a switch does not support a table, that part is omitted.
 """
@@ -79,6 +81,15 @@ NG_MODEL = NG + ".1.1.3.0"  # agentInventoryMachineModel
 NG_SOFTWARE = NG + ".1.1.13.0"  # agentInventorySoftwareVersion
 NG_PORT_AUTONEG = NG + ".2.13.1.13"  # by bridge port: enable(1) disable(2)
 NG_PORT_FLOW_CONTROL = NG + ".2.13.1.14"  # symmetric(1) asymmetric(2) disable(3)
+NG_DDISABLE_REASON = NG + ".2.13.1.46"  # by bridge port: why the switch shut the port
+NG_DDISABLE_COMPONENTS = NG + ".2.13.1.42"  # by bridge port: what shut it ("" if none)
+NG_LOOP = NG + ".2.31.1.2"  # by ifIndex: loop detected yes(1) no(2)
+NG_LOOP_COUNT = NG + ".2.31.1.3"  # by ifIndex
+SHUT_DOWN_REASON = {1: "UDLD", 3: "BPDU guard", 4: "BPDU storm", 5: "DHCP snooping",
+                    6: "ARP inspection", 7: "broadcast storm control",
+                    8: "multicast storm control", 9: "unicast storm control",
+                    13: "port MAC locking", 14: "DoS protection", 15: "link flap",
+                    16: "spanning tree"}
 NG_EEE = "1.3.6.1.4.1.4526.10.55.1.1.1.9"  # by ifIndex: disable(0) enable(1) n/a(2)
 NG_TRUST = "1.3.6.1.4.1.4526.10.3.3.1.3.1.2"  # by ifIndex (0: global)
 TRUST = {1: "untrusted", 2: "802.1p", 3: "IP precedence", 4: "DSCP", 5: "MPLS EXP"}
@@ -256,7 +267,9 @@ def read(client, switch, bridge_to_if, safe_walk):
             ("duplex", DOT3_DUPLEX, lambda v: {2: "half", 3: "full"}.get(v)),
             ("lag", LAG_ATTACHED_AGG, lambda v: v or None),
             ("eee", NG_EEE if netgear else None, {0: False, 1: True}.get),
-            ("qos_trust", NG_TRUST if netgear else None, TRUST.get)):
+            ("qos_trust", NG_TRUST if netgear else None, TRUST.get),
+            ("loop", NG_LOOP if netgear else None, lambda v: v == 1),
+            ("loop_count", NG_LOOP_COUNT if netgear else None, None)):
         if not table:
             continue
         for index, value in by_index(safe_walk(table)).items():
@@ -269,13 +282,21 @@ def read(client, switch, bridge_to_if, safe_walk):
     for field, table, convert in (
             ("pvid", PORT_PVID, None),
             ("flow_control", NG_PORT_FLOW_CONTROL if netgear else None, FLOW_CONTROL.get),
-            ("autoneg", NG_PORT_AUTONEG if netgear else None, lambda v: v == 1)):
+            ("autoneg", NG_PORT_AUTONEG if netgear else None, lambda v: v == 1),
+            ("_shut_by", NG_DDISABLE_COMPONENTS if netgear else None, _text),
+            ("_shut_reason", NG_DDISABLE_REASON if netgear else None, None)):
         if not table:
             continue
         for bridge_port, value in by_index(safe_walk(table)).items():
             index = bridge_to_if.get(bridge_port, bridge_port)
             if index in ports:
                 ports[index][field] = convert(value) if convert else value
+
+    # A port the switch has shut down (D-Disable): by its components, with the reason.
+    for port in ports.values():
+        by, reason = port.pop("_shut_by", ""), port.pop("_shut_reason", None)
+        if by:
+            port["shut_down"] = SHUT_DOWN_REASON.get(reason) or by
 
     # VLANs.
     vlans = {}
