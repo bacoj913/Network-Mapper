@@ -37,7 +37,8 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QButtonGroup, QC
 from .. import (__version__, colorcode, company, engine, eventlog, exports, layout as L, logins,
                 netif, nettools, offline, pinger, profilelock, report, roles, routes, topology, wan)
 from . import (bridgewindow, clockpage, connections, errorswindow, icons, logpage, mapview,
-               offlinedialogs, routing, settingsdialog, sidebar, switches, theme, toolswindow)
+               keydialog, offlinedialogs, routing, settingsdialog, sidebar, switches, theme,
+               toolswindow)
 from .switches import paint_vlan
 from .settingsdialog import SettingsDialog
 from .widgets import Blinker, empty_model, issue_lines
@@ -1767,10 +1768,8 @@ class MainWindow(QMainWindow):
             text = data
             if profilelock.is_locked(data):
                 # A company's locked profile: it opens only with the vendor key, asked once.
-                key, ok = QInputDialog.getText(
-                    self, "Import Company Profile",
-                    "This profile is locked. Vendor key:", QLineEdit.Password)
-                if not ok:
+                key = keydialog.ask_key(self, "Import Company Profile")
+                if key is None:
                     return
                 text = profilelock.unlock(data, key)
             profile = company.load(text)

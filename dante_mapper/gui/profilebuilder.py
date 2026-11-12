@@ -16,11 +16,12 @@ import os
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QFormLayout, QHBoxLayout,
-                               QHeaderView, QInputDialog, QLabel, QLineEdit, QMainWindow,
+                               QHeaderView, QLabel, QLineEdit, QMainWindow,
                                QMessageBox, QPlainTextEdit, QPushButton, QScrollArea,
                                QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget)
 
 from .. import colorcode, company, logins as logins_module, profilelock, usm
+from . import keydialog
 from .settingsdialog import _combo, _heading, _note
 
 SHAPE_COLUMNS = ("About", "Pattern", "Label", "Cable colors", "Spare")
@@ -501,10 +502,8 @@ class BuilderWindow(QMainWindow):
             with open(path, encoding="utf-8") as f:
                 text = f.read()
             if profilelock.is_locked(text):
-                key, ok = QInputDialog.getText(self, "Open Company Profile",
-                                               "This profile is locked. Vendor key:",
-                                               QLineEdit.Password)
-                if not ok:
+                key = keydialog.ask_key(self, "Open Company Profile")
+                if key is None:
                     return
                 text = profilelock.unlock(text, key)
             data = company.parse(text)
@@ -536,19 +535,12 @@ class BuilderWindow(QMainWindow):
             self._write(path, text, "Saved (not locked)")
 
     def save_locked(self):
-        """Save the profile locked with a vendor key, asked twice."""
+        """Save the profile locked with a vendor key: typed twice, or read from a key file."""
         text = self._ready()
         if text is None:
             return
-        key, ok = QInputDialog.getText(self, "Save Locked", "Vendor key:", QLineEdit.Password)
-        if not ok or not key:
-            return
-        again, ok = QInputDialog.getText(self, "Save Locked", "Vendor key again:",
-                                         QLineEdit.Password)
-        if not ok:
-            return
-        if again != key:
-            QMessageBox.warning(self, "Save Locked", "The keys do not match.")
+        key = keydialog.ask_key(self, "Save Locked", "Vendor key:", confirm=True)
+        if not key:
             return
         path, _ = QFileDialog.getSaveFileName(self, "Save Locked Company Profile",
                                               "company.nmprofile",

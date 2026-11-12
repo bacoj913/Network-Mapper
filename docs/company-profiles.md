@@ -14,7 +14,8 @@ Builder, locks it with a vendor key, and gives the locked file and the key to it
 ## Using a profile
 
 1. Choose **File → Import Company Profile…** (or **Settings → General → Company Profile →
-   Import…**) and select the file. A locked file asks for the vendor key once.
+   Import…**) and select the file. A locked file asks for the vendor key once: type it, or
+   click **Choose File…** and select the text file that holds it.
 2. The profile is kept in this computer's settings, with its key. **View → Use Company
    Profile** turns it off and on without forgetting it. **File → Remove Company Profile**
    forgets it and its key.
@@ -54,7 +55,8 @@ python -m dante_mapper.profilebuilder
 | PA Mode | Take this computer's PA Mode settings, import a color code exported from Settings → PA Mode, or clear it |
 
 **Save…** writes plain JSON, to keep and edit. Keep it private: it holds passwords.
-**Save Locked…** asks for the vendor key twice and writes a `.nmprofile` file encrypted with
+**Save Locked…** asks for the vendor key twice (or once, from a key file chosen with **Choose
+File…**) and writes a `.nmprofile` file encrypted with
 AES-256-GCM (the key is stretched with PBKDF2-SHA256). The locked file opens only with the
 key; a lost key cannot be recovered. **Open…** opens either kind.
 
@@ -62,7 +64,10 @@ From the command line, a JSON profile can also be locked with:
 
 ```
 python -m dante_mapper.profilelock lock company.json company.nmprofile
+python -m dante_mapper.profilelock lock company.json company.nmprofile --key-file vendor-key.txt
 ```
+
+A key file is a text file with the key on its first line.
 
 ## The file
 

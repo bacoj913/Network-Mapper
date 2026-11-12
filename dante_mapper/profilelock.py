@@ -81,13 +81,36 @@ def unlock(text, key):
     return plain.decode("utf-8")
 
 
+MAX_KEY_FILE = 4096  # bytes: a key file is one line; anything larger is the wrong file
+
+
+def read_key_file(path):
+    """The vendor key in a key file: its first line that is not empty, trimmed. Raises
+    ValueError if the file is too large or holds no key, OSError if it cannot be read."""
+    with open(path, "rb") as f:
+        data = f.read(MAX_KEY_FILE + 1)
+    if len(data) > MAX_KEY_FILE:
+        raise ValueError("This file is too large to be a vendor key file.")
+    text = data.decode("utf-8-sig", "replace")
+    key = next((line.strip() for line in text.splitlines() if line.strip()), "")
+    if not key:
+        raise ValueError("This file holds no vendor key.")
+    return key
+
+
 def main(argv=None):
-    """python -m dante_mapper.profilelock lock IN.json OUT.nmprofile: lock a profile with a
-    key typed twice (not shown)."""
+    """python -m dante_mapper.profilelock lock IN.json OUT.nmprofile [--key-file KEY.txt]: lock
+    a profile with a key typed twice (not shown), or read from a key file."""
     import getpass
-    args = sys.argv[1:] if argv is None else argv
-    if len(args) != 3 or args[0] != "lock":
-        print("usage: python -m dante_mapper.profilelock lock IN.json OUT.nmprofile")
+    args = list(sys.argv[1:] if argv is None else argv)
+    key_file = None
+    if "--key-file" in args:
+        at = args.index("--key-file")
+        key_file = args[at + 1] if at + 1 < len(args) else ""
+        del args[at:at + 2]
+    if len(args) != 3 or args[0] != "lock" or key_file == "":
+        print("usage: python -m dante_mapper.profilelock lock IN.json OUT.nmprofile "
+              "[--key-file KEY.txt]")
         return 2
     with open(args[1], encoding="utf-8") as f:
         text = f.read()
@@ -97,10 +120,17 @@ def main(argv=None):
     except ValueError as err:
         print(err)
         return 1
-    key = getpass.getpass("Vendor key: ")
-    if key != getpass.getpass("Vendor key again: "):
-        print("The keys differ.")
-        return 1
+    if key_file:
+        try:
+            key = read_key_file(key_file)
+        except (OSError, ValueError) as err:
+            print(err)
+            return 1
+    else:
+        key = getpass.getpass("Vendor key: ")
+        if key != getpass.getpass("Vendor key again: "):
+            print("The keys differ.")
+            return 1
     with open(args[2], "w", encoding="utf-8") as f:
         f.write(lock(text, key))
     print("Wrote %s. Import it with File → Import Company Profile…, with this key." % args[2])

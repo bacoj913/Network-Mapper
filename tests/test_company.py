@@ -52,9 +52,9 @@ class LoadTest(unittest.TestCase):
     def test_locked_round_trip(self):
         """Locked with a vendor key, as the builder's Save Locked… writes it."""
         text = json.dumps(company.clean(company.parse(example())))
-        locked = profilelock.lock(text, "L4M5T-EXAMPLE", iterations=1000)
+        locked = profilelock.lock(text, "EXAMPLE-KEY-1234", iterations=1000)
         self.assertNotIn("example-auth-pass", locked)
-        self.assertEqual(company.load(profilelock.unlock(locked, "L4M5T-EXAMPLE"))["name"],
+        self.assertEqual(company.load(profilelock.unlock(locked, "EXAMPLE-KEY-1234"))["name"],
                          "Example Audio Co.")
 
     def test_vlan_labels(self):

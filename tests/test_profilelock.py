@@ -43,6 +43,31 @@ class ProfileLockTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             profilelock.lock(PROFILE, "")
 
+    def test_key_file(self):
+        """A key file: its first line that is not empty, trimmed; an empty or huge file fails;
+        the command line locks with it."""
+        import os
+        import tempfile
+        folder = tempfile.mkdtemp()
+        path = os.path.join(folder, "vendor-key.txt")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write("\ufeff\n  correct horse  \nsecond line\n")
+        self.assertEqual(profilelock.read_key_file(path), "correct horse")
+        for content in ("\n \n", "x" * 5000):
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(content)
+            with self.assertRaises(ValueError):
+                profilelock.read_key_file(path)
+        with open(path, "w", encoding="utf-8") as f:
+            f.write("correct horse\n")
+        plain, locked = os.path.join(folder, "p.json"), os.path.join(folder, "p.nmprofile")
+        with open(plain, "w", encoding="utf-8") as f:
+            f.write(PROFILE)
+        self.assertEqual(profilelock.main(["lock", plain, locked, "--key-file", path]), 0)
+        with open(locked, encoding="utf-8") as f:
+            self.assertEqual(profilelock.unlock(f.read(), "correct horse"), PROFILE)
+        self.assertEqual(profilelock.main(["lock", plain, locked, "--key-file"]), 2)
+
 
 if __name__ == "__main__":
     unittest.main()
