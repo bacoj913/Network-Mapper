@@ -6,7 +6,7 @@
       "label": "Set up: Python environment",
       "detail": "Makes .venv and installs what the app needs (once)",
       "type": "shell",
-      "command": "python3 -m venv .venv && .venv/bin/python -m pip install --upgrade pip && .venv/bin/python -m pip install -r requirements.txt",
+      "command": "sh packaging/setup-env.sh",
       "windows": {
         "command": "py -3 -m venv .venv; .venv\\Scripts\\python -m pip install --upgrade pip; .venv\\Scripts\\python -m pip install -r requirements.txt"
       },
@@ -24,7 +24,7 @@
       "label": "Build the app",
       "detail": "Sets up .venv, runs the tests, builds, checks and packages the app in dist/ (packaging/build.py)",
       "type": "shell",
-      "command": "python3 packaging/build.py",
+      "command": "sh packaging/setup-env.sh && .venv/bin/python packaging/build.py",
       "windows": {"command": "py -3 packaging\\build.py"},
       "group": {"kind": "build", "isDefault": true},
       "problemMatcher": []
@@ -32,7 +32,7 @@
     {
       "label": "Build the app (skip tests)",
       "type": "shell",
-      "command": "python3 packaging/build.py --skip-tests",
+      "command": "sh packaging/setup-env.sh && .venv/bin/python packaging/build.py --skip-tests",
       "windows": {"command": "py -3 packaging\\build.py --skip-tests"},
       "group": "build",
       "problemMatcher": []

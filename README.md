@@ -103,7 +103,11 @@ and stops when the application quits.
 
 ### From the source code
 
-Running from source requires Python 3.10 or later and Qt for Python:
+Running from source requires Python 3.10 or later and Qt for Python. macOS's own `python3` is
+3.9, which is too old: install Python from python.org (or `brew install python@3.13`).
+`sh packaging/setup-env.sh` (VS Code: **Set up: Python environment**) makes `.venv` with the
+newest Python 3.10+ it finds and installs the requirements; pip reporting that PySide6 6.12
+cannot be found means the Python used is older than 3.10.
 
 ```
 cd Network-Mapper
