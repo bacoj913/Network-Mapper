@@ -147,14 +147,17 @@ class State:
                 errors.append("Dante: %s" % err)
         if "unica" in device["identify"]:
             try:
+                # (The address the amplifier answered discovery from: its Dante address may
+                # be another.)
+                ip = (device.get("unica") or {}).get("ip") or device["ips"][0]
                 user, password = logins.credentials(
-                    getattr(self.args, "logins", None), "powersoft", device["ips"][0],
+                    getattr(self.args, "logins", None), "powersoft", ip,
                     self.args.unica_user, self.args.unica_password)
-                unica.blink(device["ips"][0], True, user, password)
+                unica.blink(ip, True, user, password)
                 done.append("Unica")
                 # Unica blinks until told to stop: turn it off again after IDENTIFY_SECONDS.
                 threading.Timer(IDENTIFY_SECONDS, self._quietly, (
-                    unica.blink, device["ips"][0], False, user, password)).start()
+                    unica.blink, ip, False, user, password)).start()
             except Exception as err:  # HTTP, TLS and JSON errors
                 errors.append("Unica: %s" % err)
         if "avb" in device["identify"]:

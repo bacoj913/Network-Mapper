@@ -1,4 +1,4 @@
-"""Find Powersoft Unica amplifiers, read whether they are in standby, and make them blink.
+"""Find Powersoft Unica amplifiers, read and set their standby, and make them blink.
 
 The same protocol as the Armonia PoE power button (Powersoft-Armonia-System-powerup-switch):
 a UDP broadcast to port 8004 that every Unica answers with "@?D" model FS firmware FS serial
@@ -19,6 +19,8 @@ from . import netif
 
 PORT = 4843
 DISCOVERY_PORT = 8004
+REPLY_PORT = 50004  # the port the Armonia button sends from (replies come back to it)
+RESULT_SUCCESS = 10  # an action's "result" when the amplifier accepted it
 STANDBY_ID = "/Device/Audio/Presets/Live/Generals/Standby/Value"
 
 _FS = b"\x1c"  # the ASCII "file separator" between the discovery message's fields
@@ -50,21 +52,35 @@ def parse_discovery_reply(packet):
     return tuple(field.decode("utf-8", "replace") for field in fields[:3])
 
 
+def _socket(interface_ip, card, port):
+    """The discovery socket: from `card` (macOS sends a broadcast out of one card only, often
+    Wi-Fi, unless the socket is tied to a card), on `port`."""
+    if card:
+        from .gear import broadcast_socket
+        return broadcast_socket(port, card, interface_ip)
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+    sock.bind((interface_ip or "", port))
+    return sock
+
+
 def discover(duration=2.0, interface_ip=None, broadcast=None, card=None):
-    """{ip: {"model", "firmware", "serial"}} for every Unica that answers. `broadcast` is the
-    subnet's broadcast address, which receives the request in addition to 255.255.255.255.
-    `card`: the network card to broadcast from (its name). Without it, macOS sends a broadcast
-    out of one card only (often Wi-Fi), so amplifiers on the others never hear it."""
+    """{ip: {"model", "firmware", "serial", "ip", "addresses"}} for every Unica that answers:
+    one entry per amplifier (by serial), under the first address it answered from; an
+    amplifier that answers from more than one address lists them all in "addresses".
+    `broadcast` is the subnet's broadcast address, which receives the request in addition to
+    255.255.255.255. `card`: the network card to broadcast from (its name). The request is sent
+    from port 50004, as the Armonia button sends it (another port when that one is taken)."""
     found = {}
-    try:
-        if card:
-            from .gear import broadcast_socket
-            sock = broadcast_socket(0, card, interface_ip)
-        else:
-            sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-            sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
-            sock.bind((interface_ip or "", 0))
-    except OSError:
+    by_serial = {}
+    sock = None
+    for port in (REPLY_PORT, 0):
+        try:
+            sock = _socket(interface_ip, card, port)
+            break
+        except OSError:
+            continue
+    if sock is None:
         return found
     try:
         deadline = time.monotonic() + duration
@@ -85,8 +101,18 @@ def discover(duration=2.0, interface_ip=None, broadcast=None, card=None):
             except socket.timeout:
                 continue
             reply = parse_discovery_reply(data)
-            if reply:
-                found[ip] = {"model": reply[0], "firmware": reply[1], "serial": reply[2]}
+            if not reply:
+                continue
+            known = by_serial.get(reply[2]) if reply[2] else None
+            if known is not None:
+                if ip not in known["addresses"]:
+                    known["addresses"].append(ip)
+                continue
+            info = {"model": reply[0], "firmware": reply[1], "serial": reply[2], "ip": ip,
+                    "addresses": [ip]}
+            found[ip] = info
+            if reply[2]:
+                by_serial[reply[2]] = info
     except OSError:
         pass
     finally:
@@ -113,6 +139,9 @@ def _post(ip, payload, user, password, timeout):
             "Authorization": "Basic " + login, "Content-Type": "application/json"})
         response = connection.getresponse()
         data = response.read()
+        if response.status == 401:
+            raise PermissionError("%s: login refused (Settings → Device Logins → Powersoft)"
+                                  % ip)
         if response.status >= 400:
             raise urllib.error.HTTPError("https://%s:%d/am" % (ip, PORT), response.status,
                                          response.reason, response.headers, None)
@@ -121,17 +150,41 @@ def _post(ip, payload, user, password, timeout):
         connection.close()
 
 
+def _action(ip, action, user, password, timeout):
+    """An ACTION request's first value; raises ValueError when the amplifier refuses it (its
+    "result" is not 10)."""
+    reply = _post(ip, {"type": "ACTION", "action": action}, user, password, timeout)
+    try:
+        value = reply["payload"]["action"]["values"][0]
+    except (KeyError, IndexError, TypeError):
+        raise ValueError("%s: unexpected reply %r" % (ip, reply)) from None
+    if value.get("result") not in (None, RESULT_SUCCESS):
+        raise ValueError("%s: the amplifier refused the request (result %r)"
+                         % (ip, value.get("result")))
+    return value
+
+
 def read_standby(ip, user="powersoft", password="powersoft", timeout=3.0):
     """True if in standby, False if on. Raises on any failure (409 = DMD-controlled)."""
-    reply = _post(ip, {"type": "ACTION", "action": {
-        "type": "READ", "values": [{"id": STANDBY_ID, "single": True}]}}, user, password, timeout)
-    data = reply["payload"]["action"]["values"][0].get("data") or {}
+    value = _action(ip, {"type": "READ", "values": [{"id": STANDBY_ID, "single": True}]},
+                    user, password, timeout)
+    data = value.get("data") or {}
     standby = data.get("boolValue")
-    if standby is None and data.get("intValue") in (0, 1):
+    # Once ArmoniaPlus has written it, an amplifier can report the value as a number.
+    if standby is None and data.get("intValue") in (0, 1) and \
+            not isinstance(data.get("intValue"), bool):
         standby = data["intValue"] == 1
     if not isinstance(standby, bool):
         raise ValueError("unexpected standby value %r" % data)
     return standby
+
+
+def set_standby(ip, standby, user="powersoft", password="powersoft", timeout=3.0):
+    """Put the amplifier in standby (True) or turn it on (False). Raises on any failure (401:
+    login refused; 409: controlled by an ArmoniaPlus system)."""
+    _action(ip, {"type": "WRITE", "values": [
+        {"id": STANDBY_ID, "data": {"type": "BOOL", "boolValue": bool(standby)}}]},
+        user, password, timeout)
 
 
 def blink(ip, on=True, user="powersoft", password="powersoft", timeout=3.0):

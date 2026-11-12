@@ -682,7 +682,20 @@ def build(raw):
         _issue(issues, "warning", note)
     nets = Networks(raw)
     arp = raw.get("arp", {})
-    unica_found = dict(raw.get("unica", {}))
+    # Unica amplifiers: one per serial (an amplifier can answer from more than one address,
+    # and on more than one card), with every address it answered from.
+    unica_found = {}
+    serials = {}
+    for ip, info in (raw.get("unica") or {}).items():
+        info = dict(info, ip=info.get("ip") or ip,
+                    addresses=list(info.get("addresses") or [ip]))
+        known = serials.get(info.get("serial")) if info.get("serial") else None
+        if known is not None:
+            known["addresses"] += [a for a in info["addresses"] if a not in known["addresses"]]
+            continue
+        unica_found[ip] = info
+        if info.get("serial"):
+            serials[info["serial"]] = info
 
     # Devices -----------------------------------------------------------------------------
     devices = []
@@ -731,9 +744,10 @@ def build(raw):
             "services": [],
             "dante": True,
         }
-        for ip in d["ips"]:
-            if ip in unica_found:
-                device["unica"] = unica_found.pop(ip)
+        for key, info in list(unica_found.items()):  # (by any address it answered from)
+            if set(info["addresses"]) & set(d["ips"]):
+                device["unica"] = unica_found.pop(key)
+                break
         if device["unica"] or (device["manufacturer"] or "").lower().startswith("powersoft"):
             device["kind"] = "amplifier"
         else:
@@ -760,7 +774,8 @@ def build(raw):
         device_id = "amp-" + _slug(info.get("serial") or ip)
         mac = arp.get(ip)
         devices.append(_blank(device_id, "%s %s" % (info.get("model", "Unica"), ip),
-                              "amplifier", ips=[ip], macs=[mac] if mac else [],
+                              "amplifier", ips=list(info["addresses"]),
+                              macs=[mac] if mac else [],
                               manufacturer="Powersoft", model=info.get("model"), unica=info,
                               protocols=["Unica"]))
         _issue(issues, "info", "Unica at %s answered, but no Dante device has that address (Dante "
@@ -1575,8 +1590,8 @@ def _dante_status(devices, raw, issues):
     """Each Dante device's own status report (dantestatus.py, kept by the monitor), beside
     what the map measured itself: its clock against the PTP heard, its link speed against its
     switch port, and settings waiting for a reboot. Each device gets "dante_status" (the
-    report) and, from it, "encoding", "aes67", "preferred_leader", "link_speed", "ddm_locked"
-    and "clock_sync"."""
+    report) and, from it, "encoding", "aes67", "preferred_leader", "link_speed", "ddm_locked",
+    "clock_sync" and "clock_reported" (its own clock role). "clock" stays what PTP showed."""
     reports = raw.get("dante_status") or {}
     leaders = [d for d in devices if (d.get("clock") or {}).get("role") == "leader"]
     for d in devices:
@@ -1594,10 +1609,8 @@ def _dante_status(devices, raw, issues):
             d["clock_sync"] = clock.get("synchronized")
             measured = (d.get("clock") or {}).get("role")
             reported = clock.get("role")
-            if not d.get("clock") and reported:
-                d["clock"] = {"role": reported, "version": None, "domain": None,
-                              "reported": True}
-            elif measured and reported and measured != reported:
+            d["clock_reported"] = reported
+            if measured and reported and measured != reported:
                 add("warning", "PTP shows it as clock %s, but it reports clock %s"
                     % (measured, reported))
             if reported == "leader" and leaders and d not in leaders:

@@ -280,6 +280,7 @@ class MainWindow(QMainWindow):
     engineReady = Signal(object, str)
     interfacesFound = Signal(list)  # from the thread that lists the network cards
     flashDone = Signal(str)  # from the thread that sent the identify
+    deviceSettingsDone = Signal(str, str)  # (severity, message), from a device change thread
     pingDone = Signal(str, str, bool)  # name, result, reached (from the ping's thread)
     toolDone = Signal(str, object, bool)  # title, result lines, ok (Network Tools' threads)
     routeDone = Signal(bool, str)  # from the thread that sent a routing change
@@ -358,6 +359,7 @@ class MainWindow(QMainWindow):
         Blinker.shared().tick.connect(self._blink_rows)
         self.engineReady.connect(self._engine_ready)
         self.flashDone.connect(self._flash_done)
+        self.deviceSettingsDone.connect(self.device_settings_logged)
         self.pingDone.connect(self._ping_done)
         self.toolDone.connect(self._tool_done)
         self.routeDone.connect(self._route_done)
@@ -2779,6 +2781,9 @@ class MainWindow(QMainWindow):
             menu.addAction("Restore Name “%s”" % d["original_name"], lambda: self.set_label(d, ""))
         flash = menu.addAction("Flash Front Panel", self.flash)
         flash.setEnabled(bool(d.get("identify")))
+        if d.get("unica"):
+            menu.addAction("Turn On", lambda: self.amp_power([device_id], True))
+            menu.addAction("Standby", lambda: self.amp_power([device_id], False))
         if d.get("dante"):
             settings = menu.addAction("Device Settings…",
                                       lambda: self.open_device_settings(device_id))
@@ -3181,6 +3186,14 @@ class MainWindow(QMainWindow):
                                                         self.use_group(name)))
             menu.addAction("Rename…", lambda: self.rename_group(name))
             menu.addAction("Delete Group", lambda: self.delete_group(name))
+            amps = [i for i in self.group_ids(name)
+                    if (self._device(i) or {}).get("unica")]
+            if amps:
+                menu.addSeparator()
+                menu.addAction("Turn On Amplifiers (%d)" % len(amps),
+                               lambda: self.amp_power(amps, True))
+                menu.addAction("Standby Amplifiers (%d)" % len(amps),
+                               lambda: self.amp_power(amps, False))
         if self.group:
             menu.addSeparator()
             menu.addAction("Show All Devices", lambda: (setattr(self.sidebar, "group", None),
@@ -3367,6 +3380,13 @@ class MainWindow(QMainWindow):
             chips.append(self._chip(("★ Clock leader" if clock["role"] == "leader" else
                                      "Clock follower") + " (%s)" % where, S["leader"] if
                                     clock["role"] == "leader" else S["other"]))
+        if d.get("clock_reported") and not clock:  # (the device's own report, PTP not heard)
+            chips.append(self._chip(("★ Clock leader" if d["clock_reported"] == "leader" else
+                                     "Clock follower") + " (device report)",
+                                    S["leader"] if d["clock_reported"] == "leader" else
+                                    S["other"]))
+        if d.get("clock_sync") is False:
+            chips.append(self._chip("Clock not synchronized", S["warning"]))
         for p in d.get("protocols") or []:
             if p in ("Milan", "AVB"):
                 cert = d.get("avb") and d["avb"].get("milan")
@@ -3772,6 +3792,44 @@ class MainWindow(QMainWindow):
         """Whether the app may change routing on the network (Settings → Beta → Change routing
         on the network). Flash Front Panel is always allowed: it changes nothing."""
         return self.beta_on("routing")
+
+    def amp_power(self, device_ids, on):
+        """Turn Powersoft amplifiers on, or put them in standby (their HTTPS API, as the
+        Armonia button does), each with its own login. Results go to the Log."""
+        amps = [d for d in map(self._device, device_ids) if d and d.get("unica")]
+        if not amps:
+            return
+        names = [d["name"] for d in amps]
+        what = "%s %s" % ("Turn on" if on else "Put in standby",
+                          names[0] if len(names) == 1 else "%d amplifiers" % len(names))
+        if self.offline_mode:
+            self.device_settings_logged("error", "%s: work online to change a device" % what)
+            return
+        if not self._may_change(what, "device"):
+            return
+        options = company.apply_options(dict(self.options), self.active_company())
+        resolved = logins.resolve(options.get("logins"), self.model)
+        jobs = []
+        for d in amps:
+            ip = d["unica"].get("ip") or d["ips"][0]
+            user, password = logins.credentials(resolved, "powersoft", ip,
+                                                options.get("unica_user") or "powersoft",
+                                                options.get("unica_password") or "powersoft")
+            jobs.append((d["name"], ip, user, password))
+        self.mode_label.setText("Sending: %s…" % what)
+
+        def run():
+            from .. import unica
+            for name, ip, user, password in jobs:
+                try:
+                    unica.set_standby(ip, not on, user, password)
+                    standby = unica.read_standby(ip, user, password)
+                    state = "standby" if standby else "on"
+                    severity = "info" if standby == (not on) else "warning"
+                    self.deviceSettingsDone.emit(severity, "%s: %s (%s)" % (name, state, ip))
+                except Exception as err:  # HTTP, TLS, login and JSON errors
+                    self.deviceSettingsDone.emit("error", "%s: %s" % (name, err))
+        threading.Thread(target=run, daemon=True).start()
 
     def open_device_settings(self, device_id):
         """Device Settings…: a Dante device's name, channel names, audio, clock and network

@@ -144,8 +144,9 @@ class MapTest(unittest.TestCase):
         self.assertIn("AMP-2: PTP shows it as clock leader, but it reports clock follower",
                       texts)
         self.assertTrue(any("locked by Dante Domain Manager" in t for t in texts))
-        self.assertEqual((devices[0]["encoding"], devices[0]["clock"]["role"],
+        self.assertEqual((devices[0]["encoding"], devices[0]["clock_reported"],
                           devices[0]["ddm_locked"]), (24, "leader", True))
+        self.assertIsNone(devices[0]["clock"])  # (PTP's view, kept apart from the report)
 
 
 if __name__ == "__main__":

@@ -725,7 +725,7 @@ page for each area:
 | **Workspace** | Select a workspace, save the current layout as a workspace, delete your own workspaces |
 | **Map** | Link labels, Audio Devices Only, the network shown, card width |
 | **PA View** | On or off, its style, the color of each class, L and R in names, switches' secondary colors (by switch, by switch zone, by order from FOH), amplifier rows, the palette |
-| **Scan** | The network card (every card, **every card except Wi-Fi**, or one card; with one card chosen, devices seen through other cards are left out) and the secondary network's card; the listening duration; AVB / Milan; probing every address on the subnet; querying Powersoft amplifiers for their on or standby state (read only); **Remove devices that do not answer on Rescan** (off by default: a Rescan pings the devices known only from this computer's ARP cache, which keeps unplugged devices for minutes, and removes those that do not answer) |
+| **Scan** | The network card (every card, **every card except Wi-Fi**, or one card; with one card chosen, devices seen through other cards are left out) and the secondary network's card; the listening duration; AVB / Milan; probing every address on the subnet; querying Powersoft amplifiers for their on or standby state; **Remove devices that do not answer on Rescan** (off by default: a Rescan pings the devices known only from this computer's ARP cache, which keeps unplugged devices for minutes, and removes those that do not answer) |
 | **Switches** | **Find switches and other network equipment automatically** (on by default), the **Read community** used to find them, **Additional switches** for any switch that is not found automatically, **VLANs** (a label, color and usage note for each VLAN number, such as 4000 Management; the label is shown on the Switches page, Details and exports, the color on the Switches page and as a tag on each device's row on the map; the company profile's VLANs are listed in gray), the **SNMPv3** user (authentication and privacy), and **SSH / Telnet**: read a switch that does not answer SNMP over its command line (on by default), **Also try Telnet** (off by default), and the switch **User** and **Password** |
 | **Device Logins** | The user and password for Powersoft amplifiers; logins for specific devices (by name or IP address): Powersoft, Switch (SNMPv2c), Switch (SNMPv3), Switch (SSH / Telnet) |
 | **Errors & Log** | Keeping devices that went offline in Errors; notes (blue) in the Errors list; the number of Log entries to keep |
@@ -753,7 +753,8 @@ you want. Each feature can be enabled individually:
   - When going back online: Apply Design Routing.
   - **Ask before each change** adds a confirmation to every change.
 - **Change device settings**: right-click a Dante device → **Device Settings…** (see
-  [Dante device settings](#dante-device-settings-beta)). **Ask before each change** applies here
+  [Dante device settings](#dante-device-settings-beta)), and Powersoft amplifiers' **Turn On**
+  and **Standby** (see [below](#powersoft-amplifiers-on-and-standby-beta)). **Ask before each change** applies here
   too.
 - **Cable tests**: measure cable lengths with the switches' own cable tester.
   - **Test**: "Ports with no link only" (safe during a show) or "All ports" (each device's link
@@ -794,6 +795,20 @@ has its own **Apply** button. Every change is written to the Log.
   (the window starts one).
 - The window shows the encoding, AES67 and preferred leader the device reports (see [Dante
   device status](#dante-device-status)); a control marked "Not reported" has no report yet.
+
+### Powersoft amplifiers: on and standby (beta)
+
+Right-click a Powersoft amplifier → **Turn On** or **Standby**; right-click a group in the
+sidebar → **Turn On Amplifiers** or **Standby Amplifiers** for every amplifier in it. This
+requires **Settings → Beta → Change device settings**. The command is the one the Armonia power
+button sends (the amplifier's HTTPS API, port 4843), with the amplifier's login from
+**Settings → Device Logins**. After each command the application reads the state back and
+writes it to the Log. A refused login (401) or an amplifier controlled by an ArmoniaPlus system
+(409) is reported there.
+
+Discovery sends Powersoft's discovery request from each network card, from port 50004 as the
+Armonia button does. An amplifier that answers from more than one address (its control and Dante
+interfaces) is one device, matched to its Dante device by any of those addresses.
 
 ### Dante device status
 

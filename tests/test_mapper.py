@@ -696,6 +696,9 @@ class UnicaTest(unittest.TestCase):
         unica.PORT = server.server_address[1]
         try:
             self.assertTrue(unica.read_standby("127.0.0.1", "powersoft", "secret"))
+            unica.set_standby("127.0.0.1", False, "powersoft", "secret")
+            self.assertEqual(seen[-1][2]["payload"]["action"], {"type": "WRITE", "values": [
+                {"id": unica.STANDBY_ID, "data": {"type": "BOOL", "boolValue": False}}]})
             path, login, body = seen[0]
             self.assertEqual(path, "/am")
             self.assertEqual(login, "Basic cG93ZXJzb2Z0OnNlY3JldA==")
@@ -712,6 +715,21 @@ class UnicaTest(unittest.TestCase):
         finally:
             unica.PORT = old_port
             server.shutdown()
+
+    def test_one_amplifier_per_serial(self):
+        """An amplifier answering from two addresses (and on two cards) is one device, matched
+        to its Dante device by either address; Flash and power use the address it answered."""
+        raw = demo.raw()
+        raw["unica"] = {
+            "10.0.9.5": {"model": "X8", "firmware": "1.6", "serial": "S1",
+                         "addresses": ["10.0.9.5", "192.168.10.31"]},
+            "10.0.8.5": {"model": "X8", "firmware": "1.6", "serial": "S1"}}
+        model = topology.build(raw)
+        amps = [d for d in model["devices"] if (d.get("unica") or {}).get("serial") == "S1"]
+        self.assertEqual(len(amps), 1)
+        self.assertEqual(amps[0]["name"], "AMP-MAIN-L")
+        self.assertEqual(amps[0]["unica"]["ip"], "10.0.9.5")
+        self.assertIn("10.0.8.5", amps[0]["unica"]["addresses"])
 
     def test_request_matches_the_button(self):
         """The discovery request is what the Armonia power button sends."""
