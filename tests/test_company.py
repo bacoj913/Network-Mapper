@@ -73,6 +73,23 @@ class LoadTest(unittest.TestCase):
         self.assertEqual(company.clean(data), {"company_profile": 1, "name": "X"})
 
 
+class ContentsTest(unittest.TestCase):
+    """Settings → General → Company Profile → Show Contents…: every part as a tab, passwords
+    hidden."""
+
+    def test_tabs(self):
+        from dante_mapper.gui import profileview
+        data = company.parse(example())
+        data["standards"] = {"subnets": [{"category": "Audio", "subnet": "10.0.0.0/16"}],
+                             "qos": [["Dante Audio", "EF", 46, 5, 2, 5]],
+                             "device_logins": {"logins": [{"user": "u", "password": "p"}]}}
+        titles = [t for t, _, _ in profileview.tabs_for(data)]
+        self.assertEqual(titles[-3:], ["Subnets", "QoS", "Device Logins"])
+        self.assertIn("Switches", titles)
+        self.assertEqual(profileview._text("password", "secret"), profileview.HIDDEN)
+        self.assertNotIn("p", profileview._text("", {"password": "p"}).split())
+
+
 class ApplyTest(unittest.TestCase):
     """What a company profile fills in: only what the user has not set."""
 

@@ -1,0 +1,145 @@
+"""Settings → General → Company Profile → Show Contents…: what the imported company profile holds,
+read only. One tab each for its naming convention, switch settings, VLAN labels and the
+company's network standards (the "standards" part of the file: subnet plan, reserved ranges,
+QoS, SFP rules and the like), shown as tables whatever they hold. Passwords are never shown.
+"""
+
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QColor
+from PySide6.QtWidgets import (QDialog, QDialogButtonBox, QHeaderView, QLabel, QTableWidget,
+                               QTableWidgetItem, QTabWidget, QVBoxLayout)
+
+# Column names for standards stored as rows of values (lists), by section.
+HEADERS = {
+    "reserved_ranges": ["Name", "First", "Last"],
+    "control_computer_nics": ["Use", "Address"],
+    "qos": ["Traffic", "DSCP class", "DSCP", "CoS", "Queue (of 4)", "Queue (of 8)"],
+}
+HIDDEN = "••••••"
+
+
+SPELLED = {"qos": "QoS", "sfp": "SFP", "ssid": "SSID", "nics": "NICs", "vlans": "VLANs",
+           "vlan": "VLAN", "dscp": "DSCP", "cos": "CoS", "ip": "IP"}
+
+
+def _title(key):
+    """A key as a title: "control_computer_nics" -> "Control Computer NICs"."""
+    return " ".join(SPELLED.get(w.lower(), w.capitalize()) for w in str(key).split("_"))
+
+
+def _text(key, value):
+    """A cell's text: a password hidden, lists joined, objects as JSON."""
+    if "password" in str(key).lower() and value:
+        return HIDDEN
+    if value is None:
+        return ""
+    if isinstance(value, (list, tuple)):
+        return ("; " if any(isinstance(v, dict) for v in value) else ", ").join(
+            _text("", v) for v in value)
+    if isinstance(value, dict):
+        return ", ".join("%s %s" % (k, _text(k, v)) for k, v in value.items())
+    return str(value)
+
+
+def _table(headers, rows):
+    """A read-only table; a "color" column shows its color."""
+    table = QTableWidget(len(rows), len(headers))
+    table.setHorizontalHeaderLabels(headers)
+    table.verticalHeader().hide()
+    table.setEditTriggers(QTableWidget.NoEditTriggers)
+    table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeToContents)
+    table.horizontalHeader().setStretchLastSection(True)
+    for r, row in enumerate(rows):
+        for c, (key, value) in enumerate(zip(headers, row)):
+            item = QTableWidgetItem(_text(key, value))
+            if str(key).lower() == "color" and isinstance(value, str) and \
+                    QColor(value).isValid():
+                item.setBackground(QColor(value))
+                item.setForeground(QColor("#ffffff" if QColor(value).lightness() < 140
+                                          else "#000000"))
+            table.setItem(r, c, item)
+    return table
+
+
+def section(key, value):
+    """A widget for one part of the profile, whatever its shape."""
+    if isinstance(value, list) and value and all(isinstance(v, dict) for v in value):
+        headers = list(dict.fromkeys(k for v in value for k in v))
+        table = _table([_title(h) for h in headers], [[v.get(h) for h in headers] for v in value])
+        for c, h in enumerate(headers):  # (a password column, hidden: by its own name)
+            if "password" in h.lower():
+                for r in range(table.rowCount()):
+                    table.setItem(r, c, QTableWidgetItem(HIDDEN if value[r].get(h) else ""))
+        return table
+    if isinstance(value, list) and value and all(isinstance(v, (list, tuple)) for v in value):
+        width = max(len(v) for v in value)
+        headers = (HEADERS.get(key) or [])[:width]
+        headers += ["" for _ in range(width - len(headers))]
+        return _table(headers, [list(v) + [""] * (width - len(v)) for v in value])
+    if isinstance(value, dict):
+        rows = []
+        for k, v in value.items():
+            if isinstance(v, list) and v and all(isinstance(x, dict) for x in v):
+                rows += [["%s %d" % (k, n), x] for n, x in enumerate(v, 1)]
+            else:
+                rows.append([k, v])
+        return _table(["Item", "Value"], rows)
+    label = QLabel(_text(key, value))
+    label.setWordWrap(True)
+    label.setAlignment(Qt.AlignTop | Qt.AlignLeft)
+    return label
+
+
+def tabs_for(data):
+    """[(title, value key, value)] for a company profile's parsed JSON (company.parse)."""
+    out = []
+    naming = data.get("naming") or {}
+    if naming:
+        out.append(("Naming", "shapes", [
+            {"about": s.get("about"), "pattern": s.get("pattern"), "label": s.get("label"),
+             "tape": s.get("tape"), "spare": s.get("spare")} for s in naming.get("shapes") or []]))
+        zones = naming.get("zones") or {}
+        colors = naming.get("zone_colors") or {}
+        if zones or colors:
+            out.append(("Zones", "zones", [{"code": z, "name": zones.get(z, ""),
+                                            "added color": colors.get(z, "")}
+                                           for z in dict.fromkeys(list(zones) + list(colors))]))
+    switches = dict(data.get("switches") or {})
+    v3 = switches.pop("snmp_v3", None) or {}
+    for k, v in v3.items():
+        switches["SNMPv3 " + k] = v
+    if data.get("powersoft"):
+        switches.update({"Powersoft " + k: v for k, v in data["powersoft"].items()})
+    if switches:
+        out.append(("Switches", "switches", switches))
+    if data.get("logins"):
+        out.append(("Logins", "logins", data["logins"]))
+    vlans = (data.get("standards") or {}).get("vlans") or [
+        {"vlan": int(k), "label": v} for k, v in (data.get("vlans") or {}).items()]
+    if vlans:
+        out.append(("VLANs", "vlans", vlans))
+    for key, value in (data.get("standards") or {}).items():
+        if key != "vlans" and value:
+            out.append((_title(key), key, value))
+    return out
+
+
+class ProfileContents(QDialog):
+    """The window: one tab per part of the profile."""
+
+    def __init__(self, data, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Company Profile: %s" % (data.get("name") or "Imported"))
+        self.resize(820, 560)
+        box = QVBoxLayout(self)
+        if data.get("about"):
+            note = QLabel(data["about"])
+            note.setObjectName("emptyDetail")
+            box.addWidget(note)
+        self.tabs = QTabWidget()
+        for title, key, value in tabs_for(data):
+            self.tabs.addTab(section(key, value), title)
+        box.addWidget(self.tabs, 1)
+        buttons = QDialogButtonBox(QDialogButtonBox.Close)
+        buttons.rejected.connect(self.reject)
+        box.addWidget(buttons)

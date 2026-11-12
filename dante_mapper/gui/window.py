@@ -1715,8 +1715,9 @@ class MainWindow(QMainWindow):
             if data and profilelock.is_locked(data):
                 data = profilelock.unlock(data, self.settings.value("naming_profile_key", ""))
             self.company = company.load(data) if data else None
+            self.company_data = company.parse(data) if data else None  # (Show Contents…)
         except ValueError:
-            self.company = None
+            self.company = self.company_data = None
         self.naming_profile = (self.company or {}).get("naming")
         self.act_remove_profile.setEnabled(self.company is not None)
         self.act_use_profile.setEnabled(self.company is not None)
@@ -1733,6 +1734,12 @@ class MainWindow(QMainWindow):
         self.settings.setValue("use_naming_profile", self.act_use_profile.isChecked())
         if self.raw_model:
             self.set_model(self.raw_model)  # (its VLAN labels too)
+
+    def show_profile_contents(self):
+        """Settings → General → Company Profile → Show Contents…: what the profile holds."""
+        from . import profileview
+        if self.company_data:
+            profileview.ProfileContents(self.company_data, self).open()
 
     def open_profile_builder(self):
         """File → Company Profile Builder…: write and lock a company profile."""

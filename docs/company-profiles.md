@@ -102,6 +102,7 @@ complete, made-up example:
 | `powersoft` | The default Powersoft amplifier login: `user`, `password` |
 | `vlans` | Labels for VLAN numbers: `{"4000": "Management", "10": "Dante Primary"}`. A user's own labels (Settings → Switches → VLANs) come first |
 | `color_code` | PA Mode settings, as written by Settings → PA Mode → Export… |
+| `standards` | The company's network standards, for reference: any sections (a subnet plan, reserved address ranges, VLAN colors, QoS, SFP rules, syslog servers). Lists of objects are shown as tables, lists of rows as tables with no header names, objects as two columns. **Settings → General → Company Profile → Show Contents…** shows them, with every other part of the profile; a value named `password` is never shown |
 
 Keep company profiles out of any shared repository. A folder named `private` in the Network
 Mapper folder is ignored by git for this purpose.

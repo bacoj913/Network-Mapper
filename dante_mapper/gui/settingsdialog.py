@@ -25,6 +25,7 @@ device's lights to identify it (its "ping") changes nothing and is always availa
 import json
 
 from PySide6.QtCore import QSize, Qt
+from PySide6.QtGui import QPalette
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox,
                                QDoubleSpinBox, QFormLayout, QFrame, QHBoxLayout, QHeaderView,
                                QInputDialog, QLabel, QLineEdit, QListWidget, QPlainTextEdit,
@@ -213,8 +214,10 @@ class SettingsDialog(QDialog):
         self.unload.clicked.connect(lambda: self._profile("remove_profile"))
         build = QPushButton("Profile Builder…")
         build.clicked.connect(lambda: self._profile("open_profile_builder"))
+        self.contents = QPushButton("Show Contents…")
+        self.contents.clicked.connect(lambda: self._profile("show_profile_contents"))
         row = QHBoxLayout()
-        for button in (load, self.unload, build):
+        for button in (load, self.unload, self.contents, build):
             row.addWidget(button)
         row.addStretch(1)
         form.addRow("", row)
@@ -243,6 +246,7 @@ class SettingsDialog(QDialog):
                 company.summary(profile)))
         self.use_profile.setEnabled(profile is not None)
         self.unload.setEnabled(profile is not None)
+        self.contents.setEnabled(profile is not None)
 
     def _scan(self, form):
         """The Scan page: the network cards used, the listening time and what to look for."""
@@ -303,6 +307,11 @@ class SettingsDialog(QDialog):
         self.read_community = QLineEdit(self.prefs.get("read_community") or "public")
         self.read_community.setToolTip("SNMPv2c read community. Default: public")
         form.addRow("Read community", self.read_community)
+        main = self._main()
+        if main is not None and getattr(main, "company", None) and \
+                main.act_use_profile.isChecked() and \
+                (main.company.get("switches") or {}).get("read_community"):
+            form.addRow("", _note("The company profile's read community is tried as well."))
         self.switches = QPlainTextEdit("\n".join(self.prefs.get("switches") or []))
         self.switches.setPlaceholderText("One per line: 192.168.10.2 or 192.168.10.2@community")
         self.switches.setFixedHeight(80)
@@ -321,6 +330,14 @@ class SettingsDialog(QDialog):
             saved = {}
         for vid, label in sorted(saved.items(), key=lambda kv: int(kv[0])):
             self._add_vlan_row(vid, label)
+        # The company profile's labels, in gray (read only): a row of your own for the same
+        # VLAN replaces one.
+        main = self._main()
+        company_labels = ((main.company or {}).get("vlans") or {}) if main is not None and \
+            getattr(main, "company", None) and main.act_use_profile.isChecked() else {}
+        for vid, label in sorted(company_labels.items(), key=lambda kv: int(kv[0])):
+            if vid not in saved:
+                self._add_vlan_row(vid, label, company=True)
         form.addRow(self.vlans)
         add = QPushButton("Add VLAN")
         add.clicked.connect(lambda: self._add_vlan_row("", ""))
@@ -359,11 +376,18 @@ class SettingsDialog(QDialog):
         self.v3_priv.currentIndexChanged.connect(self._v3_toggled)
         self._v3_toggled()
 
-    def _add_vlan_row(self, vid, label):
+    def _add_vlan_row(self, vid, label, company=False):
         row = self.vlans.rowCount()
         self.vlans.insertRow(row)
-        self.vlans.setItem(row, 0, QTableWidgetItem(str(vid)))
-        self.vlans.setItem(row, 1, QTableWidgetItem(label))
+        cells = (QTableWidgetItem(str(vid)), QTableWidgetItem(label))
+        for column, cell in enumerate(cells):
+            if company:  # from the company profile: gray, read only, not saved as your own
+                cell.setFlags(cell.flags() & ~Qt.ItemIsEditable)
+                cell.setForeground(self.palette().color(QPalette.PlaceholderText))
+                cell.setToolTip("From the company profile. Add a row for this VLAN to "
+                                "replace it.")
+                cell.setData(Qt.UserRole, "company")
+            self.vlans.setItem(row, column, cell)
         if not vid:
             self.vlans.setCurrentCell(row, 0)
             self.vlans.editItem(self.vlans.item(row, 0))
@@ -372,6 +396,8 @@ class SettingsDialog(QDialog):
         """{VLAN number as text: label} from the table: numbers 1-4094 with a label."""
         out = {}
         for row in range(self.vlans.rowCount()):
+            if self.vlans.item(row, 0) and self.vlans.item(row, 0).data(Qt.UserRole) == "company":
+                continue  # (the company profile's, not yours)
             vid = (self.vlans.item(row, 0).text() if self.vlans.item(row, 0) else "").strip()
             label = (self.vlans.item(row, 1).text() if self.vlans.item(row, 1) else "").strip()
             if vid.isdigit() and 1 <= int(vid) <= 4094 and label:
