@@ -27,6 +27,10 @@ from .settingsdialog import _combo, _heading, _note
 SHAPE_COLUMNS = ("About", "Pattern", "Label", "Cable colors", "Spare")
 ZONE_COLUMNS = ("Code", "Name", "Added color")
 LOGIN_COLUMNS = ("Device", "Kind", "User", "Password", "Privacy")
+# The parts of a company profile that the builder's tabs show; any other part (the network
+# standards) is kept as it was loaded.
+KNOWN_PARTS = ("company_profile", "name", "naming", "switches", "logins", "powersoft", "vlans",
+               "color_code")
 LEFT_RIGHT = (("audience", "House left / right (L = stage right)"),
               ("stage", "Stage left / right (L = stage left)"))
 COLORS = [""] + [c for c in colorcode.PALETTE]
@@ -193,6 +197,14 @@ class BuilderWindow(QMainWindow):
         form.addRow("Privacy password", self.v3_priv_password)
         form.addRow("", _note("Used when the user has not set their own in Settings → "
                               "Switches. Per-switch users: the Logins tab."))
+        form.addRow(_heading("SSH / Telnet"))
+        self.cli_logins = _table(("User", "Password"), 110)
+        form.addRow(self.cli_logins)
+        form.addRow(_buttons(("Add Login", lambda: self._add_cli_login({})),
+                             ("Remove", lambda: self._remove(self.cli_logins))))
+        form.addRow("", _note("Logins for switches that do not answer SNMP, tried in order "
+                              "after the user's own. The factory login (admin, no password) "
+                              "is tried last."))
         form.addRow(_heading("VLANs"))
         self.vlans = _table(("VLAN", "Label"), 120)
         form.addRow(self.vlans)
@@ -255,10 +267,36 @@ class BuilderWindow(QMainWindow):
         self.zones.setCellWidget(row, 2, box)
 
     def _add_vlan(self, vid, label):
+        """A VLAN row. A VLAN with a color or usage note keeps them (they are edited in the
+        file), with its label in the table."""
         row = self.vlans.rowCount()
         self.vlans.insertRow(row)
-        self.vlans.setItem(row, 0, QTableWidgetItem(str(vid)))
-        self.vlans.setItem(row, 1, QTableWidgetItem(label))
+        extra = dict(label) if isinstance(label, dict) else {}
+        number = QTableWidgetItem(str(vid))
+        number.setData(Qt.UserRole, extra)
+        self.vlans.setItem(row, 0, number)
+        self.vlans.setItem(row, 1, QTableWidgetItem(extra.get("label", "") if extra else
+                                                    label or ""))
+
+    def _add_cli_login(self, login):
+        row = self.cli_logins.rowCount()
+        self.cli_logins.insertRow(row)
+        self.cli_logins.setItem(row, 0, QTableWidgetItem(login.get("user") or ""))
+        password = _password(login.get("password"))
+        password.setFrame(False)
+        self.cli_logins.setCellWidget(row, 1, password)
+
+    def _vlans(self):
+        """The VLAN table: {number: label}, or the VLAN's object when it has more than one."""
+        out = {}
+        for r in range(self.vlans.rowCount()):
+            vid, label = _text(self.vlans, r, 0), _text(self.vlans, r, 1)
+            if not vid or not label:
+                continue
+            extra = {k: v for k, v in (self.vlans.item(r, 0).data(Qt.UserRole) or {}).items()
+                     if k != "label" and v}
+            out[vid] = dict(extra, label=label) if extra else label
+        return out
 
     def _add_login(self, login):
         row = self.logins.rowCount()
@@ -364,17 +402,22 @@ class BuilderWindow(QMainWindow):
                                 "auth": self.v3_auth.currentData(),
                                 "auth_password": self.v3_auth_password.text(),
                                 "priv": self.v3_priv.currentData(),
-                                "priv_password": self.v3_priv_password.text()}},
+                                "priv_password": self.v3_priv_password.text()},
+                    "cli_logins": [{"user": _text(self.cli_logins, r, 0),
+                                    "password": self.cli_logins.cellWidget(r, 1).text()}
+                                   for r in range(self.cli_logins.rowCount())
+                                   if _text(self.cli_logins, r, 0)]},
                 "logins": login_rows,
                 "powersoft": {"user": self.ps_user.text().strip(),
                               "password": self.ps_password.text()},
-                "vlans": {_text(self.vlans, r, 0): _text(self.vlans, r, 1)
-                          for r in range(self.vlans.rowCount())
-                          if _text(self.vlans, r, 0) and _text(self.vlans, r, 1)},
-                "color_code": self.color_code}
+                "vlans": self._vlans(),
+                "color_code": self.color_code,
+                # Parts the builder has no fields for (the network standards), as loaded.
+                **{k: v for k, v in self.kept.items() if k not in KNOWN_PARTS}}
 
     def load(self, data):
         """Show a profile (company.parse's dict) in the window."""
+        self.kept = dict(data)
         naming = data.get("naming") or {}
         self.name.setText(data.get("name") or naming.get("name") or "")
         self.use_naming.setChecked(bool(naming))
@@ -406,6 +449,9 @@ class BuilderWindow(QMainWindow):
         self.v3_auth_password.setText(v3.get("auth_password") or "")
         self.v3_priv.setCurrentIndex(max(0, self.v3_priv.findData(v3.get("priv", "AES-128"))))
         self.v3_priv_password.setText(v3.get("priv_password") or "")
+        self.cli_logins.setRowCount(0)
+        for login in sw.get("cli_logins") or []:
+            self._add_cli_login(login)
         ps = data.get("powersoft") or {}
         self.ps_user.setText(ps.get("user") or "")
         self.ps_password.setText(ps.get("password") or "")

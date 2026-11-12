@@ -725,8 +725,8 @@ page for each area:
 | **Map** | Link labels, Audio Devices Only, the network shown, card width |
 | **PA Mode** | On or off, its style, the color of each class, signal-path and zone colors, switches' second colors, amplifier rows, the palette |
 | **Scan** | The network card (every card, **every card except Wi-Fi**, or one card; with one card chosen, devices seen through other cards are left out) and the secondary network's card; the listening duration; AVB / Milan; probing every address on the subnet; querying Powersoft amplifiers for their on or standby state (read only); **Remove devices that do not answer on Rescan** (off by default: a Rescan pings the devices known only from this computer's ARP cache, which keeps unplugged devices for minutes, and removes those that do not answer) |
-| **Switches** | **Find switches and other network equipment automatically** (on by default), the **Read community** used to find them, **Additional switches** for any switch that is not found automatically, **VLANs** (a label, color and usage note for each VLAN number, such as 4000 Management; the label is shown on the Switches page, Details and exports, the color on the Switches page and as a tag on each device's row on the map; the company profile's VLANs are listed in gray), and the **SNMPv3** user (authentication and privacy) |
-| **Device Logins** | The user and password for Powersoft amplifiers; logins for specific devices (by name or IP address): Powersoft, Switch (SNMPv2c), Switch (SNMPv3) |
+| **Switches** | **Find switches and other network equipment automatically** (on by default), the **Read community** used to find them, **Additional switches** for any switch that is not found automatically, **VLANs** (a label, color and usage note for each VLAN number, such as 4000 Management; the label is shown on the Switches page, Details and exports, the color on the Switches page and as a tag on each device's row on the map; the company profile's VLANs are listed in gray), the **SNMPv3** user (authentication and privacy), and **SSH / Telnet**: read a switch that does not answer SNMP over its command line (on by default), **Also try Telnet** (off by default), and the switch **User** and **Password** |
+| **Device Logins** | The user and password for Powersoft amplifiers; logins for specific devices (by name or IP address): Powersoft, Switch (SNMPv2c), Switch (SNMPv3), Switch (SSH / Telnet) |
 | **Errors & Log** | Keeping devices that went offline in Errors; notes (blue) in the Errors list; the number of Log entries to keep |
 | **Beta** | Each beta feature, turned on individually (see [Beta features](#beta-features)) |
 
@@ -963,11 +963,31 @@ switches and other network equipment automatically**, and none of them changes a
 - **Cisco Meraki**: switches and security appliances respond to SNMP only after it has been
   enabled in the Dashboard (**Network-wide → General → SNMP**, v2c, with a community). Enter
   that community in **Settings → Switches → Read community**.
-- **Netgear M4250**: in the switch's web interface, add a read-only SNMP v1/v2 community
-  (**SNMP → Community Configuration**) that permits the laptop's address, or an SNMPv3 user
-  (**SNMP → SNMPv3 → User Configuration**, SHA and AES-128), and leave LLDP on (the default). The VLANs, trunks and IGMP querier are then shown on the Switches page. Netgear does
-  not publish an API for the M4250, so it is read over SNMP; QoS / DSCP trust and EEE are not
-  shown.
+- **Netgear M4250**: a factory M4250 has SNMP on but no SNMP community, so it does not answer
+  until one is added. Either add a read-only SNMP v1/v2 community (**SNMP → Community
+  Configuration**) that permits the laptop's address, or an SNMPv3 user (**SNMP → SNMPv3 →
+  User Configuration**, SHA and AES-128), and leave LLDP on (the default); or let the
+  application read it over its command line (below). The VLANs, trunks, IGMP querier, EEE and
+  QoS trust are then shown on the Switches page.
+
+### Switches that do not answer SNMP
+
+A switch found by LLDP, by Netgear discovery or listed in **Additional switches** that does
+not answer SNMP is read over its command line (**Settings → Switches → SSH / Telnet**, on by
+default). The application logs in, enters privileged mode (`enable`), and reads `show
+sysinfo`, `show version`, `show interfaces status all`, `show mac-addr-table all`, `show lldp
+remote-device` and `show running-config` (VLANs, native VLANs, IGMP snooping and querier). Only
+`show` commands are sent. The logins are tried in this order: the switch's own **Switch (SSH /
+Telnet)** login in **Device Logins**, the **User** and **Password** in **Settings → Switches**,
+the company profile's switch logins, then the factory login (admin, no password).
+
+- SSH uses the `paramiko` package (in `requirements.txt` and in the built applications).
+- A factory Netgear M4250 has SSH off and Telnet on. **Also try Telnet** allows Telnet, which
+  sends the password unencrypted: use it on an isolated show network only.
+- A switch read this way is read again at the next scan, not every few seconds, and has no
+  traffic or port statistics (those are SNMP counters).
+- Written for the Netgear FASTPATH command line (M4250, M4300, M4350); other switches whose
+  command line prints the same tables work as well.
 - **Unmanaged switches** between managed switches: the devices behind an unmanaged switch are
   shown on the managed port it is connected to, each in its own row. You can also
   [place devices under it manually](#placing-a-device-under-a-switch).

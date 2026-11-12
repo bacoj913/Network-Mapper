@@ -6,6 +6,8 @@ application logs in to, and logins for particular devices.
                 community (for cable tests)
     snmpv3      a managed switch over SNMPv3: user, authentication password and privacy
                 password (the protocols are those set in Settings → Switches)
+    switch      a managed switch's command line (SSH or Telnet): user and password, to read
+                a switch that does not answer SNMP
 
 A login is {"device": the name or IP that the user entered, "ip": the address where it was
 found (filled in from the map), "kind", "user", "password", "priv_password"}; for an SNMPv2c
@@ -19,7 +21,9 @@ KINDS = {
     "powersoft": ("Powersoft amp", "User", "Password"),
     "snmp": ("Switch (SNMPv2c)", "Read community", "Write community"),
     "snmpv3": ("Switch (SNMPv3)", "User", "Password"),
+    "switch": ("Switch (SSH / Telnet)", "User", "Password"),
 }
+FACTORY_SWITCH_LOGIN = ("admin", "")  # a Netgear managed switch as it leaves the factory
 
 
 def find(logins, kind, ip):
@@ -92,6 +96,19 @@ def snmp_candidates(logins, ip, read_community="public", v3=None):
     out += [read_community or "public", "public"]
     out += [x.get("user") for x in logins or [] if x.get("kind") == "snmp" and x.get("user")]
     return list(dict.fromkeys(c for c in out if c))
+
+
+def cli_candidates(logins, ip, defaults=()):
+    """The logins to try on a switch's command line, in order: its own login, then
+    `defaults` ([{"user", "password"}]: Settings, then the company profile), then the factory
+    login (admin, no password). As [(user, password)], each once."""
+    out = []
+    login = find(logins, "switch", ip)
+    for entry in ([login] if login else []) + list(defaults or []):
+        if entry and entry.get("user"):
+            out.append((entry["user"], entry.get("password") or ""))
+    out.append(FACTORY_SWITCH_LOGIN)
+    return list(dict.fromkeys(out))
 
 
 def switch_credential(switch, logins, read_community="public", v3=None):

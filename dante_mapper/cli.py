@@ -25,8 +25,8 @@ import time
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from . import (arc, avb, demo, gear, hosts, logins, monitor, netif, routes, snmp, topology,
-               unica, usm)
+from . import (arc, avb, demo, engine, gear, hosts, logins, monitor, netif, routes, snmp,
+               topology, unica, usm)
 
 IDENTIFY_SECONDS = 10
 DISCOVER_SECONDS = 5  # seconds between searches for devices that joined since the scan
@@ -105,6 +105,7 @@ class State:
         self.raw = None
         self.tried = set()
         self.heard_tried = set()  # switches heard over LLDP and tried over SNMP
+        self.cli_errors = []  # the last command-line read that failed (see _heard_cli)
         self.routed = []
         self.discovering = False
         self.refreshed = {}  # (kind, key) -> when it was last read again
@@ -346,8 +347,8 @@ class State:
                     avb_wanted.append(entities[key])
                 elif kind == "switch":
                     old = next((s for s in raw.get("switches", []) if s.get("ip") == key), None)
-                    if old is None:
-                        continue
+                    if old is None or old.get("read_by") == "cli":
+                        continue  # (one read over its command line is read again by a scan)
                     new = read_switch(key, self._switch_credential(old))
                     if _switch_view(new) != _switch_view(old):
                         for port, data in new.get("ports", {}).items():
@@ -388,6 +389,25 @@ class State:
                              daemon=True).start()
         return True
 
+    def _heard_cli(self, raw, addresses, read=None):
+        """A switch heard over LLDP that does not answer SNMP: read it over its command line,
+        at each address it announced, when Settings allows. True if read. `read`: for tests."""
+        cli = getattr(self.args, "switch_cli", None)
+        if not cli:
+            return False
+        read = read or (lambda ip: topology.read_cli(
+            ip, getattr(self.args, "logins", None) or [], cli, self.say))
+        errors = []
+        for ip in addresses:
+            try:
+                raw["switches"].append(read(ip))
+                raw.get("switch_errors", {}).pop(ip, None)
+                return True
+            except Exception as err:  # CliError, or anything unexpected from a switch
+                errors.append("%s: %s" % (ip, err))
+        self.cli_errors = errors
+        return False
+
     def read_heard(self, heard, probe=None, read=None):
         """Read the switches this computer heard over LLDP / CDP as managed switches (SNMP), with
         the configured community or SNMPv3 user; one that does not answer is listed in Errors,
@@ -415,13 +435,18 @@ class State:
                 if answer:
                     break
             ip = ip if answer else addresses[0]
+            if not answer and self._heard_cli(raw, addresses):
+                changed.append(n.get("name") or addresses[0])
+                continue
             if not answer:
                 raw.setdefault("switch_errors", {})[ip] = (
                     "no answer at %s (tried %s). Turn on SNMP on the switch, or set its "
-                    "community or SNMPv3 user in Settings → Switches" % (
+                    "community or SNMPv3 user in Settings → Switches%s" % (
                         " or ".join(addresses), ", ".join(
                             str(t) if isinstance(t, usm.User) else "community %s" % t
-                            for t in tries)))
+                            for t in tries), ". Command line: " + "; ".join(self.cli_errors)
+                        if getattr(self, "cli_errors", None) else ""))
+                self.cli_errors = []
                 changed.append(n.get("name") or ip)
                 continue
             try:
@@ -536,9 +561,11 @@ class State:
                     read_community=getattr(self.args, "read_community", None) or "public",
                     link_delay=bool(getattr(self.args, "link_delay", False)),
                     snmp_v3=getattr(self.args, "snmp_v3", None) or {},
-                    prune=bool(getattr(self.args, "prune_missing", False)))
+                    prune=bool(getattr(self.args, "prune_missing", False)),
+                    switch_cli=getattr(self.args, "switch_cli", None))
             self.switch_reads = [(s["ip"], self._switch_credential(s))
-                                 for s in raw.get("switches", []) if s.get("ip")]
+                                 for s in raw.get("switches", [])
+                                 if s.get("ip") and s.get("read_by") != "cli"]
             self.raw, self.tried, self.routed = raw, set(), []
             self.heard_tried = set()  # switches heard over LLDP and tried over SNMP
             self.refreshed, self.round_from = {}, {}
@@ -691,7 +718,17 @@ def options_from(args):
             "unica_password": args.unica_password, "unica_state": not args.no_unica_state,
             "avb": not args.no_avb, "sweep": not args.no_sweep, "demo": args.demo,
             "load": args.load, "find_switches": not args.no_find_switches,
-            "read_community": args.read_community, "snmp_v3": _snmp_v3(args)}
+            "read_community": args.read_community, "snmp_v3": _snmp_v3(args),
+            "switch_cli": not args.no_switch_cli, "switch_telnet": args.telnet,
+            "switch_login": _switch_login(args)}
+
+
+def _switch_login(args):
+    """The switch login from the command line; the password comes from the environment
+    (NM_SWITCH_PASSWORD), not the command line."""
+    if not getattr(args, "switch_user", None):
+        return {}
+    return {"user": args.switch_user, "password": os.environ.get("NM_SWITCH_PASSWORD", "")}
 
 
 def _snmp_v3(args):
@@ -733,6 +770,13 @@ def main(argv=None):
                         help="SNMPv3 authentication protocol (default SHA)")
     parser.add_argument("--snmp-priv", choices=usm.PRIV, default="AES-128",
                         help="SNMPv3 privacy protocol (default AES-128)")
+    parser.add_argument("--no-switch-cli", action="store_true",
+                        help="do not read a switch that does not answer SNMP over SSH")
+    parser.add_argument("--telnet", action="store_true",
+                        help="also try Telnet for such a switch (the password is sent "
+                        "unencrypted)")
+    parser.add_argument("--switch-user", help="switch login for SSH / Telnet (password: "
+                        "NM_SWITCH_PASSWORD); the factory login admin is tried after it")
     parser.add_argument("--duration", type=float, default=4.0,
                         help="seconds to listen for devices and clocks (default 4)")
     parser.add_argument("--unica-user", default="powersoft")
@@ -762,6 +806,9 @@ def main(argv=None):
     parser.add_argument("--quit-after", type=float, metavar="SECONDS", help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
     args.snmp_v3 = _snmp_v3(args)
+    args.switch_cli = engine.switch_cli({"switch_cli": not args.no_switch_cli,
+                                         "switch_telnet": args.telnet,
+                                         "switch_login": _switch_login(args)})
 
     state = State(args)
     if args.json:

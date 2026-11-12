@@ -35,6 +35,10 @@ DEFAULTS = {
     "prune_missing": False,
     # Beta: cable lengths from Milan devices' link delay; when off, the request is never sent.
     "link_delay": False,
+    # A switch that does not answer SNMP: read it over SSH (and Telnet, when allowed) with the
+    # switch login ({"user", "password"}), the company profile's switch logins, then the
+    # factory login.
+    "switch_cli": True, "switch_telnet": False, "switch_login": {}, "switch_cli_logins": [],
 }
 
 
@@ -79,7 +83,18 @@ def args_from(options):
         read_community=o.get("read_community") or "public",
         snmp_v3=dict(o.get("snmp_v3") or {}),
         prune_missing=bool(o.get("prune_missing")),
-        link_delay=bool(o.get("link_delay")))
+        link_delay=bool(o.get("link_delay")),
+        switch_cli=switch_cli(o))
+
+
+def switch_cli(options):
+    """The command-line reading settings for the scanner, or None when it is off:
+    {"telnet": bool, "logins": [{"user", "password"}]}."""
+    if not options.get("switch_cli", True):
+        return None
+    defaults = [options.get("switch_login") or {}] + list(options.get("switch_cli_logins") or [])
+    return {"telnet": bool(options.get("switch_telnet")),
+            "logins": [d for d in defaults if isinstance(d, dict) and d.get("user")]}
 
 
 class LocalEngine:

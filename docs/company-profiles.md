@@ -25,6 +25,7 @@ What the profile fills in, when it is in use:
 | Setting | Used when |
 |---|---|
 | Read community, write community | Settings still has the default (public, private) |
+| Switch logins (SSH / Telnet) | Always, after the user's own switch login |
 | SNMPv3 user | Settings → Switches has no SNMPv3 user |
 | Powersoft login | Settings → Device Logins still has the default login |
 | Additional switches | Always, added to the user's list |
@@ -50,7 +51,7 @@ python -m dante_mapper.profilebuilder
 |---|---|
 | Company | The profile's name, what it contains, and any problems |
 | Naming | Name shapes (pattern, label, cable colors, spare), zones and their added colors, side codes, how L and R are read, the box join, and a test field: enter an amplifier name to see its label, cable colors, side and zone |
-| Switches | Read and write communities, additional switches, the SNMPv3 user (authentication and privacy protocols and passwords) |
+| Switches | Read and write communities, additional switches, the SNMPv3 user (authentication and privacy protocols and passwords), switch logins for SSH / Telnet |
 | Logins | The default Powersoft login, and logins for particular devices (by name or IP address) |
 | PA Mode | Take this computer's PA Mode settings, import a color code exported from Settings → PA Mode, or clear it |
 
@@ -103,6 +104,7 @@ complete, made-up example:
 | `switches.read_community`, `write_community` | SNMPv2c communities |
 | `switches.snmp_v3` | `user`; `auth`: MD5, SHA, SHA-224, SHA-256, SHA-384 or SHA-512 (or none); `auth_password`; `priv`: DES or AES-128 (or none); `priv_password` (empty: the auth password) |
 | `switches.switches` | Switches to read that are not found automatically: `IP` or `IP@community` |
+| `switches.cli_logins` | Logins for a switch's command line (SSH / Telnet), for switches that do not answer SNMP: a list of `{"user", "password"}`, tried in order after the user's own switch login and before the factory login (admin, no password) |
 | `logins` | `device` (name or IP address), `kind` (`powersoft`, `snmp`, `snmpv3`), `user`, `password`, and for `snmpv3` `priv_password`. An SNMPv3 login uses the protocols of `switches.snmp_v3` (SHA and AES-128 if none) |
 | `powersoft` | The default Powersoft amplifier login: `user`, `password` |
 | `vlans` | Labels for VLAN numbers: `{"4000": "Management", "10": "Dante Primary"}`, or objects with a color and usage note: `{"1301": {"label": "Program", "color": "#8B5A2B", "usage": "Main protocol of the gig"}}`. Colors and usage in `standards.vlans` (`vlan`, `label`, `color`, `usage`) are used too. A user's own entries (Settings → Switches → VLANs) come first |

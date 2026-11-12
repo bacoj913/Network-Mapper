@@ -382,6 +382,34 @@ class SettingsDialog(QDialog):
         self.v3_priv.currentIndexChanged.connect(self._v3_toggled)
         self._v3_toggled()
 
+        form.addRow(_heading("SSH / Telnet"))
+        self.switch_cli = QCheckBox("Read switches that do not answer SNMP over SSH")
+        self.switch_cli.setToolTip("Logs in and reads ports, VLANs, MAC table, LLDP and the "
+                                   "running configuration. Only show commands are sent")
+        self.switch_cli.setChecked(bool(self.prefs.get("switch_cli", True)))
+        form.addRow("", self.switch_cli)
+        self.switch_telnet = QCheckBox("Also try Telnet")
+        self.switch_telnet.setToolTip("Telnet sends the password unencrypted. A factory "
+                                      "Netgear M4250 has Telnet on and SSH off")
+        self.switch_telnet.setChecked(bool(self.prefs.get("switch_telnet", False)))
+        form.addRow("", self.switch_telnet)
+        login = dict(self.prefs.get("switch_login") or {})
+        self.switch_user = QLineEdit(login.get("user") or "")
+        self.switch_user.setPlaceholderText("admin")
+        form.addRow("User", self.switch_user)
+        self.switch_password = QLineEdit(login.get("password") or "")
+        self.switch_password.setEchoMode(QLineEdit.Password)
+        form.addRow("Password", self.switch_password)
+        company_note = ""
+        if main is not None and getattr(main, "company", None) and \
+                main.act_use_profile.isChecked() and \
+                (main.company.get("switches") or {}).get("cli_logins"):
+            company_note = " The company profile's switch logins are tried next."
+        form.addRow("", _note("Per-switch logins: Device Logins." + company_note +
+                              " The factory login (admin, no password) is tried last."))
+        self.switch_cli.toggled.connect(self._cli_toggled)
+        self._cli_toggled()
+
     def _add_vlan_row(self, vid, info, company=False):
         """A row of the VLAN table: number, label, color (shown in it) and usage."""
         self.vlans.blockSignals(True)
@@ -431,6 +459,17 @@ class SettingsDialog(QDialog):
             if vid.isdigit() and 1 <= int(vid) <= 4094 and info:
                 out[str(int(vid))] = info["label"] if list(info) == ["label"] else info
         return out
+
+    def _cli_toggled(self):
+        """The command-line settings only when it is on."""
+        on = self.switch_cli.isChecked()
+        for w in (self.switch_telnet, self.switch_user, self.switch_password):
+            w.setEnabled(on)
+
+    def switch_login(self):
+        """The default switch login for SSH / Telnet ({} with no user)."""
+        user = self.switch_user.text().strip()
+        return {"user": user, "password": self.switch_password.text()} if user else {}
 
     def _v3_toggled(self):
         """Privacy needs authentication; each password only with its protocol."""
@@ -773,6 +812,10 @@ class SettingsDialog(QDialog):
             set_combo(self.v3_priv, "AES-128")
             self.v3_auth_password.setText("")
             self.v3_priv_password.setText("")
+            self.switch_cli.setChecked(d["switch_cli"])
+            self.switch_telnet.setChecked(d["switch_telnet"])
+            self.switch_user.setText("")
+            self.switch_password.setText("")
             self.vlans.setRowCount(0)
         elif page == "Device Logins":  # the defaults (logins for particular devices are kept)
             self.unica_user.setText(d["unica_user"])
@@ -820,6 +863,9 @@ class SettingsDialog(QDialog):
                 "find_switches": self.find_switches.isChecked(),
                 "read_community": self.read_community.text().strip() or "public",
                 "snmp_v3": self.snmp_v3(),
+                "switch_cli": self.switch_cli.isChecked(),
+                "switch_telnet": self.switch_telnet.isChecked(),
+                "switch_login": self.switch_login(),
                 "write_community": self.write_community.text().strip() or "private",
                 "duration": self.duration.value(), "avb": self.avb.isChecked(),
                 "sweep": self.sweep.isChecked(), "unica_state": self.unica_state.isChecked(),

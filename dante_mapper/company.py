@@ -2,7 +2,8 @@
 company's settings for the whole application.
 
     naming      the naming convention for amplifiers (see docs/naming-profiles.md)
-    switches    the SNMP read and write communities, the SNMPv3 user, switches to read
+    switches    the SNMP read and write communities, the SNMPv3 user, switches to read, and
+                logins for the switches' command line (cli_logins: SSH / Telnet)
     logins      logins for particular devices (Powersoft amplifiers, SNMPv2c and SNMPv3
                 switches), as in Settings → Device Logins
     powersoft   the default Powersoft amplifier login
@@ -106,6 +107,10 @@ def check(data):
             problems.append("SNMPv3 privacy must be one of %s" % ", ".join(usm.PRIV))
     if not isinstance(switches.get("switches", []), list):
         problems.append("switches.switches must be a list of addresses")
+    cli = switches.get("cli_logins") or []
+    if not isinstance(cli, list) or not all(isinstance(x, dict) and (x.get("user") or "").strip()
+                                            for x in cli):
+        problems.append("switches.cli_logins must be a list of logins with a user")
     logins = data.get("logins") or []
     if not isinstance(logins, list):
         problems.append("logins must be a list")
@@ -129,7 +134,8 @@ def apply_options(options, profile):
     """The scan options with the company profile's values where the user has none: the read
     and write communities (when left at public / private), the SNMPv3 user (when none is
     set), the default Powersoft login (when left at the default), the additional switches,
-    and the per-device logins after the user's own."""
+    the per-device logins after the user's own, and the switch command-line logins (after
+    the user's switch login)."""
     if not profile:
         return dict(options)
     out = dict(options)
@@ -147,6 +153,8 @@ def apply_options(options, profile):
     if ps.get("user") and (out.get("unica_user"), out.get("unica_password")) in (
             ("powersoft", "powersoft"), ("", ""), (None, None)):
         out["unica_user"], out["unica_password"] = ps["user"], ps.get("password") or ""
+    out["switch_cli_logins"] = [{"user": x["user"], "password": x.get("password") or ""}
+                                for x in sw.get("cli_logins") or [] if x.get("user")]
     own = list(out.get("logins") or [])
     out["logins"] = own + [dict(x) for x in profile.get("logins") or []]
     return out
@@ -168,6 +176,8 @@ def summary(profile):
     if sw.get("switches"):
         parts.append("%d switch%s" % (len(sw["switches"]),
                                       "" if len(sw["switches"]) == 1 else "es"))
+    if sw.get("cli_logins"):
+        parts.append("switch login%s" % ("" if len(sw["cli_logins"]) == 1 else "s"))
     count = len(profile.get("logins") or [])
     if count:
         parts.append("%d device login%s" % (count, "" if count == 1 else "s"))
@@ -187,7 +197,7 @@ def template():
             "switches": {"read_community": "", "write_community": "",
                          "snmp_v3": {"user": "", "auth": "SHA", "auth_password": "",
                                      "priv": "AES-128", "priv_password": ""},
-                         "switches": []},
+                         "switches": [], "cli_logins": []},
             "logins": [],
             "powersoft": {"user": "", "password": ""},
             "vlans": {},

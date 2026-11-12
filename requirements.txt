@@ -3,3 +3,5 @@
 PySide6-Essentials==6.12.0
 # Locked naming profiles (profilelock.py): AES-256-GCM.
 cryptography>=44
+# Reading a switch over SSH when it does not answer SNMP (switchcli.py).
+paramiko>=3.4

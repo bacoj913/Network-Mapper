@@ -17,6 +17,8 @@ a = Analysis(
     hiddenimports=[
         # Imported inside functions (the window only when there's one to show).
         "dante_mapper.gui.window",
+        # SSH for switches that do not answer SNMP (switchcli.py imports it when needed).
+        "paramiko",
         # Qt's Python layer (shiboken6) loads these from code embedded in it at startup,
         # where PyInstaller can't see them. Without them the app dies before its window opens.
         "__future__", "inspect", "typing", "textwrap", "keyword", "enum", "functools",

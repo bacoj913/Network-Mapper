@@ -90,6 +90,32 @@ class ContentsTest(unittest.TestCase):
         self.assertNotIn("p", profileview._text("", {"password": "p"}).split())
 
 
+class BuilderTest(unittest.TestCase):
+    """The Company Profile Builder keeps what it has no fields for, and the switch logins."""
+
+    def test_round_trip(self):
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PySide6.QtWidgets import QApplication
+        self.app = QApplication.instance() or QApplication([])
+        from dante_mapper.gui import profilebuilder
+        data = company.parse(example())
+        data["standards"] = {"subnets": [{"category": "Audio", "subnet": "10.0.0.0/16"}]}
+        data["vlans"] = {"10": {"label": "Dante", "color": "#ff0000", "usage": "Audio"},
+                         "20": "Control"}
+        data["switches"]["cli_logins"] = [{"user": "netops", "password": "a"},
+                                          {"user": "admin", "password": "b"}]
+        window = profilebuilder.BuilderWindow()
+        window.load(data)
+        out = company.clean(window.data())
+        self.assertEqual(out["standards"], data["standards"])
+        self.assertEqual(out["vlans"], data["vlans"])
+        self.assertEqual(out["switches"]["cli_logins"], data["switches"]["cli_logins"])
+        self.assertEqual(company.check(out), [])
+        options = company.apply_options(dict(engine.DEFAULTS), company.load(json.dumps(out)))
+        self.assertEqual([x["user"] for x in options["switch_cli_logins"]], ["netops", "admin"])
+        window.close()
+
+
 class ApplyTest(unittest.TestCase):
     """What a company profile fills in: only what the user has not set."""
 

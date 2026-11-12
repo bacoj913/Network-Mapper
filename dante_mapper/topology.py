@@ -140,6 +140,37 @@ def _read_switch(client, log, cable_test="off", write_community="private"):
     return switch
 
 
+def read_cli(host, device_logins, switch_cli, log):
+    """Read a switch over its command line (switchcli.py) with the logins to try for it.
+    Returns the switch record; raises switchcli.CliError."""
+    from . import switchcli
+    tries = logins.cli_candidates(device_logins, host, switch_cli.get("logins"))
+    switch, user = switchcli.read_switch(host, tries, bool(switch_cli.get("telnet")), log)
+    switch["cli_user"] = user
+    log("  Switch %s (%s): read over its command line as %s" % (switch["name"], host, user))
+    return switch
+
+
+def _cli_fallback(raw, host, error, device_logins, switch_cli, log, quiet=False):
+    """After SNMP failed (`error`): read the switch over its command line when allowed. True
+    if read. Otherwise the switch's entry in switch_errors says what was tried (`quiet`: only
+    when a login was refused, for a device that may have no command line at all)."""
+    from . import switchcli
+    if switch_cli:
+        try:
+            raw["switches"].append(read_cli(host, device_logins, switch_cli, log))
+            raw["switch_errors"].pop(host, None)
+            return True
+        except switchcli.CliError as err:
+            log("  Switch %s, command line: %s" % (host, err))
+            if quiet and "refused for user" not in str(err):
+                return False
+            error = "%s. SSH%s: %s" % (error, " / Telnet" if switch_cli.get("telnet") else "",
+                                       err)
+    raw["switch_errors"][host] = error
+    return False
+
+
 WIRED = "*wired"  # the network card choice "Every card except Wi-Fi"
 
 
@@ -242,13 +273,14 @@ def scan(interface_ip=None, switches=(), duration=4.0, unica_user="powersoft",
          unica_password="powersoft", read_unica_state=True, find_avb=True, sweep=True,
          log=print, secondary=None, cable_test="off", write_community="private",
          device_logins=(), find_switches=True, read_community="public", link_delay=False,
-         snmp_v3=None, prune=False):
+         snmp_v3=None, prune=False, switch_cli=None):
     """Discover everything and return the raw results for build(). `device_logins`: logins for
     particular devices (see logins.py), overriding the given defaults. `find_switches`: ask
     every address found whether it is a switch (SNMP), in addition to the `switches` named.
     `snmp_v3`: the default SNMPv3 user (see logins.v3_user). `prune`: the computer's ARP cache
     keeps unplugged devices for minutes; ping those known only from it, and leave out the ones
-    that do not answer."""
+    that do not answer. `switch_cli`: read a switch that does not answer SNMP over its command
+    line (engine.switch_cli), or None."""
     started = time.time()
     ifaces = pick_interfaces(interface_ip)
     if interface_ip and not ifaces:
@@ -392,8 +424,8 @@ def scan(interface_ip=None, switches=(), duration=4.0, unica_user="powersoft",
                 switch, credential = future.result()
                 raw["switches"].append(dict(switch, **logins.stored(credential)))
             except (snmp.SnmpError, OSError) as err:
-                raw["switch_errors"][host] = str(err)
                 log("  Switch %s: %s" % (host, err))
+                _cli_fallback(raw, host, str(err), device_logins, switch_cli, log)
         if f_sweep:
             f_sweep.result()
         if find_switches:
@@ -409,6 +441,12 @@ def scan(interface_ip=None, switches=(), duration=4.0, unica_user="powersoft",
                 log("  Netgear / Ubiquiti discovery: %s" % err)
         if f_gear:
             log("  Devices answering Netgear / Ubiquiti discovery: %d" % len(raw["gear"]))
+        # Netgear switches that answered discovery but not SNMP: their command line.
+        read = {s.get("ip") for s in raw["switches"]} | set(raw["switch_errors"])
+        for ip, info in raw["gear"].items():
+            if switch_cli and info.get("source") == "Netgear NSDP" and ip not in read:
+                _cli_fallback(raw, ip, "no answer over SNMP", device_logins, switch_cli, log,
+                              quiet=True)
         try:
             raw["upnp"] = {ip: v for ip, v in f_ssdp.result().items() if not away(ip)}
         except Exception as err:  # names are supplementary: never fail the scan for them
