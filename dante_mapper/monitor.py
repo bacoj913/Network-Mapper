@@ -16,6 +16,12 @@ do: the application keeps listening and logs events as they occur, without resca
                         Hive do: Dante's control notifications (multicast 224.0.0.231:8702), and
                         a Milan / AVB entity's unsolicited notifications (which it was asked to
                         send) and stream connections
+    Dante status        on the same group, each Dante device's own report: its clock (locked,
+                        leader or follower, preferred leader), link speed and addresses,
+                        redundancy, sample rate and encoding (and changes waiting for a
+                        reboot), AES67, a Dante Domain Manager lock (dantestatus.py). The
+                        latest of each is kept for the map; changes are logged. After each
+                        scan, every Dante device is asked for its status once
     Neighbors          the switch this computer is connected to, announcing itself over LLDP or
                         CDP every 30 to 60 s: its name, model, address and local port (gear.py)
     Presence            a ping to every device and switch on the map: audio devices, switches
@@ -35,7 +41,7 @@ import socket
 import threading
 import time
 
-from . import eventlog, hosts, icmp, netif, ptp
+from . import dantestatus, eventlog, hosts, icmp, netif, ptp
 
 HEARTBEAT_TIMEOUT = 6.0  # seconds without a Dante heartbeat: offline
 HEARTBEATS_TO_TRUST = 2  # heartbeats required before silence counts as offline
@@ -48,6 +54,7 @@ OTHER_EVERY = 10  # all other devices are pinged every this many rounds
 MISSES = 3  # consecutive pings missed by a device that was answering: offline
 AUDIO_KINDS = ("dante", "amplifier", "avb", "network")  # (with "network": routers, APs, …)
 DANTE_NOTICES = ("224.0.0.231", 8702)  # where Dante devices announce their changes
+STATUS_SECONDS = 30  # each Dante device is asked for its status this often
 
 
 class Rates:
@@ -160,6 +167,8 @@ class Tracker:
         # Devices that reported a change, to be read again: ("dante", IP) or
         # ("avb", entity id)
         self.changed = set()
+        # Each Dante device's own status (dantestatus.py): IP -> {kind: values}
+        self.status = {}
 
     # --- the map: names for what is received ----------------------------------------------
 
@@ -269,6 +278,46 @@ class Tracker:
             text = "Stream in %d disconnected" % listener_uid
         self._add("info", rx_name, text, device=rx_id)
 
+    def dante_status(self, ip, kind, values):
+        """A Dante device's status message: kept, and its changes logged (clock lock, link
+        speed, settings waiting for a reboot, a Dante Domain Manager lock)."""
+        old = self.status.setdefault(ip, {}).get(kind)
+        self.status[ip][kind] = values
+        if old == values or ip not in self.names:
+            return
+        device_id, name = self._name(ip)
+
+        def add(severity, text):
+            self._add(severity, name, text, device=device_id)
+        if kind == dantestatus.KIND_CLOCK:
+            was = (old or {}).get("synchronized")
+            if values["synchronized"] and was is False:
+                add("ok", "Clock synchronized again")
+            elif not values["synchronized"] and was is not False:
+                servo = values.get("servo_state") or "state unknown"
+                add("warning", "Clock not synchronized (%s)" % servo)
+            if old and old.get("role") != values.get("role") and values.get("role"):
+                add("info", "Now clock %s" % values["role"])
+        elif kind == dantestatus.KIND_INTERFACES:
+            speed = values.get("link_speed")
+            if speed and speed < 1000 and speed != (old or {}).get("link_speed"):
+                add("warning", "Linked at %d Mb/s (the device's report)" % speed)
+            if values.get("reboot_required") and not (old or {}).get("reboot_required"):
+                add("warning", "Network settings changed: they apply after a reboot")
+        elif kind in (dantestatus.KIND_SAMPLE_RATE, dantestatus.KIND_ENCODING):
+            label = "Sample rate" if kind == dantestatus.KIND_SAMPLE_RATE else "Encoding"
+            if values["requested"] and values["requested"] != values["current"] and \
+                    values["requested"] != (old or {}).get("requested"):
+                add("warning", "%s change to %s waits for a reboot" % (label, values["requested"]))
+        elif kind == dantestatus.KIND_AES67:
+            if values["configured"] != values["current"]:
+                after = "on" if values["configured"] else "off"
+                add("warning", "AES67 %s after a reboot" % after)
+        elif kind == dantestatus.KIND_LOCK and values.get("locked") is not None:
+            if values["locked"] != (old or {}).get("locked"):
+                add("info", "Locked by Dante Domain Manager" if values["locked"] else
+                    "No longer locked by Dante Domain Manager")
+
     def mark(self, kind, key):
         """Record that a device changed ("dante" and its IP, or "avb" and its entity id)."""
         self.changed.add((kind, key))
@@ -366,18 +415,64 @@ class Monitor:
         with self.lock:
             self.tracker.know(model)
             self.switches = list(switches)
+            self.dante_ips = [d["ips"][0] for d in (model or {}).get("devices", [])
+                              if d.get("dante") and d.get("ips") and not d.get("virtual")]
+        # Each Dante device: asked for its status now, then every STATUS_SECONDS (_status);
+        # the answers, and any change a device announces itself, arrive on the group.
+        if self.dante_ips:
+            threading.Thread(target=self._ask_status, args=(list(self.dante_ips),),
+                             daemon=True).start()
+        with self.lock:
             if self.running:
                 return
             self.running = True
             self.interface_ips = interface_ips
             self.avb_interfaces = list(avb_interfaces)
         for target in (self._heartbeats, self._clock, self._ticks, self._traffic,
-                       self._presence, self._dante_notices):
+                       self._presence, self._dante_notices, self._status):
             self._thread(target)
         for interface in self.avb_interfaces:
             self._thread(self._avb, interface)
             if neighbors:
                 self._thread(self._neighbors, interface)
+
+    def _status(self):
+        """Ask every Dante device for its status every STATUS_SECONDS (devices also announce
+        each change as it happens)."""
+        waited = 0.0
+        while self.running:
+            time.sleep(1.0)
+            waited += 1.0
+            if waited >= STATUS_SECONDS:
+                waited = 0.0
+                with self.lock:
+                    ips = list(getattr(self, "dante_ips", []))
+                self._ask_status(ips)
+
+    def _ask_status(self, ips):
+        """Ask each Dante device for its status (dantestatus.status_requests), a few at a time,
+        from the card that reaches it."""
+        from . import dantesettings
+        for ip in ips:
+            try:
+                mac = dantesettings.DeviceSettings(ip)._host_mac()
+                clock = self.tracker.status.get(ip, {}).get(dantestatus.KIND_CLOCK)
+                packets = dantestatus.status_requests(
+                    mac, 0x6100, dantestatus.clock_profile(clock))
+                sock = netif.udp_socket(ip)
+                try:
+                    for packet in packets:
+                        sock.sendto(packet, (ip, dantesettings.arc.SETTINGS_PORT))
+                finally:
+                    sock.close()
+            except (dantesettings.SettingsError, OSError):
+                continue  # (no card reaches it, or it is gone: its status stays unknown)
+            time.sleep(0.05)
+
+    def status_snapshot(self):
+        """Each Dante device's latest status: {IP: {kind: values}} (a copy)."""
+        with self.lock:
+            return {ip: dict(kinds) for ip, kinds in self.tracker.status.items()}
 
     def _thread(self, target, *args):
         """Start `target` on a background thread and keep a reference to it."""
@@ -454,10 +549,14 @@ class Monitor:
         with sock:
             while self.running:
                 try:
-                    _, (ip, _) = sock.recvfrom(2048)
+                    data, (ip, _) = sock.recvfrom(2048)
                 except (socket.timeout, OSError):
                     continue
+                status = dantestatus.parse(data)
                 with self.lock:
+                    if status is not None:
+                        self.tracker.dante_status(ip, *status)
+                        continue  # (a status report, not a change to read)
                     if ip in self.tracker.names:
                         self.tracker.mark("dante", ip)
 

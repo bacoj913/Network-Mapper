@@ -39,6 +39,7 @@ the one-time Milan / AVB access setup on a Mac (see
 | `topology.py` | Runs every discovery (`scan`) and merges the results into one model (`build`); the checks that produce issues |
 | `mdns.py` | A small mDNS / DNS-SD browser, sufficient to find Dante devices (and every other service) |
 | `arc.py` | Dante's control protocol (ARC, UDP 4440): names, channel counts, subscriptions; identify |
+| `dantestatus.py` | Dante devices' own status reports on 224.0.0.231:8702 (clock, interfaces, sample rate, encoding, AES67, Dante Domain Manager lock), and the requests that ask for them |
 | `dantesettings.py` | A Dante device's settings: name, channel names, sample rate, encoding, latency, AES67, preferred leader, IP addresses, redundancy, reboot (ARC on UDP 4440, settings on UDP 8700) |
 | `avb.py` | AVB / Milan (IEEE 1722.1 / ATDECC) over raw Ethernet: ADP, AECP descriptors, Milan info, stream bindings, counters, identify |
 | `ptp.py` | Listens to PTP for the Dante clock leader and followers |

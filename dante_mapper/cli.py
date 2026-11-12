@@ -278,6 +278,7 @@ class State:
     def _publish(self, why):
         """Rebuild the map from the raw results (changed since the scan) and make it the map that
         the application shows."""
+        self.raw["dante_status"] = self.monitor.status_snapshot()
         model = topology.build(self.raw)
         for action in self.routed:  # routing changes made since the scan are kept
             try:
@@ -315,7 +316,7 @@ class State:
         them changed, publish the map again. Returns the names of the changed devices. The
         reader arguments are for tests."""
         raw = self.raw
-        if not raw or not wanted or self.scanning or self.args.demo or self.args.load:
+        if not raw or self.scanning or self.args.demo or self.args.load:
             return []
         read_dante = read_dante or (lambda ip, port: arc.ArcClient(ip, port).read_all())
         read_avb = read_avb or self._read_avb
@@ -367,6 +368,10 @@ class State:
                     old.update(fresh)
                     changed.append(fresh.get("name") or fresh["entity_id"])
                     self._forget_routing(entity=fresh["entity_id"])
+        # Dante devices' own status reports (the monitor keeps the latest): a change is shown.
+        status = self.monitor.status_snapshot()
+        if status != (raw.get("dante_status") or {}):
+            changed.append("device status")
         if changed and not self.scanning:
             self._publish("Updated: %s" % ", ".join(changed[:8]) +
                           (" and %d more" % (len(changed) - 8) if len(changed) > 8 else ""))
@@ -569,6 +574,7 @@ class State:
             self.raw, self.tried, self.routed = raw, set(), []
             self.heard_tried = set()  # switches heard over LLDP and tried over SNMP
             self.refreshed, self.round_from = {}, {}
+            raw["dante_status"] = self.monitor.status_snapshot()
             self.model = topology.build(raw)
             self.say("Map ready: %d devices, %d switches, %d flows, %d issues" % (
                 len(self.model["devices"]), len(self.model["switches"]),

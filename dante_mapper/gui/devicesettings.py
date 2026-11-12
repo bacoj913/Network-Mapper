@@ -12,13 +12,13 @@ is written to the Log.
 
 import threading
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDialog,
                                QDialogButtonBox, QFormLayout, QHBoxLayout, QHeaderView, QLabel,
                                QLineEdit, QMessageBox, QPushButton, QTableWidget,
                                QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget)
 
-from .. import dantesettings as DS
+from .. import dantesettings as DS, dantestatus
 from .settingsdialog import _heading, _note
 
 
@@ -66,8 +66,20 @@ class DeviceSettingsDialog(QDialog):
         box.addWidget(buttons)
         self.done.connect(self._show_result)
         self.read_done.connect(self._show_current)
+        self.touched = set()  # controls the user changed (no longer filled from the device)
+        for key, box in (("encoding", self.encoding), ("leader", self.leader),
+                         ("aes67", self.aes67)):
+            signal = box.currentIndexChanged if isinstance(box, QComboBox) else box.toggled
+            signal.connect(lambda *_, k=key: self.touched.add(k))
+        self._show_reported()
         if self.settings:
             threading.Thread(target=self._read, daemon=True).start()
+            # The device's status (encoding, AES67, clock) arrives on the status group, where
+            # the monitor keeps it; the map brings it here.
+            self.polls = 0
+            self.poll = QTimer(self)
+            self.poll.timeout.connect(self._poll)
+            self.poll.start(1000)
 
     # --- tabs --------------------------------------------------------------------------------
 
@@ -110,12 +122,14 @@ class DeviceSettingsDialog(QDialog):
         form.addRow("", self.current)
         form.addRow(_heading("Clock"))
         self.leader = QCheckBox("Preferred leader")
-        self.leader.setChecked(bool((d.get("clock") or {}).get("preferred")))
         form.addRow("", _row(self.leader, self._button("Apply", self._set_leader)))
+        self.clock_note = _note("")
+        form.addRow("", self.clock_note)
         form.addRow(_heading("AES67"))
         self.aes67 = QCheckBox("AES67 mode")
         form.addRow("", _row(self.aes67, self._button("Apply", self._set_aes67)))
-        form.addRow("", _note("Takes effect after a reboot."))
+        self.aes67_note = _note("Takes effect after a reboot.")
+        form.addRow("", self.aes67_note)
         form.addRow(_heading("Device"))
         form.addRow("", _row(self._button("Reboot…", self._reboot)))
         return page
@@ -233,6 +247,67 @@ class DeviceSettingsDialog(QDialog):
         if hasattr(self.window, "device_settings_logged"):
             self.window.device_settings_logged(severity, message)
 
+    def _poll(self):
+        """Take the device's latest status from the map (the first poll also asks the device
+        to send it); stop after a few seconds."""
+        self.polls += 1
+        if self.polls == 1:
+            clock = (self.device.get("dante_status") or {}).get("clock")
+            threading.Thread(target=self._ask, args=(dantestatus.clock_profile(clock),),
+                             daemon=True).start()
+        model = getattr(self.window, "model", None) or {}
+        fresh = next((x for x in model.get("devices", []) if x["id"] == self.device["id"]),
+                     None)
+        if fresh is not None:
+            self.device = fresh
+        self._show_reported()
+        if self.polls >= 8 or all(self.device.get(k) is not None for k in
+                                  ("encoding", "aes67", "preferred_leader")):
+            self.poll.stop()
+            self._show_reported(final=True)
+
+    def _ask(self, profile):
+        try:
+            self.settings.ask_status(profile)
+        except (DS.SettingsError, OSError):
+            pass  # (no card reaches it: shown as not reported)
+
+    def _show_reported(self, final=False):
+        """The encoding, AES67 and preferred leader the device reports, in their controls
+        (unless changed here), each marked "Not reported" while unknown."""
+        d = self.device
+        if d.get("encoding") and "encoding" not in self.touched:
+            self.encoding.blockSignals(True)
+            self.encoding.setCurrentIndex(max(0, self.encoding.findData(d["encoding"])))
+            self.encoding.blockSignals(False)
+        for key, box, field in (("leader", self.leader, "preferred_leader"),
+                                ("aes67", self.aes67, "aes67")):
+            if d.get(field) is not None and key not in self.touched:
+                box.blockSignals(True)
+                box.setChecked(bool(d[field]))
+                box.blockSignals(False)
+        waiting = "Asking the device…" if not final else "Not reported by the device."
+        clock = (d.get("dante_status") or {}).get("clock") or {}
+        if clock:
+            parts = [("Clock %s" % clock["role"]) if clock.get("role") else "Clock",
+                     "synchronized" if clock.get("synchronized") else
+                     "not synchronized (%s)" % (clock.get("servo_state") or "unknown")]
+            if clock.get("source"):
+                parts.append("source: %s" % clock["source"])
+            self.clock_note.setText(", ".join(parts) + ".")
+        else:
+            self.clock_note.setText(waiting)
+        aes67 = (d.get("dante_status") or {}).get("aes67")
+        if aes67:
+            pending = aes67["configured"] != aes67["current"]
+            self.aes67_note.setText("Now %s%s. Takes effect after a reboot." % (
+                "on" if aes67["current"] else "off",
+                (", %s after a reboot" % ("on" if aes67["configured"] else "off"))
+                if pending else ""))
+        elif d.get("aes67") is None:
+            self.aes67_note.setText(waiting + " Takes effect after a reboot.")
+        self.encoding.setToolTip("" if d.get("encoding") else waiting)
+
     def _read(self):
         try:
             values = self.settings.read()
@@ -293,8 +368,10 @@ class DeviceSettingsDialog(QDialog):
 
     def _set_leader(self):
         on = self.leader.isChecked()
+        clock = (self.device.get("dante_status") or {}).get("clock")
+        profile = dantestatus.clock_profile(clock)
         self._send("%s preferred leader on %s" % ("Set" if on else "Clear", self._name()),
-                   lambda: self.settings.set_preferred_leader(on))
+                   lambda: self.settings.set_preferred_leader(on, profile))
 
     def _set_aes67(self):
         on = self.aes67.isChecked()

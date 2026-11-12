@@ -378,8 +378,16 @@ class DeviceSettings:
     def set_aes67(self, on):
         self._settings(aes67_request(on, self._host_mac(), self._next()))
 
-    def set_preferred_leader(self, on):
-        self._settings(preferred_leader_request(on, self._host_mac(), self._next()))
+    def set_preferred_leader(self, on, profile=0x073A):
+        """Set or clear Preferred Leader, in the clock layout the device reports (profile)."""
+        self._settings(preferred_leader_request(on, self._host_mac(), self._next(), profile))
+
+    def ask_status(self, clock_profile=0x073A):
+        """Ask the device to send its status (dantestatus.py) to the status group."""
+        from . import dantestatus
+        for packet in dantestatus.status_requests(self._host_mac(), self._next(),
+                                                  clock_profile):
+            self._settings(packet)
 
     def set_address(self, interface="primary", static=None):
         self._settings(address_request(self._host_mac(), self._next(), interface, static))

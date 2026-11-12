@@ -792,6 +792,26 @@ has its own **Apply** button. Every change is written to the Log.
 - A device locked by Dante Domain Manager refuses these changes.
 - The map shows the new name, channel names, sample rate and latency after the next scan
   (the window starts one).
+- The window shows the encoding, AES67 and preferred leader the device reports (see [Dante
+  device status](#dante-device-status)); a control marked "Not reported" has no report yet.
+
+### Dante device status
+
+Dante devices report their own status on Dante's status multicast (224.0.0.231, port 8702),
+which the application listens to while monitoring. Each device is also asked for its status
+after each scan and every 30 s. From these reports:
+
+- **Clock**: whether the device is synchronized, leader or follower, preferred leader, and its
+  clock source. Checked against the PTP the application hears itself: a device that reports
+  itself leader while another leader is heard, or that PTP shows in a different role, is listed
+  in Errors.
+- **Link speed**: checked against its switch port when the switch is read; without a managed
+  switch, a link under 1 Gb/s is listed.
+- **Changes waiting for a reboot**: sample rate, encoding, AES67, redundancy and addresses.
+- **Dante Domain Manager lock**.
+
+Changes are written to the Log as they arrive; current problems are in Errors. **Device
+Settings…** shows the reported encoding, AES67 and preferred leader.
 
 ### Dante ↔ Milan bridge (beta, groundwork)
 

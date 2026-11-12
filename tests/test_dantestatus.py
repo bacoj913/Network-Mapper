@@ -1,0 +1,152 @@
+"""Dante devices' own status reports (dantestatus.py), the monitor's events from them, and the
+map's checks against what it measured itself."""
+
+import os
+import struct
+import sys
+import unittest
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+
+from dante_mapper import dantestatus as S, monitor, topology  # noqa: E402
+
+DEVICE_ID = bytes.fromhex("001dc1310004") + b"\x00\x00"
+
+
+def message(opcode, record_tail, version=0x0100):
+    """A status message: header, device id, "Audinate", the record (version, type, fields)."""
+    body = b"\x00\x00" + DEVICE_ID + S.MAGIC + struct.pack(">HH", version, opcode) + record_tail
+    return struct.pack(">HHH", 0xFFFF, 6 + len(body), 7) + body
+
+
+def clock_message(servo=3, ports=(9,), preferred=0, revision=0x0100):
+    record = bytearray(0x18 + 4 * len(ports))
+    struct.pack_into(">HHHH", record, 4, 0, 0, 3, servo)  # (congestion), clock state, servo
+    struct.pack_into(">HBB", record, 12, 0, preferred, 0)
+    struct.pack_into(">H", record, 0x14, len(ports))
+    for i, state in enumerate(ports):
+        struct.pack_into(">H", record, 0x18 + 4 * i, state)
+    return message(0x0020, bytes(record[4:]), revision)
+
+
+def configurable(opcode, current, requested, available=(44100, 48000, 96000)):
+    record = bytearray(0x18 + 4 * len(available))
+    struct.pack_into(">HH", record, 8, 0x18, len(available))
+    struct.pack_into(">II", record, 0x0C, current, requested)
+    for i, value in enumerate(available):
+        struct.pack_into(">I", record, 0x18 + 4 * i, value)
+    return message(opcode, bytes(record[4:]))
+
+
+def interfaces_message(speed=1000, redundancy_flags=3):
+    data = bytearray(0x28 + 2 * 28 + 2 + 2 * 24)
+    head = message(0x0011, b"")
+    data[:len(head)] = head
+    struct.pack_into(">H", data, 0x20, 2)
+    struct.pack_into(">I", data, 0x24, speed)
+    for i, (mode, ip) in enumerate(((1, "10.0.0.5"), (0, "0.0.0.0"))):
+        at = 0x28 + 28 * i
+        struct.pack_into(">H", data, at, mode)
+        data[at + 2:at + 8] = bytes([0, 0x1D, 0xC1, 0x31, 0, 4 + i])
+        data[at + 8:at + 12] = bytes(int(x) for x in ip.split("."))
+    end = 0x28 + 2 * 28
+    struct.pack_into(">HH", data, end - 4, 24, end + 4 - S.RECORD)  # stored configurations
+    struct.pack_into(">H", data, end, redundancy_flags)
+    struct.pack_into(">HH", data, 2, len(data), 0)
+    return bytes(data)
+
+
+class ParseTest(unittest.TestCase):
+
+    def test_clock(self):
+        kind, clock = S.parse(clock_message(servo=3, ports=(9, 4), preferred=1))
+        self.assertEqual(kind, "clock")
+        self.assertEqual((clock["servo_state"], clock["role"], clock["preferred_leader"],
+                          clock["ports"], clock["synchronized"]),
+                         ("synchronized", "follower", True, ["follower", "listening"], True))
+        self.assertFalse(S.parse(clock_message(servo=2))[1]["synchronized"])
+        self.assertTrue(S.parse(clock_message(servo=2, ports=(6,)))[1]["synchronized"])
+
+    def test_sample_rate_and_encoding(self):
+        kind, rate = S.parse(configurable(0x0080, 48000, 96000))
+        self.assertEqual((kind, rate), ("sample_rate", {
+            "current": 48000, "requested": 96000, "available": [44100, 48000, 96000]}))
+        self.assertEqual(S.parse(configurable(0x0082, 24, 24, (16, 24, 32)))[1]["current"], 24)
+
+    def test_aes67_and_lock(self):
+        aes = bytearray(message(0x1007, bytes(8)))
+        aes[0x21] = 0x02
+        self.assertEqual(S.parse(bytes(aes)), ("aes67", {"current": False, "configured": True}))
+        lock = message(0x1009, struct.pack(">IHH", 0, 1, 0) + bytes(12))
+        self.assertEqual(S.parse(lock), ("lock", {"locked": True}))
+
+    def test_interfaces(self):
+        kind, net = S.parse(interfaces_message(speed=100, redundancy_flags=1))
+        self.assertEqual(kind, "interfaces")
+        self.assertEqual(net["link_speed"], 100)
+        self.assertEqual([(i["interface"], i["mode"], i["ip"]) for i in net["interfaces"]],
+                         [("primary", "dhcp", "10.0.0.5"), ("secondary", "dhcp", "0.0.0.0")])
+        self.assertEqual((net["redundant"], net["redundant_configured"],
+                          net["reboot_required"]), (True, False, True))
+
+    def test_not_status(self):
+        self.assertIsNone(S.parse(b"\x27\xff" + bytes(40)))
+        self.assertIsNone(S.parse(message(0x7777, bytes(8))))
+
+    def test_requests(self):
+        packets = S.status_requests(bytes(6), 1)
+        self.assertEqual(len(packets), 5)
+        self.assertTrue(all(p[:2] == b"\xff\xff" and p[16:24] == S.MAGIC for p in packets))
+        self.assertEqual(S.clock_profile({"revision": 0x0200}), 0x0734)
+        self.assertEqual(S.clock_profile(None), 0x073A)
+
+
+class MonitorTest(unittest.TestCase):
+
+    def test_events(self):
+        tracker = monitor.Tracker()
+        tracker.know({"devices": [{"id": "d1", "name": "AMP-1", "ips": ["10.0.0.5"]}]})
+        tracker.dante_status("10.0.0.5", *S.parse(clock_message(servo=3)))
+        tracker.dante_status("10.0.0.5", *S.parse(clock_message(servo=2)))
+        tracker.dante_status("10.0.0.5", *S.parse(clock_message(servo=3)))
+        tracker.dante_status("10.0.0.5", *S.parse(configurable(0x0080, 48000, 96000)))
+        tracker.dante_status("10.0.0.5", *S.parse(interfaces_message(speed=100)))
+        texts = [(e["severity"], e["text"]) for e in tracker.events]
+        self.assertEqual(texts, [
+            ("warning", "Clock not synchronized (synchronizing)"),
+            ("ok", "Clock synchronized again"),
+            ("warning", "Sample rate change to 96000 waits for a reboot"),
+            ("warning", "Linked at 100 Mb/s (the device's report)")])
+        self.assertEqual(tracker.status["10.0.0.5"]["sample_rate"]["requested"], 96000)
+
+
+class MapTest(unittest.TestCase):
+
+    def test_both_sources(self):
+        devices = [
+            {"id": "d1", "name": "AMP-1", "ips": ["10.0.0.5"], "dante": True, "clock": None,
+             "sample_rate": None, "attachments": [{"port": "Port 3", "speed": 1000}]},
+            {"id": "d2", "name": "AMP-2", "ips": ["10.0.0.6"], "dante": True,
+             "clock": {"role": "leader"}, "sample_rate": 48000, "attachments": []}]
+        raw = {"dante_status": {
+            "10.0.0.5": {"clock": S.parse(clock_message(servo=2, ports=(6,)))[1],
+                         "interfaces": S.parse(interfaces_message(speed=100))[1],
+                         "encoding": {"current": 24, "requested": 24, "available": []},
+                         "lock": {"locked": True}},
+            "10.0.0.6": {"clock": S.parse(clock_message(servo=3, ports=(9,)))[1]}}}
+        issues = []
+        topology._dante_status(devices, raw, issues)
+        texts = [i["text"] for i in issues]
+        self.assertIn("AMP-1: reports itself clock leader; the leader heard on the network is "
+                      "AMP-2", texts)
+        self.assertIn("AMP-1: reports a 100 Mb/s link; its switch port (Port 3) shows "
+                      "1000 Mb/s", texts)
+        self.assertIn("AMP-2: PTP shows it as clock leader, but it reports clock follower",
+                      texts)
+        self.assertTrue(any("locked by Dante Domain Manager" in t for t in texts))
+        self.assertEqual((devices[0]["encoding"], devices[0]["clock"]["role"],
+                          devices[0]["ddm_locked"]), (24, "leader", True))
+
+
+if __name__ == "__main__":
+    unittest.main()

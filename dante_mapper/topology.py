@@ -1276,6 +1276,7 @@ def build(raw):
                            "value": info["in_errors"]})
     _networks(nets, switches, links, devices, issues)
     _check_switch_config(switches, links, uplinks, devices, issues)
+    _dante_status(devices, raw, issues)
     for link in links.values():
         if link["speed"] and link["speed"] < GIGABIT:
             _issue(issues, "warning", "Switch link %s ↔ %s runs at %d Mb/s"
@@ -1567,6 +1568,80 @@ def _networks(nets, switches, links, devices, issues):
                     d["name"] not in milan_one]
     if primary_only:
         _issue(issues, "warning", "Secondary link down: %s" % few(primary_only))
+
+
+def _dante_status(devices, raw, issues):
+    """Each Dante device's own status report (dantestatus.py, kept by the monitor), beside
+    what the map measured itself: its clock against the PTP heard, its link speed against its
+    switch port, and settings waiting for a reboot. Each device gets "dante_status" (the
+    report) and, from it, "encoding", "aes67", "preferred_leader", "link_speed", "ddm_locked"
+    and "clock_sync"."""
+    reports = raw.get("dante_status") or {}
+    leaders = [d for d in devices if (d.get("clock") or {}).get("role") == "leader"]
+    for d in devices:
+        status = next((reports[ip] for ip in d.get("ips") or [] if ip in reports), None)
+        if not d.get("dante") or not status:
+            continue
+        d["dante_status"] = status
+        name = d["name"]
+
+        def add(severity, text):
+            _issue(issues, severity, "%s: %s" % (name, text), device=d["id"])
+        clock = status.get("clock")
+        if clock:
+            d["preferred_leader"] = clock.get("preferred_leader")
+            d["clock_sync"] = clock.get("synchronized")
+            measured = (d.get("clock") or {}).get("role")
+            reported = clock.get("role")
+            if not d.get("clock") and reported:
+                d["clock"] = {"role": reported, "version": None, "domain": None,
+                              "reported": True}
+            elif measured and reported and measured != reported:
+                add("warning", "PTP shows it as clock %s, but it reports clock %s"
+                    % (measured, reported))
+            if reported == "leader" and leaders and d not in leaders:
+                add("warning", "reports itself clock leader; the leader heard on the network "
+                    "is %s" % few([x["name"] for x in leaders], 3))
+            if not clock.get("synchronized"):
+                servo = clock.get("servo_state") or "state unknown"
+                add("warning", "clock not synchronized (%s)" % servo)
+            for i, state in enumerate(clock.get("ports") or []):
+                if state == "faulty":
+                    add("warning", "clock faulty on its %s port" % ("primary", "secondary")[
+                        min(i, 1)])
+        net = status.get("interfaces")
+        if net:
+            speed = net.get("link_speed")
+            d["link_speed"] = speed
+            port = next((a for a in d.get("attachments") or [] if a.get("speed")), None)
+            if speed and port and port["speed"] != speed:
+                add("warning", "reports a %d Mb/s link; its switch port (%s) shows %d Mb/s"
+                    % (speed, port.get("port"), port["speed"]))
+            elif speed and speed < GIGABIT and not port:
+                add("warning", "reports a %d Mb/s link. Dante needs gigabit" % speed)
+            if net.get("reboot_required"):
+                add("info", "network settings changed; they apply after a reboot")
+        for kind, label in (("sample_rate", "sample rate"), ("encoding", "encoding")):
+            value = status.get(kind)
+            if not value:
+                continue
+            if kind == "encoding":
+                d["encoding"] = value.get("current")
+            elif not d.get("sample_rate"):
+                d["sample_rate"] = value.get("current")
+            if value.get("requested") and value["requested"] != value.get("current"):
+                add("info", "%s change to %s waits for a reboot" % (label, value["requested"]))
+        aes67 = status.get("aes67")
+        if aes67:
+            d["aes67"] = aes67.get("current")
+            if aes67.get("configured") != aes67.get("current"):
+                add("info", "AES67 turns %s after a reboot" % ("on" if aes67.get("configured")
+                                                               else "off"))
+        lock = status.get("lock")
+        if lock and lock.get("locked"):
+            d["ddm_locked"] = True
+            add("info", "locked by Dante Domain Manager: changes from this application are "
+                "refused")
 
 
 def _check_switch_config(switches, links, uplinks, devices, issues):
