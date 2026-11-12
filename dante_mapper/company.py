@@ -56,8 +56,28 @@ def load(text):
             "switches": switches,
             "logins": [dict(x) for x in data.get("logins") or []],
             "powersoft": dict(data.get("powersoft") or {}),
-            "vlans": {str(k): str(v) for k, v in (data.get("vlans") or {}).items()},
+            "vlans": {vid: v["label"] for vid, v in vlan_info(data).items() if v.get("label")},
+            "vlan_info": vlan_info(data),
             "color_code": colorcode.canonical(dict(data.get("color_code") or {}))}
+
+
+def vlan_entry(value):
+    """A VLAN's entry, a label or {"label", "color", "usage"}, as that object."""
+    if isinstance(value, dict):
+        return {k: str(value[k]) for k in ("label", "color", "usage") if value.get(k)}
+    return {"label": str(value)} if value else {}
+
+
+def vlan_info(data):
+    """{VLAN number as text: {"label", "color", "usage"}}: the profile's "vlans" (labels or
+    objects), with any colors and usage notes from its standards' VLAN list."""
+    out = {}
+    for v in (data.get("standards") or {}).get("vlans") or []:
+        if isinstance(v, dict) and str(v.get("vlan", "")).isdigit():
+            out[str(int(v["vlan"]))] = vlan_entry(v)
+    for vid, value in (data.get("vlans") or {}).items():
+        out.setdefault(str(vid), {}).update(vlan_entry(value))
+    return {k: v for k, v in out.items() if v}
 
 
 def check(data):

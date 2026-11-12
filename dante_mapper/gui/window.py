@@ -38,6 +38,7 @@ from .. import (__version__, colorcode, company, engine, eventlog, exports, layo
                 netif, nettools, offline, pinger, profilelock, report, roles, routes, topology, wan)
 from . import (bridgewindow, clockpage, connections, errorswindow, icons, logpage, mapview,
                offlinedialogs, routing, settingsdialog, sidebar, switches, theme, toolswindow)
+from .switches import paint_vlan
 from .settingsdialog import SettingsDialog
 from .widgets import Blinker, empty_model, issue_lines
 
@@ -1939,7 +1940,8 @@ class MainWindow(QMainWindow):
             if column in DEVICE_COLUMN_TIPS:
                 m.setHeaderData(i, Qt.Horizontal, DEVICE_COLUMN_TIPS[column], Qt.ToolTipRole)
         switches = {s["id"]: s["name"] for s in self.model["switches"]}
-        vlan_labels = self.vlan_labels()
+        vlan_info = self.vlan_info()
+        vlan_labels = {k: v.get("label", "") for k, v in vlan_info.items()}
         severity = self._severity()
         # Each device's errors and warnings, for its Status cell and tooltips.
         self.blinking_rows = []
@@ -1974,7 +1976,7 @@ class MainWindow(QMainWindow):
                 "Switch": "  ".join(x for x in (switches.get(a.get("switch"), ""),
                                                 a.get("port") or "") if x),
                 "VLAN": _vlan_text(a), "Speed": L.speed_text(a.get("speed")),
-                "VLAN Label": vlan_labels.get(str(a.get("vlan"))) or "" if a.get("vlan")
+                "VLAN Label": vlan_labels.get(str(a.get("vlan"))) or "" if a.get("vlan") is not None
                 else "",
                 "Secondary": ("%s %s" % (switches.get(second["switch"], ""), second["port"]))
                 if second else ("Seen" if "secondary" in (d.get("networks") or []) else ""),
@@ -1997,6 +1999,11 @@ class MainWindow(QMainWindow):
                     item.setToolTip(v)  # in full, if the column truncates it
                 row.append(item)
             row[columns.index("IP")].setToolTip(", ".join(d.get("ips") or []))
+            if a.get("vlan") is not None:  # the VLAN's color and usage
+                info = vlan_info.get(str(a["vlan"])) or {}
+                paint_vlan(row[columns.index("VLAN Label")], info.get("color"))
+                if info.get("usage"):
+                    row[columns.index("VLAN Label")].setToolTip(info["usage"])
             # Abbreviated cells, spelled out (a fact or a few words, no more).
             media = _media_clock(d)
             cell_tips = {
@@ -2663,12 +2670,14 @@ class MainWindow(QMainWindow):
         original_name), and the user's placements (placed_under: a network device's id)."""
         if not model:
             return model
-        vlan_labels = self.vlan_labels()
-        if vlan_labels:  # Settings → Switches → VLANs: each VLAN's label, beside its name
+        vlan_info = self.vlan_info()
+        if vlan_info:  # Settings → Switches → VLANs: each VLAN's label, color and usage
             model = dict(model, switches=[
-                dict(s, vlans={vid: dict(v, label=vlan_labels.get(str(vid), ""))
+                dict(s, vlans={vid: dict(v, label=vlan_info.get(str(vid), {}).get("label", ""),
+                                         color=vlan_info.get(str(vid), {}).get("color", ""),
+                                         usage=vlan_info.get(str(vid), {}).get("usage", ""))
                                for vid, v in (s.get("vlans") or {}).items()})
-                for s in model.get("switches", [])])
+                for s in model.get("switches", [])], vlan_info=vlan_info)
         labels = self.labels()
         placements = self.placements()
         if placements:
@@ -2695,16 +2704,22 @@ class MainWindow(QMainWindow):
                                rx_name=names.get(f["rx"], f["rx_name"])) for f in model["flows"]]
         return model
 
-    def vlan_labels(self):
-        """{VLAN number as text: label}: Settings → Switches → VLANs, over the company
-        profile's."""
+    def vlan_info(self):
+        """{VLAN number as text: {"label", "color", "usage"}}: Settings → Switches → VLANs
+        over the company profile's, field by field."""
         try:
             own = json.loads(self.prefs.get("vlan_labels") or "{}")
         except ValueError:
             own = {}
-        labels = dict((self.active_company() or {}).get("vlans") or {})
-        labels.update(own if isinstance(own, dict) else {})
-        return {str(k): v for k, v in labels.items() if v}
+        info = {k: dict(v) for k, v in ((self.active_company() or {}).get("vlan_info")
+                                        or {}).items()}
+        for vid, value in (own if isinstance(own, dict) else {}).items():
+            info.setdefault(str(vid), {}).update(company.vlan_entry(value))
+        return {k: v for k, v in info.items() if v}
+
+    def vlan_labels(self):
+        """{VLAN number as text: label} (see vlan_info)."""
+        return {k: v["label"] for k, v in self.vlan_info().items() if v.get("label")}
 
     def rename(self, device_id=None):
         """Give a device a label of the user's choice; an empty label restores the device's

@@ -100,7 +100,7 @@ complete, made-up example:
 | `switches.switches` | Switches to read that are not found automatically: `IP` or `IP@community` |
 | `logins` | `device` (name or IP address), `kind` (`powersoft`, `snmp`, `snmpv3`), `user`, `password`, and for `snmpv3` `priv_password`. An SNMPv3 login uses the protocols of `switches.snmp_v3` (SHA and AES-128 if none) |
 | `powersoft` | The default Powersoft amplifier login: `user`, `password` |
-| `vlans` | Labels for VLAN numbers: `{"4000": "Management", "10": "Dante Primary"}`. A user's own labels (Settings → Switches → VLANs) come first |
+| `vlans` | Labels for VLAN numbers: `{"4000": "Management", "10": "Dante Primary"}`, or objects with a color and usage note: `{"1301": {"label": "Program", "color": "#8B5A2B", "usage": "Main protocol of the gig"}}`. Colors and usage in `standards.vlans` (`vlan`, `label`, `color`, `usage`) are used too. A user's own entries (Settings → Switches → VLANs) come first |
 | `color_code` | PA Mode settings, as written by Settings → PA Mode → Export… |
 | `standards` | The company's network standards, for reference: any sections (a subnet plan, reserved address ranges, VLAN colors, QoS, SFP rules, syslog servers). Lists of objects are shown as tables, lists of rows as tables with no header names, objects as two columns. **Settings → General → Company Profile → Show Contents…** shows them, with every other part of the profile; a value named `password` is never shown |
 

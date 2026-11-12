@@ -28,7 +28,7 @@ PORT_COLUMNS = ["Port", "Connected To", "Link", "Mode", "Native", "Tagged", "LAG
 POE_TEXT = {"delivering power": "On", "searching": "Searching", "disabled": "Off",
             "fault": "Fault", "test": "Test"}
 VLAN_COLUMNS = ["VLAN", "Label", "Name", "Untagged Ports", "Tagged Ports", "IGMP Snooping",
-                "Querier"]
+                "Querier", "Usage"]
 STAT_COLUMNS = ["Port", "Connected To", "Unicast In / Out", "Multicast In / Out",
                 "Broadcast In / Out", "Broadcast", "Discards", "Errors"]
 HEALTH_COLUMNS = ["Sensor", "Kind", "Reading", "State"]
@@ -92,6 +92,15 @@ def vlan_list(vids):
         else:
             out.append([v, v])
     return ", ".join(str(a) if a == b else "%d-%d" % (a, b) for a, b in out)
+
+
+def paint_vlan(item, color):
+    """A VLAN's label cell in its color (Settings → Switches → VLANs, or the company
+    profile's), with readable text on it."""
+    c = QColor(color or "")
+    if color and c.isValid():
+        item.setBackground(c)
+        item.setForeground(QColor("#ffffff" if c.lightness() < 140 else "#000000"))
 
 
 def port_list(switch, indexes):
@@ -488,7 +497,8 @@ class SwitchesPage(QWidget):
                       _Item(vlan.get("name") or ""),
                       _Item(port_list(sw, untagged), len(untagged)),
                       _Item(port_list(sw, tagged), len(tagged)),
-                      _Item(snoop), _Item(querier)]
+                      _Item(snoop), _Item(querier), _Item(vlan.get("usage") or "")]
+            paint_vlan(values[1], vlan.get("color"))
             if igmp.get("snooping") and querier == "None":
                 values[6].setForeground(QColor(theme.STATUS["error"]))
                 values[6].setToolTip("No IGMP querier on this VLAN")

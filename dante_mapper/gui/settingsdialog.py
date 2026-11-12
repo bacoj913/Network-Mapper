@@ -25,13 +25,14 @@ device's lights to identify it (its "ping") changes nothing and is always availa
 import json
 
 from PySide6.QtCore import QSize, Qt
-from PySide6.QtGui import QPalette
+from PySide6.QtGui import QColor, QPalette
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox,
                                QDoubleSpinBox, QFormLayout, QFrame, QHBoxLayout, QHeaderView,
                                QInputDialog, QLabel, QLineEdit, QListWidget, QPlainTextEdit,
                                QPushButton, QScrollArea, QSpinBox, QStackedWidget, QTableWidget,
                                QTableWidgetItem, QVBoxLayout, QWidget)
 
+from . import switches
 from .. import company, engine, logins as logins_module, netif, topology, usm
 
 PAGES = ("General", "Appearance", "Workspace", "Map", "PA Mode", "Scan", "Switches",
@@ -318,29 +319,34 @@ class SettingsDialog(QDialog):
         form.addRow("Additional switches", self.switches)
 
         form.addRow(_heading("VLANs"))
-        self.vlans = QTableWidget(0, 2)
-        self.vlans.setHorizontalHeaderLabels(["VLAN", "Label"])
+        self.vlans = QTableWidget(0, 4)
+        self.vlans.setHorizontalHeaderLabels(["VLAN", "Label", "Color", "Usage"])
         self.vlans.verticalHeader().hide()
-        self.vlans.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeToContents)
-        self.vlans.horizontalHeader().setSectionResizeMode(1, QHeaderView.Stretch)
-        self.vlans.setMinimumHeight(120)
+        for column in (0, 1, 2):
+            self.vlans.horizontalHeader().setSectionResizeMode(column,
+                                                               QHeaderView.ResizeToContents)
+        self.vlans.horizontalHeader().setSectionResizeMode(3, QHeaderView.Stretch)
+        self.vlans.model().setHeaderData(2, Qt.Horizontal, "A color name or #RRGGBB",
+                                         Qt.ToolTipRole)
+        self.vlans.setMinimumHeight(160)
         try:
             saved = json.loads(self.prefs.get("vlan_labels") or "{}")
         except ValueError:
             saved = {}
-        for vid, label in sorted(saved.items(), key=lambda kv: int(kv[0])):
-            self._add_vlan_row(vid, label)
-        # The company profile's labels, in gray (read only): a row of your own for the same
+        for vid, value in sorted(saved.items(), key=lambda kv: int(kv[0])):
+            self._add_vlan_row(vid, company.vlan_entry(value))
+        # The company profile's VLANs, in gray (read only): a row of your own for the same
         # VLAN replaces one.
         main = self._main()
-        company_labels = ((main.company or {}).get("vlans") or {}) if main is not None and \
+        company_vlans = ((main.company or {}).get("vlan_info") or {}) if main is not None and \
             getattr(main, "company", None) and main.act_use_profile.isChecked() else {}
-        for vid, label in sorted(company_labels.items(), key=lambda kv: int(kv[0])):
+        for vid, info in sorted(company_vlans.items(), key=lambda kv: int(kv[0])):
             if vid not in saved:
-                self._add_vlan_row(vid, label, company=True)
+                self._add_vlan_row(vid, info, company=True)
+        self.vlans.itemChanged.connect(self._vlan_color_changed)
         form.addRow(self.vlans)
         add = QPushButton("Add VLAN")
-        add.clicked.connect(lambda: self._add_vlan_row("", ""))
+        add.clicked.connect(lambda: self._add_vlan_row("", {}))
         remove = QPushButton("Remove")
         remove.clicked.connect(lambda: self.vlans.removeRow(self.vlans.currentRow()))
         row = QHBoxLayout()
@@ -376,10 +382,15 @@ class SettingsDialog(QDialog):
         self.v3_priv.currentIndexChanged.connect(self._v3_toggled)
         self._v3_toggled()
 
-    def _add_vlan_row(self, vid, label, company=False):
+    def _add_vlan_row(self, vid, info, company=False):
+        """A row of the VLAN table: number, label, color (shown in it) and usage."""
+        self.vlans.blockSignals(True)
         row = self.vlans.rowCount()
         self.vlans.insertRow(row)
-        cells = (QTableWidgetItem(str(vid)), QTableWidgetItem(label))
+        cells = [QTableWidgetItem(str(vid))]
+        cells += [QTableWidgetItem(info.get(k) or "") for k in ("label", "color", "usage")]
+        if info.get("usage"):
+            cells[1].setToolTip(info["usage"])
         for column, cell in enumerate(cells):
             if company:  # from the company profile: gray, read only, not saved as your own
                 cell.setFlags(cell.flags() & ~Qt.ItemIsEditable)
@@ -388,20 +399,37 @@ class SettingsDialog(QDialog):
                                 "replace it.")
                 cell.setData(Qt.UserRole, "company")
             self.vlans.setItem(row, column, cell)
+        switches.paint_vlan(cells[2], info.get("color"))
+        self.vlans.blockSignals(False)
         if not vid:
             self.vlans.setCurrentCell(row, 0)
             self.vlans.editItem(self.vlans.item(row, 0))
 
+    def _vlan_color_changed(self, item):
+        """A color typed into the table: shown in its cell."""
+        if item.column() == 2:
+            self.vlans.blockSignals(True)
+            item.setBackground(QColor(0, 0, 0, 0))
+            item.setForeground(self.palette().color(QPalette.Text))
+            switches.paint_vlan(item, item.text().strip())
+            self.vlans.blockSignals(False)
+
     def vlan_labels(self):
-        """{VLAN number as text: label} from the table: numbers 1-4094 with a label."""
+        """Your own VLANs from the table (numbers 1-4094 with a label, color or usage): {VLAN
+        number as text: label}, or {"label", "color", "usage"} when there is more than a
+        label."""
         out = {}
         for row in range(self.vlans.rowCount()):
             if self.vlans.item(row, 0) and self.vlans.item(row, 0).data(Qt.UserRole) == "company":
                 continue  # (the company profile's, not yours)
-            vid = (self.vlans.item(row, 0).text() if self.vlans.item(row, 0) else "").strip()
-            label = (self.vlans.item(row, 1).text() if self.vlans.item(row, 1) else "").strip()
-            if vid.isdigit() and 1 <= int(vid) <= 4094 and label:
-                out[str(int(vid))] = label
+
+            def cell(column):
+                item = self.vlans.item(row, column)
+                return item.text().strip() if item else ""
+            vid = cell(0)
+            info = {k: cell(c) for c, k in ((1, "label"), (2, "color"), (3, "usage")) if cell(c)}
+            if vid.isdigit() and 1 <= int(vid) <= 4094 and info:
+                out[str(int(vid))] = info["label"] if list(info) == ["label"] else info
         return out
 
     def _v3_toggled(self):

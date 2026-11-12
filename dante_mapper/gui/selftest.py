@@ -778,7 +778,7 @@ def _try_card_width(app, win, report, png):
     Fit contents widens the cards to the fullest row."""
     from .. import layout as L
     problems = []
-    tags = {t for row in win.view.map.rows.values() for t, _ in row.tags()}
+    tags = {t for row in win.view.map.rows.values() for t, *_ in row.tags()}
     if not {"D", "M"} <= tags:
         problems.append("Map tags: %s (no Dante or Milan tag)" % sorted(tags))
     win.apply_prefs({"card_width": "fit"})

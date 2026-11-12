@@ -295,6 +295,7 @@ class RowItem(QGraphicsItem):
         self.traffic = None  # (down, up) bit/s, from the device's side (Map Overlays)
         self.ping = None  # ("0.4 ms", None / "warning" / "error"): Map Overlays → Ping Times
         self.control = False  # on a control / management VLAN (its CTL tag)
+        self.vlan_tag = None  # (VLAN number, color, label): a colored VLAN's own tag
         self.cable = None  # cable_text(...), when Cable Lengths is on
         # PA Mode: {"tape": [colors], "label", "hand", "spare_color"} (an
         # amplifier's cable colors and fanout label, either may be missing); None otherwise.
@@ -340,7 +341,10 @@ class RowItem(QGraphicsItem):
                        "○ Amplifier state unknown")
         meaning = {"NEW": "virtual, not on the network", "D": "Dante", "M": "Milan",
                    "AVB": "AVB", "CTL": "on a control network"}
-        tags = ["%s: %s" % (tag, meaning[tag]) for tag, _ in self.tags() if tag in meaning]
+        tags = ["%s: %s" % (tag, meaning[tag]) for tag, *_ in self.tags() if tag in meaning]
+        if self.vlan_tag:
+            vid, _, label = self.vlan_tag
+            tags.append("%s: VLAN %s%s" % (vid, vid, " (%s)" % label if label else ""))
         if tags:
             out.append(" · ".join(tags))
         a = self.attachment or {}
@@ -376,7 +380,7 @@ class RowItem(QGraphicsItem):
         width += 12 if self.severity in ("error", "warning") else 0
         width += 12 if d.get("unica") else 0
         width += 14 if (d.get("clock") or {}).get("role") == "leader" else 0
-        width += sum(_tag_w(tfm, t) + 4 for t, _ in self.tags()) + 2
+        width += sum(_tag_w(tfm, t) + 4 for t, *_ in self.tags()) + 2
         return width
 
     def tags(self):
@@ -395,6 +399,8 @@ class RowItem(QGraphicsItem):
             out.append(("M" if "Milan" in d["protocols"] else "AVB", c["avb"]))
         if self.control:
             out.append(("CTL", c["muted"]))
+        if self.vlan_tag:  # its VLAN, in the VLAN's color (filled)
+            out.append((self.vlan_tag[0], QColor(self.vlan_tag[1]), True))
         return out
 
     def _blink(self, _on):
@@ -500,7 +506,7 @@ class RowItem(QGraphicsItem):
         fixed += 12 if self.severity in ("error", "warning") else 0
         fixed += 12 if d.get("unica") else 0
         fixed += 14 if (d.get("clock") or {}).get("role") == "leader" else 0
-        fixed += sum(_tag_w(tfm, t) + 4 for t, _ in tags)
+        fixed += sum(_tag_w(tfm, t) + 4 for t, *_ in tags)
         budget = r.width() - fixed - min(fm.horizontalAdvance(d["name"]), NAME_MIN)
         numbers = []  # (text, color), port side first
         if self.traffic:
@@ -514,7 +520,7 @@ class RowItem(QGraphicsItem):
         right = r.right() - 8
         p.setRenderHint(QPainter.Antialiasing)
         f2 = tag_font
-        for tag, color in tags:  # drawn right to left: the first tag is at the right edge
+        for tag, color, *filled in tags:  # drawn right to left: the first at the right edge
             p.setFont(f2)
             # Centered on the letters' own outline (not the font's line height, which differs
             # between systems and leaves the letter off center), the box on whole pixels so
@@ -522,7 +528,7 @@ class RowItem(QGraphicsItem):
             w = _tag_w(QFontMetrics(f2), tag)
             box = QRectF(round(right - w) + 0.5, round(r.center().y() - 7) + 0.5, w - 1, 13)
             p.setPen(QPen(color, 1))
-            p.setBrush(Qt.NoBrush)
+            p.setBrush(color if filled else Qt.NoBrush)
             p.drawRoundedRect(box, 3, 3)
             # The letters as an outline, centered on its exact bounds: the font's measurements
             # are those of its small hinted size, which differ from the letters drawn when
@@ -533,7 +539,8 @@ class RowItem(QGraphicsItem):
             letters.translate(box.center().x() - bounds.center().x(),
                               box.center().y() - bounds.center().y())
             p.setPen(Qt.NoPen)
-            p.fillPath(letters, color)
+            p.fillPath(letters, (QColor("#ffffff") if color.lightness() < 140 else
+                                 QColor("#000000")) if filled else color)
             p.setFont(f)
             right -= w + 4
         clock = d.get("clock")
@@ -739,7 +746,11 @@ class MapScene(QGraphicsScene):
                 vlan = (attachment or {}).get("vlan")
                 row.control = bool(vlan) and bool(CONTROL_VLAN.search(
                     vlan_names.get((hub.id, str(vlan)), "")))
-                if row.control:  # its CTL tag, explained in its tooltip
+                info = (model.get("vlan_info") or {}).get(str(vlan)) if vlan is not None \
+                    else None
+                if info and QColor(info.get("color") or "").isValid():
+                    row.vlan_tag = (str(vlan), info["color"], info.get("label") or "")
+                if row.control or row.vlan_tag:  # its tags, explained in its tooltip
                     row.setToolTip(row.full_tip())
                 self.addItem(row)
                 if d.get("copy_of"):
