@@ -1730,8 +1730,8 @@ class MainWindow(QMainWindow):
         """View → Use Company Profile: the profile's naming, logins and defaults used, or not
         (it stays imported, with its key). Logins take effect at the next scan."""
         self.settings.setValue("use_naming_profile", self.act_use_profile.isChecked())
-        if self.model:
-            self._redraw()
+        if self.raw_model:
+            self.set_model(self.raw_model)  # (its VLAN labels too)
 
     def open_profile_builder(self):
         """File → Company Profile Builder…: write and lock a company profile."""
@@ -2651,6 +2651,12 @@ class MainWindow(QMainWindow):
         original_name), and the user's placements (placed_under: a network device's id)."""
         if not model:
             return model
+        vlan_labels = self.vlan_labels()
+        if vlan_labels:  # Settings → Switches → VLANs: a label is the VLAN's name
+            model = dict(model, switches=[
+                dict(s, vlans={vid: dict(v, name=vlan_labels.get(str(vid)) or v.get("name"))
+                               for vid, v in (s.get("vlans") or {}).items()})
+                for s in model.get("switches", [])])
         labels = self.labels()
         placements = self.placements()
         if placements:
@@ -2676,6 +2682,17 @@ class MainWindow(QMainWindow):
         model["flows"] = [dict(f, tx_name=names.get(f["tx"], f["tx_name"]),
                                rx_name=names.get(f["rx"], f["rx_name"])) for f in model["flows"]]
         return model
+
+    def vlan_labels(self):
+        """{VLAN number as text: label}: Settings → Switches → VLANs, over the company
+        profile's."""
+        try:
+            own = json.loads(self.prefs.get("vlan_labels") or "{}")
+        except ValueError:
+            own = {}
+        labels = dict((self.active_company() or {}).get("vlans") or {})
+        labels.update(own if isinstance(own, dict) else {})
+        return {str(k): v for k, v in labels.items() if v}
 
     def rename(self, device_id=None):
         """Give a device a label of the user's choice; an empty label restores the device's
@@ -3556,7 +3573,7 @@ class MainWindow(QMainWindow):
                     "blink", "tooltip_delay",
                     "track_offline", "keep_log", "log_limit", "show_notes", "beta",
                     "beta_routing",
-                    "beta_bridge", "confirm_changes", "round_corners"):
+                    "beta_bridge", "confirm_changes", "round_corners", "vlan_labels"):
             self.settings.setValue("pref_" + key, p[key])
         app = QApplication.instance()
         L.set_card_width(p["card_width"])
@@ -3598,6 +3615,8 @@ class MainWindow(QMainWindow):
         if self.act_internet.isChecked() != bool(p["show_internet"]):
             self.act_internet.setChecked(bool(p["show_internet"]))
             self._internet_toggled()
+        if old.get("vlan_labels") != p["vlan_labels"] and self.raw_model:
+            self.set_model(self.raw_model)  # the VLAN labels, everywhere
         if (self.settings.value("color_code", "") or "") != p["color_code"]:
             self.settings.setValue("color_code", p["color_code"])
             if self.model and self.act_pa.isChecked():

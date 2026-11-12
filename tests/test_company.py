@@ -57,6 +57,15 @@ class LoadTest(unittest.TestCase):
         self.assertEqual(company.load(profilelock.unlock(locked, "L4M5T-EXAMPLE"))["name"],
                          "Example Audio Co.")
 
+    def test_vlan_labels(self):
+        data = json.loads(example())
+        data["vlans"] = {"4000": "Management", "10": "Dante Primary"}
+        profile = company.load(json.dumps(data))
+        self.assertEqual(profile["vlans"]["4000"], "Management")
+        self.assertIn("VLAN labels", company.summary(profile))
+        data["vlans"] = {"5000": "Too high"}
+        self.assertTrue(company.check(data))
+
     def test_clean(self):
         """Empty values are left out of a saved profile."""
         data = company.template()

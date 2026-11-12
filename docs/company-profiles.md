@@ -100,6 +100,7 @@ complete, made-up example:
 | `switches.switches` | Switches to read that are not found automatically: `IP` or `IP@community` |
 | `logins` | `device` (name or IP address), `kind` (`powersoft`, `snmp`, `snmpv3`), `user`, `password`, and for `snmpv3` `priv_password`. An SNMPv3 login uses the protocols of `switches.snmp_v3` (SHA and AES-128 if none) |
 | `powersoft` | The default Powersoft amplifier login: `user`, `password` |
+| `vlans` | Labels for VLAN numbers: `{"4000": "Management", "10": "Dante Primary"}`. A user's own labels (Settings → Switches → VLANs) come first |
 | `color_code` | PA Mode settings, as written by Settings → PA Mode → Export… |
 
 Keep company profiles out of any shared repository. A folder named `private` in the Network

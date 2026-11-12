@@ -192,6 +192,13 @@ class BuilderWindow(QMainWindow):
         form.addRow("Privacy password", self.v3_priv_password)
         form.addRow("", _note("Used when the user has not set their own in Settings → "
                               "Switches. Per-switch users: the Logins tab."))
+        form.addRow(_heading("VLANs"))
+        self.vlans = _table(("VLAN", "Label"), 120)
+        form.addRow(self.vlans)
+        form.addRow(_buttons(("Add VLAN", lambda: self._add_vlan("", "")),
+                             ("Remove", lambda: self._remove(self.vlans))))
+        form.addRow("", _note("Labels for VLAN numbers, shown wherever a VLAN is. Each user's "
+                              "own labels come first."))
 
     def _logins(self, form):
         self.ps_user = QLineEdit()
@@ -245,6 +252,12 @@ class BuilderWindow(QMainWindow):
         box.setCurrentIndex(max(0, box.findData(colorcode.canonical(color or ""))))
         box.currentIndexChanged.connect(self._test)
         self.zones.setCellWidget(row, 2, box)
+
+    def _add_vlan(self, vid, label):
+        row = self.vlans.rowCount()
+        self.vlans.insertRow(row)
+        self.vlans.setItem(row, 0, QTableWidgetItem(str(vid)))
+        self.vlans.setItem(row, 1, QTableWidgetItem(label))
 
     def _add_login(self, login):
         row = self.logins.rowCount()
@@ -354,6 +367,9 @@ class BuilderWindow(QMainWindow):
                 "logins": login_rows,
                 "powersoft": {"user": self.ps_user.text().strip(),
                               "password": self.ps_password.text()},
+                "vlans": {_text(self.vlans, r, 0): _text(self.vlans, r, 1)
+                          for r in range(self.vlans.rowCount())
+                          if _text(self.vlans, r, 0) and _text(self.vlans, r, 1)},
                 "color_code": self.color_code}
 
     def load(self, data):
@@ -392,6 +408,10 @@ class BuilderWindow(QMainWindow):
         ps = data.get("powersoft") or {}
         self.ps_user.setText(ps.get("user") or "")
         self.ps_password.setText(ps.get("password") or "")
+        self.vlans.setRowCount(0)
+        for vid, label in sorted((data.get("vlans") or {}).items(),
+                                 key=lambda kv: int(kv[0]) if str(kv[0]).isdigit() else 0):
+            self._add_vlan(vid, label)
         self.logins.setRowCount(0)
         for login in data.get("logins") or []:
             self._add_login(login)

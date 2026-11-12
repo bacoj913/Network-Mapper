@@ -49,6 +49,8 @@ PREFS = {
     "dark": True,
     "vibrant": True, "colorblind": False, "workspace": "Default",
     "pa_view": False, "use_naming_profile": True, "color_code": "",
+    # VLAN labels ({"4000": "Management"} as JSON), shown wherever a VLAN is.
+    "vlan_labels": "",
 }
 # The choices in the Settings pop-up menus: (saved value, displayed text[, extra]).
 STARTUP = (("scan", "Scan the network"), ("last", "Open the last saved or opened map"),
@@ -306,6 +308,32 @@ class SettingsDialog(QDialog):
         self.switches.setFixedHeight(80)
         form.addRow("Additional switches", self.switches)
 
+        form.addRow(_heading("VLANs"))
+        self.vlans = QTableWidget(0, 2)
+        self.vlans.setHorizontalHeaderLabels(["VLAN", "Label"])
+        self.vlans.verticalHeader().hide()
+        self.vlans.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeToContents)
+        self.vlans.horizontalHeader().setSectionResizeMode(1, QHeaderView.Stretch)
+        self.vlans.setMinimumHeight(120)
+        try:
+            saved = json.loads(self.prefs.get("vlan_labels") or "{}")
+        except ValueError:
+            saved = {}
+        for vid, label in sorted(saved.items(), key=lambda kv: int(kv[0])):
+            self._add_vlan_row(vid, label)
+        form.addRow(self.vlans)
+        add = QPushButton("Add VLAN")
+        add.clicked.connect(lambda: self._add_vlan_row("", ""))
+        remove = QPushButton("Remove")
+        remove.clicked.connect(lambda: self.vlans.removeRow(self.vlans.currentRow()))
+        row = QHBoxLayout()
+        row.addWidget(add)
+        row.addWidget(remove)
+        row.addStretch(1)
+        form.addRow(row)
+        form.addRow("", _note("Labels for VLAN numbers (4000: Management, 10: Dante Primary), "
+                              "shown on the map, the Switches page, Details and exports."))
+
         v3 = dict(self.prefs.get("snmp_v3") or {})
         form.addRow(_heading("SNMPv3"))
         self.v3_user = QLineEdit(v3.get("user") or "")
@@ -330,6 +358,25 @@ class SettingsDialog(QDialog):
         self.v3_auth.currentIndexChanged.connect(self._v3_toggled)
         self.v3_priv.currentIndexChanged.connect(self._v3_toggled)
         self._v3_toggled()
+
+    def _add_vlan_row(self, vid, label):
+        row = self.vlans.rowCount()
+        self.vlans.insertRow(row)
+        self.vlans.setItem(row, 0, QTableWidgetItem(str(vid)))
+        self.vlans.setItem(row, 1, QTableWidgetItem(label))
+        if not vid:
+            self.vlans.setCurrentCell(row, 0)
+            self.vlans.editItem(self.vlans.item(row, 0))
+
+    def vlan_labels(self):
+        """{VLAN number as text: label} from the table: numbers 1-4094 with a label."""
+        out = {}
+        for row in range(self.vlans.rowCount()):
+            vid = (self.vlans.item(row, 0).text() if self.vlans.item(row, 0) else "").strip()
+            label = (self.vlans.item(row, 1).text() if self.vlans.item(row, 1) else "").strip()
+            if vid.isdigit() and 1 <= int(vid) <= 4094 and label:
+                out[str(int(vid))] = label
+        return out
 
     def _v3_toggled(self):
         """Privacy needs authentication; each password only with its protocol."""
@@ -672,6 +719,7 @@ class SettingsDialog(QDialog):
             set_combo(self.v3_priv, "AES-128")
             self.v3_auth_password.setText("")
             self.v3_priv_password.setText("")
+            self.vlans.setRowCount(0)
         elif page == "Device Logins":  # the defaults (logins for particular devices are kept)
             self.unica_user.setText(d["unica_user"])
             self.unica_password.setText(d["unica_password"])
@@ -752,4 +800,5 @@ class SettingsDialog(QDialog):
             "pa_view": self.color.pa_view.isChecked(),
             "use_naming_profile": self.use_profile.isChecked(),
             "color_code": json.dumps(self.color.values()),
+            "vlan_labels": json.dumps(self.vlan_labels(), sort_keys=True),
         }

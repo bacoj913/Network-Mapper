@@ -6,6 +6,7 @@ company's settings for the whole application.
     logins      logins for particular devices (Powersoft amplifiers, SNMPv2c and SNMPv3
                 switches), as in Settings → Device Logins
     powersoft   the default Powersoft amplifier login
+    vlans       labels for VLAN numbers ({"4000": "Management"}), under the user's own
     color_code  the company's PA Mode settings (as exported from Settings → PA Mode)
 
 A company profile fills in what the user has not set: the user's own settings and logins come
@@ -55,6 +56,7 @@ def load(text):
             "switches": switches,
             "logins": [dict(x) for x in data.get("logins") or []],
             "powersoft": dict(data.get("powersoft") or {}),
+            "vlans": {str(k): str(v) for k, v in (data.get("vlans") or {}).items()},
             "color_code": colorcode.canonical(dict(data.get("color_code") or {}))}
 
 
@@ -94,6 +96,10 @@ def check(data):
         elif login.get("kind") not in LOGIN_KINDS:
             problems.append("login %d (%s): kind must be one of %s" % (
                 i, login["device"], ", ".join(LOGIN_KINDS)))
+    vlans = data.get("vlans") or {}
+    if not isinstance(vlans, dict) or not all(str(k).isdigit() and 1 <= int(k) <= 4094
+                                              for k in vlans):
+        problems.append("vlans must be VLAN numbers (1-4094) with labels")
     if not isinstance(data.get("color_code") or {}, dict):
         problems.append("color_code must be an object")
     return problems
@@ -147,6 +153,8 @@ def summary(profile):
         parts.append("%d device login%s" % (count, "" if count == 1 else "s"))
     if (profile.get("powersoft") or {}).get("user"):
         parts.append("Powersoft login")
+    if profile.get("vlans"):
+        parts.append("VLAN labels")
     if profile.get("color_code"):
         parts.append("PA Mode")
     return ", ".join(parts) or "empty"
@@ -162,6 +170,7 @@ def template():
                          "switches": []},
             "logins": [],
             "powersoft": {"user": "", "password": ""},
+            "vlans": {},
             "color_code": {}}
 
 
