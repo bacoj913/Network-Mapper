@@ -72,6 +72,24 @@ class PlacementTest(unittest.TestCase):
         me = next(d for d in model["devices"] if d["kind"] == "self")
         self.assertEqual((me.get("behind"), amp.get("behind")), (switch["id"], switch["id"]))
 
+    def test_two_addresses_on_one_card(self):
+        """Dante link-local and switch management on 10.x/14, both on en16: one This computer
+        with both addresses; the amplifier under the switch, and the switch not under itself."""
+        raw = raw_with_switch_heard()
+        raw["interfaces"] = [
+            {"name": "en16", "ip": "169.254.185.102", "netmask": "255.255.0.0", "mac": "aa"},
+            {"name": "en16", "ip": "10.1.0.50", "netmask": "255.252.0.0", "mac": "aa"}]
+        raw["neighbors"]["en16"]["address"] = "10.1.0.2"
+        model = topology.build(raw)
+        mine = [d for d in model["devices"] if d["kind"] == "self"]
+        self.assertEqual([(d["id"], d["name"], d["ips"]) for d in mine],
+                         [("self", "This computer", ["169.254.185.102", "10.1.0.50"])])
+        switch = next(d for d in model["devices"] if d["name"] == "switch")
+        amp = next(d for d in model["devices"] if d["name"] == "P40F-1292394")
+        self.assertEqual((amp.get("behind"), switch.get("behind")), (switch["id"], None))
+        self.assertFalse([i for i in model["issues"] if "not on this computer's subnet"
+                          in i["text"]])
+
     def test_other_subnet_named(self):
         """The amplifier and the switch's management address: both out of reach, and why."""
         texts = [i["text"] for i in topology.build(raw_with_switch_heard())["issues"]]

@@ -934,7 +934,10 @@ switches and other network equipment automatically**, and none of them changes a
   this computer is shown once per card ("This computer (en0)"), each under its own switch. If
   the switch's management address is not on the card's subnet (a Netgear M4250 with no DHCP
   uses 169.254.100.100), Errors says so: its ports cannot be read until the switch, or this
-  computer, has an address on the other's subnet. These announcements are received in the
+  computer, has an address on the other's subnet. A card can carry both: for example a
+  169.254.x.x/16 address for link-local Dante and a 10.x.x.x address for switch management on
+  the same cable (macOS: System Settings → Network → ⋯ → Duplicate Service, Manually; Windows:
+  the adapter's IPv4 Properties → Advanced → IP addresses → Add). These announcements are received in the
   background (this requires the same raw Ethernet access as AVB).
 - **Netgear smart switches** (GS305E, GS308E, GS308EP, …) respond to Netgear's own discovery
   broadcast with their model, name and firmware.

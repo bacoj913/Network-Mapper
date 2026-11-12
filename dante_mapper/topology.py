@@ -841,7 +841,25 @@ def build(raw):
     for h in raw.get("mdns_hosts", {}).values():
         for ip in h["ips"]:
             mdns_by_ip.setdefault(ip, h)
-    candidates = set(arp) | set(mdns_by_ip) | set(own) | set(raw.get("upnp", {}))
+    # This computer: one entry per card scanned (each placed where its card is plugged in),
+    # with every address that card has; the first card's is "self" (the app's own).
+    cards = {}
+    for i in raw.get("interfaces") or []:
+        cards.setdefault(i.get("name") or i["ip"], []).append(i)
+    for n, (card, entries) in enumerate(cards.items()):
+        ips = [e["ip"] for e in entries if e["ip"] not in by_ip]
+        if not ips:
+            continue
+        label = entries[0]["ip"] if card.startswith("\\") else card  # (Windows: a device path)
+        me = _blank("self" if n == 0 else "self-" + _slug(card),
+                    "This computer (%s)" % label if len(cards) > 1 else "This computer", "self",
+                    ips=ips, macs=list(dict.fromkeys(e["mac"] for e in entries if e.get("mac"))),
+                    host=dns.get(ips[0]), manufacturer=hosts.vendor(entries[0].get("mac")),
+                    services=(mdns_by_ip.get(ips[0]) or {}).get("services") or [])
+        me["card"] = card
+        devices.append(me)
+        index(me)
+    candidates = set(arp) | set(mdns_by_ip) | set(raw.get("upnp", {}))
     for ip in sorted(candidates, key=lambda a: tuple(int(p) for p in a.split("."))):
         if ip in by_ip or ip in switch_ips:
             if ip in by_ip and ip in mdns_by_ip:
@@ -854,26 +872,14 @@ def build(raw):
             continue  # this computer, on a card not scanned
         h = mdns_by_ip.get(ip)
         upnp = raw.get("upnp", {}).get(ip, {})
-        card = None
-        if ip in own:
-            # One "This computer" per card scanned: each is placed where its card is plugged in.
-            card = own[ip].get("name") or ip
-            if len(own) > 1:
-                label = ip if card.startswith("\\") else card  # (Windows: a device path)
-                name = "This computer (%s)" % label
-            else:
-                name = "This computer"
-            kind = "self"
-        else:
-            txt = (h or {}).get("txt", {})
-            # Every name it uses, tagged with its source; naming.best chooses one.
-            called = [("friendly", txt.get("fn")), ("friendly", txt.get("n")),
-                      ("upnp", upnp.get("friendly"))]
-            called += [("instance", n) for n in (h["names"] if h else [])]
-            called += [("netbios", raw.get("netbios", {}).get(ip)), ("host", h and h["host"]),
-                       ("dns", dns.get(ip))]
-            name = naming.best(called)
-            kind = "other"
+        txt = (h or {}).get("txt", {})
+        # Every name it uses, tagged with its source; naming.best chooses one.
+        called = [("friendly", txt.get("fn")), ("friendly", txt.get("n")),
+                  ("upnp", upnp.get("friendly"))]
+        called += [("instance", n) for n in (h["names"] if h else [])]
+        called += [("netbios", raw.get("netbios", {}).get(ip)), ("host", h and h["host"]),
+                   ("dns", dns.get(ip))]
+        name = naming.best(called)
         txt = (h or {}).get("txt", {})
         maker = upnp.get("manufacturer") or txt.get("usb_mfg") or txt.get("manufacturer") or \
             hosts.vendor(mac)
@@ -881,17 +887,10 @@ def build(raw):
             name = unnamed(maker, ip)
         model = upnp.get("model") or txt.get("md") or txt.get("am") or txt.get("model") or \
             txt.get("usb_mdl") or txt.get("ty") or txt.get("product")
-        # The first card scanned is "self" (the one the app's own functions use).
-        first = ip == next(iter(own), None)
-        device_id = ("self" if first else "self-" + _slug(card)) if kind == "self" else \
-            "host-" + _slug(ip)
-        device = _blank(device_id, name, kind,
+        device = _blank("host-" + _slug(ip), name, "other",
                         ips=[ip], macs=[mac] if mac else [],
-                        host=(h["host"] if h else dns.get(ip)), manufacturer=maker,
-                        model=model if kind != "self" else None,
+                        host=(h["host"] if h else dns.get(ip)), manufacturer=maker, model=model,
                         services=h["services"] if h else [])
-        if card:
-            device["card"] = card
         devices.append(device)
         index(device)
 
@@ -974,15 +973,16 @@ def build(raw):
     # device on no switch read over SNMP goes under it (by its card's subnet; a link-local or
     # other address, when only one card heard a switch).
     if heard_on:
-        card_nets = {}
+        card_nets = {}  # card -> its subnets (a card can have more than one address)
         for i in raw.get("interfaces") or []:
             try:
-                card_nets[i["name"]] = ipaddress.ip_network(
-                    "%s/%s" % (i["ip"], i.get("netmask") or "24"), strict=False)
+                card_nets.setdefault(i["name"], []).append(ipaddress.ip_network(
+                    "%s/%s" % (i["ip"], i.get("netmask") or "24"), strict=False))
             except (KeyError, ValueError):
                 continue
         for d in devices:
-            if d["kind"] in ("self", "network") or d["attachments"] or d.get("behind"):
+            if d["kind"] in ("self", "network") or d["attachments"] or d.get("behind") or \
+                    d["id"] in heard_on.values():
                 continue
             addrs = []
             for ip in d.get("ips") or []:
@@ -991,9 +991,9 @@ def build(raw):
                 except ValueError:
                     continue
             on = {sw for card, sw in heard_on.items()
-                  if card in card_nets and any(a in card_nets[card] for a in addrs)}
+                  if any(a in net for a in addrs for net in card_nets.get(card, []))}
             if not on and len(heard_on) == 1 and not any(
-                    a in net for a in addrs for net in card_nets.values()):
+                    a in net for a in addrs for nets_ in card_nets.values() for net in nets_):
                 on = set(heard_on.values())
             if len(on) == 1:
                 d["behind"] = on.pop()
