@@ -302,9 +302,12 @@ def scan(interface_ip=None, switches=(), duration=4.0, unica_user="powersoft",
         # Network equipment that answers without SNMP: Netgear smart switches, Ubiquiti devices.
         f_gear = []
         if find_switches:
-            f_gear = [pool.submit(gear.nsdp, i.ip, avb.mac_bytes(i.mac), min(duration, 2.0))
-                      for i in ifaces if i.mac and i.name != "default"]
-            f_gear.append(pool.submit(gear.ubnt, min(duration, 2.0)))
+            # Each card's own broadcast (one 255.255.255.255 would leave through one card).
+            cards = list({i.name: i for i in ifaces if i.name != "default"}.values())
+            f_gear = [pool.submit(gear.nsdp, i.ip, avb.mac_bytes(i.mac), min(duration, 2.0),
+                                  i.name) for i in cards if i.mac]
+            f_gear += [pool.submit(gear.ubnt, min(duration, 2.0), i.name, i.ip)
+                       for i in cards] or [pool.submit(gear.ubnt, min(duration, 2.0))]
         f_sweep = pool.submit(hosts.sweep, ifaces) if sweep else None
         f_ssdp = pool.submit(naming.ssdp, ips, min(duration, 3.0))
         f_switches = {}

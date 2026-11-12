@@ -9,7 +9,8 @@ import time
 
 from PySide6.QtCore import QSortFilterProxyModel, Qt, Signal
 from PySide6.QtGui import QBrush, QColor, QFont, QStandardItem, QStandardItemModel
-from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QHeaderView, QLabel,
+from PySide6.QtWidgets import (QAbstractItemView, QApplication, QComboBox, QDialog,
+                               QDialogButtonBox, QHeaderView, QLabel, QPlainTextEdit,
                                QPushButton, QTableView, QVBoxLayout, QWidget)
 
 from .. import eventlog
@@ -108,7 +109,7 @@ class LogPage(QWidget):
         head = self.table.horizontalHeader()
         head.setStretchLastSection(True)
         head.setSectionResizeMode(QHeaderView.Interactive)
-        self.table.clicked.connect(self._clicked)
+        self.table.doubleClicked.connect(self.open_entry)
 
         box = QVBoxLayout(self)
         box.setContentsMargins(0, 0, 0, 0)
@@ -205,8 +206,35 @@ class LogPage(QWidget):
             parts.append("%d shown" % shown)
         self.counts.setText("&nbsp;&nbsp;·&nbsp;&nbsp;".join(parts))
 
-    def _clicked(self, index):
-        """A click on an entry: go to the device or switch it concerns, if any."""
-        device, switch = index.data(Qt.UserRole) or (None, None)
+    def open_entry(self, index):
+        """A double-click on an entry: a window with all of it (time, severity, source and the
+        full text), and Show on Map / Show Ports for the device or switch it concerns."""
+        e = index.data(Qt.UserRole + 4)
+        if not e:
+            return None
+        device, switch = e.get("device"), e.get("switch")
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Log Entry")
+        dialog.resize(520, 260)
+        box = QVBoxLayout(dialog)
+        head = QLabel("<b style='color:%s'>%s</b> &nbsp;·&nbsp; %s &nbsp;·&nbsp; %s" % (
+            severity_color(e["severity"]).name(),
+            eventlog.LABELS.get(e["severity"], e["severity"]), e.get("source") or "",
+            time.strftime("%d %b %Y %H:%M:%S", time.localtime(e["time"]))))
+        box.addWidget(head)
+        text = QPlainTextEdit(e["text"])
+        text.setReadOnly(True)
+        box.addWidget(text, 1)
+        buttons = QDialogButtonBox(QDialogButtonBox.Close)
+        copy = buttons.addButton("Copy", QDialogButtonBox.ActionRole)
+        copy.clicked.connect(lambda: QApplication.clipboard().setText(
+            "%s  %s  %s  %s" % (time.strftime("%d %b %Y %H:%M:%S", time.localtime(e["time"])),
+                                e["severity"], e.get("source") or "", e["text"])))
         if device or switch:
-            self.activated.emit(device, switch)
+            show = buttons.addButton("Show on Map" if device else "Show Ports",
+                                     QDialogButtonBox.ActionRole)
+            show.clicked.connect(lambda: (dialog.accept(), self.activated.emit(device, switch)))
+        buttons.rejected.connect(dialog.reject)
+        box.addWidget(buttons)
+        dialog.open()
+        return dialog

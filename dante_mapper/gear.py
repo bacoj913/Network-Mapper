@@ -23,6 +23,7 @@ import select
 import socket
 import ssl
 import struct
+import sys
 import time
 
 NSDP_PORTS = ((63321, 63322), (63323, 63324))  # (local, switch): older, newer firmware
@@ -182,16 +183,37 @@ def parse_nsdp(packet):
     return info if info.get("ip") else None
 
 
-def nsdp(interface_ip, our_mac, duration=1.5):
-    """Query every Netgear smart switch on the network: {IP: info}."""
+def broadcast_socket(port=0, card=None, card_ip=None):
+    """A UDP socket for broadcasts that go out of one card. 255.255.255.255 otherwise leaves
+    through one card only (on macOS usually Wi-Fi), so devices on the others never hear it.
+    macOS: IP_BOUND_IF; Linux: SO_BINDTODEVICE (needs root; ignored without); Windows: bound
+    to the card's address."""
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    if hasattr(socket, "SO_REUSEPORT"):  # (the same port on each card at once)
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEPORT, 1)
+    sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+    if card and sys.platform == "darwin":
+        try:
+            sock.setsockopt(socket.IPPROTO_IP, 25, socket.if_nametoindex(card))  # IP_BOUND_IF
+        except (OSError, AttributeError):
+            pass
+    elif card and sys.platform.startswith("linux"):
+        try:
+            sock.setsockopt(socket.SOL_SOCKET, 25, card.encode())  # SO_BINDTODEVICE
+        except OSError:
+            pass
+    sock.bind((card_ip if card_ip and sys.platform == "win32" else "", port))
+    return sock
+
+
+def nsdp(interface_ip, our_mac, duration=1.5, card=None):
+    """Query every Netgear smart switch on the network (on one card): {IP: info}."""
     found = {}
     socks = []
     for ours, theirs in NSDP_PORTS:
         try:
-            sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-            sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
-            sock.bind(("", ours))
+            sock = broadcast_socket(ours, card, interface_ip)
             sock.sendto(nsdp_request(our_mac), ("255.255.255.255", theirs))
             socks.append(sock)
         except OSError:
@@ -230,13 +252,11 @@ def parse_ubnt(packet):
     return info if info.get("ip") else None
 
 
-def ubnt(duration=1.5):
-    """Query every Ubiquiti device on the network: {IP: info}."""
+def ubnt(duration=1.5, card=None, card_ip=None):
+    """Query every Ubiquiti device on the network (on one card): {IP: info}."""
     found = {}
     try:
-        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
-        sock.bind(("", 0))
+        sock = broadcast_socket(0, card, card_ip)
         sock.sendto(UBNT_REQUEST, ("255.255.255.255", UBNT_PORT))
     except OSError:
         return found

@@ -696,7 +696,7 @@ cable test failing) and your own actions: rescans, routing changes, flashes and 
   for warnings, blue for information, and green when a problem clears.
 - You can show all events, errors and warnings, or errors only. The search field filters the
   Log.
-- Click an entry to go to its device or switch.
+- Double-click an entry for a window with all of it (time, severity, source, full text), with **Copy** and **Show on Map** (or **Show Ports**) for its device or switch.
 - **Export CSV** saves the entries currently shown.
 - The last 1000 entries are retained between sessions (this can be changed in **Settings →
   Errors & Log**).

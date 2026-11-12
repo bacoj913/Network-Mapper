@@ -2448,7 +2448,8 @@ class MainWindow(QMainWindow):
             self.show_switch(switch_id)
 
     def _log_clicked(self, device_id, switch_id):
-        """A Log entry double-clicked: show its device on the map, or its switch's ports."""
+        """A Log entry's Show on Map / Show Ports: its device on the map, or its switch's
+        ports."""
         if device_id and self._device(device_id):
             self.tabs.setCurrentWidget(self.view)
             self.select("device", device_id, center=True)
