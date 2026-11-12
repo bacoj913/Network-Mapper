@@ -104,6 +104,14 @@ class NotConnectedTest(unittest.TestCase):
         self.assertEqual(topology.arp_table([]), {})
 
 
+class TxChannelsTest(unittest.TestCase):
+
+    def test_filled_to_the_count(self):
+        """Dante Virtual Soundcard announced 6 of its 64 transmit channels."""
+        self.assertEqual(len(topology._tx_channels(["%02d" % i for i in range(1, 7)], 64)), 64)
+        self.assertEqual(topology._tx_channels(["Mix L", "Mix R"], 4), ["Mix L", "Mix R"])
+
+
 class PruneTest(unittest.TestCase):
 
     def test_alive(self):

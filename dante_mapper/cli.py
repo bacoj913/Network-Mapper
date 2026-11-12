@@ -104,6 +104,7 @@ class State:
         # changes made since (so that a rebuilt map keeps them).
         self.raw = None
         self.tried = set()
+        self.heard_tried = set()  # switches heard over LLDP and tried over SNMP
         self.routed = []
         self.discovering = False
         self.refreshed = {}  # (kind, key) -> when it was last read again
@@ -382,7 +383,51 @@ class State:
         self._publish("Plugged into: %s" % ", ".join(
             "%s %s" % (n.get("name") or n.get("address") or "a switch", n.get("port") or "")
             for n in heard.values()))
+        if not getattr(self.args, "no_find_switches", False):
+            threading.Thread(target=self._quietly, args=(self.read_heard, heard),
+                             daemon=True).start()
         return True
+
+    def read_heard(self, heard, probe=None, read=None):
+        """Read the switches this computer heard over LLDP / CDP as managed switches (SNMP), with
+        the configured community or SNMPv3 user; one that does not answer is listed in Errors,
+        with what was tried. `probe`, `read`: for tests."""
+        probe = probe or (lambda ip, tries: snmp.probe(ip, tries, timeout=1.0))
+        read = read or (lambda ip, credential: snmp.read_switch(
+            snmp.SnmpClient(ip, credential), lambda *_: None))
+        raw = self.raw
+        known = {s.get("ip") for s in raw.get("switches", [])}
+        changed = []
+        for n in heard.values():
+            ip = n.get("address")
+            if not ip or ip in known or ip in self.heard_tried:
+                continue
+            self.heard_tried.add(ip)
+            tries = logins.snmp_candidates(getattr(self.args, "logins", None) or [], ip,
+                                           getattr(self.args, "read_community", None) or "public",
+                                           getattr(self.args, "snmp_v3", None) or {})
+            answer = probe(ip, tries)
+            if not answer:
+                raw.setdefault("switch_errors", {})[ip] = (
+                    "no answer (tried %s). Turn on SNMP on the switch, or set its community or "
+                    "SNMPv3 user in Settings → Switches" % ", ".join(
+                        str(t) if isinstance(t, usm.User) else "community %s" % t
+                        for t in tries))
+                changed.append(n.get("name") or ip)
+                continue
+            try:
+                switch = read(ip, answer[0])
+            except (snmp.SnmpError, OSError) as err:
+                raw.setdefault("switch_errors", {})[ip] = str(err)
+                changed.append(n.get("name") or ip)
+                continue
+            switch.update(logins.stored(answer[0]))
+            raw["switches"].append(switch)
+            self.switch_reads.append((ip, answer[0]))
+            changed.append(switch.get("name") or ip)
+        if changed and raw is self.raw and not self.scanning:
+            self._publish("Read over SNMP: %s" % ", ".join(changed))
+        return changed
 
     def identify_gear(self, ask=None):
         """After a scan, query the devices that nothing else identified for their web page's
@@ -486,6 +531,7 @@ class State:
             self.switch_reads = [(s["ip"], self._switch_credential(s))
                                  for s in raw.get("switches", []) if s.get("ip")]
             self.raw, self.tried, self.routed = raw, set(), []
+            self.heard_tried = set()  # switches heard over LLDP and tried over SNMP
             self.refreshed, self.round_from = {}, {}
             self.model = topology.build(raw)
             self.say("Map ready: %d devices, %d switches, %d flows, %d issues" % (

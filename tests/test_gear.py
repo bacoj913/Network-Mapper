@@ -207,6 +207,26 @@ class ScannerTest(unittest.TestCase):
         self.assertIn("SW-EDGE", [d["name"] for d in self.state.model["devices"]])
         self.assertFalse(self.state.take_neighbors(dict(heard)))
 
+    def test_heard_switch_read_over_snmp(self):
+        """A switch heard over LLDP is read over SNMP (here it answers); one that does not answer
+        is in Errors, with what was tried."""
+        heard = {"en0": {"protocol": "LLDP", "name": "M4250", "address": "169.254.100.100"}}
+        self.state.raw["neighbors"] = heard
+        self.state.heard_tried = set()
+        switch = dict(self.state.raw["switches"][0], name="M4250", ip="169.254.100.100")
+        self.assertEqual(self.state.read_heard(
+            heard, probe=lambda ip, tries: ("public", "M4250", 10),
+            read=lambda ip, credential: dict(switch)), ["M4250"])
+        self.assertIn("M4250", [s["name"] for s in self.state.model["switches"]])
+
+        self.state.raw["switches"] = [s for s in self.state.raw["switches"]
+                                      if s["name"] != "M4250"]
+        self.state.heard_tried = set()
+        self.state.read_heard(heard, probe=lambda ip, tries: None)
+        texts = [i["text"] for i in self.state.model["issues"]]
+        self.assertTrue(any(t.startswith("Switch 169.254.100.100 did not answer SNMP: no answer "
+                                         "(tried community public") for t in texts), texts)
+
     def test_identify_gear(self):
         """Devices nothing typed are asked for their web page (and only those)."""
         asked = []

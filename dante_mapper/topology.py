@@ -593,6 +593,19 @@ def port_label(name, index=None):
     return "Port %d" % int(number)
 
 
+def _tx_channels(announced, count):
+    """A Dante device's transmit channels: those it announced over mDNS (a few seconds of
+    listening may not hear them all), then, up to the count it reports over Dante control, the
+    rest under Dante's default names ("01", "02", ...). Only when every name announced is a
+    default one: a renamed channel's number is not announced, so others' names are unknown."""
+    channels = list(announced)
+    if count and len(channels) < count and all(c.isdigit() for c in channels):
+        width = max(2, len(str(count)))
+        channels += [n for n in ("%0*d" % (width, i) for i in range(1, count + 1))
+                     if n not in channels][:count - len(channels)]
+    return channels
+
+
 def build(raw):
     """Turn scan()'s raw results into the map model: devices (Dante, Milan / AVB, Unica and
     everything else found), switches, links, flows, clock and issues."""
@@ -639,7 +652,7 @@ def build(raw):
                            if txt.get("latency_ns", "").isdigit() else None),
             "tx_count": arc_info.get("tx_count"),
             "rx_count": arc_info.get("rx_count"),
-            "tx_channels": d.get("tx_channels", []),
+            "tx_channels": _tx_channels(d.get("tx_channels", []), arc_info.get("tx_count")),
             "rx_channels": arc_info.get("rx_channels", []),
             "attachments": [],
             "clock": None,
