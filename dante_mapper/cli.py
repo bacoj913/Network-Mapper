@@ -206,6 +206,8 @@ class State:
         """Continue listening between scans (heartbeats, clock, AVB), with this map's names."""
         try:
             interfaces = topology.pick_interfaces(self.args.interface)
+            if self.args.interface and not interfaces:
+                return  # the chosen card is not connected: nothing to watch (see scan)
             ips = [i.ip for i in interfaces if i.name != "default"] or None
             avb_interfaces = [i for i in interfaces if i.mac] if not self.args.no_avb else []
             # (IP, read community) of every switch the scan read, listed or found: their

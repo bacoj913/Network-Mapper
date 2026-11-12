@@ -54,8 +54,8 @@ def normalize_mac(value):
 def arp_table(interfaces=None):
     """{ip: mac} from the computer's ARP cache: every entry, or with `interfaces` (the cards
     chosen for the scan) only theirs."""
-    names = {i.name for i in interfaces} if interfaces else None
-    ips = {i.ip for i in interfaces} if interfaces else None
+    names = {i.name for i in interfaces} if interfaces is not None else None
+    ips = {i.ip for i in interfaces} if interfaces is not None else None
     table = {}
     try:
         with open("/proc/net/arp") as f:
@@ -141,11 +141,19 @@ def _read_switch(client, log, cable_test="off", write_community="private"):
 
 
 def pick_interfaces(interface=None):
-    """The interfaces to scan: the one requested (by IP or name), else every one with IPv4."""
+    """The interfaces to scan: the one requested (by IP or name), else every one with IPv4. A
+    card requested by name that has no IPv4 address now (unplugged, or still waiting for an
+    address) gives []."""
     found = netif.interfaces()
     if interface:
         chosen = [i for i in found if interface in (i.ip, i.name)]
-        return chosen or [netif.Interface(interface, interface)]
+        if chosen:
+            return chosen
+        try:  # an address typed in: scan from it
+            ipaddress.IPv4Address(interface)
+        except ValueError:
+            return []
+        return [netif.Interface(interface, interface)]
     if found:
         return found
     ip = local_ip()
@@ -233,6 +241,16 @@ def scan(interface_ip=None, switches=(), duration=4.0, unica_user="powersoft",
     that do not answer."""
     started = time.time()
     ifaces = pick_interfaces(interface_ip)
+    if interface_ip and not ifaces:
+        # The chosen card is not connected: an empty map that says so, not every other card.
+        text = ("Network card %s is not connected (no IPv4 address). Plug it in, or choose "
+                "another card" % interface_ip)
+        log(text)
+        return {"interface": "", "interfaces": [], "started": started, "gateways": [],
+                "secondary_interface": secondary, "own": [], "devices": {}, "mdns_hosts": {},
+                "heartbeat": [], "unica": {}, "avb": {"entities": [], "errors": []},
+                "switches": [], "switch_errors": {}, "clock": {}, "gear": {}, "upnp": {},
+                "arp": {}, "names": {}, "netbios": {}, "scan_error": text}
     ips = [i.ip for i in ifaces if i.name != "default"] or None
     # A card chosen in the settings: what other cards see stays off the map (multicast and
     # broadcast replies can arrive from every card; the ARP table holds every card's).
@@ -579,6 +597,8 @@ def build(raw):
     """Turn scan()'s raw results into the map model: devices (Dante, Milan / AVB, Unica and
     everything else found), switches, links, flows, clock and issues."""
     issues = []
+    if raw.get("scan_error"):  # the scan could not run (the chosen card is not connected)
+        _issue(issues, "error", raw["scan_error"])
     nets = Networks(raw)
     arp = raw.get("arp", {})
     unica_found = dict(raw.get("unica", {}))

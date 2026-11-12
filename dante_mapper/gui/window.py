@@ -303,6 +303,14 @@ class MainWindow(QMainWindow):
         for key, value in options.items():
             if value not in (None, "", [], False) or key in ("demo", "load"):
                 self.options[key] = value
+        # A card saved from an earlier session that is not connected now (a USB adapter
+        # unplugged, or renamed by macOS from en16 to en17): scan every card instead.
+        self.card_not_found = None
+        saved_card = self.options.get("interface")
+        if saved_card and not options.get("interface") and not self.options.get("demo") and \
+                not self.options.get("load") and not topology.pick_interfaces(saved_card):
+            self.card_not_found = saved_card
+            self.options["interface"] = ""
         self.dark = self.settings.value("dark", True, type=bool)
         self.prefs = self._load_prefs()
         eventlog.LIMIT = int(self.prefs["log_limit"])
@@ -450,6 +458,10 @@ class MainWindow(QMainWindow):
 
         # Log: errors and events, scan to scan.
         self.log_page = logpage.LogPage(self._save_log_csv)
+        if self.card_not_found:  # (after the window is built, so the Log keeps it)
+            QTimer.singleShot(0, lambda: self.log_page.add([eventlog.entry(
+                "warning", "Scan", "Network card %s is not connected: scanning every card"
+                % self.card_not_found)]))
         self.log_page.activated.connect(self._log_clicked)
         self.log_page.cleared.connect(self._log_cleared)
         try:  # the last session's Log, if the Log is kept between sessions
@@ -1413,9 +1425,17 @@ class MainWindow(QMainWindow):
         threading.Thread(target=work, daemon=True).start()
 
     def _take_interfaces(self, found):
-        """The network cards listed: if they changed, refill the network card menu (the chosen
-        card is kept, even when it is unplugged)."""
+        """The network cards listed: if they changed, refill the network card menu with the
+        connected ones. A chosen card that is no longer connected: back to every card."""
         self._listing_interfaces = False
+        chosen = self.options.get("interface") or ""
+        if chosen and found and not any(chosen in (i.name, i.ip) for i in found):
+            self.options["interface"] = ""
+            saved = {k: v for k, v in self.options.items() if k not in ("demo", "load")}
+            self.settings.setValue("options", json.dumps(saved))
+            self.log_page.add([eventlog.entry(
+                "warning", "Scan", "Network card %s is not connected: scanning every card"
+                % chosen)])
         if [(i.name, i.ip) for i in found] != [(i.name, i.ip) for i in self.interfaces] or \
                 not self.iface_box.count():
             self.interfaces = found
@@ -1425,10 +1445,6 @@ class MainWindow(QMainWindow):
             self.iface_box.addItem("Every network card", "")
             for i in found:
                 self.iface_box.addItem("%s  ·  %s" % (i.name, i.ip), i.name)
-            # The card chosen in Settings, now unplugged: still listed, so it remains chosen.
-            if chosen and self.iface_box.findData(chosen) < 0 and \
-                    not any(chosen == i.ip for i in found):
-                self.iface_box.addItem("%s  (not connected)" % chosen, chosen)
             index = self.iface_box.findData(chosen)
             if index < 0:  # chosen by its address rather than its name
                 index = next((n + 1 for n, i in enumerate(found) if i.ip == chosen), 0)

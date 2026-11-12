@@ -254,15 +254,12 @@ class SettingsDialog(QDialog):
         for card in cards:
             self.interface.addItem("%s  (%s)" % (card.name, card.ip), card.name)
             self.secondary.addItem("%s  (%s)" % (card.name, card.ip), card.name)
-        # A saved card that is not currently connected is still listed, so it is not lost.
+        # Only connected cards are listed: a saved card that is not connected shows as the
+        # first choice (every card, or automatic).
         for box, key in ((self.interface, "interface"), (self.secondary, "secondary")):
             chosen = self.prefs.get(key)
             if chosen:
-                index = box.findData(chosen)
-                if index < 0:
-                    box.addItem(chosen, chosen)
-                    index = box.count() - 1
-                box.setCurrentIndex(index)
+                box.setCurrentIndex(max(0, box.findData(chosen)))
         self.secondary.setToolTip("The Dante secondary network's card")
         form.addRow("Network card", self.interface)
         form.addRow("Secondary network", self.secondary)

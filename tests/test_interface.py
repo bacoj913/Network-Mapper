@@ -81,6 +81,29 @@ class PlacementTest(unittest.TestCase):
                                          "Netgear switch's address") for t in texts), texts)
 
 
+class NotConnectedTest(unittest.TestCase):
+    """A card chosen by name that has no IPv4 address now (unplugged, or renamed by macOS)."""
+
+    def test_pick(self):
+        from unittest import mock
+        with mock.patch.object(netif, "interfaces", return_value=[
+                netif.Interface("en16", "192.168.0.130", "255.255.255.0")]):
+            self.assertEqual(topology.pick_interfaces("en17"), [])
+            self.assertEqual(topology.pick_interfaces("en16")[0].ip, "192.168.0.130")
+            self.assertEqual(topology.pick_interfaces("10.0.0.9")[0].ip, "10.0.0.9")
+
+    def test_scan_says_so(self):
+        """No crash, and no scan of the other cards: an empty map with an error."""
+        from unittest import mock
+        with mock.patch.object(netif, "interfaces", return_value=[]):
+            raw = topology.scan(interface_ip="en17", log=lambda *_: None)
+        model = topology.build(raw)
+        self.assertEqual(model["devices"], [])
+        self.assertTrue(model["issues"][0]["text"].startswith(
+            "Network card en17 is not connected"))
+        self.assertEqual(topology.arp_table([]), {})
+
+
 class PruneTest(unittest.TestCase):
 
     def test_alive(self):
