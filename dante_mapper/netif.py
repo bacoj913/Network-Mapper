@@ -314,6 +314,44 @@ def _cards():
     return [i for i in found if not ipaddress.ip_address(i.ip).is_loopback]
 
 
+_source_cache = {"at": 0.0, "cards": []}
+
+
+def source_for(target):
+    """This computer's address on the card that `target` is on (its subnet; a wired card first),
+    or None. Requests to a device are sent from it: macOS sends a socket's packets out of the
+    card of the address it is bound to, and otherwise routes all 169.254 traffic through one
+    card (often Wi-Fi), so a link-local device on another card would never be reached."""
+    try:
+        addr = ipaddress.ip_address(target)
+    except ValueError:
+        return None
+    if time.monotonic() - _source_cache["at"] > 10:
+        try:
+            _source_cache["cards"] = interfaces()
+        except Exception:  # unexpected output from a system tool: send as before
+            _source_cache["cards"] = []
+        _source_cache["at"] = time.monotonic()
+    on = [i for i in _source_cache["cards"] if addr in i.network]
+    on.sort(key=lambda i: (i.wifi, getattr(i, "virtual", False)))
+    return on[0].ip if on else None
+
+
+def udp_socket(target, timeout=None):
+    """A UDP socket for talking to `target`, bound to this computer's address on its card
+    (source_for), so that it leaves through that card."""
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    source = source_for(target)
+    if source:
+        try:
+            sock.bind((source, 0))
+        except OSError:
+            pass  # (the address went away: send as before)
+    if timeout is not None:
+        sock.settimeout(timeout)
+    return sock
+
+
 def find(ip_or_name):
     """The interface with this IP or name, or None."""
     for i in interfaces():

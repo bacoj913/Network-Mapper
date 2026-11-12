@@ -29,6 +29,8 @@ then the vendor string "Audinate" and command 0x0731 with value 0x64. The device
 import socket
 import struct
 
+from . import netif
+
 ARC_PORT = 4440  # Dante's control protocol (names, channels, subscriptions)
 SETTINGS_PORT = 8700  # Dante's "settings" port, used for identify
 PROTOCOL_ID = 0x27FF  # the protocol word every ARC request starts with
@@ -236,7 +238,7 @@ def identify_request(message_id):
 
 def identify(ip, message_id=0x4D49):
     """Make a Dante device flash its identify LEDs (for a few seconds, as set by the device)."""
-    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    sock = netif.udp_socket(ip)  # (out of the card the device is on)
     try:
         sock.sendto(identify_request(message_id), (ip, SETTINGS_PORT))
     finally:
@@ -257,8 +259,7 @@ class ArcClient:
         """Send the request that `build(message_id)` returns and return the matching response,
         retrying on timeout. Raises ArcError if the device never answers."""
         last = None
-        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        sock.settimeout(self.timeout)
+        sock = netif.udp_socket(self.ip, self.timeout)  # (out of the card the device is on)
         try:
             for _ in range(self.retries + 1):
                 # A new 16-bit id for each attempt (never 0), so that late answers to an earlier

@@ -174,6 +174,23 @@ class WiFiTest(unittest.TestCase):
         self.assertFalse(netif.VIRTUAL.match("en16"))
 
 
+class SourceTest(unittest.TestCase):
+    """Requests leave from the card the device is on (macOS routes all 169.254 traffic through
+    one card, often Wi-Fi, unless the socket is bound to the right card's address)."""
+
+    def test_source_for(self):
+        from unittest import mock
+        cards = [netif.Interface("en0", "169.254.7.7", "255.255.0.0", wifi=True),
+                 netif.Interface("en16", "169.254.185.102", "255.255.0.0"),
+                 netif.Interface("en17", "10.248.1.50", "255.252.0.0")]
+        with mock.patch.object(netif, "interfaces", return_value=cards):
+            netif._source_cache["at"] = 0
+            self.assertEqual(netif.source_for("169.254.100.100"), "169.254.185.102")
+            self.assertEqual(netif.source_for("10.249.81.44"), "10.248.1.50")
+            self.assertIsNone(netif.source_for("8.8.8.8"))
+        netif._source_cache["at"] = 0
+
+
 class TxChannelsTest(unittest.TestCase):
 
     def test_filled_to_the_count(self):

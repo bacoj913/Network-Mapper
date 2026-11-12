@@ -15,7 +15,7 @@ switches to each other. Together they form the physical tree.
 
 import socket
 
-from . import switchconfig
+from . import netif, switchconfig
 
 # BER tags: ASN.1 universal types, SNMP's application types (RFC 2578) and the varbind
 # exceptions an SNMPv2 agent sends instead of a value (RFC 3416).
@@ -240,7 +240,7 @@ class SnmpClient:
         [(oid, tag, value)]. Raises SnmpError on an error status or no answer."""
         if self.v3:
             return self._send_v3(pdu_type, oids, **kw)
-        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        sock = netif.udp_socket(self.host)  # (out of the card the switch is on)
         sock.settimeout(self.timeout)
         try:
             for _ in range(self.retries + 1):
@@ -284,7 +284,7 @@ class SnmpClient:
         """An SNMPv3 request: the engine is discovered first (once per client), and a request
         outside the engine's time window is sent again with its time."""
         from . import usm
-        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        sock = netif.udp_socket(self.host)  # (out of the card the switch is on)
         sock.settimeout(self.timeout)
         try:
             if self._engine is None or not self._engine.engine_id:
