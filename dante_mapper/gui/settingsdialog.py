@@ -283,6 +283,12 @@ class SettingsDialog(QDialog):
         self.unica_state.setToolTip("Powersoft X, T and Quattrocanali series")
         self.unica_state.setChecked(bool(self.prefs.get("unica_state", True)))
         form.addRow("", self.unica_state)
+        self.prune = QCheckBox("Remove devices that do not answer on Rescan")
+        self.prune.setToolTip("Devices known only from this computer's ARP cache are pinged; "
+                              "those that do not answer are removed (also devices that block "
+                              "ping)")
+        self.prune.setChecked(bool(self.prefs.get("prune_missing", False)))
+        form.addRow("", self.prune)
 
     def _switches(self, form):
         """The Switches page: switch discovery, the SNMP read community and additional switches."""
@@ -657,6 +663,7 @@ class SettingsDialog(QDialog):
             self.avb.setChecked(d["avb"])
             self.sweep.setChecked(d["sweep"])
             self.unica_state.setChecked(d["unica_state"])
+            self.prune.setChecked(d["prune_missing"])
         elif page == "Switches":
             self.find_switches.setChecked(d["find_switches"])
             self.read_community.setText(d["read_community"])
@@ -715,6 +722,7 @@ class SettingsDialog(QDialog):
                 "write_community": self.write_community.text().strip() or "private",
                 "duration": self.duration.value(), "avb": self.avb.isChecked(),
                 "sweep": self.sweep.isChecked(), "unica_state": self.unica_state.isChecked(),
+                "prune_missing": self.prune.isChecked(),
                 "unica_user": self.unica_user.text(),
                 "unica_password": self.unica_password.text(),
                 "logins": self.login_rows()}

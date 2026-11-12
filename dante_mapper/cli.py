@@ -252,7 +252,11 @@ class State:
                     "host": ip, "name": None, "ips": [ip], "services": {}, "tx_channels": [],
                     "heartbeat": True, "arc": info}
                 joined.append(info["arc_name"])
-        table = topology.arp_table() if arp is None else arp
+        if arp is None:  # the chosen card's entries only (Settings → Scan → Network card)
+            card = getattr(self.args, "interface", None)
+            table = topology.arp_table(topology.pick_interfaces(card) if card else None)
+        else:
+            table = arp
         new = {ip: mac for ip, mac in table.items()
                if ip not in known and ip not in raw.get("arp", {}) and ip not in self.tried}
         if new:
@@ -475,7 +479,8 @@ class State:
                     find_switches=not getattr(self.args, "no_find_switches", False),
                     read_community=getattr(self.args, "read_community", None) or "public",
                     link_delay=bool(getattr(self.args, "link_delay", False)),
-                    snmp_v3=getattr(self.args, "snmp_v3", None) or {})
+                    snmp_v3=getattr(self.args, "snmp_v3", None) or {},
+                    prune=bool(getattr(self.args, "prune_missing", False)))
             self.switch_reads = [(s["ip"], self._switch_credential(s))
                                  for s in raw.get("switches", []) if s.get("ip")]
             self.raw, self.tried, self.routed = raw, set(), []

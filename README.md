@@ -720,7 +720,7 @@ page for each area:
 | **Workspace** | Select a workspace, save the current layout as a workspace, delete your own workspaces |
 | **Map** | Link labels, Audio Devices Only, the network shown, card width |
 | **PA Mode** | On or off, its style, the color of each class, signal-path and zone colors, switches' second colors, amplifier rows, the palette |
-| **Scan** | The network card and the secondary network's card; the listening duration; AVB / Milan; probing every address on the subnet; querying Powersoft amplifiers for their on or standby state (read only) |
+| **Scan** | The network card and the secondary network's card (with one card chosen, devices seen through other cards are left out); the listening duration; AVB / Milan; probing every address on the subnet; querying Powersoft amplifiers for their on or standby state (read only); **Remove devices that do not answer on Rescan** (off by default: a Rescan pings the devices known only from this computer's ARP cache, which keeps unplugged devices for minutes, and removes those that do not answer) |
 | **Switches** | **Find switches and other network equipment automatically** (on by default), the **Read community** used to find them, **Additional switches** for any switch that is not found automatically, and the **SNMPv3** user (authentication and privacy) |
 | **Device Logins** | The user and password for Powersoft amplifiers; logins for specific devices (by name or IP address): Powersoft, Switch (SNMPv2c), Switch (SNMPv3) |
 | **Errors & Log** | Keeping devices that went offline in Errors; notes (blue) in the Errors list; the number of Log entries to keep |
@@ -929,9 +929,13 @@ switches and other network equipment automatically**, and none of them changes a
 
 - **LLDP / CDP**: the switch this computer is connected to announces itself every 30 to 60 s.
   It is added to the map as a switch, with its name and model, and with this computer beneath
-  it; Details (for This computer) shows the switch and port it is connected to. These
-  announcements are received in the background (this requires the same raw Ethernet access as
-  AVB).
+  it; Details (for This computer) shows the switch and port it is connected to. Devices reached
+  through that card, on no switch read over SNMP, are placed beneath it too. With two cards,
+  this computer is shown once per card ("This computer (en0)"), each under its own switch. If
+  the switch's management address is not on the card's subnet (a Netgear M4250 with no DHCP
+  uses 169.254.100.100), Errors says so: its ports cannot be read until the switch, or this
+  computer, has an address on the other's subnet. These announcements are received in the
+  background (this requires the same raw Ethernet access as AVB).
 - **Netgear smart switches** (GS305E, GS308E, GS308EP, …) respond to Netgear's own discovery
   broadcast with their model, name and firmware.
 - **Ubiquiti / UniFi** switches, access points and gateways respond to Ubiquiti's discovery with

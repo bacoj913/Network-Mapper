@@ -31,6 +31,8 @@ DEFAULTS = {
     "read_community": "public",
     # The default SNMPv3 user: {"user", "auth", "auth_password", "priv", "priv_password"}.
     "snmp_v3": {},
+    # Rescan: leave out devices known only from the ARP cache that do not answer a ping.
+    "prune_missing": False,
     # Beta: cable lengths from Milan devices' link delay; when off, the request is never sent.
     "link_delay": False,
 }
@@ -76,6 +78,7 @@ def args_from(options):
         no_find_switches=not o.get("find_switches", True),
         read_community=o.get("read_community") or "public",
         snmp_v3=dict(o.get("snmp_v3") or {}),
+        prune_missing=bool(o.get("prune_missing")),
         link_delay=bool(o.get("link_delay")))
 
 

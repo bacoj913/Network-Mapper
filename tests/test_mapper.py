@@ -1154,7 +1154,7 @@ class EventLogTest(unittest.TestCase):
     def test_first_scan_lists_the_problems(self):
         """The first scan lists every device found and every problem."""
         entries = eventlog.changes(None, self.before)
-        self.assertTrue(entries[0]["text"].startswith("Scanned: 31 devices"))
+        self.assertTrue(entries[0]["text"].startswith("Scanned: 32 devices"))
         found = [e for e in entries if e["text"].startswith("Found")]
         self.assertEqual(len(found), 30)  # every device but this computer
         self.assertIn("Found (Amplifier · 192.168.10.34)",

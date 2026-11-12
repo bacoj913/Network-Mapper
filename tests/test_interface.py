@@ -1,0 +1,99 @@
+"""The network card chosen for a scan: only its ARP entries and devices; devices reached through
+a card are under the switch that card is connected to; a device on another subnet is named
+as such."""
+
+import os
+import sys
+import unittest
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+
+from dante_mapper import netif, topology  # noqa: E402
+
+MAC_ARP = """\
+? (192.168.0.1) at a0:b1:c2:d3:e4:f5 on en0 ifscope [ethernet]
+? (169.254.113.113) at 0:21:84:5:f2:95 on en16 [ethernet]
+? (169.254.100.100) at 0:11:22:33:44:55 on en16 [ethernet]
+"""
+
+WINDOWS_ARP = """
+Interface: 192.168.0.130 --- 0x5
+  Internet Address      Physical Address      Type
+  169.254.113.113       00-21-84-05-f2-95     dynamic
+
+Interface: 10.0.0.5 --- 0x9
+  Internet Address      Physical Address      Type
+  10.0.0.1              a0-b1-c2-d3-e4-f5     dynamic
+"""
+
+
+class ArpTest(unittest.TestCase):
+
+    def test_macos_by_card(self):
+        self.assertEqual(sorted(topology.parse_arp(MAC_ARP, names={"en16"})),
+                         ["169.254.100.100", "169.254.113.113"])
+        self.assertEqual(len(topology.parse_arp(MAC_ARP)), 3)
+
+    def test_windows_by_card(self):
+        self.assertEqual(list(topology.parse_arp(WINDOWS_ARP, ips={"192.168.0.130"})),
+                         ["169.254.113.113"])
+        self.assertEqual(len(topology.parse_arp(WINDOWS_ARP)), 2)
+
+    def test_elsewhere(self):
+        chosen = [netif.Interface("en16", "192.168.0.130", "255.255.255.0")]
+        others = [netif.Interface("en0", "10.0.0.5", "255.255.255.0")]
+        self.assertTrue(topology.elsewhere("10.0.0.20", chosen, others))
+        self.assertFalse(topology.elsewhere("192.168.0.20", chosen, others))
+        self.assertFalse(topology.elsewhere("169.254.113.113", chosen, others))
+
+
+def raw_with_switch_heard():
+    """A Mac on en16 (192.168.0.130/24) plugged into an unmanaged switch heard over LLDP, and
+    a Dante amplifier on 169.254.x that does not answer Dante control."""
+    return {
+        "interfaces": [{"name": "en16", "ip": "192.168.0.130", "netmask": "255.255.255.0",
+                        "mac": "aa:aa:aa:aa:aa:01"}],
+        "devices": {"amp": {"host": "p40f.local", "name": "P40F-1292394",
+                            "ips": ["169.254.113.113"], "services": {}, "tx_channels": [],
+                            "arc": {"errors": ["169.254.113.113: no answer (timed out)"]}}},
+        "switches": [], "switch_errors": {}, "arp": {"169.254.113.113": "00:21:84:05:f2:95"},
+        "neighbors": {"en16": {"protocol": "LLDP", "name": "switch",
+                               "address": "169.254.100.100", "port": "Port 3"}},
+        "unica": {}, "avb": {"entities": [], "errors": []}, "mdns_hosts": {}, "clock": {},
+    }
+
+
+class PlacementTest(unittest.TestCase):
+
+    def test_device_under_the_switch_heard(self):
+        model = topology.build(raw_with_switch_heard())
+        switch = next(d for d in model["devices"] if d["name"] == "switch")
+        amp = next(d for d in model["devices"] if d["name"] == "P40F-1292394")
+        me = next(d for d in model["devices"] if d["kind"] == "self")
+        self.assertEqual((me.get("behind"), amp.get("behind")), (switch["id"], switch["id"]))
+
+    def test_other_subnet_named(self):
+        """The amplifier and the switch's management address: both out of reach, and why."""
+        texts = [i["text"] for i in topology.build(raw_with_switch_heard())["issues"]]
+        self.assertTrue(any("169.254.113.113 is not on this computer's subnet "
+                            "(192.168.0.0/24)" in t for t in texts), texts)
+        self.assertTrue(any(t.startswith("switch: management address 169.254.100.100 (a "
+                                         "Netgear switch's address") for t in texts), texts)
+
+
+class PruneTest(unittest.TestCase):
+
+    def test_alive(self):
+        """Only the addresses whose ping succeeds."""
+        import subprocess
+        from unittest import mock
+        from dante_mapper import hosts
+
+        def fake(command, **_):
+            return subprocess.CompletedProcess(command, 0 if command[-1] == "10.0.0.2" else 1)
+        with mock.patch.object(subprocess, "run", fake):
+            self.assertEqual(hosts.alive(["10.0.0.2", "10.0.0.3"]), {"10.0.0.2"})
+
+
+if __name__ == "__main__":
+    unittest.main()

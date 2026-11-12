@@ -202,6 +202,30 @@ def sweep(interfaces, settle=1.5):
             sock.close()
 
 
+def alive(ips, timeout=1.0, workers=32):
+    """The addresses among `ips` that answer one ping (the system's ping command, so no
+    administrator rights are needed). Devices that block ping do not answer."""
+    import subprocess
+    import sys
+
+    def answers(ip):
+        if sys.platform.startswith("win"):
+            command = ["ping", "-n", "1", "-w", str(int(timeout * 1000)), ip]
+        else:
+            command = ["ping", "-c", "1", "-W", str(int(timeout)) if sys.platform.startswith(
+                "linux") else str(int(timeout * 1000)), ip]
+        try:
+            return subprocess.run(command, capture_output=True, timeout=timeout + 2,
+                                  **netif.hidden()).returncode == 0
+        except (OSError, subprocess.SubprocessError):
+            return False
+    ips = list(ips)
+    if not ips:
+        return set()
+    with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
+        return {ip for ip, ok in zip(ips, pool.map(answers, ips)) if ok}
+
+
 def heartbeat(duration=3.0, interface_ip=None):
     """The IPs that sent a Dante heartbeat while listening (interface_ip: one or a list)."""
     found = set()

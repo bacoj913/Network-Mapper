@@ -1172,7 +1172,7 @@ class MainWindow(QMainWindow):
         """A rescan requested by the user (the button, F5): the Log records it, with what it
         found."""
         self.log_rescan = True
-        self.rescan()
+        self.rescan(forced=True)
 
     def ping(self, name, ip):
         """Ping a device (4 echo requests, with the system's own ping): whether it responds,
@@ -1331,9 +1331,9 @@ class MainWindow(QMainWindow):
         self.log_page.add([eventlog.entry("info", "Flash", message)])
         self._save_event_log()
 
-    def rescan(self):
+    def rescan(self, forced=False):
         """Ask the scanner for a new scan with the current options (when offline, go back
-        online instead, which scans)."""
+        online instead, which scans). `forced`: the user asked for it (Rescan)."""
         if self.offline_mode:  # Rescan while offline: go back online (and compare)
             self.act_offline.setChecked(False)
             return
@@ -1350,6 +1350,8 @@ class MainWindow(QMainWindow):
             options["cable_test"] = "off"  # it writes to the switches (Settings → Beta)
         # Milan devices' link delay (Beta's cable lengths): never requested with Beta off.
         options["link_delay"] = bool(self.prefs.get("beta"))
+        # Settings → Scan: only a rescan the user asks for removes devices that do not answer.
+        options["prune_missing"] = bool(forced and options.get("prune_missing"))
         if not options.get("demo"):
             options["demo"] = False
         self.engine.scan(options)
@@ -3672,7 +3674,9 @@ class MainWindow(QMainWindow):
                          if d.get("dante") and d.get("sample_rate") in (48000, 96000)]
                 config = {"rate": max(set(rates), key=rates.count)} if rates else {}
             self.bridge_window.show_config(config)
-        me = next((d for d in (self.model or {}).get("devices", []) if d["kind"] == "self"), {})
+        devices = (self.model or {}).get("devices", [])
+        me = next((d for d in devices if d["id"] == "self"), None) or \
+            next((d for d in devices if d["kind"] == "self"), {})
         self.bridge_window.set_network(self.model, self.beta_on("bridge"), {
             "ip": _main_ip(me) if me else None,
             "mac": (me.get("macs") or [None])[0] if me else None})

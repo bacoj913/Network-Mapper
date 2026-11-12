@@ -100,7 +100,7 @@ class LayoutTest(unittest.TestCase):
         model["links"] = []
         model["devices"] = [d for d in model["devices"]
                             if d["attachments"] and d["attachments"][0]["switch"] == foh["id"]
-                            and d["role"] != "Wi-Fi access point"]
+                            and d.get("role") != "Wi-Fi access point"]
         for d in model["devices"]:
             d["attachments"] = d["attachments"][:1]
             if d.get("clock"):

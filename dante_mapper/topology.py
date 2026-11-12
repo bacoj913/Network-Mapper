@@ -51,38 +51,67 @@ def normalize_mac(value):
     return ":".join(digits[i:i + 2] for i in range(0, 12, 2))
 
 
-def arp_table():
-    """{ip: mac} from the computer's ARP cache."""
+def arp_table(interfaces=None):
+    """{ip: mac} from the computer's ARP cache: every entry, or with `interfaces` (the cards
+    chosen for the scan) only theirs."""
+    names = {i.name for i in interfaces} if interfaces else None
+    ips = {i.ip for i in interfaces} if interfaces else None
     table = {}
     try:
         with open("/proc/net/arp") as f:
             next(f)
             for line in f:
-                # Columns: IP, HW type, flags, MAC, ...; flags 0x0 is an incomplete entry.
+                # Columns: IP, HW type, flags, MAC, mask, device; flags 0x0 is incomplete.
                 parts = line.split()
                 if len(parts) >= 4 and parts[2] != "0x0":
                     mac = normalize_mac(parts[3])
-                    if mac:
+                    if mac and (names is None or parts[-1] in names):
                         table[parts[0]] = mac
         return table
     except OSError:
         pass
     command = ["arp", "-a"] if sys.platform == "win32" else ["arp", "-an"]
-    table.update(parse_arp(netif.run_command(command)))
+    table.update(parse_arp(netif.run_command(command), names, ips))
     return table
 
 
-def parse_arp(out):
-    """{ip: mac} from `arp -an` (macOS, BSD) or `arp -a` (Windows) output."""
+def parse_arp(out, names=None, ips=None):
+    """{ip: mac} from `arp -an` (macOS, BSD) or `arp -a` (Windows) output. `names` / `ips`:
+    only the entries of these cards (macOS writes "on en16" on each line; Windows heads each
+    card's entries "Interface: 192.168.0.130 --- 0x5")."""
     table = {}
-    for match in re.finditer(r"\(?(\d+\.\d+\.\d+\.\d+)\)?\s+(?:at\s+)?"
-                             r"([0-9a-fA-F]{1,2}(?:[:-][0-9a-fA-F]{1,2}){5})\b", out):
+    card_ip = None  # Windows: the card of the entries that follow
+    for line in out.splitlines():
+        heading = re.match(r"\s*\S+:\s+(\d+\.\d+\.\d+\.\d+)\s+---", line)
+        if heading:
+            card_ip = heading.group(1)
+            continue
+        match = re.search(r"\(?(\d+\.\d+\.\d+\.\d+)\)?\s+(?:at\s+)?"
+                          r"([0-9a-fA-F]{1,2}(?:[:-][0-9a-fA-F]{1,2}){5})\b", line)
+        if not match:
+            continue
+        card = re.search(r"\bon\s+(\S+)", line)
+        if names is not None and card and card.group(1) not in names:
+            continue
+        if ips is not None and card_ip and card_ip not in ips:
+            continue
         parts = re.split(r"[:-]", match.group(2))
         mac = normalize_mac("".join(p.zfill(2) for p in parts))
         # Omit broadcast and multicast entries (low bit of the first byte set).
         if mac and mac != "ff:ff:ff:ff:ff:ff" and not int(mac[:2], 16) & 1:
             table[match.group(1)] = mac
     return table
+
+
+def elsewhere(ip, chosen, others):
+    """Whether an address belongs to another card than those chosen for the scan: it is in the
+    subnet of a card not chosen and in no chosen card's subnet. (An address in no card's
+    subnet is kept: a device on the chosen cable with a wrong address is still shown.)"""
+    try:
+        addr = ipaddress.ip_address(ip)
+    except (TypeError, ValueError):
+        return False
+    return any(addr in i.network for i in others) and not any(addr in i.network for i in chosen)
 
 
 def local_ip(target="224.0.0.251"):
@@ -146,7 +175,7 @@ def _read_named(host, candidates, log, cable_test, write):
 
 
 def _find_switches(raw, named, device_logins, write_community, cable_test, mdns_hosts, log,
-                   pool, read_community="public", snmp_v3=None):
+                   pool, read_community="public", snmp_v3=None, chosen=None):
     """The switches not listed in the settings: every address this computer knows of (the ARP
     table after the sweep, mDNS, the routers) queried over SNMP with the configured SNMPv3
     user and read communities, then the neighbors those switches report over LLDP. Each switch
@@ -158,7 +187,8 @@ def _find_switches(raw, named, device_logins, write_community, cable_test, mdns_
         return list(dict.fromkeys(logins.snmp_candidates(device_logins, host, read_community,
                                                          snmp_v3) + extra))
     done = {h.partition("@")[0] for h in named} | set(raw["switch_errors"])
-    candidates_ips = list(arp_table()) + [ip for h in mdns_hosts.values() for ip in h["ips"]]
+    candidates_ips = list(arp_table(chosen)) + [ip for h in mdns_hosts.values()
+                                                for ip in h["ips"]]
     gateways = list(raw.get("gateways") or [])
     found_names = []
     for _round in range(2):  # the addresses found, then their LLDP neighbors
@@ -194,16 +224,29 @@ def scan(interface_ip=None, switches=(), duration=4.0, unica_user="powersoft",
          unica_password="powersoft", read_unica_state=True, find_avb=True, sweep=True,
          log=print, secondary=None, cable_test="off", write_community="private",
          device_logins=(), find_switches=True, read_community="public", link_delay=False,
-         snmp_v3=None):
+         snmp_v3=None, prune=False):
     """Discover everything and return the raw results for build(). `device_logins`: logins for
     particular devices (see logins.py), overriding the given defaults. `find_switches`: ask
     every address found whether it is a switch (SNMP), in addition to the `switches` named.
-    `snmp_v3`: the default SNMPv3 user (see logins.v3_user)."""
+    `snmp_v3`: the default SNMPv3 user (see logins.v3_user). `prune`: the computer's ARP cache
+    keeps unplugged devices for minutes; ping those known only from it, and leave out the ones
+    that do not answer."""
     started = time.time()
     ifaces = pick_interfaces(interface_ip)
     ips = [i.ip for i in ifaces if i.name != "default"] or None
+    # A card chosen in the settings: what other cards see stays off the map (multicast and
+    # broadcast replies can arrive from every card; the ARP table holds every card's).
+    chosen = ifaces if interface_ip else None
+    others = [i for i in netif.interfaces() if chosen and i.name not in
+              {c.name for c in chosen}]
+
+    def away(ip):
+        return bool(chosen) and elsewhere(ip, chosen, others)
     raw = {"interface": ", ".join(i.ip for i in ifaces),
            "interfaces": [i.to_dict() for i in ifaces], "started": started,
+           # Every card of this computer, scanned or not: its own addresses are never
+           # another device.
+           "own": [i.to_dict() for i in netif.interfaces()],
            "gateways": netif.default_gateways(), "secondary_interface": secondary}
     log("Scanning on %s" % (", ".join("%s (%s)" % (i.name, i.ip) for i in ifaces) or "the "
                             "default interface"))
@@ -244,9 +287,13 @@ def scan(interface_ip=None, switches=(), duration=4.0, unica_user="powersoft",
             devices.update(cache.devices())
             mdns_hosts.update(cache.hosts())
             names.update(cache.reverse_names())
+        devices = {k: d for k, d in devices.items() if not all(away(ip) for ip in d["ips"])
+                   or not d["ips"]}
+        mdns_hosts = {k: h for k, h in mdns_hosts.items()
+                      if not h["ips"] or not all(away(ip) for ip in h["ips"])}
 
         # Dante devices detected by heartbeat but not by mDNS: query them directly.
-        heard = f_beat.result()
+        heard = {ip for ip in f_beat.result() if not away(ip)}
         known_ips = {ip for d in devices.values() for ip in d["ips"]}
         for ip in sorted(heard - known_ips):
             devices["heartbeat-" + ip] = {"host": ip, "name": None, "ips": [ip],
@@ -276,7 +323,7 @@ def scan(interface_ip=None, switches=(), duration=4.0, unica_user="powersoft",
 
         raw["unica"] = {}
         for f in f_unica:
-            raw["unica"].update(f.result())
+            raw["unica"].update({ip: v for ip, v in f.result().items() if not away(ip)})
         log("  Unica amplifiers: %d" % len(raw["unica"]))
         if read_unica_state:
             f_state = {ip: pool.submit(unica.read_standby, ip, *logins.credentials(
@@ -312,24 +359,38 @@ def scan(interface_ip=None, switches=(), duration=4.0, unica_user="powersoft",
             f_sweep.result()
         if find_switches:
             _find_switches(raw, switches, device_logins, write_community, cable_test,
-                           mdns_hosts, log, pool, read_community, snmp_v3)
+                           mdns_hosts, log, pool, read_community, snmp_v3, chosen)
         raw["clock"] = f_ptp.result()
         raw["gear"] = {}
         for future in f_gear:
             try:
-                raw["gear"].update(future.result())
+                raw["gear"].update({ip: v for ip, v in future.result().items()
+                                    if not away(ip)})
             except OSError as err:
                 log("  Netgear / Ubiquiti discovery: %s" % err)
         if f_gear:
             log("  Devices answering Netgear / Ubiquiti discovery: %d" % len(raw["gear"]))
         try:
-            raw["upnp"] = f_ssdp.result()
+            raw["upnp"] = {ip: v for ip, v in f_ssdp.result().items() if not away(ip)}
         except Exception as err:  # names are supplementary: never fail the scan for them
             raw["upnp"] = {}
             log("  UPnP names: %s" % err)
     # After the sweep, the ARP table holds every device that answered. Find names for those
     # that mDNS did not name: mDNS reverse lookups, then ordinary reverse DNS, then NetBIOS.
-    raw["arp"] = arp_table()
+    raw["arp"] = {ip: mac for ip, mac in arp_table(chosen).items() if not away(ip)}
+    if prune:
+        # Present: whatever answered something in this scan (and this computer).
+        answered = {ip for d in raw["devices"].values() for ip in d["ips"]}
+        answered |= {ip for h in mdns_hosts.values() for ip in h["ips"]}
+        answered |= set(raw["unica"]) | set(raw["gear"]) | set(raw.get("upnp") or {})
+        answered |= {s.get("ip") for s in raw["switches"]} | {i.ip for i in ifaces}
+        answered |= set(raw.get("gateways") or [])
+        check = [ip for ip in raw["arp"] if ip not in answered]
+        gone = set(check) - hosts.alive(check)
+        for ip in gone:
+            del raw["arp"][ip]
+        log("  Not answering (removed): %d of %d known only from the ARP cache" % (
+            len(gone), len(check)))
     named = {ip for h in mdns_hosts.values() for ip in h["ips"]} | set(names)
     unnamed = sorted(set(raw["arp"]) - named)
     if unnamed:
@@ -443,6 +504,20 @@ class Networks:
             second = chosen in (i.get("name"), i.get("ip")) if chosen else \
                 net.subnet_of(DANTE_SECONDARY) or DANTE_SECONDARY.subnet_of(net)
             self.subnets.append((net, "secondary" if second else "primary"))
+
+    def off_subnet(self, ips):
+        """When none of a device's addresses is in a subnet of this computer's cards: those
+        subnets as text ("192.168.0.0/24"), else None."""
+        if not self.subnets or not ips:
+            return None
+        for ip in ips:
+            try:
+                addr = ipaddress.ip_address(ip)
+            except ValueError:
+                continue
+            if any(addr in net for net, _ in self.subnets):
+                return None
+        return ", ".join(str(net) for net, _ in self.subnets)
 
     def of(self, ip):
         """"primary", "secondary" or None for an address."""
@@ -569,8 +644,14 @@ def build(raw):
         if d["name"]:
             by_name.setdefault(d["name"].lower(), device)
         if device["errors"]:
-            _issue(issues, "warning", "%s does not answer Dante control: %s"
-                   % (name, "; ".join(device["errors"])), device=device_id)
+            off = nets.off_subnet(d["ips"])
+            if off:  # the usual cause: no route to it from this computer's card
+                _issue(issues, "warning", "%s does not answer Dante control: %s is not on "
+                       "this computer's subnet (%s). Put both on the same subnet"
+                       % (name, d["ips"][0], off), device=device_id)
+            else:
+                _issue(issues, "warning", "%s does not answer Dante control: %s"
+                       % (name, "; ".join(device["errors"])), device=device_id)
 
     # Unica amplifiers that answered discovery but not Dante mDNS (for example, Dante on another
     # interface or VLAN, or a model without Dante).
@@ -705,6 +786,10 @@ def build(raw):
 
     # Every other device: any address in the ARP table or advertising over mDNS ----------
     own = {i["ip"]: i for i in raw.get("interfaces", [])}
+    # This computer's other cards (not scanned): their addresses and MACs are this computer.
+    own_elsewhere_ips = {i["ip"] for i in raw.get("own") or []} - set(own)
+    own_elsewhere_macs = {i.get("mac") for i in raw.get("own") or [] if i["ip"] not in own}
+    own_elsewhere_macs.discard(None)
     switch_ips = {s["ip"] for s in raw.get("switches", [])}
     dns = raw.get("names", {})  # reverse names by IP
     mdns_by_ip = {}
@@ -720,17 +805,20 @@ def build(raw):
         mac = arp.get(ip) or (own[ip]["mac"] if ip in own else None)
         if mac and mac in by_mac:
             continue
+        if ip in own_elsewhere_ips or (mac and mac in own_elsewhere_macs):
+            continue  # this computer, on a card not scanned
         h = mdns_by_ip.get(ip)
         upnp = raw.get("upnp", {}).get(ip, {})
-        me = next((d for d in devices if d["kind"] == "self"), None)
-        if ip in own and me:  # this computer's other network interface: the same computer
-            me["ips"].append(ip)
-            if mac and mac not in me["macs"]:
-                me["macs"].append(mac)
-            index(me)
-            continue
+        card = None
         if ip in own:
-            name, kind = "This computer", "self"
+            # One "This computer" per card scanned: each is placed where its card is plugged in.
+            card = own[ip].get("name") or ip
+            if len(own) > 1:
+                label = ip if card.startswith("\\") else card  # (Windows: a device path)
+                name = "This computer (%s)" % label
+            else:
+                name = "This computer"
+            kind = "self"
         else:
             txt = (h or {}).get("txt", {})
             # Every name it uses, tagged with its source; naming.best chooses one.
@@ -748,11 +836,17 @@ def build(raw):
             name = unnamed(maker, ip)
         model = upnp.get("model") or txt.get("md") or txt.get("am") or txt.get("model") or \
             txt.get("usb_mdl") or txt.get("ty") or txt.get("product")
-        device = _blank("self" if kind == "self" else "host-" + _slug(ip), name, kind,
+        # The first card scanned is "self" (the one the app's own functions use).
+        first = ip == next(iter(own), None)
+        device_id = ("self" if first else "self-" + _slug(card)) if kind == "self" else \
+            "host-" + _slug(ip)
+        device = _blank(device_id, name, kind,
                         ips=[ip], macs=[mac] if mac else [],
                         host=(h["host"] if h else dns.get(ip)), manufacturer=maker,
                         model=model if kind != "self" else None,
                         services=h["services"] if h else [])
+        if card:
+            device["card"] = card
         devices.append(device)
         index(device)
 
@@ -802,12 +896,15 @@ def build(raw):
         if device and device["kind"] in ("other", "network"):
             device["web"] = info
     me = next((d for d in devices if d["kind"] == "self"), None)
+    heard_on = {}  # card -> the map id of the switch heard on it
     for card, heard in sorted((raw.get("neighbors") or {}).items()):  # LLDP / CDP
         ip = heard.get("address")
         name = heard.get("name") or ip
         port = heard.get("port_descr") or heard.get("port")
-        if me is not None:
-            me.setdefault("uplinks", []).append(
+        # The "This computer" of the card that heard it (else the first).
+        mine = next((d for d in devices if d["kind"] == "self" and d.get("card") == card), me)
+        if mine is not None:
+            mine.setdefault("uplinks", []).append(
                 {"card": card, "switch": name, "port": port, "protocol": heard["protocol"]})
         model = heard.get("platform") or (heard.get("descr") or "").split(",")[0][:60] or None
         device = gear_device(ip, heard.get("chassis_mac"), name, model=model)
@@ -816,8 +913,45 @@ def build(raw):
         named_by(device, heard.get("name"), None, model, heard["protocol"])
         device["gear_role"] = device.get("gear_role") or "Switch"
         device["descr"] = heard.get("descr")
-        if me is not None and not me["attachments"]:
-            me["behind"] = device["id"]  # this computer: under the switch it is connected to
+        if mine is not None and not mine["attachments"]:
+            mine["behind"] = device["id"]  # this computer: under the switch it is plugged into
+        heard_on[card] = device["id"]
+        if ip and not switch_ips & {ip}:
+            off = nets.off_subnet([ip])
+            if off:  # heard, but out of reach: SNMP to it goes nowhere
+                note = " (a Netgear switch's address when DHCP gives it none)" \
+                    if ip == "169.254.100.100" else ""
+                _issue(issues, "warning", "%s: management address %s%s is not on this "
+                       "computer's subnet (%s), so its ports cannot be read. Give the switch an "
+                       "address on that subnet, or give this computer one on the switch's"
+                       % (name, ip, note, off), device=device["id"])
+    # Every device reached through a card is behind the switch that card is connected to: a
+    # device on no switch read over SNMP goes under it (by its card's subnet; a link-local or
+    # other address, when only one card heard a switch).
+    if heard_on:
+        card_nets = {}
+        for i in raw.get("interfaces") or []:
+            try:
+                card_nets[i["name"]] = ipaddress.ip_network(
+                    "%s/%s" % (i["ip"], i.get("netmask") or "24"), strict=False)
+            except (KeyError, ValueError):
+                continue
+        for d in devices:
+            if d["kind"] in ("self", "network") or d["attachments"] or d.get("behind"):
+                continue
+            addrs = []
+            for ip in d.get("ips") or []:
+                try:
+                    addrs.append(ipaddress.ip_address(ip))
+                except ValueError:
+                    continue
+            on = {sw for card, sw in heard_on.items()
+                  if card in card_nets and any(a in card_nets[card] for a in addrs)}
+            if not on and len(heard_on) == 1 and not any(
+                    a in net for a in addrs for net in card_nets.values()):
+                on = set(heard_on.values())
+            if len(on) == 1:
+                d["behind"] = on.pop()
 
     # Clock -------------------------------------------------------------------------------
     clock = raw.get("clock", {}) or {}

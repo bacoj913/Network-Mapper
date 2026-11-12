@@ -167,7 +167,7 @@ class MapTest(unittest.TestCase):
         stage = by_ip["192.168.10.97"]
         self.assertEqual((stage["name"], stage["role"], stage["kind"]),
                          ("SW-STAGE", "Switch", "network"))
-        me = next(d for d in model["devices"] if d["kind"] == "self")
+        me = next(d for d in model["devices"] if d.get("card") == "en0")  # the card that heard it
         self.assertEqual(me["behind"], stage["id"])
         self.assertEqual(me["uplinks"][0]["port"], "gi1/0/12")
 

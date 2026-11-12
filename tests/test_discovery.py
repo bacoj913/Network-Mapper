@@ -517,7 +517,7 @@ class HelperTest(unittest.TestCase):
         """The helper answers, scans the demo, and counts it as the first map."""
         self.assertTrue(self.helper.alive())
         status = self.scanned()
-        self.assertEqual(len(status["model"]["devices"]), 31)
+        self.assertEqual(len(status["model"]["devices"]), 32)
         self.assertEqual(status["generation"], 1)
 
     def test_settings_reach_the_scanner(self):
@@ -628,15 +628,20 @@ class TopologyAvbTest(unittest.TestCase):
         self.assertTrue(any("gPTP grandmasters in domain" in i["text"] for i in model["issues"]))
 
     def test_other_devices_and_this_computer(self):
-        """Devices that aren't audio are named from mDNS, and this computer is one device on both
-        cards."""
+        """Devices that aren't audio are named from mDNS, and this computer is shown once per
+        card, each on the switch port its card is plugged into."""
         desk = self.devices["host-192-168-10-70"]
         self.assertEqual((desk["kind"], desk["name"]), ("other", "LIGHTING-DESK"))
         self.assertEqual(desk["services"], ["_http", "_osc"])
-        me = self.devices["self"]  # one computer, with a card on each network
-        self.assertEqual(me["kind"], "self")
-        self.assertEqual(sorted(me["ips"]), ["172.31.10.99", "192.168.10.99"])
-        self.assertEqual([a["if"] for a in me["attachments"]], [2, 2])
+        primary, secondary = self.devices["self"], self.devices["self-en1"]
+        self.assertEqual((primary["name"], primary["ips"], primary["card"]),
+                         ("This computer (en0)", ["192.168.10.99"], "en0"))
+        self.assertEqual((secondary["name"], secondary["ips"]),
+                         ("This computer (en1)", ["172.31.10.99"]))
+        self.assertEqual([(a["network"], a["if"]) for a in primary["attachments"]],
+                         [("primary", 2)])
+        self.assertEqual([(a["network"], a["if"]) for a in secondary["attachments"]],
+                         [("secondary", 2)])
 
     def test_every_device_is_shown_on_its_own(self):
         """Seven office devices behind one switch port are each shown, not grouped."""
