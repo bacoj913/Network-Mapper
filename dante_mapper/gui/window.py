@@ -460,8 +460,8 @@ class MainWindow(QMainWindow):
         self.log_page = logpage.LogPage(self._save_log_csv)
         if self.card_not_found:  # (after the window is built, so the Log keeps it)
             QTimer.singleShot(0, lambda: self.log_page.add([eventlog.entry(
-                "warning", "Scan", "Network card %s is not connected: scanning every card"
-                % self.card_not_found)]))
+                "warning", "Scan", "%s: not connected, scanning every card" %
+                topology.card_label(self.card_not_found).capitalize())]))
         self.log_page.activated.connect(self._log_clicked)
         self.log_page.cleared.connect(self._log_cleared)
         try:  # the last session's Log, if the Log is kept between sessions
@@ -1429,7 +1429,8 @@ class MainWindow(QMainWindow):
         connected ones. A chosen card that is no longer connected: back to every card."""
         self._listing_interfaces = False
         chosen = self.options.get("interface") or ""
-        if chosen and found and not any(chosen in (i.name, i.ip) for i in found):
+        if chosen and chosen != topology.WIRED and found and \
+                not any(chosen in (i.name, i.ip) for i in found):
             self.options["interface"] = ""
             saved = {k: v for k, v in self.options.items() if k not in ("demo", "load")}
             self.settings.setValue("options", json.dumps(saved))
@@ -1443,11 +1444,13 @@ class MainWindow(QMainWindow):
             self.iface_box.blockSignals(True)  # refilling is not a choice: do not rescan
             self.iface_box.clear()
             self.iface_box.addItem("Every network card", "")
+            self.iface_box.addItem("Every card except Wi-Fi", topology.WIRED)
             for i in found:
-                self.iface_box.addItem("%s  ·  %s" % (i.name, i.ip), i.name)
+                self.iface_box.addItem("%s  ·  %s%s" % (i.name, i.ip, "  (Wi-Fi)" if i.wifi
+                                                        else ""), i.name)
             index = self.iface_box.findData(chosen)
             if index < 0:  # chosen by its address rather than its name
-                index = next((n + 1 for n, i in enumerate(found) if i.ip == chosen), 0)
+                index = next((n + 2 for n, i in enumerate(found) if i.ip == chosen), 0)
             self.iface_box.setCurrentIndex(index)
             self.iface_box.blockSignals(False)
         self._show_connection()
@@ -1475,9 +1478,12 @@ class MainWindow(QMainWindow):
         if self.options.get("demo"):
             return "ok", "Demo network"
         chosen = self.options.get("interface") or ""
-        up = [i for i in self.interfaces if not chosen or chosen in (i.name, i.ip)]
+        up = [i for i in self.interfaces if not chosen or chosen in (i.name, i.ip) or
+              (chosen == topology.WIRED and not i.wifi)]
         if not up:
-            return "error", "Not connected" + (" (%s)" % chosen if chosen else "")
+            return "error", "Not connected" + (
+                " (no wired card)" if chosen == topology.WIRED else
+                " (%s)" % chosen if chosen else "")
         if self.scanning:
             return "busy", "Scanning…"
         if self.engine is None:

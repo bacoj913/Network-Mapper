@@ -31,7 +31,7 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox,
                                QPushButton, QScrollArea, QSpinBox, QStackedWidget, QTableWidget,
                                QTableWidgetItem, QVBoxLayout, QWidget)
 
-from .. import company, engine, logins as logins_module, netif, usm
+from .. import company, engine, logins as logins_module, netif, topology, usm
 
 PAGES = ("General", "Appearance", "Workspace", "Map", "PA Mode", "Scan", "Switches",
          "Device Logins", "Errors & Log", "Beta")
@@ -249,10 +249,12 @@ class SettingsDialog(QDialog):
         cards = main.interfaces if main is not None and main.interfaces else netif.interfaces()
         self.interface = QComboBox()
         self.interface.addItem("Every network card", "")
+        self.interface.addItem("Every card except Wi-Fi", topology.WIRED)
         self.secondary = QComboBox()
         self.secondary.addItem("Automatic (172.31.x)", "")
         for card in cards:
-            self.interface.addItem("%s  (%s)" % (card.name, card.ip), card.name)
+            self.interface.addItem("%s  (%s)%s" % (card.name, card.ip, "  Wi-Fi" if card.wifi
+                                                   else ""), card.name)
             self.secondary.addItem("%s  (%s)" % (card.name, card.ip), card.name)
         # Only connected cards are listed: a saved card that is not connected shows as the
         # first choice (every card, or automatic).

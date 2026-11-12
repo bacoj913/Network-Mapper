@@ -104,6 +104,34 @@ class NotConnectedTest(unittest.TestCase):
         self.assertEqual(topology.arp_table([]), {})
 
 
+class WiFiTest(unittest.TestCase):
+    """Every card except Wi-Fi."""
+
+    def test_macos_ports(self):
+        text = ("Hardware Port: Ethernet Adapter (en16)\nDevice: en16\nEthernet Address: "
+                "aa\n\nHardware Port: Wi-Fi\nDevice: en0\nEthernet Address: bb\n")
+        self.assertEqual(netif.parse_hardware_ports(text), {"en0"})
+
+    def test_windows_media_type(self):
+        text = ('{"a": [{"ifIndex": 5, "InterfaceGuid": "{G1}", "MacAddress": "AA-AA-AA-AA-AA-AA",'
+                ' "Name": "Wi-Fi", "PhysicalMediaType": "Native 802.11"}, {"ifIndex": 7, '
+                '"InterfaceGuid": "{G2}", "MacAddress": "BB-BB-BB-BB-BB-BB", "Name": '
+                '"Ethernet 2", "PhysicalMediaType": "802.3"}], "i": [{"InterfaceIndex": 5, '
+                '"IPAddress": "10.0.0.5", "PrefixLength": 24}, {"InterfaceIndex": 7, '
+                '"IPAddress": "192.168.0.130", "PrefixLength": 24}]}')
+        cards = netif.parse_powershell(text)
+        self.assertEqual([(c.ip, c.wifi) for c in cards],
+                         [("10.0.0.5", True), ("192.168.0.130", False)])
+
+    def test_pick_wired(self):
+        from unittest import mock
+        with mock.patch.object(netif, "interfaces", return_value=[
+                netif.Interface("en0", "10.0.0.5", wifi=True),
+                netif.Interface("en16", "192.168.0.130")]):
+            self.assertEqual([i.name for i in topology.pick_interfaces(topology.WIRED)],
+                             ["en16"])
+
+
 class TxChannelsTest(unittest.TestCase):
 
     def test_filled_to_the_count(self):

@@ -7,6 +7,7 @@ interface and sweep its subnet.
 
 import ipaddress
 import json
+import os
 import re
 import socket
 import struct
@@ -26,11 +27,12 @@ SIOCGIFHWADDR = 0x8927
 class Interface:
     """One network interface: name (or Windows NPF device), IPv4 address, netmask and MAC."""
 
-    def __init__(self, name, ip, netmask="255.255.255.0", mac=None):
+    def __init__(self, name, ip, netmask="255.255.255.0", mac=None, wifi=False):
         self.name = name
         self.ip = ip
         self.netmask = netmask
         self.mac = mac
+        self.wifi = wifi  # a Wi-Fi card (see wifi_names)
 
     @property
     def network(self):
@@ -39,7 +41,8 @@ class Interface:
 
     def to_dict(self):
         """The interface as a plain dict (for JSON)."""
-        return {"name": self.name, "ip": self.ip, "netmask": self.netmask, "mac": self.mac}
+        return {"name": self.name, "ip": self.ip, "netmask": self.netmask, "mac": self.mac,
+                "wifi": self.wifi}
 
     def __repr__(self):
         return "Interface(%r, %r, %r, %r)" % (self.name, self.ip, self.netmask, self.mac)
@@ -147,7 +150,8 @@ def parse_windows(getmac_csv, ipconfig_text):
 # One PowerShell call that prints the adapters and their IPv4 addresses as JSON.
 POWERSHELL = (
     "ConvertTo-Json -Compress -Depth 3 @{"
-    "a=@(Get-NetAdapter | Select-Object ifIndex,InterfaceGuid,MacAddress,Name);"
+    "a=@(Get-NetAdapter | Select-Object ifIndex,InterfaceGuid,MacAddress,Name,"
+    "PhysicalMediaType);"
     "i=@(Get-NetIPAddress -AddressFamily IPv4 | "
     "Select-Object InterfaceIndex,IPAddress,PrefixLength)}"
 )
@@ -176,7 +180,9 @@ def parse_powershell(text):
         mac = (adapter.get("MacAddress") or "").replace("-", ":").lower() or None
         guid = adapter.get("InterfaceGuid")
         name = "\\Device\\NPF_" + guid if guid else adapter.get("Name")
-        found.append(Interface(name, ip, mask, mac))
+        wifi = "802.11" in str(adapter.get("PhysicalMediaType") or "") or \
+            _wifi_name(adapter.get("Name"))
+        found.append(Interface(name, ip, mask, mac, wifi))
     return found
 
 
@@ -222,7 +228,54 @@ def interfaces():
         return list(_cache["found"])
 
 
+def _wifi_name(name):
+    """Whether a card's name says it is Wi-Fi (Windows names it "Wi-Fi" or "WLAN")."""
+    return bool(re.search(r"wi-?fi|wlan|wireless|airport", name or "", re.I))
+
+
+def parse_hardware_ports(text):
+    """The device names of the Wi-Fi ports in macOS's `networksetup -listallhardwareports`."""
+    found = set()
+    port = None
+    for line in text.splitlines():
+        if line.startswith("Hardware Port:"):
+            port = line.split(":", 1)[1].strip()
+        elif line.startswith("Device:") and port and _wifi_name(port):
+            found.add(line.split(":", 1)[1].strip())
+    return found
+
+
+_mac_wifi = None
+
+
+def wifi_names():
+    """The names of this computer's Wi-Fi cards (macOS and Linux; on Windows the card list
+    says so itself)."""
+    global _mac_wifi
+    if sys.platform == "darwin":
+        if _mac_wifi is None:
+            _mac_wifi = parse_hardware_ports(run_command(
+                ["networksetup", "-listallhardwareports"]))
+        return _mac_wifi
+    if sys.platform.startswith("linux"):
+        try:
+            return {n for n in os.listdir("/sys/class/net")
+                    if os.path.exists("/sys/class/net/%s/wireless" % n) or
+                    os.path.exists("/sys/class/net/%s/phy80211" % n)}
+        except OSError:
+            return set()
+    return set()
+
+
 def _interfaces():
+    found = _cards()
+    names = wifi_names()
+    for i in found:
+        i.wifi = i.wifi or i.name in names
+    return found
+
+
+def _cards():
     if sys.platform.startswith("linux"):
         try:
             found = _linux()

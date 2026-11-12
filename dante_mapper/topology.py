@@ -140,11 +140,21 @@ def _read_switch(client, log, cable_test="off", write_community="private"):
     return switch
 
 
+WIRED = "*wired"  # the network card choice "Every card except Wi-Fi"
+
+
+def card_label(interface):
+    """A network card choice as text: its name, or "every card except Wi-Fi"."""
+    return "every card except Wi-Fi" if interface == WIRED else "network card %s" % interface
+
+
 def pick_interfaces(interface=None):
     """The interfaces to scan: the one requested (by IP or name), else every one with IPv4. A
     card requested by name that has no IPv4 address now (unplugged, or still waiting for an
     address) gives []."""
     found = netif.interfaces()
+    if interface == WIRED:
+        return [i for i in found if not i.wifi]
     if interface:
         chosen = [i for i in found if interface in (i.ip, i.name)]
         if chosen:
@@ -243,7 +253,9 @@ def scan(interface_ip=None, switches=(), duration=4.0, unica_user="powersoft",
     ifaces = pick_interfaces(interface_ip)
     if interface_ip and not ifaces:
         # The chosen card is not connected: an empty map that says so, not every other card.
-        text = ("Network card %s is not connected (no IPv4 address). Plug it in, or choose "
+        text = ("No wired network card is connected. Plug one in, or choose another card"
+                if interface_ip == WIRED else
+                "Network card %s is not connected (no IPv4 address). Plug it in, or choose "
                 "another card" % interface_ip)
         log(text)
         return {"interface": "", "interfaces": [], "started": started, "gateways": [],
