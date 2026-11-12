@@ -1,4 +1,4 @@
-"""Company profiles (company.py): reading them, what they fill in, and the builder's round
+"""Company profiles (company.py): reading them, what they fill in, and the Manager's round
 trip through a locked file."""
 
 import json
@@ -28,7 +28,7 @@ class LoadTest(unittest.TestCase):
         read = colorcode.amp_label("SIDE.L.2.3-4", profile["naming"])
         self.assertEqual((read["label"], read["tape"]), ("RED/WHT 3&4", ["red", "white"]))
         self.assertEqual(company.summary(profile), "naming, SNMPv3, SNMP communities, 1 switch, "
-                         "2 device logins, Powersoft login, PA Mode")
+                         "2 device logins, Powersoft login, PA View")
 
     def test_plain_naming_profile(self):
         """A plain naming profile is a company profile with naming only."""
@@ -50,7 +50,7 @@ class LoadTest(unittest.TestCase):
             company.load('{"something": "else"}')
 
     def test_locked_round_trip(self):
-        """Locked with a vendor key, as the builder's Save Locked… writes it."""
+        """Locked with a vendor key, as the Manager's Save Locked… writes it."""
         text = json.dumps(company.clean(company.parse(example())))
         locked = profilelock.lock(text, "EXAMPLE-KEY-1234", iterations=1000)
         self.assertNotIn("example-auth-pass", locked)
@@ -90,21 +90,21 @@ class ContentsTest(unittest.TestCase):
         self.assertNotIn("p", profileview._text("", {"password": "p"}).split())
 
 
-class BuilderTest(unittest.TestCase):
-    """The Company Profile Builder keeps what it has no fields for, and the switch logins."""
+class ManagerTest(unittest.TestCase):
+    """The Company Profile Manager keeps what it has no fields for, and the switch logins."""
 
     def test_round_trip(self):
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
         from PySide6.QtWidgets import QApplication
         self.app = QApplication.instance() or QApplication([])
-        from dante_mapper.gui import profilebuilder
+        from dante_mapper.gui import profilemanager
         data = company.parse(example())
         data["standards"] = {"subnets": [{"category": "Audio", "subnet": "10.0.0.0/16"}]}
         data["vlans"] = {"10": {"label": "Dante", "color": "#ff0000", "usage": "Audio"},
                          "20": "Control"}
         data["switches"]["cli_logins"] = [{"user": "netops", "password": "a"},
                                           {"user": "admin", "password": "b"}]
-        window = profilebuilder.BuilderWindow()
+        window = profilemanager.ManagerWindow()
         window.load(data)
         out = company.clean(window.data())
         self.assertEqual(out["standards"], data["standards"])
@@ -148,7 +148,7 @@ class ApplyTest(unittest.TestCase):
         self.assertEqual(company.apply_options({"a": 1}, None), {"a": 1})
 
     def test_color_code_layer(self):
-        """PA Mode: the defaults, then the company's, then this computer's settings."""
+        """PA View: the defaults, then the company's, then this computer's settings."""
         rules = colorcode.merged({"stage_left": "green"}, {"stage_left": "violet",
                                                            "spare": "white"})
         self.assertEqual((rules["stage_left"], rules["spare"]), ("green", "white"))

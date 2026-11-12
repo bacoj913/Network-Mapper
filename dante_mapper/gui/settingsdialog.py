@@ -6,7 +6,7 @@ The pages, in groups: the application, what the map shows, the network, then the
     Appearance     theme, colors, color-blind mode, text size, flashing lights and tooltips
     Workspace      the panels and page shown: choose one, save the current one, delete your own
     Map            link labels, Audio Devices Only and the network shown
-    PA Mode        the PA layout and its AV color code, like a Vectorworks class list, and
+    PA View        the PA layout and its AV color code, like a Vectorworks class list, and
                    the palette
     Scan           the network cards used, the listening time and what to look for
     Switches       discovery of managed switches (SNMP), switches to read that are not found, and
@@ -35,7 +35,7 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox,
 from . import switches
 from .. import company, engine, logins as logins_module, netif, topology, usm
 
-PAGES = ("General", "Appearance", "Workspace", "Map", "PA Mode", "Scan", "Switches",
+PAGES = ("General", "Appearance", "Workspace", "Map", "PA View", "Scan", "Switches",
          "Device Logins", "Errors & Log", "Beta")
 
 # Every setting that is not a scan option, with its default.
@@ -133,7 +133,7 @@ class SettingsDialog(QDialog):
         self.stack = QStackedWidget()
         self.pages = {}
         builders = {"General": self._general, "Appearance": self._appearance,
-                    "Workspace": self._workspace, "Map": self._map, "PA Mode": self._pa_mode,
+                    "Workspace": self._workspace, "Map": self._map, "PA View": self._pa_mode,
                     "Scan": self._scan, "Switches": self._switches,
                     "Device Logins": self._logins, "Errors & Log": self._errors,
                     "Beta": self._beta}
@@ -193,14 +193,14 @@ class SettingsDialog(QDialog):
     def _general(self, form):
         """The General page: startup behavior, automatic rescans and the company profile."""
         self.startup = _combo(STARTUP, self.prefs["startup"])
-        form.addRow("When the app opens", self.startup)
+        form.addRow("When the App Opens", self.startup)
         self.start_default = QCheckBox("Start with default settings each time")
         self.start_default.setChecked(bool(self.prefs["start_default"]))
         self.start_default.setToolTip("Keeps logins, saved workspaces, labels and groups")
         form.addRow("", self.start_default)
         self.auto_rescan = _combo(AUTO_RESCAN, self.prefs["auto_rescan"])
         self.auto_rescan.setToolTip("Paused while working offline")
-        form.addRow("Rescan automatically", self.auto_rescan)
+        form.addRow("Rescan Automatically", self.auto_rescan)
 
         # The company profile: naming, switch logins and defaults for the whole application.
         form.addRow(_heading("Company Profile"))
@@ -213,8 +213,8 @@ class SettingsDialog(QDialog):
         load.clicked.connect(lambda: self._profile("import_profile"))
         self.unload = QPushButton("Remove")
         self.unload.clicked.connect(lambda: self._profile("remove_profile"))
-        build = QPushButton("Profile Builder…")
-        build.clicked.connect(lambda: self._profile("open_profile_builder"))
+        build = QPushButton("Profile Manager…")
+        build.clicked.connect(lambda: self._profile("open_profile_manager"))
         self.contents = QPushButton("Show Contents…")
         self.contents.clicked.connect(lambda: self._profile("show_profile_contents"))
         row = QHBoxLayout()
@@ -270,8 +270,8 @@ class SettingsDialog(QDialog):
             if chosen:
                 box.setCurrentIndex(max(0, box.findData(chosen)))
         self.secondary.setToolTip("The Dante secondary network's card")
-        form.addRow("Network card", self.interface)
-        form.addRow("Secondary network", self.secondary)
+        form.addRow("Network Card", self.interface)
+        form.addRow("Secondary Network", self.secondary)
         self.duration = QDoubleSpinBox()
         self.duration.setRange(1, 30)
         self.duration.setDecimals(1)
@@ -307,7 +307,7 @@ class SettingsDialog(QDialog):
                               "be enabled on the switch."))
         self.read_community = QLineEdit(self.prefs.get("read_community") or "public")
         self.read_community.setToolTip("SNMPv2c read community. Default: public")
-        form.addRow("Read community", self.read_community)
+        form.addRow("Read Community", self.read_community)
         main = self._main()
         if main is not None and getattr(main, "company", None) and \
                 main.act_use_profile.isChecked() and \
@@ -316,7 +316,7 @@ class SettingsDialog(QDialog):
         self.switches = QPlainTextEdit("\n".join(self.prefs.get("switches") or []))
         self.switches.setPlaceholderText("One per line: 192.168.10.2 or 192.168.10.2@community")
         self.switches.setFixedHeight(80)
-        form.addRow("Additional switches", self.switches)
+        form.addRow("Additional Switches", self.switches)
 
         form.addRow(_heading("VLANs"))
         self.vlans = QTableWidget(0, 4)
@@ -369,14 +369,14 @@ class SettingsDialog(QDialog):
         form.addRow("Authentication", self.v3_auth)
         self.v3_auth_password = QLineEdit(v3.get("auth_password") or "")
         self.v3_auth_password.setEchoMode(QLineEdit.Password)
-        form.addRow("Auth password", self.v3_auth_password)
+        form.addRow("Auth Password", self.v3_auth_password)
         self.v3_priv = _combo([(k, k) for k in usm.PRIV] + [(None, "None")],
                               v3.get("priv", "AES-128"))
         form.addRow("Privacy", self.v3_priv)
         self.v3_priv_password = QLineEdit(v3.get("priv_password") or "")
         self.v3_priv_password.setEchoMode(QLineEdit.Password)
         self.v3_priv_password.setPlaceholderText("Same as auth password")
-        form.addRow("Privacy password", self.v3_priv_password)
+        form.addRow("Privacy Password", self.v3_priv_password)
         form.addRow("", _note("Stored on this computer. Not saved in maps or exports."))
         self.v3_auth.currentIndexChanged.connect(self._v3_toggled)
         self.v3_priv.currentIndexChanged.connect(self._v3_toggled)
@@ -495,8 +495,8 @@ class SettingsDialog(QDialog):
         self.unica_password.setEchoMode(QLineEdit.Password)
         self.unica_user.setToolTip("For amplifiers without a login below")
         self.unica_password.setToolTip("For amplifiers without a login below")
-        form.addRow("Powersoft user", self.unica_user)
-        form.addRow("Powersoft password", self.unica_password)
+        form.addRow("Powersoft User", self.unica_user)
+        form.addRow("Powersoft Password", self.unica_password)
         self.logins = QTableWidget(0, 5)
         self.logins.setHorizontalHeaderLabels(["Device", "Kind", "User", "Password", "Privacy"])
         for column, tip in ((2, "Amplifier user, SNMPv2c read community or SNMPv3 user"),
@@ -599,12 +599,12 @@ class SettingsDialog(QDialog):
         form.addRow("", self.vibrant)
         form.addRow("", self.colorblind)
         self.text_size = _combo(TEXT_SIZES, self.prefs["text_size"])
-        form.addRow("Text size", self.text_size)
+        form.addRow("Text Size", self.text_size)
         self.blink = QCheckBox("Flash error and warning lights")
         self.blink.setChecked(bool(self.prefs["blink"]))
         form.addRow("Lights", self.blink)
         self.tooltip_delay = _combo(TOOLTIP_DELAYS, self.prefs["tooltip_delay"])
-        form.addRow("Show tooltips", self.tooltip_delay)
+        form.addRow("Show Tooltips", self.tooltip_delay)
 
     def _map(self, form):
         """The Map page: link labels, Audio Devices Only, the network shown and card width."""
@@ -623,9 +623,9 @@ class SettingsDialog(QDialog):
         self.round_corners = QCheckBox("Rounded line corners")
         self.round_corners.setChecked(bool(self.prefs["round_corners"]))
         form.addRow("Lines", self.round_corners)
-        form.addRow("Network shown", self.network_view)
+        form.addRow("Network Shown", self.network_view)
         self.card_width = _combo(CARD_WIDTHS, self.prefs["card_width"])
-        form.addRow("Card width", self.card_width)
+        form.addRow("Card Width", self.card_width)
 
     def _errors(self, form):
         """The Errors & Log page: offline devices, notes and the length of the Log."""
@@ -643,10 +643,10 @@ class SettingsDialog(QDialog):
         self.keep_log = QCheckBox("Keep Log and Errors after quitting")
         self.keep_log.setToolTip("Off: each session starts with an empty Log")
         self.keep_log.setChecked(bool(self.prefs["keep_log"]))
-        form.addRow("Offline devices", self.track_offline)
-        form.addRow("Errors list", self.show_notes)
-        form.addRow("Log length", self.log_limit)
-        form.addRow("Between sessions", self.keep_log)
+        form.addRow("Offline Devices", self.track_offline)
+        form.addRow("Errors List", self.show_notes)
+        form.addRow("Log Length", self.log_limit)
+        form.addRow("Between Sessions", self.keep_log)
 
     def _workspace(self, form):
         """The Workspace page: choose a layout, save the current one, or delete one of your own."""
@@ -667,11 +667,11 @@ class SettingsDialog(QDialog):
         form.addRow("", self.workspace_note)
         form.addRow("", row)
         self._fill_workspaces(self.prefs.get("workspace") or "Default")
-        form.addRow("", _note("Saved workspaces also store PA Mode and Use Company "
+        form.addRow("", _note("Saved workspaces also store PA View and Use Company "
                               "Profile."))
 
     def _pa_mode(self, form):
-        """The PA Mode page (colorpage.py)."""
+        """The PA View page (colorpage.py)."""
         from .colorpage import ColorCodePage
         self.color = ColorCodePage(self, form, self.prefs.get("color_code") or "", self.prefs)
 
@@ -707,7 +707,7 @@ class SettingsDialog(QDialog):
         form.addRow("Test", self.cable_scope)
         self.write_community = QLineEdit(self.prefs.get("write_community") or "private")
         self.write_community.setToolTip("SNMP v2c write community. Default: private")
-        form.addRow("Write community", self.write_community)
+        form.addRow("Write Community", self.write_community)
         form.addRow("", _note("Shown with View → Map Overlays → Cable Lengths."))
         # The bridge.
         form.addRow(_heading("Dante ↔ Milan Bridge"))
@@ -755,10 +755,10 @@ class SettingsDialog(QDialog):
                  "Map Only": "The map without side panels; the Details panel opens in its own "
                              "window.",
                  "Troubleshooting": "The sidebar and the Details panel, on the Devices page.",
-                 "PA System": "The map in PA Mode, both networks shown."}
+                 "PA System": "The map in PA View, both networks shown."}
         self.workspace_note.setText(notes.get(name, "Your own workspace: its panels and their "
                                               "sizes, the page, the network shown, the "
-                                              "filters and PA Mode."))
+                                              "filters and PA View."))
         self.delete_workspace.setEnabled(name not in self.builtin_workspaces)
 
     def workspace_chosen(self):
@@ -839,7 +839,7 @@ class SettingsDialog(QDialog):
             self.log_limit.setValue(d["log_limit"])
         elif page == "Workspace":
             set_combo(self.workspace, "Default")
-        elif page == "PA Mode":
+        elif page == "PA View":
             self.color.restore()
         elif page == "Beta":
             self.beta.setChecked(d["beta"])

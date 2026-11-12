@@ -54,6 +54,16 @@ _NAMES = [
                  r"pc|workstation|thinkpad|surface|raspberrypi|raspberry)([^a-z]|$)"),
 ]
 
+# (role, Apple's model code or product name): Apple devices put their model code in mDNS TXT
+# records (AirPlay "am" / "model", _device-info "model"). HomePods, Apple TVs, iPhones and
+# iPads advertise the same services as Macs (_companion-link, _airplay), so the model decides.
+_APPLE_MODELS = [
+    ("Speaker", r"audioaccessory\d|homepod"),
+    ("TV / streaming", r"appletv\d|apple-?tv"),
+    ("Phone / tablet", r"(iphone|ipad|ipod|watch)\d+,\d+"),
+    ("Computer", r"(macbook\w*|macmini|macpro|imac\w*|mac)\d+,\d+"),
+]
+
 # (role, the mDNS service types that identify it)
 _SERVICES = [
     ("Printer", ("_ipp", "_ipps", "_printer", "_pdl-datastream", "_scanner", "_uscan")),
@@ -116,8 +126,8 @@ def classify(device, gateways=()):
     # also offer _smb), as does one that identifies a phone, tablet or computer: iPhones and
     # iPads advertise _companion-link, as Macs do, so their services alone would classify them
     # as computers; and Macs advertise AirPlay (_raop), which would classify them as speakers.
-    for role, pattern in _NAMES[:4] + [r for r in _NAMES
-                                       if r[0] in ("Phone / tablet", "Computer")]:
+    for role, pattern in _NAMES[:4] + _APPLE_MODELS + [
+            r for r in _NAMES if r[0] in ("Phone / tablet", "Computer")]:
         if re.search(pattern, names):
             return role
     for role, types in _SERVICES:

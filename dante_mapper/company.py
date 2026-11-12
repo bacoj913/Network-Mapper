@@ -8,13 +8,13 @@ company's settings for the whole application.
                 switches), as in Settings → Device Logins
     powersoft   the default Powersoft amplifier login
     vlans       labels for VLAN numbers ({"4000": "Management"}), under the user's own
-    color_code  the company's PA Mode settings (as exported from Settings → PA Mode)
+    color_code  the company's PA View settings (as exported from Settings → PA View)
 
 A company profile fills in what the user has not set: the user's own settings and logins come
 first. Its passwords are never shown in Settings, written to maps or exports, or logged.
 
 A plain naming profile (a file with only "shapes") is a company profile with naming only.
-The format is documented in docs/company-profiles.md; the builder is profilebuilder.py.
+The format is documented in docs/company-profiles.md; the Manager is profilemanager.py.
 """
 
 import json
@@ -161,7 +161,7 @@ def apply_options(options, profile):
 
 
 def summary(profile):
-    """What a company profile carries, in a line ("naming, 3 switch logins, SNMPv3, PA Mode");
+    """What a company profile carries, in a line ("naming, 3 switch logins, SNMPv3, PA View");
     no names or passwords."""
     if not profile:
         return ""
@@ -186,12 +186,12 @@ def summary(profile):
     if profile.get("vlans"):
         parts.append("VLAN labels")
     if profile.get("color_code"):
-        parts.append("PA Mode")
+        parts.append("PA View")
     return ", ".join(parts) or "empty"
 
 
 def template():
-    """A new, empty company profile (the builder starts from it)."""
+    """A new, empty company profile (the Manager starts from it)."""
     return {"company_profile": FORMAT, "name": "",
             "naming": None,
             "switches": {"read_community": "", "write_community": "",

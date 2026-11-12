@@ -509,7 +509,7 @@ def _try_sidebar(app, win, report):
 
 
 def _try_pa_view(app, win, report):
-    """View → PA Mode: the map laid out from FOH, each switch with its cable tape; off
+    """View → PA View: the map laid out from FOH, each switch with its cable tape; off
     again, the ordinary map."""
     win.act_pa.setChecked(True)
     win._redraw()
@@ -521,20 +521,20 @@ def _try_pa_view(app, win, report):
     report["pa_view"] = {"top": top, "tapes": tapes}
     problems = []
     if not any(tapes.values()):
-        problems.append("PA Mode: no switch has its color code: %s" % tapes)
+        problems.append("PA View: no switch has its color code: %s" % tapes)
     if top != "SW-FOH":
-        problems.append("PA Mode: %s at the top, not the FOH switch" % top)
+        problems.append("PA View: %s at the top, not the FOH switch" % top)
     from .. import layout as L
-    problems += ["PA Mode: %s" % p for p in L.check(lay)]
+    problems += ["PA View: %s" % p for p in L.check(lay)]
     # Every corner rounded alike (Settings → Map → Rounded line corners is on by default).
     square = L.square_corners(L.join_corners(lay.lines, win.view.map.corner_radius or 8))
     if square:
-        problems.append("PA Mode: square corners at %s" % square[:3])
+        problems.append("PA View: square corners at %s" % square[:3])
     win.act_pa.setChecked(False)
     win._redraw()
     app.processEvents()
     if any(h.pa for h in win.view.map.hubs.values()):
-        problems.append("PA Mode off: switches still drawn with the color code")
+        problems.append("PA View off: switches still drawn with the color code")
     return problems
 
 

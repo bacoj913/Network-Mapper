@@ -1,20 +1,21 @@
-"""The Company Profile Builder on its own: python -m dante_mapper.profilebuilder
+"""The Company Profile Manager on its own: python -m dante_mapper.profilemanager
 
 It writes a company profile (company.py) and saves it plain or locked with a vendor key. The
-same window opens from the application's File → Company Profile Builder…."""
+same window opens from the application's File → Company Profile Manager…."""
 
 import sys
 
 
 def main():
-    """Open the builder window and run until it closes. Returns the exit code."""
+    """Open the Manager window and run until it closes. Returns the exit code."""
     try:
         from PySide6.QtCore import QSettings
         from PySide6.QtWidgets import QApplication
     except ImportError as err:
-        print("The builder requires PySide6 (pip install -r requirements.txt): %s" % err)
+        print("The Company Profile Manager requires PySide6 (pip install -r "
+              "requirements.txt): %s" % err)
         return 2
-    from .gui import profilebuilder, theme
+    from .gui import profilemanager, theme
     from .gui.window import APP_NAME, CalmStyle
     app = QApplication.instance() or QApplication(sys.argv[:1])
     app.setApplicationName(APP_NAME)
@@ -25,7 +26,7 @@ def main():
     theme.set_mode(dark)
     app.setPalette(theme.palette(dark))
     app.setStyleSheet(theme.stylesheet({k: v.name() for k, v in theme.colors(dark).items()}))
-    window = profilebuilder.BuilderWindow(settings)
+    window = profilemanager.ManagerWindow(settings)
     window.show()
     return app.exec()
 

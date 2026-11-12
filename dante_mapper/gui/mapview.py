@@ -15,6 +15,7 @@ from . import theme
 from .widgets import Blinker, issue_lines
 
 GIGABIT = 1000
+LINE_WIDTH = 2.0  # px: every line on the map (links, rails, trunks)
 ZOOMED_OUT = 0.25  # below this scale (12 px names drawn 3 px high) names cannot be read:
 # draw the overview instead
 MIN_ZOOM, MAX_ZOOM = 0.03, 4.0
@@ -76,7 +77,7 @@ class HubItem(QGraphicsItem):
             if not hub.devices and used == 0:
                 self.subtitle = data.get("ip", "")
         self.gm = bool(data.get("gptp_grandmaster"))
-        # PA Mode: its color code {"tape": [colors], "side", "side_color", "text"}.
+        # PA View: its color code {"tape": [colors], "side", "side_color", "text"}.
         self.pa = None
         self.setToolTip(self._tooltip(data))
         self.setAcceptHoverEvents(True)
@@ -297,7 +298,7 @@ class RowItem(QGraphicsItem):
         self.control = False  # on a control / management VLAN (its CTL tag)
         self.vlan_tag = None  # (VLAN number, color, label): a colored VLAN's own tag
         self.cable = None  # cable_text(...), when Cable Lengths is on
-        # PA Mode: {"tape": [colors], "label", "hand", "spare_color"} (an
+        # PA View: {"tape": [colors], "label", "hand", "spare_color"} (an
         # amplifier's cable colors and fanout label, either may be missing); None otherwise.
         self.pa = None
         self.setZValue(3)
@@ -459,7 +460,7 @@ class RowItem(QGraphicsItem):
             p.fillRect(r.adjusted(1, 0, -1, 0), c["row_related"])
         elif self.hover:
             p.fillRect(r.adjusted(1, 0, -1, 0), c["row_hover"])
-        # Kind stripe; in PA Mode, a wider one down the row's edge: an amplifier's
+        # Kind stripe; in PA View, a wider one down the row's edge: an amplifier's
         # cable colors (split top to bottom), else its kind's color (gray for an amplifier
         # with no cable colors).
         if self.pa is not None:
@@ -677,7 +678,7 @@ class MapScene(QGraphicsScene):
                    aspect=L.TARGET_ASPECT, moved=None, pa=None):
         """Redraw the whole map: lay it out for a window of shape `aspect` and add its lines,
         nodes, device rows and (with `show_labels`) link labels. `moved`: {switch id: (dx, dy)},
-        the switches dragged on the map (layout.apply_moves). `pa`: PA Mode,
+        the switches dragged on the map (layout.apply_moves). `pa`: PA View,
         {"switches": {switch id: its color code}, "amps": {device id: its tape and label}}
         (see the window's _pa_codes); None for the ordinary map."""
         self.clear()
@@ -715,12 +716,11 @@ class MapScene(QGraphicsScene):
         drawn = L.join_corners(lay.lines, self.corner_radius)
         for line, shown in zip(lay.lines, drawn):
             path = self.line_path(shown["points"])
-            # One color for every line; two widths: the link into each switch, thicker, and the
-            # rails and trunks that lead to it.
-            color, width = colors["link"], 1.5
+            # One color and one width for every line, so that where a link turns into a rail
+            # the corner joins cleanly; a link under 1 Gb/s in the warning color.
+            color, width = colors["link"], LINE_WIDTH
             if line["kind"] == "link":
                 link = line.get("link") or {}
-                color, width = colors["link"], 2.2
                 if link.get("speed") and link["speed"] < GIGABIT:
                     color = colors["warning"]
             item = self.addPath(path, QPen(color, width, Qt.SolidLine, Qt.FlatCap, Qt.MiterJoin))
@@ -850,7 +850,7 @@ class MapScene(QGraphicsScene):
         self.preview_items = []
         for line in lines[len(self.line_items):]:
             item = self.addPath(self.line_path(line["points"]),
-                                QPen(self.colors["link"], 1.5, Qt.SolidLine, Qt.FlatCap,
+                                QPen(self.colors["link"], LINE_WIDTH, Qt.SolidLine, Qt.FlatCap,
                                      Qt.MiterJoin))
             item.setZValue(0)
             self.preview_items.append(item)

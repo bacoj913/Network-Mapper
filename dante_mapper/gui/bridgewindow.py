@@ -56,11 +56,11 @@ class BridgeWindow(QDialog):
         self.to_dante.setToolTip("In streams of %d channels" % B.config.CHANNELS_PER_STREAM)
         self.multicast.setToolTip("Address of the first AES67 stream (239.69.x.x)")
         form = QFormLayout()
-        form.addRow("Bridge name", self.name)
-        form.addRow("Sample rate", self.rate)
+        form.addRow("Bridge Name", self.name)
+        form.addRow("Sample Rate", self.rate)
         form.addRow("Dante → Milan", self.to_milan)
         form.addRow("Milan → Dante", self.to_dante)
-        form.addRow("AES67 multicast", self.multicast)
+        form.addRow("AES67 Multicast", self.multicast)
         for widget in (self.name, self.multicast):
             widget.editingFinished.connect(self._edited)
         for box in (self.to_milan, self.to_dante):

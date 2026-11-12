@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (QDialog, QDialogButtonBox, QHeaderView, QLabel, Q
 HEADERS = {
     "reserved_ranges": ["Name", "First", "Last"],
     "control_computer_nics": ["Use", "Address"],
-    "qos": ["Traffic", "DSCP class", "DSCP", "CoS", "Queue (of 4)", "Queue (of 8)"],
+    "qos": ["Traffic", "DSCP Class", "DSCP", "CoS", "Queue (of 4)", "Queue (of 8)"],
 }
 HIDDEN = "••••••"
 

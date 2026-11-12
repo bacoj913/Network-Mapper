@@ -663,9 +663,9 @@ class MainWindow(QMainWindow):
         self.act_find = a("Find Device…", self.find, QKeySequence.Find)
         self.act_zoom_in = a("Zoom In", lambda: self.view.zoom(1.25), QKeySequence.ZoomIn)
         self.act_zoom_out = a("Zoom Out", lambda: self.view.zoom(0.8), QKeySequence.ZoomOut)
-        # PA Mode: the map laid out as a PA seen from FOH, in the AV color code
+        # PA View: the map laid out as a PA seen from FOH, in the AV color code
         # (switches' cable tape and side tags; amplifiers' cable colors and fanout labels).
-        self.act_pa = a("PA Mode", self._redraw, "Ctrl+Shift+P", checkable=True,
+        self.act_pa = a("PA View", self._redraw, "Ctrl+Shift+P", checkable=True,
                         checked=self.settings.value("pa_view", False, type=bool))
         # Use Company Profile: the imported profile on or off, kept loaded (with its key).
         self.act_use_profile = a("Use Company Profile", self._use_profile_toggled,
@@ -674,8 +674,8 @@ class MainWindow(QMainWindow):
                                                              type=bool))
         self.act_import_profile = a("Import Company Profile…", self.import_profile)
         self.act_remove_profile = a("Remove Company Profile", self.remove_profile)
-        self.act_profile_builder = a("Company Profile Builder…", self.open_profile_builder)
-        self.profile_builder = None
+        self.act_profile_manager = a("Company Profile Manager…", self.open_profile_manager)
+        self.profile_manager = None
         self.load_naming_profile()
         # Audio Devices Only hides computers, printers, phones and the like (not network
         # equipment).
@@ -794,7 +794,7 @@ class MainWindow(QMainWindow):
         m.addSeparator()
         m.addAction(self.act_import_profile)
         m.addAction(self.act_remove_profile)
-        m.addAction(self.act_profile_builder)
+        m.addAction(self.act_profile_manager)
         m.addSeparator()
         export = m.addMenu("Export")
         for name in exports.TABLES:
@@ -1692,7 +1692,7 @@ class MainWindow(QMainWindow):
         if self.selected:
             self._highlight()
 
-    # -- PA Mode: the color code ------------------------------------------------------
+    # -- PA View: the color code ------------------------------------------------------
 
     def color_rules(self):
         """The color code's rules: the defaults, with what Settings has saved over them."""
@@ -1700,8 +1700,10 @@ class MainWindow(QMainWindow):
             saved = json.loads(self.settings.value("color_code", "") or "{}")
         except ValueError:
             saved = {}
-        company_code = (self.active_company() or {}).get("color_code")
-        return colorcode.merged(saved if isinstance(saved, dict) else {}, company_code)
+        company = self.active_company() or {}
+        rules = colorcode.merged(saved if isinstance(saved, dict) else {},
+                                 company.get("color_code"))
+        return colorcode.amp_zone_colors(rules, company.get("naming"))
 
     def active_company(self):
         """The company profile when it is imported and in use, else None."""
@@ -1743,14 +1745,14 @@ class MainWindow(QMainWindow):
         if self.company_data:
             profileview.ProfileContents(self.company_data, self).open()
 
-    def open_profile_builder(self):
-        """File → Company Profile Builder…: write and lock a company profile."""
-        from . import profilebuilder
-        if self.profile_builder is None:
-            self.profile_builder = profilebuilder.BuilderWindow(self.settings)
-        self.profile_builder.show()
-        self.profile_builder.raise_()
-        self.profile_builder.activateWindow()
+    def open_profile_manager(self):
+        """File → Company Profile Manager…: write and lock a company profile."""
+        from . import profilemanager
+        if self.profile_manager is None:
+            self.profile_manager = profilemanager.ManagerWindow(self.settings)
+        self.profile_manager.show()
+        self.profile_manager.raise_()
+        self.profile_manager.activateWindow()
 
     def import_profile(self):
         """File → Import Company Profile…: a company's naming convention, switch logins and
@@ -1810,7 +1812,7 @@ class MainWindow(QMainWindow):
         return saved
 
     def _pa_codes(self):
-        """PA Mode's color code for the map: {"switches": {switch id: {"tape":
+        """PA View's color code for the map: {"switches": {switch id: {"tape":
         [colors], "side", "side_color", "text"}}, "amps": {device id: {"tape", "label",
         "hand", "spare_color"}}}, the colors as drawn (hex). An amplifier's comes from the
         colors set by hand, else its name read with the naming profile."""
@@ -3945,7 +3947,7 @@ class MainWindow(QMainWindow):
                 space["use_naming_profile"] != self.act_use_profile.isChecked():
             self.act_use_profile.setChecked(space["use_naming_profile"])
             self._use_profile_toggled()
-        # PA Mode: as the workspace says (the built-in ones without it: off).
+        # PA View: as the workspace says (the built-in ones without it: off).
         if bool(space.get("pa_view")) != self.act_pa.isChecked():
             self.act_pa.setChecked(bool(space.get("pa_view")))
             if self.model:

@@ -40,10 +40,10 @@
       "justMyCode": true
     },
     {
-      "name": "Company Profile Builder",
+      "name": "Company Profile Manager",
       "type": "debugpy",
       "request": "launch",
-      "module": "dante_mapper.profilebuilder",
+      "module": "dante_mapper.profilemanager",
       "cwd": "${workspaceFolder}",
       "justMyCode": true
     },

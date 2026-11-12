@@ -4,7 +4,7 @@ opens only with the key.
 
     python -m dante_mapper.profilelock lock company.json company.nmprofile
 
-asks for the key twice and writes the locked file (the Company Profile Builder's Save
+asks for the key twice and writes the locked file (the Company Profile Manager's Save
 Locked… does the same). In the application, File → Import Company Profile… asks for the key
 once; the profile and its key are then kept in that computer's settings.
 

@@ -206,7 +206,7 @@ Details**, or the Map Only workspace), the selection is shown in a small Details
 ### Menus
 
 - **File**: new offline design, open and save maps, Save / Load Routing, Import / Remove
-  Company Profile, Company Profile Builder, Export.
+  Company Profile, Company Profile Manager, Export.
 - **Edit**: undo, copy, Find, Rename Device, Add Virtual Device, Clear Log.
 - **Scan**: Rescan, Work Offline, Settings, Flash Front Panel, Scan Log (the scanner's own
   messages) and, on a Mac, Set Up / Remove Milan / AVB Access.
@@ -233,7 +233,7 @@ Details**, or the Map Only workspace), the selection is shown in a small Details
 - **Audio Devices Only** (toolbar, View menu, ⇧⌘A (macOS) / Ctrl+Shift+A (Windows)) shows only
   the audio devices and the network's own equipment (routers, access points, switches). It
   hides computers, printers, phones and other devices on the map, in Devices and in Find.
-- **PA Mode** (toolbar, View menu, ⇧⌘P (macOS) / Ctrl+Shift+P (Windows)) lays the map out as a
+- **PA View** (toolbar, View menu, ⇧⌘P (macOS) / Ctrl+Shift+P (Windows)) lays the map out as a
   PA seen from FOH, in the AV industry color code. FOH or the drive rack is at the top, stage
   right on the left and stage left on the right. An amp rack fed across the stage sits beside
   the rack that feeds it. Each switch header shows its cable tape and side tag. The first color
@@ -247,10 +247,10 @@ Details**, or the Map Only workspace), the selection is shown in a small Details
   under its secondary switch too, and one missing from the secondary network is shown there
   grayed, marked *missing*. Other devices keep their usual rows.
 - **Company profiles, locked with a vendor key**: one file with a company's naming
-  convention, switch logins (SNMP communities, SNMPv3 users), device logins and PA Mode
+  convention, switch logins (SNMP communities, SNMPv3 users), device logins and PA View
   settings. It fills in what the user has not set; the user's own settings come first. A
-  company writes it with the **Company Profile Builder** (**File → Company Profile
-  Builder…**, or `python -m dante_mapper.profilebuilder`) and locks it with a vendor key, so
+  company writes it with the **Company Profile Manager** (**File → Company Profile
+  Manager…**, or `python -m dante_mapper.profilemanager`) and locks it with a vendor key, so
   that the file reveals nothing and opens only with the key (AES-256-GCM). **File → Import
   Company Profile…** asks for the key once; the profile and key are then kept in that
   computer's settings. **View → Use Company Profile** turns it off and on without forgetting
@@ -283,20 +283,21 @@ The **Workspace** menu (or **Settings → Workspace**) offers the following:
 - **Default**: both side panels.
 - **Map Only**: no side panels.
 - **Troubleshooting**: both panels, on the Devices page.
-- **PA System**: both panels, the map in PA Mode, both networks shown.
+- **PA System**: both panels, the map in PA View, both networks shown.
 - **Your own**: **Save Workspace…** stores which panels are shown and their sizes, the page,
-  Primary / Secondary / Both, the filters, PA Mode and whether the company
+  Primary / Secondary / Both, the filters, PA View and whether the company
   profile is used.
 
-**Settings → PA Mode** holds the PA Mode settings: on or off, its style
+**Settings → PA View** holds the PA View settings: on or off, its style
 (cable tape, or split header), each class's color (primary, secondary, stage left, stage
-right, spares, amplifiers with no cable color), the second colors in signal-path order, the
-zones, what L and R in names mean, second colors set by hand for particular switches (for
-example, a delay rack), the amplifier rows (the "Boxes not set" placeholder, listing devices under their
+right, spares, amplifiers with no cable color), what L and R in names mean, the **Secondary
+Colors** of switches (**By Switch**, set by hand for a switch such as a delay rack; else **By
+Switch Zone**, Z1 to Z8 or a compass point in its name, optionally the company profile's amp
+zone colors; else **By Order From FOH**), the amplifier rows (the "Boxes not set" placeholder, listing devices under their
 secondary switch too), the palette, and Import… / Export… of the whole color code. A company
-profile's PA Mode settings sit under these. The company profile (with its naming convention)
+profile's PA View settings sit under these. The company profile (with its naming convention)
 is in **Settings → General**; it and its vendor key belong to the computer. Saved workspaces
-keep whether PA Mode is on and the profile is used.
+keep whether PA View is on and the profile is used.
 
 The Details panel opens automatically when you select an item.
 
@@ -719,11 +720,11 @@ page for each area:
 
 | Page | What it sets |
 |---|---|
-| **General** | The action taken when the application opens (scan, open the last map, or start a new offline design); starting with default settings each time; automatic rescanning (never, or every 30 s to 15 min); the company profile (use, import, remove, **Show Contents…**, builder) |
+| **General** | The action taken when the application opens (scan, open the last map, or start a new offline design); starting with default settings each time; automatic rescanning (never, or every 30 s to 15 min); the company profile (use, import, remove, **Show Contents…**, **Profile Manager…**) |
 | **Appearance** | Dark theme, Vibrant colors, Color-blind mode, text size, flashing lights on or off, tooltip delay |
 | **Workspace** | Select a workspace, save the current layout as a workspace, delete your own workspaces |
 | **Map** | Link labels, Audio Devices Only, the network shown, card width |
-| **PA Mode** | On or off, its style, the color of each class, signal-path and zone colors, switches' second colors, amplifier rows, the palette |
+| **PA View** | On or off, its style, the color of each class, L and R in names, switches' secondary colors (by switch, by switch zone, by order from FOH), amplifier rows, the palette |
 | **Scan** | The network card (every card, **every card except Wi-Fi**, or one card; with one card chosen, devices seen through other cards are left out) and the secondary network's card; the listening duration; AVB / Milan; probing every address on the subnet; querying Powersoft amplifiers for their on or standby state (read only); **Remove devices that do not answer on Rescan** (off by default: a Rescan pings the devices known only from this computer's ARP cache, which keeps unplugged devices for minutes, and removes those that do not answer) |
 | **Switches** | **Find switches and other network equipment automatically** (on by default), the **Read community** used to find them, **Additional switches** for any switch that is not found automatically, **VLANs** (a label, color and usage note for each VLAN number, such as 4000 Management; the label is shown on the Switches page, Details and exports, the color on the Switches page and as a tag on each device's row on the map; the company profile's VLANs are listed in gray), the **SNMPv3** user (authentication and privacy), and **SSH / Telnet**: read a switch that does not answer SNMP over its command line (on by default), **Also try Telnet** (off by default), and the switch **User** and **Password** |
 | **Device Logins** | The user and password for Powersoft amplifiers; logins for specific devices (by name or IP address): Powersoft, Switch (SNMPv2c), Switch (SNMPv3), Switch (SSH / Telnet) |
@@ -884,7 +885,7 @@ for handover or to keep with a show file:
 | Zoom to Fit | ⌘0 | Ctrl+0 |
 | Zoom in / out | ⌘+ / ⌘− | Ctrl++ / Ctrl+− |
 | Audio Devices Only | ⇧⌘A | Ctrl+Shift+A |
-| PA Mode | ⇧⌘P | Ctrl+Shift+P |
+| PA View | ⇧⌘P | Ctrl+Shift+P |
 | ISP node | ⇧⌘I | Ctrl+Shift+I |
 | Sidebar | ⌃⌘S | Ctrl+Alt+S |
 | Errors window | ⇧⌘E | Ctrl+Shift+E |

@@ -6,10 +6,10 @@ A company profile is one file that sets up Network Mapper for a company's staff:
 - the **switch logins**: SNMP read and write communities, the SNMPv3 user, switches to read,
 - **logins for particular devices**: Powersoft amplifiers, SNMPv2c and SNMPv3 switches,
 - the default **Powersoft login**,
-- the company's **PA Mode** settings (colors, zones, PA Mode options).
+- the company's **PA View** settings (colors, zones, PA View options).
 
 Network Mapper ships with no profile. A company writes its profile with the Company Profile
-Builder, locks it with a vendor key, and gives the locked file and the key to its staff.
+Manager, locks it with a vendor key, and gives the locked file and the key to its staff.
 
 ## Using a profile
 
@@ -30,7 +30,7 @@ What the profile fills in, when it is in use:
 | Powersoft login | Settings → Device Logins still has the default login |
 | Additional switches | Always, added to the user's list |
 | Per-device logins | Always, after the user's own (a user's login for the same device wins) |
-| PA Mode | Always, under the user's own PA Mode settings |
+| PA View | Always, under the user's own PA View settings |
 
 The profile's passwords are not shown in Settings, and are not written to maps, exports or
 the Log. A map keeps only the SNMPv3 user name a switch was read with.
@@ -38,22 +38,25 @@ the Log. A map keeps only the SNMPv3 user name a switch was read with.
 A plain naming profile (from earlier versions) is still accepted: it is a company profile with
 naming only.
 
-## The Company Profile Builder
+## The Company Profile Manager
 
-Open it with **File → Company Profile Builder…**, **Settings → General → Profile Builder…**,
-the VS Code launch entry "Company Profile Builder", or:
+Open it with **File → Company Profile Manager…**, **Settings → General → Profile Manager…**,
+the VS Code launch entry "Company Profile Manager", or:
 
 ```
-python -m dante_mapper.profilebuilder
+python -m dante_mapper.profilemanager
 ```
 
-| Tab | What it holds |
+Its pages are laid out as in Settings, and each setting that is also in Settings looks the same.
+Everything is saved in the one profile file.
+
+| Page | What it holds |
 |---|---|
-| Company | The profile's name, what it contains, and any problems |
-| Naming | Name shapes (pattern, label, cable colors, spare), zones and their added colors, side codes, how L and R are read, the box join, and a test field: enter an amplifier name to see its label, cable colors, side and zone |
-| Switches | Read and write communities, additional switches, the SNMPv3 user (authentication and privacy protocols and passwords), switch logins for SSH / Telnet |
-| Logins | The default Powersoft login, and logins for particular devices (by name or IP address) |
-| PA Mode | Take this computer's PA Mode settings, import a color code exported from Settings → PA Mode, or clear it |
+| General | The profile's name, what it contains, and any problems |
+| PA View | The color code, with the same controls as **Settings → PA View** (classes, L and R in Names, Secondary Colors by order from FOH, by switch zone and by switch, amp rows, palette; **Use This Computer's Settings**, **Restore Defaults**); and the naming convention: name shapes (pattern, label, cable colors, spare), amp zones (code, name, secondary color), side codes, box join, and a test: enter an amplifier name to see its label, cable colors, side and zone |
+| Switches | Read community, additional switches, VLANs (label, color, usage), the SNMPv3 user, switch logins for SSH / Telnet |
+| Device Logins | The default Powersoft login, and logins for particular devices (by name or IP address) |
+| Beta | The write community, for cable tests |
 
 **Save…** writes plain JSON, to keep and edit. Keep it private: it holds passwords.
 **Save Locked…** asks for the vendor key twice (or once, from a key file chosen with **Choose
@@ -108,7 +111,7 @@ complete, made-up example:
 | `logins` | `device` (name or IP address), `kind` (`powersoft`, `snmp`, `snmpv3`), `user`, `password`, and for `snmpv3` `priv_password`. An SNMPv3 login uses the protocols of `switches.snmp_v3` (SHA and AES-128 if none) |
 | `powersoft` | The default Powersoft amplifier login: `user`, `password` |
 | `vlans` | Labels for VLAN numbers: `{"4000": "Management", "10": "Dante Primary"}`, or objects with a color and usage note: `{"1301": {"label": "Program", "color": "#8B5A2B", "usage": "Main protocol of the gig"}}`. Colors and usage in `standards.vlans` (`vlan`, `label`, `color`, `usage`) are used too. A user's own entries (Settings → Switches → VLANs) come first |
-| `color_code` | PA Mode settings, as written by Settings → PA Mode → Export… |
+| `color_code` | PA View settings, as written by Settings → PA View → Export… |
 | `standards` | The company's network standards, for reference: any sections (a subnet plan, reserved address ranges, VLAN colors, QoS, SFP rules, syslog servers). Lists of objects are shown as tables, lists of rows as tables with no header names, objects as two columns. **Settings → General → Company Profile → Show Contents…** shows them, with every other part of the profile; a value named `password` is never shown |
 
 Keep company profiles out of any shared repository. A folder named `private` in the Network

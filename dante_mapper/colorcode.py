@@ -17,10 +17,10 @@ round, a zone or compass direction, colored in resistor order going clockwise.
 
 Amplifiers get a side, the colors of the cable they feed, and a label for its fanout
 ("BRN 1&2"). These come from a naming profile: a file your company keeps and imports in
-Settings → PA Mode, which says how its amplifier names read (which parts are the zone, the
+Settings → PA View, which says how its amplifier names read (which parts are the zone, the
 side, the cable and the boxes, and what color each zone adds). The app ships with no profile
 and knows no company's convention; without one, amplifiers' colors and labels are set by
-hand. Every color can be changed in Settings → PA Mode; these are the defaults.
+hand. Every color can be changed in Settings → PA View; these are the defaults.
 """
 
 import re
@@ -55,6 +55,9 @@ DEFAULTS = {
     "stage_right": "red",
     # Zones and compass points, clockwise from zone 1 / north: the resistor code from 1.
     "zones": ["brown", "red", "orange", "yellow", "green", "blue", "violet", "gray"],
+    # True: the switch zones take the amp zones' secondary colors (the naming convention's
+    # zone_colors), in order: the first amp zone's color for Z1, and so on.
+    "zones_from_amps": False,
     # Spare and hot-spare amplifiers (a naming profile says which names are spares).
     "spare": "pink",
     # "L" and "R" in a name are the audience's left and right (as in "Main L"): L is
@@ -62,7 +65,7 @@ DEFAULTS = {
     "left_right": "audience",
     # Second colors set by hand, by switch name: {"DELAY-RACK-PRI": "green"} ("" for none).
     "switch_colors": {},
-    # PA Mode: the stripe of an amplifier with no cable colors; a "Boxes not set"
+    # PA View: the stripe of an amplifier with no cable colors; a "Boxes not set"
     # place for its label; and, with both networks shown, each device listed under its
     # secondary switch too (grayed there, as missing, when it is not on that network).
     "no_tape": "gray",
@@ -299,9 +302,22 @@ def canonical(value):
 
 
 def hex_of(name, rules=DEFAULTS):
-    """The color drawn for a color name (the palette in Settings → PA Mode)."""
+    """The color drawn for a color name (the palette in Settings → PA View)."""
     name = canonical(name)
     return (rules.get("palette") or PALETTE).get(name) or PALETTE.get(name) or "#888888"
+
+
+def amp_zone_colors(rules, profile):
+    """The rules with the switch zones' colors taken from the amp zones (a naming profile's
+    zone_colors, in its zones' order) when rules["zones_from_amps"] is set; unchanged
+    otherwise. Switch zones beyond the amp zones keep their own colors."""
+    if not rules.get("zones_from_amps") or not profile:
+        return rules
+    colors = [c for c in (profile.get("zone_colors", {}).get(code)
+                          for code in profile.get("zones", {})) if c]
+    rules = dict(rules)
+    rules["zones"] = (colors + list(rules["zones"])[len(colors):])[:len(rules["zones"])]
+    return rules
 
 
 def merged(saved, base=None):

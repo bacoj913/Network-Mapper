@@ -1,9 +1,13 @@
-"""Settings → PA Mode: the PA layout and the AV color code it uses, set like a
+"""Settings → PA View: the PA layout and the AV color code it uses, set like a
 Vectorworks class list. Each class (primary network, secondary network, stage left, stage right,
-spares) has a color, chosen from the palette; then the second colors in signal-path order,
-the zones clockwise, which switches have a second color set by hand, what L and R in names
-mean, and what each color name looks like on screen. Export / Import share a color code between
-computers. The naming convention comes from the company profile (Settings → General).
+spares) has a color, chosen from the palette. A switch's secondary color comes from, in order:
+the switch itself (By Switch), its zone (By Switch Zone: Z1-Z8 or a compass point in its name,
+or the amp zones' colors), or its place from FOH (By Order From FOH). Also: what L and R in
+names mean, and what each color name looks like on screen. Export / Import share a color code
+between computers. The naming convention comes from the company profile (Settings → General).
+
+The Company Profile Manager shows the same page (profile=True), without what belongs to one
+computer: the View, the cable tapes set by hand, Import / Export.
 
 The color code is kept as JSON in the settings ("color_code"), over colorcode.DEFAULTS.
 """
@@ -21,12 +25,12 @@ STYLES = (("tape", "Cable tape"), ("split", "Split header"))
 LEFT_RIGHT = (("audience", "House left / right (L = stage right)"),
               ("stage", "Stage left / right (L = stage left)"))
 # (rules key, class, matched in names)
-CLASSES = (("primary", "Primary network", "Switch network, or PRI"),
-           ("secondary", "Secondary network", "Switch network, or SEC"),
-           ("stage_left", "SL amp racks", "SL + AMP or RACK"),
-           ("stage_right", "SR amp racks", "SR + AMP or RACK"),
+CLASSES = (("primary", "Primary Network", "Switch network, or PRI"),
+           ("secondary", "Secondary Network", "Switch network, or SEC"),
+           ("stage_left", "SL Amp Racks", "SL + AMP or RACK"),
+           ("stage_right", "SR Amp Racks", "SR + AMP or RACK"),
            ("spare", "Spares", "Naming profile"),
-           ("no_tape", "No cable color", "Amps not in profile or set manually"))
+           ("no_tape", "No Cable Color", "Amps not in profile or set manually"))
 ZONE_NAMES = ("Z1 · N", "Z2 · NE", "Z3 · E", "Z4 · SE", "Z5 · S", "Z6 · SW", "Z7 · W", "Z8 · NW")
 
 
@@ -38,11 +42,11 @@ def _swatch(hex_color, size=14):
 
 
 class ColorCodePage:
-    """The PA Mode page's controls, built into a Settings form (see SettingsDialog)."""
+    """The PA View page's controls, built into a Settings form (see SettingsDialog)."""
 
-    def __init__(self, dialog, form, saved, prefs):
+    def __init__(self, dialog, form, saved, prefs, profile=False):
         """Build the page into `form`. `saved`: the color code as stored (JSON text, or
-        ""); `prefs`: Settings' values (PA Mode)."""
+        ""); `prefs`: Settings' values (PA View); `profile`: in the Company Profile Manager."""
         from .settingsdialog import _heading, _note
         self.dialog = dialog
         try:
@@ -53,11 +57,12 @@ class ColorCodePage:
         self.style = stored.get("style", "tape") if isinstance(stored, dict) else "tape"
         self.combos = []  # every color pop-up menu, refilled when the palette changes
 
-        self.pa_view = QCheckBox("Use PA Mode")
+        self.pa_view = QCheckBox("Use PA View")
         self.pa_view.setStatusTip("View menu, ⇧⌘P")
         self.pa_view.setToolTip("Map laid out from FOH, in the AV color code")
         self.pa_view.setChecked(bool(prefs.get("pa_view")))
-        form.addRow("View", self.pa_view)
+        if not profile:
+            form.addRow("View", self.pa_view)
         self.style_box = QComboBox()
         for key, text in STYLES:
             self.style_box.addItem(text, key)
@@ -67,7 +72,7 @@ class ColorCodePage:
         # The classes, like a Vectorworks class list.
         form.addRow(_heading("Classes"))
         self.table = QTableWidget(len(CLASSES), 3)
-        self.table.setHorizontalHeaderLabels(["Class", "Color", "Name match"])
+        self.table.setHorizontalHeaderLabels(["Class", "Color", "Name Match"])
         self.table.verticalHeader().hide()
         self.table.setEditTriggers(QTableWidget.NoEditTriggers)
         self.table.setSelectionMode(QTableWidget.NoSelection)
@@ -88,28 +93,38 @@ class ColorCodePage:
         self.table.setFixedHeight(self.table.horizontalHeader().height() + 4 +
                                   sum(self.table.rowHeight(r) for r in range(len(CLASSES))))
         form.addRow(self.table)
-
-        # The second colors in signal-path order, and the zones clockwise.
-        self.sequence = [self._color_box(c) for c in self.rules["sequence"]]
-        form.addRow("Signal-path order", self._grid(
-            self.sequence, [str(i + 1) for i in range(len(self.sequence))], columns=3))
-        form.addRow("", _note("Second color for switches that are not SL / SR amp racks or "
-                              "zones, in order from FOH. The first switch has none."))
-        self.zones = [self._color_box(c) for c in self.rules["zones"]]
-        form.addRow("Zones (clockwise)", self._grid(
-            self.zones, ZONE_NAMES, columns=3))
         self.left_right = QComboBox()
         for key, text in LEFT_RIGHT:
             self.left_right.addItem(text, key)
         self.left_right.setCurrentIndex(max(0, self.left_right.findData(
             self.rules["left_right"])))
-        form.addRow("L and R in names", self.left_right)
-        form.addRow("", _note("Zone 1 / north at the top, then clockwise."))
+        form.addRow("L and R in Names", self.left_right)
 
-        # Second colors set by hand, switch by switch (a delay rack, say).
-        form.addRow(_heading("Switch Second Colors"))
+        # A switch's secondary color: by switch, else by zone, else by its order from FOH.
+        form.addRow(_heading("Secondary Colors"))
+        form.addRow("", _note("A switch's second color: set by switch first, then by its zone, "
+                              "then by its order from FOH. SL / SR amp racks use their class "
+                              "color."))
+        self.sequence = [self._color_box(c) for c in self.rules["sequence"]]
+        form.addRow("By Order From FOH", self._grid(
+            self.sequence, [str(i + 1) for i in range(len(self.sequence))], columns=3))
+        form.addRow("", _note("The first switch from FOH has none."))
+        self.zones = [self._color_box(c) for c in self.rules["zones"]]
+        form.addRow("By Switch Zone", self._grid(
+            self.zones, ZONE_NAMES, columns=3))
+        self.zones_from_amps = QCheckBox("Use amp zone colors")
+        self.zones_from_amps.setToolTip("Z1 takes the first amp zone's secondary color, Z2 the "
+                                        "second, and so on (company profile naming convention)")
+        self.zones_from_amps.setChecked(bool(self.rules.get("zones_from_amps")))
+        self.zones_from_amps.toggled.connect(self._zones_toggled)
+        form.addRow("", self.zones_from_amps)
+        form.addRow("", _note("A zone in the switch name: Z1 to Z8, or N, NE, E … NW. "
+                              "Zone 1 / north first, then clockwise."))
+        self._zones_toggled()
+
+        # Secondary colors set by hand, switch by switch (a delay rack, say).
         self.by_hand = QTableWidget(0, 2)
-        self.by_hand.setHorizontalHeaderLabels(["Switch", "Second color"])
+        self.by_hand.setHorizontalHeaderLabels(["Switch", "Secondary Color"])
         self.by_hand.verticalHeader().hide()
         self.by_hand.setEditTriggers(QTableWidget.NoEditTriggers)
         self.by_hand.horizontalHeader().setSectionResizeMode(0, QHeaderView.Stretch)
@@ -118,14 +133,13 @@ class ColorCodePage:
         self.by_hand.setFixedHeight(130)
         for name, color in sorted(self.rules["switch_colors"].items()):
             self._add_switch_row(name, color)
-        form.addRow(self.by_hand)
+        form.addRow("By Switch", self.by_hand)
         add = QPushButton("Add Switch…")
         add.clicked.connect(self._add_switch)
         remove = QPushButton("Remove")
         remove.clicked.connect(lambda: self.by_hand.removeRow(self.by_hand.currentRow()))
         form.addRow("", self._row(add, remove))
-        form.addRow("", _note("Overrides the rules above for that switch. None: network color "
-                              "only."))
+        form.addRow("", _note("None: network color only."))
 
         # Amplifier rows.
         form.addRow(_heading("Amp Rows"))
@@ -136,18 +150,19 @@ class ColorCodePage:
         self.secondary_rows.setToolTip("Both networks shown. Devices missing from the secondary "
                                        "network are dimmed.")
         self.secondary_rows.setChecked(bool(self.rules["secondary_rows"]))
-        form.addRow("Both networks", self.secondary_rows)
+        form.addRow("Both Networks", self.secondary_rows)
         self.tapes_note = _note("")
-        form.addRow("Set manually", self.tapes_note)
         self.clear_tapes = QPushButton("Clear All…")
         self.clear_tapes.clicked.connect(self._clear_tapes)
-        form.addRow("", self._row(self.clear_tapes))
-        self._show_tapes()
+        if not profile:
+            form.addRow("Set Manually", self.tapes_note)
+            form.addRow("", self._row(self.clear_tapes))
+            self._show_tapes()
 
-        # The naming convention: part of the company profile.
-        form.addRow(_heading("Naming"))
-        form.addRow("", _note("Amp names are read with the company profile's naming "
-                              "convention (Settings → General → Company Profile)."))
+            # The naming convention: part of the company profile.
+            form.addRow(_heading("Naming"))
+            form.addRow("", _note("Amp names are read with the company profile's naming "
+                                  "convention (Settings → General → Company Profile)."))
 
         # The palette: what each color name looks like on screen.
         form.addRow(_heading("Palette"))
@@ -160,12 +175,14 @@ class ColorCodePage:
             buttons.append(button)
         form.addRow("", self._grid(buttons, None, columns=4))
         self._show_palette()
+        if profile:
+            return
 
         export = QPushButton("Export…")
         export.clicked.connect(self._export)
         imported = QPushButton("Import…")
         imported.clicked.connect(self._import)
-        form.addRow("Color code", self._row(imported, export))
+        form.addRow("Color Code", self._row(imported, export))
         form.addRow("", _note("Import / Export copy the color code between computers. Restore "
                               "Defaults resets this page to the AV industry color code."))
 
@@ -299,8 +316,14 @@ class ColorCodePage:
                                   for r in range(self.by_hand.rowCount())},
                    style=self.style_box.currentData(),
                    placeholder=self.placeholder.isChecked(),
-                   secondary_rows=self.secondary_rows.isChecked())
+                   secondary_rows=self.secondary_rows.isChecked(),
+                   zones_from_amps=self.zones_from_amps.isChecked())
         return out
+
+    def _zones_toggled(self):
+        """With the amp zones' colors in use, the switch zones' own menus are not."""
+        for box in self.zones:
+            box.setEnabled(not self.zones_from_amps.isChecked())
 
     def load(self, code):
         """Show a color code (from Import… or Restore Defaults) on the page."""
@@ -317,6 +340,7 @@ class ColorCodePage:
             self.rules["left_right"])))
         self.placeholder.setChecked(bool(self.rules["placeholder"]))
         self.secondary_rows.setChecked(bool(self.rules["secondary_rows"]))
+        self.zones_from_amps.setChecked(bool(self.rules.get("zones_from_amps")))
         self.by_hand.setRowCount(0)
         self.combos = [b for b in self.combos if b in self.class_boxes.values() or
                        b in self.sequence or b in self.zones]

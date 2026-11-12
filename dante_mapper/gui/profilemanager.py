@@ -1,38 +1,43 @@
-"""The Company Profile Builder: a window for writing a company profile (company.py) and saving it,
-plain or locked with a vendor key (profilelock.py).
+"""The Company Profile Manager: a window for writing a company profile (company.py) and saving
+it, plain or locked with a vendor key (profilelock.py). Its pages are laid out as Settings' are,
+and each setting that is also in Settings looks the same here:
 
-    Company   the profile's name, and what it carries
-    Naming    the amplifier naming convention: name shapes, zones, side codes, with a test
-    Switches  SNMP communities, the SNMPv3 user and switches to read
-    Logins    the default Powersoft login and logins for particular devices
-    PA Mode   the company's PA Mode settings, taken from this computer or a file
+    General        the profile's name, what it carries, and its problems
+    PA View        the color code (the same controls as Settings → PA View) and the amplifier
+                   naming convention: name shapes, amp zones, side codes, with a test
+    Switches       read community, additional switches, VLANs, the SNMPv3 user, SSH / Telnet
+                   logins
+    Device Logins  the default Powersoft login and logins for particular devices
+    Beta           the write community (cable tests)
 
-Opened from File → Company Profile Builder…, or on its own:
-python -m dante_mapper.profilebuilder
+Everything is saved in the one profile file. Opened from File → Company Profile Manager…, or
+on its own: python -m dante_mapper.profilemanager
 """
 
 import json
 import os
 
-from PySide6.QtCore import Qt
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QFormLayout, QHBoxLayout,
-                               QHeaderView, QLabel, QLineEdit, QMainWindow,
-                               QMessageBox, QPlainTextEdit, QPushButton, QScrollArea,
-                               QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget)
+from PySide6.QtCore import QSize, Qt
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QFormLayout, QFrame,
+                               QHBoxLayout, QHeaderView, QLabel, QLineEdit, QListWidget,
+                               QMainWindow, QMessageBox, QPlainTextEdit, QPushButton,
+                               QScrollArea, QStackedWidget, QTableWidget, QTableWidgetItem,
+                               QVBoxLayout, QWidget)
 
 from .. import colorcode, company, logins as logins_module, profilelock, usm
-from . import keydialog
+from . import keydialog, switches as switches_page
+from .colorpage import ColorCodePage
 from .settingsdialog import _combo, _heading, _note
 
-SHAPE_COLUMNS = ("About", "Pattern", "Label", "Cable colors", "Spare")
-ZONE_COLUMNS = ("Code", "Name", "Added color")
+PAGES = ("General", "PA View", "Switches", "Device Logins", "Beta")
+SHAPE_COLUMNS = ("About", "Pattern", "Label", "Cable Colors", "Spare")
+ZONE_COLUMNS = ("Code", "Name", "Secondary Color")
 LOGIN_COLUMNS = ("Device", "Kind", "User", "Password", "Privacy")
-# The parts of a company profile that the builder's tabs show; any other part (the network
+VLAN_COLUMNS = ("VLAN", "Label", "Color", "Usage")
+# The parts of a company profile that the Manager's pages show; any other part (the network
 # standards) is kept as it was loaded.
 KNOWN_PARTS = ("company_profile", "name", "naming", "switches", "logins", "powersoft", "vlans",
                "color_code")
-LEFT_RIGHT = (("audience", "House left / right (L = stage right)"),
-              ("stage", "Stage left / right (L = stage left)"))
 COLORS = [""] + [c for c in colorcode.PALETTE]
 
 
@@ -66,38 +71,72 @@ def _buttons(*pairs):
     return row
 
 
-def _page(tabs, title):
-    """A scrolling tab with a form on it."""
-    body = QWidget()
-    form = QFormLayout(body)
-    form.setFieldGrowthPolicy(QFormLayout.AllNonFixedFieldsGrow)
-    scroll = QScrollArea()
-    scroll.setWidgetResizable(True)
-    scroll.setWidget(body)
-    tabs.addTab(scroll, title)
-    return form
+def code_changes(code):
+    """A color code with only what differs from the defaults (colorcode.DEFAULTS), and the
+    style when it is not the default: what a company profile needs to carry."""
+    defaults = colorcode.merged({})
+    out = {}
+    for key, value in code.items():
+        if key == "style":
+            if value and value != "tape":
+                out[key] = value
+        elif key == "palette":
+            changed = {k: v for k, v in value.items() if defaults["palette"].get(k) != v}
+            if changed:
+                out[key] = changed
+        elif key in defaults and value != defaults[key]:
+            out[key] = value
+    return out
 
 
-class BuilderWindow(QMainWindow):
-    """The builder. `settings`: the application's QSettings, for its PA Mode settings."""
+class ManagerWindow(QMainWindow):
+    """The Manager. `settings`: the application's QSettings, for its PA View settings."""
 
     def __init__(self, settings=None, parent=None):
         super().__init__(parent)
         self.settings = settings
         self.path = None
-        self.color_code = {}
-        self.setWindowTitle("Company Profile Builder")
-        self.resize(820, 680)
-        tabs = QTabWidget()
-        self._company(_page(tabs, "Company"))
-        self._naming(_page(tabs, "Naming"))
-        self._switches(_page(tabs, "Switches"))
-        self._logins(_page(tabs, "Logins"))
-        self._pa_mode(_page(tabs, "PA Mode"))
-        self.tabs = tabs
+        self.kept = {}
+        self.setWindowTitle("Company Profile Manager")
+        self.resize(900, 700)
+        self.list = QListWidget()
+        self.list.setObjectName("settingsList")
+        self.list.setFixedWidth(180)
+        self.stack = QStackedWidget()
+        builders = {"General": self._general, "PA View": self._pa_view,
+                    "Switches": self._switches, "Device Logins": self._logins,
+                    "Beta": self._beta}
+        for name in PAGES:  # (built as Settings builds its pages)
+            widget = QWidget()
+            outer = QVBoxLayout(widget)
+            outer.setContentsMargins(18, 14, 18, 14)
+            title = QLabel(name)
+            title.setObjectName("emptyTitle")
+            outer.addWidget(title)
+            outer.addSpacing(6)
+            form = QFormLayout()
+            form.setRowWrapPolicy(QFormLayout.DontWrapRows)
+            form.setFieldGrowthPolicy(QFormLayout.AllNonFixedFieldsGrow)
+            builders[name](form)
+            outer.addLayout(form)
+            outer.addStretch(1)
+            scroll = QScrollArea()
+            scroll.setWidgetResizable(True)
+            scroll.setFrameShape(QFrame.NoFrame)
+            scroll.setWidget(widget)
+            self.stack.addWidget(scroll)
+            self.list.addItem(name)
+            self.list.item(self.list.count() - 1).setSizeHint(QSize(0, 32))
+        self.list.currentRowChanged.connect(self.stack.setCurrentIndex)
+        self.list.setCurrentRow(0)
         central = QWidget()
         box = QVBoxLayout(central)
-        box.addWidget(tabs, 1)
+        body = QHBoxLayout()
+        body.setContentsMargins(0, 0, 0, 0)
+        body.setSpacing(0)
+        body.addWidget(self.list)
+        body.addWidget(self.stack, 1)
+        box.addLayout(body, 1)
         bottom = _buttons(("New", self.new), ("Open…", self.open_file), ("Save…", self.save),
                           ("Save Locked…", self.save_locked))
         self.status = QLabel("")
@@ -107,58 +146,72 @@ class BuilderWindow(QMainWindow):
         self.setCentralWidget(central)
         self.load(company.template())
 
+    def _main(self):
+        """The application's main window (for the PA View page's Add Switch…), or None."""
+        parent = self.parent()
+        return parent if parent is not None and hasattr(parent, "model") else None
+
     # --- pages ----------------------------------------------------------------------------
 
-    def _company(self, form):
+    def _general(self, form):
         self.name = QLineEdit()
         self.name.setPlaceholderText("Company name")
         form.addRow("Name", self.name)
-        form.addRow("", _note("A company profile holds the naming convention, switch logins and "
-                              "defaults for Network Mapper. Each user's own settings come "
-                              "first. Save Locked… encrypts the file with a vendor key "
-                              "(AES-256-GCM); the file then opens only with that key."))
+        form.addRow("", _note("A company profile holds the PA View color code and naming "
+                              "convention, switch logins and defaults for Network Mapper, in "
+                              "one file. Each user's own settings come first. Save Locked… "
+                              "encrypts the file with a vendor key (AES-256-GCM); the file "
+                              "then opens only with that key."))
         self.summary = _note("")
         form.addRow("Contains", self.summary)
         self.problems = _note("")
         form.addRow("Problems", self.problems)
 
-    def _naming(self, form):
+    def _pa_view(self, form):
+        # The color code: the same controls as Settings → PA View.
+        self.color = ColorCodePage(self, form, "", {}, profile=True)
+        form.addRow("", _buttons(("Use This Computer's Settings", self._pa_from_settings),
+                                 ("Restore Defaults", lambda: self.color.load({}))))
+        form.addRow("", _note("Each user's own PA View settings come first."))
+        self.color.left_right.currentIndexChanged.connect(self._test)
+
+        # The naming convention: how amplifier names are read.
+        form.addRow(_heading("Naming Convention"))
         self.use_naming = QCheckBox("Include a naming convention")
-        form.addRow("Naming", self.use_naming)
-        form.addRow(_heading("Name Shapes"))
-        form.addRow("", _note("Tried in order; the first that fits is used. Pattern: a regular "
-                              "expression with the named parts zone, side, cable and boxes. "
-                              "Label: for example {tape} {boxes}. Cable colors: for a shape "
-                              "with no cable number, for example brown, red."))
+        form.addRow("", self.use_naming)
+        form.addRow("", _note("Name shapes are tried in order; the first that fits is used. "
+                              "Pattern: a regular expression with the named parts zone, side, "
+                              "cable and boxes. Label: for example {tape} {boxes}. Cable "
+                              "colors: for a shape with no cable number, for example brown, "
+                              "red."))
         self.shapes = _table(SHAPE_COLUMNS)
         self.shapes.horizontalHeader().setSectionResizeMode(4, QHeaderView.ResizeToContents)
-        form.addRow(self.shapes)
-        form.addRow(_buttons(("Add Shape", lambda: self._add_shape({})),
-                             ("Remove", lambda: self._remove(self.shapes)),
-                             ("Move Up", lambda: self._move(self.shapes, -1)),
-                             ("Move Down", lambda: self._move(self.shapes, 1))))
-        form.addRow(_heading("Zones"))
+        form.addRow("Name Shapes", self.shapes)
+        form.addRow("", _buttons(("Add Shape", lambda: self._add_shape({})),
+                                 ("Remove", lambda: self._remove(self.shapes)),
+                                 ("Move Up", lambda: self._move(self.shapes, -1)),
+                                 ("Move Down", lambda: self._move(self.shapes, 1))))
         self.zones = _table(ZONE_COLUMNS, 120)
-        form.addRow(self.zones)
-        form.addRow(_buttons(("Add Zone", lambda: self._add_zone("", "", "")),
-                             ("Remove", lambda: self._remove(self.zones))))
-        form.addRow(_heading("Sides"))
+        form.addRow("Amp Zones", self.zones)
+        form.addRow("", _buttons(("Add Zone", lambda: self._add_zone("", "", "")),
+                                 ("Remove", lambda: self._remove(self.zones))))
+        form.addRow("", _note("Zone codes in amp names. Secondary color: the second color on "
+                              "the zone's cable tape. Use amp zone colors (above) gives the "
+                              "switch zones the same colors."))
         self.left = QLineEdit()
         self.left.setToolTip("Codes for left, separated by commas")
         self.right = QLineEdit()
         self.right.setToolTip("Codes for right, separated by commas")
-        form.addRow("Left codes", self.left)
-        form.addRow("Right codes", self.right)
-        self.left_right = _combo(LEFT_RIGHT, "audience")
-        form.addRow("L / R in names", self.left_right)
+        form.addRow("Left Codes", self.left)
+        form.addRow("Right Codes", self.right)
+        form.addRow("", _note("Read with L and R in Names, above."))
         self.join = QLineEdit()
         self.join.setMaximumWidth(60)
         self.join.setToolTip("Put between box numbers: with &, 3-4 is written 3&4")
-        form.addRow("Box join", self.join)
-        form.addRow(_heading("Test"))
+        form.addRow("Box Join", self.join)
         self.test_name = QLineEdit()
         self.test_name.setPlaceholderText("Amplifier name")
-        form.addRow("Name", self.test_name)
+        form.addRow("Test Name", self.test_name)
         self.test_result = _note("")
         form.addRow("Result", self.test_result)
         self.test_name.textChanged.connect(self._test)
@@ -166,22 +219,30 @@ class BuilderWindow(QMainWindow):
         self.zones.itemChanged.connect(self._test)
         for field in (self.left, self.right, self.join):
             field.textChanged.connect(self._test)
-        self.left_right.currentIndexChanged.connect(self._test)
         self.use_naming.toggled.connect(self._test)
 
     def _switches(self, form):
+        # In the order of Settings → Switches.
         self.read_community = QLineEdit()
         self.read_community.setPlaceholderText("Not set")
-        form.addRow("Read community", self.read_community)
-        self.write_community = QLineEdit()
-        self.write_community.setPlaceholderText("Not set")
-        self.write_community.setToolTip("For cable tests (Beta)")
-        form.addRow("Write community", self.write_community)
+        self.read_community.setToolTip("SNMPv2c read community")
+        form.addRow("Read Community", self.read_community)
         self.switch_list = QPlainTextEdit()
         self.switch_list.setPlaceholderText("One per line: 192.168.10.2 or "
                                             "192.168.10.2@community")
         self.switch_list.setFixedHeight(80)
-        form.addRow("Additional switches", self.switch_list)
+        form.addRow("Additional Switches", self.switch_list)
+
+        form.addRow(_heading("VLANs"))
+        self.vlans = _table(VLAN_COLUMNS, 140)
+        self.vlans.itemChanged.connect(self._vlan_color_changed)
+        form.addRow(self.vlans)
+        form.addRow("", _buttons(("Add VLAN", lambda: self._add_vlan("", {})),
+                                 ("Remove", lambda: self._remove(self.vlans))))
+        form.addRow("", _note("Labels for VLAN numbers (4000: Management, 10: Dante "
+                              "Primary). Color: a name or #RRGGBB. Each user's own come "
+                              "first."))
+
         form.addRow(_heading("SNMPv3"))
         self.v3_user = QLineEdit()
         self.v3_user.setPlaceholderText("Not used")
@@ -189,55 +250,48 @@ class BuilderWindow(QMainWindow):
         self.v3_auth = _combo([(k, k) for k in usm.AUTH] + [(None, "None")], "SHA")
         form.addRow("Authentication", self.v3_auth)
         self.v3_auth_password = _password()
-        form.addRow("Auth password", self.v3_auth_password)
+        form.addRow("Auth Password", self.v3_auth_password)
         self.v3_priv = _combo([(k, k) for k in usm.PRIV] + [(None, "None")], "AES-128")
         form.addRow("Privacy", self.v3_priv)
         self.v3_priv_password = _password()
         self.v3_priv_password.setPlaceholderText("Same as auth password")
-        form.addRow("Privacy password", self.v3_priv_password)
-        form.addRow("", _note("Used when the user has not set their own in Settings → "
-                              "Switches. Per-switch users: the Logins tab."))
+        form.addRow("Privacy Password", self.v3_priv_password)
+        form.addRow("", _note("Used when the user has not set their own. Per-switch users: "
+                              "Device Logins."))
+
         form.addRow(_heading("SSH / Telnet"))
         self.cli_logins = _table(("User", "Password"), 110)
         form.addRow(self.cli_logins)
-        form.addRow(_buttons(("Add Login", lambda: self._add_cli_login({})),
-                             ("Remove", lambda: self._remove(self.cli_logins))))
-        form.addRow("", _note("Logins for switches that do not answer SNMP, tried in order "
-                              "after the user's own. The factory login (admin, no password) "
-                              "is tried last."))
-        form.addRow(_heading("VLANs"))
-        self.vlans = _table(("VLAN", "Label"), 120)
-        form.addRow(self.vlans)
-        form.addRow(_buttons(("Add VLAN", lambda: self._add_vlan("", "")),
-                             ("Remove", lambda: self._remove(self.vlans))))
-        form.addRow("", _note("Labels for VLAN numbers, shown wherever a VLAN is. Each user's "
-                              "own labels come first."))
+        form.addRow("", _buttons(("Add Login", lambda: self._add_cli_login({})),
+                                 ("Remove", lambda: self._remove(self.cli_logins))))
+        form.addRow("", _note("For switches that do not answer SNMP, tried in order after the "
+                              "user's own. The factory login (admin, no password) is tried "
+                              "last."))
 
     def _logins(self, form):
+        form.addRow("", _note("Each login is sent only to its device."))
         self.ps_user = QLineEdit()
         self.ps_user.setPlaceholderText("Not set")
         self.ps_password = _password()
-        form.addRow("Powersoft user", self.ps_user)
-        form.addRow("Powersoft password", self.ps_password)
+        form.addRow("Powersoft User", self.ps_user)
+        form.addRow("Powersoft Password", self.ps_password)
         form.addRow(_heading("Per-Device Logins"))
         self.logins = _table(LOGIN_COLUMNS)
         self.logins.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeToContents)
         form.addRow(self.logins)
-        form.addRow(_buttons(("Add Login", lambda: self._add_login({})),
-                             ("Remove", lambda: self._remove(self.logins))))
+        form.addRow("", _buttons(("Add Login", lambda: self._add_login({})),
+                                 ("Remove", lambda: self._remove(self.logins))))
         form.addRow("", _note("Device: a name or IP address. Switch (SNMPv2c): user is the "
                               "read community, password the write community. Switch "
                               "(SNMPv3): user, auth password and privacy password, with the "
-                              "protocols on the Switches tab."))
+                              "protocols on the Switches page."))
 
-    def _pa_mode(self, form):
-        self.pa_summary = _note("")
-        form.addRow("PA Mode", self.pa_summary)
-        form.addRow("", _buttons(("Use This Computer's", self._pa_from_settings),
-                                 ("Import Color Code…", self._pa_from_file),
-                                 ("Clear", lambda: self._set_pa({}))))
-        form.addRow("", _note("The company's colors, zones and PA Mode options. Each "
-                              "user's own PA Mode settings come first."))
+    def _beta(self, form):
+        form.addRow(_heading("Cable Tests"))
+        self.write_community = QLineEdit()
+        self.write_community.setPlaceholderText("Not set")
+        self.write_community.setToolTip("SNMPv2c write community, for cable tests")
+        form.addRow("Write Community", self.write_community)
 
     # --- table rows -----------------------------------------------------------------------
 
@@ -261,22 +315,33 @@ class BuilderWindow(QMainWindow):
         self.zones.setItem(row, 1, QTableWidgetItem(name))
         box = QComboBox()
         for c in COLORS:
-            box.addItem(c or "None", c)
+            box.addItem(c.capitalize() if c else "None", c)
         box.setCurrentIndex(max(0, box.findData(colorcode.canonical(color or ""))))
         box.currentIndexChanged.connect(self._test)
         self.zones.setCellWidget(row, 2, box)
 
-    def _add_vlan(self, vid, label):
-        """A VLAN row. A VLAN with a color or usage note keeps them (they are edited in the
-        file), with its label in the table."""
+    def _add_vlan(self, vid, info):
+        """A VLAN row: number, label, color (shown in its cell) and usage."""
+        info = {"label": info} if isinstance(info, str) else dict(info or {})
+        self.vlans.blockSignals(True)
         row = self.vlans.rowCount()
         self.vlans.insertRow(row)
-        extra = dict(label) if isinstance(label, dict) else {}
-        number = QTableWidgetItem(str(vid))
-        number.setData(Qt.UserRole, extra)
-        self.vlans.setItem(row, 0, number)
-        self.vlans.setItem(row, 1, QTableWidgetItem(extra.get("label", "") if extra else
-                                                    label or ""))
+        cells = [QTableWidgetItem(str(vid))]
+        cells += [QTableWidgetItem(info.get(k) or "") for k in ("label", "color", "usage")]
+        for column, cell in enumerate(cells):
+            self.vlans.setItem(row, column, cell)
+        switches_page.paint_vlan(cells[2], info.get("color"))
+        self.vlans.blockSignals(False)
+
+    def _vlan_color_changed(self, item):
+        """A color typed into the table: shown in its cell (as in Settings)."""
+        if item.column() == 2:
+            self.vlans.blockSignals(True)
+            item.setBackground(Qt.transparent)
+            item.setForeground(self.palette().text())
+            switches_page.paint_vlan(item, item.text().strip())
+            self.vlans.blockSignals(False)
+        self._test()
 
     def _add_cli_login(self, login):
         row = self.cli_logins.rowCount()
@@ -285,18 +350,6 @@ class BuilderWindow(QMainWindow):
         password = _password(login.get("password"))
         password.setFrame(False)
         self.cli_logins.setCellWidget(row, 1, password)
-
-    def _vlans(self):
-        """The VLAN table: {number: label}, or the VLAN's object when it has more than one."""
-        out = {}
-        for r in range(self.vlans.rowCount()):
-            vid, label = _text(self.vlans, r, 0), _text(self.vlans, r, 1)
-            if not vid or not label:
-                continue
-            extra = {k: v for k, v in (self.vlans.item(r, 0).data(Qt.UserRole) or {}).items()
-                     if k != "label" and v}
-            out[vid] = dict(extra, label=label) if extra else label
-        return out
 
     def _add_login(self, login):
         row = self.logins.rowCount()
@@ -355,8 +408,20 @@ class BuilderWindow(QMainWindow):
                 out.append({k: v for k, v in shape.items() if v not in ("", None)})
         return out
 
+    def _vlans(self):
+        """The VLAN table: {number: label}, or {"label", "color", "usage"} with more."""
+        out = {}
+        for r in range(self.vlans.rowCount()):
+            vid = _text(self.vlans, r, 0)
+            info = {k: _text(self.vlans, r, c) for c, k in ((1, "label"), (2, "color"),
+                                                            (3, "usage"))
+                    if _text(self.vlans, r, c)}
+            if vid and info:
+                out[vid] = info["label"] if list(info) == ["label"] else info
+        return out
+
     def naming(self):
-        """The naming convention on the Naming tab, or None when it is not included."""
+        """The naming convention on the PA View page, or None when it is not included."""
         if not self.use_naming.isChecked():
             return None
         zones, zone_colors = {}, {}
@@ -375,7 +440,7 @@ class BuilderWindow(QMainWindow):
         return {"name": self.name.text().strip(), "shapes": self._shapes(), "zones": zones,
                 "zone_colors": zone_colors, "left": codes(self.left) or ["L"],
                 "right": codes(self.right) or ["R"],
-                "left_right": self.left_right.currentData(),
+                "left_right": self.color.left_right.currentData(),
                 "join": self.join.text() or "&"}
 
     def data(self):
@@ -411,8 +476,8 @@ class BuilderWindow(QMainWindow):
                 "powersoft": {"user": self.ps_user.text().strip(),
                               "password": self.ps_password.text()},
                 "vlans": self._vlans(),
-                "color_code": self.color_code,
-                # Parts the builder has no fields for (the network standards), as loaded.
+                "color_code": code_changes(self.color.values()),
+                # Parts the Manager has no fields for (the network standards), as loaded.
                 **{k: v for k, v in self.kept.items() if k not in KNOWN_PARTS}}
 
     def load(self, data):
@@ -420,6 +485,10 @@ class BuilderWindow(QMainWindow):
         self.kept = dict(data)
         naming = data.get("naming") or {}
         self.name.setText(data.get("name") or naming.get("name") or "")
+        code = dict(data.get("color_code") or {})
+        if naming.get("left_right"):  # one setting for both (the convention's own wins)
+            code["left_right"] = naming["left_right"]
+        self.color.load(code)
         self.use_naming.setChecked(bool(naming))
         self.shapes.setRowCount(0)
         shapes = naming.get("shapes") or ([{"pattern": naming["pattern"],
@@ -429,15 +498,13 @@ class BuilderWindow(QMainWindow):
             self._add_shape(shape)
         self.zones.setRowCount(0)
         colors = naming.get("zone_colors") or {}
-        for code, name in (naming.get("zones") or {}).items():
-            self._add_zone(code, name, colors.get(code, ""))
-        for code in colors:
-            if code not in (naming.get("zones") or {}):
-                self._add_zone(code, code, colors[code])
+        for code_name, name in (naming.get("zones") or {}).items():
+            self._add_zone(code_name, name, colors.get(code_name, ""))
+        for code_name in colors:
+            if code_name not in (naming.get("zones") or {}):
+                self._add_zone(code_name, code_name, colors[code_name])
         self.left.setText(", ".join(naming.get("left") or ["L"]))
         self.right.setText(", ".join(naming.get("right") or ["R"]))
-        self.left_right.setCurrentIndex(max(0, self.left_right.findData(
-            naming.get("left_right") or "audience")))
         self.join.setText(naming.get("join") or "&")
         sw = data.get("switches") or {}
         self.read_community.setText(sw.get("read_community") or "")
@@ -456,55 +523,31 @@ class BuilderWindow(QMainWindow):
         self.ps_user.setText(ps.get("user") or "")
         self.ps_password.setText(ps.get("password") or "")
         self.vlans.setRowCount(0)
-        for vid, label in sorted((data.get("vlans") or {}).items(),
-                                 key=lambda kv: int(kv[0]) if str(kv[0]).isdigit() else 0):
-            self._add_vlan(vid, label)
+        for vid, info in sorted((data.get("vlans") or {}).items(),
+                                key=lambda kv: int(kv[0]) if str(kv[0]).isdigit() else 0):
+            self._add_vlan(vid, info)
         self.logins.setRowCount(0)
         for login in data.get("logins") or []:
             self._add_login(login)
-        self._set_pa(dict(data.get("color_code") or {}))
-        self._test()
-
-    def _set_pa(self, code):
-        self.color_code = code
-        if not code:
-            self.pa_summary.setText("Not included.")
-        else:
-            self.pa_summary.setText("Included: %s." % ", ".join(sorted(code)))
         self._test()
 
     def _pa_from_settings(self):
-        """The PA Mode settings of this computer (Settings → PA Mode)."""
+        """Use This Computer's Settings: the PA View settings of this computer."""
         try:
             code = json.loads(self.settings.value("color_code", "") or "{}") \
                 if self.settings is not None else {}
         except ValueError:
             code = {}
         if not code:
-            QMessageBox.information(self, "Company Profile Builder",
-                                    "This computer has no PA Mode settings of its own.")
+            QMessageBox.information(self, "Company Profile Manager",
+                                    "This computer has no PA View settings of its own.")
             return
-        self._set_pa(code)
-
-    def _pa_from_file(self):
-        """A color code exported from Settings → PA Mode → Export…."""
-        path, _ = QFileDialog.getOpenFileName(self, "Import Color Code", "",
-                                              "Color code (*.json);;All files (*)")
-        if not path:
-            return
-        try:
-            with open(path, encoding="utf-8") as f:
-                code = json.load(f)
-            if not isinstance(code, dict):
-                raise ValueError("not a color code")
-        except (OSError, ValueError) as err:
-            QMessageBox.warning(self, "Import Color Code", str(err))
-            return
-        self._set_pa(code)
+        self.color.load(code)
+        self._test()
 
     def _test(self, *_):
         """Show the profile's contents and problems, and the test name read with it."""
-        if not hasattr(self, "pa_summary"):
+        if not hasattr(self, "test_result") or not hasattr(self, "logins"):
             return  # still building the window
         data = company.clean(self.data())
         problems = company.check(data)
@@ -565,7 +608,7 @@ class BuilderWindow(QMainWindow):
         data = company.clean(self.data())
         problems = company.check(data)
         if problems:
-            QMessageBox.warning(self, "Company Profile Builder",
+            QMessageBox.warning(self, "Company Profile Manager",
                                 "Fix these first:\n\n" + "\n".join(problems))
             return None
         return json.dumps(data, indent=1)
@@ -600,7 +643,7 @@ class BuilderWindow(QMainWindow):
             with open(path, "w", encoding="utf-8") as f:
                 f.write(text)
         except OSError as err:
-            QMessageBox.warning(self, "Company Profile Builder", str(err))
+            QMessageBox.warning(self, "Company Profile Manager", str(err))
             return
         self.path = path
         self.status.setText("%s: %s" % (os.path.basename(path), message))

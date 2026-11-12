@@ -5,15 +5,15 @@ amplifier on the map shows its side (stage left or stage right), the colors of t
 feeds, and the label on that cable's fanout ("BRN 3&4"), read from its Dante name. Network
 Mapper ships with no profile and knows no company's convention. The naming profile is the
 `naming` part of a [company profile](company-profiles.md), which the company writes with the
-Company Profile Builder and gives to its staff. Without one, an amplifier's cable colors and
-label can be set by hand: in PA Mode, right-click it and choose **Set Cable
+Company Profile Manager and gives to its staff. Without one, an amplifier's cable colors and
+label can be set by hand: in PA View, right-click it and choose **Set Cable
 Tape…**.
 
 ## Importing a profile
 
 1. Choose **File → Import Company Profile…** and select the file. A plain naming profile (only
    the keys below) is accepted too.
-2. Turn on **View → PA Mode**. Amplifiers whose names follow the convention show their
+2. Turn on **View → PA View**. Amplifiers whose names follow the convention show their
    cable colors and fanout labels at once.
 
 The profile is stored in this computer's settings. **View → Use Company Profile** turns it
@@ -30,7 +30,7 @@ encrypted, and opens only with a vendor key the company gives its staff.
 python -m dante_mapper.profilelock lock company.json company.nmprofile
 ```
 
-asks for the key (twice) and writes `company.nmprofile` (the Company Profile Builder's
+asks for the key (twice) and writes `company.nmprofile` (the Company Profile Manager's
 **Save Locked…** does the same). **File → Import Company Profile…**
 then asks for the key once; the profile and key are kept in that computer's settings, so the
 key is not asked for again. A wrong key, or a file that has been changed, is refused. Keep

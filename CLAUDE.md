@@ -3,12 +3,12 @@
 ## Writing (interface text, docs, comments, commit messages)
 
 - Use simple, technical wording: short sentences, the plain name for each thing, no filler
-  ("Use PA Mode", not "Use PA Mode (the map laid out as a PA seen from FOH)").
+  ("Use PA View", not "Use PA View (the map laid out as a PA seen from FOH)").
 - Use the terms an audio and network engineer uses: switch, port, link, VLAN, SNMP community,
   stage left / stage right, amp rack, cable tape, fanout, primary / secondary network,
   "Secondary link down", "Redundancy lost".
-- Labels and buttons: a few words, Title Case for menu items and buttons, sentence case for
-  checkboxes and notes. Put detail in a tooltip or a note under the setting, not in the label.
+- Labels and buttons: a few words, Title Case for menu items, buttons, form labels, table
+  column headers, headings and window titles; sentence case for checkboxes and notes. Put detail in a tooltip or a note under the setting, not in the label.
 - American spelling everywhere (color, gray, center, behavior, meter, catalog).
 - No casual wording ("say", "just", "a piece of"), and no marketing tone.
 
