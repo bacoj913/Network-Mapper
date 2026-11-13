@@ -693,6 +693,10 @@ class MainWindow(QMainWindow):
         # equipment).
         self.act_audio = a("Audio Devices Only", self._audio_only, "Ctrl+Shift+A", checkable=True,
                            checked=self.settings.value("audio_only", False, type=bool))
+        # Devices that could not be named (only an address or MAC): hidden while this is on.
+        self.act_unresolved = a("Hide Unresolved Devices", self._audio_only, "Ctrl+Shift+U",
+                                checkable=True,
+                                checked=self.settings.value("hide_unresolved", False, type=bool))
         # ISP / WAN (Settings → Map): a node connected to the router, with the public address,
         # the provider and the latency. It is in no menu or toolbar (Settings holds it), but
         # ⇧⌘I still toggles it.
@@ -891,6 +895,7 @@ class MainWindow(QMainWindow):
         m.addSeparator()
         # What the map shows.
         m.addAction(self.act_audio)  # (ISP / WAN is in Settings → Map)
+        m.addAction(self.act_unresolved)
         m.addAction(self.act_pa)
         m.addAction(self.act_use_profile)
         overlays = m.addMenu("Map Overlays")
@@ -961,7 +966,7 @@ class MainWindow(QMainWindow):
         row.setSpacing(4)
         self.tool_buttons = []
         for act in (self.act_sidebar, None, self.act_settings, self.act_rescan, None,
-                    self.act_audio, self.act_pa, self.act_flash):
+                    self.act_audio, self.act_unresolved, self.act_pa, self.act_flash):
             if act is None:
                 row.addSpacing(10)
                 continue
@@ -1049,6 +1054,7 @@ class MainWindow(QMainWindow):
         self.act_settings.setIcon(icons.icon("settings", text))
         self.act_flash.setIcon(icons.icon("flash", text))
         self.act_audio.setIcon(icons.icon("audio", text))
+        self.act_unresolved.setIcon(icons.icon("unresolved", text))
         self.act_pa.setIcon(icons.icon("pa", text))
         self.act_internet.setVisible(self.view.map.gear_nodes)  # (not in the original style)
         self.act_sidebar.setIcon(icons.icon("sidebar", text))
@@ -1723,6 +1729,7 @@ class MainWindow(QMainWindow):
         """Draw the map again (for the network shown, the group, Audio Devices Only, Link
         Labels and the window's shape); `fit` zooms it to fit afterwards."""
         self.settings.setValue("audio_only", self.act_audio.isChecked())
+        self.settings.setValue("hide_unresolved", self.act_unresolved.isChecked())
         self.settings.setValue("show_link_labels", self.act_labels.isChecked())
         self.settings.setValue("pa_view", self.act_pa.isChecked())
         aspect = self.view.aspect()
@@ -3157,10 +3164,13 @@ class MainWindow(QMainWindow):
         return device["kind"] in ("network", "self") or device["id"] in self._group_now
 
     def _grouped(self, model):
-        """`model` cut down to the group shown (its flows too)."""
-        if self.group is None or not model:
+        """`model` cut down to the group shown (its flows too), without the devices Hide
+        Unresolved Devices hides."""
+        if not model or (self.group is None and not self.act_unresolved.isChecked()):
             return model
-        devices = [d for d in model["devices"] if self.in_group(d)]
+        devices = [d for d in model["devices"]
+                   if (self.group is None or self.in_group(d)) and
+                   not (self.act_unresolved.isChecked() and topology.unresolved(d))]
         kept = {d["id"] for d in devices}
         return dict(model, devices=devices,
                     flows=[f for f in model["flows"] if f["rx"] in kept and f["tx"] in kept])
@@ -3255,8 +3265,9 @@ class MainWindow(QMainWindow):
         menu.exec(pos)
 
     def audio_only(self, device):
-        """True if Audio Devices Only hides this device."""
-        return self.act_audio.isChecked() and device["kind"] in L.HIDDEN_KINDS
+        """True if Audio Devices Only or Hide Unresolved Devices hides this device."""
+        return (self.act_audio.isChecked() and device["kind"] in L.HIDDEN_KINDS) or \
+            (self.act_unresolved.isChecked() and topology.unresolved(device))
 
     # The Secondary and Both buttons' tooltip while there is no secondary network.
     NO_SECONDARY = "No secondary network found"

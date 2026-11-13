@@ -94,6 +94,18 @@ def _paths(name):
         for x, h in ((4, 4), (8, 10), (12, 16), (16, 8), (20, 12)):
             p.moveTo(x, 12 - h / 2)
             p.lineTo(x, 12 + h / 2)
+    elif name == "unresolved":  # a tag with a question mark: devices with no name
+        p.moveTo(3.5, 7)
+        p.lineTo(14, 7)
+        p.lineTo(20.5, 12)
+        p.lineTo(14, 17)
+        p.lineTo(3.5, 17)
+        p.closeSubpath()
+        p.moveTo(7.5, 10.5)
+        p.cubicTo(7.5, 8.6, 11.5, 8.6, 11.5, 10.5)
+        p.cubicTo(11.5, 11.8, 9.5, 11.8, 9.5, 13)
+        p.moveTo(9.5, 14.6)
+        p.lineTo(9.5, 15)
     elif name == "pa":  # a line-array hang (a J of boxes under its frame): PA View
         p.moveTo(5, 3.5)
         p.lineTo(17, 3.5)

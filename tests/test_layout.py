@@ -531,6 +531,33 @@ class TapeDialogTest(unittest.TestCase):
         self.assertEqual(TapeDialog("X").tape(), [])
 
 
+@unittest.skipUnless(HAVE_QT, "PySide6 not installed")
+class HideUnresolvedTest(unittest.TestCase):
+    """Hide Unresolved Devices: off by default; on, the map and Devices leave them out."""
+
+    def test_toggle(self):
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PySide6.QtCore import QSettings
+        from PySide6.QtWidgets import QApplication
+        from dante_mapper.gui import window
+        QApplication.instance() or QApplication([])
+        QSettings.setDefaultFormat(QSettings.IniFormat)
+        with tempfile.TemporaryDirectory() as tmp:
+            QSettings.setPath(QSettings.IniFormat, QSettings.UserScope, tmp)
+            win = window.MainWindow({"demo": True})
+            model = topology.build(demo.raw())
+            win.set_model(model)
+            hidden = {d["id"] for d in model["devices"] if topology.unresolved(d)}
+            self.assertTrue(hidden)
+            self.assertFalse(win.act_unresolved.isChecked())
+            self.assertTrue(hidden <= set(win.view.map.rows))
+            win.act_unresolved.setChecked(True)
+            self.assertFalse(hidden & set(win.view.map.rows))
+            self.assertTrue(all(win.audio_only(d) for d in model["devices"]
+                                if d["id"] in hidden))
+            win.close()
+
+
 class PaSystemLayoutTest(unittest.TestCase):
     """PA View: FOH on top, stage right left and stage left right, the cross-stage
     rack beside the one feeding it, and devices listed again under their secondary switch."""

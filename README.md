@@ -160,7 +160,8 @@ ports 319 and 320) when running from the command line, run as root / administrat
 ### The toolbar
 
 - **On the left** are icon buttons (hover over each to see its name): **Sidebar**,
-  **Settings**, **Rescan**, **Audio Devices Only** and **Flash Front Panel**.
+  **Settings**, **Rescan**, **Audio Devices Only**, **Hide Unresolved Devices**, **PA View**
+  and **Flash Front Panel**.
 - **In the center** are the seven pages: Network, Devices, Flows, Connections, Clock, Switches
   and Log (⌘1–⌘7 (macOS) / Ctrl+1–Ctrl+7 (Windows)).
 - **On the right** is the search field (⌘F (macOS) / Ctrl+F (Windows)). On the map, it finds a
@@ -238,6 +239,10 @@ application idle until a card is chosen in the status bar.
 - **Audio Devices Only** (toolbar, View menu, ⇧⌘A (macOS) / Ctrl+Shift+A (Windows)) shows only
   the audio devices and the network's own equipment (routers, access points, switches). It
   hides computers, printers, phones and other devices on the map, in Devices and in Find.
+- **Hide Unresolved Devices** (toolbar, View menu, ⇧⌘U (macOS) / Ctrl+Shift+U (Windows), off by
+  default) hides the devices that could not be named: those known only by their address or
+  MAC, or by their manufacturer and address ("Netgear (10.0.0.9)"). Audio devices, network
+  equipment and devices you have renamed are always shown.
 - **PA View** (toolbar, View menu, ⇧⌘P (macOS) / Ctrl+Shift+P (Windows)) lays the map out as a
   PA seen from FOH, in the AV industry color code. FOH or the drive rack is at the top, stage
   right on the left and stage left on the right. An amp rack fed across the stage sits beside

@@ -934,9 +934,17 @@ def build(raw):
     # Also by the names and MACs it has elsewhere: its DNS host name (Netgear discovery
     # reports the hostname, SSH and LLDP the system name), the MAC its address has in the ARP
     # cache, and the chassis MAC of an LLDP record for it.
+    for s in raw.get("switches", []):
+        # Read over SSH: the hostname in its running configuration (Netgear discovery's name).
+        host = re.search(r'(?m)^\s*hostname\s+"?([^"\s]+)', s.get("running_config") or "")
+        if host:
+            read_names.add(host.group(1).lower())
     for ip in switch_ips:
-        host = (dns.get(ip) or "").lower()
-        read_names |= {host, host.split(".")[0]} - {""}
+        hosts_ = [h.get("host") for h in (raw.get("mdns_hosts") or {}).values()
+                  if ip in (h.get("ips") or [])]
+        for host in [dns.get(ip)] + hosts_:
+            host = (host or "").lower()
+            read_names |= {host, host.split(".")[0]} - {""}
         if raw.get("arp", {}).get(ip):
             read_macs.add(raw["arp"][ip])
     for heard in (raw.get("neighbors") or {}).values():
@@ -1058,7 +1066,7 @@ def build(raw):
             device[key] = device.get(key) or twin.get(key)
 
     for ip, info in (raw.get("gear") or {}).items():  # Netgear NSDP, Ubiquiti discovery
-        if ip in switch_ips or info.get("mac") in read_macs or \
+        if ip in switch_ips or same_switch_mac(info.get("mac"), read_macs) or \
                 (info.get("name") or "").lower() in read_names:
             continue  # a switch read over SNMP or SSH: already on the map
         device = gear_device(ip, info.get("mac"), info.get("name") or info.get("model"),
@@ -1098,7 +1106,7 @@ def build(raw):
                 {"card": card, "switch": name, "port": port, "protocol": heard["protocol"]})
         model = heard.get("platform") or (heard.get("descr") or "").split(",")[0][:60] or None
         chassis = heard.get("chassis_mac")
-        if any(a in switch_ips for a in addresses) or chassis in read_macs or \
+        if any(a in switch_ips for a in addresses) or same_switch_mac(chassis, read_macs) or \
                 (heard.get("name") or "").lower() in read_names:
             continue  # read over SNMP or SSH: already on the map as a managed switch
         device = gear_device(ip, chassis, name, model=model)
@@ -1665,6 +1673,41 @@ def port_mode(port):
     if "tagged" not in port:
         return None
     return "trunk" if port["tagged"] else "access"
+
+
+def same_switch_mac(mac, macs):
+    """Whether `mac` is one of a switch's `macs` or in the same block: a switch's MACs are
+    consecutive (its chassis, each port, its VLAN interfaces: …:2e, …:30, …:31), so one within
+    32 of a known MAC with the same first five bytes is the same switch."""
+    if not mac:
+        return False
+    for known in macs:
+        if not known:
+            continue
+        if known == mac:
+            return True
+        if known[:14] == mac[:14]:
+            try:
+                if abs(int(known[15:17], 16) - int(mac[15:17], 16)) < 32:
+                    return True
+            except ValueError:
+                continue
+    return False
+
+
+def unresolved(device):
+    """True for a device that could not be named: one known only by its address or MAC, or by
+    its manufacturer and address ("Netgear (10.249.0.53)", "Microchip Technology device").
+    Audio devices, network equipment, this computer and devices given a label are never
+    unresolved."""
+    if device.get("kind") != "other" or device.get("original_name"):
+        return False
+    name = (device.get("name") or "").strip()
+    maker = (device.get("manufacturer") or "").strip()
+    ips = device.get("ips") or []
+    return bool(naming.is_id(name) or name in ips or
+                any(name.endswith("(%s)" % ip) for ip in ips) or
+                (maker and name in (maker, "%s device" % maker)))
 
 
 def native_vlan(port):

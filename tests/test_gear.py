@@ -465,3 +465,40 @@ class OneEntryPerSwitchTest(unittest.TestCase):
             extra = [d["name"] for d in model["devices"] if self.ours(d)]
             self.assertEqual((link, extra), (link, []))
             self.assertFalse([i for i in model["issues"] if "192.168.0.239" in i["text"]])
+
+    def test_matched_by_hostname_or_mac_block(self):
+        """Read over SSH with neither its MAC nor a DNS name: Netgear discovery's entry is
+        still the same switch, by the hostname in its running configuration, or by a MAC in
+        the same block as its chassis or interface MAC."""
+        for link in ("hostname", "block"):
+            raw = self.raw()
+            raw["switches"][0]["mac"] = None
+            raw["neighbors"] = {}
+            raw["arp"].pop("10.249.0.53")
+            if link == "hostname":
+                raw["switches"][0]["running_config"] = 'hostname "SW-HOSTNAME-SW"\n'
+                raw["gear"]["192.168.0.239"]["mac"] = "aa:bb:cc:00:00:01"
+            else:
+                raw["switches"][0]["mac"] = "28:94:01:00:00:2e"
+                raw["gear"]["192.168.0.239"]["mac"] = "28:94:01:00:00:2f"
+            model = topology.build(raw)
+            self.assertEqual((link, [d["name"] for d in model["devices"] if self.ours(d)]),
+                             (link, []))
+        self.assertFalse(topology.same_switch_mac("28:94:01:00:00:2e", {"28:94:01:00:01:2e"}))
+        self.assertTrue(topology.same_switch_mac("28:94:01:00:00:2e", {"28:94:01:00:00:31"}))
+
+
+class UnresolvedTest(unittest.TestCase):
+    """Hide Unresolved Devices: which devices count as not named."""
+
+    def test_unresolved_names(self):
+        def dev(name, kind="other", **kw):
+            return dict({"name": name, "kind": kind, "ips": ["10.0.0.9"],
+                         "manufacturer": "Microchip Technology"}, **kw)
+        for name in ("10.0.0.9", "02:38:74:02:50:06", "Microchip Technology (10.0.0.9)",
+                     "Microchip Technology device", "Microchip Technology"):
+            self.assertTrue(topology.unresolved(dev(name)), name)
+        for d in (dev("Office printer"), dev("10.0.0.9", kind="dante"),
+                  dev("10.0.0.9", kind="network"), dev("10.0.0.9", kind="self"),
+                  dev("Stage left rack", original_name="10.0.0.9")):
+            self.assertFalse(topology.unresolved(d), d["name"])
