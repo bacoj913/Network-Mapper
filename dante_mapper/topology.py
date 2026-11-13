@@ -1972,7 +1972,9 @@ def _check_switch_config(switches, links, uplinks, devices, issues):
             if device["kind"] in ("other", "self", "group") or not device.get("dante"):
                 continue
             if att["vlan"] and att.get("network") != "secondary":
-                dante_vlans.setdefault(att["vlan"], []).append(device["name"])
+                on = dante_vlans.setdefault(device["id"], (device["name"], []))[1]
+                if att["vlan"] not in on:
+                    on.append(att["vlan"])
             if port.get("out_discards"):
                 _issue(issues, "warning", "%s drops outbound frames to %s (%d discards: QoS or "
                                           "overload)"
@@ -1999,12 +2001,21 @@ def _check_switch_config(switches, links, uplinks, devices, issues):
                    % (sw["name"], few(ports, 4), "is" if len(ports) == 1 else "are",
                       mode if mode == "untrusted" else "set to trust " + mode),
                    switch=sw["id"])
-    if len(dante_vlans) > 1:
+    # A device on several VLANs (a computer with Dante on one card and another card on the
+    # management network) counts once: on the VLAN of the other Dante devices.
+    single = {}
+    for name, vids in dante_vlans.values():
+        if len(vids) == 1:
+            single[vids[0]] = single.get(vids[0], 0) + 1
+    by_vlan = {}
+    for name, vids in dante_vlans.values():
+        vid = max(vids, key=lambda v: (single.get(v, 0), -vids.index(v)))
+        by_vlan.setdefault(vid, []).append(name)
+    if len(by_vlan) > 1:
         _issue(issues, "warning", "Dante devices are on %d VLANs: %s. Devices only see each "
-               "other within a VLAN" % (len(dante_vlans), "; ".join(
+               "other within a VLAN" % (len(by_vlan), "; ".join(
                    "VLAN %s: %s" % (vid, few(names, 3))
-                   for vid, names in sorted(dante_vlans.items(),
-                                            key=lambda kv: -len(kv[1])))))
+                   for vid, names in sorted(by_vlan.items(), key=lambda kv: -len(kv[1])))))
 
     # IGMP snooping requires one querier per VLAN, or multicast streams stop after a few minutes.
     snooped = {}

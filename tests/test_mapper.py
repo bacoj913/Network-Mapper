@@ -626,6 +626,31 @@ class SnmpTest(unittest.TestCase):
         topology._check_switch_config([sw], {}, {"sw-1": {}}, devices, issues)
         self.assertFalse(any("Port 2" in i["text"] for i in issues))
 
+    def test_computer_on_two_vlans_is_not_a_split(self):
+        """A computer with Dante on one card (VLAN 1301) and another card on the management
+        VLAN (4000) is counted once, with the other Dante devices: no "Dante devices are on 2
+        VLANs". Two Dante devices each on its own VLAN still warn."""
+        ports = {str(i): {"name": "Port %d" % i, "mode": "access", "pvid": vid,
+                          "untagged": [vid], "tagged": []}
+                 for i, vid in ((2, 1301), (11, 1301), (25, 4000), (5, 20))}
+        sw = {"id": "sw-1", "name": "SW-1", "ports": ports, "vlans": {}}
+
+        def dante(name, *ports_):
+            return {"id": name, "name": name, "kind": "dante", "dante": True,
+                    "attachments": [{"switch": "sw-1", "if": p} for p in ports_]}
+        issues = []
+        topology._check_switch_config([sw], {}, {"sw-1": {}},
+                                      [dante("AMP-1", 2), dante("MAC-1", 11, 25)], issues)
+        self.assertFalse([i for i in issues if "VLANs" in i["text"]])
+        issues = []
+        topology._check_switch_config([sw], {}, {"sw-1": {}},
+                                      [dante("AMP-1", 2), dante("MAC-1", 11, 25),
+                                       dante("TALK-1", 5)], issues)
+        split = [i["text"] for i in issues if i["text"].startswith("Dante devices are on")]
+        self.assertEqual(len(split), 1)
+        self.assertIn("VLAN 1301: AMP-1, MAC-1", split[0])
+        self.assertIn("VLAN 20: TALK-1", split[0])
+
     def test_wrong_community_times_out(self):
         """A switch asked with the wrong community never answers: an error after the timeout."""
         agent = FakeAgent(switch_table())
