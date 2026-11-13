@@ -3387,6 +3387,9 @@ class MainWindow(QMainWindow):
                                     S["other"]))
         if d.get("clock_sync") is False:
             chips.append(self._chip("Clock not synchronized", S["warning"]))
+        for port, count in sorted((d.get("port_errors") or {}).items()):
+            if count:
+                chips.append(self._chip("%d errors on %s port" % (count, port), S["warning"]))
         for p in d.get("protocols") or []:
             if p in ("Milan", "AVB"):
                 cert = d.get("avb") and d["avb"].get("milan")

@@ -12,6 +12,11 @@
 - American spelling everywhere (color, gray, center, behavior, meter, catalog).
 - No casual wording ("say", "just", "a piece of"), and no marketing tone.
 
+## Finishing work
+
+- Do every part of a request. Do not leave a part out and list it as "not covered yet" or "a
+  second pass". If a part cannot be done, say so before starting, with the real reason, and ask.
+
 ## Confidentiality
 
 - Nothing company-specific goes in the repository: no company naming convention, zone codes,

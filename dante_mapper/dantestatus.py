@@ -16,6 +16,8 @@ message is a settings packet (protocol 0xffff, dantesettings.settings_packet) fr
     0x0011  interfaces: link speed, each interface's address (DHCP or static), redundancy, and
             whether a change waits for a reboot
     0x0080  sample rate; 0x0082 encoding: current, requested (after a reboot), available
+    0x0040  statistics: each interface's transmit and receive rate, transmit and receive error
+            counts (since the device started) and link speed
     0x1007  AES67: current, configured
     0x1009  lock: locked by Dante Domain Manager
 
@@ -35,8 +37,10 @@ KIND_SAMPLE_RATE = "sample_rate"
 KIND_ENCODING = "encoding"
 KIND_AES67 = "aes67"
 KIND_LOCK = "lock"
+KIND_STATISTICS = "statistics"
 OPCODES = {0x0020: KIND_CLOCK, 0x0011: KIND_INTERFACES, 0x0080: KIND_SAMPLE_RATE,
-           0x0082: KIND_ENCODING, 0x1007: KIND_AES67, 0x1009: KIND_LOCK}
+           0x0082: KIND_ENCODING, 0x1007: KIND_AES67, 0x1009: KIND_LOCK,
+           0x0040: KIND_STATISTICS}
 
 CLOCK_STATES = ("none", "passive", "undisciplined", "disciplined")
 SERVO_STATES = ("faulty", "reset", "synchronizing", "synchronized", "unknown", "delay reset",
@@ -179,9 +183,44 @@ def parse_lock(data):
     return {"locked": {0: False, 1: True}.get(state)}
 
 
+def parse_statistics(data):
+    """{"errors_supported", "ports": [{"interface", "tx_bps", "rx_bps", "tx_errors",
+    "rx_errors", "speed"}]}: one entry per interface (primary, then secondary). Error counts
+    run from the device's start; rates are bits per second; speed in Mb/s (0: no link)."""
+    body = data[RECORD:]
+    version = _u16(body, 0)
+    groups = _u16(body, 0x08)
+    if not 1 <= groups <= 8:
+        return None
+    pointers = [_u16(body, 0x0A + 2 * i) for i in range(groups)]
+    header = _u16(body, 0x0A + 2 * groups)
+    mask = _u32(body, header + 0x10) if version >= 0x0713 else 0x3
+    ports = []
+    for index, pointer in enumerate(pointers):
+        count = _u16(body, pointer)
+        if not 0 < count <= 16:
+            continue
+        chosen = None
+        for i in range(count):
+            at = _u16(body, pointer + 2 + 2 * i)
+            if at + 24 > len(body):
+                return None
+            if _u32(body, at + 16) & 0xFFFF0000 == 0:
+                chosen = at
+                break
+        if chosen is None:
+            continue
+        ports.append({"interface": ("primary", "secondary")[index] if index < 2 else
+                      str(index + 1),
+                      "tx_bps": _u32(body, chosen) * 8, "rx_bps": _u32(body, chosen + 4) * 8,
+                      "tx_errors": _u32(body, chosen + 8), "rx_errors": _u32(body, chosen + 12),
+                      "speed": _u32(body, chosen + 20)})
+    return {"errors_supported": bool(mask & 2), "ports": ports}
+
+
 PARSERS = {KIND_CLOCK: parse_clock, KIND_INTERFACES: parse_interfaces,
            KIND_SAMPLE_RATE: parse_configurable, KIND_ENCODING: parse_configurable,
-           KIND_AES67: parse_aes67, KIND_LOCK: parse_lock}
+           KIND_AES67: parse_aes67, KIND_LOCK: parse_lock, KIND_STATISTICS: parse_statistics}
 
 
 # --- asking a device for its status -----------------------------------------------------
@@ -197,6 +236,7 @@ def status_requests(mac, first_id=1, clock_profile=0x073A):
         DS.settings_packet(next(ids), mac, system,
                            bytes([0x10, 0x06, 0, 0, 0, 0x64]) + bytes(4)),
         DS.settings_packet(next(ids), mac, system, struct.pack(">HI", 0x0013, 100) + bytes(8)),
+        DS.settings_packet(next(ids), mac, system, struct.pack(">H", 0x0041) + bytes(6)),
     ]
     record = bytearray(40 if clock_profile == 0x0734 else 68)
     struct.pack_into(">HHI", record, 0, clock_profile, 0x0021, 100)  # (no fields set: a query)

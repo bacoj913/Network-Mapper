@@ -56,7 +56,36 @@ def interfaces_message(speed=1000, redundancy_flags=3):
     return bytes(data)
 
 
+def statistics_message(ports):
+    """A statistics message (0x0040): `ports` [(rx errors, tx errors, speed)], one group
+    each, its record chosen by a zero status word."""
+    body = bytearray(0x40 + 64 * len(ports))
+    struct.pack_into(">HH", body, 0, 0x0713, 0x0040)
+    struct.pack_into(">H", body, 0x08, len(ports))
+    header = 0x0A + 2 * len(ports) + 2
+    struct.pack_into(">H", body, 0x0A + 2 * len(ports), header)
+    struct.pack_into(">I", body, header + 0x10, 0x3)  # capabilities: rates and errors
+    at = header + 0x14
+    for i, (rx_errors, tx_errors, speed) in enumerate(ports):
+        group, record = at, at + 4
+        struct.pack_into(">H", body, 0x0A + 2 * i, group)
+        struct.pack_into(">HH", body, group, 1, record)
+        struct.pack_into(">IIIIII", body, record, 1000, 2000, tx_errors, rx_errors, 0, speed)
+        at = record + 24
+    body = bytes(body[:at])
+    data = b"\x00\x00" + DEVICE_ID + S.MAGIC + body
+    return struct.pack(">HHH", 0xFFFF, 6 + len(data), 7) + data
+
+
 class ParseTest(unittest.TestCase):
+
+    def test_statistics(self):
+        kind, stats = S.parse(statistics_message([(0, 0, 1000), (5, 1, 100)]))
+        self.assertEqual(kind, "statistics")
+        self.assertTrue(stats["errors_supported"])
+        self.assertEqual(stats["ports"][1], {"interface": "secondary", "tx_bps": 8000,
+                                             "rx_bps": 16000, "tx_errors": 1, "rx_errors": 5,
+                                             "speed": 100})
 
     def test_clock(self):
         kind, clock = S.parse(clock_message(servo=3, ports=(9, 4), preferred=1))
@@ -95,7 +124,7 @@ class ParseTest(unittest.TestCase):
 
     def test_requests(self):
         packets = S.status_requests(bytes(6), 1)
-        self.assertEqual(len(packets), 5)
+        self.assertEqual(len(packets), 6)
         self.assertTrue(all(p[:2] == b"\xff\xff" and p[16:24] == S.MAGIC for p in packets))
         self.assertEqual(S.clock_profile({"revision": 0x0200}), 0x0734)
         self.assertEqual(S.clock_profile(None), 0x073A)
@@ -118,6 +147,19 @@ class MonitorTest(unittest.TestCase):
             ("warning", "Sample rate change to 96000 waits for a reboot"),
             ("warning", "Linked at 100 Mb/s (the device's report)")])
         self.assertEqual(tracker.status["10.0.0.5"]["sample_rate"]["requested"], 96000)
+
+    def test_port_errors_and_secondary_link(self):
+        tracker = monitor.Tracker()
+        tracker.know({"devices": [{"id": "d1", "name": "AMP-1", "ips": ["10.0.0.5"]}]})
+        tracker.dante_status("10.0.0.5", *S.parse(interfaces_message(redundancy_flags=3)))
+        tracker.events.clear()
+        for ports in ([(0, 0, 1000), (2, 0, 1000)], [(4, 0, 1000), (2, 0, 0)],
+                      [(4, 0, 1000), (2, 0, 1000)]):
+            tracker.dante_status("10.0.0.5", *S.parse(statistics_message(ports)))
+        self.assertEqual([e["text"] for e in tracker.events], [
+            "4 new receive errors on its primary port (4 since it started)",
+            "Secondary link down (the device's report)",
+            "Secondary link up again (1000 Mb/s)"])
 
 
 class MapTest(unittest.TestCase):
@@ -144,6 +186,13 @@ class MapTest(unittest.TestCase):
         self.assertIn("AMP-2: PTP shows it as clock leader, but it reports clock follower",
                       texts)
         self.assertTrue(any("locked by Dante Domain Manager" in t for t in texts))
+        raw["dante_status"]["10.0.0.6"]["statistics"] = S.parse(
+            statistics_message([(3, 0, 1000)]))[1]
+        issues = []
+        topology._dante_status(devices, raw, issues)
+        self.assertIn("AMP-2: 3 receive errors on its primary port since it started (cable or "
+                      "switch port?)", [i["text"] for i in issues])
+        self.assertEqual(devices[1]["port_errors"], {"primary": 3})
         self.assertEqual((devices[0]["encoding"], devices[0]["clock_reported"],
                           devices[0]["ddm_locked"]), (24, "leader", True))
         self.assertIsNone(devices[0]["clock"])  # (PTP's view, kept apart from the report)

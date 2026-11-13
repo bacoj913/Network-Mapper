@@ -822,6 +822,10 @@ after each scan and every 30 s. From these reports:
   in Errors.
 - **Link speed**: checked against its switch port when the switch is read; without a managed
   switch, a link under 1 Gb/s is listed.
+- **Each port's statistics**: receive and transmit errors since the device started (listed in
+  Errors and Details; new errors are logged as they appear), each port's link speed (checked
+  against its switch port on that network), and a redundant device's secondary link going down
+  and coming back.
 - **Changes waiting for a reboot**: sample rate, encoding, AES67, redundancy and addresses.
 - **Dante Domain Manager lock**.
 

@@ -17,7 +17,8 @@ do: the application keeps listening and logs events as they occur, without resca
                         a Milan / AVB entity's unsolicited notifications (which it was asked to
                         send) and stream connections
     Dante status        on the same group, each Dante device's own report: its clock (locked,
-                        leader or follower, preferred leader), link speed and addresses,
+                        leader or follower, preferred leader), link speed and addresses, each
+                        port's receive and transmit errors,
                         redundancy, sample rate and encoding (and changes waiting for a
                         reboot), AES67, a Dante Domain Manager lock (dantestatus.py). The
                         latest of each is kept for the map; changes are logged. After each
@@ -313,6 +314,21 @@ class Tracker:
             if values["configured"] != values["current"]:
                 after = "on" if values["configured"] else "off"
                 add("warning", "AES67 %s after a reboot" % after)
+        elif kind == dantestatus.KIND_STATISTICS:
+            before = {p["interface"]: p for p in (old or {}).get("ports") or []}
+            redundant = (self.status[ip].get(dantestatus.KIND_INTERFACES) or {}).get(
+                "redundant")
+            for port in values.get("ports") or []:
+                last = before.get(port["interface"])
+                for key, label in (("rx_errors", "receive"), ("tx_errors", "transmit")):
+                    if last and port[key] > last[key]:
+                        add("warning", "%d new %s errors on its %s port (%d since it started)"
+                            % (port[key] - last[key], label, port["interface"], port[key]))
+                if port["interface"] == "secondary" and redundant and last is not None:
+                    if not port["speed"] and last["speed"]:
+                        add("warning", "Secondary link down (the device's report)")
+                    elif port["speed"] and not last["speed"]:
+                        add("ok", "Secondary link up again (%d Mb/s)" % port["speed"])
         elif kind == dantestatus.KIND_LOCK and values.get("locked") is not None:
             if values["locked"] != (old or {}).get("locked"):
                 add("info", "Locked by Dante Domain Manager" if values["locked"] else

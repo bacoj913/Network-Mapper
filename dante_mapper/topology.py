@@ -1591,7 +1591,8 @@ def _dante_status(devices, raw, issues):
     what the map measured itself: its clock against the PTP heard, its link speed against its
     switch port, and settings waiting for a reboot. Each device gets "dante_status" (the
     report) and, from it, "encoding", "aes67", "preferred_leader", "link_speed", "ddm_locked",
-    "clock_sync" and "clock_reported" (its own clock role). "clock" stays what PTP showed."""
+    "clock_sync", "clock_reported" (its own clock role) and "port_errors" (each port's receive
+    and transmit errors since it started). "clock" stays what PTP showed."""
     reports = raw.get("dante_status") or {}
     leaders = [d for d in devices if (d.get("clock") or {}).get("role") == "leader"]
     for d in devices:
@@ -1635,6 +1636,25 @@ def _dante_status(devices, raw, issues):
                 add("warning", "reports a %d Mb/s link. Dante needs gigabit" % speed)
             if net.get("reboot_required"):
                 add("info", "network settings changed; they apply after a reboot")
+        stats = status.get("statistics")
+        for port in (stats or {}).get("ports") or []:
+            errors = [("%d receive" % port["rx_errors"]) if port["rx_errors"] else "",
+                      ("%d transmit" % port["tx_errors"]) if port["tx_errors"] else ""]
+            errors = [e for e in errors if e]
+            if errors:
+                add("warning", "%s errors on its %s port since it started (cable or switch "
+                    "port?)" % (" and ".join(errors), port["interface"]))
+            # Its speed against the switch port on the same network.
+            switch_port = next((a for a in d.get("attachments") or [] if a.get("speed") and
+                                (a.get("network") or "primary") == port["interface"]), None)
+            if port["speed"] and switch_port and switch_port["speed"] != port["speed"] and \
+                    port["speed"] != (net or {}).get("link_speed"):
+                add("warning", "its %s port reports %d Mb/s; its switch port (%s) shows %d Mb/s"
+                    % (port["interface"], port["speed"], switch_port.get("port"),
+                       switch_port["speed"]))
+        if stats:
+            d["port_errors"] = {p["interface"]: p["rx_errors"] + p["tx_errors"]
+                                for p in stats.get("ports") or []}
         for kind, label in (("sample_rate", "sample rate"), ("encoding", "encoding")):
             value = status.get(kind)
             if not value:
