@@ -231,6 +231,55 @@ class MapTest(unittest.TestCase):
         self.assertFalse([d for d, _ in hub.devices if d in laptops])
         self.assertEqual(layout.check(lay), [])
 
+    def test_management_address_prefers_10(self):
+        """Of a switch's announced addresses, a 10.x one is its management address; a factory
+        default (192.168.0.239, 169.254.100.100) only when it has no other."""
+        info = {}
+        gear._addresses(info, ["192.168.0.239", "172.16.0.5", "10.249.0.53"])
+        self.assertEqual(info["address"], "10.249.0.53")
+        gear._addresses(info, ["192.168.0.239", "172.16.0.5"])
+        self.assertEqual(info["address"], "172.16.0.5")
+        gear._addresses(info, ["169.254.100.100", "192.168.0.239"])
+        self.assertEqual(info["address"], "192.168.0.239")
+
+    def test_switch_alternating_addresses_is_stable(self):
+        """A Netgear M4250 alternates LLDP frames with its out-of-band address (off this
+        computer's subnet) and its management address, heard on two cards: one map entry, the
+        same whichever frame came last, with no "not on this computer's subnet" warning."""
+        oob = {"protocol": "LLDP", "name": "SW-A", "port": "0/23", "chassis_mac":
+               "28:94:01:00:00:01", "address": "192.168.0.239", "addresses": ["192.168.0.239"]}
+        mgmt = dict(oob, address="10.249.0.53", addresses=["10.249.0.53"])
+        record = gear.merge_neighbor(None, oob)
+        record = gear.merge_neighbor(record, mgmt)
+        self.assertEqual(record["addresses"], ["192.168.0.239", "10.249.0.53"])
+        self.assertEqual(gear.merge_neighbor(record, dict(oob, name="SW-B",
+                                                          chassis_mac="aa:00:00:00:00:02")
+                                             )["addresses"], ["192.168.0.239"])
+
+        def build(neighbors):
+            raw = demo.raw()
+            raw["switches"] = []
+            raw["interfaces"] = [
+                {"name": "en16", "ip": "10.249.0.130", "netmask": "255.252.0.0"},
+                {"name": "en17", "ip": "169.254.1.2", "netmask": "255.255.0.0"}]
+            raw["arp"]["10.249.0.53"] = "28:94:01:00:00:40"
+            raw["names"] = {"10.249.0.53": "sw-a-dns"}
+            raw["neighbors"] = neighbors
+            model = topology.build(raw)
+            found = [d for d in model["devices"] if "10.249.0.53" in (d.get("ips") or []) or
+                     "192.168.0.239" in (d.get("ips") or [])]
+            subnet = [i for i in model["issues"] if "subnet" in i["text"] and
+                      "SW-A" in i["text"]]
+            return [(d["id"], d["name"]) for d in found], subnet
+        ids = {tuple(build({"en16": record})[0]),
+               tuple(build({"en16": gear.merge_neighbor(None, mgmt)})[0]),
+               tuple(build({"en16": record, "en17": oob})[0]),
+               tuple(build({"en16": mgmt, "en17": oob})[0])}
+        self.assertEqual(len(ids), 1)
+        self.assertEqual(len(next(iter(ids))), 1)
+        self.assertEqual(next(iter(ids))[0][1], "SW-A")
+        self.assertEqual(build({"en16": record})[1], [])
+
     def test_avb_switch_from_clock_path(self):
         """A Milan device's clock path names the AVB switch it's on: on the map, with the
         device under it, when no switch was read over SNMP."""

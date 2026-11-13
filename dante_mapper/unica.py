@@ -14,6 +14,7 @@ import socket
 import ssl
 import time
 import urllib.error
+import warnings
 
 from . import netif
 
@@ -126,10 +127,19 @@ def _post(ip, payload, user, password, timeout):
     (netif.source_for): macOS otherwise routes link-local traffic out of one card only."""
     body = json.dumps({"clientId": "dante-mapper", "payload": payload}).encode()
     login = base64.b64encode(("%s:%s" % (user, password)).encode()).decode()
-    # Unica amplifiers use a self-signed certificate.
+    # Unica amplifiers use a self-signed certificate, and their firmware may offer only older
+    # TLS versions and ciphers, which Python's defaults refuse (the Armonia button's TLS accepts
+    # them). Only for the amplifiers on this network, which are not verified anyway.
     context = ssl.create_default_context()
     context.check_hostname = False
     context.verify_mode = ssl.CERT_NONE
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", DeprecationWarning)
+            context.minimum_version = ssl.TLSVersion.TLSv1
+        context.set_ciphers("DEFAULT:@SECLEVEL=0")
+    except (ValueError, ssl.SSLError):
+        pass  # (a TLS library without them: its defaults)
     source = netif.source_for(ip)
     connection = http.client.HTTPSConnection(
         ip, PORT, timeout=timeout, context=context,
@@ -142,6 +152,9 @@ def _post(ip, payload, user, password, timeout):
         if response.status == 401:
             raise PermissionError("%s: login refused (Settings → Device Logins → Powersoft)"
                                   % ip)
+        if response.status == 409:
+            raise PermissionError("%s: controlled by an ArmoniaPlus system (Dante Domain "
+                                  "Manager): change it from ArmoniaPlus" % ip)
         if response.status >= 400:
             raise urllib.error.HTTPError("https://%s:%d/am" % (ip, PORT), response.status,
                                          response.reason, response.headers, None)

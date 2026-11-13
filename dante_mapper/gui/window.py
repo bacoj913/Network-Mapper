@@ -3923,8 +3923,9 @@ class MainWindow(QMainWindow):
                 "Change device settings"
             kind = "routing changes" if feature == "routing" else "device settings changes"
             self.mode_label.setText("%s: %s are off (Settings → Beta)" % (what, kind))
-            self.log_page.add([eventlog.entry("info", "Settings", "Not sent (%s are off): %s"
-                                              % (kind, what))])
+            self.log_page.add([eventlog.entry(
+                "warning", "Settings", "Not sent: %s. %s are off: turn on Settings → Beta → %s"
+                % (what, kind.capitalize(), box_name))])
             self._save_event_log()
             told = "_told_locked_" + feature
             if not getattr(self, told, False):

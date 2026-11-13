@@ -708,15 +708,14 @@ class UnicaTest(unittest.TestCase):
             self.assertEqual(path, "/am")
             self.assertEqual(login, "Basic cG93ZXJzb2Z0OnNlY3JldA==")
             self.assertEqual(body["payload"]["action"]["type"], "READ")
-            import urllib.error
             original = json.dumps
             try:
                 json.dumps = lambda value: original(dict(value, clientId="locked"))
-                with self.assertRaises(urllib.error.HTTPError) as caught:
+                with self.assertRaises(PermissionError) as caught:
                     unica.read_standby("127.0.0.1")
             finally:
                 json.dumps = original
-            self.assertEqual(caught.exception.code, 409)
+            self.assertIn("ArmoniaPlus", str(caught.exception))
         finally:
             unica.PORT = old_port
             server.shutdown()

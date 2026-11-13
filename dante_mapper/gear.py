@@ -50,7 +50,8 @@ def parse_lldp(payload):
     "port", "port_descr", "chassis_mac", "address", "addresses", "pvid", "mgmt_vlan"}, or None.
     A switch can announce a management address per VLAN (a Netgear M4250: 169.254.100.100 on
     VLAN 1 with no DHCP, and its real one on the management VLAN): all are in "addresses", and
-    "address" is the first that is not link-local."""
+    "address" is the one to use (address_rank: a 10.x address first, never a factory default
+    when there is another)."""
     info = {"protocol": "LLDP"}
     addresses = []
     i = 0
@@ -85,14 +86,38 @@ def parse_lldp(payload):
     return info if len(info) > 1 else None
 
 
+def merge_neighbor(old, new):
+    """A card's LLDP / CDP record after frame `new`: the same switch (same chassis MAC, else
+    same name) keeps every address it has announced, since some switches (a Netgear M4250)
+    alternate frames that each carry a different management address; another switch replaces
+    the record."""
+    if not old or (old.get("chassis_mac") or old.get("name")) != \
+            (new.get("chassis_mac") or new.get("name")):
+        return dict(new)
+    merged = dict(old)
+    merged.update({k: v for k, v in new.items() if v not in (None, "", [])})
+    _addresses(merged, list(old.get("addresses") or []) + list(new.get("addresses") or []))
+    return merged
+
+
+FACTORY_ADDRESSES = ("169.254.100.100", "192.168.0.239")  # a Netgear switch with no DHCP
+
+
+def address_rank(address):
+    """How to choose among a switch's management addresses (lower first): a 10.x address, then
+    any other but a factory default (Netgear's 192.168.0.239 on the OOB port, 169.254.100.100)
+    or link-local."""
+    return (not address.startswith("10."), address in FACTORY_ADDRESSES,
+            address.startswith("169.254."))
+
+
 def _addresses(info, addresses):
     """Put the announced management addresses in `info`: "addresses" (all, in order) and
     "address" (the first that is not link-local, else the first)."""
     addresses = list(dict.fromkeys(addresses))
     if addresses:
         info["addresses"] = addresses
-        info["address"] = next((a for a in addresses if not a.startswith("169.254.")),
-                               addresses[0])
+        info["address"] = min(addresses, key=address_rank)
 
 
 def parse_cdp(payload):

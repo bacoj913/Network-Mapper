@@ -1033,7 +1033,14 @@ def build(raw):
     me = next((d for d in devices if d["kind"] == "self"), None)
     heard_on = {}  # card -> the map id of the switch heard on it
     for card, heard in sorted((raw.get("neighbors") or {}).items()):  # LLDP / CDP
-        ip = heard.get("address")
+        addresses = heard.get("addresses") or ([heard["address"]] if heard.get("address")
+                                               else [])
+        # The address this computer can reach first, then a 10.x address, then any but a factory
+        # default or link-local one: the switch's map entry is the same whichever of its
+        # addresses was announced first.
+        addresses = sorted(addresses, key=lambda a: (nets.off_subnet([a]) is not None,) +
+                           gear.address_rank(a))
+        ip = addresses[0] if addresses else None
         name = heard.get("name") or ip
         port = heard.get("port_descr") or heard.get("port")
         # The "This computer" of the card that heard it (else the first).
@@ -1042,12 +1049,15 @@ def build(raw):
             mine.setdefault("uplinks", []).append(
                 {"card": card, "switch": name, "port": port, "protocol": heard["protocol"]})
         model = heard.get("platform") or (heard.get("descr") or "").split(",")[0][:60] or None
-        addresses = heard.get("addresses") or ([ip] if ip else [])
         if any(a in switch_ips for a in addresses):
             continue  # read over SNMP: already on the map as a managed switch
-        device = gear_device(ip, heard.get("chassis_mac"), name, model=model)
+        chassis = heard.get("chassis_mac")
+        device = gear_device(ip, chassis, name, model=model)
         if device is None:
             continue
+        if chassis and chassis not in device["macs"]:  # (the same switch heard on another card)
+            device["macs"].append(chassis)
+            by_mac[chassis] = device
         # Every management address it announced is this switch (one per VLAN): a device the
         # map made for another of them (from mDNS or the ARP cache) is the same switch.
         for other in addresses:

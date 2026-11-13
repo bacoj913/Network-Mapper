@@ -671,7 +671,8 @@ class Monitor:
                 info = frame and gear.parse_neighbor(frame)
                 if info:
                     with self.lock:
-                        self.neighbors[interface.name] = info
+                        self.neighbors[interface.name] = gear.merge_neighbor(
+                            self.neighbors.get(interface.name), info)
         finally:
             transport.close()
 
