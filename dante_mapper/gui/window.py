@@ -3659,6 +3659,7 @@ class MainWindow(QMainWindow):
             ("Model", esc(" ".join(x for x in (d.get("manufacturer"), d.get("model")) if x))),
             ("Host Name", esc(d.get("host") or "")),
             ("IP", esc(", ".join(d.get("ips") or []))),
+            ("DHCP Server", "Yes" if d.get("dhcp_server") else ""),
             ("MAC", esc(", ".join(d.get("macs") or []))),
             ("Switch Port", ports or ("Not found on a switch port" if self.model["switches"]
                                       else "No switches read")),
