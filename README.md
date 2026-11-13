@@ -1057,7 +1057,8 @@ remote-device` and `show running-config` (VLANs, native VLANs, IGMP snooping and
 trust and service policies). Only
 `show` commands are sent. The logins are tried in this order: the switch's own **Switch (SSH /
 Telnet)** login in **Device Logins**, the **User** and **Password** in **Settings → Switches**,
-the company profile's switch logins, then the factory login (admin, no password).
+the company profile's switch logins and standard device logins, then the factory login
+(admin, no password).
 
 - SSH uses the `paramiko` package (in `requirements.txt` and in the built applications).
 - A factory Netgear M4250 has SSH off and Telnet on. **Also try Telnet** allows Telnet, which

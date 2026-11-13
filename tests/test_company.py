@@ -119,6 +119,19 @@ class ManagerTest(unittest.TestCase):
 class ApplyTest(unittest.TestCase):
     """What a company profile fills in: only what the user has not set."""
 
+    def test_standard_device_logins_for_switches(self):
+        """The standard device logins are tried on a switch's command line after its
+        cli_logins, each login once."""
+        profile = {"company_profile": 1,
+                   "switches": {"cli_logins": [{"user": "netops", "password": "a"}]},
+                   "standards": {"device_logins": {"logins": [
+                       {"user": "admin", "password": "b", "note": "standard"},
+                       {"user": "netops", "password": "a"}, "not a login"]}}}
+        options = company.apply_options(dict(engine.DEFAULTS),
+                                        company.load(json.dumps(profile)))
+        self.assertEqual(options["switch_cli_logins"], [{"user": "netops", "password": "a"},
+                                                        {"user": "admin", "password": "b"}])
+
     def setUp(self):
         self.profile = company.load(example())
 

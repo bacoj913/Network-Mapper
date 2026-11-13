@@ -44,15 +44,21 @@ def parse(text):
 
 def load(text):
     """A company profile, checked and ready to use: {"name", "naming" (colorcode.load_profile,
-    or None), "switches", "logins", "powersoft", "color_code"}. Raises ValueError with the
-    first problem found."""
+    or None), "switches", "logins", "powersoft", "color_code", "standard_logins" (the standard
+    device logins, standards.device_logins.logins)}. Raises ValueError with the first problem
+    found."""
     data = parse(text)
     problems = check(data)
     if problems:
         raise ValueError("Company profile: %s" % problems[0])
     naming = data.get("naming")
     switches = dict(data.get("switches") or {})
-    return {"name": data.get("name") or (naming or {}).get("name") or "",
+    standard = ((data.get("standards") or {}).get("device_logins") or {}).get("logins")
+    standard = [{"user": str(x["user"]), "password": str(x.get("password") or "")}
+                for x in (standard if isinstance(standard, list) else [])
+                if isinstance(x, dict) and x.get("user")]
+    return {"standard_logins": standard,
+            "name": data.get("name") or (naming or {}).get("name") or "",
             "naming": colorcode.load_profile(naming) if naming else None,
             "switches": switches,
             "logins": [dict(x) for x in data.get("logins") or []],
@@ -135,7 +141,8 @@ def apply_options(options, profile):
     and write communities (when left at public / private), the SNMPv3 user (when none is
     set), the default Powersoft login (when left at the default), the additional switches,
     the per-device logins after the user's own, and the switch command-line logins (after
-    the user's switch login)."""
+    the user's switch login): switches.cli_logins, then the standard device logins
+    (standards.device_logins.logins)."""
     if not profile:
         return dict(options)
     out = dict(options)
@@ -153,8 +160,11 @@ def apply_options(options, profile):
     if ps.get("user") and (out.get("unica_user"), out.get("unica_password")) in (
             ("powersoft", "powersoft"), ("", ""), (None, None)):
         out["unica_user"], out["unica_password"] = ps["user"], ps.get("password") or ""
-    out["switch_cli_logins"] = [{"user": x["user"], "password": x.get("password") or ""}
-                                for x in sw.get("cli_logins") or [] if x.get("user")]
+    cli = list(sw.get("cli_logins") or []) + list(profile.get("standard_logins") or [])
+    out["switch_cli_logins"] = list({
+        (x["user"], x.get("password") or ""): {"user": x["user"],
+                                               "password": x.get("password") or ""}
+        for x in cli if x.get("user")}.values())
     own = list(out.get("logins") or [])
     out["logins"] = own + [dict(x) for x in profile.get("logins") or []]
     return out
