@@ -718,6 +718,7 @@ def build(raw):
 
     # Devices -----------------------------------------------------------------------------
     heard = set(raw.get("heartbeat") or [])  # the addresses Dante heartbeats came from
+    own_macs = {(i.get("mac") or "").lower() for i in raw.get("interfaces") or []} - {""}
     devices = []
     by_name = {}
     used_ids = set()
@@ -732,15 +733,16 @@ def build(raw):
         txt = {}
         for service in ("chan", "dbc", "cmc", "arc"):
             txt.update(d["services"].get(service, {}).get("txt", {}))
-        macs = []
         cmc_mac = mac_from_dante_id(d["services"].get("cmc", {}).get("txt", {}).get("id"))
-        if cmc_mac:
-            macs.append(cmc_mac)
         ips = dante_addresses(d["ips"], cmc_mac, arp, heard, nets)
+        macs = [cmc_mac] if cmc_mac else []
         for ip in ips:
             mac = arp.get(ip)
             if mac and mac not in macs:
                 macs.append(mac)
+        if dante_id_elsewhere(cmc_mac, [arp[ip] for ip in ips if arp.get(ip)], txt.get("model"),
+                              own_macs):
+            macs.remove(cmc_mac)  # (not its card: not its switch port nor its VLAN)
         device = {
             "id": device_id,
             "name": name,
@@ -1707,6 +1709,19 @@ def dante_addresses(ips, dante_mac, arp, heard, nets):
         return list(ips)
     dante.sort(key=lambda ip: not (dante_mac and arp.get(ip) == dante_mac))
     return dante + [ip for ip in ips if ip not in dante and nets.of(ip) == "secondary"]
+
+
+SOFTWARE_DANTE = re.compile(r"virtual soundcard|dante via|\bdvs\b", re.I)
+
+
+def dante_id_elsewhere(dante_mac, address_macs, model, own_macs=()):
+    """Whether the MAC in a Dante device's ID belongs to another card than the one it answers
+    at: true for Dante Virtual Soundcard and Dante Via, whose ID carries one of the computer's
+    cards whichever card they use, and for an ID with one of this computer's own cards when
+    the device answers at another. A hardware device's ID is its Dante card's MAC."""
+    if not dante_mac or not address_macs or dante_mac in address_macs:
+        return False
+    return bool(SOFTWARE_DANTE.search(model or "")) or dante_mac in own_macs
 
 
 def same_switch_mac(mac, macs):

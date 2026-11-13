@@ -572,6 +572,29 @@ class DanteAddressesTest(unittest.TestCase):
         self.assertEqual(pc["ips"], [dante_ip])
         self.assertNotIn("4c:ea:41:00:00:df", pc["macs"])
 
+    def test_dvs_id_with_another_cards_mac(self):
+        """Dante Virtual Soundcard's Dante ID carries one of the computer's cards, not
+        necessarily the card it uses: that MAC does not put it on the other card's port."""
+        raw = demo.raw()
+        dvs = next(d for d in raw["devices"].values() if d["name"] == "RECORD-PC")
+        services = dvs.setdefault("services", {})
+        services.setdefault("cmc", {}).setdefault("txt", {})["id"] = "4cea41fffe0000df"
+        for service in services.values():
+            service.get("txt", {}).pop("model", None)
+        services["cmc"]["txt"]["model"] = "Dante Virtual Soundcard"
+        raw["arp"][dvs["ips"][0]] = "4c:ea:41:00:72:b4"  # (the card it answers at)
+        model = topology.build(raw)
+        pc = next(d for d in model["devices"] if d["name"] == "RECORD-PC")
+        self.assertEqual(pc["macs"], ["4c:ea:41:00:72:b4"])
+
+    def test_dante_id_elsewhere(self):
+        mine, other = "00:1d:c1:00:00:10", "4c:ea:41:00:00:df"
+        self.assertFalse(topology.dante_id_elsewhere(mine, [mine], "Rio3224-D2"))
+        self.assertFalse(topology.dante_id_elsewhere(other, [], "Dante Virtual Soundcard"))
+        self.assertFalse(topology.dante_id_elsewhere(other, [mine], "Rio3224-D2"))
+        self.assertTrue(topology.dante_id_elsewhere(other, [mine], "Dante Virtual Soundcard"))
+        self.assertTrue(topology.dante_id_elsewhere(other, [mine], "", {other}))
+
     def test_redundant_device_keeps_its_secondary(self):
         class Nets:
             @staticmethod
