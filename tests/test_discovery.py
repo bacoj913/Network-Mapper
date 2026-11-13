@@ -381,6 +381,17 @@ class MacTest(unittest.TestCase):
             "169.254.20.31": "00:1d:c1:0a:0b:0c",
         })
 
+    def test_arp_cards(self):
+        """The card of each entry: macOS's "on en7", Windows' "Interface:" heading."""
+        cards = {}
+        topology.parse_arp(self.ARP, cards=cards)
+        self.assertEqual(cards, {"192.168.1.1": "en0", "169.254.20.31": "en7"})
+        cards = {}
+        topology.parse_arp("Interface: 192.168.1.40 --- 0x7\n"
+                           "  192.168.1.1           00-11-22-33-44-55     dynamic\n",
+                           cards=cards)
+        self.assertEqual(cards, {"192.168.1.1": "192.168.1.40"})
+
     def test_windows_arp(self):
         """Windows' arp output: dashes become colons, broadcast entries are left out."""
         out = ("Interface: 192.168.1.40 --- 0x7\n"

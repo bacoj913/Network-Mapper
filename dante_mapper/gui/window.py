@@ -3547,10 +3547,12 @@ class MainWindow(QMainWindow):
         """The Details panel for a switch (or the "network" node): (title, HTML) with its
         model, VLANs and the ports in use."""
         if hub_id.startswith("__net"):
-            subnet = hub_id.partition(":")[2]  # (one per network when there are several)
+            card = hub_id.partition(":")[2]  # (one per network when there are several)
             n = sum(1 for d in self.model["devices"] if not d["attachments"] and
-                    (not subnet or d.get("subnet") == (None if subnet == "other" else subnet)))
-            return ("Network" + ("  ·  %s" % subnet if subnet else ""),
+                    (not card or d.get("via") == (None if card == "other" else card)))
+            subnet = next((s["subnet"] for s in self.model.get("subnets") or []
+                           if s["card"] == card), None)
+            return ("Network" + ("  ·  %s (%s)" % (subnet, card) if subnet else ""),
                     "<p>%d device%s not on a managed switch port.</p><p>Enable "
                     "SNMP on your switches (community or SNMPv3 user: <b>Settings → Switches</b>) "
                     "to show each device's port.</p>" % (n, "" if n == 1 else "s"))

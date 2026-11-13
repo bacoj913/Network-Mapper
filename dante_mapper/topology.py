@@ -51,9 +51,10 @@ def normalize_mac(value):
     return ":".join(digits[i:i + 2] for i in range(0, 12, 2))
 
 
-def arp_table(interfaces=None):
+def arp_table(interfaces=None, cards=None):
     """{ip: mac} from the computer's ARP cache: every entry, or with `interfaces` (the cards
-    chosen for the scan) only theirs."""
+    chosen for the scan) only theirs. `cards`, when given, receives {ip: the name of the card
+    the entry is on} (so that two cards on the same subnet are told apart)."""
     names = {i.name for i in interfaces} if interfaces is not None else None
     ips = {i.ip for i in interfaces} if interfaces is not None else None
     table = {}
@@ -67,18 +68,28 @@ def arp_table(interfaces=None):
                     mac = normalize_mac(parts[3])
                     if mac and (names is None or parts[-1] in names):
                         table[parts[0]] = mac
+                        if cards is not None:
+                            cards[parts[0]] = parts[-1]
         return table
     except OSError:
         pass
     command = ["arp", "-a"] if sys.platform == "win32" else ["arp", "-an"]
-    table.update(parse_arp(netif.run_command(command), names, ips))
+    found = {}
+    table.update(parse_arp(netif.run_command(command), names, ips, found))
+    if cards is not None and found:
+        try:  # (Windows names each card by its address)
+            by_ip = {i.ip: i.name for i in (interfaces or netif.interfaces())}
+        except Exception:
+            by_ip = {}
+        cards.update({ip: by_ip.get(card, card) for ip, card in found.items()})
     return table
 
 
-def parse_arp(out, names=None, ips=None):
+def parse_arp(out, names=None, ips=None, cards=None):
     """{ip: mac} from `arp -an` (macOS, BSD) or `arp -a` (Windows) output. `names` / `ips`:
     only the entries of these cards (macOS writes "on en16" on each line; Windows heads each
-    card's entries "Interface: 192.168.0.130 --- 0x5")."""
+    card's entries "Interface: 192.168.0.130 --- 0x5"). `cards`, when given, receives {ip:
+    the card's name (macOS) or address (Windows)}."""
     table = {}
     card_ip = None  # Windows: the card of the entries that follow
     for line in out.splitlines():
@@ -100,6 +111,8 @@ def parse_arp(out, names=None, ips=None):
         # Omit broadcast and multicast entries (low bit of the first byte set).
         if mac and mac != "ff:ff:ff:ff:ff:ff" and not int(mac[:2], 16) & 1:
             table[match.group(1)] = mac
+            if cards is not None and (card or card_ip):
+                cards[match.group(1)] = card.group(1) if card else card_ip
     return table
 
 
@@ -455,7 +468,9 @@ def scan(interface_ip=None, switches=(), duration=4.0, unica_user="powersoft",
             log("  UPnP names: %s" % err)
     # After the sweep, the ARP table holds every device that answered. Find names for those
     # that mDNS did not name: mDNS reverse lookups, then ordinary reverse DNS, then NetBIOS.
-    raw["arp"] = {ip: mac for ip, mac in arp_table(chosen).items() if not away(ip)}
+    arp_cards = {}
+    raw["arp"] = {ip: mac for ip, mac in arp_table(chosen, arp_cards).items() if not away(ip)}
+    raw["arp_cards"] = {ip: card for ip, card in arp_cards.items() if ip in raw["arp"]}
     if prune:
         # Present: whatever answered something in this scan (and this computer).
         answered = {ip for d in raw["devices"].values() for ip in d["ips"]}
@@ -982,13 +997,14 @@ def build(raw):
             index(device)
         return device
 
-    def named_by(device, name, maker, model, how):
+    def named_by(device, name, maker, model, how, own=False):
         """Apply what a network device reports about itself to its map device: its own name where
-        the map had only an address, and its manufacturer and model."""
+        the map had only an address (`own`: always, for the system name a switch announces over
+        LLDP / CDP, ahead of a DNS or DHCP host name), and its manufacturer and model."""
         if device["kind"] not in ("other", "network"):
             return
         ips = device.get("ips") or []
-        if name and (not device["name"] or any(ip in device["name"] for ip in ips) or
+        if name and (own or not device["name"] or any(ip in device["name"] for ip in ips) or
                      naming.is_id(device["name"])):
             device["name"] = name
         if model and not device.get("model"):
@@ -1043,7 +1059,7 @@ def build(raw):
             device["ips"].append(other)
             by_ip[other] = device
         device["mgmt_vlan"] = heard.get("mgmt_vlan")
-        named_by(device, heard.get("name"), None, model, heard["protocol"])
+        named_by(device, heard.get("name"), None, model, heard["protocol"], own=True)
         device["gear_role"] = device.get("gear_role") or "Switch"
         device["descr"] = heard.get("descr")
         if mine is not None and not mine["attachments"]:
@@ -1061,6 +1077,7 @@ def build(raw):
     # device on no switch read over SNMP goes under it (by its card's subnet; a link-local or
     # other address, when only one card heard a switch).
     if heard_on:
+        _card_subnets(raw, devices)  # (each device's card, where it is known)
         card_nets = {}  # card -> its subnets (a card can have more than one address)
         for i in raw.get("interfaces") or []:
             try:
@@ -1078,9 +1095,16 @@ def build(raw):
                     addrs.append(ipaddress.ip_address(ip))
                 except ValueError:
                     continue
-            on = {sw for card, sw in heard_on.items()
-                  if any(a in net for a in addrs for net in card_nets.get(card, []))}
-            if not on and len(heard_on) == 1 and not any(
+            # The cards the device can be on: the one its ARP entry is on, else every card with
+            # its subnet. Behind the switch heard only when every such card heard it (a card
+            # on the same subnet that heard nothing can be a separate network).
+            via = [d["via"]] if d.get("via") else \
+                [card for card, nets_ in card_nets.items()
+                 if any(a in net for a in addrs for net in nets_)]
+            on = {heard_on[card] for card in via if card in heard_on}
+            if via and not all(card in heard_on for card in via):
+                on = set()
+            if not on and len(heard_on) == 1 and not via and not any(
                     a in net for a in addrs for nets_ in card_nets.values() for net in nets_):
                 on = set(heard_on.values())
             if len(on) == 1:
@@ -1468,33 +1492,40 @@ def build(raw):
 
 def _card_subnets(raw, devices):
     """The subnet of each of this computer's cards, [{"subnet": "192.168.0.0/24", "card":
-    "en0"}], and each device's own ("subnet": the first card subnet one of its addresses is in,
-    or, for a Milan / AVB device without an address, its card's; else None). Separate networks
-    reached through separate cards are drawn apart on the map."""
-    nets = []
+    "en0"}], and the card each device is reached through ("via": its ARP entry's card; a
+    Milan / AVB device's card; this computer's own card; else the only card on its subnet;
+    else None) with that card's subnet ("subnet"). Separate networks reached through separate
+    cards are drawn apart on the map, even two on the same subnet."""
+    nets = []  # (subnet, card)
     for i in raw.get("interfaces") or []:
         try:
             net = ipaddress.ip_network("%s/%s" % (i["ip"], i.get("netmask") or "24"),
                                        strict=False)
         except (KeyError, ValueError):
             continue
-        if net.is_loopback or net.is_link_local or any(n == net for n, _ in nets):
+        card = i.get("name") or i["ip"]
+        if net.is_loopback or net.is_link_local or any(c == card for _, c in nets):
             continue
-        nets.append((net, i.get("name") or i["ip"]))
+        nets.append((net, card))
+    subnet_of = {c: str(n) for n, c in nets}
+    arp_cards = raw.get("arp_cards") or {}
     for d in devices:
-        d["subnet"] = None
-        for ip in d.get("ips") or []:
-            try:
-                addr = ipaddress.ip_address(ip)
-            except ValueError:
-                continue
-            net = next((n for n, _ in nets if addr in n), None)
-            if net is not None:
-                d["subnet"] = str(net)
-                break
-        card = (d.get("avb") or {}).get("interface")
-        if d["subnet"] is None and card:
-            d["subnet"] = next((str(n) for n, c in nets if c == card), None)
+        via = next((arp_cards[ip] for ip in d.get("ips") or [] if ip in arp_cards), None) or \
+            (d.get("avb") or {}).get("interface") or \
+            (d.get("card") if d["kind"] == "self" else None)
+        if via not in subnet_of:
+            via = None
+            for ip in d.get("ips") or []:
+                try:
+                    addr = ipaddress.ip_address(ip)
+                except ValueError:
+                    continue
+                on = [c for n, c in nets if addr in n]
+                if on:
+                    via = on[0] if len(on) == 1 else None
+                    break
+        d["via"] = via
+        d["subnet"] = subnet_of.get(via)
     return [{"subnet": str(net), "card": card} for net, card in nets]
 
 
@@ -1789,7 +1820,9 @@ def _check_switch_config(switches, links, uplinks, devices, issues):
             if device["kind"] not in ("other", "self", "group"):
                 if port.get("eee"):
                     eee_on.setdefault(sw["id"], {})[port.get("name")] = device["name"]
-                if device.get("dante") and port.get("qos_trust") not in (None, "DSCP"):
+                # (An inbound service policy can classify Dante's DSCP values itself.)
+                if device.get("dante") and port.get("qos_trust") not in (None, "DSCP") and \
+                        not port.get("policy_in"):
                     untrusted.setdefault(sw["id"], {})[port.get("name")] = device["name"]
             if port.get("mode") is None:
                 continue

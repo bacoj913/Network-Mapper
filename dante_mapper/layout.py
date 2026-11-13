@@ -236,16 +236,17 @@ def build(model, show_other=True, aspect=TARGET_ASPECT, moved=None, pa=False, ta
                           "b": {"switch": hub.id, "if": None, "port": None},
                           "speed": a.get("speed"), "source": "gear"})
             gear_on_port[(a["switch"], str(a["if"]))] = hub
-    # Separate networks (devices found through this computer's cards on different subnets) are
-    # drawn apart: each has its own router, or its own Network node, at the top of its own
-    # tree. A router on none of the cards' subnets serves any network without its own.
-    cards = {s["subnet"]: s.get("card") for s in model.get("subnets") or []}
-    apart = len({d.get("subnet") for d in devices if d["kind"] != "self"} - {None}) > 1
+    # Separate networks (devices found through different cards of this computer, even on the
+    # same subnet) are drawn apart: each has its own router, or its own Network node, at the
+    # top of its own tree. A router whose card is not known serves any network without its own.
+    cards = {s["card"]: s.get("subnet") for s in model.get("subnets") or []}
+    apart = len({d.get("via") for d in devices if d["kind"] != "self"} - {None}) > 1
 
     def subnet_of(d):
-        """The device's subnet when networks are drawn apart, else None (one network)."""
-        return d.get("subnet") if apart else None
-    routers = {}  # subnet -> the router at the top of that network's tree
+        """The card the device is reached through when networks are drawn apart, else None
+        (one network)."""
+        return d.get("via") if apart else None
+    routers = {}  # card -> the router at the top of that network's tree
     for g in gear:
         if g.data["role"] == "Router" and not g.attached:
             routers.setdefault(subnet_of(g.gear), g)
@@ -257,17 +258,16 @@ def build(model, show_other=True, aspect=TARGET_ASPECT, moved=None, pa=False, ta
                           "speed": None, "source": "gear"})
     switches = switches + gear
     name = "Network" if not model["switches"] else "Not on a managed switch"
-    clouds = {}  # subnet -> its Network node ("__net", or "__net:<subnet>" for each network)
+    clouds = {}  # card -> its Network node ("__net", or "__net:<card>" for each network)
 
-    def cloud_for(subnet):
-        """The Network node for devices on `subnet` whose place is not known."""
-        if subnet not in clouds:
+    def cloud_for(card):
+        """The Network node for devices reached through `card` whose place is not known."""
+        if card not in clouds:
             title = name if not apart else "%s  ·  %s" % (
-                name, "%s (%s)" % (subnet, cards[subnet]) if subnet in cards else
-                "other devices")
-            clouds[subnet] = Hub({"id": "__net:%s" % (subnet or "other") if apart else "__net",
-                                  "name": title, "ip": "", "ports": {}}, cloud=True)
-        return clouds[subnet]
+                name, "%s (%s)" % (cards[card], card) if card in cards else "other devices")
+            clouds[card] = Hub({"id": "__net:%s" % (card or "other") if apart else "__net",
+                                "name": title, "ip": "", "ports": {}}, cloud=True)
+        return clouds[card]
     for d in devices:
         if d["kind"] == "network":
             continue

@@ -244,6 +244,23 @@ class ParseTest(unittest.TestCase):
         self.assertTrue(igmp["snooping"])
         self.assertEqual(igmp["vlans"], {10: {"snooping": True, "querier": True}})
 
+    def test_qos_and_igmp_settings(self):
+        """QoS trust (global) and an inbound service policy (per port) are read; IGMP settings
+        with numbers that are not VLANs (maxresponse 10 2) add no VLANs."""
+        config = ("vlan database\nvlan 10\nset igmp 10\nset igmp maxresponse 10 2\n"
+                  "set igmp groupmembership-interval 10 126\nset igmp querier 10\n"
+                  "set igmp querier 10 address 10.0.0.2\nexit\nconfigure\n"
+                  "classofservice trust dot1p\ninterface 0/1\nservice-policy in AUDIO\n"
+                  "vlan pvid 10\nvlan participation include 10\nexit\n")
+        names, ports, igmp = switchcli.running_config(config)
+        self.assertEqual(igmp["vlans"], {10: {"snooping": True, "querier": True}})
+        self.assertEqual((ports["*"]["trust"], ports["0/1"]["policy_in"]), ("802.1p", "AUDIO"))
+        switch = {"ports": {1: {"name": "0/1"}, 2: {"name": "0/2"}}}
+        switchcli._apply_config(switch, config)
+        self.assertEqual((switch["ports"][1]["qos_trust"], switch["ports"][1]["policy_in"],
+                          switch["ports"][2]["qos_trust"], switch["ports"][2].get("policy_in")),
+                         ("802.1p", "AUDIO", "802.1p", None))
+
     def test_interface_ranges(self):
         self.assertEqual(switchcli.interfaces("0/1-0/3"), ["0/1", "0/2", "0/3"])
         self.assertEqual(switchcli.interfaces("1/0/5-1/0/6"), ["1/0/5", "1/0/6"])

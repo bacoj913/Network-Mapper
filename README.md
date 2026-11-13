@@ -1039,7 +1039,13 @@ switches and other network equipment automatically**, and none of them changes a
   Configuration**) that permits the laptop's address, or an SNMPv3 user (**SNMP → SNMPv3 →
   User Configuration**, SHA and AES-128), and leave LLDP on (the default); or let the
   application read it over its command line (below). The VLANs, trunks, IGMP querier, EEE and
-  QoS trust are then shown on the Switches page.
+  QoS trust are then shown on the Switches page. A port with an inbound service policy
+  (`service-policy in`, which can classify Dante's DSCP values itself) is not reported for
+  trusting 802.1p instead of DSCP.
+- **Management address**: the switch announces it over LLDP (some M4250 firmware labels it
+  "reserved" on its LLDP page; it is read as IPv4). The laptop must reach that address: on an
+  access port of the audio VLAN it cannot reach a management address on another VLAN unless a
+  router connects them.
 
 ### Switches that do not answer SNMP
 
@@ -1047,7 +1053,8 @@ A switch found by LLDP, by Netgear discovery or listed in **Additional switches*
 not answer SNMP is read over its command line (**Settings → Switches → SSH / Telnet**, on by
 default). The application logs in, enters privileged mode (`enable`), and reads `show
 sysinfo`, `show version`, `show interfaces status all`, `show mac-addr-table all`, `show lldp
-remote-device` and `show running-config` (VLANs, native VLANs, IGMP snooping and querier). Only
+remote-device` and `show running-config` (VLANs, native VLANs, IGMP snooping and querier, QoS
+trust and service policies). Only
 `show` commands are sent. The logins are tried in this order: the switch's own **Switch (SSH /
 Telnet)** login in **Device Logins**, the **User** and **Password** in **Settings → Switches**,
 the company profile's switch logins, then the factory login (admin, no password).

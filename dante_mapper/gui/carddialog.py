@@ -1,7 +1,7 @@
 """The network card prompt shown when the app opens: nothing is scanned until a card is chosen."""
 
-from PySide6.QtWidgets import (QComboBox, QDialog, QDialogButtonBox, QFormLayout, QLabel,
-                               QVBoxLayout)
+from PySide6.QtWidgets import (QComboBox, QDialog, QFormLayout, QHBoxLayout, QLabel,
+                               QPushButton, QVBoxLayout)
 
 from .. import topology
 
@@ -33,13 +33,18 @@ class CardDialog(QDialog):
         self.note.setObjectName("emptyDetail")
         self.note.setWordWrap(True)
         box.addWidget(self.note)
-        buttons = QDialogButtonBox()
-        self.scan = buttons.addButton("Scan", QDialogButtonBox.AcceptRole)
+        # Scan, then Not Now, on every platform (a button box would follow the platform's
+        # order, which puts Not Now first on a Mac).
+        buttons = QHBoxLayout()
+        buttons.addStretch(1)
+        self.scan = QPushButton("Scan")
         self.scan.setDefault(True)
-        buttons.addButton("Not Now", QDialogButtonBox.RejectRole)
-        buttons.accepted.connect(self.accept)
-        buttons.rejected.connect(self.reject)
-        box.addWidget(buttons)
+        self.scan.clicked.connect(self.accept)
+        later = QPushButton("Not Now")
+        later.clicked.connect(self.reject)
+        buttons.addWidget(self.scan)
+        buttons.addWidget(later)
+        box.addLayout(buttons)
         self.set_cards(cards)
 
     def set_cards(self, cards):

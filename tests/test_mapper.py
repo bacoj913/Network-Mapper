@@ -620,6 +620,11 @@ class SnmpTest(unittest.TestCase):
         self.assertIn("SW-1: Port 2 is set to trust 802.1p, not DSCP: Dante's clock and audio "
                       "priority is not used. Set QoS trust to DSCP on Dante ports", texts)
         self.assertFalse(any("Port 4" in t for t in texts))
+        # An inbound service policy that classifies DSCP itself: no warning for 802.1p trust.
+        ports["2"]["policy_in"] = "AUDIO_POLICY"
+        issues = []
+        topology._check_switch_config([sw], {}, {"sw-1": {}}, devices, issues)
+        self.assertFalse(any("Port 2" in i["text"] for i in issues))
 
     def test_wrong_community_times_out(self):
         """A switch asked with the wrong community never answers: an error after the timeout."""

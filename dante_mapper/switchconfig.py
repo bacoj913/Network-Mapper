@@ -93,6 +93,9 @@ SHUT_DOWN_REASON = {1: "UDLD", 3: "BPDU guard", 4: "BPDU storm", 5: "DHCP snoopi
 NG_EEE = "1.3.6.1.4.1.4526.10.55.1.1.1.9"  # by ifIndex: disable(0) enable(1) n/a(2)
 NG_TRUST = "1.3.6.1.4.1.4526.10.3.3.1.3.1.2"  # by ifIndex (0: global)
 TRUST = {1: "untrusted", 2: "802.1p", 3: "IP precedence", 4: "DSCP", 5: "MPLS EXP"}
+# DIFFSERV-MIB diffServDataPathStart, by ifIndex.direction (1: inbound): a service policy
+# attached to the port (zeroDotZero: none). A policy can classify by DSCP whatever QoS trust is.
+DS_DATAPATH_START = "1.3.6.1.2.1.97.1.1.1.1.2"
 IGMP = 1  # the snooping tables' protocol index: 1 = IPv4 (IGMP), 2 = IPv6 (MLD)
 NG_SNOOPING = NG + ".2.8.6.1.1.2.%d" % IGMP  # enable(1) disable(2)
 NG_PROXY_QUERIER = NG + ".2.8.6.1.1.5.%d" % IGMP  # enable(1) disable(2)
@@ -275,6 +278,11 @@ def read(client, switch, bridge_to_if, safe_walk):
         for index, value in by_index(safe_walk(table)).items():
             if index in ports:
                 ports[index][field] = convert(value) if convert else value
+    for key, start in safe_walk(DS_DATAPATH_START).items():
+        index, _, direction = str(key).partition(".")
+        if direction == "1" and index.isdigit() and int(index) in ports and \
+                start and str(start).strip(".") not in ("0.0", "0"):
+            ports[int(index)]["policy_in"] = True
     for index, port in ports.items():
         if port.get("lag") == index or port.get("lag") not in ports:
             port.pop("lag", None)  # not in a LAG (some switches report the port itself)

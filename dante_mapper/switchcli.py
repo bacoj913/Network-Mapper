@@ -9,7 +9,8 @@ It logs in, enters privileged mode (`enable`), and reads:
     show mac-addr-table all               which MAC address is on which port
     show lldp remote-device all (+detail) the neighbors on each port and their addresses
     show running-config                   VLANs: names, tagged and untagged ports, each port's
-                                          native VLAN; IGMP snooping and the querier per VLAN
+                                          native VLAN; IGMP snooping and the querier per VLAN;
+                                          QoS trust and inbound service policy per port
 
 and returns the same switch record as snmp.read_switch, so the map, the Switches page and the
 checks work the same. Only `show` commands are sent: nothing on the switch is changed.
@@ -373,10 +374,29 @@ def speed_duplex(text):
     return int(speed), duplex
 
 
+TRUST = {"dot1p": "802.1p", "ip-dscp": "DSCP", "ip-precedence": "IP precedence",
+         "untrusted": "untrusted"}  # classofservice trust …
+
+
+def _igmp_line(words, igmp):
+    """A "set igmp …" line for VLANs: "set igmp <vids>" turns snooping on, "set igmp querier
+    <vids>" the querier. Other settings (maxresponse 666 2, querier 666 address …) are not
+    VLAN lists."""
+    if len(words) == 3 and words[2][0].isdigit():
+        key, vids = "snooping", words[2]
+    elif len(words) == 4 and words[2] == "querier" and words[3][0].isdigit():
+        key, vids = "querier", words[3]
+    else:
+        return
+    for vid in numbers(vids):
+        igmp["vlans"].setdefault(vid, {})[key] = True
+
+
 def running_config(text):
     """From a FASTPATH running configuration: ({vid: name}, {port: {"pvid", "include",
-    "exclude", "tagged"}}, {"snooping": bool, "querier": bool, "vlans": {vid: {"snooping",
-    "querier"}}}). Ports not listed keep the defaults (VLAN 1 untagged, native VLAN 1)."""
+    "exclude", "tagged", "trust", "policy_in"}}, {"snooping": bool, "querier": bool, "vlans":
+    {vid: {"snooping", "querier"}}}). Ports not listed keep the defaults (VLAN 1 untagged,
+    native VLAN 1); port "*" holds what applies to every port."""
     names, ports = {1: "default"}, {}
     igmp = {"snooping": False, "querier": False, "vlans": {}}
     current = []  # the interfaces of the block being read; None in the VLAN database
@@ -402,11 +422,7 @@ def running_config(text):
             elif words[:2] == ["vlan", "name"] and len(words) > 3 and words[2].isdigit():
                 names[int(words[2])] = line.split(None, 3)[3].strip('"')
             elif words[:2] == ["set", "igmp"]:
-                querier = len(words) > 2 and words[2] == "querier"
-                vids = numbers(" ".join(w for w in words[2 + querier:] if w[0].isdigit()))
-                for vid in vids:
-                    igmp["vlans"].setdefault(vid, {})["querier" if querier else "snooping"] \
-                        = True
+                _igmp_line(words, igmp)
             continue
         if current:
             for name in current:
@@ -418,16 +434,28 @@ def running_config(text):
                         port[words[2]] += numbers(words[3])
                 elif words[:2] == ["vlan", "tagging"] and len(words) > 2:
                     port["tagged"] += numbers(words[2])
+                elif words[:2] == ["classofservice", "trust"] and len(words) > 2:
+                    port["trust"] = TRUST.get(words[2], words[2])
+                elif words[:2] == ["service-policy", "in"] and len(words) > 2:
+                    port["policy_in"] = words[2]
             continue
+        every = ports.setdefault("*", {"include": [], "exclude": [], "tagged": []})
         if words[:2] == ["set", "igmp"]:  # global configuration
             if len(words) == 2:
                 igmp["snooping"] = True
-            elif words[2] == "querier" and not any(w[0].isdigit() for w in words[3:4]):
+            elif words[2] == "querier" and len(words) == 3:
                 igmp["querier"] = True
+            else:
+                _igmp_line(words, igmp)
+        elif words[:2] == ["classofservice", "trust"] and len(words) > 2:
+            every["trust"] = TRUST.get(words[2], words[2])
+        elif words[:2] == ["service-policy", "in"] and len(words) > 2:
+            every["policy_in"] = words[2]
         elif words[:3] == ["vlan", "participation", "all"] and len(words) > 4:
             for vid in numbers(words[4]):
-                ports.setdefault("*", {"include": [], "exclude": [], "tagged": []})[
-                    words[3]].append(vid)
+                every[words[3]].append(vid)
+    if ports.get("*") == {"include": [], "exclude": [], "tagged": []}:
+        del ports["*"]
     return names, ports, igmp
 
 
@@ -555,6 +583,9 @@ def _apply_config(switch, config):
         member -= set(every["exclude"]) | set(conf["exclude"])
         tagged = set(every["tagged"]) | set(conf["tagged"])
         port["pvid"] = conf.get("pvid", 1)
+        for key in ("trust", "policy_in"):  # QoS: the port's own setting, else the global one
+            if conf.get(key) or every.get(key):
+                port["qos_trust" if key == "trust" else key] = conf.get(key) or every.get(key)
         port["untagged"] = sorted(v for v in member if v not in tagged and v in vlans)
         port["tagged"] = sorted(v for v in member if v in tagged and v in vlans)
         for vid in port["untagged"]:

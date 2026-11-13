@@ -59,6 +59,17 @@ class ParseTest(unittest.TestCase):
         self.assertEqual((info["address"], info["addresses"], info["pvid"], info["mgmt_vlan"]),
                          ("10.249.81.44", ["169.254.100.100", "10.249.81.44"], 1, 4000))
 
+    def test_lldp_reserved_address_family(self):
+        """Netgear M4250 firmware that announces its IPv4 management address with address
+        family 0 ("reserved" on its web page): the address is still read."""
+        def tlv(kind, value):
+            return struct.pack(">H", (kind << 9) | len(value)) + value
+        body = (tlv(1, b"\x04" + bytes(6)) + tlv(2, b"\x05g2") + tlv(3, b"\x00\x78") +
+                tlv(5, b"switch") +
+                tlv(8, b"\x05\x00" + socket.inet_aton("192.168.0.239") +
+                    b"\x02\x00\x00\x00\x01\x00") + tlv(0, b""))
+        self.assertEqual(gear.parse_lldp(body)["address"], "192.168.0.239")
+
     def test_lldp(self):
         """An LLDP announcement: the switch's name, port, address and chassis MAC."""
         info = gear.parse_neighbor(lldp_frame())
@@ -187,6 +198,38 @@ class MapTest(unittest.TestCase):
         me = next(d for d in model["devices"] if d.get("card") == "en0")  # the card that heard it
         self.assertEqual(me["behind"], stage["id"])
         self.assertEqual(me["uplinks"][0]["port"], "gi1/0/12")
+
+    def test_two_cards_on_one_subnet(self):
+        """Wi-Fi and a cable to a switch, both on 192.168.0.0/24 but separate networks: the
+        switch heard over LLDP on the cable is one node (with the address it announces), and
+        the devices reached over Wi-Fi are not placed behind it."""
+        from dante_mapper import layout
+        raw = demo.raw()
+        raw["switches"] = []
+        raw["interfaces"] = [
+            {"name": "en0", "ip": "192.168.0.20", "netmask": "255.255.255.0"},
+            {"name": "en7", "ip": "192.168.0.50", "netmask": "255.255.255.0"}]
+        raw["arp"] = {"192.168.0.30": "aa:00:00:00:00:30", "192.168.0.31": "aa:00:00:00:00:31",
+                      "192.168.0.239": "28:94:01:00:02:39"}
+        raw["arp_cards"] = {"192.168.0.30": "en0", "192.168.0.31": "en0",
+                            "192.168.0.239": "en7"}
+        raw["names"] = {"192.168.0.239": "sw-0-239.office.lan"}
+        raw["neighbors"] = {"en7": {"protocol": "LLDP", "name": "SW-STAGE", "port": "0/2",
+                                    "address": "192.168.0.239",
+                                    "addresses": ["192.168.0.239"],
+                                    "chassis_mac": "28:94:01:00:02:00"}}
+        model = topology.build(raw)
+        switch = [d for d in model["devices"] if "192.168.0.239" in (d.get("ips") or [])]
+        self.assertEqual([d["name"] for d in switch], ["SW-STAGE"])
+        laptops = [d for d in model["devices"] if (d.get("ips") or [""])[0] in
+                   ("192.168.0.30", "192.168.0.31")]
+        self.assertEqual([d.get("behind") for d in laptops], [None, None])
+        self.assertEqual({d["via"] for d in laptops}, {"en0"})
+        lay = layout.build(model)
+        hub = next(h for h in lay.hubs if h.id == switch[0]["id"])
+        self.assertIsNone(hub.parent)
+        self.assertFalse([d for d, _ in hub.devices if d in laptops])
+        self.assertEqual(layout.check(lay), [])
 
     def test_avb_switch_from_clock_path(self):
         """A Milan device's clock path names the AVB switch it's on: on the map, with the

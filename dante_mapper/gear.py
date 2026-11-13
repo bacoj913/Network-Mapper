@@ -71,7 +71,10 @@ def parse_lldp(payload):
             info["name"] = _text(value)
         elif kind == 6:
             info["descr"] = _text(value)
-        elif kind == 8 and len(value) >= 6 and value[1] == 1 and value[0] >= 5:  # IPv4
+        elif kind == 8 and len(value) >= 6 and (value[1] == 1 and value[0] >= 5 or
+                                                value[1] == 0 and value[0] == 5):
+            # IPv4 (address family 1). Some Netgear M4250 firmware sends family 0
+            # ("reserved") with a 4-byte address: that is IPv4 too.
             addresses.append(socket.inet_ntoa(value[2:6]))
         elif kind == 127 and len(value) >= 6 and value[:3] == b"\x00\x80\xc2":  # IEEE 802.1
             if value[3] == 1:  # Port VLAN ID: the port's untagged VLAN
