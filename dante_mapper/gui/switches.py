@@ -108,6 +108,12 @@ def paint_vlan(item, color):
         item.setForeground(QColor("#ffffff" if c.lightness() < 140 else "#000000"))
 
 
+def vlan_color(switch, vid):
+    """A VLAN's color on this switch (Settings → Switches → VLANs, or the company profile's),
+    or "" when it has none."""
+    return ((switch.get("vlans") or {}).get(str(vid)) or {}).get("color") or ""
+
+
 def port_list(switch, indexes):
     """ifIndexes as port names, with consecutive runs shortened: "Gi1/0/1-7, Gi1/0/9"."""
     runs = []
@@ -286,7 +292,7 @@ class SwitchesPage(QWidget):
         mono.setStyleHint(QFont.Monospace)  # (Menlo on a Mac, the system's fixed font elsewhere)
         self.config_text.setFont(mono)
         for name, widgets in (
-                ("Ports", [self.ports_table, QLabel("<b>Front Panel</b>"), self.faceplate]),
+                ("Ports", [QLabel("<b>Front Panel</b>"), self.faceplate, self.ports_table]),
                 ("Statistics", [self.stats_note, self.stats_table]),
                 ("VLANs", [self.vlans_table]),
                 ("Health", [self.health_note, self.health_table]),
@@ -534,6 +540,8 @@ class SwitchesPage(QWidget):
                 values[2].setToolTip("Shut down by the switch: %s" % port["shut_down"])
             if mode == "trunk":
                 values[3].setForeground(QColor(theme.STATUS["info"]))
+            if native:  # its untagged VLAN in the VLAN's color (Settings → Switches → VLANs)
+                paint_vlan(values[4], vlan_color(sw, native))
             sev = problems.get(index)
             if sev:
                 values[0].setIcon(_dot(theme.STATUS[sev]))
@@ -799,6 +807,7 @@ class Faceplate(QWidget):
         super().__init__()
         self.setMouseTracking(True)
         self.ports = []  # (ifIndex, port dict, [connected names], rect)
+        self.switch = {}  # (its VLANs' colors)
         self.colors = theme.colors(True)
         self.hover = None
         self.selected = None
@@ -806,6 +815,7 @@ class Faceplate(QWidget):
     def show_switch(self, sw, connected, colors):
         """Lay out this switch's ports; connected is _connected()'s ifIndex -> [(name, id)]."""
         self.colors = colors or self.colors
+        self.switch = sw or {}
         self.hover = self.selected = None
         items = []
         for index, port in sorted((sw or {}).get("ports", {}).items(), key=lambda kv: int(kv[0])):
@@ -879,6 +889,10 @@ class Faceplate(QWidget):
             elif mode == "trunk":
                 p.fillRect(QRectF(rect.x() + 3, rect.bottom() - 4, rect.width() - 6, 3),
                            c["info"])
+            # Its untagged VLAN's color (when the VLAN has one): a strip along the top.
+            vlan = QColor(vlan_color(self.switch, topology.native_vlan(port) or ""))
+            if vlan.isValid() and topology.native_vlan(port):
+                p.fillRect(QRectF(rect.x() + 3, rect.y() + 1, rect.width() - 6, 4), vlan)
             # Errors: a red frame. Selected or under the pointer: the accent color.
             if port.get("in_errors"):
                 p.setPen(QPen(c["error"], 2))
@@ -897,10 +911,17 @@ class Faceplate(QWidget):
         # The key, below the panel.
         y = body.bottom() + 8
         x = 6.0
-        for label, color in (("1 Gb/s or more", c["ok"]),
-                             ("Slower / half duplex", c["warning"]),
-                             ("No link", c["faint"]), ("Trunk", c["info"]),
-                             ("LAG", c["multicast"]), ("Errors", c["error"])):
+        key = [("1 Gb/s or more", c["ok"]), ("Slower / half duplex", c["warning"]),
+               ("No link", c["faint"]), ("Trunk", c["info"]), ("LAG", c["multicast"]),
+               ("Errors", c["error"])]
+        # The colored VLANs on these ports (the strip along a port's top).
+        used = sorted({topology.native_vlan(port) for _, port, _, _ in self.ports} - {None, 0})
+        for vid in used:
+            color = QColor(vlan_color(self.switch, vid))
+            if color.isValid():
+                label = ((self.switch.get("vlans") or {}).get(str(vid)) or {}).get("label")
+                key.append(("VLAN %s%s" % (vid, " %s" % label if label else ""), color))
+        for label, color in key:
             p.setPen(Qt.NoPen)
             p.setBrush(color)
             p.drawRoundedRect(QRectF(x, y + 2, 10, 10), 2, 2)

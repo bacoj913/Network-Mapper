@@ -512,6 +512,25 @@ class VlanOverlayTest(unittest.TestCase):
             win.close()
 
 
+@unittest.skipUnless(HAVE_QT, "PySide6 not installed")
+class TapeDialogTest(unittest.TestCase):
+    """Set Cable Tape: both colors and the label in one window."""
+
+    def test_two_colors(self):
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PySide6.QtWidgets import QApplication
+        from dante_mapper.gui.tapedialog import TapeDialog
+        QApplication.instance() or QApplication([])
+        dialog = TapeDialog("AMP-1", ["brown", "red"], "")
+        self.assertEqual(dialog.tape(), ["brown", "red"])
+        self.assertEqual(dialog.fanout_label(), "BRN/RED")
+        dialog.second.setCurrentIndex(0)  # (none)
+        self.assertEqual(dialog.tape(), ["brown"])
+        dialog.label.setText("BRN 1&2")
+        self.assertEqual(dialog.fanout_label(), "BRN 1&2")
+        self.assertEqual(TapeDialog("X").tape(), [])
+
+
 class PaSystemLayoutTest(unittest.TestCase):
     """PA View: FOH on top, stage right left and stage left right, the cross-stage
     rack beside the one feeding it, and devices listed again under their secondary switch."""

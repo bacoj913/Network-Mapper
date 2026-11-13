@@ -167,3 +167,18 @@ class ColorCodeTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class NameExamplesTest(unittest.TestCase):
+    """An amplifier name that follows no name format: examples of the formats for its zone."""
+
+    def test_examples_for_the_zone(self):
+        profile = colorcode.load_profile(json.dumps({"shapes": [
+            {"pattern": r"^(?P<zone>MAIN)\.(?P<side>[LR])\.(?P<cable>\d+)$",
+             "about": "A hang: MAIN.L.2 → BRN"},
+            {"pattern": r"^(?P<zone>LOW)-(?P<side>[LR])-RACK$",
+             "about": "Low racks: LOW-L-RACK → LOW RACK", "tape": ["green", "white"]}]}))
+        self.assertIsNone(colorcode.amp_label("LOW-R1", profile))
+        self.assertEqual(colorcode.name_examples("LOW-R1", profile), ["LOW-L-RACK"])
+        self.assertEqual(colorcode.name_examples("XYZ", profile), ["MAIN.L.2", "LOW-L-RACK"])
+        self.assertEqual(colorcode.name_examples("LOW-R1", None), [])

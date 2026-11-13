@@ -247,8 +247,9 @@ application idle until a card is chosen in the status bar.
   the colors of the cable it feeds, with the fanout label under its name ("BRN 1&2"). The
   colors come from the amplifier name and the **Amp Names** formats in your company profile
   (**File → Import Company Profile…**, see [docs/naming-profiles.md](docs/naming-profiles.md))
-  or set by hand
-  (right-click → **Set Cable Tape…**). With **Both** networks shown, every amplifier is listed
+  or set by hand (right-click → **Set Cable Tape…**: a first and an optional second color, and
+  the fanout label, in one window; **Clear** removes them). An amplifier whose name matches no
+  format says so in Details, with example names of the formats for its zone. With **Both** networks shown, every amplifier is listed
   under its secondary switch too, and one missing from the secondary network is shown there
   grayed, marked *missing*. Other devices keep their usual rows.
 - **Company profiles, locked with a vendor key**: one file with a company's naming
@@ -426,12 +427,15 @@ sections with the segmented control beside the switch's name:
 - **Ports**: every port (shown as **Port 6**; the switch's own name for it, such as Gi1/0/6,
   and its description are shown on hover), with:
   - the connected device, link state and speed (half duplex is flagged);
-  - **access or trunk**, the **native (untagged) VLAN** and **tagged VLANs**;
+  - **access or trunk**, the **native (untagged) VLAN** (in the VLAN's color) and **tagged
+    VLANs**;
   - LAG, PoE, cable, flow control, EEE, QoS trust, errors and drops.
 
-  The **front panel** at the bottom shows every port in its physical position on the switch.
+  The **front panel** above the table shows every port in its physical position on the switch.
   - Green indicates a link at one gigabit or faster, amber a slower link, and gray no link.
   - A red frame indicates errors, a bar indicates a trunk or LAG, and ⚡ indicates PoE.
+  - A strip along a port's top shows its untagged VLAN's color (Settings → Switches → VLANs,
+    or the company profile's); the key below lists the colored VLANs in use.
   - Hover over a port for its details; click it to locate it in the table.
 - **Statistics**: each port's unicast, multicast and broadcast packets in and out since the
   switch started, its discards and errors, and the proportion of broadcast traffic in what it

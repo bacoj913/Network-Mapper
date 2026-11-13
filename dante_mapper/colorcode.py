@@ -111,6 +111,24 @@ def side_of(name, rules=DEFAULTS):
     return None
 
 
+def name_examples(name, profile):
+    """For an amplifier name that follows none of the profile's name formats: example names
+    of the formats for the same zone code (its first part, "LOW" in LOW-R1), taken from their
+    descriptions ("… MAIN.L.2 → BRN"); else every format's example."""
+    if not profile:
+        return []
+    code = re.split(r"[-._ ]", (name or "").strip().upper())[0]
+    examples, same = [], []
+    for _, shape in profile["shapes"]:
+        for example in re.findall(r"([A-Z][A-Z0-9]*(?:[-.][A-Z0-9&]+)+)\s*→",
+                                  shape.get("about") or ""):
+            examples.append(example)
+            if code and re.search(r"(?<![A-Z])%s(?![A-Z])" % re.escape(code),
+                                  shape.get("pattern") or ""):
+                same.append(example)
+    return list(dict.fromkeys(same or examples))
+
+
 def amp_label(name, profile, rules=DEFAULTS):
     """What an amplifier's name says it feeds, read with a naming profile (load_profile):
     {"label", "tape", "spare", "spare_color", "zone", "side", "side_color"}, or None without a
@@ -194,7 +212,8 @@ def load_profile(data):
                               {"label": shape.get("label", "{zone}-{side}{cable} {boxes}"),
                                "tape": None if shape.get("tape") is None else
                                [canonical(str(c)) for c in shape["tape"]],
-                               "spare": bool(shape.get("spare"))})
+                               "spare": bool(shape.get("spare")),
+                               "pattern": shape["pattern"], "about": shape.get("about") or ""})
                              for shape in shapes]
         for key in ("left", "right"):
             profile[key] = tuple(profile.get(key) or (("L",) if key == "left" else ("R",)))

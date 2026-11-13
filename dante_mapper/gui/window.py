@@ -1952,39 +1952,22 @@ class MainWindow(QMainWindow):
 
     def set_cable_tape(self, device_id):
         """Set Cable Tape…: an amplifier's cable colors and fanout label, by hand (for one
-        whose name does not follow the naming profile, such as a Milan amplifier). Kept by its
-        MAC address; clearing the first color forgets them."""
+        whose name does not follow the amp name formats, such as a Milan amplifier), in one
+        window: one or two colors and the label. Kept by its MAC address; Clear forgets them."""
         d = self._device(device_id)
         if not d or not d.get("macs"):
             return
         tapes = self._amp_tapes()
         mine = next((tapes[m] for m in d["macs"] if m in tapes), {})
-        names = ["(none)"] + [c.capitalize() for c in colorcode.RESISTOR] + ["Pink"]
-        current = (mine.get("tape") or [None, None]) + [None]
-        first, ok = QInputDialog.getItem(
-            self, "Set Cable Tape", "%s: cable color" % d["name"], names,
-            names.index(current[0].capitalize()) if current[0] else 0, False)
-        if not ok:
+        from .tapedialog import TapeDialog
+        dialog = TapeDialog(d["name"], mine.get("tape"), mine.get("label") or "")
+        if dialog.exec() != QDialog.Accepted:
             return
-        if first == "(none)":
-            for m in d["macs"]:
-                tapes.pop(m, None)
-        else:
-            second, ok = QInputDialog.getItem(
-                self, "Set Cable Tape", "%s: second color" % d["name"], names,
-                names.index(current[1].capitalize()) if current[1] else 0, False)
-            if not ok:
-                return
-            tape = [first.lower()] + ([second.lower()] if second != "(none)" else [])
-            suggested = mine.get("label") or "/".join(colorcode.ABBREVIATIONS[c] for c in tape)
-            label, ok = QInputDialog.getText(
-                self, "Set Cable Tape", "%s: fanout label (for example BRN 1&2)" % d["name"],
-                text=suggested)
-            if not ok:
-                return
-            for m in d["macs"]:
-                tapes.pop(m, None)
-            tapes[d["macs"][0]] = {"tape": tape, "label": label.strip()}
+        for m in d["macs"]:
+            tapes.pop(m, None)
+        tape = dialog.tape()
+        if tape and not dialog.cleared:  # (no color, or Clear: the tape is removed)
+            tapes[d["macs"][0]] = {"tape": tape, "label": dialog.fanout_label()}
         self.settings.setValue("amp_tapes", json.dumps(tapes))
         if self.model:
             self._redraw()
@@ -3523,6 +3506,17 @@ class MainWindow(QMainWindow):
                 u.get("model", ""), u.get("firmware", "?"), u.get("serial", "?")))))
             if u.get("state_error"):
                 rows.append(("Powersoft API", esc(u["state_error"])))
+        # An amplifier whose name follows none of the company's amp name formats: why it has
+        # no cable colors in PA View, with examples of the formats for its zone.
+        profile = self.naming_profile if self.act_use_profile.isChecked() else None
+        if profile and (u or d.get("role") == "Amplifier") and \
+                not any(m in self._amp_tapes() for m in d.get("macs") or []) and \
+                colorcode.amp_label(d.get("original_name") or d["name"], profile) is None:
+            examples = colorcode.name_examples(d.get("original_name") or d["name"], profile)
+            like = " (for example %s)" % ", ".join(examples[:3]) if examples else ""
+            rows.append(("Amp Names", esc(
+                "Name matches no amp name format%s, so it has no cable colors. Rename it, "
+                "or use Set Cable Tape…" % like)))
         a = d.get("avb")
         if a:
             rows += [("Entity ID", esc(a["entity_id"])),
