@@ -482,8 +482,8 @@ def m4250_table():
 class SnmpTest(unittest.TestCase):
     """Reading switches over SNMP, from the BER encoding up."""
     def test_find_switches(self):
-        """Switches found by asking: one with bridge ports is; one without isn't, unless it's
-        the router; a host that doesn't answer (or not to these communities) isn't."""
+        """Switches found by asking: one with bridge ports is; one without is not, unless it is
+        the router; a host that does not answer (or not to these communities) is not."""
         switch = FakeAgent(dict(switch_table(), **{snmp.BRIDGE_NUM_PORTS: 3}))
         router = FakeAgent({snmp.SYS_NAME: b"Router"})
         try:
@@ -755,7 +755,7 @@ class TopologyTest(unittest.TestCase):
         """VLAN and IGMP problems on the switches are found, and ports know what they link to."""
         texts = [i["text"] for i in self.model["issues"]]
         self.assertIn("VLAN 99 (OFFICE) is tagged on SW-FOH Port 9 but not on SW-STAGE "
-                      "Port 9: it doesn't cross that link", texts)
+                      "Port 9: it does not cross that link", texts)
         self.assertTrue(any(t.startswith("VLAN 20 (CONTROL): IGMP snooping on") for t in texts))
         self.assertFalse(any(t.startswith("VLAN 10 (DANTE) has IGMP") for t in texts))
         self.assertTrue(any(t.startswith("Dante devices are on 2 VLANs") and "TALKBACK" in t
@@ -782,7 +782,7 @@ class TopologyTest(unittest.TestCase):
         self.assertIsNone(topology.mac_from_dante_id(None))
 
     def test_devices_on_edge_ports_not_uplinks(self):
-        """Devices are placed on the ports they're plugged into, not the uplinks that also see
+        """Devices are placed on the ports they are plugged into, not the uplinks that also see
         them."""
         amp = self.devices["AMP-MAIN-L"]["attachments"]
         self.assertEqual([(a["switch"], a["if"]) for a in amp],
@@ -959,7 +959,7 @@ class RedundancyTest(unittest.TestCase):
         self.assertEqual(topology.Networks(raw).of("10.20.3.4"), "primary")
 
     def test_cable_from_link_delay(self):
-        """A Milan device's gPTP link delay is its cable's rough length, on the switch port it's
+        """A Milan device's gPTP link delay is its cable's rough length, on the switch port it is
         on (interface 0 primary, 1 secondary); a switch's own cable test is kept over it."""
         from dante_mapper import demo
         self.assertEqual(topology.link_meters(61), 12)
@@ -974,7 +974,7 @@ class RedundancyTest(unittest.TestCase):
         ports = {sw["id"]: sw["ports"]["7"] for sw in model["switches"]}
         self.assertEqual(topology.cable_text(ports["sw-192-168-10-3"]["cable"]), "≈ 12 m")
         self.assertEqual(topology.cable_text(ports["sw-172-31-10-3"]["cable"]), "≈ 50 m")
-        # A switch's cable test on that port wins (it's measured, not estimated).
+        # A switch's cable test on that port wins (it is measured, not estimated).
         sw = next(s for s in raw["switches"] if s["ip"] == "192.168.10.3")
         sw["ports"][7]["cable"] = {"status": "normal", "min_m": 9, "max_m": 11}
         model = topology.build(raw)
@@ -1037,7 +1037,7 @@ class NamesTest(unittest.TestCase):
         self.assertEqual(names.clean("iphone-20.local"), "iphone-20")
 
     def test_ids_are_not_names(self):
-        """Ids, hashes, addresses and MACs aren't taken for names; real names are."""
+        """Ids, hashes, addresses and MACs are not taken for names; real names are."""
         from dante_mapper import names
         for text in ("0e6d66388e380bae", "D24f-F1-f97192b0ea96453e5740e3e1c5199116",
                      "amzn.dmgr:72D381055F22954CDA5", "10.0.0.22", "a4:83:e7:00:00:99"):
@@ -1265,7 +1265,7 @@ class EventLogTest(unittest.TestCase):
         self.before = topology.build(demo.raw())
 
     def test_switch_restarted(self):
-        """A switch up for less time than before has restarted; the same uptime hasn't."""
+        """A switch up for less time than before has restarted; the same uptime has not."""
         after = self.copy(self.before)
         sw = next(s for s in after["switches"] if s["name"] == "SW-STAGE")
         sw["info"]["uptime_s"] = 300
@@ -1348,7 +1348,7 @@ class EventLogTest(unittest.TestCase):
         self.assertIn("was FOH-CONSOLE", clock)
 
     def test_counts_in_an_issue_dont_make_it_new(self):
-        """An issue whose counts change isn't a new problem."""
+        """An issue whose counts change is not a new problem."""
         after = self.copy(self.before)
         for issue in after["issues"]:
             issue["text"] = issue["text"].replace("1342", "1400")
@@ -1446,7 +1446,7 @@ class RoutesTest(unittest.TestCase):
         self.assertFalse(routes.connected(self.model, amp, "Stream in 1", box, "Stream out 1"))
 
     def test_mixing_dante_and_avb_is_refused(self):
-        """A Dante channel can't take an AVB stream, nor the other way round."""
+        """A Dante channel cannot take an AVB stream, nor the other way round."""
         with self.assertRaises(routes.RouteError):
             routes.plan(self.model, self.ids["MILAN-AMP-1"], "Stream in 0",
                         self.ids["FOH-CONSOLE"], "L")
@@ -1545,7 +1545,7 @@ class OfflineTest(unittest.TestCase):
     """Offline mode: virtual devices in a design, and the design beside the network."""
 
     def setUp(self):
-        """The demo map as it's scanned, and a copy of it as the design."""
+        """The demo map as it is scanned, and a copy of it as the design."""
         import copy
         from dante_mapper import offline
         self.offline = offline
@@ -1658,7 +1658,7 @@ class LoginsTest(unittest.TestCase):
                          ["192.168.10.33", "192.168.10.4", "10.9.9.9", None])
         self.assertEqual(logins.credentials(resolved, "powersoft", "192.168.10.33",
                                             "powersoft", "powersoft"), ("admin", "x"))
-        # Empty fields take the default; another kind's login doesn't count.
+        # Empty fields take the default; another kind's login does not count.
         self.assertEqual(logins.credentials(resolved, "snmp", "192.168.10.4", "public",
                                             "private"), ("monread", "private"))
         self.assertEqual(logins.credentials(resolved, "powersoft", "10.9.9.9", "powersoft",

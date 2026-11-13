@@ -1,6 +1,6 @@
-# Naming profiles
+# Amp Names (naming profiles)
 
-A naming profile teaches Network Mapper how a company names its amplifiers, so that each
+**Amp Names** (in the Company Profile Manager, under PA View) is a naming profile: it teaches Network Mapper how a company names its amplifiers, so that each
 amplifier on the map shows its side (stage left or stage right), the colors of the cable it
 feeds, and the label on that cable's fanout ("BRN 3&4"), read from its Dante name. Network
 Mapper ships with no profile and knows no company's convention. The naming profile is the
@@ -72,11 +72,11 @@ would be `RED/WHT 3&4`:
 | Key | Meaning |
 |---|---|
 | `name` | The profile's name, shown in Settings |
-| `shapes` | The shapes an amplifier name can take, tried in order; the first that fits is used |
-| `pattern` | A regular expression for one shape (names are compared in upper case). Its named parts: `zone`, `side`, `cable` and `boxes`, each optional |
+| `shapes` | The name formats an amplifier name can take (**Name Formats**), tried in order; the first that fits is used |
+| `pattern` | A regular expression for one name format (names are compared in upper case). Its named parts: `zone`, `side`, `cable` and `boxes`, each optional |
 | `label` | How the label is written, from those parts and `{tape}` (the cable's colors as written on a label: `BRN`, `RED/WHT`), for example `{tape} {boxes}` |
-| `tape` | The cable's colors, for a shape whose name has no cable number (for example `["brown", "red"]`) |
-| `spare` | `true` if names of this shape are spare or hot-spare amplifiers (shown in the spare color, pink by default) |
+| `tape` | The cable's colors, for a name format with no cable number (for example `["brown", "red"]`) |
+| `spare` | `true` if names of this format are spare or hot-spare amplifiers (shown in the spare color, pink by default) |
 | `zones` | A name for each zone code, shown in the amplifier's tooltip |
 | `zone_colors` | The color a zone adds after its cable number's color (`{"SIDE": "white"}`: cable 1 of the side hang is brown/white) |
 | `left`, `right` | The side codes for left and right. "L" and "R" in names are the audience's (L is stage right) unless `left_right` says otherwise |

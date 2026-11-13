@@ -27,7 +27,7 @@ class LoadTest(unittest.TestCase):
         self.assertEqual(profile["name"], "Example Audio Co.")
         read = colorcode.amp_label("SIDE.L.2.3-4", profile["naming"])
         self.assertEqual((read["label"], read["tape"]), ("RED/WHT 3&4", ["red", "white"]))
-        self.assertEqual(company.summary(profile), "naming, SNMPv3, SNMP communities, 1 switch, "
+        self.assertEqual(company.summary(profile), "amp names, SNMPv3, SNMP communities, 1 switch, "
                          "2 device logins, Powersoft login, PA View")
 
     def test_plain_naming_profile(self):
@@ -36,7 +36,7 @@ class LoadTest(unittest.TestCase):
         profile = company.load(json.dumps(naming))
         self.assertEqual(profile["name"], "Example convention")
         self.assertIsNotNone(profile["naming"])
-        self.assertEqual(company.summary(profile), "naming")
+        self.assertEqual(company.summary(profile), "amp names")
 
     def test_problems(self):
         data = json.loads(example())

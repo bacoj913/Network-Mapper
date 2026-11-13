@@ -30,7 +30,9 @@ from .colorpage import ColorCodePage
 from .settingsdialog import _combo, _heading, _note
 
 PAGES = ("General", "PA View", "Switches", "Device Logins", "Beta")
-SHAPE_COLUMNS = ("About", "Pattern", "Label", "Cable Colors", "Spare")
+# The Name Formats table: each rule first, its description last.
+SHAPE_COLUMNS = ("Pattern", "Label", "Cable Colors", "Spare", "Description")
+S_PATTERN, S_LABEL, S_TAPE, S_SPARE, S_ABOUT = range(5)
 ZONE_COLUMNS = ("Code", "Name", "Secondary Color")
 LOGIN_COLUMNS = ("Device", "Kind", "User", "Password", "Privacy")
 VLAN_COLUMNS = ("VLAN", "Label", "Color", "Usage")
@@ -175,19 +177,22 @@ class ManagerWindow(QMainWindow):
         form.addRow("", _note("Each user's own PA View settings come first."))
         self.color.left_right.currentIndexChanged.connect(self._test)
 
-        # The naming convention: how amplifier names are read.
-        form.addRow(_heading("Naming Convention"))
-        self.use_naming = QCheckBox("Include a naming convention")
+        # Amp Names: how amplifier names are read (the naming convention).
+        form.addRow(_heading("Amp Names"))
+        form.addRow("", _note("How amplifier names are read: zone, side, cable and boxes. PA "
+                              "View and cable tape use this."))
+        self.use_naming = QCheckBox("Include amp name formats")
         form.addRow("", self.use_naming)
-        form.addRow("", _note("Name shapes are tried in order; the first that fits is used. "
+        form.addRow("", _note("Name formats are tried in order; the first that fits is used. "
                               "Pattern: a regular expression with the named parts zone, side, "
                               "cable and boxes. Label: for example {tape} {boxes}. Cable "
-                              "colors: for a shape with no cable number, for example brown, "
+                              "colors: for a format with no cable number, for example brown, "
                               "red."))
         self.shapes = _table(SHAPE_COLUMNS)
-        self.shapes.horizontalHeader().setSectionResizeMode(4, QHeaderView.ResizeToContents)
-        form.addRow("Name Shapes", self.shapes)
-        form.addRow("", _buttons(("Add Shape", lambda: self._add_shape({})),
+        self.shapes.horizontalHeader().setSectionResizeMode(S_SPARE,
+                                                            QHeaderView.ResizeToContents)
+        form.addRow("Name Formats", self.shapes)
+        form.addRow("", _buttons(("Add Format", lambda: self._add_shape({})),
                                  ("Remove", lambda: self._remove(self.shapes)),
                                  ("Move Up", lambda: self._move(self.shapes, -1)),
                                  ("Move Down", lambda: self._move(self.shapes, 1))))
@@ -299,14 +304,14 @@ class ManagerWindow(QMainWindow):
         row = self.shapes.rowCount()
         self.shapes.insertRow(row)
         tape = shape.get("tape")
-        for column, value in enumerate((shape.get("about"), shape.get("pattern"),
-                                        shape.get("label"),
-                                        ", ".join(tape) if tape else "")):
+        for column, value in ((S_PATTERN, shape.get("pattern")), (S_LABEL, shape.get("label")),
+                              (S_TAPE, ", ".join(tape) if tape else ""),
+                              (S_ABOUT, shape.get("about"))):
             self.shapes.setItem(row, column, QTableWidgetItem(value or ""))
         spare = QTableWidgetItem("")
         spare.setFlags(Qt.ItemIsEnabled | Qt.ItemIsUserCheckable | Qt.ItemIsSelectable)
         spare.setCheckState(Qt.Checked if shape.get("spare") else Qt.Unchecked)
-        self.shapes.setItem(row, 4, spare)
+        self.shapes.setItem(row, S_SPARE, spare)
 
     def _add_zone(self, code, name, color):
         row = self.zones.rowCount()
@@ -379,7 +384,7 @@ class ManagerWindow(QMainWindow):
             self._test()
 
     def _move(self, table, step):
-        """Move the selected name shape up or down (the order is the order tried)."""
+        """Move the selected name format up or down (the order is the order tried)."""
         row = table.currentRow()
         other = row + step
         if row < 0 or not 0 <= other < table.rowCount():
@@ -397,12 +402,14 @@ class ManagerWindow(QMainWindow):
     def _shapes(self):
         out = []
         for row in range(self.shapes.rowCount()):
-            shape = {"about": _text(self.shapes, row, 0), "pattern": _text(self.shapes, row, 1),
-                     "label": _text(self.shapes, row, 2)}
-            tape = [c.strip() for c in _text(self.shapes, row, 3).split(",") if c.strip()]
+            shape = {"about": _text(self.shapes, row, S_ABOUT),
+                     "pattern": _text(self.shapes, row, S_PATTERN),
+                     "label": _text(self.shapes, row, S_LABEL)}
+            tape = [c.strip() for c in _text(self.shapes, row, S_TAPE).split(",") if c.strip()]
             if tape:
                 shape["tape"] = tape
-            if self.shapes.item(row, 4) and self.shapes.item(row, 4).checkState() == Qt.Checked:
+            spare = self.shapes.item(row, S_SPARE)
+            if spare and spare.checkState() == Qt.Checked:
                 shape["spare"] = True
             if shape["pattern"]:
                 out.append({k: v for k, v in shape.items() if v not in ("", None)})

@@ -1879,7 +1879,7 @@ def _check_switch_config(switches, links, uplinks, devices, issues):
             continue
         for vid in sorted(set(a["tagged"]) ^ set(b["tagged"])):
             has, lacks = ((a_sw, a), (b_sw, b)) if vid in a["tagged"] else ((b_sw, b), (a_sw, a))
-            _issue(issues, "error", "%s is tagged on %s but not on %s: it doesn't cross that "
+            _issue(issues, "error", "%s is tagged on %s but not on %s: it does not cross that "
                    "link" % (vlan_name(has[0], vid), where(*has), where(*lacks)),
                    switch=has[0]["id"])
         # Untagged frames must belong to the same VLAN at both ends.

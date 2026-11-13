@@ -2,7 +2,8 @@
 
 A company profile is one file that sets up Network Mapper for a company's staff:
 
-- the **naming convention** for amplifiers (see [naming-profiles.md](naming-profiles.md)),
+- **Amp Names**: how amplifier names are read, the naming convention (see
+  [naming-profiles.md](naming-profiles.md)),
 - the **switch logins**: SNMP read and write communities, the SNMPv3 user, switches to read,
 - **logins for particular devices**: Powersoft amplifiers, SNMPv2c and SNMPv3 switches,
 - the default **Powersoft login**,
@@ -53,7 +54,7 @@ Everything is saved in the one profile file.
 | Page | What it holds |
 |---|---|
 | General | The profile's name, what it contains, and any problems |
-| PA View | The color code, with the same controls as **Settings → PA View** (classes, L and R in Names, Secondary Colors by order from FOH, by switch zone and by switch, amp rows, palette; **Use This Computer's Settings**, **Restore Defaults**); and the naming convention: name shapes (pattern, label, cable colors, spare), amp zones (code, name, secondary color), side codes, box join, and a test: enter an amplifier name to see its label, cable colors, side and zone |
+| PA View | The color code, with the same controls as **Settings → PA View** (classes, L and R in Names, Secondary Colors by order from FOH, by switch zone and by switch, amp rows, palette; **Use This Computer's Settings**, **Restore Defaults**); and **Amp Names**: name formats (pattern, label, cable colors, spare, description), amp zones (code, name, secondary color), side codes, box join, and a test: enter an amplifier name to see its label, cable colors, side and zone |
 | Switches | Read community, additional switches, VLANs (label, color, usage), the SNMPv3 user, switch logins for SSH / Telnet |
 | Device Logins | The default Powersoft login, and logins for particular devices (by name or IP address) |
 | Beta | The write community, for cable tests |
@@ -103,7 +104,7 @@ complete, made-up example:
 |---|---|
 | `company_profile` | The format version: 1 |
 | `name` | The profile's name, shown in Settings and the View menu |
-| `naming` | The naming convention, as in [naming-profiles.md](naming-profiles.md) |
+| `naming` | **Amp Names**: how amplifier names are read (the naming convention), as in [naming-profiles.md](naming-profiles.md) |
 | `switches.read_community`, `write_community` | SNMPv2c communities |
 | `switches.snmp_v3` | `user`; `auth`: MD5, SHA, SHA-224, SHA-256, SHA-384 or SHA-512 (or none); `auth_password`; `priv`: DES or AES-128 (or none); `priv_password` (empty: the auth password) |
 | `switches.switches` | Switches to read that are not found automatically: `IP` or `IP@community` |

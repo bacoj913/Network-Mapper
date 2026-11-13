@@ -134,7 +134,8 @@ class ReadinessTest(unittest.TestCase):
         return {c["key"]: c["state"] for c in results}
 
     def test_demo(self):
-        """On the demo, everything that's built is ready, with a warning for TALKBACK's 44.1 kHz."""
+        """On the demo, everything that is built is ready, with a warning for TALKBACK's
+        44.1 kHz."""
         states = self.states(readiness.checks(BridgeConfig(rate=96000), self.model, True,
                                               raw_ok=True))
         for key in ("changes", "config", "dante", "ptp", "milan", "gptp", "raw"):
@@ -143,7 +144,7 @@ class ReadinessTest(unittest.TestCase):
         self.assertEqual({states[k] for k in ("clocks", "entity", "engine")}, {"todo"})
 
     def test_locked_and_wrong_rate(self):
-        """Not allowed to make changes, no raw Ethernet and a rate the network isn't at: all
+        """Not allowed to make changes, no raw Ethernet and a rate the network is not at: all
         blocked."""
         states = self.states(readiness.checks(BridgeConfig(rate=48000), self.model, False,
                                               raw_ok=False))
@@ -151,7 +152,7 @@ class ReadinessTest(unittest.TestCase):
                          ("blocked", "blocked", "blocked"))
 
     def test_start_refuses(self):
-        """Starting the bridge refuses, saying the audio engine isn't built yet."""
+        """Starting the bridge refuses, saying the audio engine is not built yet."""
         with self.assertRaises(BridgeNotReady) as caught:
             Bridge(BridgeConfig(rate=96000)).start(self.model, True)
         self.assertIn("Audio engine", str(caught.exception))

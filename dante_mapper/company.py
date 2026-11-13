@@ -177,7 +177,7 @@ def summary(profile):
         return ""
     parts = []
     if profile.get("naming"):
-        parts.append("naming")
+        parts.append("amp names")
     sw = profile.get("switches") or {}
     if (sw.get("snmp_v3") or {}).get("user"):
         parts.append("SNMPv3")

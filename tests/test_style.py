@@ -1,5 +1,5 @@
 """The code's style: pycodestyle (lines up to 100 characters) and pyflakes (no unused imports
-or undefined names). Skipped where they aren't installed (pip install pycodestyle pyflakes)."""
+or undefined names). Skipped where they are not installed (pip install pycodestyle pyflakes)."""
 
 import os
 import subprocess
@@ -22,9 +22,9 @@ def _available(module):
 class StyleTest(unittest.TestCase):
     """The whole code base passes the style checkers."""
     def check(self, module, *args):
-        """Run a checker over the sources: it must find nothing (skipped if it isn't installed)."""
+        """Run a checker over the sources: it must find nothing (skipped if it is not installed)."""
         if not _available(module):
-            self.skipTest("%s isn't installed" % module)
+            self.skipTest("%s is not installed" % module)
         result = subprocess.run([sys.executable, "-m", module, *args, *SOURCES],
                                 capture_output=True, text=True, cwd=ROOT)
         self.assertEqual(result.stdout + result.stderr, "", "%s found problems" % module)

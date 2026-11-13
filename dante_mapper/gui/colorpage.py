@@ -29,7 +29,7 @@ CLASSES = (("primary", "Primary Network", "Switch network, or PRI"),
            ("secondary", "Secondary Network", "Switch network, or SEC"),
            ("stage_left", "SL Amp Racks", "SL + AMP or RACK"),
            ("stage_right", "SR Amp Racks", "SR + AMP or RACK"),
-           ("spare", "Spares", "Naming profile"),
+           ("spare", "Spares", "Amp names (company profile)"),
            ("no_tape", "No Cable Color", "Amps not in profile or set manually"))
 ZONE_NAMES = ("Z1 · N", "Z2 · NE", "Z3 · E", "Z4 · SE", "Z5 · S", "Z6 · SW", "Z7 · W", "Z8 · NW")
 
@@ -159,10 +159,10 @@ class ColorCodePage:
             form.addRow("", self._row(self.clear_tapes))
             self._show_tapes()
 
-            # The naming convention: part of the company profile.
-            form.addRow(_heading("Naming"))
-            form.addRow("", _note("Amp names are read with the company profile's naming "
-                                  "convention (Settings → General → Company Profile)."))
+            # Amp Names: how amplifier names are read, from the company profile.
+            form.addRow(_heading("Amp Names"))
+            form.addRow("", _note("Amplifier names are read with the company profile's amp "
+                                  "name formats (Settings → General → Company Profile)."))
 
         # The palette: what each color name looks like on screen.
         form.addRow(_heading("Palette"))

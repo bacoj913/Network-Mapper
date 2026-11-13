@@ -86,7 +86,7 @@ the one-time Milan / AVB access setup on a Mac (see
 | `toolswindow.py` | The Network Tools results window |
 | `settingsdialog.py` | Settings, one page each (`PAGES`), and the defaults (`PREFS`) |
 | `devicesettings.py` | Device Settings…: a Dante device's Device, Channels and Network tabs (dantesettings.py), each change allowed by the main window |
-| `profilemanager.py` | The Company Profile Manager window: General, PA View (the color code, as in Settings, and the naming convention with a name test), Switches, Device Logins and Beta pages; Save, Save Locked |
+| `profilemanager.py` | The Company Profile Manager window: General, PA View (the color code, as in Settings, and Amp Names with a name test), Switches, Device Logins and Beta pages; Save, Save Locked |
 | `offlinedialogs.py` | Offline mode's dialogs: adding a virtual device, comparing with the network |
 | `bridgewindow.py` | The Dante ↔ Milan bridge window (Beta) |
 | `widgets.py` | Small shared components: the bar above a page, the segmented control, empty states |

@@ -24,7 +24,8 @@ SPELLED = {"qos": "QoS", "sfp": "SFP", "ssid": "SSID", "nics": "NICs", "vlans": 
 
 def _title(key):
     """A key as a title: "control_computer_nics" -> "Control Computer NICs"."""
-    return " ".join(SPELLED.get(w.lower(), w.capitalize()) for w in str(key).split("_"))
+    words = str(key).replace("_", " ").split()
+    return " ".join(SPELLED.get(w.lower(), w[:1].upper() + w[1:]) for w in words)
 
 
 def _text(key, value):
@@ -33,6 +34,8 @@ def _text(key, value):
         return HIDDEN
     if value is None:
         return ""
+    if isinstance(value, bool):
+        return "Yes" if value else "No"
     if isinstance(value, (list, tuple)):
         return ("; " if any(isinstance(v, dict) for v in value) else ", ").join(
             _text("", v) for v in value)
@@ -95,15 +98,17 @@ def tabs_for(data):
     out = []
     naming = data.get("naming") or {}
     if naming:
-        out.append(("Naming", "shapes", [
-            {"about": s.get("about"), "pattern": s.get("pattern"), "label": s.get("label"),
-             "tape": s.get("tape"), "spare": s.get("spare")} for s in naming.get("shapes") or []]))
+        out.append(("Amp Names", "shapes", [
+            {"Pattern": s.get("pattern"), "Label": s.get("label"), "Cable Tape": s.get("tape"),
+             "Spare": s.get("spare"), "Description": s.get("about")}
+            for s in naming.get("shapes") or []]))
         zones = naming.get("zones") or {}
         colors = naming.get("zone_colors") or {}
         if zones or colors:
-            out.append(("Zones", "zones", [{"code": z, "name": zones.get(z, ""),
-                                            "added color": colors.get(z, "")}
-                                           for z in dict.fromkeys(list(zones) + list(colors))]))
+            codes = dict.fromkeys(list(zones) + list(colors))
+            out.append(("Amp Zones", "zones", [
+                {"Code": z, "Name": zones.get(z, ""), "Secondary Color": colors.get(z, "")}
+                for z in codes]))
     switches = dict(data.get("switches") or {})
     v3 = switches.pop("snmp_v3", None) or {}
     for k, v in v3.items():

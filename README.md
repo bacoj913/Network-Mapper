@@ -245,7 +245,7 @@ application idle until a card is chosen in the status bar.
   is the network (primary brown, secondary red). The second color is the side for an amp rack
   (blue for stage left, red for stage right) or the zone in the round. Each amplifier row shows
   the colors of the cable it feeds, with the fanout label under its name ("BRN 1&2"). The
-  colors come from the amplifier name and the naming convention in your company profile
+  colors come from the amplifier name and the **Amp Names** formats in your company profile
   (**File → Import Company Profile…**, see [docs/naming-profiles.md](docs/naming-profiles.md))
   or set by hand
   (right-click → **Set Cable Tape…**). With **Both** networks shown, every amplifier is listed
@@ -300,7 +300,7 @@ Colors** of switches (**By Switch**, set by hand for a switch such as a delay ra
 Switch Zone**, Z1 to Z8 or a compass point in its name, optionally the company profile's amp
 zone colors; else **By Order From FOH**), the amplifier rows (the "Boxes not set" placeholder, listing devices under their
 secondary switch too), the palette, and Import… / Export… of the whole color code. A company
-profile's PA View settings sit under these. The company profile (with its naming convention)
+profile's PA View settings sit under these. The company profile (with its **Amp Names** formats)
 is in **Settings → General**; it and its vendor key belong to the computer. Saved workspaces
 keep whether PA View is on and the profile is used.
 

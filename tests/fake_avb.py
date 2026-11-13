@@ -79,7 +79,7 @@ class FakeEntity:
 
     def descriptor(self, kind, index):
         """ENTITY, the one LOCALE (its strings from STRINGS 2) and STRINGS 2; else None. The
-        strings don't start at 0, so a reader that ignores the locale's base_strings misses
+        strings do not start at 0, so a reader that ignores the locale's base_strings misses
         them."""
         if kind == avb.DESCRIPTOR_ENTITY:
             return self.entity_descriptor()

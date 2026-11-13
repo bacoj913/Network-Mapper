@@ -357,7 +357,7 @@ def build(model, show_other=True, aspect=TARGET_ASPECT, moved=None, pa=False, ta
                 center = min(audio, key=lambda i: (i not in leader_hubs,
                                                    natural_key(by_id[i].data["name"])))
         # The Internet node (View → Internet) goes at the top when its router is the root
-        # anyway: a network map reads from the Internet down. A router connected to a switch
+        # in any case: a network map reads from the Internet down. A router connected to a switch
         # further down (a venue's office network on an access port) keeps the Internet node
         # directly above it instead: re-rooting every switch from that branch would stretch
         # the map into one tall chain.

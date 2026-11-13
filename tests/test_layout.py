@@ -10,7 +10,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from dante_mapper import demo, layout, topology  # noqa: E402
 
-# The window's tests need Qt: import it only to see whether it's installed.
+# The window's tests need Qt: import it only to see whether it is installed.
 try:
     import PySide6
     del PySide6  # not used here (and deleting it tells pyflakes the import is meant)
@@ -77,7 +77,7 @@ class LayoutTest(unittest.TestCase):
     def test_router_on_top_without_managed_switches(self):
         """With no managed switches, the router is at the top with the other gear under it."""
         # A home or office network nobody reads over SNMP: the router at the top, the other
-        # network gear under it, and the devices whose port isn't known listed in it.
+        # network gear under it, and the devices whose port is not known listed in it.
         raw = demo.raw()
         raw["switches"] = []
         lay = layout.build(topology.build(raw))
@@ -113,7 +113,7 @@ class LayoutTest(unittest.TestCase):
         """With one switch and most devices behind the router, the router stays the top."""
         # A home network: one switch read over SNMP, the router on one of its ports with most
         # of the devices behind it, no clock leader on the switch. Hiding the devices that
-        # aren't audio mustn't make the switch the top.
+        # are not audio must not make the switch the top.
         model = topology.build(demo.raw())
         foh = next(s for s in model["switches"] if s["name"] == "SW-FOH")
         model["switches"] = [foh]

@@ -23,7 +23,7 @@ do: the application keeps listening and logs events as they occur, without resca
                         Manager lock (dantestatus.py). The latest of each is kept for the map;
                         changes are logged. Each Dante device is asked for its status once
                         after each scan, not repeatedly. Port error counts come from the
-                        heartbeats every device sends anyway
+                        heartbeats every device already sends
     Neighbors          the switch this computer is connected to, announcing itself over LLDP or
                         CDP every 30 to 60 s: its name, model, address and local port (gear.py)
     Presence            a ping to every device and switch on the map: audio devices, switches

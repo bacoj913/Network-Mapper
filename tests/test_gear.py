@@ -283,7 +283,7 @@ class MapTest(unittest.TestCase):
         self.assertIn("SW-A", [name for _, name in build({"en17": oob})[0]])
 
     def test_avb_switch_from_clock_path(self):
-        """A Milan device's clock path names the AVB switch it's on: on the map, with the
+        """A Milan device's clock path names the AVB switch it is on: on the map, with the
         device under it, when no switch was read over SNMP."""
         raw = demo.raw()
         raw["switches"] = []

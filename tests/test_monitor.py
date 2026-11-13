@@ -1,4 +1,4 @@
-"""Watching between scans (monitor.py): what's heard, turned into the Log's events."""
+"""Watching between scans (monitor.py): what is heard, turned into the Log's events."""
 
 import os
 import struct
@@ -41,7 +41,7 @@ class TrackerTest(unittest.TestCase):
         self.t.heartbeat("192.168.10.33", 31)
         self.assertEqual(self.texts()[-1], ("AMP-SUB", "Back online (Dante heartbeat at "
                                             "192.168.10.33)", "online"))
-        # A device heard once (a stray packet) isn't trusted enough to be "offline".
+        # A device heard once (a stray packet) is not trusted enough to be "offline".
         self.t.heartbeat("192.168.10.123", 40)
         self.assertEqual(self.texts()[-1][1], "New Dante device at 192.168.10.123 (adding it "
                                               "to the map)")
@@ -111,14 +111,14 @@ class PresenceTest(unittest.TestCase):
         self.assertEqual(self.t.events[-1]["state"], "online")
 
     def test_never_answered_is_not_judged(self):
-        """A device that has never answered ping (many don't) is never called offline."""
+        """A device that has never answered ping (many do not) is never called offline."""
         ip = self.ip_of("AMP-SUB")
         for _ in range(10):
             self.t.presence([ip], set())
         self.assertEqual(self.t.events, [])
 
     def test_heartbeat_and_ping_say_it_once(self):
-        """A Dante device found offline by ping isn't logged offline again by its heartbeats
+        """A Dante device found offline by ping is not logged offline again by its heartbeats
         stopping."""
         ip = self.ip_of("AMP-SUB")
         for second in range(4):
@@ -232,7 +232,7 @@ class DiscoverTest(unittest.TestCase):
                                      "192.168.10.33": "00:1d:c1:31:00:03"},  # AMP-SUB: known
                                 heard=["192.168.10.200", "192.168.10.33"], read=arc_read)
         self.assertEqual(joined, ["NEW-RIO", "192.168.10.77"])
-        self.assertEqual(read, ["192.168.10.200"])  # known devices aren't asked
+        self.assertEqual(read, ["192.168.10.200"])  # known devices are not asked
         names = {d["name"]: d for d in state.model["devices"]}
         self.assertIn("NEW-RIO", names)
         self.assertTrue(any("192.168.10.77" in d["ips"] for d in state.model["devices"]))
@@ -281,7 +281,7 @@ class RefreshTest(unittest.TestCase):
         self.assertEqual(wanted, {("dante", "192.168.10.33")})  # only what changed
         self.assertEqual(self.state.refresh(wanted, read_dante=arc_read), ["AMP-SUB"])
         self.assertEqual(self.sub_in_1(), ("L", "FOH-CONSOLE"))
-        # Read again with nothing different: the map isn't built again.
+        # Read again with nothing different: the map is not built again.
         model = self.state.model
         self.assertEqual(self.state.refresh({("dante", "192.168.10.33")}, read_dante=arc_read),
                          [])
@@ -327,7 +327,7 @@ class RefreshTest(unittest.TestCase):
                                  entity) + bytes(8) + bytes(2) + body
         self.state.monitor.handle_avb(pdu, 0)
         self.assertEqual(t.take_changed(), {("avb", "001b92fffe000071")})
-        # An answer to a controller's own question isn't a change.
+        # An answer to a controller's own question is not a change.
         body = struct.pack(">H", avb.CMD_SET_CONTROL) + bytes(6)
         pdu = avb.control_header(avb.SUBTYPE_AECP, avb.AECP_AEM_RESPONSE, 0, 10 + len(body),
                                  entity) + bytes(8) + bytes(2) + body
@@ -351,7 +351,7 @@ class PingerTest(unittest.TestCase):
         self.assertEqual(replies["10.0.0.1"], [0.4, 0.5, None])
         ms, loss, count = pinger.summary(replies["10.0.0.1"])
         self.assertEqual((ms, round(loss, 2), count), (None, 0.33, 3))
-        # Stopped answering: red. Never answered (many devices don't): quiet.
+        # Stopped answering: red. Never answered (many devices do not): quiet.
         self.assertEqual(pinger.text(ms, loss), ("no reply", "error"))
         self.assertEqual(pinger.text(*pinger.summary(replies["10.0.0.2"])[:2]),
                          ("no reply", None))
@@ -362,7 +362,8 @@ class PingerTest(unittest.TestCase):
         self.assertEqual(list(p.snapshot()), ["10.0.0.2"])
 
     def test_ping_once_reads_the_time(self):
-        """ping_once reads the time out of engine.ping's answer, and None when there's no answer."""
+        """ping_once reads the time out of engine.ping's answer, and None when there is no
+        answer."""
         from unittest import mock
         with mock.patch.object(engine, "ping", return_value=(
                 True, "1 of 1 answered · 0.7 ms average, 0.7 ms slowest")):
@@ -398,7 +399,7 @@ class LiveHeartbeatTest(unittest.TestCase):
             while not m.tracker.heard and time.monotonic() < deadline:
                 time.sleep(0.1)
             if not m.tracker.heard:
-                self.skipTest("this computer's multicast doesn't loop back")
+                self.skipTest("this computer's multicast does not loop back")
             ip = next(iter(m.tracker.heard))
             deadline = time.monotonic() + monitor.HEARTBEAT_TIMEOUT + 4
             while time.monotonic() < deadline and not any(

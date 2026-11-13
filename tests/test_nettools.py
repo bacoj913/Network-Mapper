@@ -37,8 +37,8 @@ class PathTest(unittest.TestCase):
         self.assertTrue(all(h["name"].endswith("-B") for h in hops[1:-1]))
 
     def test_not_connected(self):
-        """No path when the switches aren't linked or a device isn't on the map."""
-        model = dict(self.model, links=[])  # switches that aren't linked
+        """No path when the switches are not linked or a device is not on the map."""
+        model = dict(self.model, links=[])  # switches that are not linked
         self.assertIsNone(nettools.path(model, self.ids["FOH-CONSOLE"], self.ids["MON-DESK"]))
         self.assertIsNone(nettools.path(self.model, self.ids["FOH-CONSOLE"], "nobody"))
 

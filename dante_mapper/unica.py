@@ -129,7 +129,8 @@ def _post(ip, payload, user, password, timeout):
     login = base64.b64encode(("%s:%s" % (user, password)).encode()).decode()
     # Unica amplifiers use a self-signed certificate, and their firmware may offer only older
     # TLS versions and ciphers, which Python's defaults refuse (the Armonia button's TLS accepts
-    # them). Only for the amplifiers on this network, which are not verified anyway.
+    # them). Only for the amplifiers on this network, whose certificates are not verified in
+    # any case.
     context = ssl.create_default_context()
     context.check_hostname = False
     context.verify_mode = ssl.CERT_NONE

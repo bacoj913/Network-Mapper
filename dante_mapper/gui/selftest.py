@@ -33,7 +33,7 @@ def _wait(app, condition, seconds):
 
 
 def _drawing_problems(win):
-    """What's wrong with the map as drawn: layout overlaps, devices missing, bad rows."""
+    """What is wrong with the map as drawn: layout overlaps, devices missing, bad rows."""
     problems = layout.check(win.view.map.layout)
     rows = win.view.map.rows
     shown = {d["id"] for d in topology.network_model(win.model, win.network_view)["devices"]
@@ -78,7 +78,7 @@ def _try_navigation(app, win, report):
         problems.append("find 'amp main' gave %s" % found)
     win._find_step(1)
     if win.selected != ("device", win.find_matches[1]):
-        problems.append("find: Enter didn't go to the next match")
+        problems.append("find: Enter did not go to the next match")
     win.search_field.setText("192.168.10.60")  # by IP
     if [win._device(i)["name"] for i in win.find_matches] != ["TALKBACK"]:
         problems.append("find by IP failed")
@@ -95,19 +95,19 @@ def _try_navigation(app, win, report):
     report["zoom_drift"] = round(drift, 1)
     if drift > 3 or view.auto_fit:
         problems.append("zoom around a point drifted %.1f pixels" % drift)
-    # Pan: there's room to once zoomed in, and scrolling moves the map.
+    # Pan: there is room to once zoomed in, and scrolling moves the map.
     bar = view.verticalScrollBar()
     start = bar.value()
     bar.setValue(start + 100)
     if not view.can_pan() or bar.value() == start:
-        problems.append("can't pan when zoomed in")
+        problems.append("cannot pan when zoomed in")
     win.search_field.setText("talkback")
     # In the Devices table the same field filters the rows.
     win.tabs.setCurrentIndex(1)
     win.search_field.setText("amp")
     report["filter_devices"] = win.devices_proxy.rowCount()
     if not 0 < win.devices_proxy.rowCount() < win.devices_model.rowCount():
-        problems.append("search doesn't filter Devices (%d rows)" % win.devices_proxy.rowCount())
+        problems.append("search does not filter Devices (%d rows)" % win.devices_proxy.rowCount())
     win.search_field.clear()
     win.tabs.setCurrentIndex(0)
     return problems
@@ -125,10 +125,10 @@ def _try_rename(app, win, report):
     report["rename"] = [renamed["name"], renamed.get("original_name"), in_table]
     if renamed["name"] != "SUB LEFT" or renamed.get("original_name") != "AMP-SUB" or \
             not rows or rows.device["name"] != "SUB LEFT" or not in_table:
-        problems.append("rename didn't show: %s" % report["rename"])
+        problems.append("rename did not show: %s" % report["rename"])
     win.set_label(renamed, "")  # back to its own name
     if win._device(d["id"])["name"] != "AMP-SUB":
-        problems.append("rename couldn't be undone")
+        problems.append("rename could not be undone")
     return problems
 
 
@@ -147,7 +147,7 @@ def _try_workspaces(app, win, report):
     popup = win.details_popup
     report["details_popout"] = bool(popup and popup.isVisible())
     if win.details_dock.isVisible() or not report["details_popout"]:
-        problems.append("Map Only: selecting a device didn't show its details in a window")
+        problems.append("Map Only: selecting a device did not show its details in a window")
     win.view.backgroundClicked.emit()  # a click off it
     app.processEvents()
     if popup and popup.isVisible():
@@ -156,7 +156,7 @@ def _try_workspaces(app, win, report):
     win.select("device", device["id"])
     app.processEvents()
     if not win.details_dock.isVisible() or win.details_dock.widget() is not win.details:
-        problems.append("Default: Details didn't come back to the pane")
+        problems.append("Default: Details did not come back to the pane")
     win.view.backgroundClicked.emit()
     app.processEvents()
     if win.details_dock.isVisible() or win.selected:
@@ -215,7 +215,7 @@ def _try_workspaces(app, win, report):
 
 def _try_beta_off_sends_nothing(app, win, report):
     """With Beta off, a scan asks for nothing Beta does on the network: no cable tests (they
-    write to the switches), no link delays from Milan devices. With it on, they're allowed."""
+    write to the switches), no link delays from Milan devices. With it on, they are allowed."""
     problems = []
     sent = []
     scan, beta = win.engine.scan, win.prefs.get("beta")
@@ -348,7 +348,7 @@ def _try_routing(app, win, report, png):
         problems.append("routing grid: a crosspoint shows text (a count) instead of a mark")
     opened = [ch for d, ch in grid.rows if grid.names[d] == "AMP-FILL" and ch]
     if not opened:
-        problems.append("routing grid: AMP-FILL isn't open into its channels")
+        problems.append("routing grid: AMP-FILL is not open into its channels")
     else:
         row = next(i for i, (d, ch) in enumerate(grid.rows)
                    if grid.names[d] == "AMP-FILL" and ch == "In 1")
@@ -357,10 +357,10 @@ def _try_routing(app, win, report, png):
         marks = [grid.data(grid.index(row, c), routing.MARK_ROLE)
                  for c in range(len(grid.cols)) if grid.cols[c][0] == grid.cols[col][0]]
         if ("error", False) not in marks:
-            problems.append("routing grid: AMP-FILL In 1 isn't shown failing")
+            problems.append("routing grid: AMP-FILL In 1 is not shown failing")
     grid.toggle(Qt.Vertical, rows["AMP-FILL"])
     if [ch for d, ch in grid.rows if grid.names[d] == "AMP-FILL" and ch]:
-        problems.append("routing grid: AMP-FILL didn't close to one row")
+        problems.append("routing grid: AMP-FILL did not close to one row")
     grid.set_all(True)
     problems += _try_route_click(app, win, report)
     win.grab().save(png.replace(".png", "-flows.png"))
@@ -379,7 +379,7 @@ def _try_log(app, win, report, png):
     if not any(e["text"].startswith("Scanned: ") for e in page.entries):
         problems.append("log: no entry for the first scan")
     if not any(e["text"].startswith("Found (Amplifier") for e in page.entries):
-        problems.append("log: the first scan didn't list the devices it found")
+        problems.append("log: the first scan did not list the devices it found")
     later = copy.deepcopy(win.raw_model)
     later["generated"] = (later.get("generated") or 0) + 60
     gone = next(d for d in later["devices"] if d["name"] == "RECORD-PC")
@@ -402,9 +402,9 @@ def _try_log(app, win, report, png):
             if d["id"] not in {x["id"] for x in later["devices"]} and d["kind"] != "self"]
     win._fill_issues()
     errors = win.sidebar.problem_texts()
-    for name in gone:  # still in Errors, though they're no longer on the map
+    for name in gone:  # still in Errors, though they are no longer on the map
         if not any(name in t and "went offline" in t for t in errors):
-            problems.append("Errors: %s went offline but isn't listed (%s)" % (name, errors))
+            problems.append("Errors: %s went offline but is not listed (%s)" % (name, errors))
     win.dismiss_offline()
     if any("went offline" in t for t in win.sidebar.problem_texts()):
         problems.append("Errors: Clear All Offline Devices leaves them listed")
@@ -412,7 +412,7 @@ def _try_log(app, win, report, png):
     amp = next(d for d in win.model["devices"] if d["name"] == "MILAN-AMP-1")
     html = win._device_html(amp)
     if "Errors Since Start" not in html or "14 packets lost" not in html:
-        problems.append("Details: MILAN-AMP-1's error counters aren't shown")
+        problems.append("Details: MILAN-AMP-1's error counters are not shown")
     win.tabs.setCurrentWidget(page)
     app.processEvents()
     model = page.model
@@ -421,7 +421,7 @@ def _try_log(app, win, report, png):
         brushes = [model.index(row, c).data(Qt.ForegroundRole) for c in range(4)]
         if severity in ("error", "warning"):
             if any(b is None or b.color() != QColor(theme.STATUS[severity]) for b in brushes):
-                problems.append("log: a %s line isn't all in its color" % severity)
+                problems.append("log: a %s line is not all in its color" % severity)
                 break
         elif any(b is not None for b in brushes):
             problems.append("log: a %s line is colored" % severity)
@@ -463,12 +463,12 @@ def _try_sidebar(app, win, report):
              for j in range(devices.child(i).childCount())]
     amp = next((i for i in items if i.text(0) == "AMP-MAIN-L"), None)
     if amp is None:
-        problems.append("sidebar: AMP-MAIN-L isn't under Devices")
+        problems.append("sidebar: AMP-MAIN-L is not under Devices")
     else:
         bar.itemClicked.emit(amp, 0)
         app.processEvents()
         if not win.selected or win._device(win.selected[1])["name"] != "AMP-MAIN-L":
-            problems.append("sidebar: clicking AMP-MAIN-L didn't select it")
+            problems.append("sidebar: clicking AMP-MAIN-L did not select it")
     # A group of two amplifiers: every page shows only them (and the network's own gear).
     ids = [d["id"] for d in win.model["devices"] if d["name"] in ("AMP-MAIN-L", "AMP-MAIN-R")]
     win._save_groups({"Mains": sorted(win.label_key(d) for d in win.model["devices"]
@@ -478,7 +478,7 @@ def _try_sidebar(app, win, report):
         bar.sections["groups"].childCount()) if bar.sections["groups"].child(i).text(0)
         .startswith("Mains")), None)
     if group is None:
-        problems.append("sidebar: the new group isn't listed")
+        problems.append("sidebar: the new group is not listed")
     else:
         bar.itemClicked.emit(group, 0)
         app.processEvents()
@@ -494,7 +494,7 @@ def _try_sidebar(app, win, report):
         bar.itemClicked.emit(all_item, 0)
         app.processEvents()
         if win.group is not None or win.devices_proxy.rowCount() < 10:
-            problems.append("All Devices didn't bring every device back")
+            problems.append("All Devices did not bring every device back")
     win._save_groups({})
     win._fill_issues()
     win.act_sidebar.trigger()
@@ -542,7 +542,7 @@ def _try_zoom_buttons(app, win, report):
     """The map's zoom buttons are icons (−, +, fit), and fit fits the map."""
     buttons = win.view.zoom_buttons
     report["zoom_buttons"] = {k: (b.text(), not b.icon().isNull()) for k, b in buttons.items()}
-    problems = ["zoom button %s isn't an icon" % k for k, b in buttons.items()
+    problems = ["zoom button %s is not an icon" % k for k, b in buttons.items()
                 if b.text() or b.icon().isNull()]
     # Vector icons keep their shape in a wider space (a button's whole width): never stretched.
     from PySide6.QtCore import QSize
@@ -556,7 +556,7 @@ def _try_zoom_buttons(app, win, report):
     buttons["fit"].click()
     app.processEvents()
     if not win.view.auto_fit:
-        problems.append("the fit button didn't fit the map")
+        problems.append("the fit button did not fit the map")
     return problems
 
 
@@ -603,11 +603,11 @@ def _try_clock(app, win, report, png):
     model = page.table_model
     rows = {model.item(r, 0).text(): r for r in range(model.rowCount())}
     if model.item(rows.get("FOH-CONSOLE", 0), 2).text() != "★ Leader":
-        problems.append("Clock: FOH-CONSOLE isn't shown as the leader")
+        problems.append("Clock: FOH-CONSOLE is not shown as the leader")
     talkback = rows.get("TALKBACK")
     if talkback is None or model.item(talkback, 5).foreground().color() != \
             QColor(theme.STATUS["warning"]):
-        problems.append("Clock: TALKBACK's 44.1 kHz isn't flagged")
+        problems.append("Clock: TALKBACK's 44.1 kHz is not flagged")
     win.grab().save(png.replace(".png", "-clock.png"))
     win.tabs.setCurrentIndex(0)
     return problems
@@ -651,7 +651,7 @@ def _try_readable(app, win, report, png):
         problems.append("Settings: pages %s, workspaces %s" % (tabs, spaces))
     dialog.workspace.setCurrentIndex(dialog.workspace.findData("Map Only"))
     if dialog.workspace_chosen() != "Map Only" or dialog.delete_workspace.isEnabled():
-        problems.append("Settings: picking Map Only doesn't take (or it could be deleted)")
+        problems.append("Settings: picking Map Only does not take (or it could be deleted)")
     dialog.deleteLater()
     normal_error = theme.STATUS["error"]
     win.set_colorblind(True)
@@ -659,21 +659,21 @@ def _try_readable(app, win, report, png):
     report["colorblind_status"] = dict(theme.STATUS)
     if theme.STATUS["error"] == normal_error or win.colors["error"].name() != theme.STATUS[
             "error"]:
-        problems.append("color-blind mode doesn't change the error color")
+        problems.append("color-blind mode does not change the error color")
     if (theme.shape(theme.STATUS["error"]), theme.shape(theme.STATUS["warning"])) != (
             "square", "triangle"):
-        problems.append("color-blind mode doesn't mark errors and warnings by shape")
+        problems.append("color-blind mode does not mark errors and warnings by shape")
     win.grab().save(png.replace(".png", "-colorblind.png"))
     win.set_colorblind(False)
     app.processEvents()
     if theme.STATUS["error"] != normal_error or theme.shape(normal_error) != "circle":
-        problems.append("turning color-blind mode off doesn't bring the colors back")
+        problems.append("turning color-blind mode off does not bring the colors back")
     return problems
 
 
 def _try_live_events(app, win, report):
     """Events heard between scans: into the Log at once, and a device that goes offline shows
-    so (Errors, map, Devices) until it's heard again, with no scan."""
+    so (Errors, map, Devices) until it is heard again, with no scan."""
     problems = []
     amp = next(d for d in win.model["devices"] if d["name"] == "AMP-MAIN-L")
     seq = win.event_seq
@@ -690,9 +690,9 @@ def _try_live_events(app, win, report):
     if len(texts) != 2 or "seq" in win.log_page.entries[-1]:
         problems.append("live events in the Log: %s" % texts)
     if not any("AMP-MAIN-L: Went offline" in t for t in win.sidebar.problem_texts()):
-        problems.append("live offline isn't in Errors: %s" % win.sidebar.problem_texts()[:3])
+        problems.append("live offline is not in Errors: %s" % win.sidebar.problem_texts()[:3])
     if win._severity().get(amp["id"]) != "error":
-        problems.append("live offline: AMP-MAIN-L's light isn't red")
+        problems.append("live offline: AMP-MAIN-L's light is not red")
     win.take_events([{"seq": seq + 2, "time": time.time(), "severity": "error",
                       "source": "AMP-MAIN-L", "text": "again", "device": amp["id"],
                       "switch": None, "state": "offline"}])  # the same event: taken once
@@ -722,14 +722,14 @@ def _try_overlays(app, win, report, png):
     fill = rows.get(ids["AMP-FILL"])
     report["overlays"] = [foh and foh.traffic, stagebox and stagebox.cable, fill and fill.cable]
     if not foh or not foh.traffic or foh.traffic[0] < 50e6:
-        problems.append("Traffic: FOH-CONSOLE's isn't shown (%s)" % (foh and foh.traffic,))
+        problems.append("Traffic: FOH-CONSOLE's is not shown (%s)" % (foh and foh.traffic,))
     if not stagebox or stagebox.cable != ("4 m", False) or not fill or \
             fill.cable != ("short at 23 m", True):
         problems.append("Cable lengths: %s, %s" % (stagebox and stagebox.cable,
                                                    fill and fill.cable))
     labels = [item["label"].text() for item in win.view.map.links.values() if item["label"]]
     if not any("↓" in t for t in labels):
-        problems.append("Traffic isn't on the switch links: %s" % labels)
+        problems.append("Traffic is not on the switch links: %s" % labels)
     for act in (win.act_traffic, win.act_cable):  # each off on its own
         act.setChecked(False)
     app.processEvents()
@@ -863,13 +863,13 @@ def _try_clear_log_clears_errors(app, win, report):
     if sorted(gone) != sorted(counted):
         problems.append("Clear Log cleared %s, not just the events %s" % (gone, counted))
     if not any("VLAN 99" in t for t in after):
-        problems.append("Clear Log hid an error that's still true (the VLAN mismatch)")
+        problems.append("Clear Log hid an error that is still true (the VLAN mismatch)")
     # The count goes up again: the error is back.
     issue = next(i for i in win.model["issues"] if "input errors" in i["text"])
     issue["counter"] = dict(issue["counter"], value=issue["counter"]["value"] + 5)
     win._fill_issues()
     if not any("input errors" in t for t in win.sidebar.problem_texts()):
-        problems.append("a cleared count that went up again doesn't show")
+        problems.append("a cleared count that went up again does not show")
     issue["counter"] = dict(issue["counter"], value=issue["counter"]["value"] - 5)
     win.counter_baseline = {}
     win._fill_issues()
@@ -911,7 +911,7 @@ def _try_fresh_session(app, win, report):
 
 
 def _try_bridge(app, win, report, png):
-    """The bridge (beta): only offered with Beta on; its window lists what it's waiting on,
+    """The bridge (beta): only offered with Beta on; its window lists what it is waiting on,
     its channels and what it would announce, and Start stays off (groundwork)."""
     problems = []
     win.apply_prefs({"beta": False})
@@ -927,7 +927,7 @@ def _try_bridge(app, win, report, png):
     app.processEvents()
     w = win.bridge_window
     if w is None or not w.isVisible():
-        return problems + ["Bridge: its window didn't open"]
+        return problems + ["Bridge: its window did not open"]
     keys = {c["key"]: c["state"] for c in w.results}
     report["bridge"] = [w.bridge.config.to_dict(), keys]
     if w.bridge.config.rate != 96000:  # the demo's Dante devices run at 96 kHz
@@ -935,7 +935,7 @@ def _try_bridge(app, win, report, png):
     if keys.get("dante") != "ok" or keys.get("gptp") != "ok" or keys.get("engine") != "todo":
         problems.append("Bridge: checklist %s" % keys)
     if w.start.isEnabled():
-        problems.append("Bridge: Start is on, but the engine isn't built")
+        problems.append("Bridge: Start is on, but the engine is not built")
     if w.channels.rowCount() != 16 or "a=rtpmap:96 L24/96000/8" not in \
             w.announce.toPlainText():
         problems.append("Bridge: channels %d, announce %r" % (
@@ -943,7 +943,7 @@ def _try_bridge(app, win, report, png):
     w.to_milan.setValue(16)
     app.processEvents()
     if w.channels.rowCount() != 24:
-        problems.append("Bridge: changing the channels didn't update the map")
+        problems.append("Bridge: changing the channels did not update the map")
     w.grab().save(png.replace(".png", "-bridge.png"))
     w.close()
     return problems
@@ -963,7 +963,7 @@ def _try_flow_errors(app, win, report, png):
         rows = {model.rows[i]: i for i in range(len(model.rows))}
     channel, device = rows.get((fill, "In 1")), rows.get((fill, None))
     if channel is None or device is None:
-        return ["Flows: AMP-FILL In 1 isn't a row (%s)" % sorted(rows)[:5]]
+        return ["Flows: AMP-FILL In 1 is not a row (%s)" % sorted(rows)[:5]]
     status = model.headerData(channel, Qt.Vertical, routing.STATUS_ROLE)
     color = model.headerData(channel, Qt.Vertical, Qt.ForegroundRole)
     device_color = model.headerData(device, Qt.Vertical, Qt.ForegroundRole)
@@ -972,7 +972,7 @@ def _try_flow_errors(app, win, report, png):
     red = QColor(theme.STATUS["error"])
     if not status or status[0] != "error" or "Unresolved" not in status[1] or color != red \
             or device_color != red or "transmitter not found" not in tip:
-        problems.append("Flows: AMP-FILL In 1 doesn't show its error (%s, %s)" % (status, tip))
+        problems.append("Flows: AMP-FILL In 1 does not show its error (%s, %s)" % (status, tip))
     ok = rows.get((fill, "In 2"))
     if ok is not None and model.headerData(ok, Qt.Vertical, Qt.ForegroundRole) is not None:
         problems.append("Flows: a channel with no problem is colored")
@@ -1002,7 +1002,7 @@ def _try_settings(app, win, report, png):
     if dialog.options()["logins"][-1:] != [{"device": "AMP-SUB", "kind": "powersoft",
                                             "user": "admin", "password": "secret"}]:
         problems.append("Settings: Device Logins gave %s" % dialog.options()["logins"])
-    # The lock: off, the cable test can't be chosen.
+    # The lock: off, the cable test cannot be chosen.
     # Beta: each feature its own box, all of them locked with Beta off.
     dialog.show_page("Beta")
     dialog.beta.setChecked(True)
@@ -1010,7 +1010,7 @@ def _try_settings(app, win, report, png):
     dialog.beta_bridge.setChecked(False)
     dialog.cable.setChecked(False)
     if not dialog.beta_routing.isEnabled() or dialog.write_community.isEnabled():
-        problems.append("Settings: Beta's features don't follow their own boxes")
+        problems.append("Settings: Beta's features do not follow their own boxes")
     values = dialog.values()
     if not values["beta_routing"] or values["beta_bridge"] or \
             dialog.options()["cable_test"] != "off":
@@ -1109,12 +1109,12 @@ def _try_offline(app, win, report, png):
     win.set_model(win.raw_model)
     app.processEvents()
     if added["id"] not in win.view.map.rows:
-        problems.append("the virtual CL5-1 isn't on the map")
+        problems.append("the virtual CL5-1 is not on the map")
     ids = {d["name"]: d["id"] for d in win.model["devices"]}
     win.route(added["id"], "01", ids["STAGEBOX-1"], "01", True)
     win.remove_virtual(ids["ULXD-RX"])
     if not routes.connected(win.model, added["id"], "01", ids["STAGEBOX-1"], "01"):
-        problems.append("offline routing to the virtual CL5-1 didn't take")
+        problems.append("offline routing to the virtual CL5-1 did not take")
     win.tabs.setCurrentIndex(0)
     win.select("device", added["id"], True)
     app.processEvents()
@@ -1144,7 +1144,7 @@ def _try_lights(app, win, report):
     fill = next(d for d in win.model["devices"] if d["name"] == "AMP-FILL")
     row = win.view.map.rows.get(fill["id"])
     if row is None:
-        return ["map: AMP-FILL isn't drawn"]
+        return ["map: AMP-FILL is not drawn"]
     beat = Blinker.shared()
     seen = set()
     # AMP-FILL has an error (audio stopped): its whole row flashes, its light stays lit.
@@ -1165,7 +1165,7 @@ def _try_lights(app, win, report):
     report["light_alphas"] = [sorted(seen), sorted(tints), sorted(warn_lights),
                               sorted(warn_tints)]
     if len(tints) != 2 or len(table) != 2:
-        problems.append("AMP-FILL's error doesn't flash its whole row: map %s, Devices %s"
+        problems.append("AMP-FILL's error does not flash its whole row: map %s, Devices %s"
                         % (sorted(tints), sorted(table)))
     if seen != {255}:
         problems.append("AMP-FILL's error light should stay lit: %s" % sorted(seen))
@@ -1173,13 +1173,13 @@ def _try_lights(app, win, report):
         problems.append("RECORD-PC's warning: light %s, row %s (the light should flash, the "
                         "row stay still)" % (sorted(warn_lights), sorted(warn_tints)))
     if "transmitter not found" not in row.toolTip():
-        problems.append("hovering AMP-FILL on the map doesn't show its error")
+        problems.append("hovering AMP-FILL on the map does not show its error")
     items = [win.sidebar.sections["devices"].child(i).child(j)
              for i in range(win.sidebar.sections["devices"].childCount())
              for j in range(win.sidebar.sections["devices"].child(i).childCount())]
     side = next((i for i in items if i.text(0) == "AMP-FILL"), None)
     if side is None or "transmitter not found" not in side.toolTip(0):
-        problems.append("hovering AMP-FILL in the sidebar doesn't show its error")
+        problems.append("hovering AMP-FILL in the sidebar does not show its error")
     return problems
 
 
@@ -1195,9 +1195,9 @@ def _try_errors_window(app, win, report):
         problems.append("Errors window: %d rows for %d problems"
                         % (rows, len(win.model["issues"])))
     elif not box.lines[0].startswith("Error"):
-        problems.append("Errors window: errors aren't first")
-    elif "it doesn't cross that link" not in box.list.toPlainText():
-        problems.append("Errors window: a problem isn't there in full")
+        problems.append("Errors window: errors are not first")
+    elif "it does not cross that link" not in box.list.toPlainText():
+        problems.append("Errors window: a problem is not there in full")
     if box:
         box.close()
     saved = list(win.log_page.entries)
@@ -1267,7 +1267,7 @@ def _try_route_click(app, win, report):
         problems.append("routing grid: clicking AMP-FILL In 2 × FOH-CONSOLE L gave %s"
                         % results)
     if not any("AMP-FILL In 2 ← FOH-CONSOLE L" in e["text"] for e in win.log_page.entries):
-        problems.append("routing change isn't in the Log")
+        problems.append("routing change is not in the Log")
     return problems
 
 
@@ -1361,11 +1361,11 @@ def _try_placing(app, win, report):
     under = [d["name"] for d, _ in hub.devices] if hub else []
     report["placed_under_ap"] = "TALKBACK" in under
     if "TALKBACK" not in under:
-        problems.append("dropping TALKBACK on the access point didn't put it there")
+        problems.append("dropping TALKBACK on the access point did not put it there")
     win.place(win._device(talkback["id"]), None)
     hub = next((h for h in win.view.map.layout.hubs if h.id == ap["id"]), None)
     if hub and "TALKBACK" in [d["name"] for d, _ in hub.devices]:
-        problems.append("TALKBACK didn't go back")
+        problems.append("TALKBACK did not go back")
     win.show_network("primary")
     return problems
 
@@ -1440,7 +1440,7 @@ def _try_network_tools(app, win, report, png):
     mon = next(s["id"] for s in win.model["switches"] if s["name"] == "SW-MON")
     link = win.view.map.links.get(mon)
     if link and link["paths"][0].pen().color() != win.colors["accent"]:
-        problems.append("Trace Path: the cable to SW-MON isn't lit")
+        problems.append("Trace Path: the cable to SW-MON is not lit")
     win.tool("lookup", "AMP-SUB", "192.168.10.33")
     _wait(app, lambda: win.tools_window is not None and "AMP-SUB" in
           win.tools_window.text.toPlainText(), 3)
@@ -1457,11 +1457,11 @@ def _try_network_tools(app, win, report, png):
 
 def _try_internet(app, win, report, png):
     """Settings → Map → Internet (off at first): a node of its own joined to the router, with
-    the provider, address and response time; clicking it shows them; turned off, it's gone
+    the provider, address and response time; clicking it shows them; turned off, it is gone
     (and remembered)."""
     problems = []
     if not win.view.map.gear_nodes:  # the original map style has no router node to hang it on
-        return [] if not win.act_internet.isVisible() else ["Internet: offered, can't be shown"]
+        return [] if not win.act_internet.isVisible() else ["Internet: offered, cannot be shown"]
     win.tabs.setCurrentIndex(0)
     if not win.act_internet.isChecked():
         win.act_internet.trigger()
@@ -1480,7 +1480,7 @@ def _try_internet(app, win, report, png):
     win.select("hub", W.INTERNET)
     if not win.details.title.text().startswith("ISP") or \
             "203.0.113.45" not in win.details.body.toPlainText():
-        problems.append("Internet: its details don't show its address")
+        problems.append("Internet: its details do not show its address")
     win.grab().save(png.replace(".png", "-internet.png"))
     win.act_internet.trigger()  # off
     app.processEvents()
@@ -1500,7 +1500,7 @@ def _try_switch_sections(app, win, report, png):
     page.show_section("Statistics")
     app.processEvents()
     if not page.parts["Statistics"].isVisible() or page.parts["Ports"].isVisible():
-        problems.append("Switches: Statistics didn't replace Ports")
+        problems.append("Switches: Statistics did not replace Ports")
     report["switch_stats"] = page.stats_model.rowCount()
     if page.stats_model.rowCount() < 5 or " / " not in page.stats_model.item(0, 3).text():
         problems.append("Switches → Statistics: %d rows" % page.stats_model.rowCount())
@@ -1516,12 +1516,12 @@ def _try_switch_sections(app, win, report, png):
     win.grab().save(png.replace(".png", "-switch-health.png"))
     page.select_port("1")
     if page.section != "Ports":
-        problems.append("Switches: picking a port didn't go back to Ports")
+        problems.append("Switches: picking a port did not go back to Ports")
     return problems
 
 
 def _try_menus(win, report):
-    """The right-click menus: what's in them."""
+    """The right-click menus: what is in them."""
     from PySide6.QtCore import QPoint
 
     def items(menu):
@@ -1574,7 +1574,7 @@ def _say(text):
 
 def _preview(widget, label):
     """With NM_PREVIEW set: print a small JPEG of the window as base64, for reviewing a build
-    whose pictures can't be downloaded."""
+    whose pictures cannot be downloaded."""
     import base64
     import os
     if not os.environ.get("NM_PREVIEW"):
@@ -1688,12 +1688,12 @@ def run(app, options, png):
             app.processEvents()
             rows = page.ports_table.selectionModel().selectedRows()
             if not rows or rows[0].data() != "Port 5":
-                problems.append("clicking port 5 on the front panel didn't select its row")
+                problems.append("clicking port 5 on the front panel did not select its row")
         win.show_switch(foh["id"], 1)  # Show Switch Port: FOH-CONSOLE's
         app.processEvents()
         rows = page.ports_table.selectionModel().selectedRows()
         if not rows or rows[0].data() != "Port 1" or plate.selected != "1":
-            problems.append("Show Switch Port didn't pick out Port 1: %s %s" % (
+            problems.append("Show Switch Port did not pick out Port 1: %s %s" % (
                 [r.data() for r in rows], plate.selected))
         if page.ports_model.horizontalHeaderItem(1).text() != "Connected To":
             problems.append("switch tab: a Description column is back")

@@ -420,7 +420,7 @@ class WindowsPowershellTest(unittest.TestCase):
                          ("169.254.20.30", "255.255.0.0", "a4:83:e7:00:00:99"))
 
     def test_single_items_and_garbage(self):
-        """A lone card (an object, not a list) still reads; text that isn't JSON gives nothing."""
+        """A lone card (an object, not a list) still reads; text that is not JSON gives nothing."""
         # ConvertTo-Json writes a lone item as an object, not a list.
         text = json.dumps({"a": {"ifIndex": 3, "InterfaceGuid": "{G}",
                                  "MacAddress": "00-11-22-33-44-55", "Name": "Ethernet"},
@@ -538,7 +538,7 @@ class HelperTest(unittest.TestCase):
         self.assertTrue(self.state.args.no_avb)
 
     def test_identify(self):
-        """Identify works through the helper, and a device that can't flash gives an error."""
+        """Identify works through the helper, and a device that cannot flash gives an error."""
         self.scanned()
         self.assertIn("MILAN-AMP-1", self.helper.identify("avb-milan-amp-1"))
         with self.assertRaises(ValueError):
@@ -553,7 +553,7 @@ class HelperTest(unittest.TestCase):
         self.assertEqual(caught.exception.code, 403)
 
     def test_json_only(self):
-        """A request that isn't JSON is refused (415), so a web page can't send one."""
+        """A request that is not JSON is refused (415), so a web page cannot send one."""
         request = urllib.request.Request(
             "http://127.0.0.1:%d/api/quit" % self.port, data=b"{}", method="POST",
             headers={"Content-Type": "text/plain", "X-Token": self.TOKEN})
@@ -639,7 +639,7 @@ class TopologyAvbTest(unittest.TestCase):
         self.assertTrue(any("gPTP grandmasters in domain" in i["text"] for i in model["issues"]))
 
     def test_other_devices_and_this_computer(self):
-        """Devices that aren't audio are named from mDNS, and this computer is shown once per
+        """Devices that are not audio are named from mDNS, and this computer is shown once per
         card, each on the switch port its card is plugged into."""
         desk = self.devices["host-192-168-10-70"]
         self.assertEqual((desk["kind"], desk["name"]), ("other", "LIGHTING-DESK"))
