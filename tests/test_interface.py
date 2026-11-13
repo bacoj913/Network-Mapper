@@ -188,6 +188,13 @@ class SourceTest(unittest.TestCase):
             self.assertEqual(netif.source_for("169.254.100.100"), "169.254.185.102")
             self.assertEqual(netif.source_for("10.249.81.44"), "10.248.1.50")
             self.assertIsNone(netif.source_for("8.8.8.8"))
+            # Two cards on one subnet: the card of the device's ARP entry.
+            netif.remember_cards({"169.254.100.100": "en0"})
+            try:
+                self.assertEqual(netif.source_for("169.254.100.100"), "169.254.7.7")
+                self.assertEqual(netif.source_for("169.254.100.101"), "169.254.185.102")
+            finally:
+                netif.remember_cards({})
         netif._source_cache["at"] = 0
 
 

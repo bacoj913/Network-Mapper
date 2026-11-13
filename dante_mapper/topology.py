@@ -471,6 +471,7 @@ def scan(interface_ip=None, switches=(), duration=4.0, unica_user="powersoft",
     arp_cards = {}
     raw["arp"] = {ip: mac for ip, mac in arp_table(chosen, arp_cards).items() if not away(ip)}
     raw["arp_cards"] = {ip: card for ip, card in arp_cards.items() if ip in raw["arp"]}
+    netif.remember_cards(raw["arp_cards"])
     if prune:
         # Present: whatever answered something in this scan (and this computer).
         answered = {ip for d in raw["devices"].values() for ip in d["ips"]}

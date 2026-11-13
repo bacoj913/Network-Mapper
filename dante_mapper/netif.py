@@ -315,13 +315,22 @@ def _cards():
 
 
 _source_cache = {"at": 0.0, "cards": []}
+_arp_cards = {}  # IP -> the card its ARP entry is on (from the last scan: remember_cards)
+
+
+def remember_cards(cards):
+    """The card each device's ARP entry is on ({ip: card name}), from a scan: source_for then
+    sends to a device out of that card when two cards are on the same subnet."""
+    _arp_cards.clear()
+    _arp_cards.update(cards or {})
 
 
 def source_for(target):
-    """This computer's address on the card that `target` is on (its subnet; a wired card first),
-    or None. Requests to a device are sent from it: macOS sends a socket's packets out of the
-    card of the address it is bound to, and otherwise routes all 169.254 traffic through one
-    card (often Wi-Fi), so a link-local device on another card would never be reached."""
+    """This computer's address on the card that `target` is on (the card of its ARP entry, else
+    its subnet's, a wired card first), or None. Requests to a device are sent from it: macOS
+    sends a socket's packets out of the card of the address it is bound to, and otherwise
+    routes all 169.254 traffic through one card (often Wi-Fi), so a link-local device on
+    another card would never be reached."""
     try:
         addr = ipaddress.ip_address(target)
     except ValueError:
@@ -333,7 +342,8 @@ def source_for(target):
             _source_cache["cards"] = []
         _source_cache["at"] = time.monotonic()
     on = [i for i in _source_cache["cards"] if addr in i.network]
-    on.sort(key=lambda i: (i.wifi, getattr(i, "virtual", False)))
+    on.sort(key=lambda i: (i.name != _arp_cards.get(target), i.wifi,
+                           getattr(i, "virtual", False)))
     return on[0].ip if on else None
 
 
