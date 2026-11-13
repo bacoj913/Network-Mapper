@@ -792,6 +792,7 @@ def _dot(color):
 PORT_W, PORT_H, PORT_GAP, GROUP_GAP = 44, 36, 6, 16
 BAND = 6  # the height of the bands across a port: its untagged VLAN (top), trunk or LAG (bottom)
 VLAN_BAND = BAND
+DIVIDER = 0.75  # the dark line between a band and the rest of the port
 KEY_ROW = 20  # the height of a row of the key under the panel
 FAST = ("te", "xe", "xg", "fo", "hu", "tw", "sfp")  # fiber / uplink ports, in a block of their own
 
@@ -900,16 +901,16 @@ class Faceplate(QWidget):
             vlan = QColor(vlan_color(self.switch, vid or ""))
             if vid and vlan.isValid():
                 p.fillRect(QRectF(rect.x(), rect.y(), rect.width(), VLAN_BAND), vlan)
-                p.fillRect(QRectF(rect.x(), rect.y() + VLAN_BAND, rect.width(), 1.5),
+                p.fillRect(QRectF(rect.x(), rect.y() + VLAN_BAND, rect.width(), DIVIDER),
                            c["node_head"])
             # Mode: a band across the bottom.
             mode = port.get("mode")
-            if port.get("lag") or mode == "lag":
-                p.fillRect(QRectF(rect.x(), rect.bottom() - BAND, rect.width(), BAND),
-                           c["multicast"])
-            elif mode == "trunk":
-                p.fillRect(QRectF(rect.x(), rect.bottom() - BAND, rect.width(), BAND),
-                           c["info"])
+            bottom = c["multicast"] if port.get("lag") or mode == "lag" else \
+                c["info"] if mode == "trunk" else None
+            if bottom is not None:  # (with the same dark line above it as under the top band)
+                p.fillRect(QRectF(rect.x(), rect.bottom() - BAND, rect.width(), BAND), bottom)
+                p.fillRect(QRectF(rect.x(), rect.bottom() - BAND - DIVIDER, rect.width(),
+                                  DIVIDER), c["node_head"])
             p.restore()
             # Errors: a red frame. Selected or under the pointer: the accent color.
             if port.get("in_errors"):
