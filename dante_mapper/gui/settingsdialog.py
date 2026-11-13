@@ -34,9 +34,12 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox,
 
 from . import switches
 from .. import company, engine, logins as logins_module, netif, topology, usm
+from .. import views as view_modes
 
-PAGES = ("General", "Appearance", "Workspace", "Map", "PA View", "Scan", "Switches",
-         "Device Logins", "Errors & Log", "Beta")
+# The pages: the application's own, with each view's page (views/: PA View's) after Map.
+VIEW_PAGES = {v.settings_title: v for v in view_modes.views() if v.settings_title}
+PAGES = ("General", "Appearance", "Workspace", "Map") + tuple(VIEW_PAGES) + \
+    ("Scan", "Switches", "Device Logins", "Errors & Log", "Beta")
 
 # Every setting that is not a scan option, with its default.
 PREFS = {
@@ -136,10 +139,12 @@ class SettingsDialog(QDialog):
         self.stack = QStackedWidget()
         self.pages = {}
         builders = {"General": self._general, "Appearance": self._appearance,
-                    "Workspace": self._workspace, "Map": self._map, "PA View": self._pa_mode,
+                    "Workspace": self._workspace, "Map": self._map,
                     "Scan": self._scan, "Switches": self._switches,
                     "Device Logins": self._logins, "Errors & Log": self._errors,
                     "Beta": self._beta}
+        for title, mode in VIEW_PAGES.items():  # (each view's page is the view's own)
+            builders[title] = lambda form, m=mode: m.settings_page(self, form)
         for name in PAGES:
             build = builders[name]
             widget = QWidget()
@@ -682,11 +687,6 @@ class SettingsDialog(QDialog):
         form.addRow("", _note("Saved workspaces also store PA View and Use Company "
                               "Profile."))
 
-    def _pa_mode(self, form):
-        """The PA View page (colorpage.py)."""
-        from .colorpage import ColorCodePage
-        self.color = ColorCodePage(self, form, self.prefs.get("color_code") or "", self.prefs)
-
     def _beta(self, form):
         """The Beta page: the main Beta setting, then routing, cable tests and the bridge."""
         self.beta = QCheckBox("Enable beta features")
@@ -862,8 +862,8 @@ class SettingsDialog(QDialog):
             self.log_limit.setValue(d["log_limit"])
         elif page == "Workspace":
             set_combo(self.workspace, "Default")
-        elif page == "PA View":
-            self.color.restore()
+        elif page in VIEW_PAGES:
+            VIEW_PAGES[page].settings_restore(self)
         elif page == "Beta":
             self.beta.setChecked(d["beta"])
             self.beta_routing.setChecked(d["beta_routing"])
@@ -900,8 +900,8 @@ class SettingsDialog(QDialog):
                 "logins": self.login_rows()}
 
     def values(self):
-        """Every other setting (the keys of PREFS)."""
-        return {
+        """Every other setting (the keys of PREFS), the views' pages' included."""
+        out = {
             "startup": self.startup.currentData(),
             "start_default": self.start_default.isChecked(),
             "auto_rescan": self.auto_rescan.currentData(),
@@ -923,8 +923,9 @@ class SettingsDialog(QDialog):
             "confirm_changes": self.confirm_changes.isChecked(),
             "dark": self.dark.isChecked(), "vibrant": self.vibrant.isChecked(),
             "colorblind": self.colorblind.isChecked(), "workspace": self.workspace_chosen(),
-            "pa_view": self.color.pa_view.isChecked(),
             "use_naming_profile": self.use_profile.isChecked(),
-            "color_code": json.dumps(self.color.values()),
             "vlan_labels": json.dumps(self.vlan_labels(), sort_keys=True),
         }
+        for mode in VIEW_PAGES.values():
+            out.update(mode.settings_values(self))
+        return out

@@ -680,7 +680,7 @@ class MapScene(QGraphicsScene):
         nodes, device rows and (with `show_labels`) link labels. `moved`: {switch id: (dx, dy)},
         the switches dragged on the map (layout.apply_moves). `pa`: PA View,
         {"switches": {switch id: its color code}, "amps": {device id: its tape and label}}
-        (see the window's _pa_codes); None for the ordinary map."""
+        (views/pa.py: map_codes); None for the ordinary map."""
         self.clear()
         self.rows, self.hubs = {}, {}
         self.preview_items = []  # (cleared with everything else)

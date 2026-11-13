@@ -12,13 +12,25 @@ A view says:
     title         its name in the menu ("Audio View")
     icon          an icon name from gui/icons.py
     about         one sentence for its tooltip
+    shortcut      its keyboard shortcut, or None
     pa_layout     True to lay the map out as a PA seen from FOH (PA View)
     shows(d)      whether a device belongs on this view's map, Devices table and Find
     workspace     its default workspace (as WORKSPACES in gui/window.py), used until the user
                   changes it
 
-The built-in views are registered below; a view for another department registers itself the
-same way.
+and it can add to the window (each hook does nothing unless the view defines it):
+
+    map_codes(window)                  what the map draws for this view (PA View's color
+                                       code), or None
+    device_menu(window, device, menu)  items in a device's right-click menu
+    details_rows(window, device)       rows in a device's Details: [(label, HTML)]
+    settings_title                     the title of its page in Settings, or None; the page
+                                       is settings_page(dialog, form), Restore Defaults is
+                                       settings_restore(dialog), and settings_values(dialog)
+                                       returns its settings
+
+Audio View is registered here; PA View (pa.py) and Comms View (comms.py) register themselves
+the same way, as a view for another department would.
 """
 
 _REGISTRY = {}  # key -> View instance, in registration order
@@ -31,13 +43,37 @@ class View:
     title = ""
     icon = "audio"
     about = ""
+    shortcut = None
     pa_layout = False
     workspace = {"status": True, "details": True, "page": "Network"}
+    settings_title = None
 
     def shows(self, device):
         """Whether `device` (a map model device) belongs in this view. Every device, unless a
         view says otherwise."""
         return True
+
+    def map_codes(self, window):
+        """What the map draws for this view beyond the ordinary map (PA View: its color
+        code), or None."""
+        return None
+
+    def device_menu(self, window, device, menu):
+        """Add this view's items to a device's right-click menu."""
+
+    def details_rows(self, window, device):
+        """This view's rows in a device's Details: [(label, HTML)]."""
+        return []
+
+    def settings_page(self, dialog, form):
+        """Build this view's page in Settings (when settings_title is set)."""
+
+    def settings_restore(self, dialog):
+        """Restore Defaults on this view's Settings page."""
+
+    def settings_values(self, dialog):
+        """This view's settings from its Settings page: {setting: value}."""
+        return {}
 
 
 def register(view_class):
@@ -75,13 +111,7 @@ class AudioView(View):
     about = "Every device on its switch port"
 
 
-@register
-class PaView(View):
-    """The map laid out as a PA seen from FOH, in the AV industry color code."""
+# The other built-in views (each registers itself), after Audio View.
+from . import pa, comms  # noqa: E402
 
-    key = "pa"
-    title = "PA View"
-    icon = "pa"
-    about = "The map laid out as a PA seen from FOH, in the color code"
-    pa_layout = True
-    workspace = {"status": True, "details": True, "page": "Network", "network": "both"}
+BUILT_IN = (pa, comms)
