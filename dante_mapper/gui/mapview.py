@@ -770,9 +770,9 @@ class MapScene(QGraphicsScene):
                     info = (model.get("vlan_info") or {}).get(str(vlan)) or {}
                     tag = (str(vlan), QColor(info["color"]), True) \
                         if QColor(info.get("color") or "").isValid() else (str(vlan), ink, False)
-                    item.tags = [tag]
-                    if CONTROL_VLAN.search(vlan_names.get((a["switch"], str(vlan)), "")):
-                        item.tags.append(("CTL", ink, False))
+                    # (drawn from the right, as a row's: "4000 CTL", the VLAN first)
+                    control = CONTROL_VLAN.search(vlan_names.get((a["switch"], str(vlan)), ""))
+                    item.tags = ([("CTL", ink, False)] if control else []) + [tag]
             self.addItem(item)
             self.hubs[hub.id] = item
             for d, port in hub.devices:
