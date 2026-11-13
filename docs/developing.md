@@ -55,6 +55,7 @@ the one-time Milan / AVB access setup on a Mac (see
 | `unica.py` | Powersoft Unica discovery, standby state and blink |
 | `logins.py` | Device logins (**Settings → Device Logins**): Powersoft users and passwords, switches' SNMP communities and SNMPv3 users |
 | `company.py` | Company profiles: naming, switch logins, device logins and PA View settings, filled in under the user's own (see [company-profiles.md](company-profiles.md)) |
+| `views/` | View modes as plugins: Audio View, PA View, …, each with its default workspace (see [view-plugins.md](view-plugins.md)) |
 | `profilelock.py` | Locking a profile with a vendor key (AES-256-GCM, PBKDF2-SHA256) |
 | `profilemanager.py` | `python -m dante_mapper.profilemanager`: the Company Profile Manager on its own (the window is `gui/profilemanager.py`) |
 | `routes.py` | Routing changes: plan, send and apply a Dante subscription or an AVB / Milan connection |

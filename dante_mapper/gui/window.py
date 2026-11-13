@@ -34,6 +34,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QButtonGroup, QC
                                QPushButton, QSizePolicy, QStyle, QTabWidget, QTableView,
                                QTextBrowser, QToolBar, QToolButton, QVBoxLayout, QWidget)
 
+from .. import views as view_modes
 from .. import (__version__, colorcode, company, engine, eventlog, exports, layout as L, logins,
                 netif, nettools, offline, pinger, profilelock, report, roles, routes, topology, wan)
 from . import (bridgewindow, clockpage, connections, errorswindow, icons, logpage, mapview,
@@ -677,8 +678,24 @@ class MainWindow(QMainWindow):
         self.act_zoom_out = a("Zoom Out", lambda: self.view.zoom(0.8), QKeySequence.ZoomOut)
         # PA View: the map laid out as a PA seen from FOH, in the AV color code
         # (switches' cable tape and side tags; amplifiers' cable colors and fanout labels).
-        self.act_pa = a("PA View", self._redraw, "Ctrl+Shift+P", checkable=True,
+        self.act_pa = a("PA View", lambda on: self.set_view("pa" if on else "audio"),
+                        "Ctrl+Shift+P", checkable=True,
                         checked=self.settings.value("pa_view", False, type=bool))
+        # View modes (views/): Audio View, PA View, …, each a plugin with its own workspace.
+        # The one shown, as last left (before views were plugins: PA View on or off).
+        self.view_mode = self.settings.value("view_mode", "") or \
+            ("pa" if self.act_pa.isChecked() else view_modes.DEFAULT)
+        self.view_mode = view_modes.get(self.view_mode).key
+        self.act_pa.setChecked(view_modes.get(self.view_mode).pa_layout)
+        self.view_group = QActionGroup(self)
+        self.view_actions = {}
+        for mode in view_modes.views():
+            act = QAction(mode.title, self, checkable=True)
+            act.setToolTip(mode.about)
+            act.setChecked(mode.key == self.view_mode)
+            act.triggered.connect(lambda _=False, k=mode.key: self.set_view(k))
+            self.view_group.addAction(act)
+            self.view_actions[mode.key] = act
         # Use Company Profile: the imported profile on or off, kept loaded (with its key).
         self.act_use_profile = a("Use Company Profile", self._use_profile_toggled,
                                  checkable=True,
@@ -915,7 +932,9 @@ class MainWindow(QMainWindow):
         # What the map shows.
         m.addAction(self.act_audio)  # (ISP / WAN is in Settings → Map)
         m.addAction(self.act_unresolved)
-        m.addAction(self.act_pa)
+        for act in self.view_actions.values():  # Audio View, PA View, …: one at a time
+            m.addAction(act)
+        self.addAction(self.act_pa)  # (its shortcut switches between PA View and Audio View)
         m.addAction(self.act_use_profile)
         overlays = m.addMenu("Map Overlays")
         for act in (self.act_ports, self.act_vlans, self.act_traffic, self.act_load, self.act_ping,
@@ -985,9 +1004,21 @@ class MainWindow(QMainWindow):
         row.setSpacing(4)
         self.tool_buttons = []
         for act in (self.act_sidebar, None, self.act_settings, self.act_rescan, None,
-                    self.act_audio, self.act_pa, self.act_flash):
+                    "views", None, self.act_audio, self.act_flash):
             if act is None:
                 row.addSpacing(10)
+                continue
+            if act == "views":  # the view modes, as a pop-up menu
+                self.view_box = QComboBox()
+                self.view_box.setToolTip("View: how the map is shown, each with its own "
+                                         "workspace")
+                self.view_box.setFocusPolicy(Qt.NoFocus)
+                for mode in view_modes.views():
+                    self.view_box.addItem(mode.title, mode.key)
+                self.view_box.setCurrentIndex(self.view_box.findData(self.view_mode))
+                self.view_box.activated.connect(
+                    lambda i: self.set_view(self.view_box.itemData(i)))
+                row.addWidget(self.view_box)
                 continue
             button = QToolButton()
             button.setDefaultAction(act)
@@ -1753,6 +1784,7 @@ class MainWindow(QMainWindow):
         self.settings.setValue("hide_unresolved", self.act_unresolved.isChecked())
         self.settings.setValue("show_link_labels", self.act_labels.isChecked())
         self.settings.setValue("pa_view", self.act_pa.isChecked())
+        self.settings.setValue("view_mode", self.view_mode)
         aspect = self.view.aspect()
         view = self._network_switch()
         moved = self.moved()
@@ -3187,10 +3219,12 @@ class MainWindow(QMainWindow):
     def _grouped(self, model):
         """`model` cut down to the group shown (its flows too), without the devices Hide
         Unresolved Devices hides."""
-        if not model or (self.group is None and not self.act_unresolved.isChecked()):
+        mode = view_modes.get(self.view_mode)
+        if not model or (self.group is None and not self.act_unresolved.isChecked() and
+                         type(mode).shows is view_modes.View.shows):
             return model
         devices = [d for d in model["devices"]
-                   if (self.group is None or self.in_group(d)) and
+                   if (self.group is None or self.in_group(d)) and mode.shows(d) and
                    not (self.act_unresolved.isChecked() and topology.unresolved(d))]
         kept = {d["id"] for d in devices}
         return dict(model, devices=devices,
@@ -3286,9 +3320,11 @@ class MainWindow(QMainWindow):
         menu.exec(pos)
 
     def audio_only(self, device):
-        """True if Audio Devices Only or Hide Unresolved Devices hides this device."""
+        """True if Audio Devices Only, Hide Unresolved Devices or the view shown hides this
+        device."""
         return (self.act_audio.isChecked() and device["kind"] in L.HIDDEN_KINDS) or \
-            (self.act_unresolved.isChecked() and topology.unresolved(device))
+            (self.act_unresolved.isChecked() and topology.unresolved(device)) or \
+            not view_modes.get(self.view_mode).shows(device)
 
     # The Secondary and Both buttons' tooltip while there is no secondary network.
     NO_SECONDARY = "No secondary network found"
@@ -3784,9 +3820,7 @@ class MainWindow(QMainWindow):
             self.act_use_profile.setChecked(bool(p["use_naming_profile"]))
             self._use_profile_toggled()
         if self.act_pa.isChecked() != bool(p["pa_view"]):
-            self.act_pa.setChecked(bool(p["pa_view"]))
-            if self.model:
-                self._redraw()
+            self.set_view("pa" if p["pa_view"] else "audio")
         # Settings → Map → Rounded line corners.
         radius = 8 if p["round_corners"] else 0
         if self.view.map.corner_radius != radius:
@@ -4100,7 +4134,7 @@ class MainWindow(QMainWindow):
                 "page": PAGES[self.tabs.currentIndex()], "network": self.network_view,
                 "audio_only": self.act_audio.isChecked(),
                 "labels": self.act_labels.isChecked(),
-                "pa_view": self.act_pa.isChecked(),
+                "pa_view": self.act_pa.isChecked(), "view": self.view_mode,
                 "use_naming_profile": self.act_use_profile.isChecked()}
 
     def save_workspace(self):
@@ -4131,11 +4165,20 @@ class MainWindow(QMainWindow):
 
     def use_workspace(self, name):
         """Arrange the window as workspace `name` specifies: panels, page, network and
-        filters."""
-        import base64
+        filters, and its view."""
         space = WORKSPACES.get(name) or self.saved_workspaces().get(name)
         if not space:
             return
+        # Its view (older workspaces: PA View on or off), without that view's own workspace.
+        self.set_view(space.get("view") or ("pa" if space.get("pa_view") else "audio"),
+                      restore=False)
+        self.apply_space(space)
+        self.settings.setValue("workspace", name)
+
+    def apply_space(self, space):
+        """Arrange the window as a workspace dict says: panels, page, network and filters
+        (not its view)."""
+        import base64
         if space.get("state"):
             try:
                 self.restoreState(base64.b64decode(space["state"]), STATE_VERSION)
@@ -4163,12 +4206,37 @@ class MainWindow(QMainWindow):
                 space["use_naming_profile"] != self.act_use_profile.isChecked():
             self.act_use_profile.setChecked(space["use_naming_profile"])
             self._use_profile_toggled()
-        # PA View: as the workspace says (the built-in ones without it: off).
-        if bool(space.get("pa_view")) != self.act_pa.isChecked():
-            self.act_pa.setChecked(bool(space.get("pa_view")))
-            if self.model:
-                self._redraw()
-        self.settings.setValue("workspace", name)
+
+    def set_view(self, key, restore=True):
+        """Show view mode `key` (views/): the workspace of the view left is kept, and the new
+        view's own workspace is put back (`restore`; else the window stays as it is)."""
+        mode = view_modes.get(key)
+        if mode.key != self.view_mode:
+            spaces = self._view_spaces()
+            spaces[self.view_mode] = self.workspace_now()
+            self.settings.setValue("view_spaces", json.dumps(spaces))
+            self.view_mode = mode.key
+            self.settings.setValue("view_mode", mode.key)
+            if restore:
+                self.apply_space(spaces.get(mode.key) or dict(mode.workspace))
+        # Every control that shows the view, without each calling back here.
+        self.act_pa.blockSignals(True)
+        self.act_pa.setChecked(mode.pa_layout)
+        self.act_pa.blockSignals(False)
+        self.view_actions[mode.key].setChecked(True)
+        if hasattr(self, "view_box"):
+            self.view_box.setCurrentIndex(self.view_box.findData(mode.key))
+        if self.model:
+            self._redraw()
+            self._fill_devices()
+
+    def _view_spaces(self):
+        """{view key: its workspace as last left}."""
+        try:
+            spaces = json.loads(self.settings.value("view_spaces", "") or "{}")
+        except ValueError:
+            spaces = {}
+        return spaces if isinstance(spaces, dict) else {}
 
     # --- recent maps, edit commands, the window -------------------------------------------
 
