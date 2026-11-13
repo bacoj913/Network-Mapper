@@ -330,6 +330,7 @@ def build(model, show_other=True, aspect=TARGET_ASPECT, moved=None, pa=False, ta
                    if (d.get("clock") or {}).get("role") == "leader"
                    for a in d["attachments"][:1]}
     roots, seen = [], set()
+    beside = {}  # the clock leader's switch -> the default gateway, drawn in line with it
     for hub in sorted(switches, key=lambda h: natural_key(h.data["name"])):
         if hub.id in seen:
             continue
@@ -356,6 +357,18 @@ def build(model, show_other=True, aspect=TARGET_ASPECT, moved=None, pa=False, ta
             if audio:
                 center = min(audio, key=lambda i: (i not in leader_hubs,
                                                    natural_key(by_id[i].data["name"])))
+        # The default gateway, when it is plugged into this switch: beside it when the switch
+        # is the clock leader's (in line with it), else at the top. (A router further down
+        # stays where it is: re-rooting every switch from its branch would stretch the map
+        # into a tall chain.)
+        gateway = next((other for other, *_ in adj[center]
+                        if _is_router(by_id[other]) and by_id[other].data.get("gateway")),
+                       None) if center != internet else None
+        if gateway is not None:
+            if center in leader_hubs:
+                beside[center] = gateway
+            else:
+                center = gateway
         # The Internet node (View → Internet) goes at the top when its router is the root
         # in any case: a network map reads from the Internet down. A router connected to a switch
         # further down (a venue's office network on an access port) keeps the Internet node
@@ -399,6 +412,11 @@ def build(model, show_other=True, aspect=TARGET_ASPECT, moved=None, pa=False, ta
                 else:
                     keep.append(child)
             hub.children = sorted(keep, key=lambda c: PA_SIDES[_pa_side(c)[0]])
+    for hub_id, router_id in beside.items():  # (the default gateway, beside its switch)
+        hub, router = by_id[hub_id], by_id[router_id]
+        if router in hub.children:
+            hub.children.remove(router)
+            hub.right.append(router)
 
     def node_h(hub):
         """A switch card's height: header plus a row per device."""

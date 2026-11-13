@@ -143,6 +143,18 @@ class LayoutTest(unittest.TestCase):
         self.assertIn("office-printer.venue.lan", [d["name"] for d, _ in gateway.devices])
         self.assertIs(hubs["u6-lite-foh.venue.lan"].parent, gateway)
 
+    def test_gateway_in_line_with_the_clock_leader(self):
+        """The default gateway on the clock leader's switch is drawn beside that switch, in
+        line with it (not under it), in every view."""
+        model = topology.build(demo.raw())
+        for pa in (False, True):
+            lay = layout.build(model, pa=pa)
+            hubs = {h.data["name"]: h for h in lay.hubs}
+            foh, gateway = hubs["SW-FOH"], hubs["venue-gateway.venue.lan"]
+            self.assertIn(gateway, foh.right, pa)
+            self.assertEqual(gateway.rect.y, foh.rect.y, pa)
+            self.assertEqual(layout.check(lay), [], pa)
+
     def test_device_placed_by_hand_under_gear(self):
         """A device placed under some gear by hand is drawn there."""
         model = topology.build(demo.raw())

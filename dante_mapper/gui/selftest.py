@@ -275,7 +275,9 @@ def _try_drag_switch(app, win, report):
     win.tabs.setCurrentIndex(0)
     app.processEvents()
     view, scene = win.view, win.view.map
-    hub = next(h for h in scene.layout.hubs if h.parent is not None and h.devices)
+    # (a switch under its parent, reached by a drop from its rail: not one beside it)
+    hub = next(h for h in scene.layout.hubs if h.parent is not None and h.devices and
+               h not in h.parent.left + h.parent.right)
     item = scene.hubs[hub.id]
     before = item.rect.topLeft()
     rows_before = {d["id"]: scene.rows[d["id"]].rect.topLeft() for d, _ in hub.devices}
