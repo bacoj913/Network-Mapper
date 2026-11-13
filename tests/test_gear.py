@@ -628,6 +628,26 @@ class CommsDeviceTest(unittest.TestCase):
             self.assertFalse(topology.comms_device(d), d)
 
 
+class LaptopDemoTest(unittest.TestCase):
+    """--demo laptop: what the app found on a real two-card job, all in one map."""
+
+    def test_laptop_demo(self):
+        model = topology.build(demo.raw_for("laptop"))
+        names = {d["name"]: d for d in model["devices"]}
+        self.assertEqual([s["name"] for s in model["switches"]], ["SW-SHOW"])  # one switch
+        dvs = names["LAPTOP"]  # on en5 (the card in its Dante ID), VLAN 30
+        self.assertEqual((dvs["ips"], dvs["attachments"][0]["vlan"]), (["10.30.0.50"], 30))
+        self.assertEqual(names["This computer (en6)"]["attachments"][0]["vlan"], 100)
+        router = names["GL-MT3000.lan"]
+        self.assertEqual((router["role"], router["gateway"], router["dhcp_server"]),
+                         ("Router", True, True))
+        self.assertEqual(names["AMP-1"]["sample_rate"], 96000)  # (no transmit channels)
+        self.assertTrue(names["AMP-1"]["unica"]["standby"])
+        self.assertTrue(topology.unresolved(names["Microchip Technology device"]))
+        self.assertEqual(names["Stage-iPhone"]["role"], "Phone / tablet")
+        self.assertEqual(model["issues"], [])  # (no OOB address error, no false VLAN warning)
+
+
 class DanteAddressesTest(unittest.TestCase):
     """A computer running Dante Virtual Soundcard answers mDNS with every card's address: the
     Dante device has only its Dante card's (where its heartbeats come from), not the

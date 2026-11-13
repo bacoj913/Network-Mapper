@@ -98,25 +98,29 @@ def _bound(listener, talker, talker_uid):
             "connected": True, "status": 0}
 
 
-def _config(switch, model, access, trunk, querier, poe):
+def _config(switch, model, access, trunk, querier, poe, native=1, names=None,
+            igmp_vlans=(10, 20)):
     """Add the configuration that switchconfig.read finds on a Netgear M4250: VLANs on access
-    and trunk ports (trunks carry VLAN 1 untagged), IGMP snooping and querier, PoE."""
+    and trunk ports (trunks carry VLAN `native` untagged), IGMP snooping and querier on
+    `igmp_vlans`, PoE. `names`: {VLAN: name}, else VLAN_NAMES."""
     ports = switch["ports"]
-    vlans = {vid: {"name": VLAN_NAMES[vid], "untagged": [], "tagged": []}
-             for vid in sorted({1} | set(access) | {v for vs in trunk.values() for v in vs})}
+    names = names or VLAN_NAMES
+    vlans = {vid: {"name": names[vid], "untagged": [], "tagged": []}
+             for vid in sorted({1, native} | set(access) |
+                               {v for vs in trunk.values() for v in vs})}
     for vid, members in access.items():
         for p in members:
             vlans[vid]["untagged"].append(p)
             ports[p]["pvid"] = vid
     for p, tagged in trunk.items():
-        vlans[1]["untagged"].append(p)
-        ports[p]["pvid"] = 1
+        vlans[native]["untagged"].append(p)
+        ports[p]["pvid"] = native
         for vid in tagged:
             vlans[vid]["tagged"].append(p)
     address = switch["ip"]
     for vid, vlan in vlans.items():
         vlan["untagged"].sort()
-        if vid in (10, 20):
+        if vid in igmp_vlans:
             mine = vid in querier
             vlan["igmp"] = {
                 "snooping": True, "fast_leave": False, "report_suppression": False,
@@ -596,15 +600,113 @@ PA_TAPES = {
 
 
 def raw_for(which):
-    """The demo `which` names: True or "show" (the show network), "pa" (PA_SYSTEM), or the
-    path of a JSON file describing a PA system (see pa_system)."""
+    """The demo `which` names: True or "show" (the show network), "pa" (PA_SYSTEM), "laptop"
+    (one computer on two cards, see laptop), or the path of a JSON file describing a PA system
+    (see pa_system)."""
     if which in (True, "show", "", None):
         return raw()
     if which == "pa":
         return pa_system(PA_SYSTEM)
+    if which == "laptop":
+        return laptop()
     import json
     with open(which) as f:
         return pa_system(json.load(f))
+
+
+LAPTOP_VLANS = {1: "default", 30: "DANTE", 100: "MANAGEMENT"}
+
+
+def laptop():
+    """A raw scan (for topology.build) of a small system seen from a laptop on two cards, as on
+    a real job:
+
+    - en5 on the Dante VLAN (30), with its address from a travel router (GL.iNet), which is
+      that network's router and DHCP server but not the laptop's only gateway;
+    - en6 on the management VLAN (100), on a management port that is a trunk (VLAN 100
+      untagged, VLAN 30 tagged);
+    - Dante Virtual Soundcard on the laptop, on en5 (its Dante ID has en5's MAC), its name
+      answering only at en6's address, its heartbeats coming back over the laptop's loopback;
+    - a Netgear M4250 read at its management address, heard over LLDP on en6 and over CDP
+      alone on en5 (its hostname and its OOB port's factory address, 192.168.0.239): one
+      switch on the map;
+    - a Powersoft amplifier in standby, the clock leader, with no transmit channels (its
+      sample rate read over Dante control);
+    - a Yamaha Rio named by its Unit ID ("Y001-…");
+    - a button known only from the switch's MAC table (no address), and a phone with a
+      private (random) MAC on the router's Wi-Fi."""
+    en5 = {"name": "en5", "ip": "10.30.0.50", "netmask": "255.255.0.0",
+           "mac": "a4:83:e7:00:05:50"}
+    en6 = {"name": "en6", "ip": "10.100.0.50", "netmask": "255.255.255.0",
+           "mac": "a4:83:e7:00:06:50"}
+    switch_mac, oob_mac = "28:94:01:00:01:2e", "28:94:01:00:01:2f"
+    router_mac, phone_mac, button_mac = "94:83:c4:00:30:01", "7e:ec:6e:00:01:79", \
+        "d8:80:39:00:00:42"
+    amp_mac, rio_mac = "00:1d:c1:31:01:01", "00:1d:c1:21:01:01"
+    devices = {
+        "amp-1.local": _device("AMP-1", "10.30.0.31", amp_mac, "Powersoft", "X4L", 0, 4,
+                               _rx([("In 1", "01@LAPTOP"), ("In 2", "02@LAPTOP"),
+                                    ("In 3", "01@Y001-Yamaha-Rio1608-D2-0a1b2c"),
+                                    ("In 4", None)])),
+        "y001-yamaha-rio1608-d2-0a1b2c.local": _device(
+            "Y001-Yamaha-Rio1608-D2-0a1b2c", "10.30.0.21", rio_mac, "Yamaha", "Rio1608-D2",
+            16, 8),
+    }
+    # Dante Virtual Soundcard: its Dante ID is en5's MAC; its name answers at en6's address.
+    dvs = _device("LAPTOP", en6["ip"], en5["mac"], "Audinate", "Dante Virtual Soundcard",
+                  32, 32)
+    dvs["host"] = "Laptop.local"
+    devices["laptop.local"] = dvs
+
+    def ports(n):
+        return {i: {"name": "Port %d" % i, "speed": 1000, "up": True, "in_errors": 0}
+                for i in range(1, n + 1)}
+    switch = {
+        "ip": "10.100.0.2", "name": "SW-SHOW", "descr": "M4250-10G2F-PoE+",
+        "mac": switch_mac, "ports": ports(10), "lldp": [],
+        "fdb": {amp_mac: 1, button_mac: 2, router_mac: 3, phone_mac: 3, en5["mac"]: 4,
+                en6["mac"]: 5, rio_mac: 6},
+    }
+    _config(switch, "M4250-10G2F-PoE+", access={30: (1, 2, 3, 4, 6, 7, 8)},
+            trunk={5: (30,), 9: (30,), 10: (30,)}, querier=(30,), poe=(125, 31),
+            native=100, names=LAPTOP_VLANS, igmp_vlans=(30,))
+    switch["ports"][5]["alias"] = "Management"
+    clock = {
+        "leaders": [{"version": 1, "domain": "_DFLT", "mac": amp_mac, "ip": "10.30.0.31",
+                     "grandmaster": amp_mac, "boundary": False, "preferred": True,
+                     "stratum": 2, "steps_removed": 0}],
+        "followers": {mac: {"version": 1, "domain": "_DFLT", "ip": None}
+                      for mac in (rio_mac, en5["mac"])},
+    }
+    now = time.time()
+    raw = {"interface": "%s, %s" % (en5["ip"], en6["ip"]), "started": now, "finished": now,
+           "devices": devices, "interfaces": [en5, en6], "own": [en5, en6],
+           "unica": {"10.30.0.31": {"model": "X4L", "firmware": "1.6.2", "serial": "X4L00031",
+                                    "standby": True}},
+           "switches": [switch], "clock": clock, "avb": {"entities": [], "errors": []},
+           "arp": {"10.30.0.1": router_mac, "10.30.0.179": phone_mac, "10.30.0.31": amp_mac,
+                   "10.30.0.21": rio_mac, "10.100.0.2": switch_mac,
+                   "192.168.0.239": oob_mac},
+           "arp_cards": {"10.30.0.1": "en5", "10.30.0.179": "en5", "10.30.0.31": "en5",
+                         "10.30.0.21": "en5", "10.100.0.2": "en6", "192.168.0.239": "en5"},
+           "mdns_hosts": {"stage-iphone.local": {
+               "host": "Stage-iPhone.local", "ips": ["10.30.0.179"],
+               "services": ["_companion-link", "_asquic"], "names": ["Stage-iPhone"]}},
+           "names": {"10.30.0.1": "GL-MT3000.lan"},
+           # The laptop's default route goes out en6; en5's router and DHCP server is the
+           # travel router.
+           "gateways": ["10.30.0.1"], "dhcp_servers": ["10.30.0.1"],
+           "heartbeat": [en6["ip"]],  # (its own heartbeats, back over its loopback)
+           "neighbors": {
+               "en6": {"protocol": "LLDP", "name": "SW-SHOW", "port": "0/5",
+                       "address": "10.100.0.2", "addresses": ["10.100.0.2"],
+                       "chassis_mac": switch_mac},
+               "en5": {"protocol": "CDP", "name": "SW-SHOW-HOST", "port": "0/4",
+                       "address": "192.168.0.239", "addresses": ["192.168.0.239"]}},
+           "switch_errors": {"192.168.0.239": "no answer at 192.168.0.239"},
+           "gear": {}, "upnp": {}, "netbios": {}}
+    _empty_ports_down(raw["switches"])
+    return raw
 
 
 def pa_system(spec):

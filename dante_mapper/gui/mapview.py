@@ -773,14 +773,14 @@ class MapScene(QGraphicsScene):
                 a = next((a for a in hub.gear.get("attachments") or []
                           if a.get("switch") in switch_ids), None)
                 vlan = (a or {}).get("vlan")
-                if vlan is not None:
+                if vlan is not None:  # (as a row's: its VLAN when it has a color, and CTL)
                     ink = theme.bar_colors(item._gear_color() or "switch", colors)[1]
                     info = (model.get("vlan_info") or {}).get(str(vlan)) or {}
-                    tag = (str(vlan), QColor(info["color"]), True) \
-                        if QColor(info.get("color") or "").isValid() else (str(vlan), ink, False)
+                    tag = [(str(vlan), QColor(info["color"]), True)] \
+                        if QColor(info.get("color") or "").isValid() else []
                     # (drawn from the right, as a row's: "4000 CTL", the VLAN first)
                     control = CONTROL_VLAN.search(vlan_names.get((a["switch"], str(vlan)), ""))
-                    item.tags = ([("CTL", ink, False)] if control else []) + [tag]
+                    item.tags = ([("CTL", ink, False)] if control else []) + tag
             self.addItem(item)
             self.hubs[hub.id] = item
             for d, port in hub.devices:

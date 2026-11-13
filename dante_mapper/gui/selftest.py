@@ -254,10 +254,13 @@ def _try_workspaces(app, win, report):
     router = next((h for h in win.view.map.hubs.values()
                    if (h.hub.data.get("role") or "") == "Router" and h.hub.attached), None)
     report["router_vlan"] = [t[0] for t in router.tags] if router else None
-    if router is not None and (not router.tags or router.tags[-1][0] == "CTL"):
-        # (drawn from the right: the VLAN last in the list, at the left, as on a row)
-        problems.append("%s: its card's VLAN is missing, or after CTL: %s"
-                        % (router.title, report["router_vlan"]))
+    if router is not None:  # (the demo's VLAN 99 has no color: no tag, as on a row)
+        vlan = next(a.get("vlan") for a in router.hub.gear["attachments"] if a.get("vlan"))
+        colored = bool(((win.model.get("vlan_info") or {}).get(str(vlan)) or {}).get("color"))
+        if [t[0] for t in router.tags if t[0] != "CTL"] != ([str(vlan)] if colored else []) or \
+                (router.tags and router.tags[-1][0] == "CTL" and len(router.tags) > 1):
+            problems.append("%s: its card's tags are %s (VLAN %s)"
+                            % (router.title, report["router_vlan"], vlan))
     # Turn On, read back: the amplifier is shown on at once (no rescan of the network).
     for d in standby[:1]:
         win.amp_power_read(d["id"], False)
