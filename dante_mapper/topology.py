@@ -717,6 +717,7 @@ def build(raw):
             serials[info["serial"]] = info
 
     # Devices -----------------------------------------------------------------------------
+    heard = set(raw.get("heartbeat") or [])  # the addresses Dante heartbeats came from
     devices = []
     by_name = {}
     used_ids = set()
@@ -735,7 +736,8 @@ def build(raw):
         cmc_mac = mac_from_dante_id(d["services"].get("cmc", {}).get("txt", {}).get("id"))
         if cmc_mac:
             macs.append(cmc_mac)
-        for ip in d["ips"]:
+        ips = dante_addresses(d["ips"], cmc_mac, arp, heard, nets)
+        for ip in ips:
             mac = arp.get(ip)
             if mac and mac not in macs:
                 macs.append(mac)
@@ -743,7 +745,7 @@ def build(raw):
             "id": device_id,
             "name": name,
             "host": d["host"],
-            "ips": d["ips"],
+            "ips": ips,
             "macs": macs,
             "manufacturer": txt.get("mf"),
             "model": txt.get("model"),
@@ -1692,6 +1694,19 @@ def comms_device(device):
     if COMMS_MAKERS.search(text):
         return True
     return bool(re.search(r"\bbosch\b", text, re.I) and RTS_PRODUCTS.search(text))
+
+
+def dante_addresses(ips, dante_mac, arp, heard, nets):
+    """A Dante device's own addresses among those its mDNS host name has. A computer running
+    Dante Virtual Soundcard answers for its name with every card's address (its management
+    card too): only the Dante card's count, the one its heartbeats come from or whose MAC is in
+    its Dante ID, with the address on the secondary Dante network when it is redundant; that
+    card's address first. With nothing to tell them apart, every address."""
+    dante = [ip for ip in ips if ip in heard or (dante_mac and arp.get(ip) == dante_mac)]
+    if not dante or len(dante) == len(ips):
+        return list(ips)
+    dante.sort(key=lambda ip: not (dante_mac and arp.get(ip) == dante_mac))
+    return dante + [ip for ip in ips if ip not in dante and nets.of(ip) == "secondary"]
 
 
 def same_switch_mac(mac, macs):

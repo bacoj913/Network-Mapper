@@ -553,3 +553,35 @@ class CommsDeviceTest(unittest.TestCase):
                   {"manufacturer": "Green-GO"}, {"name": "PARTS-PC"}, {"name": "HMEX"},
                   {"manufacturer": "Powersoft", "name": "AMP-1"}):
             self.assertFalse(topology.comms_device(d), d)
+
+
+class DanteAddressesTest(unittest.TestCase):
+    """A computer running Dante Virtual Soundcard answers mDNS with every card's address: the
+    Dante device has only its Dante card's (where its heartbeats come from), not the
+    management card's."""
+
+    def test_dvs_on_a_computer_with_two_cards(self):
+        raw = demo.raw()
+        dvs = next(d for d in raw["devices"].values() if d["name"] == "RECORD-PC")
+        dante_ip = dvs["ips"][0]
+        dvs["ips"] = ["10.249.0.130", dante_ip]  # (the management card's first, from mDNS)
+        raw["arp"]["10.249.0.130"] = "4c:ea:41:00:00:df"
+        raw["heartbeat"] = sorted(set(raw.get("heartbeat") or []) | {dante_ip})
+        model = topology.build(raw)
+        pc = next(d for d in model["devices"] if d["name"] == "RECORD-PC")
+        self.assertEqual(pc["ips"], [dante_ip])
+        self.assertNotIn("4c:ea:41:00:00:df", pc["macs"])
+
+    def test_redundant_device_keeps_its_secondary(self):
+        class Nets:
+            @staticmethod
+            def of(ip):
+                return "secondary" if ip.startswith("172.31.") else "primary"
+        arp = {"192.168.10.10": "00:1d:c1:00:00:10", "172.31.10.10": "00:1d:c1:00:00:11",
+               "10.0.0.5": "00:aa:00:00:00:05"}
+        self.assertEqual(topology.dante_addresses(
+            ["10.0.0.5", "172.31.10.10", "192.168.10.10"], "00:1d:c1:00:00:10", arp,
+            {"192.168.10.10"}, Nets), ["192.168.10.10", "172.31.10.10"])
+        # Nothing to tell them apart (no heartbeat heard, no Dante ID): every address.
+        self.assertEqual(topology.dante_addresses(["10.0.0.5", "192.168.10.10"], None, arp,
+                                                  set(), Nets), ["10.0.0.5", "192.168.10.10"])
