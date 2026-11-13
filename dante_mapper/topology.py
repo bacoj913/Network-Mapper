@@ -926,6 +926,10 @@ def build(raw):
     own_elsewhere_macs = {i.get("mac") for i in raw.get("own") or [] if i["ip"] not in own}
     own_elsewhere_macs.discard(None)
     switch_ips = {s["ip"] for s in raw.get("switches", [])}
+    # The switches read (SNMP or SSH), by every name and MAC they have: network equipment heard
+    # or discovered again (LLDP, Netgear discovery) is one of these, not another switch.
+    read_names = {(s.get("name") or "").lower() for s in raw.get("switches", [])} - {""}
+    read_macs = {s.get("mac") for s in raw.get("switches", []) if s.get("mac")}
     dns = raw.get("names", {})  # reverse names by IP
     mdns_by_ip = {}
     for h in raw.get("mdns_hosts", {}).values():
@@ -1017,7 +1021,33 @@ def build(raw):
             device["manufacturer"] = maker
         device["found_by"] = how
 
+    # Addresses this computer actually reached a device at (ARP, mDNS): a factory default
+    # address that Netgear discovery or LLDP only reports is not in use.
+    in_use = set(arp) | set(mdns_by_ip)
+
+    def absorb(device, twin):
+        """Merge `twin` (another map entry for the same switch: found by Netgear discovery, by
+        its address, …) into `device`. A factory default address of the twin's (Netgear's OOB
+        address) is kept only when a device was found at it or it is the only one."""
+        if twin is device or twin not in devices:
+            return
+        devices.remove(twin)
+        for mac in twin["macs"]:
+            if mac not in device["macs"]:
+                device["macs"].append(mac)
+            by_mac[mac] = device
+        for ip in twin["ips"]:
+            by_ip[ip] = device  # (every address of the twin now finds this device)
+            if ip not in device["ips"] and (ip not in gear.FACTORY_ADDRESSES or
+                                            ip in in_use or not device["ips"]):
+                device["ips"].append(ip)
+        for key in ("model", "firmware", "manufacturer", "host"):
+            device[key] = device.get(key) or twin.get(key)
+
     for ip, info in (raw.get("gear") or {}).items():  # Netgear NSDP, Ubiquiti discovery
+        if ip in switch_ips or info.get("mac") in read_macs or \
+                (info.get("name") or "").lower() in read_names:
+            continue  # a switch read over SNMP or SSH: already on the map
         device = gear_device(ip, info.get("mac"), info.get("name") or info.get("model"),
                              info.get("maker"), info.get("model"))
         if device:
@@ -1040,6 +1070,11 @@ def build(raw):
         # addresses was announced first.
         addresses = sorted(addresses, key=lambda a: (nets.off_subnet([a]) is not None,) +
                            gear.address_rank(a))
+        # A factory default (Netgear's 192.168.0.239 on the OOB port, 169.254.100.100) is left
+        # out when the switch has another address, unless a device was found at it: shown only
+        # when it is the one in use.
+        addresses = [a for a in addresses
+                     if a not in gear.FACTORY_ADDRESSES or a in in_use] or addresses
         ip = addresses[0] if addresses else None
         name = heard.get("name") or ip
         port = heard.get("port_descr") or heard.get("port")
@@ -1049,14 +1084,19 @@ def build(raw):
             mine.setdefault("uplinks", []).append(
                 {"card": card, "switch": name, "port": port, "protocol": heard["protocol"]})
         model = heard.get("platform") or (heard.get("descr") or "").split(",")[0][:60] or None
-        if any(a in switch_ips for a in addresses):
-            continue  # read over SNMP: already on the map as a managed switch
         chassis = heard.get("chassis_mac")
+        if any(a in switch_ips for a in addresses) or chassis in read_macs or \
+                (heard.get("name") or "").lower() in read_names:
+            continue  # read over SNMP or SSH: already on the map as a managed switch
         device = gear_device(ip, chassis, name, model=model)
         if device is None:
             continue
-        if chassis and chassis not in device["macs"]:  # (the same switch heard on another card)
-            device["macs"].append(chassis)
+        if chassis:  # (the same switch heard on another card, or found by Netgear discovery)
+            if by_mac.get(chassis) not in (None, device) and \
+                    by_mac[chassis]["kind"] in ("other", "network"):
+                absorb(device, by_mac[chassis])
+            if chassis not in device["macs"]:
+                device["macs"].append(chassis)
             by_mac[chassis] = device
         # Every management address it announced is this switch (one per VLAN): a device the
         # map made for another of them (from mDNS or the ARP cache) is the same switch.
@@ -1070,8 +1110,9 @@ def build(raw):
                     if mac not in device["macs"]:
                         device["macs"].append(mac)
                     by_mac[mac] = device
-            device["ips"].append(other)
             by_ip[other] = device
+            if other not in gear.FACTORY_ADDRESSES or other in in_use or not device["ips"]:
+                device["ips"].append(other)  # (a factory default address: only when in use)
         device["mgmt_vlan"] = heard.get("mgmt_vlan")
         named_by(device, heard.get("name"), None, model, heard["protocol"], own=True)
         device["gear_role"] = device.get("gear_role") or "Switch"
@@ -1080,7 +1121,8 @@ def build(raw):
             mine["behind"] = device["id"]  # this computer: under the switch it is plugged into
         heard_on[card] = device["id"]
         if ip:
-            off = nets.off_subnet(addresses)
+            # (out of reach only when none of the switch's addresses is reachable)
+            off = nets.off_subnet(list(device["ips"]) + addresses)
             if off:  # heard, but out of reach: SNMP to it goes nowhere
                 note = NETGEAR_DEFAULTS.get(ip, "")
                 _issue(issues, "warning", "%s: management address %s%s is not on this "
@@ -1190,7 +1232,10 @@ def build(raw):
             "running_config": hide_passwords(s.get("running_config") or ""),
             "_raw": s,
         })
+    shown_ips = {ip for d in devices for ip in d.get("ips") or []} | switch_ips
     for host, error in raw.get("switch_errors", {}).items():
+        if host in gear.FACTORY_ADDRESSES and host not in shown_ips:
+            continue  # a factory default address not in use (Netgear's OOB port)
         _issue(issues, "warning", "Switch %s did not answer SNMP: %s" % (host, error))
     for sw in switches:
         _check_health(sw, issues)
@@ -1282,8 +1327,9 @@ def build(raw):
     for sw in switches:
         for mac, port in sorted(sw["_raw"]["fdb"].items()):
             # Skip uplinks (those MACs are behind another switch) and multicast MACs.
-            if port in uplinks[sw["id"]] or mac in known_macs or int(mac[:2], 16) & 1:
-                continue
+            if port in uplinks[sw["id"]] or mac in known_macs or int(mac[:2], 16) & 1 or \
+                    _virtual_port(sw, port) or ip_of_mac.get(mac) in switch_ips:
+                continue  # (a switch's own VLAN interface: the switch itself)
             known_macs.add(mac)
             ip = ip_of_mac.get(mac)
             label = hosts.vendor(mac)
@@ -1302,7 +1348,8 @@ def build(raw):
             for mac in device["macs"]:
                 for sw in switches:
                     port = sw["_raw"]["fdb"].get(mac)
-                    if port is not None and port not in uplinks[sw["id"]]:
+                    if port is not None and port not in uplinks[sw["id"]] and \
+                            not _virtual_port(sw, port):
                         spots.append((sw, port, mac))
         seen = set()
         for spot in spots:
@@ -1505,6 +1552,16 @@ def build(raw):
         "clock": {"leaders": leaders, "error": clock.get("error"), "gptp": gptp},
         "issues": issues,
     }
+
+
+VIRTUAL_PORT = re.compile(r"(?i)^\s*(vlan|cpu|loopback|tunnel|management|mgmt)\b")
+
+
+def _virtual_port(sw, port):
+    """Whether a switch's port is not a physical one: its VLAN routing interface ("vlan 4000"),
+    its CPU, a loopback or tunnel. A MAC there is the switch itself, not a device on a port."""
+    info = (sw.get("ports") or {}).get(str(port)) or {}
+    return bool(VIRTUAL_PORT.match(str(info.get("ifname") or info.get("name") or port)))
 
 
 def hide_passwords(config):

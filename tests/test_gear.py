@@ -279,6 +279,8 @@ class MapTest(unittest.TestCase):
         self.assertEqual(len(next(iter(ids))), 1)
         self.assertEqual(next(iter(ids))[0][1], "SW-A")
         self.assertEqual(build({"en16": record})[1], [])
+        # Heard only at the OOB address: it is the one in use, so it is shown.
+        self.assertIn("SW-A", [name for _, name in build({"en17": oob})[0]])
 
     def test_avb_switch_from_clock_path(self):
         """A Milan device's clock path names the AVB switch it's on: on the map, with the
@@ -359,3 +361,91 @@ class ScannerTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SwitchOnTwoCardsTest(unittest.TestCase):
+    """A switch heard on two cards, announcing a different address on each (a Netgear M4250:
+    its management address on a trunk, 192.168.0.239 on an access port): once both are heard,
+    either card's frame alone gives the same map entry, with no "Online" / "Went offline"."""
+
+    def test_stable_whichever_card_hears_it(self):
+        import copy
+        from dante_mapper import eventlog
+        state = cli.State(engine.args_from({"find_switches": False}))
+        raw = demo.raw()
+        raw["switches"] = []
+        raw["interfaces"] = [{"name": "en16", "ip": "10.249.0.130", "netmask": "255.252.0.0"},
+                             {"name": "en17", "ip": "169.254.28.98", "netmask": "255.255.0.0"}]
+        raw["arp"]["10.249.0.53"] = "28:94:01:00:00:30"
+        raw["arp_cards"] = {"10.249.0.53": "en16"}
+        raw["names"] = {"10.249.0.53": "sw-dns-name"}
+        state.raw = raw
+        state.model = topology.build(raw)
+        trunk = {"protocol": "LLDP", "name": "SW-A", "port": "0/25", "address": "10.249.0.53",
+                 "addresses": ["10.249.0.53"], "chassis_mac": "28:94:01:00:00:2e"}
+        access = dict(trunk, port="0/1", address="192.168.0.239", addresses=["192.168.0.239"])
+        state.take_neighbors(copy.deepcopy({"en16": trunk, "en17": access}))
+        before = state.model
+        for heard in ({"en17": access}, {"en16": trunk}, {"en16": trunk, "en17": access}):
+            state.take_neighbors(copy.deepcopy(heard))
+            ids = [(d["id"], d["name"]) for d in state.model["devices"]
+                   if set(d.get("ips") or []) & {"10.249.0.53", "192.168.0.239"}]
+            self.assertEqual(ids, [("host-10-249-0-53", "SW-A")])
+            ips = next(d["ips"] for d in state.model["devices"] if d["name"] == "SW-A")
+            self.assertEqual(ips, ["10.249.0.53"])  # (the OOB address only when it is in use)
+            self.assertFalse([e for e in eventlog.changes(before, state.model)
+                              if "Online" in e["text"] or "offline" in e["text"]])
+            before = state.model
+
+
+class OneEntryPerSwitchTest(unittest.TestCase):
+    """A Netgear M4250 read over SSH at its management address, also found by Netgear discovery
+    at its OOB address (192.168.0.239) and heard over LLDP on two cards: one switch on the map,
+    no second entry, no errors for the OOB address, and its own VLAN interface is not a device
+    on one of its ports."""
+
+    def raw(self, read=True):
+        raw = demo.raw()
+        raw["switches"] = []
+        raw["interfaces"] = [{"name": "en16", "ip": "10.249.0.130", "netmask": "255.252.0.0"},
+                             {"name": "en17", "ip": "169.254.28.98", "netmask": "255.255.0.0"}]
+        raw["arp"]["10.249.0.53"] = "28:94:01:00:00:31"  # its VLAN 4000 interface
+        raw["arp_cards"] = {"10.249.0.53": "en16"}
+        raw["gear"] = {"192.168.0.239": {"ip": "192.168.0.239", "name": "SW-HOSTNAME-SW",
+                                         "model": "M4250-26G4F-PoE+", "maker": "NETGEAR",
+                                         "mac": "28:94:01:00:00:2e", "source": "Netgear NSDP"}}
+        raw["switch_errors"] = {"192.168.0.239": "no answer at 192.168.0.239"}
+        trunk = {"protocol": "LLDP", "name": "SW-A", "port": "0/25", "address": "10.249.0.53",
+                 "addresses": ["10.249.0.53"], "chassis_mac": "28:94:01:00:00:2e"}
+        access = dict(trunk, port="0/1", address="192.168.0.239", addresses=["192.168.0.239"])
+        raw["neighbors"] = {"en16": trunk, "en17": access}
+        if read:
+            ports = {i: {"name": "0/%d" % i, "up": i in (2, 25), "speed": 1000}
+                     for i in range(1, 27)}
+            ports[1000] = {"name": "vlan 4000", "up": True, "speed": 10}
+            raw["switches"] = [{"ip": "10.249.0.53", "name": "SW-A", "descr": "M4250",
+                                "mac": "28:94:01:00:00:2e", "ports": ports, "lldp": [],
+                                "fdb": {"28:94:01:00:00:31": 1000}, "read_by": "cli"}]
+        return raw
+
+    @staticmethod
+    def ours(d):
+        """A map device that is (part of) this switch."""
+        return bool(set(d.get("ips") or []) & {"10.249.0.53", "192.168.0.239"} or
+                    any(m.startswith("28:94:01") for m in d.get("macs") or []) or
+                    d["name"] in ("SW-A", "SW-HOSTNAME-SW"))
+
+    def test_read_switch_is_the_only_entry(self):
+        model = topology.build(self.raw())
+        self.assertEqual([s["name"] for s in model["switches"]], ["SW-A"])
+        extra = [d for d in model["devices"] if self.ours(d)]
+        self.assertEqual(extra, [])  # (no unread copy, no device for its VLAN interface)
+        texts = [i["text"] for i in model["issues"]]
+        self.assertFalse([t for t in texts if "192.168.0.239" in t])
+
+    def test_heard_switch_not_read_is_one_entry(self):
+        model = topology.build(self.raw(read=False))
+        found = [d for d in model["devices"] if self.ours(d)]
+        self.assertEqual([(d["name"], d["ips"]) for d in found], [("SW-A", ["10.249.0.53"])])
+        self.assertFalse([i for i in model["issues"] if "192.168.0.239" in i["text"]])
+        self.assertEqual(found[0].get("model"), "M4250-26G4F-PoE+")

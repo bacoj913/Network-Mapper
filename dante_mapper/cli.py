@@ -390,6 +390,19 @@ class State:
         raw = self.raw
         if not raw or not heard or self.scanning or self.args.demo or self.args.load:
             return False
+        # Every address each switch (by chassis MAC) has announced on any card: a switch
+        # announces a different address on each port (a Netgear M4250: its management address
+        # on a trunk, 192.168.0.239 on an access port), and each card's frames arrive at their
+        # own time; with all of them, either card's frame alone gives the same map entry.
+        memory = self.__dict__.setdefault("switch_addresses", {})
+        for record in heard.values():
+            chassis = record.get("chassis_mac")
+            if chassis:
+                known = memory.setdefault(chassis, [])
+                known += [a for a in record.get("addresses") or [] if a not in known]
+        heard = {card: gear.merge_neighbor(record, dict(
+            record, addresses=memory.get(record.get("chassis_mac"), [])))
+            for card, record in heard.items()}
         if heard == raw.get("neighbors"):
             return False
         raw["neighbors"] = heard
