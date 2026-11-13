@@ -153,6 +153,10 @@ class LayoutTest(unittest.TestCase):
             foh, gateway = hubs["SW-FOH"], hubs["venue-gateway.venue.lan"]
             self.assertIn(gateway, foh.right, pa)
             self.assertEqual(gateway.rect.y, foh.rect.y, pa)
+            up = next(ln for ln in lay.lines if ln.get("child") == gateway.id)
+            self.assertEqual(up["points"], [(foh.rect.right, foh.rect.y + layout.HEAD_H / 2),
+                                            (gateway.rect.x,
+                                             gateway.rect.y + layout.HEAD_H / 2)], pa)
             self.assertEqual(layout.check(lay), [], pa)
 
     def test_device_placed_by_hand_under_gear(self):

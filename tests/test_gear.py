@@ -589,8 +589,8 @@ class DanteAddressesTest(unittest.TestCase):
 
     def test_dvs_on_this_computer(self):
         """Dante Virtual Soundcard on this computer, with two cards: one Dante device on the
-        card its heartbeats come from, and This computer on the other, whichever card its
-        Dante ID names."""
+        card its Dante ID names, and This computer on the other, whichever card its heartbeats
+        seem to come from (they come back over the computer's own loopback)."""
         for heard, cmc in (("10.249.0.130", "a4:83:e7:00:00:99"),
                            ("10.249.0.130", "a4:83:e7:00:02:99"),
                            ("192.168.10.99", "a4:83:e7:00:02:99")):
@@ -610,10 +610,10 @@ class DanteAddressesTest(unittest.TestCase):
             model = topology.build(raw)
             pc = next(d for d in model["devices"] if d["name"] == "RECORD-PC")
             mine = [d for d in model["devices"] if d["kind"] == "self"]
-            mac = next(i["mac"] for i in raw["interfaces"] if i["ip"] == heard)
-            self.assertEqual((pc["ips"], pc["macs"]), ([heard], [mac]), (heard, cmc))
+            card = next(i for i in raw["interfaces"] if i["mac"] == cmc)
+            self.assertEqual((pc["ips"], pc["macs"]), ([card["ip"]], [cmc]), (heard, cmc))
             self.assertEqual([d["ips"] for d in mine],
-                             [[i["ip"]] for i in raw["interfaces"] if i["ip"] != heard])
+                             [[i["ip"]] for i in raw["interfaces"] if i is not card])
 
     def test_dante_id_elsewhere(self):
         mine, other = "00:1d:c1:00:00:10", "4c:ea:41:00:00:df"

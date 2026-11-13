@@ -719,6 +719,9 @@ def build(raw):
     # Devices -----------------------------------------------------------------------------
     heard = set(raw.get("heartbeat") or [])  # the addresses Dante heartbeats came from
     own_macs = {(i.get("mac") or "").lower() for i in raw.get("interfaces") or []} - {""}
+    # (Heartbeats from this computer's own addresses come back over its loopback: the address
+    # they seem to come from does not tell which card Dante Virtual Soundcard uses.)
+    own_ips = {i["ip"] for i in raw.get("interfaces") or [] if i.get("ip")}
     # Each address's MAC: from the ARP cache, and this computer's own cards (not in the ARP
     # cache: Dante Virtual Soundcard on this computer answers at one of them).
     mac_of = dict(arp)
@@ -739,7 +742,7 @@ def build(raw):
         for service in ("chan", "dbc", "cmc", "arc"):
             txt.update(d["services"].get(service, {}).get("txt", {}))
         cmc_mac = mac_from_dante_id(d["services"].get("cmc", {}).get("txt", {}).get("id"))
-        ips = dante_addresses(d["ips"], cmc_mac, mac_of, heard, nets)
+        ips = dante_addresses(d["ips"], cmc_mac, mac_of, heard - own_ips, nets)
         macs = [cmc_mac] if cmc_mac else []
         for ip in ips:
             mac = mac_of.get(ip)
