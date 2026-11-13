@@ -312,13 +312,24 @@ class ArcClient:
                                  unsubscribe_request(part, mid)), OPCODE_UNSUBSCRIBE)
 
     def read_all(self):
-        """The name, tx/rx counts and receive channels; any part that cannot be read is omitted."""
+        """The name, tx/rx counts, receive channels, sample rate and latency; any part that
+        cannot be read is omitted."""
         info = {"errors": []}
         for key, call in (("arc_name", self.device_name), ("counts", self.channel_count)):
             try:
                 info[key] = call()
             except (ArcError, OSError) as err:
                 info["errors"].append(str(err))
+        try:  # its sample rate and latency (a device with no transmit channels announces none)
+            if "arc_name" not in info and "counts" not in info:
+                raise ArcError("not answering")  # (no wait for a device that is not there)
+            from . import dantesettings
+            for key, value in dantesettings.parse_settings(
+                    self._request(dantesettings.settings_request)).items():
+                if key in ("sample_rate", "latency_ms"):
+                    info[key] = value
+        except (ArcError, OSError, ValueError):
+            pass  # (not every device answers it: no error to report)
         if "counts" in info:
             info["tx_count"], info["rx_count"] = info.pop("counts")
             if info["rx_count"]:

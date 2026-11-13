@@ -759,9 +759,10 @@ def build(raw):
             "macs": macs,
             "manufacturer": txt.get("mf"),
             "model": txt.get("model"),
-            "sample_rate": int(txt["rate"]) if txt.get("rate", "").isdigit() else None,
+            "sample_rate": int(txt["rate"]) if txt.get("rate", "").isdigit() else
+            arc_info.get("sample_rate"),
             "latency_ms": (int(txt["latency_ns"]) / 1e6
-                           if txt.get("latency_ns", "").isdigit() else None),
+                           if txt.get("latency_ns", "").isdigit() else arc_info.get("latency_ms")),
             "tx_count": arc_info.get("tx_count"),
             "rx_count": arc_info.get("rx_count"),
             "tx_channels": _tx_channels(d.get("tx_channels", []), arc_info.get("tx_count")),
@@ -1096,6 +1097,9 @@ def build(raw):
         if device and device["kind"] in ("other", "network"):
             device["web"] = info
     me = next((d for d in devices if d["kind"] == "self"), None)
+    card_macs = {i.get("name"): (i.get("mac") or "").lower()
+                 for i in raw.get("interfaces") or [] if i.get("name")}
+    read_addresses = set()  # addresses a switch read over SNMP or SSH announced
     heard_on = {}  # card -> the map id of the switch heard on it
     for card, heard in sorted((raw.get("neighbors") or {}).items()):  # LLDP / CDP
         addresses = heard.get("addresses") or ([heard["address"]] if heard.get("address")
@@ -1122,8 +1126,13 @@ def build(raw):
         chassis = heard.get("chassis_mac")
         if any(a in switch_ips for a in addresses) or same_switch_mac(chassis, read_macs) or \
                 (heard.get("name") or "").lower() in read_names or \
-                (heard.get("hostname") or "").lower() in read_names:
-            continue  # read over SNMP or SSH: already on the map as a managed switch
+                (heard.get("hostname") or "").lower() in read_names or \
+                heard_from_read_switch(card_macs.get(card), heard, raw.get("switches") or []):
+            # Read over SNMP or SSH: already on the map as a managed switch. The addresses it
+            # announced are its own (its OOB port's too).
+            read_addresses.update(list(heard.get("addresses") or []) + [heard.get("address")] +
+                                  list(heard.get("cdp_addresses") or []))
+            continue
         device = gear_device(ip, chassis, name, model=model)
         if device is None:
             continue
@@ -1248,6 +1257,13 @@ def build(raw):
                        % (few(names), rate, common))
 
     # Switches and links ------------------------------------------------------------------
+    # An answer at an address a read switch announced, from a MAC in the switch's own block
+    # (its OOB port): the switch itself, not a device of its own.
+    read_addresses.discard(None)
+    devices[:] = [d for d in devices if not (
+        d["kind"] in ("other", "network") and d.get("ips") and
+        set(d["ips"]) <= read_addresses and
+        all(same_switch_mac(m, read_macs) for m in d.get("macs") or []))]
     switches = []
     for s in raw.get("switches", []):
         switches.append({
@@ -1272,6 +1288,8 @@ def build(raw):
     for host, error in raw.get("switch_errors", {}).items():
         if host in gear.FACTORY_ADDRESSES and host not in shown_ips:
             continue  # a factory default address not in use (Netgear's OOB port)
+        if host in read_addresses:
+            continue  # another address of a switch read at its management address
         _issue(issues, "warning", "Switch %s did not answer SNMP: %s" % (host, error))
     for sw in switches:
         _check_health(sw, issues)
@@ -1732,6 +1750,31 @@ def dante_id_elsewhere(dante_mac, address_macs, model, own_macs=()):
     if not dante_mac or not address_macs or dante_mac in address_macs:
         return False
     return bool(SOFTWARE_DANTE.search(model or "")) or dante_mac in own_macs
+
+
+def _port_number(text):
+    """The port's number from its name ("Port 11", "g11", "1/0/11", "11"), or None."""
+    found = re.findall(r"\d+", str(text or ""))
+    return int(found[-1]) if found else None
+
+
+def heard_from_read_switch(card_mac, heard, switches):
+    """Whether an LLDP / CDP record heard on a card is from a switch read over SNMP or SSH:
+    neither crosses a switch, so a card hears only the switch it is plugged into. That switch
+    has the card's MAC in its MAC table on the port the record names. (A Netgear M4250's CDP
+    alone, heard on a second card, carries only its hostname and OOB address.)"""
+    want = _port_number(heard.get("port")) or _port_number(heard.get("port_descr"))
+    if not card_mac or want is None:
+        return False
+    for s in switches:
+        index = (s.get("fdb") or {}).get(card_mac)
+        if index is None:
+            continue
+        port = (s.get("ports") or {}).get(str(index)) or {}
+        if want in {_port_number(port.get("name")), _port_number(port.get("ifname")),
+                    _port_number(index)}:
+            return True
+    return False
 
 
 def same_switch_mac(mac, macs):

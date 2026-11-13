@@ -435,6 +435,23 @@ class OneEntryPerSwitchTest(unittest.TestCase):
                     any(m.startswith("28:94:01") for m in d.get("macs") or []) or
                     d["name"] in ("SW-A", "SW-HOSTNAME-SW"))
 
+    def test_cdp_alone_on_a_second_card(self):
+        """The switch's CDP alone (its hostname and OOB address, no MAC) heard on a card that
+        the read switch has in its MAC table on the port the CDP names: the same switch."""
+        raw = self.raw()
+        raw["interfaces"][1]["mac"] = "4c:ea:41:00:00:df"
+        raw["switches"][0]["fdb"]["4c:ea:41:00:00:df"] = 11
+        raw["arp"]["192.168.0.239"] = "28:94:01:00:00:2f"  # (an answer at the OOB address)
+        raw["neighbors"]["en17"] = {"protocol": "CDP", "name": "SW-HOSTNAME-SW", "port": "0/11",
+                                    "address": "192.168.0.239", "addresses": ["192.168.0.239"]}
+        model = topology.build(raw)
+        self.assertEqual([d["name"] for d in model["devices"]
+                          if d["name"] == "SW-HOSTNAME-SW"], [])
+        self.assertFalse([i for i in model["issues"] if "192.168.0.239" in i["text"]])
+        # Another port: not shown to be the same switch.
+        self.assertFalse(topology.heard_from_read_switch(
+            "4c:ea:41:00:00:df", dict(raw["neighbors"]["en17"], port="0/12"), raw["switches"]))
+
     def test_read_switch_is_the_only_entry(self):
         model = topology.build(self.raw())
         self.assertEqual([s["name"] for s in model["switches"]], ["SW-A"])
@@ -614,6 +631,18 @@ class DanteAddressesTest(unittest.TestCase):
             self.assertEqual((pc["ips"], pc["macs"]), ([card["ip"]], [cmc]), (heard, cmc))
             self.assertEqual([d["ips"] for d in mine],
                              [[i["ip"]] for i in raw["interfaces"] if i is not card])
+
+    def test_sample_rate_from_arc(self):
+        """A device with no transmit channels announces no sample rate: the one read over
+        ARC (0x1100) is used."""
+        raw = demo.raw()
+        amp = next(d for d in raw["devices"].values() if d["name"] == "AMP-SUB")
+        for service in amp["services"].values():
+            service.get("txt", {}).pop("rate", None)
+            service.get("txt", {}).pop("latency_ns", None)
+        amp.setdefault("arc", {}).update(sample_rate=96000, latency_ms=2.0)
+        device = next(d for d in topology.build(raw)["devices"] if d["name"] == "AMP-SUB")
+        self.assertEqual((device["sample_rate"], device["latency_ms"]), (96000, 2.0))
 
     def test_dante_id_elsewhere(self):
         mine, other = "00:1d:c1:00:00:10", "4c:ea:41:00:00:df"
