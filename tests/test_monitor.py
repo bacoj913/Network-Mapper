@@ -207,6 +207,25 @@ class AvbTest(unittest.TestCase):
                                          "1 (connected)", None)])
 
 
+class RereadTest(unittest.TestCase):
+    """After the app changes a device's setting, that device alone is read again."""
+
+    def test_reread_one_device(self):
+        state = cli.State(engine.args_from({}))
+        state.raw = demo.raw()
+        state.model = topology.build(state.raw)
+        asked = []
+        state.refresh = lambda wanted: asked.append(sorted(wanted)) or []
+        ids = {d["name"]: d for d in state.model["devices"]}
+        state.refreshed[("dante", ids["AMP-SUB"]["ips"][0])] = 1e12  # (read just now)
+        state.reread(ids["AMP-SUB"]["id"])
+        switch = state.model["switches"][0]
+        state.reread(switch["id"])
+        state.reread("no-such-device")
+        self.assertEqual(asked, [[("dante", ids["AMP-SUB"]["ips"][0])],
+                                 [("switch", switch["ip"])]])
+
+
 class DiscoverTest(unittest.TestCase):
     """Between scans: a device that joins goes onto the map, without scanning again."""
 

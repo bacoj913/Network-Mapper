@@ -225,6 +225,8 @@ DEVICE_COLUMN_TIPS = {
     "VLAN Label": "The native VLAN's label (Settings → Switches → VLANs)",
     "Secondary": "Switch port on the secondary network",
 }
+REREAD_DELAY = 1.5  # seconds: after a change to a device, before it is read again
+POWER_CHECK_SECONDS = 15  # Turn On / Standby: how long to wait for the amplifier to change
 KNOWN_NAMES = 2000  # the device names remembered by MAC, for devices found later unnamed
 MAX_COLUMN = 180  # px: longer text is truncated, and shown in full in the cell's tooltip
 # Narrower for Status and Type, so the key columns (Name to Switch) fit on a laptop screen beside
@@ -297,6 +299,7 @@ class MainWindow(QMainWindow):
     interfacesFound = Signal(list)  # from the thread that lists the network cards
     flashDone = Signal(str)  # from the thread that sent the identify
     deviceSettingsDone = Signal(str, str)  # (severity, message), from a device change thread
+    ampPowerRead = Signal(str, bool)  # (device id, in standby), read back after a change
     pingDone = Signal(str, str, bool)  # name, result, reached (from the ping's thread)
     toolDone = Signal(str, object, bool)  # title, result lines, ok (Network Tools' threads)
     routeDone = Signal(bool, str)  # from the thread that sent a routing change
@@ -376,6 +379,7 @@ class MainWindow(QMainWindow):
         self.engineReady.connect(self._engine_ready)
         self.flashDone.connect(self._flash_done)
         self.deviceSettingsDone.connect(self.device_settings_logged)
+        self.ampPowerRead.connect(self.amp_power_read)
         self.pingDone.connect(self._ping_done)
         self.toolDone.connect(self._tool_done)
         self.routeDone.connect(self._route_done)
@@ -2398,11 +2402,14 @@ class MainWindow(QMainWindow):
                    "on": on}
 
         def work():
-            """On a background thread: send the change, then report back through routeDone."""
+            """On a background thread: send the change, then report back through routeDone;
+            then read the receiving device again, to show what it actually did."""
             try:
                 self.routeDone.emit(True, self.engine.route(request))
             except Exception as err:  # network errors, a helper process that has exited
                 self.routeDone.emit(False, "%s: %s" % (action["text"], err))
+                return
+            self.reread_device(rx, wait=False)
 
         threading.Thread(target=work, daemon=True).start()
 
@@ -2581,13 +2588,17 @@ class MainWindow(QMainWindow):
 
         def work():
             """On a background thread: send each change in turn, reporting each one."""
+            changed = []
             for rx, rx_channel, tx, tx_channel, on in todo:
                 request = {"rx": rx, "rx_channel": rx_channel, "tx": tx,
                            "tx_channel": tx_channel, "on": on}
                 try:
                     self.routeDone.emit(True, self.engine.route(request))
+                    changed.append(rx)
                 except Exception as err:  # one failure must not stop the rest
                     self.routeDone.emit(False, "%s %s: %s" % (rx, rx_channel, err))
+            for rx in dict.fromkeys(changed):  # each receiving device, read again
+                self.reread_device(rx, wait=False)
 
         threading.Thread(target=work, daemon=True).start()
 
@@ -4075,21 +4086,65 @@ class MainWindow(QMainWindow):
             user, password = logins.credentials(resolved, "powersoft", ip,
                                                 options.get("unica_user") or "powersoft",
                                                 options.get("unica_password") or "powersoft")
-            jobs.append((d["name"], ip, user, password))
+            jobs.append((d["id"], d["name"], ip, user, password))
         self.mode_label.setText("Sending: %s…" % what)
 
         def run():
             from .. import unica
-            for name, ip, user, password in jobs:
+            for device_id, name, ip, user, password in jobs:
                 try:
                     unica.set_standby(ip, not on, user, password)
-                    standby = unica.read_standby(ip, user, password)
-                    state = "standby" if standby else "on"
-                    severity = "info" if standby == (not on) else "warning"
-                    self.deviceSettingsDone.emit(severity, "%s: %s (%s)" % (name, state, ip))
+                    # Read it again until it reports the change (an amplifier takes a few
+                    # seconds), so the map shows what it actually did.
+                    deadline = time.monotonic() + POWER_CHECK_SECONDS
+                    while True:
+                        standby = unica.read_standby(ip, user, password)
+                        if standby == (not on) or time.monotonic() > deadline:
+                            break
+                        time.sleep(1.0)
+                    self.ampPowerRead.emit(device_id, standby)
+                    if standby == (not on):
+                        self.deviceSettingsDone.emit("info", "%s: %s (%s)" % (
+                            name, "in standby" if standby else "on", ip))
+                    else:
+                        self.deviceSettingsDone.emit("warning", "%s: still %s after %d s (%s)"
+                                                     % (name, "in standby" if standby else "on",
+                                                        POWER_CHECK_SECONDS, ip))
                 except Exception as err:  # HTTP, TLS, login and JSON errors
                     self.deviceSettingsDone.emit("error", "%s: %s" % (name, err))
         threading.Thread(target=run, daemon=True).start()
+
+    def reread_device(self, device_id, wait=True):
+        """Read a device again after the app changed one of its settings (routing, Device
+        Settings), so the map shows what it actually did, not what was asked. `wait`: on a
+        thread of its own (else on the calling thread, which is not the window's)."""
+        engine = self.engine
+        if not engine or self.offline_mode or not hasattr(engine, "reread"):
+            return
+
+        def work():
+            time.sleep(REREAD_DELAY)  # (the device applies the change first)
+            try:
+                engine.reread(device_id)
+            except Exception as err:  # rereading only confirms: the change was sent
+                self.deviceSettingsDone.emit("warning", "Could not read %s again: %s"
+                                             % (device_id, err))
+        if wait:
+            threading.Thread(target=work, daemon=True).start()
+        else:
+            work()
+
+    def amp_power_read(self, device_id, standby):
+        """An amplifier's power state, read back after Turn On or Standby: shown at once on
+        the map and in the tables (no rescan of the whole network)."""
+        changed = False
+        for model in (self.raw_model, self.model):
+            for d in (model or {}).get("devices", []):
+                if d["id"] == device_id and d.get("unica") is not None:
+                    d["unica"] = dict(d["unica"], standby=standby)
+                    changed = True
+        if changed and self.raw_model:
+            self.set_model(self.raw_model)
 
     def open_device_settings(self, device_id):
         """Device Settings…: a Dante device's name, channel names, audio, clock and network

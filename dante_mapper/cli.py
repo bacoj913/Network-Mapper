@@ -384,6 +384,26 @@ class State:
                           (" and %d more" % (len(changed) - 8) if len(changed) > 8 else ""))
         return changed
 
+    def reread(self, device_id):
+        """Read one device again now (after the app changed one of its settings, to show what
+        it actually did): a Dante device over Dante control, a Milan / AVB device over AVDECC,
+        a switch over SNMP. Returns the names of what changed (the map is published again if
+        anything did)."""
+        model = self.model or {}
+        wanted = set()
+        switch = next((s for s in model.get("switches", []) if s["id"] == device_id), None)
+        if switch and switch.get("ip"):
+            wanted.add(("switch", switch["ip"]))
+        device = next((d for d in model.get("devices", []) if d["id"] == device_id), None)
+        if device:
+            if device.get("dante"):
+                wanted |= {("dante", ip) for ip in (device.get("ips") or [])[:1]}
+            if (device.get("avb") or {}).get("entity_id"):
+                wanted.add(("avb", device["avb"]["entity_id"]))
+        for key in wanted:  # (now, whenever it was last read)
+            self.refreshed.pop(key, None)
+        return self.refresh(wanted) if wanted else []
+
     def take_neighbors(self, heard):
         """Add what the switches this computer is connected to announce (LLDP / CDP, received by
         the monitor) to the map when it is new or changed."""
@@ -697,7 +717,8 @@ def make_handler(state, token=None):
                 self._send(404, b"not found", "text/plain")
 
         def do_POST(self):
-            """POST /api/rescan, /api/quit, /api/route and /api/identify, each with a JSON body."""
+            """POST /api/rescan, /api/quit, /api/route, /api/reread and /api/identify, each with
+            a JSON body."""
             if not self._allowed():
                 return
             state.last_seen = time.monotonic()
@@ -721,6 +742,11 @@ def make_handler(state, token=None):
             elif self.path == "/api/route":
                 try:
                     self._json({"ok": True, "message": state.route(request)})
+                except (ValueError, avb.AvbError, arc.ArcError, OSError) as err:
+                    self._json({"ok": False, "message": str(err)}, 400)
+            elif self.path == "/api/reread":
+                try:
+                    self._json({"ok": True, "changed": state.reread(str(request.get("device")))})
                 except (ValueError, avb.AvbError, arc.ArcError, OSError) as err:
                     self._json({"ok": False, "message": str(err)}, 400)
             elif self.path == "/api/identify":

@@ -237,6 +237,14 @@ def _try_workspaces(app, win, report):
         cells = win.devices_model.findItems(d["name"])
         if cells and cells[0].foreground().color() != win.colors["faint"]:
             problems.append("%s is in standby but not grayed out" % d["name"])
+    # Turn On, read back: the amplifier is shown on at once (no rescan of the network).
+    for d in standby[:1]:
+        win.amp_power_read(d["id"], False)
+        again = next(x for x in win.model["devices"] if x["id"] == d["id"])
+        report["power_read_back"] = [d["name"], again["unica"].get("standby")]
+        if topology.in_standby(again):
+            problems.append("%s: turned on, but still shown in standby" % d["name"])
+        win.amp_power_read(d["id"], True)  # (back as the demo has it)
     win.use_workspace("Default")
     app.processEvents()
     return problems

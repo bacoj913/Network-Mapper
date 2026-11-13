@@ -236,6 +236,8 @@ class DeviceSettingsDialog(QDialog):
             self.done.emit("info", "Sent: %s" % what)
             if rescan:
                 self.done.emit("rescan", "")
+            elif hasattr(self.window, "reread_device"):  # read it again: what it actually did
+                self.window.reread_device(self.device["id"], wait=False)
         threading.Thread(target=run, daemon=True).start()
 
     def _show_result(self, severity, message):
