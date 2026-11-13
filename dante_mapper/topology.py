@@ -1007,6 +1007,14 @@ def build(raw):
             continue
         mac = arp.get(ip) or (own[ip]["mac"] if ip in own else None)
         if mac and mac in by_mac:
+            known = by_mac[mac]
+            if not known.get("ips") and known["kind"] != "self":
+                # A device found without an address (a Milan / AVB device, over AVDECC): its
+                # address from the ARP cache (an LA12X answers at one, for its control).
+                known["ips"] = [ip]
+                by_ip[ip] = known
+                if ip in mdns_by_ip and not known.get("services"):
+                    known["services"] = mdns_by_ip[ip]["services"]
             continue
         if ip in own_elsewhere_ips or (mac and mac in own_elsewhere_macs):
             continue  # this computer, on a card not scanned

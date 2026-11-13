@@ -51,18 +51,22 @@ def _device(name, ip, mac, mf, model, tx, rx, rx_channels=(), rate=96000):
     control reports. Its Dante id is its MAC with "fffe" in the middle, as on real devices."""
     dante_id = mac.replace(":", "")
     dante_id = dante_id[:6] + "fffe" + dante_id[6:]
+    services = {
+        "arc": {"port": 4440, "txt": {"mf": mf, "model": model, "arcp_vers": "2.7.41"}},
+        "cmc": {"port": 8800, "txt": {"id": dante_id, "process": "0"}},
+    }
+    if tx:  # (a device with no transmit channels announces no channel, so no sample rate:
+        # the scan reads that over Dante control, as the "arc" record below has it)
+        services["chan"] = {"port": 4455, "txt": {"rate": str(rate), "latency_ns": "1000000"}}
     return {
         "host": name + ".local",
         "name": name,
         "ips": [ip],
-        "services": {
-            "arc": {"port": 4440, "txt": {"mf": mf, "model": model, "arcp_vers": "2.7.41"}},
-            "cmc": {"port": 8800, "txt": {"id": dante_id, "process": "0"}},
-            "chan": {"port": 4455, "txt": {"rate": str(rate), "latency_ns": "1000000"}},
-        },
+        "services": services,
         "tx_channels": ["%02d" % (i + 1) for i in range(min(tx, 8))],
         "arc": {"arc_name": name, "tx_count": tx, "rx_count": rx,
-                "rx_channels": list(rx_channels), "errors": []},
+                "rx_channels": list(rx_channels), "errors": [],
+                "sample_rate": rate, "latency_ms": 1.0},
     }
 
 
@@ -83,6 +87,8 @@ SHOWCASE_PORTS = {
     11: "3c:c0:c6:00:00:76",  # D80-DELAY (d&b audiotechnik, Milan)
     12: "00:1c:ab:00:00:77",  # GALAXY-816 (Meyer Sound, Milan)
     13: "00:01:f2:00:00:78",  # MOTU-8A (MOTU, AVB)
+    14: "00:1d:c1:42:00:42",  # FS-II-BASE (Clear-Com FreeSpeak II, Comms View)
+    15: "00:1d:c1:43:00:43",  # OMNEO-ODIN (RTS / Bosch, Comms View)
 }
 
 
@@ -251,6 +257,11 @@ def raw():
         ("ULXD-RX", "192.168.10.40", "00:1d:c1:40:00:40", "Shure", "ULXD4Q", 4, 0, ()),
         ("EW-DX-RX", "192.168.10.41", "00:1d:c1:41:00:41", "Sennheiser", "EW-DX EM 4 DANTE",
          4, 0, ()),
+        # Intercom (Comms View): a FreeSpeak II base and an OMNEO matrix, linked by Dante.
+        ("FS-II-BASE", "192.168.10.42", "00:1d:c1:42:00:42", "Clear-Com", "FreeSpeak II Base",
+         4, 4, _rx([("In 1", "Out 1@OMNEO-ODIN"), ("In 2", "Out 2@OMNEO-ODIN")])),
+        ("OMNEO-ODIN", "192.168.10.43", "00:1d:c1:43:00:43", "Bosch", "RTS OMNEO ODIN",
+         8, 8, _rx([("Out 1", "Out 1@FS-II-BASE"), ("Out 2", "Out 2@FS-II-BASE")])),
     ]:
         devices[name.lower() + ".local"] = _device(name, ip, mac, mf, model, tx, rx,
                                                    rx_channels)
@@ -268,7 +279,7 @@ def raw():
             "00:1d:c1:20:00:20": 9, "00:1d:c1:31:00:01": 9, "00:1d:c1:31:00:02": 9,
             "00:1d:c1:31:00:03": 9, "00:1d:c1:31:00:04": 9, "00:11:22:00:00:03": 9,
             "00:1b:92:00:00:71": 9, "00:1b:92:00:00:72": 9,
-            SELF_MAC: 2, "00:50:c2:70:00:70": 3,
+            SELF_MAC: 2, "00:50:c2:70:00:70": 3, "00:24:6a:71:00:71": 4,
             # The venue's office network behind port 8.
             **{"00:0c:29:00:00:%02x" % n: 8 for n in range(1, 8)},
         },
@@ -307,7 +318,8 @@ def raw():
             trunk={9: (10, 20, 99)}, querier=(10,), poe=(125, 38))
     _config(stage, "M4250-10G2XF-PoE+", access={10: (1, 2, 3, 4, 5, 6, 7, 8)},
             trunk={9: (10, 20), 10: (10, 20)}, querier=(), poe=(240, 61))
-    _config(mon, "M4250-16G2F-PoE+", access={10: (1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 13)},
+    _config(mon, "M4250-16G2F-PoE+",
+            access={10: (1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 13, 14, 15)},
             trunk={10: (10, 20)}, querier=(), poe=(125, 22))
     mon["ports"][10]["alias"] = stage["ports"][10]["alias"] = "Uplink STAGE-MON"
     foh["ports"][10]["alias"] = "Talkback (moved to control VLAN)"
@@ -373,7 +385,10 @@ def raw():
         entity("0001f2fffe000078", "00:01:f2:00:00:78", "MOTU-8A", 1, 1, False,
                vendor="MOTU", model="8A"),
     ], "errors": []}
-    arp = {"192.168.10.70": "00:50:c2:70:00:70"}
+    arp = {"192.168.10.70": "00:50:c2:70:00:70", "192.168.10.71": "00:24:6a:71:00:71"}
+    # The Milan / AVB devices' own addresses, for their control software (an LA12X answers at
+    # one for LA Network Manager): AVDECC itself carries none, the ARP cache has them.
+    arp.update({"192.168.10.%d" % (80 + n): e["mac"] for n, e in enumerate(avb["entities"])})
     arp.update({"192.168.1.%d" % (20 + n): "00:0c:29:00:00:%02x" % n for n in range(1, 8)})
     now = time.time()
     raw = {"interface": "192.168.10.99", "started": now, "finished": now, "devices": devices,
@@ -381,13 +396,19 @@ def raw():
            "arp": arp, "avb": avb,
            "interfaces": [{"name": "en0", "ip": "192.168.10.99", "netmask": "255.255.255.0",
                            "mac": SELF_MAC}],
+           # Lighting (Lighting View): the desk and a DMX node, named by their makers.
            "mdns_hosts": {"lighting-desk.local": {
                "host": "lighting-desk.local", "ips": ["192.168.10.70"],
-               "services": ["_http", "_osc"], "names": ["LIGHTING-DESK"]}},
+               "services": ["_http", "_osc"], "names": ["LIGHTING-DESK"],
+               "txt": {"manufacturer": "MA Lighting", "model": "grandMA3 light"}},
+               "lx-node-1.local": {
+               "host": "lx-node-1.local", "ips": ["192.168.10.71"],
+               "services": ["_http"], "names": ["LX-NODE-1"],
+               "txt": {"manufacturer": "Luminex", "model": "LumiNode 12"}}},
            "names": {"192.168.1.21": "office-printer.venue.lan",
                      "192.168.1.22": "u6-lite-foh.venue.lan",
                      "192.168.1.27": "venue-gateway.venue.lan"},
-           "gateways": ["192.168.1.27"], "heartbeat": []}
+           "gateways": ["192.168.1.27"], "dhcp_servers": ["192.168.1.27"], "heartbeat": []}
     _add_secondary(raw)
     _empty_ports_down(raw["switches"])
     return raw

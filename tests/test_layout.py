@@ -607,7 +607,9 @@ class ViewMenuTest(unittest.TestCase):
                              ["Audio View", "PA View", "Comms View"])
             everything = len(win.view.map.rows)
             win.set_view("comms")
-            self.assertEqual(sorted(win.view.map.rows), [amp["id"], "self"])
+            # (the demo's own intercoms too: FS-II-BASE and OMNEO-ODIN)
+            self.assertEqual(sorted(win.view.map.rows),
+                             [amp["id"], "dev-fs-ii-base", "dev-omneo-odin", "self"])
             self.assertFalse(win.act_pa.isChecked())
             win.act_pa.trigger()  # (Ctrl+Shift+P: PA View, then back to Audio View)
             self.assertEqual((win.view_mode, win.view_box.currentText()), ("pa", "PA View"))

@@ -106,6 +106,16 @@ def _paths(name):
         p.cubicTo(11.5, 11.8, 9.5, 11.8, 9.5, 13)
         p.moveTo(9.5, 14.6)
         p.lineTo(9.5, 15)
+    elif name == "address":  # a tag with an address's dots: devices by IP address
+        p.moveTo(3.5, 7)
+        p.lineTo(14, 7)
+        p.lineTo(20.5, 12)
+        p.lineTo(14, 17)
+        p.lineTo(3.5, 17)
+        p.closeSubpath()
+        for x in (7, 10, 13):
+            p.moveTo(x, 12)
+            p.lineTo(x + 0.01, 12)
     elif name == "pa":  # a line-array hang (a J of boxes under its frame): PA View
         p.moveTo(5, 3.5)
         p.lineTo(17, 3.5)

@@ -344,6 +344,14 @@ class RowItem(QGraphicsItem):
         self.setAcceptHoverEvents(True)
         self.setCursor(Qt.PointingHandCursor)
 
+    def shown_name(self):
+        """The name drawn on the row: the device's name, or with Show IP Addresses on, its
+        address (its MAC when it has no address)."""
+        d = self.device
+        if getattr(self, "show_address", False):
+            return (d.get("ips") or [None])[0] or (d.get("macs") or [None])[0] or d["name"]
+        return d["name"]
+
     def full_tip(self, extra=()):
         """The row's full tooltip: the device's details, any overlay numbers (`extra`) on
         one line, then the meaning of this row's marks and tags."""
@@ -394,7 +402,7 @@ class RowItem(QGraphicsItem):
         tag_font.setBold(True)
         tfm = QFontMetrics(tag_font)
         # The same pieces, in the same sizes and gaps, as paint() lays out.
-        width = 16 + fm.horizontalAdvance(d["name"]) + 6 + 8
+        width = 16 + fm.horizontalAdvance(self.shown_name()) + 6 + 8
         if self.port_text and self.show_port:
             width += fm.horizontalAdvance(self.port_text) + 8
         if self.cable:
@@ -533,7 +541,7 @@ class RowItem(QGraphicsItem):
         fixed += 12 if d.get("unica") else 0
         fixed += 14 if (d.get("clock") or {}).get("role") == "leader" else 0
         fixed += sum(_tag_w(tfm, t) + 4 for t, *_ in tags)
-        budget = r.width() - fixed - min(fm.horizontalAdvance(d["name"]), NAME_MIN)
+        budget = r.width() - fixed - min(fm.horizontalAdvance(self.shown_name()), NAME_MIN)
         numbers = []  # (text, color), port side first
         if self.traffic:
             numbers.append((rate_text(*self.traffic), c["faint"]))
@@ -625,7 +633,7 @@ class RowItem(QGraphicsItem):
         # Name.
         left = r.x() + 16
         p.setPen(c["text"])  # every name is readable; the gray stripe marks non-audio devices
-        name = fm.elidedText(d["name"], Qt.ElideRight, int(right - left - 4))
+        name = fm.elidedText(self.shown_name(), Qt.ElideRight, int(right - left - 4))
         label = (self.pa or {}).get("label")
         placeholder = not label and (self.pa or {}).get("placeholder")
         if not label and not placeholder:
@@ -918,7 +926,7 @@ class MapScene(QGraphicsScene):
         return "<br>".join(lines)
 
     def set_overlays(self, rates, traffic=True, load=True, cable=False, pings=None,
-                     ports=False, vlans=True):
+                     ports=False, vlans=True, addresses=False):
         """Apply Map Overlays to the map as drawn (without a new layout): each device's
         traffic, cable and ping time, and each switch link's traffic (in its label) and load (its
         color). `rates`: {switch id: {port: [in bit/s, out bit/s]}}, as the switches count
@@ -929,6 +937,7 @@ class MapScene(QGraphicsScene):
         for row in self.rows.values():
             row.show_port = ports
             row.show_vlan = vlans  # (its VLAN tag and CTL: View → Map Overlays → VLANs)
+            row.show_address = addresses  # (Show IP Addresses: its address for its name)
             a = row.attachment or {}
             r = (rates.get(a.get("switch")) or {}).get(str(a.get("if")))
             row.traffic = (r[1], r[0]) if traffic and r else None  # out of the switch: downstream

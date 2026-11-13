@@ -237,6 +237,19 @@ def _try_workspaces(app, win, report):
         cells = win.devices_model.findItems(d["name"])
         if cells and cells[0].foreground().color() != win.colors["faint"]:
             problems.append("%s is in standby but not grayed out" % d["name"])
+    # Show IP Addresses (the map's button): every device by its address, then by name again.
+    win.act_addresses.setChecked(True)
+    app.processEvents()
+    rows = list(win.view.map.rows.values())
+    shown = [r.shown_name() for r in rows if r.device.get("ips")]
+    report["show_addresses"] = shown[:3]
+    if not shown or any(n not in r.device["ips"] for n, r in
+                        zip(shown, [r for r in rows if r.device.get("ips")])):
+        problems.append("Show IP Addresses: rows show %s" % shown[:5])
+    win.act_addresses.setChecked(False)
+    app.processEvents()
+    if any(r.shown_name() != r.device["name"] for r in win.view.map.rows.values()):
+        problems.append("Show IP Addresses off: rows still show addresses")
     # A router on a switch port: its VLAN on its card, as a device row has.
     router = next((h for h in win.view.map.hubs.values()
                    if (h.hub.data.get("role") or "") == "Router" and h.hub.attached), None)

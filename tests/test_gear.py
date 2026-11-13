@@ -596,6 +596,19 @@ Ethernet adapter Office:
                          "Router")
 
 
+class MilanAddressTest(unittest.TestCase):
+    """A Milan / AVB device (found over AVDECC, which carries no address) gets its address from
+    the ARP cache: one entry, not a second device at that address."""
+
+    def test_address_from_arp(self):
+        raw = demo.raw()
+        la12x = next(e for e in raw["avb"]["entities"] if e["entity_name"] == "LA12X-SIDEFILL")
+        ip = next(ip for ip, mac in raw["arp"].items() if mac == la12x["mac"])
+        model = topology.build(raw)
+        at_ip = [d for d in model["devices"] if ip in d["ips"]]
+        self.assertEqual([d["name"] for d in at_ip], ["LA12X-SIDEFILL"])
+
+
 class CommsDeviceTest(unittest.TestCase):
     """Comms View: Clear-Com / HME, RTS / Telex and Riedel devices, by maker, model or name."""
 
