@@ -296,6 +296,60 @@ class AppWindowTest(unittest.TestCase):
             self.assertTrue(os.path.exists(picture.replace(".png", "-large.png")))
 
 
+@unittest.skipUnless(HAVE_QT, "PySide6 not installed")
+class CardPromptTest(unittest.TestCase):
+    """Each time the app opens, the network card is chosen before anything is scanned."""
+
+    def setUp(self):
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PySide6.QtWidgets import QApplication
+        QApplication.instance() or QApplication([])
+
+    def cards(self):
+        from collections import namedtuple
+        Card = namedtuple("Card", "name ip wifi")
+        return [Card("en0", "192.168.1.20", True), Card("en7", "10.0.0.5", False)]
+
+    def test_dialog_keeps_last_card(self):
+        from dante_mapper.gui.carddialog import CardDialog
+        dialog = CardDialog(None, self.cards(), "en7")
+        self.assertEqual(dialog.card.count(), 4)
+        self.assertEqual(dialog.value(), "en7")
+        self.assertEqual(CardDialog(None, self.cards(), "10.0.0.5").value(), "en7")
+        self.assertEqual(CardDialog(None, [], "en7").value(), "")
+        late = CardDialog(None, [], "en7")  # the cards listed after the prompt opened
+        late.set_cards(self.cards())
+        self.assertEqual(late.value(), "en7")
+
+    def test_no_scan_until_chosen(self):
+        from PySide6.QtCore import QSettings
+        from dante_mapper.gui import window
+        QSettings.setDefaultFormat(QSettings.IniFormat)
+        with tempfile.TemporaryDirectory() as tmp:
+            QSettings.setPath(QSettings.IniFormat, QSettings.UserScope, tmp)
+            win = window.MainWindow({})
+            scans, asked = [], []
+
+            class Engine:
+                def scan(self, options):
+                    scans.append(options)
+
+                def status(self, *args, **kwargs):
+                    return {}
+
+                def close(self):
+                    pass
+            win.engine = Engine()
+            win.choose_card = lambda: asked.append(True)
+            win.rescan()
+            self.assertEqual((scans, asked), ([], [True]))
+            self.assertEqual(win.connection()[0], "idle")
+            win.card_chosen = True  # (Scan in the prompt)
+            win._use_card("en7")
+            self.assertEqual(scans[-1]["interface"], "en7")
+            win.close()
+
+
 class PaSystemLayoutTest(unittest.TestCase):
     """PA View: FOH on top, stage right left and stage left right, the cross-stage
     rack beside the one feeding it, and devices listed again under their secondary switch."""

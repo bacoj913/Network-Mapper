@@ -1,0 +1,59 @@
+"""The network card prompt shown when the app opens: nothing is scanned until a card is chosen."""
+
+from PySide6.QtWidgets import (QComboBox, QDialog, QDialogButtonBox, QFormLayout, QLabel,
+                               QVBoxLayout)
+
+from .. import topology
+
+
+def card_items(cards):
+    """(text, value) for each choice: every card, every wired card, then each connected card."""
+    items = [("Every network card", ""), ("Every card except Wi-Fi", topology.WIRED)]
+    items += [("%s  ·  %s%s" % (c.name, c.ip, "  (Wi-Fi)" if c.wifi else ""), c.name)
+              for c in cards]
+    return items
+
+
+class CardDialog(QDialog):
+    """Choose Network Card: the card to scan on, with the last one used selected."""
+
+    def __init__(self, parent, cards, chosen=""):
+        super().__init__(parent)
+        self.setWindowTitle("Choose Network Card")
+        self.chosen = chosen or ""
+        box = QVBoxLayout(self)
+        form = QFormLayout()
+        self.card = QComboBox()
+        self.card.setMinimumWidth(320)
+        # A choice made here is kept when the cards are listed again.
+        self.card.activated.connect(lambda _: setattr(self, "chosen", self.value()))
+        form.addRow("Network Card", self.card)
+        box.addLayout(form)
+        self.note = QLabel("The app does not scan until a card is chosen.")
+        self.note.setObjectName("emptyDetail")
+        self.note.setWordWrap(True)
+        box.addWidget(self.note)
+        buttons = QDialogButtonBox()
+        self.scan = buttons.addButton("Scan", QDialogButtonBox.AcceptRole)
+        self.scan.setDefault(True)
+        buttons.addButton("Not Now", QDialogButtonBox.RejectRole)
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        box.addWidget(buttons)
+        self.set_cards(cards)
+
+    def set_cards(self, cards):
+        """Fill the menu (again, when the cards are listed after the prompt opened), keeping
+        the selection."""
+        current = self.chosen
+        self.card.clear()
+        for text, value in card_items(cards):
+            self.card.addItem(text, value)
+        index = self.card.findData(current)
+        if index < 0:  # chosen by its address rather than its name
+            index = next((n + 2 for n, c in enumerate(cards) if c.ip == current), 0)
+        self.card.setCurrentIndex(index)
+
+    def value(self):
+        """The chosen card: "" (every card), topology.WIRED or a card's name."""
+        return self.card.currentData() or ""

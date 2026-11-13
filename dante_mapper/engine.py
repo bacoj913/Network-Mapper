@@ -33,6 +33,9 @@ DEFAULTS = {
     "snmp_v3": {},
     # Rescan: leave out devices known only from the ARP cache that do not answer a ping.
     "prune_missing": False,
+    # Read every Dante and AVB device again every 30 s, in case a change notification was
+    # missed. Off: a device is read again only when it reports a change.
+    "reread_audio": False,
     # Beta: cable lengths from Milan devices' link delay; when off, the request is never sent.
     "link_delay": False,
     # A switch that does not answer SNMP: read it over SSH (and Telnet, when allowed) with the
@@ -83,6 +86,7 @@ def args_from(options):
         read_community=o.get("read_community") or "public",
         snmp_v3=dict(o.get("snmp_v3") or {}),
         prune_missing=bool(o.get("prune_missing")),
+        reread_audio=bool(o.get("reread_audio")),
         link_delay=bool(o.get("link_delay")),
         switch_cli=switch_cli(o))
 

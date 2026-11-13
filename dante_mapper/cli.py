@@ -31,9 +31,10 @@ from . import (arc, avb, demo, engine, gear, hosts, logins, monitor, netif, rout
 IDENTIFY_SECONDS = 10
 DISCOVER_SECONDS = 5  # seconds between searches for devices that joined since the scan
 # Reading devices again without a rescan (see State.refresh): each device that reported a change
-# immediately (but not more often than REFRESH_GAP), and every device periodically, in case a
-# change notification was missed: Dante and AVB devices every AUDIO_SECONDS, and switches' port
-# tables (a device moved to another port) every SWITCH_SECONDS.
+# immediately (but not more often than REFRESH_GAP), and periodically: switches' port tables (a
+# device moved to another port) every SWITCH_SECONDS, and, when Settings → Scan turns it on
+# (reread_audio, off by default), Dante and AVB devices every AUDIO_SECONDS, in case a change
+# notification was missed.
 REFRESH_GAP = 2.0
 AUDIO_SECONDS = 30
 SWITCH_SECONDS = 60
@@ -295,14 +296,17 @@ class State:
 
     def due(self, now):
         """What to read again now: every device that reported a change, and the slow rounds
-        (every Dante and AVB device every AUDIO_SECONDS, every switch every SWITCH_SECONDS).
+        (every switch every SWITCH_SECONDS, and every Dante and AVB device every AUDIO_SECONDS
+        when reread_audio is on).
         A set of (kind, key): ("dante", IP), ("avb", entity id), ("switch", IP)."""
         raw = self.raw or {}
         wanted = self.monitor.tracker.take_changed()
-        rounds = [("dante", ip, AUDIO_SECONDS) for d in raw.get("devices", {}).values()
-                  for ip in (d.get("ips") or [])[:1]]
-        rounds += [("avb", e["entity_id"], AUDIO_SECONDS)
-                   for e in (raw.get("avb") or {}).get("entities", [])]
+        rounds = []
+        if getattr(self.args, "reread_audio", False):
+            rounds += [("dante", ip, AUDIO_SECONDS) for d in raw.get("devices", {}).values()
+                       for ip in (d.get("ips") or [])[:1]]
+            rounds += [("avb", e["entity_id"], AUDIO_SECONDS)
+                       for e in (raw.get("avb") or {}).get("entities", [])]
         rounds += [("switch", s["ip"], SWITCH_SECONDS) for s in raw.get("switches", [])
                    if s.get("ip")]
         for kind, key, every in rounds:
@@ -721,7 +725,7 @@ def options_from(args):
     """The application's scan settings from the command line (see engine.DEFAULTS)."""
     return {"interface": args.interface or "", "secondary": args.secondary or "",
             "cable_test": args.cable_test, "write_community": args.write_community,
-            "link_delay": args.link_delay,
+            "link_delay": args.link_delay, "reread_audio": args.reread_audio,
             "switches": list(args.switch),
             "duration": args.duration, "unica_user": args.unica_user,
             "unica_password": args.unica_password, "unica_state": not args.no_unica_state,
@@ -795,6 +799,9 @@ def main(argv=None):
     parser.add_argument("--link-delay", action="store_true",
                         help="ask Milan devices for their measured link delay, to estimate "
                         "cable lengths (a Beta feature in the application)")
+    parser.add_argument("--reread-audio", action="store_true",
+                        help="read every Dante and AVB device again every %d s, in case a change "
+                        "notification was missed" % AUDIO_SECONDS)
     parser.add_argument("--no-avb", action="store_true",
                         help="do not search for Milan / AVB devices")
     parser.add_argument("--no-sweep", action="store_true",

@@ -296,6 +296,11 @@ class SettingsDialog(QDialog):
                               "ping)")
         self.prune.setChecked(bool(self.prefs.get("prune_missing", False)))
         form.addRow("", self.prune)
+        self.reread = QCheckBox("Read Dante and AVB devices again every 30 s")
+        self.reread.setToolTip("In case a change notification was missed. Off: a device is read "
+                               "again only when it reports a change.")
+        self.reread.setChecked(bool(self.prefs.get("reread_audio", False)))
+        form.addRow("", self.reread)
 
     def _switches(self, form):
         """The Switches page: switch discovery, the SNMP read community and additional switches."""
@@ -814,6 +819,7 @@ class SettingsDialog(QDialog):
             self.sweep.setChecked(d["sweep"])
             self.unica_state.setChecked(d["unica_state"])
             self.prune.setChecked(d["prune_missing"])
+            self.reread.setChecked(d["reread_audio"])
         elif page == "Switches":
             self.find_switches.setChecked(d["find_switches"])
             self.read_community.setText(d["read_community"])
@@ -882,6 +888,7 @@ class SettingsDialog(QDialog):
                 "duration": self.duration.value(), "avb": self.avb.isChecked(),
                 "sweep": self.sweep.isChecked(), "unica_state": self.unica_state.isChecked(),
                 "prune_missing": self.prune.isChecked(),
+                "reread_audio": self.reread.isChecked(),
                 "unica_user": self.unica_user.text(),
                 "unica_password": self.unica_password.text(),
                 "logins": self.login_rows()}

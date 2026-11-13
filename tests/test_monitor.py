@@ -288,7 +288,16 @@ class RefreshTest(unittest.TestCase):
         self.assertIs(self.state.model, model)
 
     def test_slow_rounds(self):
+        """Off by default: Dante and AVB devices are not read again on a timer."""
+        self.assertFalse(engine.DEFAULTS["reread_audio"])
+        self.state.args.reread_audio = False
+        self.assertEqual(self.state.due(0.0), set())  # (the rounds count from here)
+        self.assertNotIn(("dante", "192.168.10.33"), self.state.due(cli.AUDIO_SECONDS + 1))
+        self.assertIn(("switch", "192.168.10.2"), self.state.due(cli.SWITCH_SECONDS + 1))
+
+    def test_slow_rounds_on(self):
         """Nothing is read straight after the scan; every device is after the round time."""
+        self.state.args.reread_audio = True
         self.assertEqual(self.state.due(0.0), set())
         later = self.state.due(cli.AUDIO_SECONDS + 1)
         self.assertIn(("dante", "192.168.10.33"), later)

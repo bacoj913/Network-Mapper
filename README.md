@@ -199,9 +199,14 @@ Details**, or the Map Only workspace), the selection is shown in a small Details
 
 ### The status bar (bottom left)
 
+Each time the application opens, **Choose Network Card** asks for the card to scan on, with the
+last one used selected. Nothing is scanned until a card is chosen: **Not Now** leaves the
+application idle until a card is chosen in the status bar.
+
 - The **network card** being scanned. Select another card there to scan it, or click **…** to
   open all scan settings.
-- The connection state: connected (green), scanning (amber) or not connected (red).
+- The connection state: connected (green), scanning (amber), not connected (red), or no network
+  card chosen (blue).
 
 ### Menus
 
@@ -644,7 +649,8 @@ After the first scan, the map updates itself; rescanning is not necessary:
   immediately, as is a listener whose stream is connected or disconnected by any controller.
 - **Switches**: the port assignment of each device is read again every 60 s, so a device moved
   to another port moves on the map.
-- **As a safeguard**, every Dante and AVB device is also read again every 30 s, in case a
+- **Optional safeguard**: with **Read Dante and AVB devices again every 30 s** on (Settings →
+  Scan, off by default), every Dante and AVB device is also read again every 30 s, in case a
   notification was missed. Only changed items are redrawn on the map.
 - New devices joining, and any device or switch going offline, are shown within seconds (see
   [The Log page](#the-log-page)).
@@ -720,12 +726,12 @@ page for each area:
 
 | Page | What it sets |
 |---|---|
-| **General** | The action taken when the application opens (scan, open the last map, or start a new offline design); starting with default settings each time; automatic rescanning (never, or every 30 s to 15 min); the company profile (use, import, remove, **Show Contents…**, **Profile Manager…**) |
+| **General** | The action taken when the application opens (scan after the network card is chosen, open the last map, or start a new offline design); starting with default settings each time; automatic rescanning (never, or every 30 s to 15 min); the company profile (use, import, remove, **Show Contents…**, **Profile Manager…**) |
 | **Appearance** | Dark theme, Vibrant colors, Color-blind mode, text size, flashing lights on or off, tooltip delay |
 | **Workspace** | Select a workspace, save the current layout as a workspace, delete your own workspaces |
 | **Map** | Link labels, Audio Devices Only, the network shown, card width |
 | **PA View** | On or off, its style, the color of each class, L and R in names, switches' secondary colors (by switch, by switch zone, by order from FOH), amplifier rows, the palette |
-| **Scan** | The network card (every card, **every card except Wi-Fi**, or one card; with one card chosen, devices seen through other cards are left out) and the secondary network's card; the listening duration; AVB / Milan; probing every address on the subnet; querying Powersoft amplifiers for their on or standby state; **Remove devices that do not answer on Rescan** (off by default: a Rescan pings the devices known only from this computer's ARP cache, which keeps unplugged devices for minutes, and removes those that do not answer) |
+| **Scan** | The network card (every card, **every card except Wi-Fi**, or one card; with one card chosen, devices seen through other cards are left out) and the secondary network's card; the listening duration; AVB / Milan; probing every address on the subnet; querying Powersoft amplifiers for their on or standby state; **Remove devices that do not answer on Rescan** (off by default: a Rescan pings the devices known only from this computer's ARP cache, which keeps unplugged devices for minutes, and removes those that do not answer); **Read Dante and AVB devices again every 30 s** (off by default) |
 | **Switches** | **Find switches and other network equipment automatically** (on by default), the **Read community** used to find them, **Additional switches** for any switch that is not found automatically, **VLANs** (a label, color and usage note for each VLAN number, such as 4000 Management; the label is shown on the Switches page, Details and exports, the color on the Switches page and as a tag on each device's row on the map; the company profile's VLANs are listed in gray), the **SNMPv3** user (authentication and privacy), and **SSH / Telnet**: read a switch that does not answer SNMP over its command line (on by default), **Also try Telnet** (off by default), and the switch **User** and **Password** |
 | **Device Logins** | The user and password for Powersoft amplifiers; logins for specific devices (by name or IP address): Powersoft, Switch (SNMPv2c), Switch (SNMPv3), Switch (SSH / Telnet) |
 | **Errors & Log** | Keeping devices that went offline in Errors; notes (blue) in the Errors list; the number of Log entries to keep |
