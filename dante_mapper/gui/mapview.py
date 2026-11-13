@@ -77,6 +77,8 @@ class HubItem(QGraphicsItem):
             if not hub.devices and used == 0:
                 self.subtitle = data.get("ip", "")
         self.gm = bool(data.get("gptp_grandmaster"))
+        self.tags = []  # a router's VLAN on its switch port, and CTL: (text, color, filled)
+        self.show_vlan = True  # (View → Map Overlays → VLANs)
         # PA View: its color code {"tape": [colors], "side", "side_color", "text"}.
         self.pa = None
         self.setToolTip(self._tooltip(data))
@@ -202,6 +204,23 @@ class HubItem(QGraphicsItem):
             p.setPen(c["leader"] if theme.contrast(c["leader"], under) >= 2 else ink)
             p.drawText(QRectF(hr.right() - 26, hr.y() + 4, 18, 18), Qt.AlignCenter, "★")
             width -= 18
+        if self.tags and self.show_vlan:  # its VLAN (and CTL), at the right, as on a row
+            tag_font = QFont()
+            tag_font.setPixelSize(10)
+            tag_font.setBold(True)
+            right = hr.right() - 8 - (20 if self.gm else 0)
+            for text, color, filled in self.tags:
+                w = _tag_w(QFontMetrics(tag_font), text)
+                box = QRectF(round(right - w) + 0.5, round(hr.y() + 7) + 0.5, w - 1, 13)
+                p.setPen(QPen(color, 1))
+                p.setBrush(color if filled else Qt.NoBrush)
+                p.drawRoundedRect(box, 3, 3)
+                p.setFont(tag_font)
+                p.setPen((QColor("#ffffff") if color.lightness() < 140 else QColor("#000000"))
+                         if filled else color)
+                p.drawText(box, Qt.AlignCenter, text)
+                right -= w + 4
+                width -= w + 4
         # Two lines, spaced by the fonts' real heights (fonts differ between systems) and
         # centered in the header.
         f = QFont()
@@ -735,6 +754,19 @@ class MapScene(QGraphicsScene):
             if pa is not None:
                 code = (pa.get("switches") or {}).get(hub.id)
                 item.pa = dict(code, style=pa.get("style") or "tape") if code else None
+            if hub.gear is not None:  # a router on a switch port: that port's VLAN, as a row's
+                switch_ids = {sw["id"] for sw in model.get("switches", [])}
+                a = next((a for a in hub.gear.get("attachments") or []
+                          if a.get("switch") in switch_ids), None)
+                vlan = (a or {}).get("vlan")
+                if vlan is not None:
+                    ink = theme.bar_colors(item._gear_color() or "switch", colors)[1]
+                    info = (model.get("vlan_info") or {}).get(str(vlan)) or {}
+                    tag = (str(vlan), QColor(info["color"]), True) \
+                        if QColor(info.get("color") or "").isValid() else (str(vlan), ink, False)
+                    item.tags = [tag]
+                    if CONTROL_VLAN.search(vlan_names.get((a["switch"], str(vlan)), "")):
+                        item.tags.append(("CTL", ink, False))
             self.addItem(item)
             self.hubs[hub.id] = item
             for d, port in hub.devices:
@@ -885,6 +917,9 @@ class MapScene(QGraphicsScene):
         traffic, cable and ping time, and each switch link's traffic (in its label) and load (its
         color). `rates`: {switch id: {port: [in bit/s, out bit/s]}}, as the switches count
         them; `pings`: {device id: (text, level)}, or None with Ping Times off."""
+        for hub in getattr(self, "hubs", {}).values():
+            hub.show_vlan = vlans
+            hub.update()
         for row in self.rows.values():
             row.show_port = ports
             row.show_vlan = vlans  # (its VLAN tag and CTL: View → Map Overlays → VLANs)

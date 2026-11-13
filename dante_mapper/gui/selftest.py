@@ -237,6 +237,12 @@ def _try_workspaces(app, win, report):
         cells = win.devices_model.findItems(d["name"])
         if cells and cells[0].foreground().color() != win.colors["faint"]:
             problems.append("%s is in standby but not grayed out" % d["name"])
+    # A router on a switch port: its VLAN on its card, as a device row has.
+    router = next((h for h in win.view.map.hubs.values()
+                   if (h.hub.data.get("role") or "") == "Router" and h.hub.attached), None)
+    report["router_vlan"] = [t[0] for t in router.tags] if router else None
+    if router is not None and not router.tags:
+        problems.append("%s: no VLAN on its card" % router.title)
     # Turn On, read back: the amplifier is shown on at once (no rescan of the network).
     for d in standby[:1]:
         win.amp_power_read(d["id"], False)
