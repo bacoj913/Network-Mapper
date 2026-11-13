@@ -718,10 +718,13 @@ def build(raw):
 
     # Devices -----------------------------------------------------------------------------
     heard = set(raw.get("heartbeat") or [])  # the addresses Dante heartbeats came from
-    own_macs = {(i.get("mac") or "").lower() for i in raw.get("interfaces") or []} - {""}
     # (Heartbeats from this computer's own addresses come back over its loopback: the address
     # they seem to come from does not tell which card Dante Virtual Soundcard uses.)
     own_ips = {i["ip"] for i in raw.get("interfaces") or [] if i.get("ip")}
+    own_card_ips = {}  # this computer's card MAC -> its addresses
+    for i in raw.get("interfaces") or []:
+        if i.get("mac") and i.get("ip"):
+            own_card_ips.setdefault(i["mac"].lower(), []).append(i["ip"])
     # Each address's MAC: from the ARP cache, and this computer's own cards (not in the ARP
     # cache: Dante Virtual Soundcard on this computer answers at one of them).
     mac_of = dict(arp)
@@ -743,13 +746,15 @@ def build(raw):
             txt.update(d["services"].get(service, {}).get("txt", {}))
         cmc_mac = mac_from_dante_id(d["services"].get("cmc", {}).get("txt", {}).get("id"))
         ips = dante_addresses(d["ips"], cmc_mac, mac_of, heard - own_ips, nets)
+        if cmc_mac in own_card_ips:  # Dante Virtual Soundcard on this computer, on that card
+            ips = own_card_ips[cmc_mac]  # (its name answers at whichever card mDNS used)
         macs = [cmc_mac] if cmc_mac else []
         for ip in ips:
             mac = mac_of.get(ip)
             if mac and mac not in macs:
                 macs.append(mac)
         if dante_id_elsewhere(cmc_mac, [mac_of[ip] for ip in ips if mac_of.get(ip)],
-                              txt.get("model"), own_macs):
+                              txt.get("model")):
             macs.remove(cmc_mac)  # (not its card: not its switch port nor its VLAN)
         device = {
             "id": device_id,
@@ -1742,14 +1747,14 @@ def dante_addresses(ips, dante_mac, arp, heard, nets):
 SOFTWARE_DANTE = re.compile(r"virtual soundcard|dante via|\bdvs\b", re.I)
 
 
-def dante_id_elsewhere(dante_mac, address_macs, model, own_macs=()):
+def dante_id_elsewhere(dante_mac, address_macs, model):
     """Whether the MAC in a Dante device's ID belongs to another card than the one it answers
-    at: true for Dante Virtual Soundcard and Dante Via, whose ID carries one of the computer's
-    cards whichever card they use, and for an ID with one of this computer's own cards when
-    the device answers at another. A hardware device's ID is its Dante card's MAC."""
+    at: true for Dante Virtual Soundcard and Dante Via on another computer, answering at a
+    card other than the one in their ID. A hardware device's ID is its Dante card's MAC. (On
+    this computer, the card in the ID is the one it uses: see build.)"""
     if not dante_mac or not address_macs or dante_mac in address_macs:
         return False
-    return bool(SOFTWARE_DANTE.search(model or "")) or dante_mac in own_macs
+    return bool(SOFTWARE_DANTE.search(model or ""))
 
 
 def _port_number(text):

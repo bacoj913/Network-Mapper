@@ -618,7 +618,9 @@ class DanteAddressesTest(unittest.TestCase):
                 {"name": "en17", "ip": "10.249.0.130", "netmask": "255.255.255.0",
                  "mac": "a4:83:e7:00:02:99"}]
             dvs = next(d for d in raw["devices"].values() if d["name"] == "RECORD-PC")
-            dvs["ips"] = ["10.249.0.130", "192.168.10.99"]
+            # (its host name answers at both cards, or at the other card only)
+            dvs["ips"] = ["10.249.0.130", "192.168.10.99"] if heard != "192.168.10.99" else \
+                [i["ip"] for i in raw["interfaces"] if i["mac"] != cmc]
             digits = cmc.replace(":", "")
             dvs["services"]["cmc"]["txt"]["id"] = digits[:6] + "fffe" + digits[6:]
             dvs["services"].setdefault("arc", {}).setdefault("txt", {})["model"] = \
@@ -650,7 +652,6 @@ class DanteAddressesTest(unittest.TestCase):
         self.assertFalse(topology.dante_id_elsewhere(other, [], "Dante Virtual Soundcard"))
         self.assertFalse(topology.dante_id_elsewhere(other, [mine], "Rio3224-D2"))
         self.assertTrue(topology.dante_id_elsewhere(other, [mine], "Dante Virtual Soundcard"))
-        self.assertTrue(topology.dante_id_elsewhere(other, [mine], "", {other}))
 
     def test_redundant_device_keeps_its_secondary(self):
         class Nets:
