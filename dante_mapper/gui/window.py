@@ -2117,6 +2117,8 @@ class MainWindow(QMainWindow):
                 item.setData(natural_key(v), SORT_ROLE)
                 if v:
                     item.setToolTip(v)  # in full, if the column truncates it
+                if topology.in_standby(d):  # an amplifier in standby: grayed out
+                    item.setForeground(self.colors["faint"])
                 row.append(item)
             row[columns.index("IP")].setToolTip(", ".join(d.get("ips") or []))
             if a.get("vlan") is not None:  # the VLAN's color and usage

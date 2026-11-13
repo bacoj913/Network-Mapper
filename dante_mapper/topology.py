@@ -1729,6 +1729,11 @@ def same_switch_mac(mac, macs):
     return False
 
 
+def in_standby(device):
+    """True for a Powersoft amplifier that reports it is in standby."""
+    return (device.get("unica") or {}).get("standby") is True
+
+
 def unresolved(device):
     """True for a device that could not be named: one known only by its address or MAC, or by
     its manufacturer and address ("Netgear (10.249.0.53)", "Microchip Technology device").

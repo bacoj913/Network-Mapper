@@ -230,6 +230,13 @@ def _try_workspaces(app, win, report):
     report["details_by_page"] = seen
     if seen != [False, False, True, True] or win.details_pages:
         problems.append("Details on other pages: %s %s" % (seen, win.details_pages))
+    # An amplifier in standby: grayed out in the Devices table (and on the map and sidebar).
+    standby = [d for d in win.model["devices"] if topology.in_standby(d)]
+    report["standby"] = [d["name"] for d in standby]
+    for d in standby:
+        cells = win.devices_model.findItems(d["name"])
+        if cells and cells[0].foreground().color() != win.colors["faint"]:
+            problems.append("%s is in standby but not grayed out" % d["name"])
     win.use_workspace("Default")
     app.processEvents()
     return problems
