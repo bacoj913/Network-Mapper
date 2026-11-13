@@ -416,6 +416,58 @@ def parse_route_table(text):
     return found
 
 
+def parse_windows_ipconfig(text):
+    """{"routers": [...], "dhcp": [...]} from `ipconfig /all`: each adapter's Default Gateway
+    and DHCP Server (IPv4). A value can continue on the next lines (an IPv6 gateway first,
+    then the IPv4 one)."""
+    found = {"routers": [], "dhcp": []}
+    key = None
+    for line in text.splitlines():
+        labeled = re.match(r"^\s+(\S.*?)(?: \.)+ *: ?(.*)$", line)
+        if labeled:
+            name = labeled.group(1).lower()
+            key = "routers" if name.startswith("default gateway") else \
+                "dhcp" if name.startswith("dhcp server") else None
+            value = labeled.group(2)
+        elif key and line.startswith(" " * 8) and line.strip():
+            value = line.strip()  # (a continuation of the value above)
+        else:
+            key = None
+            continue
+        address = re.fullmatch(r"\s*(\d+\.\d+\.\d+\.\d+)\s*", value)
+        if key and address and address.group(1) != "0.0.0.0":
+            found[key].append(address.group(1))
+    return found
+
+
+def card_routers(cards):
+    """{"routers": [...], "dhcp": [...]}: the router and the DHCP server of each of these cards
+    (names), as the system has them from DHCP. A card's router is not the computer's default
+    gateway when the default route goes out another card (a show network's router)."""
+    found = {"routers": [], "dhcp": []}
+    if sys.platform == "darwin":
+        for card in cards:
+            for key, option in (("routers", "router"), ("dhcp", "server_identifier")):
+                value = run_command(["ipconfig", "getoption", card, option], timeout=3).strip()
+                if re.fullmatch(r"\d+\.\d+\.\d+\.\d+", value):
+                    found[key].append(value)
+    elif sys.platform == "win32":
+        found = parse_windows_ipconfig(run_command(["ipconfig", "/all"]))
+    else:
+        for card in cards:
+            text = run_command(["nmcli", "-t", "-f", "IP4.GATEWAY,DHCP4", "device", "show", card],
+                               timeout=3)
+            for line in text.splitlines():
+                address = re.search(r"(\d+\.\d+\.\d+\.\d+)\s*$", line)
+                if not address:
+                    continue
+                if line.startswith("IP4.GATEWAY"):
+                    found["routers"].append(address.group(1))
+                elif "dhcp_server_identifier" in line:
+                    found["dhcp"].append(address.group(1))
+    return {k: list(dict.fromkeys(v)) for k, v in found.items()}
+
+
 def default_gateways():
     """This computer's default gateways (its routers), IPv4."""
     if sys.platform.startswith("linux"):

@@ -880,9 +880,10 @@ def main(argv=None):
                         help="do not probe every address on the subnet for other devices")
     parser.add_argument("--json", metavar="FILE", help="scan once, write the map as JSON, and exit")
     parser.add_argument("--load", metavar="FILE", help="open a map saved as JSON")
-    parser.add_argument("--demo", nargs="?", const="show", metavar="pa|FILE",
+    parser.add_argument("--demo", nargs="?", const="show", metavar="pa|laptop|FILE",
                         help="open a simulated network: the show network; \"pa\", a full PA "
-                        "system; or a PA system described in a JSON file")
+                        "system; \"laptop\", a laptop on two cards; or a PA system described "
+                        "in a JSON file")
     # The macOS application's root scanner (see the module docstring).
     parser.add_argument("--helper", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--port", type=int, default=0, help=argparse.SUPPRESS)

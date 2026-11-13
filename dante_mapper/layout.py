@@ -378,13 +378,13 @@ def build(model, show_other=True, aspect=TARGET_ASPECT, moved=None, pa=False, ta
             if audio:
                 center = min(audio, key=lambda i: (i not in leader_hubs,
                                                    natural_key(by_id[i].data["name"])))
-        # The default gateway, when it is plugged into this switch: beside it when the switch
-        # is the clock leader's (in line with it), else at the top. (A router further down
-        # stays where it is: re-rooting every switch from its branch would stretch the map
-        # into a tall chain.)
-        gateway = next((other for other, *_ in adj[center]
-                        if _is_router(by_id[other]) and by_id[other].data.get("gateway")),
-                       None) if center != internet else None
+        # A router plugged into this switch (the default gateway first): beside it when the
+        # switch is the clock leader's (in line with it), else at the top. (A router further
+        # down stays where it is: re-rooting every switch from its branch would stretch the
+        # map into a tall chain.)
+        routers = [other for other, *_ in adj[center] if _is_router(by_id[other])]
+        routers.sort(key=lambda i: not by_id[i].data.get("gateway"))  # (the gateway first)
+        gateway = routers[0] if routers and center != internet else None
         if gateway is not None:
             if center in leader_hubs:
                 beside[center] = gateway

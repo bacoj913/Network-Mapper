@@ -237,6 +237,30 @@ def _try_workspaces(app, win, report):
         cells = win.devices_model.findItems(d["name"])
         if cells and cells[0].foreground().color() != win.colors["faint"]:
             problems.append("%s is in standby but not grayed out" % d["name"])
+    # Show IP Addresses (the map's button): every device by its address, then by name again.
+    win.act_addresses.setChecked(True)
+    app.processEvents()
+    rows = list(win.view.map.rows.values())
+    shown = [r.shown_name() for r in rows if r.device.get("ips")]
+    report["show_addresses"] = shown[:3]
+    if not shown or any(n not in r.device["ips"] for n, r in
+                        zip(shown, [r for r in rows if r.device.get("ips")])):
+        problems.append("Show IP Addresses: rows show %s" % shown[:5])
+    win.act_addresses.setChecked(False)
+    app.processEvents()
+    if any(r.shown_name() != r.device["name"] for r in win.view.map.rows.values()):
+        problems.append("Show IP Addresses off: rows still show addresses")
+    # A router on a switch port: its VLAN on its card, as a device row has.
+    router = next((h for h in win.view.map.hubs.values()
+                   if (h.hub.data.get("role") or "") == "Router" and h.hub.attached), None)
+    report["router_vlan"] = [t[0] for t in router.tags] if router else None
+    if router is not None:  # (the demo's VLAN 99 has no color: no tag, as on a row)
+        vlan = next(a.get("vlan") for a in router.hub.gear["attachments"] if a.get("vlan"))
+        colored = bool(((win.model.get("vlan_info") or {}).get(str(vlan)) or {}).get("color"))
+        if [t[0] for t in router.tags if t[0] != "CTL"] != ([str(vlan)] if colored else []) or \
+                (router.tags and router.tags[-1][0] == "CTL" and len(router.tags) > 1):
+            problems.append("%s: its card's tags are %s (VLAN %s)"
+                            % (router.title, report["router_vlan"], vlan))
     # Turn On, read back: the amplifier is shown on at once (no rescan of the network).
     for d in standby[:1]:
         win.amp_power_read(d["id"], False)
@@ -311,6 +335,10 @@ def _try_drag_switch(app, win, report):
     send(QMouseEvent.MouseButtonRelease, end, Qt.LeftButton, Qt.NoButton)
     app.processEvents()
     moved = win.moved()
+    report["cursor_after_drag"] = str(view.viewport().cursor().shape())
+    if view.viewport().cursor().shape() != Qt.ArrowCursor:
+        problems.append("After dragging %s, the map's cursor is %s, not the arrow"
+                        % (hub.data["name"], view.viewport().cursor().shape()))
     item = scene.hubs.get(hub.id)
     shift = (view.mapToScene(end) - view.mapToScene(start))
     report["drag_switch"] = [hub.data["name"], moved.get(hub.id)]

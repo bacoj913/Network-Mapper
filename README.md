@@ -118,6 +118,8 @@ cannot be found means the Python used is older than 3.10.
 cd Network-Mapper
 python3 -m pip install -r requirements.txt
 python3 -m dante_mapper --demo              # the app, on a made-up 96 kHz show network
+python3 -m dante_mapper --demo pa           # a made-up PA system (PA View)
+python3 -m dante_mapper --demo laptop       # a laptop on two cards, on one switch
 python3 -m dante_mapper                     # the app, scanning
 python3 -m dante_mapper --json map.json     # scan once and save the map, no window
 python3 -m dante_mapper --check-deps        # every package the app needs is installed
@@ -1306,7 +1308,7 @@ python3 -m dante_mapper [options]
 
 | Option | Description |
 |---|---|
-| `--demo` | Open a made-up network |
+| `--demo` | Open a made-up network: the show network; `pa`, a PA system; `laptop`, a laptop on two cards (Dante and management VLANs) with Dante Virtual Soundcard, a travel router and a Netgear M4250 |
 | `--load map.json` | Open a saved map |
 | `--json map.json` | Scan once, save the map, and exit (no window; Qt is not required) |
 | `--interface en7` | Scan only this network card (name or IP address). Default: every card |

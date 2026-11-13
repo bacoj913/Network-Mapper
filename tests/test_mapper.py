@@ -1310,9 +1310,9 @@ class EventLogTest(unittest.TestCase):
     def test_first_scan_lists_the_problems(self):
         """The first scan lists every device found and every problem."""
         entries = eventlog.changes(None, self.before)
-        self.assertTrue(entries[0]["text"].startswith("Scanned: 32 devices"))
+        self.assertTrue(entries[0]["text"].startswith("Scanned: 35 devices"))
         found = [e for e in entries if e["text"].startswith("Found")]
-        self.assertEqual(len(found), 30)  # every device but this computer
+        self.assertEqual(len(found), 33)  # every device but this computer
         self.assertIn("Found (Amplifier · 192.168.10.34)",
                       [e["text"] for e in found if e["source"] == "AMP-FILL"])
         self.assertIn("error", [e["severity"] for e in entries])
@@ -1337,6 +1337,12 @@ class EventLogTest(unittest.TestCase):
         self.assertEqual(eventlog.changes(self.before, after), [])
         self.assertTrue(eventlog.still_present({"name": "sw-49-c1-sw"}, after["devices"]))
         self.assertFalse(eventlog.still_present({"name": "OLD-AMP"}, after["devices"]))
+        # A new address (DHCP, a router moved): the same MAC is the same device.
+        moved = {"name": "GL-MT3000", "ips": ["192.168.8.1"], "macs": ["94:83:C4:81:30:42"]}
+        self.assertTrue(eventlog.still_present(moved, [{"name": "GL-MT3000", "ips": [
+            "10.248.0.1"], "macs": ["94:83:c4:81:30:42"]}]))
+        self.assertFalse(eventlog.still_present(dict(moved, name="X"), [{"name": "Y", "ips": [
+            "10.248.0.1"], "macs": ["94:83:c4:81:30:43"]}]))
 
     def test_scanner_warnings_once(self):
         """Each of the scanner's own warnings is logged once, not its progress lines."""

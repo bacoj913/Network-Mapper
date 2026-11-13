@@ -196,11 +196,14 @@ def scanner_entries(lines, seen, when=None):
 
 def still_present(old_device, devices):
     """Whether a device of an earlier map is in `devices` under another id: the same address
-    (a device renamed, or two entries for one switch merged), or, for an entry with no address
-    kept, its name as a device's name or DNS host name."""
+    (a device renamed, or two entries for one switch merged), the same MAC (a new address from
+    DHCP), or its name as a device's name or DNS host name."""
     ips = set(old_device.get("ips") or [])
-    if ips:
-        return any(ips & set(d.get("ips") or []) for d in devices)
+    if ips and any(ips & set(d.get("ips") or []) for d in devices):
+        return True
+    macs = {m.lower() for m in old_device.get("macs") or []}
+    if macs and any(macs & {m.lower() for m in d.get("macs") or []} for d in devices):
+        return True
     name = (old_device.get("name") or "").lower()
     return bool(name) and any(name in {(d.get("name") or "").lower(),
                                        (d.get("host") or "").lower(),

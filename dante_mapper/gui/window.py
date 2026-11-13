@@ -739,16 +739,19 @@ class MainWindow(QMainWindow):
         self.act_unresolved = a("Hide Unresolved Devices", self._audio_only, "Ctrl+Shift+U",
                                 checkable=True,
                                 checked=self.settings.value("hide_unresolved", False, type=bool))
-        # Hide Unresolved Devices: in the map's button group at the top right, before the zoom
+        # Every device on the map by its IP address instead of its name (its MAC without one).
+        self.act_addresses = a("Show IP Addresses", self._show_addresses, checkable=True,
+                               checked=self.settings.value("show_addresses", False, type=bool))
+        # Show IP Addresses: in the map's button group at the top right, before the zoom
         # buttons, with a divider between them.
         unresolved = QToolButton(self.view.buttons)
-        unresolved.setDefaultAction(self.act_unresolved)
+        unresolved.setDefaultAction(self.act_addresses)
         unresolved.setAutoRaise(True)
         unresolved.setFocusPolicy(Qt.NoFocus)
         unresolved.setFixedSize(26, 22)
         unresolved.setIconSize(QSize(16, 16))
-        unresolved.setToolTip("Hide Unresolved Devices: devices known only by their address "
-                              "(Ctrl/⌘ ⇧ U)")
+        unresolved.setToolTip("Show IP Addresses: each device by its address instead of its "
+                              "name")
         divider = QFrame(self.view.buttons)
         divider.setObjectName("zoomDivider")
         divider.setFixedSize(1, 16)
@@ -956,6 +959,7 @@ class MainWindow(QMainWindow):
         # What the map shows.
         m.addAction(self.act_audio)  # (ISP / WAN is in Settings → Map)
         m.addAction(self.act_unresolved)
+        m.addAction(self.act_addresses)
         for act in self.view_actions.values():  # Audio View, PA View, …: one at a time
             m.addAction(act)
         self.addAction(self.act_pa)  # (its shortcut switches between PA View and Audio View)
@@ -975,7 +979,8 @@ class MainWindow(QMainWindow):
         self.toolbar_slot = m.addSeparator()  # Show Toolbar goes here, once the toolbar exists
         # Dark Theme and Vibrant Colors are in Settings → Appearance (set once, not during a
         # show). Toolbar icons belong on the toolbar, not in the menu.
-        for act in (self.act_audio, self.act_pa, self.act_sidebar):
+        for act in (self.act_audio, self.act_pa, self.act_sidebar, self.act_unresolved,
+                    self.act_addresses):
             act.setIconVisibleInMenu(False)
         self.addAction(self.act_internet)  # its shortcut works without a menu item
         if sys.platform == "darwin":
@@ -1134,6 +1139,7 @@ class MainWindow(QMainWindow):
         self.act_flash.setIcon(icons.icon("flash", text))
         self.act_audio.setIcon(icons.icon("audio", text))
         self.act_unresolved.setIcon(icons.icon("unresolved", text))
+        self.act_addresses.setIcon(icons.icon("address", text))
         self.act_pa.setIcon(icons.icon("pa", text))
         self.act_internet.setVisible(self.view.map.gear_nodes)  # (not in the original style)
         self.act_sidebar.setIcon(icons.icon("sidebar", text))
@@ -1711,7 +1717,8 @@ class MainWindow(QMainWindow):
                                self.act_load.isChecked(),
                                self.act_cable.isChecked() and bool(self.prefs.get("beta")),
                                self.pings if self.act_ping.isChecked() else None,
-                               self.act_ports.isChecked(), self.act_vlans.isChecked())
+                               self.act_ports.isChecked(), self.act_vlans.isChecked(),
+                               self.act_addresses.isChecked())
             if self.path:  # the traced path remains highlighted through new traffic
                 scene.show_path(self.path)
 
@@ -2567,6 +2574,7 @@ class MainWindow(QMainWindow):
                     and not eventlog.still_present(d, model["devices"]):
                 self.offline[d["id"]] = {
                     "name": d["name"], "about": eventlog._about(d), "ips": d.get("ips") or [],
+                    "macs": d.get("macs") or [],
                     "since": model.get("generated") or time.time()}
                 changed = True
         if changed:
@@ -3136,6 +3144,14 @@ class MainWindow(QMainWindow):
                 % self.colors["muted"].name())
         return "ISP", "<table>%s</table>%s" % (body, note)
 
+    def _show_addresses(self, on):
+        """Show IP Addresses: each device on the map by its address instead of its name."""
+        self.settings.setValue("show_addresses", bool(on))
+        self._apply_overlays()
+        if self.prefs.get("card_width") == "fit" and self._fit_cards():
+            self._redraw()  # (cards as wide as the longest address)
+        self.view.map.update()
+
     def _audio_only(self, *_args):
         """Audio devices only: the map, the Devices table and Find show only audio devices."""
         self._redraw()
@@ -3528,6 +3544,7 @@ class MainWindow(QMainWindow):
             ("Model", esc(" ".join(x for x in (d.get("manufacturer"), d.get("model")) if x))),
             ("Host Name", esc(d.get("host") or "")),
             ("IP", esc(", ".join(d.get("ips") or []))),
+            ("DHCP Server", "Yes" if d.get("dhcp_server") else ""),
             ("MAC", esc(", ".join(d.get("macs") or []))),
             ("Switch Port", ports or ("Not found on a switch port" if self.model["switches"]
                                       else "No switches read")),

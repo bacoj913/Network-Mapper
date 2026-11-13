@@ -11,7 +11,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 
-from dante_mapper import cli, demo, engine, gear, topology  # noqa: E402
+from dante_mapper import cli, demo, engine, gear, netif, roles, topology  # noqa: E402
 
 
 def lldp_frame(name="SW-STAGE", port="gi1/0/12", address="192.168.10.99",
@@ -553,6 +553,62 @@ class LldpAndCdpTest(unittest.TestCase):
         self.assertFalse([i for i in model["issues"] if "192.168.0.239" in i["text"]])
 
 
+class CardRouterTest(unittest.TestCase):
+    """Each card's router and DHCP server: a show network's router is a router even when the
+    default route goes out another card."""
+
+    def test_windows_ipconfig(self):
+        text = """
+Ethernet adapter Show:
+
+   Connection-specific DNS Suffix  . : lan
+   IPv4 Address. . . . . . . . . . . : 10.248.0.40(Preferred)
+   Subnet Mask . . . . . . . . . . . : 255.255.0.0
+   Default Gateway . . . . . . . . . : fe80::1%12
+                                       10.248.0.2
+   DHCP Server . . . . . . . . . . . : 10.248.0.2
+   DNS Servers . . . . . . . . . . . : 10.248.0.2
+
+Ethernet adapter Office:
+
+   Default Gateway . . . . . . . . . : 192.168.1.1
+   DHCP Server . . . . . . . . . . . : 192.168.1.5
+   Lease Obtained. . . . . . . . . . : Friday, 13 November 2026 14:01:22
+"""
+        self.assertEqual(netif.parse_windows_ipconfig(text),
+                         {"routers": ["10.248.0.2", "192.168.1.1"],
+                          "dhcp": ["10.248.0.2", "192.168.1.5"]})
+
+    def test_card_router_is_a_router(self):
+        raw = demo.raw()
+        printer = next(ip for ip, mac in raw["arp"].items()
+                       if ip.startswith("192.168.1.") and ip not in raw["gateways"])
+        raw["gateways"] = raw["gateways"] + [printer]
+        raw["dhcp_servers"] = [printer]
+        model = topology.build(raw)
+        device = next(d for d in model["devices"] if printer in d["ips"])
+        self.assertEqual((device["role"], device["gateway"], device["dhcp_server"]),
+                         ("Router", True, True))
+
+    def test_gl_inet_is_a_router(self):
+        self.assertEqual(roles.classify({"manufacturer": "GL Technologies (Hong Kong)",
+                                         "ips": ["10.248.0.2"], "macs": ["94:83:c4:81:30:42"]}),
+                         "Router")
+
+
+class MilanAddressTest(unittest.TestCase):
+    """A Milan / AVB device (found over AVDECC, which carries no address) gets its address from
+    the ARP cache: one entry, not a second device at that address."""
+
+    def test_address_from_arp(self):
+        raw = demo.raw()
+        la12x = next(e for e in raw["avb"]["entities"] if e["entity_name"] == "LA12X-SIDEFILL")
+        ip = next(ip for ip, mac in raw["arp"].items() if mac == la12x["mac"])
+        model = topology.build(raw)
+        at_ip = [d for d in model["devices"] if ip in d["ips"]]
+        self.assertEqual([d["name"] for d in at_ip], ["LA12X-SIDEFILL"])
+
+
 class CommsDeviceTest(unittest.TestCase):
     """Comms View: Clear-Com / HME, RTS / Telex and Riedel devices, by maker, model or name."""
 
@@ -570,6 +626,26 @@ class CommsDeviceTest(unittest.TestCase):
                   {"manufacturer": "Green-GO"}, {"name": "PARTS-PC"}, {"name": "HMEX"},
                   {"manufacturer": "Powersoft", "name": "AMP-1"}):
             self.assertFalse(topology.comms_device(d), d)
+
+
+class LaptopDemoTest(unittest.TestCase):
+    """--demo laptop: what the app found on a real two-card job, all in one map."""
+
+    def test_laptop_demo(self):
+        model = topology.build(demo.raw_for("laptop"))
+        names = {d["name"]: d for d in model["devices"]}
+        self.assertEqual([s["name"] for s in model["switches"]], ["SW-SHOW"])  # one switch
+        dvs = names["LAPTOP"]  # on en5 (the card in its Dante ID), VLAN 30
+        self.assertEqual((dvs["ips"], dvs["attachments"][0]["vlan"]), (["10.30.0.50"], 30))
+        self.assertEqual(names["This computer (en6)"]["attachments"][0]["vlan"], 100)
+        router = names["GL-MT3000.lan"]
+        self.assertEqual((router["role"], router["gateway"], router["dhcp_server"]),
+                         ("Router", True, True))
+        self.assertEqual(names["AMP-1"]["sample_rate"], 96000)  # (no transmit channels)
+        self.assertTrue(names["AMP-1"]["unica"]["standby"])
+        self.assertTrue(topology.unresolved(names["Microchip Technology device"]))
+        self.assertEqual(names["Stage-iPhone"]["role"], "Phone / tablet")
+        self.assertEqual(model["issues"], [])  # (no OOB address error, no false VLAN warning)
 
 
 class DanteAddressesTest(unittest.TestCase):

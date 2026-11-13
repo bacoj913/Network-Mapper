@@ -77,10 +77,18 @@ class HubItem(QGraphicsItem):
             if not hub.devices and used == 0:
                 self.subtitle = data.get("ip", "")
         self.gm = bool(data.get("gptp_grandmaster"))
+        self.tags = []  # a router's VLAN on its switch port, and CTL: (text, color, filled)
+        self.show_vlan = True  # (View → Map Overlays → VLANs)
         # PA View: its color code {"tape": [colors], "side", "side_color", "text"}.
         self.pa = None
         self.setToolTip(self._tooltip(data))
         self.setAcceptHoverEvents(True)
+
+    def hoverMoveEvent(self, event):
+        """Over its title bar (which drags it): the open hand; elsewhere, the arrow."""
+        on_bar = event.pos().y() < self.rect.y() + L.HEAD_H
+        self.setCursor(Qt.OpenHandCursor if on_bar else Qt.ArrowCursor)
+        super().hoverMoveEvent(event)
 
     def _tooltip(self, data):
         """The node's tooltip: its name, then its kind and address, then its description,
@@ -202,6 +210,23 @@ class HubItem(QGraphicsItem):
             p.setPen(c["leader"] if theme.contrast(c["leader"], under) >= 2 else ink)
             p.drawText(QRectF(hr.right() - 26, hr.y() + 4, 18, 18), Qt.AlignCenter, "★")
             width -= 18
+        if self.tags and self.show_vlan:  # its VLAN (and CTL), at the right, as on a row
+            tag_font = QFont()
+            tag_font.setPixelSize(10)
+            tag_font.setBold(True)
+            right = hr.right() - 8 - (20 if self.gm else 0)
+            for text, color, filled in self.tags:
+                w = _tag_w(QFontMetrics(tag_font), text)
+                box = QRectF(round(right - w) + 0.5, round(hr.y() + 7) + 0.5, w - 1, 13)
+                p.setPen(QPen(color, 1))
+                p.setBrush(color if filled else Qt.NoBrush)
+                p.drawRoundedRect(box, 3, 3)
+                p.setFont(tag_font)
+                p.setPen((QColor("#ffffff") if color.lightness() < 140 else QColor("#000000"))
+                         if filled else color)
+                p.drawText(box, Qt.AlignCenter, text)
+                right -= w + 4
+                width -= w + 4
         # Two lines, spaced by the fonts' real heights (fonts differ between systems) and
         # centered in the header.
         f = QFont()
@@ -319,6 +344,14 @@ class RowItem(QGraphicsItem):
         self.setAcceptHoverEvents(True)
         self.setCursor(Qt.PointingHandCursor)
 
+    def shown_name(self):
+        """The name drawn on the row: the device's name, or with Show IP Addresses on, its
+        address (its MAC when it has no address)."""
+        d = self.device
+        if getattr(self, "show_address", False):
+            return (d.get("ips") or [None])[0] or (d.get("macs") or [None])[0] or d["name"]
+        return d["name"]
+
     def full_tip(self, extra=()):
         """The row's full tooltip: the device's details, any overlay numbers (`extra`) on
         one line, then the meaning of this row's marks and tags."""
@@ -369,7 +402,7 @@ class RowItem(QGraphicsItem):
         tag_font.setBold(True)
         tfm = QFontMetrics(tag_font)
         # The same pieces, in the same sizes and gaps, as paint() lays out.
-        width = 16 + fm.horizontalAdvance(d["name"]) + 6 + 8
+        width = 16 + fm.horizontalAdvance(self.shown_name()) + 6 + 8
         if self.port_text and self.show_port:
             width += fm.horizontalAdvance(self.port_text) + 8
         if self.cable:
@@ -508,7 +541,7 @@ class RowItem(QGraphicsItem):
         fixed += 12 if d.get("unica") else 0
         fixed += 14 if (d.get("clock") or {}).get("role") == "leader" else 0
         fixed += sum(_tag_w(tfm, t) + 4 for t, *_ in tags)
-        budget = r.width() - fixed - min(fm.horizontalAdvance(d["name"]), NAME_MIN)
+        budget = r.width() - fixed - min(fm.horizontalAdvance(self.shown_name()), NAME_MIN)
         numbers = []  # (text, color), port side first
         if self.traffic:
             numbers.append((rate_text(*self.traffic), c["faint"]))
@@ -600,7 +633,7 @@ class RowItem(QGraphicsItem):
         # Name.
         left = r.x() + 16
         p.setPen(c["text"])  # every name is readable; the gray stripe marks non-audio devices
-        name = fm.elidedText(d["name"], Qt.ElideRight, int(right - left - 4))
+        name = fm.elidedText(self.shown_name(), Qt.ElideRight, int(right - left - 4))
         label = (self.pa or {}).get("label")
         placeholder = not label and (self.pa or {}).get("placeholder")
         if not label and not placeholder:
@@ -735,6 +768,19 @@ class MapScene(QGraphicsScene):
             if pa is not None:
                 code = (pa.get("switches") or {}).get(hub.id)
                 item.pa = dict(code, style=pa.get("style") or "tape") if code else None
+            if hub.gear is not None:  # a router on a switch port: that port's VLAN, as a row's
+                switch_ids = {sw["id"] for sw in model.get("switches", [])}
+                a = next((a for a in hub.gear.get("attachments") or []
+                          if a.get("switch") in switch_ids), None)
+                vlan = (a or {}).get("vlan")
+                if vlan is not None:  # (as a row's: its VLAN when it has a color, and CTL)
+                    ink = theme.bar_colors(item._gear_color() or "switch", colors)[1]
+                    info = (model.get("vlan_info") or {}).get(str(vlan)) or {}
+                    tag = [(str(vlan), QColor(info["color"]), True)] \
+                        if QColor(info.get("color") or "").isValid() else []
+                    # (drawn from the right, as a row's: "4000 CTL", the VLAN first)
+                    control = CONTROL_VLAN.search(vlan_names.get((a["switch"], str(vlan)), ""))
+                    item.tags = ([("CTL", ink, False)] if control else []) + tag
             self.addItem(item)
             self.hubs[hub.id] = item
             for d, port in hub.devices:
@@ -880,14 +926,18 @@ class MapScene(QGraphicsScene):
         return "<br>".join(lines)
 
     def set_overlays(self, rates, traffic=True, load=True, cable=False, pings=None,
-                     ports=False, vlans=True):
+                     ports=False, vlans=True, addresses=False):
         """Apply Map Overlays to the map as drawn (without a new layout): each device's
         traffic, cable and ping time, and each switch link's traffic (in its label) and load (its
         color). `rates`: {switch id: {port: [in bit/s, out bit/s]}}, as the switches count
         them; `pings`: {device id: (text, level)}, or None with Ping Times off."""
+        for hub in getattr(self, "hubs", {}).values():
+            hub.show_vlan = vlans
+            hub.update()
         for row in self.rows.values():
             row.show_port = ports
             row.show_vlan = vlans  # (its VLAN tag and CTL: View → Map Overlays → VLANs)
+            row.show_address = addresses  # (Show IP Addresses: its address for its name)
             a = row.attachment or {}
             r = (rates.get(a.get("switch")) or {}).get(str(a.get("if")))
             row.traffic = (r[1], r[0]) if traffic and r else None  # out of the switch: downstream
@@ -997,6 +1047,7 @@ class MapView(QGraphicsView):
         super().__init__(self.map)
         self.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing)
         self.setDragMode(QGraphicsView.ScrollHandDrag)
+        self.viewport().setCursor(Qt.ArrowCursor)  # (the mode's open hand only while panning)
         self.setTransformationAnchor(QGraphicsView.NoAnchor)  # zoom_at() keeps the point
         self.setResizeAnchor(QGraphicsView.AnchorViewCenter)
         self.setViewportUpdateMode(QGraphicsView.SmartViewportUpdate)
@@ -1261,13 +1312,18 @@ class MapView(QGraphicsView):
         return None
 
     def mouseReleaseEvent(self, event):
+        """Finish a click or drag; then the arrow again (the drag mode puts back its open
+        hand)."""
+        self._release(event)
+        self.viewport().setCursor(Qt.ArrowCursor)
+
+    def _release(self, event):
         """Finish a click or drag: drop a dragged device on a node, or select what was clicked
         (a device, a node's title bar, or nothing)."""
         drag = getattr(self, "_dragging", None)
         moving = getattr(self, "_moving", None)
         self._dragging = self._moving = None
         self.setDragMode(QGraphicsView.ScrollHandDrag)
-        self.viewport().unsetCursor()
         if moving is not None and self._press is not None and \
                 (event.position() - self._press).manhattanLength() > 6:
             delta = self.mapToScene(event.position().toPoint()) - moving[2]

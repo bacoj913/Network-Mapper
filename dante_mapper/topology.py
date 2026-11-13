@@ -323,6 +323,11 @@ def scan(interface_ip=None, switches=(), duration=4.0, unica_user="powersoft",
            # another device.
            "own": [i.to_dict() for i in netif.interfaces()],
            "gateways": netif.default_gateways(), "secondary_interface": secondary}
+    # Each card's own router and DHCP server (a show network's router, when the default route
+    # goes out another card): routers too.
+    served = netif.card_routers([i.name for i in ifaces if i.name != "default"])
+    raw["gateways"] = list(dict.fromkeys(raw["gateways"] + served["routers"]))
+    raw["dhcp_servers"] = served["dhcp"]
     log("Scanning on %s" % (", ".join("%s (%s)" % (i.name, i.ip) for i in ifaces) or "the "
                             "default interface"))
     if (snmp_v3 or {}).get("user") and (snmp_v3 or {}).get("priv"):
@@ -1002,6 +1007,14 @@ def build(raw):
             continue
         mac = arp.get(ip) or (own[ip]["mac"] if ip in own else None)
         if mac and mac in by_mac:
+            known = by_mac[mac]
+            if not known.get("ips") and known["kind"] != "self":
+                # A device found without an address (a Milan / AVB device, over AVDECC): its
+                # address from the ARP cache (an LA12X answers at one, for its control).
+                known["ips"] = [ip]
+                by_ip[ip] = known
+                if ip in mdns_by_ip and not known.get("services"):
+                    known["services"] = mdns_by_ip[ip]["services"]
             continue
         if ip in own_elsewhere_ips or (mac and mac in own_elsewhere_macs):
             continue  # this computer, on a card not scanned
@@ -1580,6 +1593,7 @@ def build(raw):
                 device.get("gear_role")
             # The default gateway (the router for off-network traffic): noted beside its role.
             device["gateway"] = bool(set(device["ips"]) & set(raw.get("gateways") or []))
+            device["dhcp_server"] = bool(set(device["ips"]) & set(raw.get("dhcp_servers") or []))
             if device["role"] in roles.NETWORK_ROLES:
                 device["kind"] = "network"
 

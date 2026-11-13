@@ -47,7 +47,7 @@ class RegistryTest(unittest.TestCase):
         demo_model = topology.build(demo.raw())
         shown = [d["name"] for d in demo_model["devices"] if lighting.shows(d)
                  and d["kind"] not in ("network", "self")]
-        self.assertEqual(shown, ["LIGHTING-DESK"])
+        self.assertEqual(shown, ["LIGHTING-DESK", "LX-NODE-1"])
 
     def test_register_a_view(self):
         class Lighting(views.View):

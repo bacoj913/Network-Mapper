@@ -82,7 +82,7 @@ _SERVICES = [
 # (role, regular expression on the manufacturer's name from the MAC address)
 _MAKERS = [
     ("Wi-Fi access point", r"ruckus|aruba|meraki|cambium|engenius|eero|ubiquiti"),
-    ("Router", r"mikrotik|arris|technicolor|sagemcom|hitron|avm"),
+    ("Router", r"mikrotik|arris|technicolor|sagemcom|hitron|avm|gl technologies|gl\.inet"),
     ("NAS", r"synology|qnap"),
     ("Printer", r"brother|seiko epson|xerox|lexmark|kyocera|ricoh|canon"),
     ("Smart home", r"espressif|shelly|signify|philips lighting|tuya|ecobee|nest labs|"
