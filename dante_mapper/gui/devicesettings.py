@@ -44,7 +44,7 @@ class DeviceSettingsDialog(QDialog):
     read_done = Signal(dict)  # the device's current settings, from the reading thread
 
     def __init__(self, window, device):
-        super().__init__(window)
+        super().__init__(None)  # (a window of its own; `window` is the main window)
         self.window = window
         self.device = device
         self.ip = (device.get("ips") or [None])[0]

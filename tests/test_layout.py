@@ -444,6 +444,45 @@ class SwitchesPageTest(unittest.TestCase):
         self.assertIn("password ****", self.page.config_text.text())
 
 
+@unittest.skipUnless(HAVE_QT, "PySide6 not installed")
+class OwnWindowsTest(unittest.TestCase):
+    """Settings, Device Settings and Errors are windows of their own, not inside the main
+    window: no parent, Settings does not block the app, and all close with the main window."""
+
+    def test_windows_of_their_own(self):
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PySide6.QtCore import QSettings
+        from PySide6.QtWidgets import QApplication
+        from dante_mapper.gui import window
+        app = QApplication.instance() or QApplication([])
+        QSettings.setDefaultFormat(QSettings.IniFormat)
+        with tempfile.TemporaryDirectory() as tmp:
+            QSettings.setPath(QSettings.IniFormat, QSettings.UserScope, tmp)
+            win = window.MainWindow({"demo": True})
+            model = topology.build(demo.raw())
+            win.set_model(model)
+            win.edit_settings("Scan")
+            settings = win.settings_window
+            self.assertIsNone(settings.parent())
+            self.assertFalse(settings.isModal())
+            win.edit_settings("Beta")
+            self.assertIs(win.settings_window, settings)
+            self.assertEqual(settings.list.currentItem().text(), "Beta")
+            settings.reject()
+            self.assertIsNone(win.settings_window)
+            amp = next(d for d in model["devices"] if d["name"] == "AMP-SUB")
+            win.open_device_settings(amp["id"])
+            win.show_errors()
+            opened = [w for w in win.side_windows if w.isVisible()]
+            self.assertEqual(sorted(w.windowTitle() for w in opened),
+                             ["Device Settings: AMP-SUB", "Errors"])
+            self.assertTrue(all(w.parent() is None for w in opened))
+            win.close()
+            app.processEvents()
+            import shiboken6  # (Device Settings is deleted when it closes)
+            self.assertFalse([w for w in opened if shiboken6.isValid(w) and w.isVisible()])
+
+
 class PaSystemLayoutTest(unittest.TestCase):
     """PA View: FOH on top, stage right left and stage left right, the cross-stage
     rack beside the one feeding it, and devices listed again under their secondary switch."""

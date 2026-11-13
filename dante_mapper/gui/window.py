@@ -30,7 +30,7 @@ from PySide6.QtGui import (QAction, QActionGroup, QBrush, QColor, QDesktopServic
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QButtonGroup, QComboBox,
                                QDialog, QDockWidget, QFileDialog, QFrame, QGridLayout,
                                QHBoxLayout, QInputDialog, QLabel, QLineEdit, QMainWindow, QMenu,
-                               QMessageBox, QPlainTextEdit, QProgressBar, QProxyStyle,
+                               QMenuBar, QMessageBox, QPlainTextEdit, QProgressBar, QProxyStyle,
                                QPushButton, QSizePolicy, QStyle, QTabWidget, QTableView,
                                QTextBrowser, QToolBar, QToolButton, QVBoxLayout, QWidget)
 
@@ -506,6 +506,11 @@ class MainWindow(QMainWindow):
         self.sidebar.errorsInLog.connect(self.errors_in_log)
         self.sidebar.dismissOffline.connect(self.dismiss_offline)
         self.errors_window = None
+        # Windows of their own (Settings, Device Settings, Errors, Network Tools, …): not
+        # inside the main window, so they move on their own and can go behind it. Kept here so
+        # that they stay open, and closed with the main window.
+        self.side_windows = []
+        self.settings_window = None
         self.sidebar.groupMenu.connect(self._group_menu)
         self.sidebar.deviceMenu.connect(self._device_menu)
         self.group = None  # the quick-select group shown, or None for every device
@@ -784,8 +789,15 @@ class MainWindow(QMainWindow):
                             lambda: QDesktopServices.openUrl(QUrl(HELP_URL + "/issues")))
 
         # -- the menu bar --
+        # On a Mac, one menu bar for every window of the app (Settings, Device Settings, …
+        # are windows of their own): a menu bar without a parent, as Qt documents. Elsewhere,
+        # the main window's own.
+        if sys.platform == "darwin":
+            self.shared_menu_bar = QMenuBar(None)
+            bar = self.shared_menu_bar
+        else:
+            bar = self.menuBar()
         # File
-        bar = self.menuBar()
         m = bar.addMenu("&File")
         m.addAction(self.act_new_design)
         m.addAction(self.act_open)
@@ -1217,8 +1229,8 @@ class MainWindow(QMainWindow):
     def _tools_window(self):
         """The Network Tools results window, created the first time it is needed."""
         if self.tools_window is None:
-            self.tools_window = toolswindow.ToolsWindow(self)
-        return self.tools_window
+            self.tools_window = toolswindow.ToolsWindow(None)
+        return self.own_window(self.tools_window)
 
     def _tool_target(self, title):
         """(name, address) for a tool: the selected device or switch, otherwise an address
@@ -1787,15 +1799,9 @@ class MainWindow(QMainWindow):
         """Settings → General → Company Profile → Show Contents…: what the profile holds."""
         from . import profileview
         if self.company_data:
-            # On top of the window in front: from Settings (a modal dialog), a window on the
-            # main window would open behind it and could not be used.
-            parent = QApplication.activeModalWidget() or self
-            contents = profileview.ProfileContents(self.company_data, parent)
-            contents.setWindowModality(Qt.ApplicationModal)
+            contents = profileview.ProfileContents(self.company_data, None)
             contents.setAttribute(Qt.WA_DeleteOnClose)
-            contents.show()
-            contents.raise_()
-            contents.activateWindow()
+            self.own_window(contents)
 
     def open_profile_manager(self):
         """File → Company Profile Manager…: write and lock a company profile."""
@@ -3790,13 +3796,38 @@ class MainWindow(QMainWindow):
                  color_code=self.settings.value("color_code", "") or "")
         return p
 
+    def own_window(self, window):
+        """Show `window` (made without a parent) as a window of its own, closed with the main
+        window."""
+        if window not in self.side_windows:
+            self.side_windows.append(window)
+            window.destroyed.connect(lambda *_: self.side_windows.remove(window)
+                                     if window in self.side_windows else None)
+        window.show()
+        window.raise_()
+        window.activateWindow()
+        return window
+
     def edit_settings(self, page="General"):
-        """Open Settings on `page`; on OK, apply the values, and scan again if the scan
-        settings changed."""
+        """Open Settings (a window of its own) on `page`; on OK, apply the values, and scan
+        again if the scan settings changed."""
+        if self.settings_window is not None:  # already open: bring it forward on that page
+            self.settings_window.show_page(page)
+            self.own_window(self.settings_window)
+            return
         dialog = SettingsDialog(dict(self.options, **self.prefs_now()), self, page,
                                 list(WORKSPACES))
-        if dialog.exec() != QDialog.Accepted:
-            return
+        self.settings_window = dialog
+        dialog.accepted.connect(lambda: self._settings_ok(dialog))
+
+        def closed(*_):
+            self.settings_window = None
+            dialog.deleteLater()
+        dialog.finished.connect(closed)
+        self.own_window(dialog)
+
+    def _settings_ok(self, dialog):
+        """Settings → OK: apply the values, and scan again if the scan settings changed."""
         self.apply_prefs(dialog.values())
         chosen = dialog.options()
         if not self.prefs.get("beta"):
@@ -3829,7 +3860,7 @@ class MainWindow(QMainWindow):
         if not self.beta_on("bridge"):
             return
         if self.bridge_window is None:
-            self.bridge_window = bridgewindow.BridgeWindow(self)
+            self.bridge_window = bridgewindow.BridgeWindow(None)
             self.bridge_window.changed.connect(
                 lambda config: self.settings.setValue("bridge_config", json.dumps(config)))
             try:
@@ -3847,9 +3878,7 @@ class MainWindow(QMainWindow):
         self.bridge_window.set_network(self.model, self.beta_on("bridge"), {
             "ip": _main_ip(me) if me else None,
             "mac": (me.get("macs") or [None])[0] if me else None})
-        self.bridge_window.show()
-        self.bridge_window.raise_()
-        self.bridge_window.activateWindow()
+        self.own_window(self.bridge_window)
 
     def beta_on(self, feature):
         """Whether a Beta feature is on: Settings → Beta, and that feature's own checkbox there
@@ -3913,7 +3942,7 @@ class MainWindow(QMainWindow):
         from .devicesettings import DeviceSettingsDialog
         dialog = DeviceSettingsDialog(self, d)
         dialog.setAttribute(Qt.WA_DeleteOnClose)
-        dialog.show()
+        self.own_window(dialog)
 
     def device_settings_logged(self, severity, message):
         """A Device Settings change's result, in the Log and the status bar."""
@@ -4315,13 +4344,11 @@ class MainWindow(QMainWindow):
         """The Errors window: every problem in full, beside the map; it is updated with each
         scan."""
         if self.errors_window is None:
-            self.errors_window = errorswindow.ErrorsWindow(self)
+            self.errors_window = errorswindow.ErrorsWindow(None)
             self.errors_window.activated.connect(self._issue_clicked)
             self.errors_window.showInLog.connect(self.errors_in_log)
         self.errors_window.show_model(self._with_offline(self.model))
-        self.errors_window.show()
-        self.errors_window.raise_()
-        self.errors_window.activateWindow()
+        self.own_window(self.errors_window)
 
     def errors_in_log(self):
         """The Log, showing errors and warnings only."""
@@ -4330,13 +4357,14 @@ class MainWindow(QMainWindow):
 
     def show_log(self):
         """Scan → Scan Log: the scanner's own log of the last scan, in a window."""
-        dialog = QDialog(self)
+        dialog = QDialog(None)
         dialog.setWindowTitle("Scan Log")
         dialog.resize(700, 480)
         text = QPlainTextEdit("\n".join(getattr(self, "log", [])))
         text.setReadOnly(True)
         QVBoxLayout(dialog).addWidget(text)
-        dialog.exec()
+        dialog.setAttribute(Qt.WA_DeleteOnClose)
+        self.own_window(dialog)
 
     def show_log_file(self):
         """Help → Show Log File: the folder of the app's log (the scanner's lines and any crash,
@@ -4366,6 +4394,8 @@ class MainWindow(QMainWindow):
         self.settings.setValue("windowState", self.saveState(STATE_VERSION))
         if self.engine:
             self.engine.close()
+        for window in list(self.side_windows) + list(self.log_page.entry_windows):
+            window.close()  # (windows of their own close with it)
         super().closeEvent(event)
 
 

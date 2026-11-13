@@ -70,6 +70,7 @@ class LogPage(QWidget):
     def __init__(self, save_csv):
         """Build the empty page; `save_csv(entries)` saves entries to a file the user chooses."""
         super().__init__()
+        self.entry_windows = []  # open Log Entry windows (windows of their own)
         self.save_csv = save_csv  # function(entries): asks for a file (Excel or CSV), then saves
         self.entries = []
         self.model = QStandardItemModel(0, 4)
@@ -213,7 +214,7 @@ class LogPage(QWidget):
         if not e:
             return None
         device, switch = e.get("device"), e.get("switch")
-        dialog = QDialog(self)
+        dialog = QDialog(None)  # a window of its own, not inside the main window
         dialog.setWindowTitle("Log Entry")
         dialog.resize(520, 260)
         box = QVBoxLayout(dialog)
@@ -236,5 +237,11 @@ class LogPage(QWidget):
             show.clicked.connect(lambda: (dialog.accept(), self.activated.emit(device, switch)))
         buttons.rejected.connect(dialog.reject)
         box.addWidget(buttons)
-        dialog.open()
+        dialog.setAttribute(Qt.WA_DeleteOnClose)
+        self.entry_windows.append(dialog)  # (kept open; closed with the main window)
+        dialog.destroyed.connect(lambda *_: self.entry_windows.remove(dialog)
+                                 if dialog in self.entry_windows else None)
+        dialog.show()
+        dialog.raise_()
+        dialog.activateWindow()
         return dialog

@@ -119,8 +119,10 @@ class SettingsDialog(QDialog):
     """
 
     def __init__(self, prefs, parent=None, page="General", workspaces=()):
-        """Build every page from prefs (over the defaults), and open on the named page."""
-        super().__init__(parent)
+        """Build every page from prefs (over the defaults), and open on the named page.
+        `parent`: the main window; Settings is a window of its own, not inside it."""
+        super().__init__(None)
+        self.main_window = parent
         self.setWindowTitle("Settings")
         self.resize(800, 560)
         self.builtin_workspaces = list(workspaces)
@@ -536,7 +538,7 @@ class SettingsDialog(QDialog):
 
     def _known_devices(self):
         """The devices on the map that a login can be for: amplifiers, then switches."""
-        model = getattr(self.parent(), "model", None) or {}
+        model = getattr(self.main_window, "model", None) or {}
         amps = sorted(d["name"] for d in model.get("devices", [])
                       if (d.get("unica") or "Powersoft" in (d.get("manufacturer") or "")))
         switches = sorted(s["name"] for s in model.get("switches", []))
@@ -548,7 +550,7 @@ class SettingsDialog(QDialog):
         name, ok = QInputDialog.getItem(self, "Add Login", "Device (choose one, or enter a name "
                                         "or IP address):", names, 0, True)
         if ok and name.strip():
-            model = getattr(self.parent(), "model", None) or {}
+            model = getattr(self.main_window, "model", None) or {}
             switch = any(s["name"] == name for s in model.get("switches", []))
             self._add_login_row({"device": name.strip(), "kind": "snmp" if switch else
                                  "powersoft"})
@@ -752,7 +754,7 @@ class SettingsDialog(QDialog):
 
     def _main(self):
         """The main window if it is the parent (it keeps the saved workspaces), else None."""
-        return self.parent() if hasattr(self.parent(), "saved_workspaces") else None
+        return self.main_window if hasattr(self.main_window, "saved_workspaces") else None
 
     def _fill_workspaces(self, current):
         """Refill the Workspace list: the built-in ones, a separator, then yours; select current."""
