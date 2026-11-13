@@ -232,7 +232,8 @@ application idle until a card is chosen in the status bar.
   screen. The application's appearance (theme, colors, text size) is set in **Settings →
   Appearance**.
 - **Workspace**: your saved layouts. See [Workspaces](#workspaces).
-- **Help**: this page, Keyboard Shortcuts (a list of every shortcut), Report a Problem.
+- **Help**: this page, Keyboard Shortcuts (a list of every shortcut), Report a Bug… (saves a
+  report file, then opens an email with it attached and a GitHub issue).
 
 ### Common tasks
 

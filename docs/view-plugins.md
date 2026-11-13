@@ -1,8 +1,17 @@
 # View plugins
 
-A view is a way of looking at the same network for one department: **Audio View** (every device
-on its switch port) and **PA View** (the map laid out as a PA seen from FOH, in the color code)
-are built in; **Comms View** and **Lighting View** are planned. Each view is a plugin.
+A view is a way of looking at the same network for one department. Each view is a plugin. Four
+are built in:
+
+- **Audio View**: every device on its switch port.
+- **PA View**: the map laid out as a PA seen from FOH, in the color code (cable tape, amp
+  names, its own Settings page).
+- **Comms View**: intercom devices (Clear-Com / HME, RTS / Telex, Riedel) and the network
+  equipment. Ctrl+Shift+C.
+- **Lighting View**: lighting consoles, nodes and fixtures (ETC, MA Lighting, ChamSys,
+  Avolites, Luminex and other makers; grandMA, Eos, Hog, MagicQ; Art-Net, sACN, DMX; devices
+  named "LIGHTING" or "LX") and the network equipment. Smart home lights are not shown.
+  Ctrl+Shift+J.
 
 ## For users
 
@@ -24,17 +33,18 @@ from dante_mapper import views
 
 
 @views.register
-class LightingView(views.View):
-    key = "lighting"                 # fixed: saved settings refer to it
-    title = "Lighting View"          # its name in the menu (Title Case)
-    icon = "flash"                   # an icon name from gui/icons.py
-    about = "Lighting consoles, nodes and fixtures on the network"
+class VideoView(views.View):
+    key = "video"                    # fixed: saved settings refer to it
+    title = "Video View"             # its name in the menu (Title Case)
+    icon = "audio"                   # an icon name from gui/icons.py
+    about = "Video devices: NDI and Dante AV"
+    shortcut = None                  # a keyboard shortcut, or None
     workspace = {"status": True, "details": True, "page": "Network"}
 
     def shows(self, device):
         """Whether a device belongs on this view's map, Devices table and Find."""
-        return device.get("role") in ("Lighting console", "Lighting node") or \
-            device["kind"] == "network"
+        return "ndi" in (device.get("model") or "").lower() or \
+            device["kind"] in ("network", "self")
 ```
 
 | Attribute | Meaning |
@@ -45,16 +55,24 @@ class LightingView(views.View):
 | `about` | One sentence, for its tooltip |
 | `pa_layout` | True to lay the map out as a PA seen from FOH |
 | `workspace` | Its default workspace (as `WORKSPACES` in `gui/window.py`) |
+| `shortcut` | Its keyboard shortcut, or None |
 | `shows(device)` | Whether a device belongs in this view (default: every device) |
+
+A view can also add to the window (each hook does nothing unless the view defines it):
+
+| Hook | Meaning |
+|---|---|
+| `map_codes(window)` | What the map draws for this view (PA View: its color code), or None |
+| `device_menu(window, device, menu)` | Items in a device's right-click menu |
+| `details_rows(window, device)` | Rows in a device's Details: `[(label, HTML)]` |
+| `settings_title`, `settings_page(dialog, form)`, `settings_restore(dialog)`, `settings_values(dialog)` | Its own page in Settings |
+
+The built-in views are in `dante_mapper/views/`: `pa.py`, `comms.py` and `lighting.py`.
 
 Settings kept by the window: `view_mode` (the view shown) and `view_spaces` (each view's
 workspace as last left). Settings from before views were plugins (`pa_view` on) open PA View.
 
 ## Next steps
 
-- **Comms View** and **Lighting View**: decide with their departments which devices each shows
-  (the roles in `roles.py`), what its map should emphasize, and its default workspace.
-- A view's own overlays and Details: today a view chooses its devices, its layout and its
-  workspace; the overlays and the Details panel are shared.
 - Views from outside the application (a folder of plugin files): not planned until there is a
   need, since a plugin runs with the application's access to the network.

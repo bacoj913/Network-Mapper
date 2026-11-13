@@ -35,11 +35,12 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QButtonGroup, QC
                                QTextBrowser, QToolBar, QToolButton, QVBoxLayout, QWidget)
 
 from .. import views as view_modes
-from .. import (__version__, company, engine, eventlog, exports, layout as L, logins,
-                netif, nettools, offline, pinger, profilelock, report, roles, routes, topology, wan)
+from .. import (__version__, bugreport, company, engine, eventlog, exports,
+                layout as L, logins, netif, nettools, offline, pinger, profilelock, report, roles,
+                routes, topology, wan)
 from . import (bridgewindow, clockpage, connections, errorswindow, icons, logpage, mapview,
                keydialog, offlinedialogs, routing, settingsdialog, sidebar, switches, theme,
-               toolswindow)
+               tablefit, toolswindow)
 from .switches import paint_vlan
 from .settingsdialog import SettingsDialog
 from .widgets import Blinker, empty_model, issue_lines
@@ -171,11 +172,21 @@ class DetailsPanel(QWidget):
         box.addWidget(self.body, 1)
 
     def show_html(self, title, html, flash=False):
-        """Show `title` and its details (HTML); the Flash button only if `flash` is True."""
+        """Show `title` and its details (HTML); the Flash button only if `flash` is True. The
+        same item again (a rescan, a live update) keeps its scroll position and its note."""
+        same = title == self.title.text()
         self.title.setText(title)
-        self.body.setHtml(html)
         self.flash.setVisible(flash)
-        self.note.hide()
+        if same and html == getattr(self, "shown_html", None):
+            return
+        self.shown_html = html
+        bar = self.body.verticalScrollBar()
+        position = bar.value()
+        self.body.setHtml(html)
+        if same:
+            bar.setValue(position)
+        else:
+            self.note.hide()
 
     def show_note(self, text):
         """Show a short note under the title (a ping's result, "Sending…")."""
@@ -215,6 +226,9 @@ DEVICE_COLUMN_TIPS = {
     "VLAN Label": "The native VLAN's label (Settings → Switches → VLANs)",
     "Secondary": "Switch port on the secondary network",
 }
+REREAD_DELAY = 1.5  # seconds: after a change to a device, before it is read again
+POWER_CHECK_SECONDS = 15  # Turn On / Standby: how long to wait for the amplifier to change
+KNOWN_NAMES = 2000  # the device names remembered by MAC, for devices found later unnamed
 MAX_COLUMN = 180  # px: longer text is truncated, and shown in full in the cell's tooltip
 # Narrower for Status and Type, so the key columns (Name to Switch) fit on a laptop screen beside
 # the sidebar and Details, with macOS's wider font too.
@@ -282,6 +296,7 @@ class MainWindow(QMainWindow):
     interfacesFound = Signal(list)  # from the thread that lists the network cards
     flashDone = Signal(str)  # from the thread that sent the identify
     deviceSettingsDone = Signal(str, str)  # (severity, message), from a device change thread
+    ampPowerRead = Signal(str, bool)  # (device id, in standby), read back after a change
     pingDone = Signal(str, str, bool)  # name, result, reached (from the ping's thread)
     toolDone = Signal(str, object, bool)  # title, result lines, ok (Network Tools' threads)
     routeDone = Signal(bool, str)  # from the thread that sent a routing change
@@ -361,6 +376,7 @@ class MainWindow(QMainWindow):
         self.engineReady.connect(self._engine_ready)
         self.flashDone.connect(self._flash_done)
         self.deviceSettingsDone.connect(self.device_settings_logged)
+        self.ampPowerRead.connect(self.amp_power_read)
         self.pingDone.connect(self._ping_done)
         self.toolDone.connect(self._tool_done)
         self.routeDone.connect(self._route_done)
@@ -433,6 +449,9 @@ class MainWindow(QMainWindow):
         self.devices_proxy.setFilterCaseSensitivity(Qt.CaseInsensitive)
         self.devices_proxy.setFilterKeyColumn(-1)
         self.devices_table = self._table(self.devices_proxy)
+        # A long model or type must not push the other columns away.
+        self.devices_table.fitter.caps = lambda column: COLUMN_CAPS.get(
+            self.devices_model.headerData(column, Qt.Horizontal), MAX_COLUMN)
         self.devices_table.clicked.connect(self._device_row_clicked)
         self.devices_table.doubleClicked.connect(self._device_row_double_clicked)
         self.devices_table.setContextMenuPolicy(Qt.CustomContextMenu)
@@ -535,6 +554,10 @@ class MainWindow(QMainWindow):
         self.addDockWidget(Qt.RightDockWidgetArea, dock)
         self.details_dock = dock
         self.details_user_hidden = False  # the user closed the panel (View → Details, Map Only)
+        # The pages other than Network show the panel only if the user added it there.
+        added = self.settings.value("detailsPages") or []
+        self.details_pages = {added} if isinstance(added, str) else set(added)
+        self.map_details = True  # the panel was shown when the Network page was left
         self.details_popup = None
         self.resizeDocks([self.status_dock, self.details_dock], [260, 340], Qt.Horizontal)
 
@@ -602,9 +625,9 @@ class MainWindow(QMainWindow):
         table.setAlternatingRowColors(True)
         table.verticalHeader().hide()
         table.verticalHeader().setDefaultSectionSize(24)
-        table.horizontalHeader().setStretchLastSection(True)
         table.setShowGrid(False)
         table.setWordWrap(False)
+        tablefit.fit(table)
         return table
 
     def _action(self, text, slot, shortcut=None, checkable=False, checked=False):
@@ -829,8 +852,7 @@ class MainWindow(QMainWindow):
                           lambda: QDesktopServices.openUrl(QUrl(HELP_URL)),
                           QKeySequence.HelpContents)
         self.act_keys = a("Keyboard Shortcuts", self.show_shortcuts)
-        self.act_report = a("Report a Problem…",
-                            lambda: QDesktopServices.openUrl(QUrl(HELP_URL + "/issues")))
+        self.act_report = a("Report a Bug…", self.report_bug)
 
         # -- the menu bar --
         # On a Mac, one menu bar for every window of the app (Settings, Device Settings, …
@@ -1017,6 +1039,11 @@ class MainWindow(QMainWindow):
                 self.view_box.setFocusPolicy(Qt.NoFocus)
                 for mode in view_modes.views():
                     self.view_box.addItem(mode.title, mode.key)
+                # As wide as its longest name ("Lighting View"), whichever is shown: the text,
+                # the style's padding and the arrow (the size Qt gives leaves out the padding).
+                metrics = self.view_box.fontMetrics()
+                self.view_box.setMinimumWidth(max(metrics.horizontalAdvance(m.title)
+                                                  for m in view_modes.views()) + 48)
                 self.view_box.setCurrentIndex(self.view_box.findData(self.view_mode))
                 self.view_box.activated.connect(
                     lambda i: self.set_view(self.view_box.itemData(i)))
@@ -1980,6 +2007,8 @@ class MainWindow(QMainWindow):
                 item.setData(natural_key(v), SORT_ROLE)
                 if v:
                     item.setToolTip(v)  # in full, if the column truncates it
+                if topology.in_standby(d):  # an amplifier in standby: grayed out
+                    item.setForeground(self.colors["faint"])
                 row.append(item)
             row[columns.index("IP")].setToolTip(", ".join(d.get("ips") or []))
             if a.get("vlan") is not None:  # the VLAN's color and usage
@@ -2019,11 +2048,6 @@ class MainWindow(QMainWindow):
             if sev:  # the Status light flashes, in step with all the others (see _blink_rows)
                 self.blinking_rows.append((row, theme.STATUS[sev]))
             m.appendRow(row)
-        self.devices_table.resizeColumnsToContents()
-        for column in range(m.columnCount()):  # a long model or type must not push others away
-            cap = COLUMN_CAPS.get(m.horizontalHeaderItem(column).text(), MAX_COLUMN)
-            if self.devices_table.columnWidth(column) > cap:
-                self.devices_table.setColumnWidth(column, cap)
         # A new scan: the selected device remains selected.
         if self.selected and self.selected[0] == "device":
             for row in range(self.devices_proxy.rowCount()):
@@ -2093,7 +2117,10 @@ class MainWindow(QMainWindow):
             self.act_clear_path.setEnabled(False)
             self._apply_overlays()
         self.selected = (kind, item_id) if kind else None
-        if kind and self.details_user_hidden:
+        page = self._page()
+        if page != "Network":
+            pass  # (the panel stays as the user set it for this page)
+        elif kind and self.details_user_hidden:
             self._details_popout()  # the user closed the panel: a separate window instead
         elif kind and not self.details_dock.isVisible():
             self.details_dock.show()  # an item is selected: show its details
@@ -2129,7 +2156,15 @@ class MainWindow(QMainWindow):
     def _details_by_user(self, shown):
         """View → Details: the user shows or closes the panel. While it is closed, the
         selection is shown in a small window instead; when it is shown again, the Details
-        content returns to the panel."""
+        content returns to the panel. On another page, it adds the panel to that page or
+        removes it."""
+        if self._page() != "Network":
+            self.details_pages = (self.details_pages | {self._page()}) if shown else \
+                (self.details_pages - {self._page()})
+            self.settings.setValue("detailsPages", sorted(self.details_pages))
+            if shown and self.details_dock.widget() is not self.details:
+                self.details_dock.setWidget(self.details)
+            return
         self.details_user_hidden = not shown
         if shown:
             if self.details_dock.widget() is not self.details:
@@ -2242,11 +2277,14 @@ class MainWindow(QMainWindow):
                    "on": on}
 
         def work():
-            """On a background thread: send the change, then report back through routeDone."""
+            """On a background thread: send the change, then report back through routeDone;
+            then read the receiving device again, to show what it actually did."""
             try:
                 self.routeDone.emit(True, self.engine.route(request))
             except Exception as err:  # network errors, a helper process that has exited
                 self.routeDone.emit(False, "%s: %s" % (action["text"], err))
+                return
+            self.reread_device(rx, wait=False)
 
         threading.Thread(target=work, daemon=True).start()
 
@@ -2425,13 +2463,17 @@ class MainWindow(QMainWindow):
 
         def work():
             """On a background thread: send each change in turn, reporting each one."""
+            changed = []
             for rx, rx_channel, tx, tx_channel, on in todo:
                 request = {"rx": rx, "rx_channel": rx_channel, "tx": tx,
                            "tx_channel": tx_channel, "on": on}
                 try:
                     self.routeDone.emit(True, self.engine.route(request))
+                    changed.append(rx)
                 except Exception as err:  # one failure must not stop the rest
                     self.routeDone.emit(False, "%s %s: %s" % (rx, rx_channel, err))
+            for rx in dict.fromkeys(changed):  # each receiving device, read again
+                self.reread_device(rx, wait=False)
 
         threading.Thread(target=work, daemon=True).start()
 
@@ -2674,6 +2716,7 @@ class MainWindow(QMainWindow):
                                          usage=vlan_info.get(str(vid), {}).get("usage", ""))
                                for vid, v in (s.get("vlans") or {}).items()})
                 for s in model.get("switches", [])], vlan_info=vlan_info)
+        model = self._remembered(model)
         labels = self.labels()
         placements = self.placements()
         if placements:
@@ -2699,6 +2742,40 @@ class MainWindow(QMainWindow):
         model["flows"] = [dict(f, tx_name=names.get(f["tx"], f["tx_name"]),
                                rx_name=names.get(f["rx"], f["rx_name"])) for f in model["flows"]]
         return model
+
+    def _remembered(self, model):
+        """The model with each device found without a name ("Microchip Technology device":
+        known only from a switch's MAC table, or not answering for its name) named as in an
+        earlier scan, by its MAC (remembered_name: True). The names found are remembered."""
+        try:
+            known = json.loads(self.settings.value("known_names") or "{}")
+        except (TypeError, ValueError):
+            known = {}
+        before = dict(known)
+        devices = []
+        for d in model["devices"]:
+            macs = [m.lower() for m in d.get("macs") or []]
+            if d.get("kind") == "self" or not macs:
+                devices.append(d)
+            elif topology.unresolved(d):
+                name = next((known[m] for m in macs if m in known), None)
+                devices.append(dict(d, name=name, remembered_name=True) if name else d)
+            else:
+                for mac in macs:
+                    if known.get(mac) != d["name"]:
+                        known.pop(mac, None)
+                        known[mac] = d["name"]
+                devices.append(d)
+        if known != before:
+            if len(known) > KNOWN_NAMES:  # (the most recent kept)
+                known = dict(list(known.items())[-KNOWN_NAMES:])
+            self.settings.setValue("known_names", json.dumps(known))
+        names = {d["id"]: d["name"] for d in devices if d.get("remembered_name")}
+        if not names:
+            return model
+        return dict(model, devices=devices, flows=[
+            dict(f, tx_name=names.get(f["tx"], f["tx_name"]),
+                 rx_name=names.get(f["rx"], f["rx_name"])) for f in model["flows"]])
 
     def vlan_info(self):
         """{VLAN number as text: {"label", "color", "usage"}}: Settings → Switches → VLANs
@@ -3247,9 +3324,29 @@ class MainWindow(QMainWindow):
         self.search_field.setFocus()
         self.search_field.selectAll()
 
+    def _page(self):
+        """The name of the page shown."""
+        return PAGES[self.tabs.currentIndex()] if hasattr(self, "tabs") else "Network"
+
     def _page_changed(self, index):
-        """A page was shown: the segmented control follows, and the search field searches the
-        page."""
+        """A page was shown: the segmented control follows, the search field searches the
+        page, and the Details panel is shown as set for the page (on the pages other than
+        Network, only if the user added it there)."""
+        page = PAGES[index]
+        last = getattr(self, "last_page", "Network")
+        self.last_page = page
+        if hasattr(self, "details_dock") and page != last:
+            if last == "Network":
+                self.map_details = self.details_dock.isVisible()
+            if page == "Network":
+                self.details_dock.setVisible(self.map_details)
+            else:
+                if self.details_dock.widget() is not self.details and \
+                        page in self.details_pages:
+                    self.details_dock.setWidget(self.details)
+                self.details_dock.setVisible(page in self.details_pages)
+                if self.details_popup is not None:
+                    self.details_popup.hide()
         if hasattr(self, "page_buttons"):
             self.page_buttons[index].setChecked(True)
             self.search_field.setPlaceholderText(PLACEHOLDERS[PAGES[index]])
@@ -3425,6 +3522,8 @@ class MainWindow(QMainWindow):
         # Row labels in Title Case, like the Devices table's column headers.
         rows = [
             ("Original Name", esc(d["original_name"]) if d.get("original_name") else ""),
+            ("Name", "From an earlier scan (not named in this one)"
+             if d.get("remembered_name") else ""),
             ("Type", esc(roles.role_text(d))),
             ("Model", esc(" ".join(x for x in (d.get("manufacturer"), d.get("model")) if x))),
             ("Host Name", esc(d.get("host") or "")),
@@ -3846,21 +3945,65 @@ class MainWindow(QMainWindow):
             user, password = logins.credentials(resolved, "powersoft", ip,
                                                 options.get("unica_user") or "powersoft",
                                                 options.get("unica_password") or "powersoft")
-            jobs.append((d["name"], ip, user, password))
+            jobs.append((d["id"], d["name"], ip, user, password))
         self.mode_label.setText("Sending: %s…" % what)
 
         def run():
             from .. import unica
-            for name, ip, user, password in jobs:
+            for device_id, name, ip, user, password in jobs:
                 try:
                     unica.set_standby(ip, not on, user, password)
-                    standby = unica.read_standby(ip, user, password)
-                    state = "standby" if standby else "on"
-                    severity = "info" if standby == (not on) else "warning"
-                    self.deviceSettingsDone.emit(severity, "%s: %s (%s)" % (name, state, ip))
+                    # Read it again until it reports the change (an amplifier takes a few
+                    # seconds), so the map shows what it actually did.
+                    deadline = time.monotonic() + POWER_CHECK_SECONDS
+                    while True:
+                        standby = unica.read_standby(ip, user, password)
+                        if standby == (not on) or time.monotonic() > deadline:
+                            break
+                        time.sleep(1.0)
+                    self.ampPowerRead.emit(device_id, standby)
+                    if standby == (not on):
+                        self.deviceSettingsDone.emit("info", "%s: %s (%s)" % (
+                            name, "in standby" if standby else "on", ip))
+                    else:
+                        self.deviceSettingsDone.emit("warning", "%s: still %s after %d s (%s)"
+                                                     % (name, "in standby" if standby else "on",
+                                                        POWER_CHECK_SECONDS, ip))
                 except Exception as err:  # HTTP, TLS, login and JSON errors
                     self.deviceSettingsDone.emit("error", "%s: %s" % (name, err))
         threading.Thread(target=run, daemon=True).start()
+
+    def reread_device(self, device_id, wait=True):
+        """Read a device again after the app changed one of its settings (routing, Device
+        Settings), so the map shows what it actually did, not what was asked. `wait`: on a
+        thread of its own (else on the calling thread, which is not the window's)."""
+        engine = self.engine
+        if not engine or self.offline_mode or not hasattr(engine, "reread"):
+            return
+
+        def work():
+            time.sleep(REREAD_DELAY)  # (the device applies the change first)
+            try:
+                engine.reread(device_id)
+            except Exception as err:  # rereading only confirms: the change was sent
+                self.deviceSettingsDone.emit("warning", "Could not read %s again: %s"
+                                             % (device_id, err))
+        if wait:
+            threading.Thread(target=work, daemon=True).start()
+        else:
+            work()
+
+    def amp_power_read(self, device_id, standby):
+        """An amplifier's power state, read back after Turn On or Standby: shown at once on
+        the map and in the tables (no rescan of the whole network)."""
+        changed = False
+        for model in (self.raw_model, self.model):
+            for d in (model or {}).get("devices", []):
+                if d["id"] == device_id and d.get("unica") is not None:
+                    d["unica"] = dict(d["unica"], standby=standby)
+                    changed = True
+        if changed and self.raw_model:
+            self.set_model(self.raw_model)
 
     def open_device_settings(self, device_id):
         """Device Settings…: a Dante device's name, channel names, audio, clock and network
@@ -4054,7 +4197,12 @@ class MainWindow(QMainWindow):
                 pass
         self.status_dock.setVisible(space.get("status", True))
         self.details_dock.setVisible(space.get("details", True))
-        self._details_by_user(space.get("details", True))
+        self.map_details = space.get("details", True)
+        self.last_page = self._page()
+        if self.last_page == "Network":
+            self._details_by_user(space.get("details", True))
+        else:
+            self.details_user_hidden = not space.get("details", True)
         for dock in (self.status_dock, self.details_dock):
             dock.setFloating(False)
         page = space.get("page", 0)  # a page's name (older workspaces: its number)
@@ -4092,6 +4240,7 @@ class MainWindow(QMainWindow):
         if self.model:
             self._redraw()
             self._fill_devices()
+            self._fill_issues()  # (the sidebar's devices follow the view too)
 
     def _view_spaces(self):
         """{view key: its workspace as last left}."""
@@ -4333,6 +4482,96 @@ class MainWindow(QMainWindow):
         QVBoxLayout(dialog).addWidget(text)
         dialog.setAttribute(Qt.WA_DeleteOnClose)
         self.own_window(dialog)
+
+    def report_bug(self):
+        """Help → Report a Bug…: describe the problem, save the report file, then open an
+        email with it attached and a GitHub issue (as chosen)."""
+        from .bugdialog import BugDialog
+        dialog = BugDialog(self.settings.value("bug_send_to") or "",
+                           self.settings.value("bug_email") not in (False, "false"),
+                           self.settings.value("bug_issue") not in (False, "false"))
+        if not dialog.exec():
+            return
+        values = dialog.values()
+        self.settings.setValue("bug_send_to", values["send_to"])
+        self.settings.setValue("bug_email", values["email"])
+        self.settings.setValue("bug_issue", values["issue"])
+        start = os.path.join(os.path.expanduser("~/Desktop") if os.path.isdir(
+            os.path.expanduser("~/Desktop")) else os.path.expanduser("~"),
+            bugreport.default_name())
+        path, _ = QFileDialog.getSaveFileName(None, "Save Bug Report", start,
+                                              "Bug reports (*.zip)")
+        if not path:
+            return
+        if not path.lower().endswith(".zip"):
+            path += ".zip"
+        try:
+            self.write_bug_report(path, values["description"], values["include_map"])
+        except OSError as e:
+            QMessageBox.warning(None, "Report a Bug", "The report could not be saved: %s" % e)
+            return
+        self.mode_label.setText("Bug report saved: %s" % path)
+        if values["issue"]:
+            QDesktopServices.openUrl(QUrl(bugreport.issue_url(HELP_URL, values["description"],
+                                                              __version__)))
+        if values["email"]:
+            self._email_bug_report(path, values)
+        elif not values["issue"]:
+            self._reveal(path)
+
+    def write_bug_report(self, path, description="", include_map=False):
+        """Save the bug report file (see bugreport). Returns the names of the files in it."""
+        from .. import cli
+        settings = {}
+        for key in self.settings.allKeys():
+            if key in ("geometry", "windowState", "event_log") or key.startswith("bug_"):
+                continue
+            value = self.settings.value(key)
+            if isinstance(value, (str, int, float, bool, list, dict)) or value is None:
+                settings[key] = value
+        settings["prefs"] = dict(self.prefs)
+        secrets = bugreport.secret_values(settings)
+        text = bugreport.report_text(
+            description, __version__, cards=[i.to_dict() for i in self.interfaces],
+            errors=self.sidebar.problem_texts(), scan_log=getattr(self, "log", []),
+            settings=settings)
+        events = eventlog.to_csv(self.log_page.entries) if self.log_page.entries else ""
+        return bugreport.write_zip(path, text, cli.log_path(), events,
+                                   self.model if include_map and self.model else None,
+                                   secrets)
+
+    def _email_bug_report(self, path, values):
+        """A new email with the report attached, in the system's mail program; if it cannot
+        take the file, an email without it and the file shown in its folder."""
+        subject = bugreport.subject(values["description"])
+        body = bugreport.email_body(values["description"], __version__)
+        result = []
+        worker = threading.Thread(target=lambda: result.append(bugreport.email_with_file(
+            path, values["send_to"], subject, body)), daemon=True)
+        worker.start()
+        waited = [0]
+
+        def check():
+            waited[0] += 1
+            if not result and waited[0] < 300:  # (up to 150 s: the mail program may ask)
+                QTimer.singleShot(500, check)
+            elif not (result and result[0]):
+                QDesktopServices.openUrl(QUrl(bugreport.mailto_url(
+                    values["send_to"], subject,
+                    bugreport.email_body(values["description"], __version__, path))))
+                self._reveal(path)
+        QTimer.singleShot(500, check)
+
+    def _reveal(self, path):
+        """Show the file in its folder (selected, on a Mac)."""
+        import subprocess
+        try:
+            if sys.platform == "darwin":
+                subprocess.Popen(["open", "-R", path], **netif.hidden())
+                return
+        except OSError:
+            pass
+        QDesktopServices.openUrl(QUrl.fromLocalFile(os.path.dirname(path)))
 
     def show_log_file(self):
         """Help → Show Log File: the folder of the app's log (the scanner's lines and any crash,

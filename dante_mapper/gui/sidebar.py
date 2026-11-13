@@ -12,11 +12,11 @@ Sidebar or the toolbar's sidebar button hides the whole sidebar.
 import json
 
 from PySide6.QtCore import QSettings, Qt, Signal
-from PySide6.QtGui import QBrush, QColor, QFont
+from PySide6.QtGui import QBrush, QColor, QFont, QPalette
 from PySide6.QtWidgets import QAbstractItemView, QMenu, QTreeWidget, QTreeWidgetItem
 
 from . import theme
-from .. import roles
+from .. import roles, topology
 from ..layout import natural_key
 from .widgets import Blinker, issue_lines
 
@@ -181,6 +181,9 @@ class Sidebar(QTreeWidget):
                 about = "  ·  ".join(x for x in (
                     d["name"], roles.display(d.get("role")), ", ".join(d.get("ips") or []))
                     if x)
+                if topology.in_standby(d):  # an amplifier in standby: grayed out
+                    item.setForeground(0, self.palette().color(QPalette.PlaceholderText))
+                    about += "  ·  In standby"
                 mine = self.issues.get(d["id"])
                 item.setToolTip(0, about + ("<br>" + issue_lines(mine) if mine else ""))
                 item.setData(0, KIND_ROLE, "device")

@@ -19,13 +19,13 @@ import os
 
 from PySide6.QtCore import QSize, Qt
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QFormLayout, QFrame,
-                               QHBoxLayout, QHeaderView, QLabel, QLineEdit, QListWidget,
+                               QHBoxLayout, QLabel, QLineEdit, QListWidget,
                                QMainWindow, QMessageBox, QPlainTextEdit, QPushButton,
                                QScrollArea, QStackedWidget, QTableWidget, QTableWidgetItem,
                                QVBoxLayout, QWidget)
 
 from .. import colorcode, company, logins as logins_module, profilelock, usm
-from . import keydialog, switches as switches_page
+from . import keydialog, switches as switches_page, tablefit
 from .colorpage import ColorCodePage
 from .settingsdialog import _combo, _heading, _note
 
@@ -53,7 +53,7 @@ def _table(columns, height=160):
     table = QTableWidget(0, len(columns))
     table.setHorizontalHeaderLabels(list(columns))
     table.verticalHeader().hide()
-    table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
+    tablefit.fit(table)
     table.setMinimumHeight(height)
     return table
 
@@ -189,8 +189,6 @@ class ManagerWindow(QMainWindow):
                               "colors: for a format with no cable number, for example brown, "
                               "red."))
         self.shapes = _table(SHAPE_COLUMNS)
-        self.shapes.horizontalHeader().setSectionResizeMode(S_SPARE,
-                                                            QHeaderView.ResizeToContents)
         form.addRow("Name Formats", self.shapes)
         form.addRow("", _buttons(("Add Format", lambda: self._add_shape({})),
                                  ("Remove", lambda: self._remove(self.shapes)),
@@ -282,7 +280,6 @@ class ManagerWindow(QMainWindow):
         form.addRow("Powersoft Password", self.ps_password)
         form.addRow(_heading("Per-Device Logins"))
         self.logins = _table(LOGIN_COLUMNS)
-        self.logins.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeToContents)
         form.addRow(self.logins)
         form.addRow("", _buttons(("Add Login", lambda: self._add_login({})),
                                  ("Remove", lambda: self._remove(self.logins))))

@@ -9,13 +9,13 @@ import html
 import json
 
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtWidgets import (QComboBox, QDialog, QFormLayout, QHBoxLayout, QHeaderView,
+from PySide6.QtWidgets import (QComboBox, QDialog, QFormLayout, QHBoxLayout,
                                QLabel, QLineEdit, QPushButton, QSpinBox, QTableWidget,
                                QTableWidgetItem, QTabWidget, QTextBrowser, QVBoxLayout, QWidget)
 
 from .. import bridge as B
 from ..bridge import aes67, milan
-from . import theme
+from . import tablefit, theme
 
 # Each readiness state's mark in the checklist, and the color (theme.STATUS) it is drawn in.
 MARKS = {"ok": ("●", "ok"), "warning": ("●", "warning"), "blocked": ("✕", "error"),
@@ -71,7 +71,7 @@ class BridgeWindow(QDialog):
         self.channels = QTableWidget(0, 3)
         self.channels.setHorizontalHeaderLabels(["Channel", "From", "To"])
         self.channels.verticalHeader().hide()
-        self.channels.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
+        tablefit.fit(self.channels)
         self.channels.setEditTriggers(QTableWidget.NoEditTriggers)
         self.announce = QTextBrowser()
         self.tabs = QTabWidget()

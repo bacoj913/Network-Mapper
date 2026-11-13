@@ -206,8 +206,45 @@ def _try_workspaces(app, win, report):
     app.processEvents()
     report["workspace"] = [W.PAGES[win.tabs.currentIndex()], win.status_dock.isVisible(),
                            win.details_dock.isVisible()]
-    if report["workspace"] != ["Switches", True, True]:
+    # (Details: on a page other than Network, only if the user added it there)
+    if report["workspace"] != ["Switches", True, "Switches" in win.details_pages]:
         problems.append("saved workspace came back as %s" % report["workspace"])
+    # Details on the other pages: closed unless added there (View → Details), page by page.
+    toggle = win.details_dock.toggleViewAction()
+    win.details_pages = set()
+    win.tabs.setCurrentIndex(W.PAGES.index("Devices"))
+    win.select("device", device["id"])
+    app.processEvents()
+    seen = [win.details_dock.isVisible()]
+    toggle.trigger()  # added to Devices
+    win.tabs.setCurrentIndex(W.PAGES.index("Clock"))
+    app.processEvents()
+    seen.append(win.details_dock.isVisible())
+    win.tabs.setCurrentIndex(W.PAGES.index("Devices"))
+    app.processEvents()
+    seen.append(win.details_dock.isVisible())
+    toggle.trigger()  # removed again
+    win.tabs.setCurrentIndex(0)
+    app.processEvents()
+    seen.append(win.details_dock.isVisible())
+    report["details_by_page"] = seen
+    if seen != [False, False, True, True] or win.details_pages:
+        problems.append("Details on other pages: %s %s" % (seen, win.details_pages))
+    # An amplifier in standby: grayed out in the Devices table (and on the map and sidebar).
+    standby = [d for d in win.model["devices"] if topology.in_standby(d)]
+    report["standby"] = [d["name"] for d in standby]
+    for d in standby:
+        cells = win.devices_model.findItems(d["name"])
+        if cells and cells[0].foreground().color() != win.colors["faint"]:
+            problems.append("%s is in standby but not grayed out" % d["name"])
+    # Turn On, read back: the amplifier is shown on at once (no rescan of the network).
+    for d in standby[:1]:
+        win.amp_power_read(d["id"], False)
+        again = next(x for x in win.model["devices"] if x["id"] == d["id"])
+        report["power_read_back"] = [d["name"], again["unica"].get("standby")]
+        if topology.in_standby(again):
+            problems.append("%s: turned on, but still shown in standby" % d["name"])
+        win.amp_power_read(d["id"], True)  # (back as the demo has it)
     win.use_workspace("Default")
     app.processEvents()
     return problems
@@ -246,7 +283,9 @@ def _try_drag_switch(app, win, report):
     win.tabs.setCurrentIndex(0)
     app.processEvents()
     view, scene = win.view, win.view.map
-    hub = next(h for h in scene.layout.hubs if h.parent is not None and h.devices)
+    # (a switch under its parent, reached by a drop from its rail: not one beside it)
+    hub = next(h for h in scene.layout.hubs if h.parent is not None and h.devices and
+               h not in h.parent.left + h.parent.right)
     item = scene.hubs[hub.id]
     before = item.rect.topLeft()
     rows_before = {d["id"]: scene.rows[d["id"]].rect.topLeft() for d, _ in hub.devices}
@@ -812,6 +851,54 @@ def _try_report(app, win, report):
         problems.append("Network Report: %d bytes, %s" % (len(data), data[:8]))
     shutil.copy(path, os.path.join(os.path.dirname(win.selftest_png), "network-report.pdf")) \
         if getattr(win, "selftest_png", None) else None
+    return problems
+
+
+def _try_bug_report(app, win, report):
+    """Help → Report a Bug…: the report file holds its parts, and no password or community
+    from Settings."""
+    import zipfile
+    problems = []
+    if win.act_report.text() != "Report a Bug…":
+        problems.append("Help menu: %s, not Report a Bug…" % win.act_report.text())
+    win.settings.setValue("pref_read_community", "selftest-secret")
+    path = os.path.join(tempfile.mkdtemp(), "bug.zip")
+    names = win.write_bug_report(path, "Self-test description", include_map=True)
+    with zipfile.ZipFile(path) as z:
+        everything = b"".join(z.read(n) for n in z.namelist())
+        text = z.read("report.txt").decode()
+    win.settings.remove("pref_read_community")
+    report["bug_report"] = names
+    if "report.txt" not in names or "map.json" not in names:
+        problems.append("bug report: %s" % names)
+    if b"selftest-secret" in everything:
+        problems.append("bug report: a community from Settings is in it")
+    for part in ("Self-test description", "Errors", "Scan Log", "Network Cards"):
+        if part not in text:
+            problems.append("bug report: no %s" % part)
+    if "map.json" in win.write_bug_report(path):
+        problems.append("bug report: the map is in it without being asked for")
+    return problems
+
+
+def _try_remembered_name(app, win, report):
+    """A device found later without a name (only in a switch's MAC table) keeps the name it
+    had in an earlier scan."""
+    problems = []
+    named = next((d for d in win.raw_model["devices"] if d["kind"] == "other" and d["macs"]
+                  and not topology.unresolved(d)), None)
+    if not named:
+        return ["remembered name: no named device in the demo"]
+    win._remembered(win.raw_model)  # (an earlier scan: its name is remembered)
+    later = copy.deepcopy(win.raw_model)
+    for d in later["devices"]:
+        if d["id"] == named["id"]:
+            d.update(name="%s device" % (d.get("manufacturer") or "Microchip Technology"),
+                     manufacturer=d.get("manufacturer") or "Microchip Technology", ips=[])
+    again = next(d for d in win._remembered(later)["devices"] if d["id"] == named["id"])
+    report["remembered_name"] = [named["name"], again["name"]]
+    if again["name"] != named["name"] or not again.get("remembered_name"):
+        problems.append("remembered name: %s came back as %s" % (named["name"], again["name"]))
     return problems
 
 
@@ -1663,6 +1750,8 @@ def run(app, options, png):
         problems += _try_drag_switch(app, win, report)
         win.selftest_png = png
         problems += _try_report(app, win, report)
+        problems += _try_bug_report(app, win, report)
+        problems += _try_remembered_name(app, win, report)
         problems += _try_internet(app, win, report, png)
         problems += _try_live_events(app, win, report)
         problems += _try_offline(app, win, report, png)

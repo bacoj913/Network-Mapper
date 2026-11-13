@@ -717,6 +717,19 @@ def build(raw):
             serials[info["serial"]] = info
 
     # Devices -----------------------------------------------------------------------------
+    heard = set(raw.get("heartbeat") or [])  # the addresses Dante heartbeats came from
+    # (Heartbeats from this computer's own addresses come back over its loopback: the address
+    # they seem to come from does not tell which card Dante Virtual Soundcard uses.)
+    own_ips = {i["ip"] for i in raw.get("interfaces") or [] if i.get("ip")}
+    own_card_ips = {}  # this computer's card MAC -> its addresses
+    for i in raw.get("interfaces") or []:
+        if i.get("mac") and i.get("ip"):
+            own_card_ips.setdefault(i["mac"].lower(), []).append(i["ip"])
+    # Each address's MAC: from the ARP cache, and this computer's own cards (not in the ARP
+    # cache: Dante Virtual Soundcard on this computer answers at one of them).
+    mac_of = dict(arp)
+    mac_of.update({i["ip"]: i["mac"].lower() for i in raw.get("interfaces") or []
+                   if i.get("ip") and i.get("mac")})
     devices = []
     by_name = {}
     used_ids = set()
@@ -731,25 +744,30 @@ def build(raw):
         txt = {}
         for service in ("chan", "dbc", "cmc", "arc"):
             txt.update(d["services"].get(service, {}).get("txt", {}))
-        macs = []
         cmc_mac = mac_from_dante_id(d["services"].get("cmc", {}).get("txt", {}).get("id"))
-        if cmc_mac:
-            macs.append(cmc_mac)
-        for ip in d["ips"]:
-            mac = arp.get(ip)
+        ips = dante_addresses(d["ips"], cmc_mac, mac_of, heard - own_ips, nets)
+        if cmc_mac in own_card_ips:  # Dante Virtual Soundcard on this computer, on that card
+            ips = own_card_ips[cmc_mac]  # (its name answers at whichever card mDNS used)
+        macs = [cmc_mac] if cmc_mac else []
+        for ip in ips:
+            mac = mac_of.get(ip)
             if mac and mac not in macs:
                 macs.append(mac)
+        if dante_id_elsewhere(cmc_mac, [mac_of[ip] for ip in ips if mac_of.get(ip)],
+                              txt.get("model")):
+            macs.remove(cmc_mac)  # (not its card: not its switch port nor its VLAN)
         device = {
             "id": device_id,
             "name": name,
             "host": d["host"],
-            "ips": d["ips"],
+            "ips": ips,
             "macs": macs,
             "manufacturer": txt.get("mf"),
             "model": txt.get("model"),
-            "sample_rate": int(txt["rate"]) if txt.get("rate", "").isdigit() else None,
+            "sample_rate": int(txt["rate"]) if txt.get("rate", "").isdigit() else
+            arc_info.get("sample_rate"),
             "latency_ms": (int(txt["latency_ns"]) / 1e6
-                           if txt.get("latency_ns", "").isdigit() else None),
+                           if txt.get("latency_ns", "").isdigit() else arc_info.get("latency_ms")),
             "tx_count": arc_info.get("tx_count"),
             "rx_count": arc_info.get("rx_count"),
             "tx_channels": _tx_channels(d.get("tx_channels", []), arc_info.get("tx_count")),
@@ -1084,6 +1102,9 @@ def build(raw):
         if device and device["kind"] in ("other", "network"):
             device["web"] = info
     me = next((d for d in devices if d["kind"] == "self"), None)
+    card_macs = {i.get("name"): (i.get("mac") or "").lower()
+                 for i in raw.get("interfaces") or [] if i.get("name")}
+    read_addresses = set()  # addresses a switch read over SNMP or SSH announced
     heard_on = {}  # card -> the map id of the switch heard on it
     for card, heard in sorted((raw.get("neighbors") or {}).items()):  # LLDP / CDP
         addresses = heard.get("addresses") or ([heard["address"]] if heard.get("address")
@@ -1110,8 +1131,13 @@ def build(raw):
         chassis = heard.get("chassis_mac")
         if any(a in switch_ips for a in addresses) or same_switch_mac(chassis, read_macs) or \
                 (heard.get("name") or "").lower() in read_names or \
-                (heard.get("hostname") or "").lower() in read_names:
-            continue  # read over SNMP or SSH: already on the map as a managed switch
+                (heard.get("hostname") or "").lower() in read_names or \
+                heard_from_read_switch(card_macs.get(card), heard, raw.get("switches") or []):
+            # Read over SNMP or SSH: already on the map as a managed switch. The addresses it
+            # announced are its own (its OOB port's too).
+            read_addresses.update(list(heard.get("addresses") or []) + [heard.get("address")] +
+                                  list(heard.get("cdp_addresses") or []))
+            continue
         device = gear_device(ip, chassis, name, model=model)
         if device is None:
             continue
@@ -1236,6 +1262,13 @@ def build(raw):
                        % (few(names), rate, common))
 
     # Switches and links ------------------------------------------------------------------
+    # An answer at an address a read switch announced, from a MAC in the switch's own block
+    # (its OOB port): the switch itself, not a device of its own.
+    read_addresses.discard(None)
+    devices[:] = [d for d in devices if not (
+        d["kind"] in ("other", "network") and d.get("ips") and
+        set(d["ips"]) <= read_addresses and
+        all(same_switch_mac(m, read_macs) for m in d.get("macs") or []))]
     switches = []
     for s in raw.get("switches", []):
         switches.append({
@@ -1260,6 +1293,8 @@ def build(raw):
     for host, error in raw.get("switch_errors", {}).items():
         if host in gear.FACTORY_ADDRESSES and host not in shown_ips:
             continue  # a factory default address not in use (Netgear's OOB port)
+        if host in read_addresses:
+            continue  # another address of a switch read at its management address
         _issue(issues, "warning", "Switch %s did not answer SNMP: %s" % (host, error))
     for sw in switches:
         _check_health(sw, issues)
@@ -1694,6 +1729,83 @@ def comms_device(device):
     return bool(re.search(r"\bbosch\b", text, re.I) and RTS_PRODUCTS.search(text))
 
 
+LIGHTING_MAKERS = re.compile(
+    r"electronic theatre controls|\betc\b|ma lighting|chamsys|avolites|high end systems|"
+    r"pathway connectivity|luminex|obsidian control|elation|\brobe\b|martin professional|"
+    r"clay ?paky|\bglp\b|german light products|ayrton|vari-?lite|chauvet|dmxking|swisson|"
+    r"doug fleenor|elc lighting|enttec|lumenradio|city theatrical|strand lighting|zero ?88|"
+    r"color kinetics|robert juliat|\bcast software\b", re.I)
+LIGHTING_PRODUCTS = re.compile(
+    r"\bgrand ?ma\d?\b|\bdot2\b|\beos\b|\bgio\b|\bion ?xe?\b|\bhog ?\d\b|magicq|"
+    r"\bart-?net\b|\bsacn\b|\bdmx\b|\blighting\b|\blx\b", re.I)
+HOME_LIGHTING = re.compile(r"signify|philips lighting|\bhue\b|lifx|nanoleaf", re.I)
+
+
+def lighting_device(device):
+    """True for lighting control: a console, a node or a fixture (ETC, MA Lighting, ChamSys,
+    Avolites, Pathway, Luminex, …), one whose model names a lighting product or protocol
+    (grandMA, Eos, Hog 4, MagicQ, Art-Net, sACN, DMX), or one named for lighting ("LIGHTING-DESK",
+    "LX NODE 1"). Smart home lights (Philips Hue and the like) are not."""
+    fields = ("manufacturer", "model", "name", "original_name", "descr", "subtitle")
+    text = " ".join(str(device.get(k) or "") for k in fields)
+    if HOME_LIGHTING.search(text):
+        return False
+    return bool(LIGHTING_MAKERS.search(text) or LIGHTING_PRODUCTS.search(text))
+
+
+def dante_addresses(ips, dante_mac, arp, heard, nets):
+    """A Dante device's own addresses among those its mDNS host name has. A computer running
+    Dante Virtual Soundcard answers for its name with every card's address (its management
+    card too): only the Dante card's count, the one its heartbeats come from (else the one
+    whose MAC is in its Dante ID), with the address on the secondary Dante network when it is
+    redundant; that card's address first. With nothing to tell them apart, every address."""
+    # (The heartbeats' address first: Dante Virtual Soundcard's ID can name another card.)
+    dante = [ip for ip in ips if ip in heard] or \
+        [ip for ip in ips if dante_mac and arp.get(ip) == dante_mac]
+    if not dante or len(dante) == len(ips):
+        return list(ips)
+    dante.sort(key=lambda ip: not (dante_mac and arp.get(ip) == dante_mac))
+    return dante + [ip for ip in ips if ip not in dante and nets.of(ip) == "secondary"]
+
+
+SOFTWARE_DANTE = re.compile(r"virtual soundcard|dante via|\bdvs\b", re.I)
+
+
+def dante_id_elsewhere(dante_mac, address_macs, model):
+    """Whether the MAC in a Dante device's ID belongs to another card than the one it answers
+    at: true for Dante Virtual Soundcard and Dante Via on another computer, answering at a
+    card other than the one in their ID. A hardware device's ID is its Dante card's MAC. (On
+    this computer, the card in the ID is the one it uses: see build.)"""
+    if not dante_mac or not address_macs or dante_mac in address_macs:
+        return False
+    return bool(SOFTWARE_DANTE.search(model or ""))
+
+
+def _port_number(text):
+    """The port's number from its name ("Port 11", "g11", "1/0/11", "11"), or None."""
+    found = re.findall(r"\d+", str(text or ""))
+    return int(found[-1]) if found else None
+
+
+def heard_from_read_switch(card_mac, heard, switches):
+    """Whether an LLDP / CDP record heard on a card is from a switch read over SNMP or SSH:
+    neither crosses a switch, so a card hears only the switch it is plugged into. That switch
+    has the card's MAC in its MAC table on the port the record names. (A Netgear M4250's CDP
+    alone, heard on a second card, carries only its hostname and OOB address.)"""
+    want = _port_number(heard.get("port")) or _port_number(heard.get("port_descr"))
+    if not card_mac or want is None:
+        return False
+    for s in switches:
+        index = (s.get("fdb") or {}).get(card_mac)
+        if index is None:
+            continue
+        port = (s.get("ports") or {}).get(str(index)) or {}
+        if want in {_port_number(port.get("name")), _port_number(port.get("ifname")),
+                    _port_number(index)}:
+            return True
+    return False
+
+
 def same_switch_mac(mac, macs):
     """Whether `mac` is one of a switch's `macs` or in the same block: a switch's MACs are
     consecutive (its chassis, each port, its VLAN interfaces: …:2e, …:30, …:31), so one within
@@ -1712,6 +1824,11 @@ def same_switch_mac(mac, macs):
             except ValueError:
                 continue
     return False
+
+
+def in_standby(device):
+    """True for a Powersoft amplifier that reports it is in standby."""
+    return (device.get("unica") or {}).get("standby") is True
 
 
 def unresolved(device):

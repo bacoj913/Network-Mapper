@@ -167,6 +167,27 @@ def across_points(start, top, side):
     return [start, (out_x, start[1]), (out_x, rail_y), (top[0], rail_y), top]
 
 
+def _link_text(child):
+    """The label of the link up to `child`: its ports and speed ("Port 8  ·  1 Gb/s")."""
+    ends = [child.downlink.get("port") if child.downlink else None,
+            child.uplink.get("port") if child.uplink else None]
+    text = " ↔ ".join(str(p) for p in ends if p)
+    speed = child.link.get("speed") if child.link else None
+    if speed:
+        text = (text + "  ·  " if text else "") + speed_text(speed)
+    return text
+
+
+def in_line_points(start, end):
+    """The link to a hub beside another, in line with it (the default gateway beside the clock
+    leader's switch): straight across between their headers' sides, with a bend half way if
+    one was moved out of line."""
+    if abs(start[1] - end[1]) < 0.5:
+        return [start, end]
+    middle = (start[0] + end[0]) / 2
+    return [start, (middle, start[1]), (middle, end[1]), end]
+
+
 def _is_foh(hub):
     """Whether a switch is at FOH or in the drive rack (from its name): the root of the tree."""
     from . import colorcode
@@ -330,6 +351,7 @@ def build(model, show_other=True, aspect=TARGET_ASPECT, moved=None, pa=False, ta
                    if (d.get("clock") or {}).get("role") == "leader"
                    for a in d["attachments"][:1]}
     roots, seen = [], set()
+    beside = {}  # the clock leader's switch -> the default gateway, drawn in line with it
     for hub in sorted(switches, key=lambda h: natural_key(h.data["name"])):
         if hub.id in seen:
             continue
@@ -356,6 +378,18 @@ def build(model, show_other=True, aspect=TARGET_ASPECT, moved=None, pa=False, ta
             if audio:
                 center = min(audio, key=lambda i: (i not in leader_hubs,
                                                    natural_key(by_id[i].data["name"])))
+        # The default gateway, when it is plugged into this switch: beside it when the switch
+        # is the clock leader's (in line with it), else at the top. (A router further down
+        # stays where it is: re-rooting every switch from its branch would stretch the map
+        # into a tall chain.)
+        gateway = next((other for other, *_ in adj[center]
+                        if _is_router(by_id[other]) and by_id[other].data.get("gateway")),
+                       None) if center != internet else None
+        if gateway is not None:
+            if center in leader_hubs:
+                beside[center] = gateway
+            else:
+                center = gateway
         # The Internet node (View → Internet) goes at the top when its router is the root
         # in any case: a network map reads from the Internet down. A router connected to a switch
         # further down (a venue's office network on an access port) keeps the Internet node
@@ -399,6 +433,12 @@ def build(model, show_other=True, aspect=TARGET_ASPECT, moved=None, pa=False, ta
                 else:
                     keep.append(child)
             hub.children = sorted(keep, key=lambda c: PA_SIDES[_pa_side(c)[0]])
+    for hub_id, router_id in beside.items():  # (the default gateway, beside its switch)
+        hub, router = by_id[hub_id], by_id[router_id]
+        if router in hub.children:
+            hub.children.remove(router)
+            hub.right.append(router)
+            router.in_line = True  # (its link straight across from the switch's side)
 
     def node_h(hub):
         """A switch card's height: header plus a row per device."""
@@ -468,6 +508,19 @@ def build(model, show_other=True, aspect=TARGET_ASPECT, moved=None, pa=False, ta
             on_left = child in hub.left
             side = -1 if on_left else 1
             start = (hub.rect.x if on_left else hub.rect.right, y + HEAD_H / 2)
+            if getattr(child, "in_line", False):
+                end = (child.rect.right if on_left else child.rect.x,
+                       child.rect.y + HEAD_H / 2)
+                out.lines.append({"kind": "link", "in_line": True,
+                                  "points": in_line_points(start, end),
+                                  "link": child.link, "parent": hub.id, "child": child.id})
+                text = _link_text(child)
+                if text:
+                    out.labels.append({"text": text, "x": min(start[0], end[0]) + 7,
+                                       "y": start[1] - 9,
+                                       "max_width": abs(end[0] - start[0]) - 14,
+                                       "kind": "link", "child": child.id, "link": child.link})
+                continue
             drop = child.rect.x + DROP_X
             out.lines.append({"kind": "link", "across": True, "side": side,
                               "points": across_points(start, (drop, child.rect.y), side),
@@ -632,6 +685,10 @@ def route(lines, shift):
             continue
         top, child = shift.get(line.get("parent"), (0, 0)), shift.get(line.get("child"), (0, 0))
         (x0, y0), (x1, y1) = line["points"][0], line["points"][-1]
+        if line.get("in_line"):  # beside, in line: straight across between the headers
+            a, b = (x0 + top[0], y0 + top[1]), (x1 + child[0], y1 + child[1])
+            out.append(dict(line, points=in_line_points(a, b)))
+            continue
         if line.get("across"):  # a cross-stage link: from the side, along a rail, down
             a, b = (x0 + top[0], y0 + top[1]), (x1 + child[0], y1 + child[1])
             out.append(dict(line, points=across_points(a, b, line.get("side", 1))))

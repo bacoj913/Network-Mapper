@@ -10,7 +10,7 @@ from PySide6.QtGui import (QBrush, QColor, QFont, QFontMetrics, QLinearGradient,
 from PySide6.QtWidgets import (QFrame, QGraphicsItem, QGraphicsScene, QGraphicsSimpleTextItem,
                                QGraphicsView, QHBoxLayout, QToolButton)
 
-from .. import layout as L, roles
+from .. import layout as L, roles, topology
 from . import theme
 from .widgets import Blinker, issue_lines
 
@@ -450,8 +450,8 @@ class RowItem(QGraphicsItem):
         d = self.device
         r = self.rect
         lod = option.levelOfDetailFromTransform(p.worldTransform())
-        if d.get("missing"):  # PA System: expected on this network, but not found on it
-            p.setOpacity(0.45)
+        if d.get("missing") or topology.in_standby(d):
+            p.setOpacity(0.45)  # grayed out: expected but not found (PA View), or in standby
         if self.severity in ("error", "warning") and self.state != "selected":
             p.fillRect(r.adjusted(1, 0, -1, 0), self._flash())  # the whole row flashes
         if self.state == "selected":

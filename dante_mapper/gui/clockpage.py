@@ -213,7 +213,6 @@ class ClockPage(QWidget):
             elif media == "Locked":
                 row[6].setForeground(QColor(theme.STATUS["ok"]))
             self.table_model.appendRow(row)
-        self.table.resizeColumnsToContents()
 
     def set_filter(self, text):
         """The search field: show only the devices whose names contain the text."""

@@ -151,6 +151,10 @@ class LocalEngine:
         self._seen = None  # the same map object, changed: the window reloads it
         return message
 
+    def reread(self, device_id):
+        """Read one device again now (after a change to it). Returns what changed."""
+        return self.state.reread(device_id)
+
     def close(self):
         """Nothing to stop: the scanner ends with this process."""
         pass
@@ -229,6 +233,10 @@ class HelperEngine:
                 raise ValueError("routing failed (%s)" % err.code) from None
             raise ValueError(reply.get("message", "routing failed")) from None
         return reply["message"]
+
+    def reread(self, device_id):
+        """Ask the helper to read one device again now. Returns what changed."""
+        return self._call("reread", {"device": device_id}, timeout=10).get("changed") or []
 
     def close(self):
         """Tell the helper to quit (harmless if it has already stopped)."""

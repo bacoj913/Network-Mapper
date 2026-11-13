@@ -24,6 +24,31 @@ class RegistryTest(unittest.TestCase):
         self.assertTrue(views.get("pa").pa_layout)
         self.assertEqual(views.get("no-such-view").key, "audio")  # (an unknown key: Audio View)
 
+    def test_lighting_view(self):
+        """Lighting View: lighting control (by maker, product, protocol or name) and the
+        network equipment, not audio devices or smart home lights."""
+        lighting = views.get("lighting")
+        self.assertEqual(lighting.key, "lighting")
+        for d in ({"manufacturer": "Electronic Theatre Controls", "kind": "other"},
+                  {"model": "grandMA3 light", "kind": "other"},
+                  {"manufacturer": "Luminex", "model": "GigaCore 16Xt", "kind": "other"},
+                  {"name": "LIGHTING-DESK", "kind": "other"},
+                  {"name": "LX NODE 1", "kind": "other"},
+                  {"model": "Art-Net node", "kind": "other"},
+                  {"name": "SW-FOH", "kind": "network"}):
+            self.assertTrue(lighting.shows(d), d)
+        for d in ({"manufacturer": "Signify", "model": "Hue Bridge", "kind": "other"},
+                  {"name": "Philips lighting hub", "kind": "other"},
+                  {"manufacturer": "Powersoft", "name": "AMP-1", "kind": "amplifier"},
+                  {"manufacturer": "Clear-Com", "kind": "other"},
+                  {"name": "ROBERT-PC", "kind": "other"},
+                  {"name": "etcetera", "kind": "other"}):
+            self.assertFalse(lighting.shows(d), d)
+        demo_model = topology.build(demo.raw())
+        shown = [d["name"] for d in demo_model["devices"] if lighting.shows(d)
+                 and d["kind"] not in ("network", "self")]
+        self.assertEqual(shown, ["LIGHTING-DESK"])
+
     def test_register_a_view(self):
         class Lighting(views.View):
             key = "test-lighting"

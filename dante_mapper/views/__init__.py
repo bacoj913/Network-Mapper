@@ -1,4 +1,4 @@
-"""View modes as plugins: Audio View, PA View, and later Comms View, Lighting View, ….
+"""View modes as plugins: Audio View, PA View, Comms View and Lighting View.
 
 A view is a way of looking at the same network for one department. Each is a plugin: a class
 derived from View, registered with register(). The window lists the registered views in its
@@ -29,8 +29,8 @@ and it can add to the window (each hook does nothing unless the view defines it)
                                        settings_restore(dialog), and settings_values(dialog)
                                        returns its settings
 
-Audio View is registered here; PA View (pa.py) and Comms View (comms.py) register themselves
-the same way, as a view for another department would.
+Audio View is registered here; PA View (pa.py), Comms View (comms.py) and Lighting View
+(lighting.py) register themselves the same way, as a view for another department would.
 """
 
 _REGISTRY = {}  # key -> View instance, in registration order
@@ -112,6 +112,6 @@ class AudioView(View):
 
 
 # The other built-in views (each registers itself), after Audio View.
-from . import pa, comms  # noqa: E402
+from . import pa, comms, lighting  # noqa: E402
 
-BUILT_IN = (pa, comms)
+BUILT_IN = (pa, comms, lighting)

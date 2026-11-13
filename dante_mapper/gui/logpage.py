@@ -10,11 +10,11 @@ import time
 from PySide6.QtCore import QSortFilterProxyModel, Qt, Signal
 from PySide6.QtGui import QBrush, QColor, QFont, QStandardItem, QStandardItemModel
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QComboBox, QDialog,
-                               QDialogButtonBox, QHeaderView, QLabel, QPlainTextEdit,
+                               QDialogButtonBox, QLabel, QPlainTextEdit,
                                QPushButton, QTableView, QVBoxLayout, QWidget)
 
 from .. import eventlog
-from . import theme
+from . import tablefit, theme
 from .widgets import PageBar
 
 SEVERITY_ROLE = Qt.UserRole + 3
@@ -107,9 +107,7 @@ class LogPage(QWidget):
         self.table.setWordWrap(False)
         self.table.verticalHeader().hide()
         self.table.verticalHeader().setDefaultSectionSize(24)
-        head = self.table.horizontalHeader()
-        head.setStretchLastSection(True)
-        head.setSectionResizeMode(QHeaderView.Interactive)
+        tablefit.fit(self.table)
         self.table.doubleClicked.connect(self.open_entry)
 
         box = QVBoxLayout(self)

@@ -6,8 +6,10 @@ QoS, SFP rules and the like), shown as tables whatever they hold. Passwords are 
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor
-from PySide6.QtWidgets import (QDialog, QDialogButtonBox, QHeaderView, QLabel, QTableWidget,
+from PySide6.QtWidgets import (QDialog, QDialogButtonBox, QLabel, QTableWidget,
                                QTableWidgetItem, QTabWidget, QVBoxLayout)
+
+from . import tablefit
 
 # Column names for standards stored as rows of values (lists), by section.
 HEADERS = {
@@ -50,8 +52,6 @@ def _table(headers, rows):
     table.setHorizontalHeaderLabels(headers)
     table.verticalHeader().hide()
     table.setEditTriggers(QTableWidget.NoEditTriggers)
-    table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeToContents)
-    table.horizontalHeader().setStretchLastSection(True)
     for r, row in enumerate(rows):
         for c, (key, value) in enumerate(zip(headers, row)):
             item = QTableWidgetItem(_text(key, value))
@@ -61,6 +61,7 @@ def _table(headers, rows):
                 item.setForeground(QColor("#ffffff" if QColor(value).lightness() < 140
                                           else "#000000"))
             table.setItem(r, c, item)
+    tablefit.fit(table)
     return table
 
 

@@ -143,6 +143,22 @@ class LayoutTest(unittest.TestCase):
         self.assertIn("office-printer.venue.lan", [d["name"] for d, _ in gateway.devices])
         self.assertIs(hubs["u6-lite-foh.venue.lan"].parent, gateway)
 
+    def test_gateway_in_line_with_the_clock_leader(self):
+        """The default gateway on the clock leader's switch is drawn beside that switch, in
+        line with it (not under it), in every view."""
+        model = topology.build(demo.raw())
+        for pa in (False, True):
+            lay = layout.build(model, pa=pa)
+            hubs = {h.data["name"]: h for h in lay.hubs}
+            foh, gateway = hubs["SW-FOH"], hubs["venue-gateway.venue.lan"]
+            self.assertIn(gateway, foh.right, pa)
+            self.assertEqual(gateway.rect.y, foh.rect.y, pa)
+            up = next(ln for ln in lay.lines if ln.get("child") == gateway.id)
+            self.assertEqual(up["points"], [(foh.rect.right, foh.rect.y + layout.HEAD_H / 2),
+                                            (gateway.rect.x,
+                                             gateway.rect.y + layout.HEAD_H / 2)], pa)
+            self.assertEqual(layout.check(lay), [], pa)
+
     def test_device_placed_by_hand_under_gear(self):
         """A device placed under some gear by hand is drawn there."""
         model = topology.build(demo.raw())
@@ -577,7 +593,7 @@ class ViewMenuTest(unittest.TestCase):
             amp.update(name="FS-II BASE", manufacturer="Clear-Com")
             win.set_model(model)
             self.assertEqual([win.view_box.itemText(i) for i in range(win.view_box.count())],
-                             ["Audio View", "PA View", "Comms View"])
+                             ["Audio View", "PA View", "Comms View", "Lighting View"])
             everything = len(win.view.map.rows)
             win.set_view("comms")
             self.assertEqual(sorted(win.view.map.rows), [amp["id"], "self"])

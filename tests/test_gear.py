@@ -435,6 +435,23 @@ class OneEntryPerSwitchTest(unittest.TestCase):
                     any(m.startswith("28:94:01") for m in d.get("macs") or []) or
                     d["name"] in ("SW-A", "SW-HOSTNAME-SW"))
 
+    def test_cdp_alone_on_a_second_card(self):
+        """The switch's CDP alone (its hostname and OOB address, no MAC) heard on a card that
+        the read switch has in its MAC table on the port the CDP names: the same switch."""
+        raw = self.raw()
+        raw["interfaces"][1]["mac"] = "4c:ea:41:00:00:df"
+        raw["switches"][0]["fdb"]["4c:ea:41:00:00:df"] = 11
+        raw["arp"]["192.168.0.239"] = "28:94:01:00:00:2f"  # (an answer at the OOB address)
+        raw["neighbors"]["en17"] = {"protocol": "CDP", "name": "SW-HOSTNAME-SW", "port": "0/11",
+                                    "address": "192.168.0.239", "addresses": ["192.168.0.239"]}
+        model = topology.build(raw)
+        self.assertEqual([d["name"] for d in model["devices"]
+                          if d["name"] == "SW-HOSTNAME-SW"], [])
+        self.assertFalse([i for i in model["issues"] if "192.168.0.239" in i["text"]])
+        # Another port: not shown to be the same switch.
+        self.assertFalse(topology.heard_from_read_switch(
+            "4c:ea:41:00:00:df", dict(raw["neighbors"]["en17"], port="0/12"), raw["switches"]))
+
     def test_read_switch_is_the_only_entry(self):
         model = topology.build(self.raw())
         self.assertEqual([s["name"] for s in model["switches"]], ["SW-A"])
@@ -553,3 +570,99 @@ class CommsDeviceTest(unittest.TestCase):
                   {"manufacturer": "Green-GO"}, {"name": "PARTS-PC"}, {"name": "HMEX"},
                   {"manufacturer": "Powersoft", "name": "AMP-1"}):
             self.assertFalse(topology.comms_device(d), d)
+
+
+class DanteAddressesTest(unittest.TestCase):
+    """A computer running Dante Virtual Soundcard answers mDNS with every card's address: the
+    Dante device has only its Dante card's (where its heartbeats come from), not the
+    management card's."""
+
+    def test_dvs_on_a_computer_with_two_cards(self):
+        raw = demo.raw()
+        dvs = next(d for d in raw["devices"].values() if d["name"] == "RECORD-PC")
+        dante_ip = dvs["ips"][0]
+        dvs["ips"] = ["10.249.0.130", dante_ip]  # (the management card's first, from mDNS)
+        raw["arp"]["10.249.0.130"] = "4c:ea:41:00:00:df"
+        raw["heartbeat"] = sorted(set(raw.get("heartbeat") or []) | {dante_ip})
+        model = topology.build(raw)
+        pc = next(d for d in model["devices"] if d["name"] == "RECORD-PC")
+        self.assertEqual(pc["ips"], [dante_ip])
+        self.assertNotIn("4c:ea:41:00:00:df", pc["macs"])
+
+    def test_dvs_id_with_another_cards_mac(self):
+        """Dante Virtual Soundcard's Dante ID carries one of the computer's cards, not
+        necessarily the card it uses: that MAC does not put it on the other card's port."""
+        raw = demo.raw()
+        dvs = next(d for d in raw["devices"].values() if d["name"] == "RECORD-PC")
+        services = dvs.setdefault("services", {})
+        services.setdefault("cmc", {}).setdefault("txt", {})["id"] = "4cea41fffe0000df"
+        for service in services.values():
+            service.get("txt", {}).pop("model", None)
+        services["cmc"]["txt"]["model"] = "Dante Virtual Soundcard"
+        raw["arp"][dvs["ips"][0]] = "4c:ea:41:00:72:b4"  # (the card it answers at)
+        model = topology.build(raw)
+        pc = next(d for d in model["devices"] if d["name"] == "RECORD-PC")
+        self.assertEqual(pc["macs"], ["4c:ea:41:00:72:b4"])
+
+    def test_dvs_on_this_computer(self):
+        """Dante Virtual Soundcard on this computer, with two cards: one Dante device on the
+        card its Dante ID names, and This computer on the other, whichever card its heartbeats
+        seem to come from (they come back over the computer's own loopback)."""
+        for heard, cmc in (("10.249.0.130", "a4:83:e7:00:00:99"),
+                           ("10.249.0.130", "a4:83:e7:00:02:99"),
+                           ("192.168.10.99", "a4:83:e7:00:02:99")):
+            raw = demo.raw()
+            raw["interfaces"] = [
+                {"name": "en16", "ip": "192.168.10.99", "netmask": "255.255.255.0",
+                 "mac": "a4:83:e7:00:00:99"},
+                {"name": "en17", "ip": "10.249.0.130", "netmask": "255.255.255.0",
+                 "mac": "a4:83:e7:00:02:99"}]
+            dvs = next(d for d in raw["devices"].values() if d["name"] == "RECORD-PC")
+            # (its host name answers at both cards, or at the other card only)
+            dvs["ips"] = ["10.249.0.130", "192.168.10.99"] if heard != "192.168.10.99" else \
+                [i["ip"] for i in raw["interfaces"] if i["mac"] != cmc]
+            digits = cmc.replace(":", "")
+            dvs["services"]["cmc"]["txt"]["id"] = digits[:6] + "fffe" + digits[6:]
+            dvs["services"].setdefault("arc", {}).setdefault("txt", {})["model"] = \
+                "Dante Virtual Soundcard"
+            raw["heartbeat"] = [heard]
+            model = topology.build(raw)
+            pc = next(d for d in model["devices"] if d["name"] == "RECORD-PC")
+            mine = [d for d in model["devices"] if d["kind"] == "self"]
+            card = next(i for i in raw["interfaces"] if i["mac"] == cmc)
+            self.assertEqual((pc["ips"], pc["macs"]), ([card["ip"]], [cmc]), (heard, cmc))
+            self.assertEqual([d["ips"] for d in mine],
+                             [[i["ip"]] for i in raw["interfaces"] if i is not card])
+
+    def test_sample_rate_from_arc(self):
+        """A device with no transmit channels announces no sample rate: the one read over
+        ARC (0x1100) is used."""
+        raw = demo.raw()
+        amp = next(d for d in raw["devices"].values() if d["name"] == "AMP-SUB")
+        for service in amp["services"].values():
+            service.get("txt", {}).pop("rate", None)
+            service.get("txt", {}).pop("latency_ns", None)
+        amp.setdefault("arc", {}).update(sample_rate=96000, latency_ms=2.0)
+        device = next(d for d in topology.build(raw)["devices"] if d["name"] == "AMP-SUB")
+        self.assertEqual((device["sample_rate"], device["latency_ms"]), (96000, 2.0))
+
+    def test_dante_id_elsewhere(self):
+        mine, other = "00:1d:c1:00:00:10", "4c:ea:41:00:00:df"
+        self.assertFalse(topology.dante_id_elsewhere(mine, [mine], "Rio3224-D2"))
+        self.assertFalse(topology.dante_id_elsewhere(other, [], "Dante Virtual Soundcard"))
+        self.assertFalse(topology.dante_id_elsewhere(other, [mine], "Rio3224-D2"))
+        self.assertTrue(topology.dante_id_elsewhere(other, [mine], "Dante Virtual Soundcard"))
+
+    def test_redundant_device_keeps_its_secondary(self):
+        class Nets:
+            @staticmethod
+            def of(ip):
+                return "secondary" if ip.startswith("172.31.") else "primary"
+        arp = {"192.168.10.10": "00:1d:c1:00:00:10", "172.31.10.10": "00:1d:c1:00:00:11",
+               "10.0.0.5": "00:aa:00:00:00:05"}
+        self.assertEqual(topology.dante_addresses(
+            ["10.0.0.5", "172.31.10.10", "192.168.10.10"], "00:1d:c1:00:00:10", arp,
+            {"192.168.10.10"}, Nets), ["192.168.10.10", "172.31.10.10"])
+        # Nothing to tell them apart (no heartbeat heard, no Dante ID): every address.
+        self.assertEqual(topology.dante_addresses(["10.0.0.5", "192.168.10.10"], None, arp,
+                                                  set(), Nets), ["10.0.0.5", "192.168.10.10"])
