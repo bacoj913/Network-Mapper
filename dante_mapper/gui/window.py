@@ -215,6 +215,7 @@ DEVICE_COLUMN_TIPS = {
     "VLAN Label": "The native VLAN's label (Settings → Switches → VLANs)",
     "Secondary": "Switch port on the secondary network",
 }
+KNOWN_NAMES = 2000  # the device names remembered by MAC, for devices found later unnamed
 MAX_COLUMN = 180  # px: longer text is truncated, and shown in full in the cell's tooltip
 # Narrower for Status and Type, so the key columns (Name to Switch) fit on a laptop screen beside
 # the sidebar and Details, with macOS's wider font too.
@@ -2819,6 +2820,7 @@ class MainWindow(QMainWindow):
                                          usage=vlan_info.get(str(vid), {}).get("usage", ""))
                                for vid, v in (s.get("vlans") or {}).items()})
                 for s in model.get("switches", [])], vlan_info=vlan_info)
+        model = self._remembered(model)
         labels = self.labels()
         placements = self.placements()
         if placements:
@@ -2844,6 +2846,40 @@ class MainWindow(QMainWindow):
         model["flows"] = [dict(f, tx_name=names.get(f["tx"], f["tx_name"]),
                                rx_name=names.get(f["rx"], f["rx_name"])) for f in model["flows"]]
         return model
+
+    def _remembered(self, model):
+        """The model with each device found without a name ("Microchip Technology device":
+        known only from a switch's MAC table, or not answering for its name) named as in an
+        earlier scan, by its MAC (remembered_name: True). The names found are remembered."""
+        try:
+            known = json.loads(self.settings.value("known_names") or "{}")
+        except (TypeError, ValueError):
+            known = {}
+        before = dict(known)
+        devices = []
+        for d in model["devices"]:
+            macs = [m.lower() for m in d.get("macs") or []]
+            if d.get("kind") == "self" or not macs:
+                devices.append(d)
+            elif topology.unresolved(d):
+                name = next((known[m] for m in macs if m in known), None)
+                devices.append(dict(d, name=name, remembered_name=True) if name else d)
+            else:
+                for mac in macs:
+                    if known.get(mac) != d["name"]:
+                        known.pop(mac, None)
+                        known[mac] = d["name"]
+                devices.append(d)
+        if known != before:
+            if len(known) > KNOWN_NAMES:  # (the most recent kept)
+                known = dict(list(known.items())[-KNOWN_NAMES:])
+            self.settings.setValue("known_names", json.dumps(known))
+        names = {d["id"]: d["name"] for d in devices if d.get("remembered_name")}
+        if not names:
+            return model
+        return dict(model, devices=devices, flows=[
+            dict(f, tx_name=names.get(f["tx"], f["tx_name"]),
+                 rx_name=names.get(f["rx"], f["rx_name"])) for f in model["flows"]])
 
     def vlan_info(self):
         """{VLAN number as text: {"label", "color", "usage"}}: Settings → Switches → VLANs
@@ -3596,6 +3632,8 @@ class MainWindow(QMainWindow):
         # Row labels in Title Case, like the Devices table's column headers.
         rows = [
             ("Original Name", esc(d["original_name"]) if d.get("original_name") else ""),
+            ("Name", "From an earlier scan (not named in this one)"
+             if d.get("remembered_name") else ""),
             ("Type", esc(roles.role_text(d))),
             ("Model", esc(" ".join(x for x in (d.get("manufacturer"), d.get("model")) if x))),
             ("Host Name", esc(d.get("host") or "")),

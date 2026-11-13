@@ -871,6 +871,27 @@ def _try_bug_report(app, win, report):
     return problems
 
 
+def _try_remembered_name(app, win, report):
+    """A device found later without a name (only in a switch's MAC table) keeps the name it
+    had in an earlier scan."""
+    problems = []
+    named = next((d for d in win.raw_model["devices"] if d["kind"] == "other" and d["macs"]
+                  and not topology.unresolved(d)), None)
+    if not named:
+        return ["remembered name: no named device in the demo"]
+    win._remembered(win.raw_model)  # (an earlier scan: its name is remembered)
+    later = copy.deepcopy(win.raw_model)
+    for d in later["devices"]:
+        if d["id"] == named["id"]:
+            d.update(name="%s device" % (d.get("manufacturer") or "Microchip Technology"),
+                     manufacturer=d.get("manufacturer") or "Microchip Technology", ips=[])
+    again = next(d for d in win._remembered(later)["devices"] if d["id"] == named["id"])
+    report["remembered_name"] = [named["name"], again["name"]]
+    if again["name"] != named["name"] or not again.get("remembered_name"):
+        problems.append("remembered name: %s came back as %s" % (named["name"], again["name"]))
+    return problems
+
+
 def _try_exports(app, win, report):
     """File → Export: the routing table as CSV, everything as an Excel workbook, from the
     window's own menu actions' writer."""
@@ -1720,6 +1741,7 @@ def run(app, options, png):
         win.selftest_png = png
         problems += _try_report(app, win, report)
         problems += _try_bug_report(app, win, report)
+        problems += _try_remembered_name(app, win, report)
         problems += _try_internet(app, win, report, png)
         problems += _try_live_events(app, win, report)
         problems += _try_offline(app, win, report, png)
