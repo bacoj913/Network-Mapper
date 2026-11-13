@@ -2692,6 +2692,7 @@ class MainWindow(QMainWindow):
                     and not eventlog.still_present(d, model["devices"]):
                 self.offline[d["id"]] = {
                     "name": d["name"], "about": eventlog._about(d), "ips": d.get("ips") or [],
+                    "macs": d.get("macs") or [],
                     "since": model.get("generated") or time.time()}
                 changed = True
         if changed:

@@ -110,6 +110,20 @@ class PresenceTest(unittest.TestCase):
         self.t.presence([ip], {ip})
         self.assertEqual(self.t.events[-1]["state"], "online")
 
+    def test_moved_to_another_address_is_back(self):
+        """Offline at its old address, then on a new map at another one (a router moved to
+        another network): back online, at its new address."""
+        ip = self.ip_of("venue-gateway.venue.lan")
+        self.t.presence([ip], {ip})
+        for _ in range(3):
+            self.t.presence([ip], set())
+        router = next(d for d in self.model["devices"] if d["name"] == "venue-gateway.venue.lan")
+        router["ips"] = ["10.248.0.1"]
+        self.t.know(self.model)
+        self.assertEqual(self.t.events[-1]["state"], "online")
+        self.assertIn("now at 10.248.0.1", self.t.events[-1]["text"])
+        self.assertNotIn(ip, self.t.offline)
+
     def test_never_answered_is_not_judged(self):
         """A device that has never answered ping (many do not) is never called offline."""
         ip = self.ip_of("AMP-SUB")

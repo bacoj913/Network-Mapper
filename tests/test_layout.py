@@ -159,6 +159,17 @@ class LayoutTest(unittest.TestCase):
                                              gateway.rect.y + layout.HEAD_H / 2)], pa)
             self.assertEqual(layout.check(lay), [], pa)
 
+    def test_router_not_the_gateway_also_in_line(self):
+        """A router on the clock leader's switch that is not this computer's gateway (its
+        DHCP lease not yet renewed) is drawn beside the switch too."""
+        model = topology.build(demo.raw())
+        for d in model["devices"]:
+            if d.get("role") == "Router":
+                d["gateway"] = False
+        lay = layout.build(model)
+        hubs = {h.data["name"]: h for h in lay.hubs}
+        self.assertIn(hubs["venue-gateway.venue.lan"], hubs["SW-FOH"].right)
+
     def test_device_placed_by_hand_under_gear(self):
         """A device placed under some gear by hand is drawn there."""
         model = topology.build(demo.raw())

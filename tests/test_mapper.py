@@ -1337,6 +1337,12 @@ class EventLogTest(unittest.TestCase):
         self.assertEqual(eventlog.changes(self.before, after), [])
         self.assertTrue(eventlog.still_present({"name": "sw-49-c1-sw"}, after["devices"]))
         self.assertFalse(eventlog.still_present({"name": "OLD-AMP"}, after["devices"]))
+        # A new address (DHCP, a router moved): the same MAC is the same device.
+        moved = {"name": "GL-MT3000", "ips": ["192.168.8.1"], "macs": ["94:83:C4:81:30:42"]}
+        self.assertTrue(eventlog.still_present(moved, [{"name": "GL-MT3000", "ips": [
+            "10.248.0.1"], "macs": ["94:83:c4:81:30:42"]}]))
+        self.assertFalse(eventlog.still_present(dict(moved, name="X"), [{"name": "Y", "ips": [
+            "10.248.0.1"], "macs": ["94:83:c4:81:30:43"]}]))
 
     def test_scanner_warnings_once(self):
         """Each of the scanner's own warnings is logged once, not its progress lines."""

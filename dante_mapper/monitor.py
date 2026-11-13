@@ -187,6 +187,7 @@ class Tracker:
             if entity:
                 self.entities[entity] = (d["id"], d["name"])
         # Presence: every device and switch with an address (not this computer).
+        before = getattr(self, "watched", {})
         self.watched = {}
         for d in (model or {}).get("devices", []):
             if d.get("kind") in ("self", "group") or not d.get("ips"):
@@ -200,6 +201,21 @@ class Tracker:
                 self.watched[s["ip"]] = {"ref": {"switch": s["id"]}, "name": s["name"],
                                          "often": True, "sleeps": False}
         self.answers = {ip: a for ip, a in self.answers.items() if ip in self.watched}
+        # Offline at an address it no longer has: on the new map at another address (a new
+        # address from DHCP, a router moved to another network), it is back.
+        now_at = {w["ref"].get("device") or w["ref"].get("switch"): ip
+                  for ip, w in self.watched.items()}
+        for ip in list(self.offline):
+            old = before.get(ip)
+            if old is None or ip in self.watched:
+                continue
+            self.offline.discard(ip)
+            key = old["ref"].get("device") or old["ref"].get("switch")
+            new_ip = now_at.get(key) or next(
+                (i for i, w in self.watched.items() if w["name"] == old["name"]), None)
+            if new_ip:
+                self._add("ok", old["name"], "Back online (now at %s)" % new_ip,
+                          state="online", **self.watched[new_ip]["ref"])
 
     def _name(self, ip):
         """The (device id, name) for an IP on the map, or (None, the IP) if it is not on the map."""
