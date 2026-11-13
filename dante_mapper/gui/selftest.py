@@ -844,6 +844,33 @@ def _try_report(app, win, report):
     return problems
 
 
+def _try_bug_report(app, win, report):
+    """Help → Report a Bug…: the report file holds its parts, and no password or community
+    from Settings."""
+    import zipfile
+    problems = []
+    if win.act_report.text() != "Report a Bug…":
+        problems.append("Help menu: %s, not Report a Bug…" % win.act_report.text())
+    win.settings.setValue("pref_read_community", "selftest-secret")
+    path = os.path.join(tempfile.mkdtemp(), "bug.zip")
+    names = win.write_bug_report(path, "Self-test description", include_map=True)
+    with zipfile.ZipFile(path) as z:
+        everything = b"".join(z.read(n) for n in z.namelist())
+        text = z.read("report.txt").decode()
+    win.settings.remove("pref_read_community")
+    report["bug_report"] = names
+    if "report.txt" not in names or "map.json" not in names:
+        problems.append("bug report: %s" % names)
+    if b"selftest-secret" in everything:
+        problems.append("bug report: a community from Settings is in it")
+    for part in ("Self-test description", "Errors", "Scan Log", "Network Cards"):
+        if part not in text:
+            problems.append("bug report: no %s" % part)
+    if "map.json" in win.write_bug_report(path):
+        problems.append("bug report: the map is in it without being asked for")
+    return problems
+
+
 def _try_exports(app, win, report):
     """File → Export: the routing table as CSV, everything as an Excel workbook, from the
     window's own menu actions' writer."""
@@ -1692,6 +1719,7 @@ def run(app, options, png):
         problems += _try_drag_switch(app, win, report)
         win.selftest_png = png
         problems += _try_report(app, win, report)
+        problems += _try_bug_report(app, win, report)
         problems += _try_internet(app, win, report, png)
         problems += _try_live_events(app, win, report)
         problems += _try_offline(app, win, report, png)

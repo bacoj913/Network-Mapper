@@ -34,8 +34,9 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QButtonGroup, QC
                                QPushButton, QSizePolicy, QStyle, QTabWidget, QTableView,
                                QTextBrowser, QToolBar, QToolButton, QVBoxLayout, QWidget)
 
-from .. import (__version__, colorcode, company, engine, eventlog, exports, layout as L, logins,
-                netif, nettools, offline, pinger, profilelock, report, roles, routes, topology, wan)
+from .. import (__version__, bugreport, colorcode, company, engine, eventlog, exports,
+                layout as L, logins, netif, nettools, offline, pinger, profilelock, report, roles,
+                routes, topology, wan)
 from . import (bridgewindow, clockpage, connections, errorswindow, icons, logpage, mapview,
                keydialog, offlinedialogs, routing, settingsdialog, sidebar, switches, theme,
                tablefit, toolswindow)
@@ -839,8 +840,7 @@ class MainWindow(QMainWindow):
                           lambda: QDesktopServices.openUrl(QUrl(HELP_URL)),
                           QKeySequence.HelpContents)
         self.act_keys = a("Keyboard Shortcuts", self.show_shortcuts)
-        self.act_report = a("Report a Problem…",
-                            lambda: QDesktopServices.openUrl(QUrl(HELP_URL + "/issues")))
+        self.act_report = a("Report a Bug…", self.report_bug)
 
         # -- the menu bar --
         # On a Mac, one menu bar for every window of the app (Settings, Device Settings, …
@@ -4497,6 +4497,96 @@ class MainWindow(QMainWindow):
         QVBoxLayout(dialog).addWidget(text)
         dialog.setAttribute(Qt.WA_DeleteOnClose)
         self.own_window(dialog)
+
+    def report_bug(self):
+        """Help → Report a Bug…: describe the problem, save the report file, then open an
+        email with it attached and a GitHub issue (as chosen)."""
+        from .bugdialog import BugDialog
+        dialog = BugDialog(self.settings.value("bug_send_to") or "",
+                           self.settings.value("bug_email") not in (False, "false"),
+                           self.settings.value("bug_issue") not in (False, "false"))
+        if not dialog.exec():
+            return
+        values = dialog.values()
+        self.settings.setValue("bug_send_to", values["send_to"])
+        self.settings.setValue("bug_email", values["email"])
+        self.settings.setValue("bug_issue", values["issue"])
+        start = os.path.join(os.path.expanduser("~/Desktop") if os.path.isdir(
+            os.path.expanduser("~/Desktop")) else os.path.expanduser("~"),
+            bugreport.default_name())
+        path, _ = QFileDialog.getSaveFileName(None, "Save Bug Report", start,
+                                              "Bug reports (*.zip)")
+        if not path:
+            return
+        if not path.lower().endswith(".zip"):
+            path += ".zip"
+        try:
+            self.write_bug_report(path, values["description"], values["include_map"])
+        except OSError as e:
+            QMessageBox.warning(None, "Report a Bug", "The report could not be saved: %s" % e)
+            return
+        self.mode_label.setText("Bug report saved: %s" % path)
+        if values["issue"]:
+            QDesktopServices.openUrl(QUrl(bugreport.issue_url(HELP_URL, values["description"],
+                                                              __version__)))
+        if values["email"]:
+            self._email_bug_report(path, values)
+        elif not values["issue"]:
+            self._reveal(path)
+
+    def write_bug_report(self, path, description="", include_map=False):
+        """Save the bug report file (see bugreport). Returns the names of the files in it."""
+        from .. import cli
+        settings = {}
+        for key in self.settings.allKeys():
+            if key in ("geometry", "windowState", "event_log") or key.startswith("bug_"):
+                continue
+            value = self.settings.value(key)
+            if isinstance(value, (str, int, float, bool, list, dict)) or value is None:
+                settings[key] = value
+        settings["prefs"] = dict(self.prefs)
+        secrets = bugreport.secret_values(settings)
+        text = bugreport.report_text(
+            description, __version__, cards=[i.to_dict() for i in self.interfaces],
+            errors=self.sidebar.problem_texts(), scan_log=getattr(self, "log", []),
+            settings=settings)
+        events = eventlog.to_csv(self.log_page.entries) if self.log_page.entries else ""
+        return bugreport.write_zip(path, text, cli.log_path(), events,
+                                   self.model if include_map and self.model else None,
+                                   secrets)
+
+    def _email_bug_report(self, path, values):
+        """A new email with the report attached, in the system's mail program; if it cannot
+        take the file, an email without it and the file shown in its folder."""
+        subject = bugreport.subject(values["description"])
+        body = bugreport.email_body(values["description"], __version__)
+        result = []
+        worker = threading.Thread(target=lambda: result.append(bugreport.email_with_file(
+            path, values["send_to"], subject, body)), daemon=True)
+        worker.start()
+        waited = [0]
+
+        def check():
+            waited[0] += 1
+            if not result and waited[0] < 300:  # (up to 150 s: the mail program may ask)
+                QTimer.singleShot(500, check)
+            elif not (result and result[0]):
+                QDesktopServices.openUrl(QUrl(bugreport.mailto_url(
+                    values["send_to"], subject,
+                    bugreport.email_body(values["description"], __version__, path))))
+                self._reveal(path)
+        QTimer.singleShot(500, check)
+
+    def _reveal(self, path):
+        """Show the file in its folder (selected, on a Mac)."""
+        import subprocess
+        try:
+            if sys.platform == "darwin":
+                subprocess.Popen(["open", "-R", path], **netif.hidden())
+                return
+        except OSError:
+            pass
+        QDesktopServices.openUrl(QUrl.fromLocalFile(os.path.dirname(path)))
 
     def show_log_file(self):
         """Help → Show Log File: the folder of the app's log (the scanner's lines and any crash,
