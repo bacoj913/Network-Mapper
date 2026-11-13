@@ -430,8 +430,33 @@ def _try_routing(app, win, report, png):
         problems.append("routing grid: AMP-FILL did not close to one row")
     grid.set_all(True)
     problems += _try_route_click(app, win, report)
+    problems += _try_route_many(win, report)
     win.grab().save(png.replace(".png", "-flows.png"))
     win.tabs.setCurrentIndex(0)
+    return problems
+
+
+def _try_route_many(win, report):
+    """Ctrl-click (⌘-click) in the routing grid, as in Dante Controller: a diagonal from a
+    crosspoint; 1 to 1 where two devices meet; clearing where they already have
+    subscriptions."""
+    problems = []
+    ids = {d["name"]: d["id"] for d in win.model["devices"]}
+    sent = []
+    batch, win.route_batch = win.route_batch, sent.append
+    try:
+        win._route_many(ids["AMP-MAIN-L"], "In 3", ids["FOH-CONSOLE"], "03")
+        win._route_many(ids["DS10-DELAYS"], None, ids["STAGEBOX-1"], None)
+        win._route_many(ids["AMP-MAIN-L"], None, ids["FOH-CONSOLE"], None)
+    finally:
+        win.route_batch = batch
+    got = [[(r, t, on) for _, r, _, t, on in todo] for todo in sent]
+    report["route_many"] = got
+    want = [[("In 3", "03", True), ("In 4", "04", True)],
+            [("In 1", "01", True), ("In 2", "02", True)],
+            [("In 1", "L", False), ("In 2", "L", False)]]
+    if got != want:
+        problems.append("Ctrl-click routing: %s, not %s" % (got, want))
     return problems
 
 

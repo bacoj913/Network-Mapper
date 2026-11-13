@@ -389,6 +389,11 @@ The routing grid, as in Dante Controller and Milan Manager.
   to one row or expand it again.
 - Devices are always sorted by name, and channels in their own order. Making or breaking a
   connection never moves a row or column, and the grid retains its scroll position.
+- **Ctrl-click** (⌘-click on a Mac), as in Dante Controller: on a crosspoint between two
+  channels, routes a diagonal from it (that channel, then each next receive channel from each
+  next transmit channel, while both devices have one). Where two devices meet, routes channel
+  1 to 1, 2 to 2, and so on; if they already have subscriptions between them, clears them
+  all.
 
 The grid displays the following:
 

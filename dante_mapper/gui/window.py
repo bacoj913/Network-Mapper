@@ -2380,6 +2380,8 @@ class MainWindow(QMainWindow):
         grid = self.routing_view.routing
         rx, rx_channel = grid.rows[index.row()]
         tx, tx_channel = grid.cols[index.column()]
+        if QApplication.keyboardModifiers() & Qt.ControlModifier:  # (⌘ on a Mac)
+            return self._route_many(rx, rx_channel, tx, tx_channel)
         if rx_channel is not None and tx_channel is not None:
             on = not routes.connected(self.model, rx, rx_channel, tx, tx_channel)
             self.route(rx, rx_channel, tx, tx_channel, on)
@@ -2389,6 +2391,30 @@ class MainWindow(QMainWindow):
                 return self.select("flow", i)
         if self._device(rx):
             self.select("device", rx)
+
+    def _route_many(self, rx, rx_channel, tx, tx_channel):
+        """Ctrl-click (⌘-click) in the routing grid, as in Dante Controller. On a crosspoint
+        between two channels: a diagonal from it (that channel, then each next receive channel
+        from each next transmit channel, while both devices have one). Where two devices meet
+        (or a device and a channel): channel 1 to 1, 2 to 2, … from there; or, when the two
+        already have subscriptions between them, clear them all."""
+        grid = self.routing_view.routing
+        rx_list = next((c for i, _, c in grid.rx_devices if i == rx), [])
+        tx_list = next((c for i, _, c in grid.tx_devices if i == tx), [])
+        if not rx_list or not tx_list:
+            return
+        if rx_channel is None and tx_channel is None:
+            linked = {r: t for (r_dev, r, t_dev, t) in grid.links if r_dev == rx and t_dev == tx}
+            if linked:
+                return self.route_batch([(rx, r, tx, linked[r], False)
+                                         for r in rx_list + sorted(set(linked) - set(rx_list))
+                                         if r in linked])
+        i = rx_list.index(rx_channel) if rx_channel in rx_list else 0
+        j = tx_list.index(tx_channel) if tx_channel in tx_list else 0
+        todo = [(rx, r, tx, t, True) for r, t in zip(rx_list[i:], tx_list[j:])
+                if not routes.connected(self.model, rx, r, tx, t)]
+        if todo:
+            self.route_batch(todo)
 
     def route(self, rx, rx_channel, tx, tx_channel, on=True):
         """Connect a receive channel (or stream input) to a transmit channel, or clear it. On
