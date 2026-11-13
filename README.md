@@ -542,6 +542,8 @@ retained.
 - **Switch Ports** (off by default): each device's port on its row ("Port 5"), in amber when
   slower than one gigabit and in red with input errors. When the overlay is off, the port is
   still shown on hover and in Details.
+- **VLANs** (on by default): each device's VLAN tag on its row, in the VLAN's color, and
+  **CTL** for a control VLAN. Off: the VLAN is still shown on hover and in the Details panel.
 - **Traffic (Up / Down)**: each device's traffic ("↓12 ↑3.4 Mb/s") beside its port, and each
   switch link's traffic in both directions above the link. The values come from the switches'
   byte counters, read over SNMP every 5 s while the application is monitoring.

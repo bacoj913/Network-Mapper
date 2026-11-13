@@ -398,9 +398,9 @@ class RowItem(QGraphicsItem):
             out.append(("D", c["dante"]))
         if any(x in ("Milan", "AVB") for x in d.get("protocols") or []):
             out.append(("M" if "Milan" in d["protocols"] else "AVB", c["avb"]))
-        if self.control:
+        if self.control and getattr(self, "show_vlan", True):
             out.append(("CTL", c["muted"]))
-        if self.vlan_tag:  # its VLAN, in the VLAN's color (filled)
+        if self.vlan_tag and getattr(self, "show_vlan", True):  # its VLAN, in its color
             out.append((self.vlan_tag[0], QColor(self.vlan_tag[1]), True))
         return out
 
@@ -880,13 +880,14 @@ class MapScene(QGraphicsScene):
         return "<br>".join(lines)
 
     def set_overlays(self, rates, traffic=True, load=True, cable=False, pings=None,
-                     ports=False):
+                     ports=False, vlans=True):
         """Apply Map Overlays to the map as drawn (without a new layout): each device's
         traffic, cable and ping time, and each switch link's traffic (in its label) and load (its
         color). `rates`: {switch id: {port: [in bit/s, out bit/s]}}, as the switches count
         them; `pings`: {device id: (text, level)}, or None with Ping Times off."""
         for row in self.rows.values():
             row.show_port = ports
+            row.show_vlan = vlans  # (its VLAN tag and CTL: View → Map Overlays → VLANs)
             a = row.attachment or {}
             r = (rates.get(a.get("switch")) or {}).get(str(a.get("if")))
             row.traffic = (r[1], r[0]) if traffic and r else None  # out of the switch: downstream

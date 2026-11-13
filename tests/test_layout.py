@@ -483,6 +483,35 @@ class OwnWindowsTest(unittest.TestCase):
             self.assertFalse([w for w in opened if shiboken6.isValid(w) and w.isVisible()])
 
 
+@unittest.skipUnless(HAVE_QT, "PySide6 not installed")
+class VlanOverlayTest(unittest.TestCase):
+    """View → Map Overlays → VLANs: the VLAN and CTL tags on device rows, on and off."""
+
+    def test_vlan_tags_toggle(self):
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PySide6.QtCore import QSettings
+        from PySide6.QtWidgets import QApplication
+        from dante_mapper.gui import window
+        QApplication.instance() or QApplication([])
+        QSettings.setDefaultFormat(QSettings.IniFormat)
+        with tempfile.TemporaryDirectory() as tmp:
+            QSettings.setPath(QSettings.IniFormat, QSettings.UserScope, tmp)
+            win = window.MainWindow({"demo": True})
+            win.set_model(topology.build(demo.raw()))
+            row = next(iter(win.view.map.rows.values()))
+            row.vlan_tag, row.control = ("1301", "#8B5A2B", "Program"), True
+
+            def texts():
+                return [t[0] for t in row.tags()]
+            self.assertTrue(win.act_vlans.isChecked())  # (on by default)
+            win._apply_overlays()
+            self.assertTrue({"1301", "CTL"} <= set(texts()))
+            win.act_vlans.setChecked(False)
+            self.assertFalse({"1301", "CTL"} & set(texts()))
+            self.assertIn("1301", row.full_tip())  # (still on hover)
+            win.close()
+
+
 class PaSystemLayoutTest(unittest.TestCase):
     """PA View: FOH on top, stage right left and stage left right, the cross-stage
     rack beside the one feeding it, and devices listed again under their secondary switch."""

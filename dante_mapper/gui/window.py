@@ -714,6 +714,8 @@ class MainWindow(QMainWindow):
         # Each device's switch port on its row (amber when slower than 1 Gb/s, red with input
         # errors); when off, the port is still shown on hover and in the Details panel.
         self.act_ports = overlay("Switch Ports", "overlay_ports", False)
+        # Each device's VLAN tag (in its VLAN's color) and CTL for a control VLAN.
+        self.act_vlans = overlay("VLANs", "overlay_vlans", True)
         # Traffic and link load from the switches' counters: links amber past half full,
         # red past 80%.
         self.act_traffic = overlay("Traffic (Up / Down)", "overlay_traffic", True)
@@ -892,7 +894,7 @@ class MainWindow(QMainWindow):
         m.addAction(self.act_pa)
         m.addAction(self.act_use_profile)
         overlays = m.addMenu("Map Overlays")
-        for act in (self.act_ports, self.act_traffic, self.act_load, self.act_ping,
+        for act in (self.act_ports, self.act_vlans, self.act_traffic, self.act_load, self.act_ping,
                     self.act_cable, self.act_labels):
             overlays.addAction(act)
         m.addSeparator()
@@ -1596,7 +1598,7 @@ class MainWindow(QMainWindow):
         """A Map Overlays item was turned on or off: remember them all and redraw them."""
         for key, act in (("overlay_traffic", self.act_traffic), ("overlay_load", self.act_load),
                          ("overlay_cable", self.act_cable), ("overlay_ping", self.act_ping),
-                         ("overlay_ports", self.act_ports)):
+                         ("overlay_ports", self.act_ports), ("overlay_vlans", self.act_vlans)):
             self.settings.setValue(key, act.isChecked())
         self._ping_targets()
         self._apply_overlays()
@@ -1622,7 +1624,7 @@ class MainWindow(QMainWindow):
                                self.act_load.isChecked(),
                                self.act_cable.isChecked() and bool(self.prefs.get("beta")),
                                self.pings if self.act_ping.isChecked() else None,
-                               self.act_ports.isChecked())
+                               self.act_ports.isChecked(), self.act_vlans.isChecked())
             if self.path:  # the traced path remains highlighted through new traffic
                 scene.show_path(self.path)
 
