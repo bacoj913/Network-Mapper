@@ -4,6 +4,7 @@ map's checks against what it measured itself."""
 import os
 import struct
 import sys
+import time
 import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
@@ -162,33 +163,63 @@ class MonitorTest(unittest.TestCase):
             "Secondary link up again (1000 Mb/s)"])
 
 
-class AskTest(unittest.TestCase):
-    """Asking devices for their status: statistics every second, everything every 30 s."""
+def heartbeat(ports, extra_record=True):
+    """A Dante heartbeat: its header, another record, then the interface traffic record with
+    `ports` [(tx errors, rx errors)]."""
+    records = b""
+    if extra_record:
+        records += struct.pack(">HH", 8, 0x0001) + bytes(4)
+    traffic = struct.pack(">HHHHHHHHHH", 20 + 16 * len(ports), 0x8000, 4, 4, 1, 0, 0, 0,
+                          len(ports), 16)
+    for tx_errors, rx_errors in ports:
+        traffic += struct.pack(">IIII", 125, 250, tx_errors, rx_errors)
+    body = bytes(0x20 - 4) + records + traffic
+    return struct.pack(">HH", 0xFFFE, 4 + len(body)) + body
 
-    def test_rounds(self):
-        sent = []
 
-        class Sock:
-            def sendto(self, packet, address):
-                sent.append((packet, address))
+class HeartbeatTest(unittest.TestCase):
+    """Port counters from the heartbeats every device sends anyway (no requests)."""
 
-            def close(self):
-                pass
+    def test_parse(self):
+        self.assertEqual(S.parse_heartbeat(heartbeat([(1, 2), (0, 0)])), {"ports": [
+            {"interface": "primary", "tx_bps": 1000, "rx_bps": 2000, "tx_errors": 1,
+             "rx_errors": 2},
+            {"interface": "secondary", "tx_bps": 1000, "rx_bps": 2000, "tx_errors": 0,
+             "rx_errors": 0}]})
+        self.assertIsNone(S.parse_heartbeat(b"\xff\xfe" + bytes(40)))
+        self.assertIsNone(S.parse_heartbeat(heartbeat([])[:36]))
+
+    def test_errors_logged_and_speed_kept(self):
+        tracker = monitor.Tracker()
+        tracker.know({"devices": [{"id": "d1", "name": "AMP-1", "ips": ["10.0.0.5"]}]})
+        tracker.dante_status("10.0.0.5", *S.parse(statistics_message([(0, 0, 1000)])))
+        tracker.heartbeat_counters("10.0.0.5", S.parse_heartbeat(heartbeat([(0, 0)])))
+        tracker.heartbeat_counters("10.0.0.5", S.parse_heartbeat(heartbeat([(0, 3)])))
+        self.assertEqual([e["text"] for e in tracker.events],
+                         ["3 new receive errors on its primary port (3 since it started)"])
+        port = tracker.status["10.0.0.5"]["statistics"]["ports"][0]
+        self.assertEqual((port["rx_errors"], port["speed"]), (3, 1000))
+
+    def test_no_repeated_requests(self):
+        self.assertFalse(hasattr(monitor, "STATISTICS_SECONDS"))
+        self.assertFalse(hasattr(monitor, "STATUS_SECONDS"))
+        self.assertTrue(hasattr(monitor.Monitor, "_ask_status"))
+
+    def test_asked_once_after_scan(self):
         mon = monitor.Monitor()
-        mon._macs = {"10.0.0.5": (bytes(6), float("inf"))}
-        old = monitor.netif.udp_socket
-        monitor.netif.udp_socket = lambda ip, *a: Sock()
-        try:
-            mon._ask_status(["10.0.0.5"], statistics_only=True)
-            self.assertEqual(len(sent), 1)
-            self.assertEqual(sent[0][0][26:28], b"\x00\x41")  # the statistics request
-            self.assertEqual(sent[0][1], ("10.0.0.5", 8700))
-            sent.clear()
-            mon._ask_status(["10.0.0.5"])
-            self.assertEqual(len(sent), 6)
-        finally:
-            monitor.netif.udp_socket = old
-        self.assertEqual(monitor.STATISTICS_SECONDS, 1.0)
+        asked = []
+        mon._ask_status = asked.append
+        mon.running = True  # (no listener threads)
+        model = {"devices": [
+            {"id": "a", "name": "A", "dante": True, "ips": ["10.0.0.5"]},
+            {"id": "b", "name": "B", "dante": True, "ips": ["10.0.0.6"], "virtual": True},
+            {"id": "c", "name": "C", "ips": ["10.0.0.7"]}]}
+        mon.watch(model)
+        for _ in range(50):
+            if asked:
+                break
+            time.sleep(0.01)
+        self.assertEqual(asked, [["10.0.0.5"]])
 
 
 class MapTest(unittest.TestCase):

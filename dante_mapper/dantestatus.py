@@ -22,6 +22,10 @@ message is a settings packet (protocol 0xffff, dantesettings.settings_packet) fr
     0x1009  lock: locked by Dante Domain Manager
 
 parse() returns (kind, values) for any of these, or None.
+
+Dante heartbeats (224.0.0.233:8708, sent by every device continuously) carry the same
+interface counters without being asked: parse_heartbeat() reads them (record type 0x8000:
+each interface's transmit and receive rate and error counts; no link speed).
 """
 
 import ipaddress
@@ -243,6 +247,40 @@ def status_requests(mac, first_id=1, clock_profile=0x073A):
     body = b"\x00\x00" + bytes(mac)[:6] + b"\x00\x00" + MAGIC + bytes(record)
     out.append(struct.pack(">HHH", 0xFFFF, 6 + len(body), next(ids)) + body)
     return out
+
+
+HEARTBEAT_PROTOCOL = 0xFFFE
+HEARTBEAT_HEADER = 0x20
+TRAFFIC_RECORD = 0x8000
+
+
+def parse_heartbeat(data):
+    """{"ports": [{"interface", "tx_bps", "rx_bps", "tx_errors", "rx_errors"}]} from a Dante
+    heartbeat's interface traffic record, or None (no such record)."""
+    if len(data) < HEARTBEAT_HEADER or _u16(data, 0) != HEARTBEAT_PROTOCOL or \
+            _u16(data, 2) != len(data):
+        return None
+    offset = HEARTBEAT_HEADER
+    while offset + 4 <= len(data):
+        length = _u16(data, offset)
+        if length < 4 or length % 4 or offset + length > len(data):
+            return None
+        if _u16(data, offset + 2) == TRAFFIC_RECORD and length >= 20:
+            record = data[offset:offset + length]
+            count, width = _u16(record, 16), _u16(record, 18)
+            if _u16(record, 4) != 4 or _u16(record, 6) != 4 or width != 16 or \
+                    20 + count * width != length:
+                return None
+            ports = []
+            for i in range(count):
+                at = 20 + i * 16
+                ports.append({"interface": ("primary", "secondary")[i] if i < 2 else str(i + 1),
+                              "tx_bps": _u32(record, at) * 8, "rx_bps": _u32(record, at + 4) * 8,
+                              "tx_errors": _u32(record, at + 8),
+                              "rx_errors": _u32(record, at + 12)})
+            return {"ports": ports}
+        offset += length
+    return None
 
 
 def statistics_request(mac, message_id=1):
