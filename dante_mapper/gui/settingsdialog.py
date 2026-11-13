@@ -158,6 +158,10 @@ class SettingsDialog(QDialog):
             scroll.setWidgetResizable(True)
             scroll.setFrameShape(QFrame.NoFrame)
             scroll.setWidget(widget)
+            # Up and down only: the window is as wide as its widest page needs.
+            scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+            scroll.setMinimumWidth(widget.minimumSizeHint().width() +
+                                   scroll.verticalScrollBar().sizeHint().width())
             self.stack.addWidget(scroll)
             self.list.addItem(name)
             item = self.list.item(self.list.count() - 1)

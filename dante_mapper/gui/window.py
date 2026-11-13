@@ -1787,7 +1787,15 @@ class MainWindow(QMainWindow):
         """Settings → General → Company Profile → Show Contents…: what the profile holds."""
         from . import profileview
         if self.company_data:
-            profileview.ProfileContents(self.company_data, self).open()
+            # On top of the window in front: from Settings (a modal dialog), a window on the
+            # main window would open behind it and could not be used.
+            parent = QApplication.activeModalWidget() or self
+            contents = profileview.ProfileContents(self.company_data, parent)
+            contents.setWindowModality(Qt.ApplicationModal)
+            contents.setAttribute(Qt.WA_DeleteOnClose)
+            contents.show()
+            contents.raise_()
+            contents.activateWindow()
 
     def open_profile_manager(self):
         """File → Company Profile Manager…: write and lock a company profile."""
