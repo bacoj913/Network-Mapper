@@ -1303,6 +1303,17 @@ class EventLogTest(unittest.TestCase):
         texts = [e["text"] for e in eventlog.changes(saved, after)]
         self.assertEqual(texts, ["Went offline (Adapter · 192.168.10.60)"])
 
+    def test_same_device_under_another_id(self):
+        """A switch found by its address (named by DNS), then merged with the same switch heard
+        over LLDP under another id: not offline, not new. An offline entry kept without an
+        address is matched by its DNS name."""
+        after = self.copy(self.before)
+        talk = next(d for d in after["devices"] if d["name"] == "TALKBACK")
+        talk.update(id="lldp-sw-c1", name="SW-C1", host="sw-49-c1-sw.lan")
+        self.assertEqual(eventlog.changes(self.before, after), [])
+        self.assertTrue(eventlog.still_present({"name": "sw-49-c1-sw"}, after["devices"]))
+        self.assertFalse(eventlog.still_present({"name": "OLD-AMP"}, after["devices"]))
+
     def test_scanner_warnings_once(self):
         """Each of the scanner's own warnings is logged once, not its progress lines."""
         seen = set()

@@ -37,7 +37,8 @@ HEALTH_COLUMNS = ["Sensor", "Kind", "Reading", "State"]
 SECTIONS = (("Ports", "Link, VLANs, PoE, cable, front panel"),
             ("Statistics", "Packet counts since the switch started"),
             ("VLANs", "Member ports, IGMP snooping, querier"),
-            ("Health", "CPU, temperatures, fans, SFP light"))
+            ("Health", "CPU, temperatures, fans, SFP light"),
+            ("Config", "The running configuration, read over SSH (passwords hidden)"))
 SENSOR_KIND_TEXT = {"temperature": "Temperature", "fan": "Fan", "optic_rx": "SFP received",
                     "optic_tx": "SFP sent", "voltage": "Voltage", "current": "Current",
                     "power": "Power", "other": "Other"}
@@ -131,6 +132,44 @@ SORT_ROLE = Qt.UserRole + 1  # the cell's sort key (a number, or its text in low
 PORT_ROLE = Qt.UserRole + 2  # a ports row's ifIndex
 
 
+def unread_switches(model):
+    """The switches on the map that were found but not read (heard over LLDP or CDP, Netgear
+    or Ubiquiti discovery, a Milan device's clock path): network devices whose role is
+    Switch."""
+    return [d for d in model["devices"] if d.get("kind") == "network" and
+            (d.get("role") == "Switch" or d.get("gear_role") == "Switch")]
+
+
+def unread_html(model, d):
+    """A switch found but not read, for the Switches page: what is known about it, this
+    computer's ports on it, and why it was not read (rich text)."""
+    def esc(text):
+        return str(text).replace("&", "&amp;").replace("<", "&lt;")
+    rows = [("Model", d.get("model") or d.get("descr")),
+            ("Address", ", ".join(d.get("ips") or [])),
+            ("Management VLAN", d.get("mgmt_vlan")),
+            ("Found By", d.get("found_by"))]
+    for me in model["devices"]:
+        for up in me.get("uplinks") or []:
+            if up.get("switch") == d["name"]:
+                rows.append(("This Computer", "%s on port %s (%s)" % (
+                    up.get("card"), up.get("port") or "?", up.get("protocol") or "")))
+    why = [i["text"] for i in model.get("issues") or []
+           if any(ip and "Switch %s " % ip in i["text"] for ip in d.get("ips") or [])
+           or i.get("device") == d["id"] and "subnet" in i["text"]]
+    out = ["<h3>%s</h3><p>Found, but not read: its ports, VLANs, statistics and health are "
+           "not known.</p><table cellspacing='4'>" % esc(d["name"])]
+    out += ["<tr><td><b>%s</b></td><td>%s</td></tr>" % (esc(k), esc(v)) for k, v in rows if v]
+    out.append("</table>")
+    if why:
+        out.append("<p><b>Why</b></p>" + "".join("<p>%s</p>" % esc(t) for t in why))
+    out.append("<p>To read it: turn on SNMP with a read community or SNMPv3 user (Settings → "
+               "Switches, or the company profile), or give its SSH login (Settings → Switches, "
+               "Device Logins, or the company profile's switch logins). This computer must "
+               "reach its management address.</p>")
+    return "".join(out)
+
+
 def _header_tips(model, columns, tips):
     """Give each column header in a table its tooltip."""
     for column, name in enumerate(columns):
@@ -182,6 +221,15 @@ class SwitchesPage(QWidget):
         self.summary.setTextFormat(Qt.RichText)
         self.summary.setWordWrap(True)
         box.addWidget(self.summary)
+        # A switch found but not read (heard over LLDP, Netgear discovery, …): what is known
+        # about it, and why it could not be read.
+        self.unread_note = QLabel()
+        self.unread_note.setTextFormat(Qt.RichText)
+        self.unread_note.setWordWrap(True)
+        self.unread_note.setAlignment(Qt.AlignTop | Qt.AlignLeft)
+        self.unread_note.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        box.addWidget(self.unread_note)
+        self.unread = {}  # id -> the map device of each switch found but not read
 
         self.ports_model = QStandardItemModel()
         proxy = QSortFilterProxyModel()
@@ -228,11 +276,21 @@ class SwitchesPage(QWidget):
         self.health_note = QLabel()
         self.health_note.setTextFormat(Qt.RichText)
         self.health_note.setWordWrap(True)
+        self.config_note = QLabel()
+        self.config_note.setObjectName("emptyDetail")
+        self.config_note.setWordWrap(True)
+        self.config_text = QLabel()  # the configuration, selectable for copying
+        self.config_text.setTextFormat(Qt.PlainText)
+        self.config_text.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        mono = QFont("Menlo")
+        mono.setStyleHint(QFont.Monospace)  # (Menlo on a Mac, the system's fixed font elsewhere)
+        self.config_text.setFont(mono)
         for name, widgets in (
                 ("Ports", [self.ports_table, QLabel("<b>Front Panel</b>"), self.faceplate]),
                 ("Statistics", [self.stats_note, self.stats_table]),
                 ("VLANs", [self.vlans_table]),
-                ("Health", [self.health_note, self.health_table])):
+                ("Health", [self.health_note, self.health_table]),
+                ("Config", [self.config_note, self.config_text])):
             part = QWidget()
             part_lay = QVBoxLayout(part)
             part_lay.setContentsMargins(0, 0, 0, 0)
@@ -274,13 +332,16 @@ class SwitchesPage(QWidget):
                                                            s["name"].lower())):
             self.picker.addItem(sw["name"] + ("  (%s)" % sw["network"] if redundant and
                                               sw.get("network") else ""), sw["id"])
+        self.unread = {d["id"]: d for d in unread_switches(model)}
+        for d in sorted(self.unread.values(), key=lambda d: d["name"].lower()):
+            self.picker.addItem("%s  (not read)" % d["name"], d["id"])
         index = self.picker.findData(current)
         self.picker.setCurrentIndex(index if index >= 0 else 0)
         self.picker.blockSignals(False)
-        self.empty.setVisible(not model["switches"])
-        for widget in (self.scroll, self.picker, self.summary, self.picker_label,
-                       self.sections):
-            widget.setVisible(bool(model["switches"]))
+        any_switch = bool(model["switches"] or self.unread)
+        self.empty.setVisible(not any_switch)
+        for widget in (self.picker, self.picker_label):
+            widget.setVisible(any_switch)
         self._picked()
 
     def show_section(self, which):
@@ -317,6 +378,12 @@ class SwitchesPage(QWidget):
             empty_model(model)
             model.setHorizontalHeaderLabels(columns)
             _header_tips(model, columns, tips)
+        unread = self.unread.get(self.picker.currentData()) if self.model else None
+        for widget in (self.scroll, self.summary, self.sections):
+            widget.setVisible(sw is not None)
+        self.unread_note.setVisible(unread is not None)
+        if unread is not None:
+            self.unread_note.setText(unread_html(self.model, unread))
         if not sw:
             self.summary.setText("")
             return
@@ -325,6 +392,7 @@ class SwitchesPage(QWidget):
         self._fill_vlans(sw)
         self._fill_stats(sw)
         self._fill_health(sw)
+        self._fill_config(sw)
         self.faceplate.show_switch(sw, self._connected(sw), self.colors)
         self._fit()
         # The same switch again (a new scan): the selected port stays selected.
@@ -564,6 +632,20 @@ class SwitchesPage(QWidget):
                 sw["name"], "up %s" % (sw.get("info") or {}).get("uptime")
                 if (sw.get("info") or {}).get("uptime") else "uptime unknown")
             if counted else "%s does not report port packet counts over SNMP." % sw["name"])
+
+    def _fill_config(self, sw):
+        """The Config section: the running configuration read over SSH, or why there is
+        none."""
+        config = sw.get("running_config") or ""
+        if config:
+            self.config_note.setText("Read over the command line as the switch reported it. "
+                                     "Passwords and SNMP communities are hidden.")
+        else:
+            self.config_note.setText("Read over SNMP: the configuration text is read only over "
+                                     "SSH (Settings → Switches → SSH / Telnet, with a switch "
+                                     "login).")
+        self.config_text.setText(config)
+        self.config_text.setVisible(bool(config))
 
     def _fill_health(self, sw):
         """Fill the Health line (CPU, uptime, PoE) and the sensor table, with warnings colored."""

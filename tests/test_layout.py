@@ -393,6 +393,57 @@ class FlowsDoubleClickTest(unittest.TestCase):
         self.assertEqual(opened, [view.routing.rows[0][0], view.routing.cols[0][0]])
 
 
+@unittest.skipUnless(HAVE_QT, "PySide6 not installed")
+class SwitchesPageTest(unittest.TestCase):
+    """Switches page: a switch found but not read is listed; a switch read over SSH shows its
+    configuration with passwords hidden."""
+
+    def setUp(self):
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PySide6.QtWidgets import QApplication, QTableView
+        from dante_mapper.gui import switches, theme
+        QApplication.instance() or QApplication([])
+
+        def table(model):
+            view = QTableView()
+            view.setModel(model)
+            return view
+        self.page = switches.SwitchesPage(table)
+        self.colors = theme.colors(True)
+
+    def test_unread_switch_listed(self):
+        raw = demo.raw()
+        raw["switches"] = []
+        raw["neighbors"] = {"en0": {"protocol": "LLDP", "name": "SW-STAGE", "port": "0/2",
+                                    "address": "192.168.10.97",
+                                    "addresses": ["192.168.10.97"]}}
+        raw["switch_errors"] = {"192.168.10.97": "no answer at 192.168.10.97 (tried "
+                                                 "community public)"}
+        model = topology.build(raw)
+        self.page.show_model(model, self.colors)
+        names = [self.page.picker.itemText(i) for i in range(self.page.picker.count())]
+        self.assertIn("SW-STAGE  (not read)", names)
+        self.page.picker.setCurrentIndex(names.index("SW-STAGE  (not read)"))
+        text = self.page.unread_note.text()
+        self.assertIn("Found, but not read", text)
+        self.assertIn("did not answer SNMP", text)
+        self.assertIn("en0 on port 0/2", text)
+        self.assertTrue(self.page.unread_note.isVisibleTo(self.page))
+        self.assertFalse(self.page.scroll.isVisibleTo(self.page))
+
+    def test_config_section(self):
+        model = topology.build(demo.raw())
+        sw = model["switches"][0]
+        self.assertEqual(sw["running_config"], "")
+        sw["running_config"] = topology.hide_passwords(
+            'username "admin" password abc123 level 15\nsnmp-server community "x1" ro\n')
+        self.assertNotIn("abc123", sw["running_config"])
+        self.assertNotIn("x1", sw["running_config"])
+        self.page.show_model(model, self.colors)
+        self.page.show_switch(sw["id"])
+        self.assertIn("password ****", self.page.config_text.text())
+
+
 class PaSystemLayoutTest(unittest.TestCase):
     """PA View: FOH on top, stage right left and stage left right, the cross-stage
     rack beside the one feeding it, and devices listed again under their secondary switch."""

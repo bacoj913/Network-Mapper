@@ -678,14 +678,17 @@ def port_label(name, index=None):
 def _tx_channels(announced, count):
     """A Dante device's transmit channels: those it announced over mDNS (a few seconds of
     listening may not hear them all), then, up to the count it reports over Dante control, the
-    rest under Dante's default names ("01", "02", ...). Only when every name announced is a
-    default one: a renamed channel's number is not announced, so others' names are unknown."""
-    channels = list(announced)
-    if count and len(channels) < count and all(c.isdigit() for c in channels):
+    rest under Dante's default names ("01", "02", ...), in number order (mDNS announcements
+    arrive in any order). Only when every name announced is a default one: a renamed channel's
+    number is not announced, so others' names are unknown."""
+    channels = list(dict.fromkeys(announced))
+    if not all(c.isdigit() for c in channels):
+        return channels  # (mDNS order: the device's own order is not known)
+    if count and len(channels) < count:
         width = max(2, len(str(count)))
         channels += [n for n in ("%0*d" % (width, i) for i in range(1, count + 1))
                      if n not in channels][:count - len(channels)]
-    return channels
+    return sorted(channels, key=int)  # default names in channel order, however announced
 
 
 def build(raw):
@@ -1172,6 +1175,9 @@ def build(raw):
             "igmp": s.get("igmp"),
             "poe": s.get("poe"),
             "health": s.get("health") or {},
+            # Read over SSH / Telnet: its running configuration (passwords left out).
+            "read_over": "command line" if s.get("cli_user") else "SNMP",
+            "running_config": hide_passwords(s.get("running_config") or ""),
             "_raw": s,
         })
     for host, error in raw.get("switch_errors", {}).items():
@@ -1489,6 +1495,13 @@ def build(raw):
         "clock": {"leaders": leaders, "error": clock.get("error"), "gptp": gptp},
         "issues": issues,
     }
+
+
+def hide_passwords(config):
+    """A switch configuration with the value of each password, secret and community left out
+    (a map is saved and shared; a password hash is still a secret)."""
+    return re.sub(r'(?im)\b(password|secret|community|key)(\s+)("[^"]*"|\S+)',
+                  lambda m: m.group(1) + m.group(2) + "****", config)
 
 
 def _card_subnets(raw, devices):

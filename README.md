@@ -420,7 +420,7 @@ The clocks that the audio is synchronized to.
 ### Switches
 
 This page shows one switch at a time, sized to fit the window. Columns with no content are
-hidden; long names are shortened, with the full text shown on hover. Select one of four
+hidden; long names are shortened, with the full text shown on hover. Select one of five
 sections with the segmented control beside the switch's name:
 
 - **Ports**: every port (shown as **Port 6**; the switch's own name for it, such as Gi1/0/6,
@@ -442,6 +442,12 @@ sections with the segmented control beside the switch's name:
   - Transmitted and received light levels of SFP optics (amber below −14 dBm received, which
     indicates a dirty or long fiber).
   - Each warning is also listed in Errors.
+- **Config**: the running configuration of a switch read over SSH, as the switch reports it,
+  with passwords and SNMP communities hidden. A switch read over SNMP has none.
+
+Switches found but not read (heard over LLDP or CDP, or found by Netgear or Ubiquiti
+discovery) are listed too, marked **(not read)**: the page shows what is known about the
+switch, this computer's port on it, and why it could not be read.
 
 A switch that restarted between scans (indicated by a decrease in its uptime) is recorded in
 the Log.

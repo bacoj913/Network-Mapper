@@ -205,6 +205,12 @@ class TxChannelsTest(unittest.TestCase):
         self.assertEqual(len(topology._tx_channels(["%02d" % i for i in range(1, 7)], 64)), 64)
         self.assertEqual(topology._tx_channels(["Mix L", "Mix R"], 4), ["Mix L", "Mix R"])
 
+    def test_default_names_in_number_order(self):
+        """Announced over mDNS as 02, 03, 01: listed 01, 02, 03, … however they arrived."""
+        self.assertEqual(topology._tx_channels(["02", "03", "01", "02"], 4),
+                         ["01", "02", "03", "04"])
+        self.assertEqual(topology._tx_channels(["10", "9"], None), ["9", "10"])
+
 
 class PruneTest(unittest.TestCase):
 

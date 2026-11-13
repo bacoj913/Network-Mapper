@@ -165,7 +165,7 @@ def compact(model):
     # error counters, the issues and the clock leaders. Flows are omitted: they are not compared.
     return {
         "generated": model.get("generated"),
-        "devices": [{k: d.get(k) for k in ("id", "name", "kind", "role", "ips")} |
+        "devices": [{k: d.get(k) for k in ("id", "name", "kind", "role", "ips", "host")} |
                     ({"avb": {"counters": (d.get("avb") or {}).get("counters")}}
                      if d.get("avb") else {}) for d in model["devices"]],
         "switches": [{"id": s["id"], "name": s["name"], "ip": s.get("ip"),
@@ -192,6 +192,20 @@ def scanner_entries(lines, seen, when=None):
             seen.add(text)
             out.append(entry("warning", "Scanner", text, when=when))
     return out
+
+
+def still_present(old_device, devices):
+    """Whether a device of an earlier map is in `devices` under another id: the same address
+    (a device renamed, or two entries for one switch merged), or, for an entry with no address
+    kept, its name as a device's name or DNS host name."""
+    ips = set(old_device.get("ips") or [])
+    if ips:
+        return any(ips & set(d.get("ips") or []) for d in devices)
+    name = (old_device.get("name") or "").lower()
+    return bool(name) and any(name in {(d.get("name") or "").lower(),
+                                       (d.get("host") or "").lower(),
+                                       (d.get("host") or "").lower().split(".")[0]}
+                              for d in devices)
 
 
 def changes(old, new, when=None):
@@ -223,10 +237,12 @@ def changes(old, new, when=None):
     old_by = {d["id"]: d for d in old["devices"]}
     new_by = {d["id"]: d for d in new["devices"]}
     for dev_id, name in old_devices.items():
-        if dev_id not in devices and old_by[dev_id].get("kind") != "self":
+        if dev_id not in devices and old_by[dev_id].get("kind") != "self" and \
+                not still_present(old_by[dev_id], new["devices"]):
             add("error", name, "Went offline%s" % _about(old_by[dev_id]), device=dev_id)
     for dev_id, name in devices.items():
-        if dev_id not in old_devices and new_by[dev_id].get("kind") != "self":
+        if dev_id not in old_devices and new_by[dev_id].get("kind") != "self" and \
+                not still_present(new_by[dev_id], old["devices"]):
             add("info", name, "Online%s" % _about(new_by[dev_id]), device=dev_id)
     for sw_id, name in old_switches.items():
         if sw_id not in switches:
