@@ -1450,9 +1450,11 @@ def build(raw):
     for sw in switches:
         del sw["_raw"]
         sw["gptp_grandmaster"] = any(g["is_switch"] and g["mac"] == sw["mac"] for g in gptp)
+    subnets = _card_subnets(raw, devices)
     order = {"error": 0, "warning": 1, "info": 2}
     issues.sort(key=lambda i: order.get(i["severity"], 3))
     return {
+        "subnets": subnets,
         "generated": raw.get("finished", time.time()),
         "interface": raw.get("interface"),
         "devices": devices,
@@ -1462,6 +1464,38 @@ def build(raw):
         "clock": {"leaders": leaders, "error": clock.get("error"), "gptp": gptp},
         "issues": issues,
     }
+
+
+def _card_subnets(raw, devices):
+    """The subnet of each of this computer's cards, [{"subnet": "192.168.0.0/24", "card":
+    "en0"}], and each device's own ("subnet": the first card subnet one of its addresses is in,
+    or, for a Milan / AVB device without an address, its card's; else None). Separate networks
+    reached through separate cards are drawn apart on the map."""
+    nets = []
+    for i in raw.get("interfaces") or []:
+        try:
+            net = ipaddress.ip_network("%s/%s" % (i["ip"], i.get("netmask") or "24"),
+                                       strict=False)
+        except (KeyError, ValueError):
+            continue
+        if net.is_loopback or net.is_link_local or any(n == net for n, _ in nets):
+            continue
+        nets.append((net, i.get("name") or i["ip"]))
+    for d in devices:
+        d["subnet"] = None
+        for ip in d.get("ips") or []:
+            try:
+                addr = ipaddress.ip_address(ip)
+            except ValueError:
+                continue
+            net = next((n for n, _ in nets if addr in n), None)
+            if net is not None:
+                d["subnet"] = str(net)
+                break
+        card = (d.get("avb") or {}).get("interface")
+        if d["subnet"] is None and card:
+            d["subnet"] = next((str(n) for n, c in nets if c == card), None)
+    return [{"subnet": str(net), "card": card} for net, card in nets]
 
 
 def _clock_mac(clock_id):

@@ -236,16 +236,38 @@ def build(model, show_other=True, aspect=TARGET_ASPECT, moved=None, pa=False, ta
                           "b": {"switch": hub.id, "if": None, "port": None},
                           "speed": a.get("speed"), "source": "gear"})
             gear_on_port[(a["switch"], str(a["if"]))] = hub
-    router = next((g for g in gear if g.data["role"] == "Router" and not g.attached), None)
-    if router:
-        for g in gear:
-            if g is not router and not g.attached:
-                links.append({"a": {"switch": router.id, "if": None, "port": None},
-                              "b": {"switch": g.id, "if": None, "port": None},
-                              "speed": None, "source": "gear"})
+    # Separate networks (devices found through this computer's cards on different subnets) are
+    # drawn apart: each has its own router, or its own Network node, at the top of its own
+    # tree. A router on none of the cards' subnets serves any network without its own.
+    cards = {s["subnet"]: s.get("card") for s in model.get("subnets") or []}
+    apart = len({d.get("subnet") for d in devices if d["kind"] != "self"} - {None}) > 1
+
+    def subnet_of(d):
+        """The device's subnet when networks are drawn apart, else None (one network)."""
+        return d.get("subnet") if apart else None
+    routers = {}  # subnet -> the router at the top of that network's tree
+    for g in gear:
+        if g.data["role"] == "Router" and not g.attached:
+            routers.setdefault(subnet_of(g.gear), g)
+    for g in gear:
+        router = routers.get(subnet_of(g.gear)) or routers.get(None)
+        if router is not None and g is not router and not g.attached:
+            links.append({"a": {"switch": router.id, "if": None, "port": None},
+                          "b": {"switch": g.id, "if": None, "port": None},
+                          "speed": None, "source": "gear"})
     switches = switches + gear
-    cloud = Hub({"id": "__net", "name": "Network" if not model["switches"] else
-                 "Not on a managed switch", "ip": "", "ports": {}}, cloud=True)
+    name = "Network" if not model["switches"] else "Not on a managed switch"
+    clouds = {}  # subnet -> its Network node ("__net", or "__net:<subnet>" for each network)
+
+    def cloud_for(subnet):
+        """The Network node for devices on `subnet` whose place is not known."""
+        if subnet not in clouds:
+            title = name if not apart else "%s  ·  %s" % (
+                name, "%s (%s)" % (subnet, cards[subnet]) if subnet in cards else
+                "other devices")
+            clouds[subnet] = Hub({"id": "__net:%s" % (subnet or "other") if apart else "__net",
+                                  "name": title, "ip": "", "ports": {}}, cloud=True)
+        return clouds[subnet]
     for d in devices:
         if d["kind"] == "network":
             continue
@@ -265,8 +287,11 @@ def build(model, show_other=True, aspect=TARGET_ASPECT, moved=None, pa=False, ta
             # Port unknown, but known to be behind a network device (an AVB switch on its
             # clock's path, the switch this computer receives over LLDP): place it there.
             by_id[d["behind"]].devices.append((d, None))
-        else:  # port unknown: under the root of the tree (the router), else the Network node
-            (router or cloud).devices.append((d, None))
+        else:  # port unknown: under its network's router, else its network's Network node
+            (routers.get(subnet_of(d)) or routers.get(None) or
+             cloud_for(subnet_of(d))).devices.append((d, None))
+    if not clouds and not model["switches"] and not gear:
+        cloud_for(None)  # (an empty map: the Network node alone)
     shown = {d["id"]: d for d in devices}
     for device_id, switch_id, missing in copies:
         d, hub = shown.get(device_id), by_id.get(switch_id)
@@ -275,7 +300,7 @@ def build(model, show_other=True, aspect=TARGET_ASPECT, moved=None, pa=False, ta
         a = next((a for a in d["attachments"] if a["switch"] == switch_id), None)
         hub.devices.append((dict(d, id="%s@%s" % (device_id, switch_id), copy_of=device_id,
                                  missing=missing), str(a["if"]) if a else None))
-    for hub in switches + [cloud]:
+    for hub in switches + list(clouds.values()):
         hub.devices.sort(key=lambda dp: (_port_sort(dp[1]) if dp[1] else 10 ** 9,
                                          natural_key(dp[0]["name"])))
 
@@ -358,9 +383,8 @@ def build(model, show_other=True, aspect=TARGET_ASPECT, moved=None, pa=False, ta
                 child.parent, child.link, child.downlink, child.uplink = hub, link, mine, theirs
                 hub.children.append(child)
                 queue.append(child)
-    if cloud.id not in placed and (cloud.devices or not switches):
-        roots.append(cloud)
-    for hub in switches + [cloud]:
+    roots += [c for c in clouds.values() if c.id not in placed]
+    for hub in switches + list(clouds.values()):
         hub.left, hub.right = [], []  # PA System: the amp racks beside it, across the stage
     if pa:
         # Seen from FOH: stage right to the left, stage left to the right. An amp rack fed

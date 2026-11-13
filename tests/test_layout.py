@@ -89,6 +89,26 @@ class LayoutTest(unittest.TestCase):
         self.assertFalse([h for h in lay.hubs if h.cloud])
         self.assertEqual(layout.check(lay), [])
 
+    def test_separate_networks_drawn_apart(self):
+        """Two cards on two separate networks (office Wi-Fi and the show network): the
+        office router does not take the show network's devices."""
+        raw = demo.raw()
+        raw["switches"] = []
+        raw["interfaces"] = [
+            {"name": "en0", "ip": "192.168.1.99", "netmask": "255.255.255.0"},
+            {"name": "en7", "ip": "192.168.10.99", "netmask": "255.255.255.0"}]
+        lay = layout.build(topology.build(raw))
+        roots = {h.data["name"]: h for h in lay.hubs if h.parent is None}
+        self.assertEqual(sorted(roots), ["Network  ·  192.168.10.0/24 (en7)",
+                                         "venue-gateway.venue.lan"])
+        router = roots["venue-gateway.venue.lan"]
+        self.assertEqual([h.data["name"] for h in router.children], ["u6-lite-foh.venue.lan"])
+        self.assertNotIn("AMP-MAIN-L", [d["name"] for d, _ in router.devices])
+        show = roots["Network  ·  192.168.10.0/24 (en7)"]
+        self.assertIn("AMP-MAIN-L", [d["name"] for d, _ in show.devices])
+        self.assertNotIn(show, router.children)
+        self.assertEqual(layout.check(lay), [])
+
     def test_audio_only_keeps_the_router_on_top(self):
         """With one switch and most devices behind the router, the router stays the top."""
         # A home network: one switch read over SNMP, the router on one of its ports with most

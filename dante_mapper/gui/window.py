@@ -2145,7 +2145,7 @@ class MainWindow(QMainWindow):
         """Select an item and show it in the Details panel and on the map: `kind` is "device",
         "hub" (a switch, or the network) or "flow", or None for no selection; `center` moves the
         map to it."""
-        if kind == "hub" and item_id != "__net" and self.model and \
+        if kind == "hub" and not item_id.startswith("__net") and self.model and \
                 not any(s["id"] == item_id for s in self.model["switches"]) and \
                 self._device(item_id):
             kind = "device"  # a router, access point or switch drawn as a node of its own
@@ -2178,8 +2178,8 @@ class MainWindow(QMainWindow):
         elif kind == "hub" and item_id == INTERNET:
             self.details.show_html(*self._internet_html())
         elif kind == "hub":
-            if item_id != "__net" and not any(s["id"] == item_id
-                                              for s in self.model["switches"]):
+            if not item_id.startswith("__net") and \
+                    not any(s["id"] == item_id for s in self.model["switches"]):
                 return self.select(None, None)  # gone since the last scan
             self.details.show_html(*self._hub_html(item_id))
         elif kind == "flow":
@@ -2953,7 +2953,7 @@ class MainWindow(QMainWindow):
     def _hub_menu(self, hub_id, pos, show=True):
         """A switch's context menu at `pos` (network equipment drawn as a node receives the
         device menu, the network node the background menu). Returns as _device_menu does."""
-        if hub_id == "__net":
+        if hub_id.startswith("__net"):
             return self._background_menu(pos, show)
         if self._device(hub_id) and not any(s["id"] == hub_id for s in self.model["switches"]):
             return self._device_menu(hub_id, pos, show)
@@ -3546,9 +3546,12 @@ class MainWindow(QMainWindow):
     def _hub_html(self, hub_id):
         """The Details panel for a switch (or the "network" node): (title, HTML) with its
         model, VLANs and the ports in use."""
-        if hub_id == "__net":
-            n = sum(1 for d in self.model["devices"] if not d["attachments"])
-            return ("Network", "<p>%d device%s not on a managed switch port.</p><p>Enable "
+        if hub_id.startswith("__net"):
+            subnet = hub_id.partition(":")[2]  # (one per network when there are several)
+            n = sum(1 for d in self.model["devices"] if not d["attachments"] and
+                    (not subnet or d.get("subnet") == (None if subnet == "other" else subnet)))
+            return ("Network" + ("  ·  %s" % subnet if subnet else ""),
+                    "<p>%d device%s not on a managed switch port.</p><p>Enable "
                     "SNMP on your switches (community or SNMPv3 user: <b>Settings → Switches</b>) "
                     "to show each device's port.</p>" % (n, "" if n == 1 else "s"))
         s = next(x for x in self.model["switches"] if x["id"] == hub_id)
