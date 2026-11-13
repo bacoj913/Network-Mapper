@@ -236,13 +236,19 @@ def status_requests(mac, first_id=1, clock_profile=0x073A):
         DS.settings_packet(next(ids), mac, system,
                            bytes([0x10, 0x06, 0, 0, 0, 0x64]) + bytes(4)),
         DS.settings_packet(next(ids), mac, system, struct.pack(">HI", 0x0013, 100) + bytes(8)),
-        DS.settings_packet(next(ids), mac, system, struct.pack(">H", 0x0041) + bytes(6)),
+        statistics_request(mac, next(ids)),
     ]
     record = bytearray(40 if clock_profile == 0x0734 else 68)
     struct.pack_into(">HHI", record, 0, clock_profile, 0x0021, 100)  # (no fields set: a query)
     body = b"\x00\x00" + bytes(mac)[:6] + b"\x00\x00" + MAGIC + bytes(record)
     out.append(struct.pack(">HHH", 0xFFFF, 6 + len(body), next(ids)) + body)
     return out
+
+
+def statistics_request(mac, message_id=1):
+    """The request (to UDP 8700) for a device's port statistics only."""
+    return DS.settings_packet(message_id, mac, DS.SUFFIX_SYSTEM,
+                              struct.pack(">H", 0x0041) + bytes(6))
 
 
 def clock_profile(clock):

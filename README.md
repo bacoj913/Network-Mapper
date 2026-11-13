@@ -813,8 +813,9 @@ interfaces) is one device, matched to its Dante device by any of those addresses
 ### Dante device status
 
 Dante devices report their own status on Dante's status multicast (224.0.0.231, port 8702),
-which the application listens to while monitoring. Each device is also asked for its status
-after each scan and every 30 s. From these reports:
+which the application listens to while monitoring: what a device announces is shown within
+about a second. Each device is also asked for its port statistics every second, and for the
+rest of its status after each scan and every 30 s. From these reports:
 
 - **Clock**: whether the device is synchronized, leader or follower, preferred leader, and its
   clock source. Checked against the PTP the application hears itself: a device that reports

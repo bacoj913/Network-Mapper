@@ -22,7 +22,8 @@ do: the application keeps listening and logs events as they occur, without resca
                         redundancy, sample rate and encoding (and changes waiting for a
                         reboot), AES67, a Dante Domain Manager lock (dantestatus.py). The
                         latest of each is kept for the map; changes are logged. After each
-                        scan, every Dante device is asked for its status once
+                        scan, every Dante device is asked for its status, then every 30 s (its port
+                        statistics every second)
     Neighbors          the switch this computer is connected to, announcing itself over LLDP or
                         CDP every 30 to 60 s: its name, model, address and local port (gear.py)
     Presence            a ping to every device and switch on the map: audio devices, switches
@@ -55,7 +56,8 @@ OTHER_EVERY = 10  # all other devices are pinged every this many rounds
 MISSES = 3  # consecutive pings missed by a device that was answering: offline
 AUDIO_KINDS = ("dante", "amplifier", "avb", "network")  # (with "network": routers, APs, …)
 DANTE_NOTICES = ("224.0.0.231", 8702)  # where Dante devices announce their changes
-STATUS_SECONDS = 30  # each Dante device is asked for its status this often
+STATUS_SECONDS = 30  # each Dante device is asked for its full status this often
+STATISTICS_SECONDS = 1.0  # and for its port statistics (errors, link speed) this often
 
 
 class Rates:
@@ -422,6 +424,8 @@ class Monitor:
         self.switches = []
         self.traffic = Rates()
         self.neighbors = {}  # interface name -> what its switch announces (gear.parse_lldp)
+        self.dante_ips = []  # each Dante device's first address, asked for its status
+        self._macs = {}  # IP -> (this computer's MAC on the card that reaches it, when found)
 
     def watch(self, model, interface_ips=None, avb_interfaces=(), switches=(),
               neighbors=False):
@@ -453,28 +457,44 @@ class Monitor:
                 self._thread(self._neighbors, interface)
 
     def _status(self):
-        """Ask every Dante device for its status every STATUS_SECONDS (devices also announce
-        each change as it happens)."""
+        """Ask every Dante device for its port statistics every second (error counts and link
+        speed are sent only when asked), and for the rest of its status every STATUS_SECONDS
+        (devices also announce those changes as they happen)."""
         waited = 0.0
         while self.running:
-            time.sleep(1.0)
-            waited += 1.0
+            time.sleep(STATISTICS_SECONDS)
+            waited += STATISTICS_SECONDS
+            with self.lock:
+                ips = list(self.dante_ips)
             if waited >= STATUS_SECONDS:
                 waited = 0.0
-                with self.lock:
-                    ips = list(getattr(self, "dante_ips", []))
                 self._ask_status(ips)
+            else:
+                self._ask_status(ips, statistics_only=True)
 
-    def _ask_status(self, ips):
-        """Ask each Dante device for its status (dantestatus.status_requests), a few at a time,
-        from the card that reaches it."""
+    def _host_mac(self, ip):
+        """This computer's MAC on the card that reaches `ip` (kept for a minute)."""
+        from . import dantesettings
+        cache = self._macs
+        found = cache.get(ip)
+        if found is None or time.monotonic() - found[1] > 60:
+            found = (dantesettings.DeviceSettings(ip)._host_mac(), time.monotonic())
+            cache[ip] = found
+        return found[0]
+
+    def _ask_status(self, ips, statistics_only=False):
+        """Ask each Dante device for its status (dantestatus.status_requests), or only its
+        port statistics, from the card that reaches it."""
         from . import dantesettings
         for ip in ips:
             try:
-                mac = dantesettings.DeviceSettings(ip)._host_mac()
-                clock = self.tracker.status.get(ip, {}).get(dantestatus.KIND_CLOCK)
-                packets = dantestatus.status_requests(
-                    mac, 0x6100, dantestatus.clock_profile(clock))
+                mac = self._host_mac(ip)
+                if statistics_only:
+                    packets = [dantestatus.statistics_request(mac, 0x6200)]
+                else:
+                    clock = self.tracker.status.get(ip, {}).get(dantestatus.KIND_CLOCK)
+                    packets = dantestatus.status_requests(
+                        mac, 0x6100, dantestatus.clock_profile(clock))
                 sock = netif.udp_socket(ip)
                 try:
                     for packet in packets:
@@ -483,7 +503,8 @@ class Monitor:
                     sock.close()
             except (dantesettings.SettingsError, OSError):
                 continue  # (no card reaches it, or it is gone: its status stays unknown)
-            time.sleep(0.05)
+            if not statistics_only:
+                time.sleep(0.05)
 
     def status_snapshot(self):
         """Each Dante device's latest status: {IP: {kind: values}} (a copy)."""

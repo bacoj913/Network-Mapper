@@ -162,6 +162,35 @@ class MonitorTest(unittest.TestCase):
             "Secondary link up again (1000 Mb/s)"])
 
 
+class AskTest(unittest.TestCase):
+    """Asking devices for their status: statistics every second, everything every 30 s."""
+
+    def test_rounds(self):
+        sent = []
+
+        class Sock:
+            def sendto(self, packet, address):
+                sent.append((packet, address))
+
+            def close(self):
+                pass
+        mon = monitor.Monitor()
+        mon._macs = {"10.0.0.5": (bytes(6), float("inf"))}
+        old = monitor.netif.udp_socket
+        monitor.netif.udp_socket = lambda ip, *a: Sock()
+        try:
+            mon._ask_status(["10.0.0.5"], statistics_only=True)
+            self.assertEqual(len(sent), 1)
+            self.assertEqual(sent[0][0][26:28], b"\x00\x41")  # the statistics request
+            self.assertEqual(sent[0][1], ("10.0.0.5", 8700))
+            sent.clear()
+            mon._ask_status(["10.0.0.5"])
+            self.assertEqual(len(sent), 6)
+        finally:
+            monitor.netif.udp_socket = old
+        self.assertEqual(monitor.STATISTICS_SECONDS, 1.0)
+
+
 class MapTest(unittest.TestCase):
 
     def test_both_sources(self):
