@@ -277,6 +277,20 @@ class HostsTest(unittest.TestCase):
         self.assertNotIn(("192.168.10.99", "192.168.10.99"), targets)
         link_local = netif.Interface("en1", "169.254.7.8", "255.255.0.0")
         self.assertEqual(len(hosts.sweep_targets([link_local])), 253)  # own /24 only
+        wide = netif.Interface("en2", "10.0.4.9", "255.255.252.0")
+        self.assertEqual(len(hosts.sweep_targets([wide])), 253)  # a /22: own /24 only
+
+    def test_sweep_paced_and_known_skipped(self):
+        """Addresses in the ARP cache are not swept; two cards are taken in turn; the packets
+        are paced (no burst of ARP requests)."""
+        a = netif.Interface("en0", "192.168.10.99", "255.255.255.0")
+        b = netif.Interface("en1", "10.0.0.5", "255.255.255.0")
+        targets = hosts.sweep_targets([a, b], known={"192.168.10.1", "10.0.0.1"})
+        self.assertNotIn(("192.168.10.99", "192.168.10.1"), targets)
+        self.assertEqual(len(targets), 2 * 252)
+        self.assertEqual([t[0] for t in targets[:4]],
+                         ["192.168.10.99", "10.0.0.5", "192.168.10.99", "10.0.0.5"])
+        self.assertGreaterEqual(hosts.SWEEP_GAP, 0.005)
 
     def test_heartbeat_on_loopback(self):
         """Listening for heartbeats returns only real addresses (multicast loopback may not work

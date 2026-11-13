@@ -20,7 +20,11 @@ from . import netif
 
 HEARTBEAT_GROUP = "224.0.0.233"
 HEARTBEAT_PORT = 8708
-MAX_SWEEP = 1024  # addresses in a /22: the largest subnet swept whole
+MAX_SWEEP = 256  # addresses in a /24: the largest subnet swept whole (a larger one: own /24)
+# The sweep is paced: one packet every SWEEP_GAP seconds in all, the cards taken in turn. Each
+# packet makes this computer broadcast an ARP request to every device on the network, and a
+# burst of hundreds at once overruns small devices (an ESP32-based controller stops working).
+SWEEP_GAP = 0.005
 
 # Consulted before the system's OUI list (and used when there is none): the professional audio
 # manufacturers' own MAC prefixes, from the IEEE registry, with their common names. (Some
@@ -168,23 +172,37 @@ def vendor(mac):
     return _oui.get(digits[:6])
 
 
-def sweep_targets(interfaces):
-    """The addresses to sweep: each interface's subnet, if it is /22 or smaller."""
-    targets = []
+def sweep_targets(interfaces, known=()):
+    """The addresses to sweep, as (source, target): each interface's subnet if it is a /24 or
+    smaller, else its own /24 (a link-local 169.254/16 network, a /22). Addresses already in
+    the ARP cache (`known`) are left out: they need no ARP request. The cards are taken in
+    turn, so that no network receives a run of requests while another waits."""
+    known = set(known)
+    lists = []
     for i in interfaces:
         net = i.network
         if net.num_addresses > MAX_SWEEP:
-            # A large network (for example, a 169.254/16 link-local one): only this computer's /24.
             net = ipaddress.IPv4Network("%s/24" % i.ip, strict=False)
-        targets.extend((i.ip, str(host)) for host in net.hosts() if str(host) != i.ip)
+        lists.append([(i.ip, str(host)) for host in net.hosts()
+                      if str(host) != i.ip and str(host) not in known])
+    targets = []
+    for n in range(max((len(t) for t in lists), default=0)):
+        targets += [t[n] for t in lists if n < len(t)]
     return targets
 
 
 def sweep(interfaces, settle=1.5):
-    """Make this computer ARP for every address on its subnets; read the ARP table afterwards."""
+    """Make this computer ARP for every address on its subnets not already in its ARP cache,
+    one packet every SWEEP_GAP seconds; read the ARP table afterwards."""
     socks = {}
     try:
-        for source, target in sweep_targets(interfaces):
+        from .topology import arp_table  # (the ARP cache now: those need no request)
+        known = arp_table(interfaces)
+    except Exception:
+        known = {}
+    try:
+        for source, target in sweep_targets(interfaces, known):
+            time.sleep(SWEEP_GAP)
             sock = socks.get(source)
             if sock is None:
                 sock = socks[source] = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
