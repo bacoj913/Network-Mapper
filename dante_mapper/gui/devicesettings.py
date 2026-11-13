@@ -14,11 +14,12 @@ import threading
 
 from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDialog,
-                               QDialogButtonBox, QFormLayout, QHBoxLayout, QHeaderView, QLabel,
+                               QDialogButtonBox, QFormLayout, QHBoxLayout, QLabel,
                                QLineEdit, QMessageBox, QPushButton, QTableWidget,
                                QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget)
 
 from .. import dantesettings as DS, dantestatus
+from . import tablefit
 from .settingsdialog import _heading, _note
 
 
@@ -138,8 +139,7 @@ class DeviceSettingsDialog(QDialog):
         table = QTableWidget(len(rows), 2)
         table.setHorizontalHeaderLabels(["Channel", "Name"])
         table.verticalHeader().hide()
-        table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeToContents)
-        table.horizontalHeader().setSectionResizeMode(1, QHeaderView.Stretch)
+        tablefit.fit(table)
         table.setSelectionBehavior(QAbstractItemView.SelectRows)
         for r, (number, name) in enumerate(rows):
             num = QTableWidgetItem(str(number))

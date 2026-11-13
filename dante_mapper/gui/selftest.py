@@ -206,8 +206,30 @@ def _try_workspaces(app, win, report):
     app.processEvents()
     report["workspace"] = [W.PAGES[win.tabs.currentIndex()], win.status_dock.isVisible(),
                            win.details_dock.isVisible()]
-    if report["workspace"] != ["Switches", True, True]:
+    # (Details: on a page other than Network, only if the user added it there)
+    if report["workspace"] != ["Switches", True, "Switches" in win.details_pages]:
         problems.append("saved workspace came back as %s" % report["workspace"])
+    # Details on the other pages: closed unless added there (View → Details), page by page.
+    toggle = win.details_dock.toggleViewAction()
+    win.details_pages = set()
+    win.tabs.setCurrentIndex(W.PAGES.index("Devices"))
+    win.select("device", device["id"])
+    app.processEvents()
+    seen = [win.details_dock.isVisible()]
+    toggle.trigger()  # added to Devices
+    win.tabs.setCurrentIndex(W.PAGES.index("Clock"))
+    app.processEvents()
+    seen.append(win.details_dock.isVisible())
+    win.tabs.setCurrentIndex(W.PAGES.index("Devices"))
+    app.processEvents()
+    seen.append(win.details_dock.isVisible())
+    toggle.trigger()  # removed again
+    win.tabs.setCurrentIndex(0)
+    app.processEvents()
+    seen.append(win.details_dock.isVisible())
+    report["details_by_page"] = seen
+    if seen != [False, False, True, True] or win.details_pages:
+        problems.append("Details on other pages: %s %s" % (seen, win.details_pages))
     win.use_workspace("Default")
     app.processEvents()
     return problems

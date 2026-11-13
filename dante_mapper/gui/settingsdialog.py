@@ -27,12 +27,12 @@ import json
 from PySide6.QtCore import QSize, Qt
 from PySide6.QtGui import QColor, QPalette
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox,
-                               QDoubleSpinBox, QFormLayout, QFrame, QHBoxLayout, QHeaderView,
+                               QDoubleSpinBox, QFormLayout, QFrame, QHBoxLayout,
                                QInputDialog, QLabel, QLineEdit, QListWidget, QPlainTextEdit,
                                QPushButton, QScrollArea, QSpinBox, QStackedWidget, QTableWidget,
                                QTableWidgetItem, QVBoxLayout, QWidget)
 
-from . import switches
+from . import tablefit, switches
 from .. import company, engine, logins as logins_module, netif, topology, usm
 
 PAGES = ("General", "Appearance", "Workspace", "Map", "PA View", "Scan", "Switches",
@@ -334,10 +334,7 @@ class SettingsDialog(QDialog):
         self.vlans = QTableWidget(0, 4)
         self.vlans.setHorizontalHeaderLabels(["VLAN", "Label", "Color", "Usage"])
         self.vlans.verticalHeader().hide()
-        for column in (0, 1, 2):
-            self.vlans.horizontalHeader().setSectionResizeMode(column,
-                                                               QHeaderView.ResizeToContents)
-        self.vlans.horizontalHeader().setSectionResizeMode(3, QHeaderView.Stretch)
+        tablefit.fit(self.vlans)
         self.vlans.model().setHeaderData(2, Qt.Horizontal, "A color name or #RRGGBB",
                                          Qt.ToolTipRole)
         self.vlans.setMinimumHeight(160)
@@ -519,8 +516,7 @@ class SettingsDialog(QDialog):
             # wrapper that outlives it (see widgets.empty_model).
             self.logins.model().setHeaderData(column, Qt.Horizontal, tip, Qt.ToolTipRole)
         self.logins.verticalHeader().hide()
-        self.logins.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
-        self.logins.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeToContents)
+        tablefit.fit(self.logins)
         self.logins.setMinimumHeight(150)
         for login in self.prefs.get("logins") or []:
             self._add_login_row(login)

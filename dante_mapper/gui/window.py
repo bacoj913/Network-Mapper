@@ -38,7 +38,7 @@ from .. import (__version__, colorcode, company, engine, eventlog, exports, layo
                 netif, nettools, offline, pinger, profilelock, report, roles, routes, topology, wan)
 from . import (bridgewindow, clockpage, connections, errorswindow, icons, logpage, mapview,
                keydialog, offlinedialogs, routing, settingsdialog, sidebar, switches, theme,
-               toolswindow)
+               tablefit, toolswindow)
 from .switches import paint_vlan
 from .settingsdialog import SettingsDialog
 from .widgets import Blinker, empty_model, issue_lines
@@ -436,6 +436,9 @@ class MainWindow(QMainWindow):
         self.devices_proxy.setFilterCaseSensitivity(Qt.CaseInsensitive)
         self.devices_proxy.setFilterKeyColumn(-1)
         self.devices_table = self._table(self.devices_proxy)
+        # A long model or type must not push the other columns away.
+        self.devices_table.fitter.caps = lambda column: COLUMN_CAPS.get(
+            self.devices_model.headerData(column, Qt.Horizontal), MAX_COLUMN)
         self.devices_table.clicked.connect(self._device_row_clicked)
         self.devices_table.doubleClicked.connect(self._device_row_double_clicked)
         self.devices_table.setContextMenuPolicy(Qt.CustomContextMenu)
@@ -538,6 +541,10 @@ class MainWindow(QMainWindow):
         self.addDockWidget(Qt.RightDockWidgetArea, dock)
         self.details_dock = dock
         self.details_user_hidden = False  # the user closed the panel (View → Details, Map Only)
+        # The pages other than Network show the panel only if the user added it there.
+        added = self.settings.value("detailsPages") or []
+        self.details_pages = {added} if isinstance(added, str) else set(added)
+        self.map_details = True  # the panel was shown when the Network page was left
         self.details_popup = None
         self.resizeDocks([self.status_dock, self.details_dock], [260, 340], Qt.Horizontal)
 
@@ -605,9 +612,9 @@ class MainWindow(QMainWindow):
         table.setAlternatingRowColors(True)
         table.verticalHeader().hide()
         table.verticalHeader().setDefaultSectionSize(24)
-        table.horizontalHeader().setStretchLastSection(True)
         table.setShowGrid(False)
         table.setWordWrap(False)
+        tablefit.fit(table)
         return table
 
     def _action(self, text, slot, shortcut=None, checkable=False, checked=False):
@@ -2149,11 +2156,6 @@ class MainWindow(QMainWindow):
             if sev:  # the Status light flashes, in step with all the others (see _blink_rows)
                 self.blinking_rows.append((row, theme.STATUS[sev]))
             m.appendRow(row)
-        self.devices_table.resizeColumnsToContents()
-        for column in range(m.columnCount()):  # a long model or type must not push others away
-            cap = COLUMN_CAPS.get(m.horizontalHeaderItem(column).text(), MAX_COLUMN)
-            if self.devices_table.columnWidth(column) > cap:
-                self.devices_table.setColumnWidth(column, cap)
         # A new scan: the selected device remains selected.
         if self.selected and self.selected[0] == "device":
             for row in range(self.devices_proxy.rowCount()):
@@ -2223,7 +2225,10 @@ class MainWindow(QMainWindow):
             self.act_clear_path.setEnabled(False)
             self._apply_overlays()
         self.selected = (kind, item_id) if kind else None
-        if kind and self.details_user_hidden:
+        page = self._page()
+        if page != "Network":
+            pass  # (the panel stays as the user set it for this page)
+        elif kind and self.details_user_hidden:
             self._details_popout()  # the user closed the panel: a separate window instead
         elif kind and not self.details_dock.isVisible():
             self.details_dock.show()  # an item is selected: show its details
@@ -2259,7 +2264,15 @@ class MainWindow(QMainWindow):
     def _details_by_user(self, shown):
         """View → Details: the user shows or closes the panel. While it is closed, the
         selection is shown in a small window instead; when it is shown again, the Details
-        content returns to the panel."""
+        content returns to the panel. On another page, it adds the panel to that page or
+        removes it."""
+        if self._page() != "Network":
+            self.details_pages = (self.details_pages | {self._page()}) if shown else \
+                (self.details_pages - {self._page()})
+            self.settings.setValue("detailsPages", sorted(self.details_pages))
+            if shown and self.details_dock.widget() is not self.details:
+                self.details_dock.setWidget(self.details)
+            return
         self.details_user_hidden = not shown
         if shown:
             if self.details_dock.widget() is not self.details:
@@ -3383,9 +3396,29 @@ class MainWindow(QMainWindow):
         self.search_field.setFocus()
         self.search_field.selectAll()
 
+    def _page(self):
+        """The name of the page shown."""
+        return PAGES[self.tabs.currentIndex()] if hasattr(self, "tabs") else "Network"
+
     def _page_changed(self, index):
-        """A page was shown: the segmented control follows, and the search field searches the
-        page."""
+        """A page was shown: the segmented control follows, the search field searches the
+        page, and the Details panel is shown as set for the page (on the pages other than
+        Network, only if the user added it there)."""
+        page = PAGES[index]
+        last = getattr(self, "last_page", "Network")
+        self.last_page = page
+        if hasattr(self, "details_dock") and page != last:
+            if last == "Network":
+                self.map_details = self.details_dock.isVisible()
+            if page == "Network":
+                self.details_dock.setVisible(self.map_details)
+            else:
+                if self.details_dock.widget() is not self.details and \
+                        page in self.details_pages:
+                    self.details_dock.setWidget(self.details)
+                self.details_dock.setVisible(page in self.details_pages)
+                if self.details_popup is not None:
+                    self.details_popup.hide()
         if hasattr(self, "page_buttons"):
             self.page_buttons[index].setChecked(True)
             self.search_field.setPlaceholderText(PLACEHOLDERS[PAGES[index]])
@@ -4191,7 +4224,12 @@ class MainWindow(QMainWindow):
                 pass
         self.status_dock.setVisible(space.get("status", True))
         self.details_dock.setVisible(space.get("details", True))
-        self._details_by_user(space.get("details", True))
+        self.map_details = space.get("details", True)
+        self.last_page = self._page()
+        if self.last_page == "Network":
+            self._details_by_user(space.get("details", True))
+        else:
+            self.details_user_hidden = not space.get("details", True)
         for dock in (self.status_dock, self.details_dock):
             dock.setFloating(False)
         page = space.get("page", 0)  # a page's name (older workspaces: its number)

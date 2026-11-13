@@ -18,7 +18,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QAbstractScrollArea, QComboBox
                                QHBoxLayout, QLabel, QScrollArea, QVBoxLayout, QWidget)
 
 from .. import colorcode, layout as L, topology
-from . import theme
+from . import tablefit, theme
 from .widgets import EmptyState, Segmented, empty_model
 
 PORT_COLUMNS = ["Port", "Connected To", "Link", "Mode", "Native", "Tagged", "LAG", "PoE",
@@ -400,6 +400,12 @@ class SwitchesPage(QWidget):
         self._fill_health(sw)
         self._fill_config(sw)
         self.faceplate.show_switch(sw, self._connected(sw), self.colors)
+        if sw["id"] != getattr(self, "fitted_switch", None):  # another switch: fitted widths
+            self.fitted_switch = sw["id"]
+            for table in (self.ports_table, self.vlans_table, self.stats_table,
+                          self.health_table):
+                if getattr(table, "fitter", None):
+                    table.fitter.user_sized = False
         self._fit()
         # The same switch again (a new scan): the selected port stays selected.
         if self.picked_port and self.picked_port[0] == sw["id"]:
@@ -720,10 +726,8 @@ class SwitchesPage(QWidget):
     def _fit(self):
         """Size every table to the page's width."""
         width = self.scroll.viewport().width()
-        _fit(self.ports_table, width, elastic=(1,))
-        _fit(self.vlans_table, width, elastic=(2, 3, 5))
-        _fit(self.stats_table, width, elastic=(1,))
-        _fit(self.health_table, width, elastic=(0,))
+        for table in (self.ports_table, self.vlans_table, self.stats_table, self.health_table):
+            _fit(table, width)
 
     def eventFilter(self, watched, event):
         """Refit the tables when the page changes width."""
@@ -746,39 +750,24 @@ class SwitchesPage(QWidget):
             self.deviceActivated.emit(device)
 
 
-ELASTIC = 90  # the minimum width of a shrinkable column, in pixels
-
-
-def _fit(table, width, elastic=()):
-    """Size a table to its contents: every row shown, empty columns hidden, and the `elastic`
-    columns (long text, elided with a tooltip) narrowed to fit `width` where possible. Only if
-    they cannot be narrowed enough does the page scroll horizontally."""
+def _fit(table, width):
+    """Size a table to the page: every row shown, empty columns hidden, and the columns fitted
+    to `width` (see tablefit) unless the user has resized them."""
     model = table.model()
     header = table.horizontalHeader()
-    header.setStretchLastSection(False)
     # Hide empty columns (but never the first, nor any in an empty table).
     for c in range(header.count()):
         empty = c > 0 and not any(model.index(r, c).data() for r in range(model.rowCount()))
         table.setColumnHidden(c, empty and model.rowCount() > 0)
-    table.resizeColumnsToContents()
-    shown = [c for c in range(header.count()) if not table.isColumnHidden(c)]
-    frame = 2 * table.frameWidth()
-    total = sum(header.sectionSize(c) for c in shown)
-    over = total + frame - width
-    # Too wide: narrow the widest elastic columns first, down to ELASTIC each.
-    for c in sorted((c for c in elastic if c in shown), key=header.sectionSize, reverse=True):
-        if over <= 0:
-            break
-        cut = min(over, max(0, header.sectionSize(c) - ELASTIC))
-        header.resizeSection(c, header.sectionSize(c) - cut)
-        over -= cut
-    if over < 0 and shown:  # space to spare: give it to the last column
-        header.resizeSection(shown[-1], header.sectionSize(shown[-1]) - over)
+    fitter = getattr(table, "fitter", None) or tablefit.fit(table)
+    if not fitter.page:  # (the page scrolls, not the table)
+        fitter.page = True
+        table.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+    fitter.refit(width)
     table.resizeRowsToContents()
     height = header.sizeHint().height()
     height += sum(table.rowHeight(r) for r in range(model.rowCount()))
-    table.setFixedHeight(height + frame)
-    table.setMinimumWidth(sum(header.sectionSize(c) for c in shown) + frame)
+    table.setFixedHeight(height + 2 * table.frameWidth())
 
 
 def _dot(color):
@@ -843,11 +832,28 @@ class Faceplate(QWidget):
                 columns = (len(block) + 1) // 2
                 x += columns * (PORT_W + PORT_GAP) + ((columns - 1) // 4) * GROUP_GAP + 26
         self.panel_width = max(x, 300)
-        rows = len(self._key_rows(self.panel_width))
-        self.setMinimumSize(int(self.panel_width), 30 + 2 * PORT_H + PORT_GAP + 34 +
-                            rows * KEY_ROW)
+        self.setMinimumWidth(200)
+        self._fit_height()
         self.setToolTip("")
         self.update()
+
+    def scale(self):
+        """The drawing's scale: smaller when the page is narrower than the panel, never
+        larger."""
+        return min(1.0, self.width() / self.panel_width) if self.width() > 0 else 1.0
+
+    def _fit_height(self):
+        """The height of the panel and its key at the current width."""
+        scale = self.scale()
+        rows = len(self._key_rows(self.width() / scale if self.width() > 0 else
+                                  self.panel_width))
+        self.setFixedHeight(int((30 + 2 * PORT_H + PORT_GAP + 34 + rows * KEY_ROW) * scale))
+
+    def resizeEvent(self, event):
+        """A new width: scale the panel to fit it."""
+        super().resizeEvent(event)
+        if event.size().width() != event.oldSize().width():
+            self._fit_height()
 
     def select(self, index):
         """Highlight the port with this ifIndex."""
@@ -872,6 +878,8 @@ class Faceplate(QWidget):
         p.setRenderHint(QPainter.Antialiasing)
         if not self.ports:
             return
+        scale = self.scale()
+        p.scale(scale, scale)
         right = max(r.right() for *_, r in self.ports) + 14
         body = QRectF(2, 18, right, 2 * PORT_H + PORT_GAP + 26)
         p.setPen(QPen(c["node_border"], 1))
@@ -935,7 +943,7 @@ class Faceplate(QWidget):
         p.setFont(small)
         metrics = QFontMetrics(small)
         y = body.bottom() + 8
-        for row in self._key_rows(max(self.width(), self.panel_width)):
+        for row in self._key_rows(max(self.width() / scale, self.panel_width)):
             x = 6.0
             for label, color in row:
                 p.setPen(Qt.NoPen)
@@ -975,6 +983,7 @@ class Faceplate(QWidget):
 
     def _port_at(self, pos):
         """The (ifIndex, port, connected, rect) under this point, or None."""
+        pos = pos / self.scale()  # (the ports' rectangles are in the unscaled drawing)
         return next((entry for entry in self.ports if entry[3].contains(pos)), None)
 
     def mouseMoveEvent(self, event):

@@ -1,0 +1,203 @@
+"""Table columns fitted to the window: no sideways scrolling unless the user widens a column.
+
+Every column can be resized by dragging its header edge. By default the columns are sized to
+their contents and, when that is wider than the table, narrowed so that the table fits (the
+widest first); text that does not fit is elided and shown in full in a tooltip. Once the user
+resizes a column, the widths are kept and the table scrolls sideways if needed. Right-click the
+header and choose Fit Columns to Window to return to the fitted widths.
+"""
+
+from PySide6.QtCore import QEvent, QObject, QTimer, Qt
+from PySide6.QtGui import QFontMetrics, QGuiApplication
+from PySide6.QtWidgets import QHeaderView, QMenu, QToolTip
+
+MIN_COLUMN = 60  # px: a fitted column is never narrowed below this (or its contents' width)
+FIRST_COLUMN = 160  # px: the same for the first column (usually the name)
+CELL_PADDING = 14  # px: the space a cell's text needs beyond its own width
+ICON_SPACE = 22  # px: the space taken by a cell's icon
+
+
+def fit_widths(natural, width, floors=None):
+    """The column widths that fit `width`. Too wide: the widest columns are narrowed first, to
+    the same width, but none below its floor (`floors`, else MIN_COLUMN or its natural width).
+    Narrower: the spare width is added to the last column."""
+    widths = list(natural)
+    if not widths:
+        return widths
+    floors = [min(w, f) for w, f in zip(widths, floors or [MIN_COLUMN] * len(widths))]
+    over = sum(widths) - width
+    if over <= 0:
+        widths[-1] -= over
+        return widths
+    if sum(floors) > width:  # (even the floors do not fit: every column in proportion)
+        return [f * width // sum(floors) for f in floors]
+
+    def at(level):
+        return [max(f, min(w, level)) for w, f in zip(widths, floors)]
+
+    low, high = 0, max(widths)  # the widest a column may be: the largest level that fits
+    while low < high:
+        level = (low + high + 1) // 2
+        if sum(at(level)) <= width:
+            low = level
+        else:
+            high = level - 1
+    return at(low)
+
+
+def header_width(table, column):
+    """The width the column's heading needs (its text, without room for the sort arrow)."""
+    text = table.model().headerData(column, Qt.Horizontal)
+    header = table.horizontalHeader()
+    return QFontMetrics(header.font()).horizontalAdvance(str(text or "")) + CELL_PADDING + 6
+
+
+def cell_overflows(table, index):
+    """True if the cell's text is wider than its column."""
+    text = index.data(Qt.DisplayRole)
+    if text is None or str(text) == "":
+        return False
+    font = index.data(Qt.FontRole) or table.font()
+    need = QFontMetrics(font).horizontalAdvance(str(text)) + CELL_PADDING
+    if index.data(Qt.DecorationRole) is not None:
+        need += ICON_SPACE
+    return need > table.visualRect(index).width()
+
+
+class Fitter(QObject):
+    """Keeps one table's columns fitted (see the module's description). `caps` maps a column
+    to the most width its contents are given when fitting; `page` is True for a table that is
+    sized by its page (the page scrolls, not the table)."""
+
+    def __init__(self, table, caps=None, page=False):
+        super().__init__(table)
+        self.table = table
+        self.caps = caps or (lambda column: None)
+        self.page = page
+        self.user_sized = False
+        self.fitting = False
+        self.width = None  # the width to fit; None: the table's own viewport
+        header = table.horizontalHeader()
+        header.setSectionResizeMode(QHeaderView.Interactive)
+        header.setStretchLastSection(False)
+        header.sectionResized.connect(self._resized)
+        header.setContextMenuPolicy(Qt.CustomContextMenu)
+        header.customContextMenuRequested.connect(self._header_menu)
+        table.viewport().installEventFilter(self)
+        self.timer = QTimer(self)
+        self.timer.setSingleShot(True)
+        self.timer.setInterval(0)
+        self.timer.timeout.connect(self.refit)
+        self.model = None
+        self.watch_model()
+
+    def watch_model(self):
+        """Refit when rows are added, removed or replaced."""
+        model = self.table.model()
+        if model is None or model is self.model:
+            return
+        self.model = model
+        for signal in (model.rowsInserted, model.rowsRemoved, model.modelReset,
+                       model.columnsInserted, model.columnsRemoved):
+            signal.connect(self.schedule)
+
+    def schedule(self, *_args):
+        """Refit once the current changes are done."""
+        if not self.page:
+            self.timer.start()
+
+    def reset(self):
+        """Return to the fitted widths (a new switch, or Fit Columns to Window)."""
+        self.user_sized = False
+        self.refit()
+
+    def refit(self, width=None):
+        """Size the columns: fitted to the width unless the user has resized them."""
+        if width is not None:
+            self.width = width
+        table = self.table
+        header = table.horizontalHeader()
+        shown = [c for c in range(header.count()) if not table.isColumnHidden(c)]
+        if not shown:
+            return
+        self.fitting = True
+        try:
+            if self.user_sized:
+                widths = [header.sectionSize(c) for c in shown]
+            else:
+                widths = []
+                for c in shown:
+                    natural = max(table.sizeHintForColumn(c), header_width(table, c))
+                    cap = self.caps(c)
+                    widths.append(min(natural, cap) if cap else natural)
+            available = self.available()
+            if not self.user_sized or sum(widths) < available:
+                # (a heading is never cut: a column is at least as wide as its heading)
+                floors = [max(FIRST_COLUMN if i == 0 else MIN_COLUMN, header_width(table, c))
+                          for i, c in enumerate(shown)]
+                widths = fit_widths(widths, available, floors)
+            for c, w in zip(shown, widths):
+                header.resizeSection(c, w)
+        finally:
+            self.fitting = False
+        self._scrolling()
+
+    def available(self):
+        """The width the columns are fitted to."""
+        if self.width is not None:
+            return max(0, self.width - 2 * self.table.frameWidth())
+        return self.table.viewport().width()
+
+    def _scrolling(self):
+        """Sideways scrolling only for widths the user chose; a page's table is as wide as its
+        columns then, so that the page scrolls."""
+        if self.page:
+            header = self.table.horizontalHeader()
+            total = sum(header.sectionSize(c) for c in range(header.count())
+                        if not self.table.isColumnHidden(c))
+            self.table.setMinimumWidth(total + 2 * self.table.frameWidth()
+                                       if self.user_sized else 0)
+        else:
+            self.table.setHorizontalScrollBarPolicy(
+                Qt.ScrollBarAsNeeded if self.user_sized else Qt.ScrollBarAlwaysOff)
+
+    def _resized(self, *_args):
+        """A column resized by the user: keep the widths chosen."""
+        # (Hiding a column or a new model resizes sections too: only a drag counts.)
+        if not self.fitting and QGuiApplication.mouseButtons() != Qt.NoButton:
+            self.user_sized = True
+            self._scrolling()
+
+    def _header_menu(self, pos):
+        menu = QMenu(self.table)
+        action = menu.addAction("Fit Columns to Window")
+        action.setEnabled(self.user_sized)
+        action.triggered.connect(self.reset)
+        menu.exec(self.table.horizontalHeader().viewport().mapToGlobal(pos))
+
+    def eventFilter(self, watched, event):
+        """Refit when the table's width changes; show the full text of a cut-off cell."""
+        kind = event.type()
+        if kind == QEvent.Resize and not self.page and \
+                event.size().width() != event.oldSize().width():
+            self.schedule()
+        elif kind == QEvent.ToolTip:
+            index = self.table.indexAt(event.pos())
+            if index.isValid() and index.data(Qt.ToolTipRole) is None:
+                if cell_overflows(self.table, index):
+                    QToolTip.showText(event.globalPos(), str(index.data(Qt.DisplayRole)),
+                                      self.table.viewport())
+                else:
+                    QToolTip.hideText()
+                    event.ignore()
+                return True
+        return False
+
+
+def fit(table, caps=None, page=False):
+    """Keep this table's columns fitted to its width. Returns the Fitter."""
+    fitter = Fitter(table, caps, page)
+    table.fitter = fitter
+    if not page:
+        fitter.schedule()
+    return fitter
