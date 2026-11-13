@@ -587,6 +587,34 @@ class DanteAddressesTest(unittest.TestCase):
         pc = next(d for d in model["devices"] if d["name"] == "RECORD-PC")
         self.assertEqual(pc["macs"], ["4c:ea:41:00:72:b4"])
 
+    def test_dvs_on_this_computer(self):
+        """Dante Virtual Soundcard on this computer, with two cards: one Dante device on the
+        card its heartbeats come from, and This computer on the other, whichever card its
+        Dante ID names."""
+        for heard, cmc in (("10.249.0.130", "a4:83:e7:00:00:99"),
+                           ("10.249.0.130", "a4:83:e7:00:02:99"),
+                           ("192.168.10.99", "a4:83:e7:00:02:99")):
+            raw = demo.raw()
+            raw["interfaces"] = [
+                {"name": "en16", "ip": "192.168.10.99", "netmask": "255.255.255.0",
+                 "mac": "a4:83:e7:00:00:99"},
+                {"name": "en17", "ip": "10.249.0.130", "netmask": "255.255.255.0",
+                 "mac": "a4:83:e7:00:02:99"}]
+            dvs = next(d for d in raw["devices"].values() if d["name"] == "RECORD-PC")
+            dvs["ips"] = ["10.249.0.130", "192.168.10.99"]
+            digits = cmc.replace(":", "")
+            dvs["services"]["cmc"]["txt"]["id"] = digits[:6] + "fffe" + digits[6:]
+            dvs["services"].setdefault("arc", {}).setdefault("txt", {})["model"] = \
+                "Dante Virtual Soundcard"
+            raw["heartbeat"] = [heard]
+            model = topology.build(raw)
+            pc = next(d for d in model["devices"] if d["name"] == "RECORD-PC")
+            mine = [d for d in model["devices"] if d["kind"] == "self"]
+            mac = next(i["mac"] for i in raw["interfaces"] if i["ip"] == heard)
+            self.assertEqual((pc["ips"], pc["macs"]), ([heard], [mac]), (heard, cmc))
+            self.assertEqual([d["ips"] for d in mine],
+                             [[i["ip"]] for i in raw["interfaces"] if i["ip"] != heard])
+
     def test_dante_id_elsewhere(self):
         mine, other = "00:1d:c1:00:00:10", "4c:ea:41:00:00:df"
         self.assertFalse(topology.dante_id_elsewhere(mine, [mine], "Rio3224-D2"))

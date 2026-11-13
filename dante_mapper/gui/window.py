@@ -171,11 +171,21 @@ class DetailsPanel(QWidget):
         box.addWidget(self.body, 1)
 
     def show_html(self, title, html, flash=False):
-        """Show `title` and its details (HTML); the Flash button only if `flash` is True."""
+        """Show `title` and its details (HTML); the Flash button only if `flash` is True. The
+        same item again (a rescan, a live update) keeps its scroll position and its note."""
+        same = title == self.title.text()
         self.title.setText(title)
-        self.body.setHtml(html)
         self.flash.setVisible(flash)
-        self.note.hide()
+        if same and html == getattr(self, "shown_html", None):
+            return
+        self.shown_html = html
+        bar = self.body.verticalScrollBar()
+        position = bar.value()
+        self.body.setHtml(html)
+        if same:
+            bar.setValue(position)
+        else:
+            self.note.hide()
 
     def show_note(self, text):
         """Show a short note under the title (a ping's result, "Sending…")."""

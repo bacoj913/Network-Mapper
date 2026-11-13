@@ -719,6 +719,11 @@ def build(raw):
     # Devices -----------------------------------------------------------------------------
     heard = set(raw.get("heartbeat") or [])  # the addresses Dante heartbeats came from
     own_macs = {(i.get("mac") or "").lower() for i in raw.get("interfaces") or []} - {""}
+    # Each address's MAC: from the ARP cache, and this computer's own cards (not in the ARP
+    # cache: Dante Virtual Soundcard on this computer answers at one of them).
+    mac_of = dict(arp)
+    mac_of.update({i["ip"]: i["mac"].lower() for i in raw.get("interfaces") or []
+                   if i.get("ip") and i.get("mac")})
     devices = []
     by_name = {}
     used_ids = set()
@@ -734,14 +739,14 @@ def build(raw):
         for service in ("chan", "dbc", "cmc", "arc"):
             txt.update(d["services"].get(service, {}).get("txt", {}))
         cmc_mac = mac_from_dante_id(d["services"].get("cmc", {}).get("txt", {}).get("id"))
-        ips = dante_addresses(d["ips"], cmc_mac, arp, heard, nets)
+        ips = dante_addresses(d["ips"], cmc_mac, mac_of, heard, nets)
         macs = [cmc_mac] if cmc_mac else []
         for ip in ips:
-            mac = arp.get(ip)
+            mac = mac_of.get(ip)
             if mac and mac not in macs:
                 macs.append(mac)
-        if dante_id_elsewhere(cmc_mac, [arp[ip] for ip in ips if arp.get(ip)], txt.get("model"),
-                              own_macs):
+        if dante_id_elsewhere(cmc_mac, [mac_of[ip] for ip in ips if mac_of.get(ip)],
+                              txt.get("model"), own_macs):
             macs.remove(cmc_mac)  # (not its card: not its switch port nor its VLAN)
         device = {
             "id": device_id,
@@ -1701,10 +1706,12 @@ def comms_device(device):
 def dante_addresses(ips, dante_mac, arp, heard, nets):
     """A Dante device's own addresses among those its mDNS host name has. A computer running
     Dante Virtual Soundcard answers for its name with every card's address (its management
-    card too): only the Dante card's count, the one its heartbeats come from or whose MAC is in
-    its Dante ID, with the address on the secondary Dante network when it is redundant; that
-    card's address first. With nothing to tell them apart, every address."""
-    dante = [ip for ip in ips if ip in heard or (dante_mac and arp.get(ip) == dante_mac)]
+    card too): only the Dante card's count, the one its heartbeats come from (else the one
+    whose MAC is in its Dante ID), with the address on the secondary Dante network when it is
+    redundant; that card's address first. With nothing to tell them apart, every address."""
+    # (The heartbeats' address first: Dante Virtual Soundcard's ID can name another card.)
+    dante = [ip for ip in ips if ip in heard] or \
+        [ip for ip in ips if dante_mac and arp.get(ip) == dante_mac]
     if not dante or len(dante) == len(ips):
         return list(ips)
     dante.sort(key=lambda ip: not (dante_mac and arp.get(ip) == dante_mac))
