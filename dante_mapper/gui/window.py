@@ -443,6 +443,7 @@ class MainWindow(QMainWindow):
         # Flows: the routing grid (transmitters across the top, receivers down the side).
         self.routing_view = routing.RoutingView()
         self.routing_view.clicked.connect(self._routing_clicked)
+        self.routing_view.deviceDoubleClicked.connect(self._routing_device_opened)
 
         # Connections: talkers left, listeners right, a line for each connection.
         self.connections_page = connections.ConnectionsPage()
@@ -2256,6 +2257,16 @@ class MainWindow(QMainWindow):
         """A row in the Devices table double-clicked: show that device on the map."""
         self.tabs.setCurrentWidget(self.view)
         self.select("device", index.data(Qt.UserRole), center=True)
+
+    def _routing_device_opened(self, device_id):
+        """A device's name double-clicked in Flows: its Device Settings (a Dante device), as in
+        Dante Controller; otherwise its details."""
+        d = self._device(device_id)
+        if d is None:
+            return
+        self.select("device", device_id)
+        if d.get("dante") and d.get("ips") and not d.get("virtual"):
+            self.open_device_settings(device_id)
 
     def _routing_clicked(self, index):
         """A crosspoint in the routing grid. Between two channels (or streams): connect them,

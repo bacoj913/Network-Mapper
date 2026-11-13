@@ -9,7 +9,8 @@ channel to connect them, and again to disconnect them (Dante subscriptions, Mila
 connections).
 """
 
-from PySide6.QtCore import QAbstractTableModel, QModelIndex, QPointF, QRect, QRectF, QSize, Qt
+from PySide6.QtCore import (QAbstractTableModel, QModelIndex, QPointF, QRect, QRectF, QSize, Qt,
+                            Signal)
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import (QAbstractItemView, QHeaderView, QStackedWidget,
                                QStyledItemDelegate, QTableView, QVBoxLayout, QWidget)
@@ -463,8 +464,13 @@ class CornerLabels(QWidget):
 
 class RoutingView(QTableView):
     """The routing grid: the model, its two headings, the marks and the corner."""
+
+    # A device's name (or one of its channels) double-clicked: its device id.
+    deviceDoubleClicked = Signal(str)
+
     def __init__(self):
-        """An empty grid; a click on a device's name expands or collapses it."""
+        """An empty grid; a click on a device's name expands or collapses it, a double-click
+        opens it (deviceDoubleClicked)."""
         super().__init__()
         self.routing = RoutingModel()
         self.setModel(self.routing)
@@ -479,6 +485,9 @@ class RoutingView(QTableView):
         side.setFixedWidth(240)
         side.setDefaultAlignment(Qt.AlignLeft | Qt.AlignVCenter)
         side.sectionClicked.connect(lambda s: self.routing.toggle(Qt.Vertical, s))
+        self.horizontalHeader().sectionDoubleClicked.connect(
+            lambda s: self._double_clicked(self.routing.cols, s))
+        side.sectionDoubleClicked.connect(lambda s: self._double_clicked(self.routing.rows, s))
         self.setSelectionMode(QAbstractItemView.NoSelection)
         self.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self.setShowGrid(True)
@@ -487,6 +496,11 @@ class RoutingView(QTableView):
         self.setMouseTracking(True)
         self.corner = CornerLabels(self)
         self.model_shown = None
+
+    def _double_clicked(self, entries, section):
+        """A heading double-clicked: its device."""
+        if 0 <= section < len(entries):
+            self.deviceDoubleClicked.emit(str(entries[section][0]))
 
     def show_model(self, model):
         """Show a map's routing, keeping the scroll position (a rescan or a routing change

@@ -370,6 +370,29 @@ class CardPromptTest(unittest.TestCase):
             win.close()
 
 
+@unittest.skipUnless(HAVE_QT, "PySide6 not installed")
+class FlowsDoubleClickTest(unittest.TestCase):
+    """Flows: double-clicking a device's name opens that device (its Device Settings)."""
+
+    def test_heading_double_click_names_the_device(self):
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PySide6.QtWidgets import QApplication
+        from dante_mapper.gui import routing
+        QApplication.instance() or QApplication([])
+        model = topology.build(demo.raw())
+        view = routing.RoutingView()
+        view.show_model(model)
+        opened = []
+        view.deviceDoubleClicked.connect(opened.append)
+        view.verticalHeader().sectionDoubleClicked.emit(0)
+        view.horizontalHeader().sectionDoubleClicked.emit(0)
+        view.verticalHeader().sectionDoubleClicked.emit(10 ** 6)  # (no such row)
+        ids = {d["id"] for d in model["devices"]}
+        self.assertEqual(len(opened), 2)
+        self.assertTrue(set(opened) <= ids)
+        self.assertEqual(opened, [view.routing.rows[0][0], view.routing.cols[0][0]])
+
+
 class PaSystemLayoutTest(unittest.TestCase):
     """PA View: FOH on top, stage right left and stage left right, the cross-stage
     rack beside the one feeding it, and devices listed again under their secondary switch."""
