@@ -12,8 +12,8 @@ Read-only, like the rest of the app: it shows what the switch reported over SNMP
 import re
 
 from PySide6.QtCore import QEvent, QPoint, QRectF, QSortFilterProxyModel, Qt, Signal
-from PySide6.QtGui import (QColor, QFont, QFontMetrics, QPainter, QPen, QStandardItem,
-                           QStandardItemModel)
+from PySide6.QtGui import (QColor, QFont, QFontMetrics, QPainter, QPainterPath, QPen,
+                           QStandardItem, QStandardItemModel)
 from PySide6.QtWidgets import (QAbstractItemView, QAbstractScrollArea, QComboBox, QFrame,
                                QHBoxLayout, QLabel, QScrollArea, QVBoxLayout, QWidget)
 
@@ -789,7 +789,9 @@ def _dot(color):
 
 # --- The faceplate: the switch's ports as they appear on its front ------------------------------
 
-PORT_W, PORT_H, PORT_GAP, GROUP_GAP = 30, 24, 4, 12
+PORT_W, PORT_H, PORT_GAP, GROUP_GAP = 44, 36, 6, 16
+VLAN_BAND = 10  # the height of the untagged VLAN's colored band across a port's top
+KEY_ROW = 20  # the height of a row of the key under the panel
 FAST = ("te", "xe", "xg", "fo", "hu", "tw", "sfp")  # fiber / uplink ports, in a block of their own
 
 
@@ -808,6 +810,7 @@ class Faceplate(QWidget):
         self.setMouseTracking(True)
         self.ports = []  # (ifIndex, port dict, [connected names], rect)
         self.switch = {}  # (its VLANs' colors)
+        self.panel_width = 300
         self.colors = theme.colors(True)
         self.hover = None
         self.selected = None
@@ -837,7 +840,10 @@ class Faceplate(QWidget):
             if block:
                 columns = (len(block) + 1) // 2
                 x += columns * (PORT_W + PORT_GAP) + ((columns - 1) // 4) * GROUP_GAP + 26
-        self.setMinimumSize(int(max(x, 300)), 30 + 2 * PORT_H + PORT_GAP + 46)
+        self.panel_width = max(x, 300)
+        rows = len(self._key_rows(self.panel_width))
+        self.setMinimumSize(int(self.panel_width), 30 + 2 * PORT_H + PORT_GAP + 34 +
+                            rows * KEY_ROW)
         self.setToolTip("")
         self.update()
 
@@ -869,30 +875,40 @@ class Faceplate(QWidget):
         p.setPen(QPen(c["node_border"], 1))
         p.setBrush(c["node_head"])
         p.drawRoundedRect(body, 6, 6)
+        number_font = QFont()
+        number_font.setPixelSize(14)
+        number_font.setBold(True)
         small = QFont()
-        small.setPixelSize(10)
-        p.setFont(small)
+        small.setPixelSize(12)
         fill = {"up": c["ok"], "slow": c["warning"], "down": c["faint"], "off": c["base"]}
         for index, port, on, rect in self.ports:
             state = self._state(port)
             color = QColor(fill[state])
             if state in ("down", "off"):
                 color.setAlpha(140)
+            shape = QPainterPath()
+            shape.addRoundedRect(rect, 4, 4)
             p.setPen(Qt.NoPen)
             p.setBrush(color)
-            p.drawRoundedRect(rect, 3, 3)
-            # Mode: a bar along the bottom.
+            p.drawPath(shape)
+            p.save()
+            p.setClipPath(shape)  # (the bands follow the port's rounded corners)
+            # Its untagged VLAN's color (when the VLAN has one): a band across the whole top,
+            # set off from the port by a dark line so that it shows on any port color.
+            vid = topology.native_vlan(port)
+            vlan = QColor(vlan_color(self.switch, vid or ""))
+            if vid and vlan.isValid():
+                p.fillRect(QRectF(rect.x(), rect.y(), rect.width(), VLAN_BAND), vlan)
+                p.fillRect(QRectF(rect.x(), rect.y() + VLAN_BAND, rect.width(), 1.5),
+                           c["node_head"])
+            # Mode: a band across the bottom.
             mode = port.get("mode")
             if port.get("lag") or mode == "lag":
-                p.fillRect(QRectF(rect.x() + 3, rect.bottom() - 4, rect.width() - 6, 3),
+                p.fillRect(QRectF(rect.x(), rect.bottom() - 5, rect.width(), 5),
                            c["multicast"])
             elif mode == "trunk":
-                p.fillRect(QRectF(rect.x() + 3, rect.bottom() - 4, rect.width() - 6, 3),
-                           c["info"])
-            # Its untagged VLAN's color (when the VLAN has one): a strip along the top.
-            vlan = QColor(vlan_color(self.switch, topology.native_vlan(port) or ""))
-            if vlan.isValid() and topology.native_vlan(port):
-                p.fillRect(QRectF(rect.x() + 3, rect.y() + 1, rect.width() - 6, 4), vlan)
+                p.fillRect(QRectF(rect.x(), rect.bottom() - 5, rect.width(), 5), c["info"])
+            p.restore()
             # Errors: a red frame. Selected or under the pointer: the accent color.
             if port.get("in_errors"):
                 p.setPen(QPen(c["error"], 2))
@@ -902,33 +918,57 @@ class Faceplate(QWidget):
                 p.setPen(QPen(c["accent"] if index == self.selected else c["text"], 2))
                 p.setBrush(Qt.NoBrush)
                 p.drawRoundedRect(rect.adjusted(-2, -2, 2, 2), 4, 4)
+            p.setFont(number_font)
             p.setPen(QColor("#ffffff") if state in ("up", "slow") else c["text"])
             number = port.get("name", "").replace("Port ", "")
-            p.drawText(rect.adjusted(0, -2, 0, 0), Qt.AlignCenter, number)
+            p.drawText(QRectF(rect.x(), rect.y() + VLAN_BAND, rect.width(),
+                              rect.height() - VLAN_BAND - 4), Qt.AlignCenter, number)
             if (port.get("poe") or {}).get("status") == "delivering power":
-                p.setPen(c["leader"])
-                p.drawText(QRectF(rect.right() - 11, rect.y() - 1, 11, 11), Qt.AlignCenter, "⚡")
-        # The key, below the panel.
+                p.setFont(small)
+                p.setPen(c["leader"])  # (bottom right, clear of the VLAN band)
+                p.drawText(QRectF(rect.right() - 13, rect.bottom() - 18, 12, 12),
+                           Qt.AlignCenter, "⚡")
+        # The key, below the panel, wrapped onto as many rows as the width needs.
+        p.setFont(small)
+        metrics = QFontMetrics(small)
         y = body.bottom() + 8
-        x = 6.0
+        for row in self._key_rows(max(self.width(), self.panel_width)):
+            x = 6.0
+            for label, color in row:
+                p.setPen(Qt.NoPen)
+                p.setBrush(color)
+                p.drawRoundedRect(QRectF(x, y + 3, 12, 12), 2, 2)
+                p.setPen(c["muted"])
+                width = metrics.horizontalAdvance(label)
+                p.drawText(QRectF(x + 17, y, width + 2, 18), Qt.AlignVCenter, label)
+                x += 17 + width + 18
+            y += KEY_ROW
+
+    def _key_rows(self, width):
+        """The key's entries [(label, color)], in rows that fit `width`: link states, modes,
+        errors, then each colored VLAN on these ports (the band across a port's top)."""
+        c = self.colors
         key = [("1 Gb/s or more", c["ok"]), ("Slower / half duplex", c["warning"]),
                ("No link", c["faint"]), ("Trunk", c["info"]), ("LAG", c["multicast"]),
                ("Errors", c["error"])]
-        # The colored VLANs on these ports (the strip along a port's top).
         used = sorted({topology.native_vlan(port) for _, port, _, _ in self.ports} - {None, 0})
         for vid in used:
             color = QColor(vlan_color(self.switch, vid))
             if color.isValid():
                 label = ((self.switch.get("vlans") or {}).get(str(vid)) or {}).get("label")
                 key.append(("VLAN %s%s" % (vid, " %s" % label if label else ""), color))
+        small = QFont()
+        small.setPixelSize(12)
+        metrics = QFontMetrics(small)
+        rows, row, x = [], [], 6.0
         for label, color in key:
-            p.setPen(Qt.NoPen)
-            p.setBrush(color)
-            p.drawRoundedRect(QRectF(x, y + 2, 10, 10), 2, 2)
-            p.setPen(c["muted"])
-            width = QFontMetrics(small).horizontalAdvance(label)
-            p.drawText(QRectF(x + 14, y, width + 2, 14), Qt.AlignVCenter, label)
-            x += 14 + width + 16
+            need = 17 + metrics.horizontalAdvance(label) + 18
+            if row and x + need > width:
+                rows.append(row)
+                row, x = [], 6.0
+            row.append((label, color))
+            x += need
+        return rows + ([row] if row else [])
 
     def _port_at(self, pos):
         """The (ifIndex, port, connected, rect) under this point, or None."""

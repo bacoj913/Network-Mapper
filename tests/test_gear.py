@@ -449,3 +449,19 @@ class OneEntryPerSwitchTest(unittest.TestCase):
         self.assertEqual([(d["name"], d["ips"]) for d in found], [("SW-A", ["10.249.0.53"])])
         self.assertFalse([i for i in model["issues"] if "192.168.0.239" in i["text"]])
         self.assertEqual(found[0].get("model"), "M4250-26G4F-PoE+")
+
+    def test_read_over_ssh_without_mac(self):
+        """Read over SSH: no MAC and only its system name. Netgear discovery's entry (its
+        hostname, at 192.168.0.239) is the same switch by its DNS name, or by the LLDP chassis
+        MAC: no second entry, no error for 192.168.0.239."""
+        for link in ("dns", "lldp"):
+            raw = self.raw()
+            raw["switches"][0]["mac"] = None
+            if link == "dns":
+                raw["neighbors"] = {}
+                raw["names"] = {"10.249.0.53": "SW-HOSTNAME-SW"}
+                raw["gear"]["192.168.0.239"]["mac"] = "28:94:01:00:00:99"
+            model = topology.build(raw)
+            extra = [d["name"] for d in model["devices"] if self.ours(d)]
+            self.assertEqual((link, extra), (link, []))
+            self.assertFalse([i for i in model["issues"] if "192.168.0.239" in i["text"]])

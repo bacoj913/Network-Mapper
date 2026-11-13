@@ -931,6 +931,19 @@ def build(raw):
     read_names = {(s.get("name") or "").lower() for s in raw.get("switches", [])} - {""}
     read_macs = {s.get("mac") for s in raw.get("switches", []) if s.get("mac")}
     dns = raw.get("names", {})  # reverse names by IP
+    # Also by the names and MACs it has elsewhere: its DNS host name (Netgear discovery
+    # reports the hostname, SSH and LLDP the system name), the MAC its address has in the ARP
+    # cache, and the chassis MAC of an LLDP record for it.
+    for ip in switch_ips:
+        host = (dns.get(ip) or "").lower()
+        read_names |= {host, host.split(".")[0]} - {""}
+        if raw.get("arp", {}).get(ip):
+            read_macs.add(raw["arp"][ip])
+    for heard in (raw.get("neighbors") or {}).values():
+        heard_ips = set(heard.get("addresses") or []) | {heard.get("address")}
+        if heard.get("chassis_mac") and (heard_ips & switch_ips or
+                                         (heard.get("name") or "").lower() in read_names):
+            read_macs.add(heard["chassis_mac"])
     mdns_by_ip = {}
     for h in raw.get("mdns_hosts", {}).values():
         for ip in h["ips"]:

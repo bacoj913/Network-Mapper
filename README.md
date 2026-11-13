@@ -434,7 +434,7 @@ sections with the segmented control beside the switch's name:
   The **front panel** above the table shows every port in its physical position on the switch.
   - Green indicates a link at one gigabit or faster, amber a slower link, and gray no link.
   - A red frame indicates errors, a bar indicates a trunk or LAG, and ⚡ indicates PoE.
-  - A strip along a port's top shows its untagged VLAN's color (Settings → Switches → VLANs,
+  - A band across a port's top shows its untagged VLAN's color (Settings → Switches → VLANs,
     or the company profile's); the key below lists the colored VLANs in use.
   - Hover over a port for its details; click it to locate it in the table.
 - **Statistics**: each port's unicast, multicast and broadcast packets in and out since the
