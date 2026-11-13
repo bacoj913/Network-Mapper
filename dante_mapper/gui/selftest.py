@@ -317,6 +317,10 @@ def _try_drag_switch(app, win, report):
     send(QMouseEvent.MouseButtonRelease, end, Qt.LeftButton, Qt.NoButton)
     app.processEvents()
     moved = win.moved()
+    report["cursor_after_drag"] = str(view.viewport().cursor().shape())
+    if view.viewport().cursor().shape() != Qt.ArrowCursor:
+        problems.append("After dragging %s, the map's cursor is %s, not the arrow"
+                        % (hub.data["name"], view.viewport().cursor().shape()))
     item = scene.hubs.get(hub.id)
     shift = (view.mapToScene(end) - view.mapToScene(start))
     report["drag_switch"] = [hub.data["name"], moved.get(hub.id)]

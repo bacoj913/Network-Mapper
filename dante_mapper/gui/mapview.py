@@ -84,6 +84,12 @@ class HubItem(QGraphicsItem):
         self.setToolTip(self._tooltip(data))
         self.setAcceptHoverEvents(True)
 
+    def hoverMoveEvent(self, event):
+        """Over its title bar (which drags it): the open hand; elsewhere, the arrow."""
+        on_bar = event.pos().y() < self.rect.y() + L.HEAD_H
+        self.setCursor(Qt.OpenHandCursor if on_bar else Qt.ArrowCursor)
+        super().hoverMoveEvent(event)
+
     def _tooltip(self, data):
         """The node's tooltip: its name, then its kind and address, then its description,
         and ★ if it is the gPTP grandmaster."""
@@ -1032,6 +1038,7 @@ class MapView(QGraphicsView):
         super().__init__(self.map)
         self.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing)
         self.setDragMode(QGraphicsView.ScrollHandDrag)
+        self.viewport().setCursor(Qt.ArrowCursor)  # (the mode's open hand only while panning)
         self.setTransformationAnchor(QGraphicsView.NoAnchor)  # zoom_at() keeps the point
         self.setResizeAnchor(QGraphicsView.AnchorViewCenter)
         self.setViewportUpdateMode(QGraphicsView.SmartViewportUpdate)
@@ -1296,13 +1303,18 @@ class MapView(QGraphicsView):
         return None
 
     def mouseReleaseEvent(self, event):
+        """Finish a click or drag; then the arrow again (the drag mode puts back its open
+        hand)."""
+        self._release(event)
+        self.viewport().setCursor(Qt.ArrowCursor)
+
+    def _release(self, event):
         """Finish a click or drag: drop a dragged device on a node, or select what was clicked
         (a device, a node's title bar, or nothing)."""
         drag = getattr(self, "_dragging", None)
         moving = getattr(self, "_moving", None)
         self._dragging = self._moving = None
         self.setDragMode(QGraphicsView.ScrollHandDrag)
-        self.viewport().unsetCursor()
         if moving is not None and self._press is not None and \
                 (event.position() - self._press).manhattanLength() > 6:
             delta = self.mapToScene(event.position().toPoint()) - moving[2]
