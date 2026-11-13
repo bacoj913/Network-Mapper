@@ -949,9 +949,11 @@ def build(raw):
             read_macs.add(raw["arp"][ip])
     for heard in (raw.get("neighbors") or {}).values():
         heard_ips = set(heard.get("addresses") or []) | {heard.get("address")}
-        if heard.get("chassis_mac") and (heard_ips & switch_ips or
-                                         (heard.get("name") or "").lower() in read_names):
-            read_macs.add(heard["chassis_mac"])
+        if heard_ips & switch_ips or (heard.get("name") or "").lower() in read_names:
+            if heard.get("chassis_mac"):
+                read_macs.add(heard["chassis_mac"])
+            if heard.get("hostname"):  # (its CDP name: what Netgear discovery reports too)
+                read_names.add(heard["hostname"].lower())
     mdns_by_ip = {}
     for h in raw.get("mdns_hosts", {}).values():
         for ip in h["ips"]:
@@ -1107,7 +1109,8 @@ def build(raw):
         model = heard.get("platform") or (heard.get("descr") or "").split(",")[0][:60] or None
         chassis = heard.get("chassis_mac")
         if any(a in switch_ips for a in addresses) or same_switch_mac(chassis, read_macs) or \
-                (heard.get("name") or "").lower() in read_names:
+                (heard.get("name") or "").lower() in read_names or \
+                (heard.get("hostname") or "").lower() in read_names:
             continue  # read over SNMP or SSH: already on the map as a managed switch
         device = gear_device(ip, chassis, name, model=model)
         if device is None:

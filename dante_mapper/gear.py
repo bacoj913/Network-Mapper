@@ -90,7 +90,19 @@ def merge_neighbor(old, new):
     """A card's LLDP / CDP record after frame `new`: the same switch (same chassis MAC, else
     same name) keeps every address it has announced, since some switches (a Netgear M4250)
     alternate frames that each carry a different management address; another switch replaces
-    the record."""
+    the record. LLDP and CDP from one card are the same switch (neither crosses a switch: a
+    card hears only the switch it is plugged into), which some switches send both of (a
+    Netgear M4250: LLDP with its system name and management address, CDP / ISDP with its
+    hostname and its OOB port's address): the LLDP record is kept, with the CDP name as its
+    "hostname" and the CDP addresses as "cdp_addresses" (not tried: often the OOB port)."""
+    if old and old.get("protocol") != new.get("protocol"):
+        lldp, cdp = (old, new) if old.get("protocol") == "LLDP" else (new, old)
+        merged = dict(lldp)
+        merged["hostname"] = cdp.get("name") or old.get("hostname")
+        merged["cdp_addresses"] = cdp.get("addresses") or \
+            ([cdp["address"]] if cdp.get("address") else old.get("cdp_addresses") or [])
+        merged["platform"] = lldp.get("platform") or cdp.get("platform")
+        return merged
     if not old or (old.get("chassis_mac") or old.get("name")) != \
             (new.get("chassis_mac") or new.get("name")):
         return dict(new)

@@ -502,3 +502,35 @@ class UnresolvedTest(unittest.TestCase):
                   dev("10.0.0.9", kind="network"), dev("10.0.0.9", kind="self"),
                   dev("Stage left rack", original_name="10.0.0.9")):
             self.assertFalse(topology.unresolved(d), d["name"])
+
+
+class LldpAndCdpTest(unittest.TestCase):
+    """A switch sending LLDP (system name, management address, chassis MAC) and CDP / ISDP
+    (hostname, OOB address, no MAC) on the same port: one record per card, one switch."""
+
+    LLDP = {"protocol": "LLDP", "name": "SW-A", "port": "0/25", "address": "10.249.0.53",
+            "addresses": ["10.249.0.53"], "chassis_mac": "28:94:01:00:00:2e"}
+    CDP = {"protocol": "CDP", "name": "SW-HOSTNAME-SW", "port": "0/25",
+           "address": "192.168.0.239", "addresses": ["192.168.0.239"],
+           "platform": "M4250-26G4F-PoE+"}
+
+    def test_merged_whatever_the_order(self):
+        for first, second in ((self.LLDP, self.CDP), (self.CDP, self.LLDP)):
+            record = gear.merge_neighbor(gear.merge_neighbor(None, first), second)
+            record = gear.merge_neighbor(record, first)  # (frames keep alternating)
+            self.assertEqual((record["protocol"], record["name"], record["addresses"],
+                              record["hostname"], record["cdp_addresses"]),
+                             ("LLDP", "SW-A", ["10.249.0.53"], "SW-HOSTNAME-SW",
+                              ["192.168.0.239"]))
+
+    def test_one_switch_on_the_map(self):
+        raw = OneEntryPerSwitchTest().raw()
+        raw["switches"][0]["mac"] = None
+        raw["gear"] = {}
+        raw["switch_errors"] = {"192.168.0.239": "no answer at 192.168.0.239"}
+        merged = gear.merge_neighbor(gear.merge_neighbor(None, self.LLDP), self.CDP)
+        raw["neighbors"] = {"en16": merged, "en17": dict(self.CDP)}  # (en17: CDP only)
+        model = topology.build(raw)
+        self.assertEqual([d["name"] for d in model["devices"]
+                          if OneEntryPerSwitchTest.ours(d)], [])
+        self.assertFalse([i for i in model["issues"] if "192.168.0.239" in i["text"]])
