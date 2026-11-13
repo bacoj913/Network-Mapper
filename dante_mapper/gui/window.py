@@ -697,6 +697,25 @@ class MainWindow(QMainWindow):
         self.act_unresolved = a("Hide Unresolved Devices", self._audio_only, "Ctrl+Shift+U",
                                 checkable=True,
                                 checked=self.settings.value("hide_unresolved", False, type=bool))
+        # Hide Unresolved Devices: in the map's button group at the top right, before the zoom
+        # buttons, with a divider between them.
+        unresolved = QToolButton(self.view.buttons)
+        unresolved.setDefaultAction(self.act_unresolved)
+        unresolved.setAutoRaise(True)
+        unresolved.setFocusPolicy(Qt.NoFocus)
+        unresolved.setFixedSize(26, 22)
+        unresolved.setIconSize(QSize(16, 16))
+        unresolved.setToolTip("Hide Unresolved Devices: devices known only by their address "
+                              "(Ctrl/⌘ ⇧ U)")
+        divider = QFrame(self.view.buttons)
+        divider.setObjectName("zoomDivider")
+        divider.setFixedSize(1, 16)
+        zoom_row = self.view.buttons.layout()
+        zoom_row.insertWidget(0, unresolved)
+        zoom_row.insertSpacing(1, 3)
+        zoom_row.insertWidget(2, divider, 0, Qt.AlignVCenter)
+        zoom_row.insertSpacing(3, 3)
+        self.view.place_overlays()
         # ISP / WAN (Settings → Map): a node connected to the router, with the public address,
         # the provider and the latency. It is in no menu or toolbar (Settings holds it), but
         # ⇧⌘I still toggles it.
@@ -966,7 +985,7 @@ class MainWindow(QMainWindow):
         row.setSpacing(4)
         self.tool_buttons = []
         for act in (self.act_sidebar, None, self.act_settings, self.act_rescan, None,
-                    self.act_audio, self.act_unresolved, self.act_pa, self.act_flash):
+                    self.act_audio, self.act_pa, self.act_flash):
             if act is None:
                 row.addSpacing(10)
                 continue
@@ -1090,7 +1109,9 @@ class MainWindow(QMainWindow):
             "QFrame#zoom { border: 1px solid %(border)s; border-radius: 6px;"
             " background: %(panel)s; }"
             "QToolButton { border: none; color: %(text)s; padding: 0; }"
-            "QToolButton:hover { background: %(row_hover)s; border-radius: 4px; }" % c)
+            "QToolButton:hover { background: %(row_hover)s; border-radius: 4px; }"
+            "QToolButton:checked { background: %(accent)s; border-radius: 4px; }"
+            "QFrame#zoomDivider { background: %(border)s; }" % c)
         for dock in (self.status_dock, self.details_dock):
             dock.titleBarWidget().setStyleSheet(
                 "color: %(muted)s; font-weight: 600; padding: 8px 10px 4px 10px;" % c)

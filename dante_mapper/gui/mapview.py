@@ -1137,6 +1137,10 @@ class MapView(QGraphicsView):
         self.overlay_left = widget
         self._place_overlays()
 
+    def place_overlays(self):
+        """Put the buttons and overlays in their corners again (after a button is added)."""
+        self._place_overlays()
+
     def _place_overlays(self):
         """Put the zoom buttons and the overlay widgets in their corners."""
         # Zoom buttons at the top right, the find box under them, the network switch top left.

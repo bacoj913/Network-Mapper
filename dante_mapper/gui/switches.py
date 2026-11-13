@@ -790,7 +790,8 @@ def _dot(color):
 # --- The faceplate: the switch's ports as they appear on its front ------------------------------
 
 PORT_W, PORT_H, PORT_GAP, GROUP_GAP = 44, 36, 6, 16
-VLAN_BAND = 10  # the height of the untagged VLAN's colored band across a port's top
+BAND = 6  # the height of the bands across a port: its untagged VLAN (top), trunk or LAG (bottom)
+VLAN_BAND = BAND
 KEY_ROW = 20  # the height of a row of the key under the panel
 FAST = ("te", "xe", "xg", "fo", "hu", "tw", "sfp")  # fiber / uplink ports, in a block of their own
 
@@ -904,10 +905,11 @@ class Faceplate(QWidget):
             # Mode: a band across the bottom.
             mode = port.get("mode")
             if port.get("lag") or mode == "lag":
-                p.fillRect(QRectF(rect.x(), rect.bottom() - 5, rect.width(), 5),
+                p.fillRect(QRectF(rect.x(), rect.bottom() - BAND, rect.width(), BAND),
                            c["multicast"])
             elif mode == "trunk":
-                p.fillRect(QRectF(rect.x(), rect.bottom() - 5, rect.width(), 5), c["info"])
+                p.fillRect(QRectF(rect.x(), rect.bottom() - BAND, rect.width(), BAND),
+                           c["info"])
             p.restore()
             # Errors: a red frame. Selected or under the pointer: the accent color.
             if port.get("in_errors"):
@@ -921,8 +923,8 @@ class Faceplate(QWidget):
             p.setFont(number_font)
             p.setPen(QColor("#ffffff") if state in ("up", "slow") else c["text"])
             number = port.get("name", "").replace("Port ", "")
-            p.drawText(QRectF(rect.x(), rect.y() + VLAN_BAND, rect.width(),
-                              rect.height() - VLAN_BAND - 4), Qt.AlignCenter, number)
+            p.drawText(QRectF(rect.x(), rect.y() + BAND, rect.width(),
+                              rect.height() - 2 * BAND), Qt.AlignCenter, number)
             if (port.get("poe") or {}).get("status") == "delivering power":
                 p.setFont(small)
                 p.setPen(c["leader"])  # (bottom right, clear of the VLAN band)
