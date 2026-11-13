@@ -103,6 +103,11 @@ and stops when the application quits.
 
 ### From the source code
 
+The downloadable applications contain everything they need (Qt, SSH for switches, the
+encryption for SNMPv3 and locked company profiles): nothing is installed with the Terminal. Each
+build checks this (`--check-deps`). Only Npcap, for Milan / AVB on Windows, is installed
+separately: its license does not allow other applications to include it.
+
 Running from source requires Python 3.10 or later and Qt for Python. macOS's own `python3` is
 3.9, which is too old: install Python from python.org (or `brew install python@3.13`).
 `sh packaging/setup-env.sh` (VS Code: **Set up: Python environment**) makes `.venv` with the
@@ -115,6 +120,7 @@ python3 -m pip install -r requirements.txt
 python3 -m dante_mapper --demo              # the app, on a made-up 96 kHz show network
 python3 -m dante_mapper                     # the app, scanning
 python3 -m dante_mapper --json map.json     # scan once and save the map, no window
+python3 -m dante_mapper --check-deps        # every package the app needs is installed
 ```
 
 On a Mac, the application offers the one-time Milan / AVB access setup, as the built

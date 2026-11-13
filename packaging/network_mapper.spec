@@ -11,14 +11,21 @@ from dante_mapper import __version__  # noqa: E402
 
 ICON = os.path.join(SPECPATH, "icon.png")  # converted to .icns / .ico by Pillow
 
+from PyInstaller.utils.hooks import collect_submodules  # noqa: E402
+
+# Every module of the packages loaded inside functions or by name at run time, so that the
+# application needs nothing installed (checked after the build: --check-deps).
+EXTRA = collect_submodules("paramiko") + collect_submodules("cryptography.hazmat")
+
 a = Analysis(
     [os.path.join(SPECPATH, "launch.py")],
     pathex=[ROOT],
     hiddenimports=[
         # Imported inside functions (the window only when there's one to show).
         "dante_mapper.gui.window",
-        # SSH for switches that do not answer SNMP (switchcli.py imports it when needed).
-        "paramiko",
+        # SSH for switches that do not answer SNMP (switchcli.py imports it when needed), and
+        # the encryption for SNMPv3 and locked company profiles.
+        "paramiko", *EXTRA,
         # Qt's Python layer (shiboken6) loads these from code embedded in it at startup,
         # where PyInstaller can't see them. Without them the app dies before its window opens.
         "__future__", "inspect", "typing", "textwrap", "keyword", "enum", "functools",

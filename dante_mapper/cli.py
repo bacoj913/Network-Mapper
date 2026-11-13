@@ -767,6 +767,39 @@ def _snmp_v3(args):
             "priv_password": os.environ.get("NM_SNMP_PRIV_PASSWORD", "")}
 
 
+# What the application needs, each with what uses it (requirements.txt installs them; the
+# downloadable applications contain them).
+DEPENDENCIES = (
+    ("PySide6.QtWidgets", "the window (Qt)"),
+    ("paramiko", "reading switches over SSH"),
+    ("cryptography.hazmat.primitives.ciphers.aead", "locked company profiles (AES-GCM)"),
+    ("cryptography.hazmat.primitives.kdf.pbkdf2", "locked company profiles (key derivation)"),
+    ("cryptography.hazmat.decrepit.ciphers.algorithms", "SNMPv3 with DES privacy"),
+    ("cryptography.hazmat.primitives.ciphers.algorithms", "SNMPv3 with AES privacy"),
+)
+
+
+def check_deps(target="-"):
+    """Import every package the application needs and report each (to `target`, a file, or
+    the console with "-"). Returns 0 if all load, 1 if one does not."""
+    import importlib
+    lines, missing = [], 0
+    for module, use in DEPENDENCIES:
+        try:
+            importlib.import_module(module)
+            lines.append("ok       %s (%s)" % (module, use))
+        except Exception as err:  # ImportError, or a library inside it that does not load
+            missing += 1
+            lines.append("MISSING  %s (%s): %s" % (module, use, err))
+    text = "\n".join(lines) + "\n"
+    if target == "-":
+        out(text.rstrip())
+    else:
+        with open(target, "w", encoding="utf-8") as f:
+            f.write(text)
+    return 1 if missing else 0
+
+
 def main(argv=None):
     """Read the command line, then scan to JSON, run the helper, or open the application.
     Returns the exit code."""
@@ -833,7 +866,12 @@ def main(argv=None):
     # Used by the release build: open the window, then close automatically after this many
     # seconds (a check that a built application starts).
     parser.add_argument("--quit-after", type=float, metavar="SECONDS", help=argparse.SUPPRESS)
+    parser.add_argument("--check-deps", metavar="FILE", nargs="?", const="-",
+                        help="check that every package the application needs loads, report it "
+                        "(to FILE, else the console) and exit (1 if one is missing)")
     args = parser.parse_args(argv)
+    if args.check_deps:
+        return check_deps(args.check_deps)
     args.snmp_v3 = _snmp_v3(args)
     args.switch_cli = engine.switch_cli({"switch_cli": not args.no_switch_cli,
                                          "switch_telnet": args.telnet,

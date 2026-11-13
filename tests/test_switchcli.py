@@ -399,3 +399,22 @@ class FallbackTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CheckDepsTest(unittest.TestCase):
+    """--check-deps: every package the application needs loads; a missing one fails."""
+
+    def test_reports_and_fails_on_missing(self):
+        import tempfile
+        from dante_mapper import cli
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "deps.txt")
+            self.assertEqual(cli.check_deps(path), 0)
+            self.assertIn("ok       paramiko", open(path).read())
+            saved = cli.DEPENDENCIES
+            cli.DEPENDENCIES = saved + (("no_such_package_xyz", "a test"),)
+            try:
+                self.assertEqual(cli.check_deps(path), 1)
+                self.assertIn("MISSING  no_such_package_xyz", open(path).read())
+            finally:
+                cli.DEPENDENCIES = saved

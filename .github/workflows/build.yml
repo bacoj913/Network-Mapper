@@ -64,6 +64,9 @@ jobs:
           APP="dist/Network Mapper.app/Contents/MacOS/Network Mapper"
           lipo -archs "$APP"
           codesign --verify --deep "dist/Network Mapper.app" && echo "signature OK (ad hoc)"
+          # Everything the app needs is inside it (Qt, SSH, encryption): nothing to install.
+          "$APP" --check-deps deps.txt || { cat deps.txt; exit 1; }
+          cat deps.txt
           # The built app opens its window (the demo network) and quits on its own.
           "$APP" --demo --quit-after 8
           # A real scan, as root like the app's helper: AVB goes through libpcap.
@@ -84,6 +87,10 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
+          # Everything the app needs is inside it (Qt, SSH, encryption): nothing to install.
+          $p = Start-Process -FilePath dist\NetworkMapper.exe -ArgumentList "--check-deps", "$PWD\deps.txt" -Wait -PassThru
+          Get-Content deps.txt
+          if ($p.ExitCode -ne 0) { throw "a package is missing from the app" }
           # The built app opens its window (the demo network) and quits on its own.
           $p = Start-Process -FilePath dist\NetworkMapper.exe -ArgumentList "--demo", "--quit-after", "8" -Wait -PassThru
           if ($p.ExitCode -ne 0) { throw "the app didn't open: $($p.ExitCode)" }
