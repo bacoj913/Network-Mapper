@@ -558,6 +558,40 @@ class HideUnresolvedTest(unittest.TestCase):
             win.close()
 
 
+@unittest.skipUnless(HAVE_QT, "PySide6 not installed")
+class ViewMenuTest(unittest.TestCase):
+    """The View pop-up menu: Audio View, PA View and Comms View."""
+
+    def test_views(self):
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PySide6.QtCore import QSettings
+        from PySide6.QtWidgets import QApplication
+        from dante_mapper.gui import window
+        QApplication.instance() or QApplication([])
+        QSettings.setDefaultFormat(QSettings.IniFormat)
+        with tempfile.TemporaryDirectory() as tmp:
+            QSettings.setPath(QSettings.IniFormat, QSettings.UserScope, tmp)
+            win = window.MainWindow({"demo": True})
+            model = topology.build(demo.raw())
+            amp = next(d for d in model["devices"] if d["name"] == "AMP-FILL")
+            amp.update(name="FS-II BASE", manufacturer="Clear-Com")
+            win.set_model(model)
+            self.assertEqual([win.view_box.itemText(i) for i in range(win.view_box.count())],
+                             ["Audio View", "PA View", "Comms View"])
+            everything = len(win.view.map.rows)
+            win.set_view("comms")
+            self.assertEqual(sorted(win.view.map.rows), [amp["id"], "self"])
+            self.assertFalse(win.act_pa.isChecked())
+            win.act_pa.trigger()  # (Ctrl+Shift+P: PA View, then back to Audio View)
+            self.assertEqual((win.view_mode, win.view_box.currentText()), ("pa", "PA View"))
+            win.act_pa.trigger()
+            self.assertEqual(win.view_mode, "audio")
+            self.assertEqual(len(win.view.map.rows), everything)
+            win.use_workspace("PA System")
+            self.assertEqual(win.view_mode, "pa")
+            win.close()
+
+
 class PaSystemLayoutTest(unittest.TestCase):
     """PA View: FOH on top, stage right left and stage left right, the cross-stage
     rack beside the one feeding it, and devices listed again under their secondary switch."""

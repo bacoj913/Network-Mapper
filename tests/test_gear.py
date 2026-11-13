@@ -534,3 +534,22 @@ class LldpAndCdpTest(unittest.TestCase):
         self.assertEqual([d["name"] for d in model["devices"]
                           if OneEntryPerSwitchTest.ours(d)], [])
         self.assertFalse([i for i in model["issues"] if "192.168.0.239" in i["text"]])
+
+
+class CommsDeviceTest(unittest.TestCase):
+    """Comms View: Clear-Com / HME, RTS / Telex and Riedel devices, by maker, model or name."""
+
+    def test_intercom_makers(self):
+        for d in ({"manufacturer": "Clear-Com"}, {"manufacturer": "Clear Com", "name": "x"},
+                  {"model": "HME DX410"}, {"manufacturer": "Riedel"},
+                  {"name": "RTS-KP-5032"}, {"manufacturer": "Telex"},
+                  {"manufacturer": "Bosch (RTS, EV, Dynacord)", "model": "OMNEO ODIN"},
+                  {"manufacturer": "Bosch", "model": "KP-5032"}):
+            self.assertTrue(topology.comms_device(d), d)
+
+    def test_not_intercom(self):
+        for d in ({"manufacturer": "Bosch", "model": "Dynacord IPX 10:8"},
+                  {"manufacturer": "Bosch", "name": "EV amp rack"},
+                  {"manufacturer": "Green-GO"}, {"name": "PARTS-PC"}, {"name": "HMEX"},
+                  {"manufacturer": "Powersoft", "name": "AMP-1"}):
+            self.assertFalse(topology.comms_device(d), d)

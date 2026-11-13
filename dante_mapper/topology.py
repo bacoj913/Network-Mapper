@@ -1678,6 +1678,22 @@ def port_mode(port):
     return "trunk" if port["tagged"] else "access"
 
 
+# Comms View: intercom devices by their maker, model or name: Clear-Com (and HME), RTS (and
+# Telex) and Riedel. RTS is a Bosch brand, so a Bosch device counts only as an RTS product (Bosch
+# also makes Electro-Voice and Dynacord loudspeakers and amplifiers).
+COMMS_MAKERS = re.compile(r"clear[- ]?com|\bhme\b|\brts\b|telex|riedel", re.I)
+RTS_PRODUCTS = re.compile(r"\b(omneo|odin|roameo|d?kp[- ]?\d+|keypanel|ads ?\d*)\b", re.I)
+
+
+def comms_device(device):
+    """True for an intercom device: Clear-Com / HME, RTS / Telex or Riedel."""
+    fields = ("manufacturer", "model", "name", "original_name", "descr", "subtitle")
+    text = " ".join(str(device.get(k) or "") for k in fields)
+    if COMMS_MAKERS.search(text):
+        return True
+    return bool(re.search(r"\bbosch\b", text, re.I) and RTS_PRODUCTS.search(text))
+
+
 def same_switch_mac(mac, macs):
     """Whether `mac` is one of a switch's `macs` or in the same block: a switch's MACs are
     consecutive (its chassis, each port, its VLAN interfaces: …:2e, …:30, …:31), so one within

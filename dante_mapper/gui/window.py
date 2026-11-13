@@ -220,6 +220,10 @@ MAX_COLUMN = 180  # px: longer text is truncated, and shown in full in the cell'
 COLUMN_CAPS = {"Status": 120, "Type": 120}
 STATE_VERSION = 2  # of the saved window layout
 # Built-in workspaces: the panels shown, and the page.
+# The views: the toolbar's View pop-up menu and the View menu (key: title, tooltip).
+VIEWS = {"audio": ("Audio View", "The ordinary map: every device on its switch port"),
+         "pa": ("PA View", "The map laid out as a PA seen from FOH, in the color code"),
+         "comms": ("Comms View", "Intercom devices: Clear-Com / HME, RTS / Telex, Riedel")}
 WORKSPACES = {
     "Default": {"status": True, "details": True, "page": "Network"},
     "Map Only": {"status": False, "details": False, "page": "Network"},
@@ -677,8 +681,26 @@ class MainWindow(QMainWindow):
         self.act_zoom_out = a("Zoom Out", lambda: self.view.zoom(0.8), QKeySequence.ZoomOut)
         # PA View: the map laid out as a PA seen from FOH, in the AV color code
         # (switches' cable tape and side tags; amplifiers' cable colors and fanout labels).
-        self.act_pa = a("PA View", self._redraw, "Ctrl+Shift+P", checkable=True,
+        self.act_pa = a("PA View", lambda on: self.set_view("pa" if on else "audio"),
+                        "Ctrl+Shift+P", checkable=True,
                         checked=self.settings.value("pa_view", False, type=bool))
+        # The view: Audio View (the ordinary map), PA View or Comms View (intercom devices).
+        self.view_mode = self.settings.value("view_mode", "") or \
+            ("pa" if self.act_pa.isChecked() else "audio")
+        if self.view_mode not in VIEWS:
+            self.view_mode = "audio"
+        self.act_pa.setChecked(self.view_mode == "pa")
+        self.view_group = QActionGroup(self)
+        self.view_actions = {}
+        for key, (title, tip) in VIEWS.items():
+            act = QAction(title, self, checkable=True)
+            act.setToolTip(tip)
+            act.setChecked(key == self.view_mode)
+            act.triggered.connect(lambda _=False, k=key: self.set_view(k))
+            self.view_group.addAction(act)
+            self.view_actions[key] = act
+        self.act_comms = self.view_actions["comms"]
+        self.act_comms.setShortcut("Ctrl+Shift+C")
         # Use Company Profile: the imported profile on or off, kept loaded (with its key).
         self.act_use_profile = a("Use Company Profile", self._use_profile_toggled,
                                  checkable=True,
@@ -915,7 +937,9 @@ class MainWindow(QMainWindow):
         # What the map shows.
         m.addAction(self.act_audio)  # (ISP / WAN is in Settings → Map)
         m.addAction(self.act_unresolved)
-        m.addAction(self.act_pa)
+        for act in self.view_actions.values():  # Audio View, PA View, Comms View: one at a time
+            m.addAction(act)
+        self.addAction(self.act_pa)  # (its shortcut switches between PA View and Audio View)
         m.addAction(self.act_use_profile)
         overlays = m.addMenu("Map Overlays")
         for act in (self.act_ports, self.act_vlans, self.act_traffic, self.act_load, self.act_ping,
@@ -985,9 +1009,21 @@ class MainWindow(QMainWindow):
         row.setSpacing(4)
         self.tool_buttons = []
         for act in (self.act_sidebar, None, self.act_settings, self.act_rescan, None,
-                    self.act_audio, self.act_pa, self.act_flash):
+                    "views", None, self.act_audio, self.act_flash):
             if act is None:
                 row.addSpacing(10)
+                continue
+            if act == "views":  # the view, as a pop-up menu
+                self.view_box = QComboBox()
+                self.view_box.setToolTip("View: the ordinary map, PA View or Comms View")
+                self.view_box.setFocusPolicy(Qt.NoFocus)
+                for key, (title, tip) in VIEWS.items():
+                    self.view_box.addItem(title, key)
+                    self.view_box.setItemData(self.view_box.count() - 1, tip, Qt.ToolTipRole)
+                self.view_box.setCurrentIndex(self.view_box.findData(self.view_mode))
+                self.view_box.activated.connect(
+                    lambda i: self.set_view(self.view_box.itemData(i)))
+                row.addWidget(self.view_box)
                 continue
             button = QToolButton()
             button.setDefaultAction(act)
@@ -1752,7 +1788,12 @@ class MainWindow(QMainWindow):
         self.settings.setValue("audio_only", self.act_audio.isChecked())
         self.settings.setValue("hide_unresolved", self.act_unresolved.isChecked())
         self.settings.setValue("show_link_labels", self.act_labels.isChecked())
+        # (PA View turned on or off directly: the view follows.)
+        if self.act_pa.isChecked() != (self.view_mode == "pa"):
+            self.view_mode = "pa" if self.act_pa.isChecked() else "audio"
+            self._show_view()
         self.settings.setValue("pa_view", self.act_pa.isChecked())
+        self.settings.setValue("view_mode", self.view_mode)
         aspect = self.view.aspect()
         view = self._network_switch()
         moved = self.moved()
@@ -3187,10 +3228,11 @@ class MainWindow(QMainWindow):
     def _grouped(self, model):
         """`model` cut down to the group shown (its flows too), without the devices Hide
         Unresolved Devices hides."""
-        if not model or (self.group is None and not self.act_unresolved.isChecked()):
+        if not model or (self.group is None and not self.act_unresolved.isChecked() and
+                         self.view_mode != "comms"):
             return model
         devices = [d for d in model["devices"]
-                   if (self.group is None or self.in_group(d)) and
+                   if (self.group is None or self.in_group(d)) and self.in_view(d) and
                    not (self.act_unresolved.isChecked() and topology.unresolved(d))]
         kept = {d["id"] for d in devices}
         return dict(model, devices=devices,
@@ -3286,9 +3328,17 @@ class MainWindow(QMainWindow):
         menu.exec(pos)
 
     def audio_only(self, device):
-        """True if Audio Devices Only or Hide Unresolved Devices hides this device."""
+        """True if Audio Devices Only, Hide Unresolved Devices or Comms View hides this
+        device."""
         return (self.act_audio.isChecked() and device["kind"] in L.HIDDEN_KINDS) or \
-            (self.act_unresolved.isChecked() and topology.unresolved(device))
+            (self.act_unresolved.isChecked() and topology.unresolved(device)) or \
+            not self.in_view(device)
+
+    def in_view(self, device):
+        """Whether the view shown includes this device: Comms View, only intercom devices
+        (with the network equipment and this computer); the others, every device."""
+        return self.view_mode != "comms" or topology.comms_device(device) or \
+            device["kind"] in ("network", "self")
 
     # The Secondary and Both buttons' tooltip while there is no secondary network.
     NO_SECONDARY = "No secondary network found"
@@ -3784,9 +3834,7 @@ class MainWindow(QMainWindow):
             self.act_use_profile.setChecked(bool(p["use_naming_profile"]))
             self._use_profile_toggled()
         if self.act_pa.isChecked() != bool(p["pa_view"]):
-            self.act_pa.setChecked(bool(p["pa_view"]))
-            if self.model:
-                self._redraw()
+            self.set_view("pa" if p["pa_view"] else "audio")
         # Settings → Map → Rounded line corners.
         radius = 8 if p["round_corners"] else 0
         if self.view.map.corner_radius != radius:
@@ -4100,7 +4148,7 @@ class MainWindow(QMainWindow):
                 "page": PAGES[self.tabs.currentIndex()], "network": self.network_view,
                 "audio_only": self.act_audio.isChecked(),
                 "labels": self.act_labels.isChecked(),
-                "pa_view": self.act_pa.isChecked(),
+                "pa_view": self.act_pa.isChecked(), "view": self.view_mode,
                 "use_naming_profile": self.act_use_profile.isChecked()}
 
     def save_workspace(self):
@@ -4163,12 +4211,28 @@ class MainWindow(QMainWindow):
                 space["use_naming_profile"] != self.act_use_profile.isChecked():
             self.act_use_profile.setChecked(space["use_naming_profile"])
             self._use_profile_toggled()
-        # PA View: as the workspace says (the built-in ones without it: off).
-        if bool(space.get("pa_view")) != self.act_pa.isChecked():
-            self.act_pa.setChecked(bool(space.get("pa_view")))
-            if self.model:
-                self._redraw()
+        # Its view (older workspaces and the built-in ones: PA View on or off).
+        self.set_view(space.get("view") or ("pa" if space.get("pa_view") else "audio"))
         self.settings.setValue("workspace", name)
+
+    def set_view(self, key):
+        """Show the map as Audio View (the ordinary map), PA View or Comms View."""
+        self.view_mode = key if key in VIEWS else "audio"
+        self.settings.setValue("view_mode", self.view_mode)
+        self._show_view()
+        if self.model:
+            self._redraw()
+            self._fill_devices()
+            self._fill_issues()
+
+    def _show_view(self):
+        """Every control that shows the view, without each calling back to set_view."""
+        self.act_pa.blockSignals(True)
+        self.act_pa.setChecked(self.view_mode == "pa")
+        self.act_pa.blockSignals(False)
+        self.view_actions[self.view_mode].setChecked(True)
+        if hasattr(self, "view_box"):
+            self.view_box.setCurrentIndex(self.view_box.findData(self.view_mode))
 
     # --- recent maps, edit commands, the window -------------------------------------------
 
