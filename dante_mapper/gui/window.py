@@ -225,6 +225,8 @@ DEVICE_COLUMN_TIPS = {
     "VLAN Label": "The native VLAN's label (Settings → Switches → VLANs)",
     "Secondary": "Switch port on the secondary network",
 }
+# The pages rebuilt from each new map when they are shown (the map is always drawn).
+TABLE_PAGES = {"Devices", "Flows", "Connections", "Switches", "Clock"}
 REREAD_DELAY = 1.5  # seconds: after a change to a device, before it is read again
 POWER_CHECK_SECONDS = 15  # Turn On / Standby: how long to wait for the amplifier to change
 KNOWN_NAMES = 2000  # the device names remembered by MAC, for devices found later unnamed
@@ -1187,10 +1189,7 @@ class MainWindow(QMainWindow):
         self._redraw()
         if self.model and hasattr(self, "clock_page"):
             # Every page in the new colors (the map is redrawn above).
-            self._fill_devices()
-            self._fill_flows()
-            self.switches_page.show_model(self.model, self.colors)
-            self.clock_page.show_model(self.model, self.colors)
+            self._refresh_pages(TABLE_PAGES)
             self._fill_issues()
         if all(hasattr(self, a) for a in ("engine_error", "interfaces", "scanning")):
             self._show_connection()
@@ -1806,10 +1805,7 @@ class MainWindow(QMainWindow):
         self.first_fit = False
         self._ping_targets()  # the devices to ping, as the map has them now
         self._watch_internet()
-        self._fill_devices()
-        self._fill_flows()
-        self.switches_page.show_model(self.model, self.colors)
-        self.clock_page.show_model(self.model, self.colors)
+        self._refresh_pages(TABLE_PAGES)  # (the one shown now; the others when shown)
         self._fill_issues()
         if self.selected:
             self.select(*self.selected, center=False)
@@ -2075,18 +2071,42 @@ class MainWindow(QMainWindow):
         if self.model:
             self._redraw()
 
+    def _refresh_pages(self, pages):
+        """These pages (of TABLE_PAGES) show the latest map: the one shown, now; the others
+        when they are next shown (page_now). Rebuilding every page on every update (a live
+        event, a device read again) is most of a redraw on a large network.
+        fill_hidden_pages: every page at once (the self-test, which reads hidden pages)."""
+        stale = getattr(self, "stale_pages", set())
+        stale |= set(pages)
+        self.stale_pages = stale
+        shown = PAGES[self.tabs.currentIndex()] if hasattr(self, "tabs") else None
+        for page in list(stale):
+            if page == shown or getattr(self, "fill_hidden_pages", False):
+                self.page_now(page)
+
+    def page_now(self, page):
+        """Fill `page` from the latest map if it is not yet (see _refresh_pages)."""
+        if page not in getattr(self, "stale_pages", set()) or not self.model:
+            return
+        self.stale_pages.discard(page)
+        if page == "Devices":
+            self._fill_devices_now()
+        elif page == "Flows":
+            self.routing_view.show_model(self._grouped(self.model))
+        elif page == "Connections":
+            self.connections_page.canvas.show_model(self._grouped(self.model), self.colors)
+        elif page == "Switches":
+            self.switches_page.show_model(self.model, self.colors)
+        elif page == "Clock":
+            self.clock_page.show_model(self.model, self.colors)
+
     def _fill_devices(self):
-        """Fill the Devices table, now if its page is shown, else when it is next shown (or
-        read: devices_table_now): rebuilding it takes most of a redraw on a large network."""
-        self.devices_stale = True
-        if hasattr(self, "tabs") and PAGES[self.tabs.currentIndex()] == "Devices":
-            self.devices_table_now()
+        """The Devices table from the latest map (now if it is shown, see _refresh_pages)."""
+        self._refresh_pages({"Devices"})
 
     def devices_table_now(self):
         """The Devices table, filled from the latest map if it is not yet."""
-        if getattr(self, "devices_stale", False) and self.model:
-            self.devices_stale = False
-            self._fill_devices_now()
+        self.page_now("Devices")
 
     def _fill_devices_now(self):
         """Fill the Devices table from the map: a row per device shown, its problems in the
@@ -2219,9 +2239,9 @@ class MainWindow(QMainWindow):
                 item.setBackground(QBrush(tint))
 
     def _fill_flows(self):
-        """Fill the Flows grid and the Connections page from the map (only the group shown)."""
-        self.routing_view.show_model(self._grouped(self.model))
-        self.connections_page.canvas.show_model(self._grouped(self.model), self.colors)
+        """The Flows grid and the Connections page from the map (only the group shown): now
+        if shown, see _refresh_pages."""
+        self._refresh_pages({"Flows", "Connections"})
 
     def _connection_clicked(self, index):
         """A line on the Connections page: that flow's details."""
@@ -2837,8 +2857,8 @@ class MainWindow(QMainWindow):
     def show_switch(self, switch_id, port=None):
         """The Switches page, on this switch's ports and VLANs (and on one port, selected in
         the table and on the front panel view)."""
+        self.tabs.setCurrentWidget(self.switches_page)  # (first: it fills the page)
         self.switches_page.show_switch(switch_id)
-        self.tabs.setCurrentWidget(self.switches_page)
         self.select("hub", switch_id)
         if port is not None:
             QTimer.singleShot(0, lambda: self.switches_page.select_port(port))
@@ -3526,8 +3546,7 @@ class MainWindow(QMainWindow):
         page = PAGES[index]
         last = getattr(self, "last_page", "Network")
         self.last_page = page
-        if page == "Devices":
-            self.devices_table_now()  # (filled when shown: see _fill_devices)
+        self.page_now(page)  # (filled when shown: see _refresh_pages)
         if hasattr(self, "details_dock") and page != last:
             if last == "Network":
                 self.map_details = self.details_dock.isVisible()

@@ -438,6 +438,34 @@ def _try_routing(app, win, report, png):
     return problems
 
 
+def _try_pages_when_shown(app, win, report):
+    """A new map rebuilds the page shown at once, and each other page when it is shown."""
+    problems = []
+    win.fill_hidden_pages = False
+    try:
+        win.tabs.setCurrentIndex(0)
+        app.processEvents()
+        before = win.raw_model
+        later = copy.deepcopy(before)
+        gone = next(d for d in later["devices"] if d["name"] == "TALKBACK")
+        later["devices"].remove(gone)
+        win.set_model(later)
+        report["pages_stale"] = sorted(win.stale_pages)
+        if win.stale_pages != W.TABLE_PAGES:
+            problems.append("a new map rebuilt hidden pages: %s still to do" %
+                            sorted(win.stale_pages))
+        win.tabs.setCurrentIndex(W.PAGES.index("Devices"))
+        app.processEvents()
+        names = [win.devices_model.item(r, 0).text() for r in range(win.devices_model.rowCount())]
+        if "TALKBACK" in names or "Devices" in win.stale_pages:
+            problems.append("the Devices page was not rebuilt when shown")
+    finally:
+        win.fill_hidden_pages = True
+        win.tabs.setCurrentIndex(0)
+        win.set_model(before)  # (the map as it was, on every page)
+    return problems
+
+
 def _try_route_many(win, report):
     """Ctrl-click (⌘-click) in the routing grid, as in Dante Controller: a diagonal from a
     crosspoint; 1 to 1 where two devices meet; clearing where they already have
@@ -1749,6 +1777,7 @@ def run(app, options, png):
     QSettings.setPath(QSettings.IniFormat, QSettings.UserScope, tempfile.mkdtemp())
     report = {}
     win = W.MainWindow({"demo": True})
+    win.fill_hidden_pages = True  # (the checks read pages that are not shown: see below)
     win.resize(1440, 900)
     win.show()
     # The routing checks change (demo) devices: allowed here, as Settings > Beta would.
@@ -1791,6 +1820,7 @@ def run(app, options, png):
         problems += _try_clock(app, win, report, png)
         problems += _try_errors_window(app, win, report)
         problems += _try_networks(app, win, report)
+        problems += _try_pages_when_shown(app, win, report)
         problems += _try_log(app, win, report, png)
         problems += _try_placing(app, win, report)
         problems += _try_routing(app, win, report, png)
