@@ -579,8 +579,8 @@ class Monitor:
                     with self.lock:
                         self.tracker.presence(targets, answered)
                 except Exception as err:  # (one bad round must not stop the presence check)
-                    if not self.running:
-                        break
+                    if not self.running or "interpreter shutdown" in str(err):
+                        break  # (the program is closing)
                     self.log("Monitoring: presence check: %s" % err)
                 round_number += 1
                 time.sleep(max(0.1, PRESENCE_INTERVAL - (time.monotonic() - started)))
