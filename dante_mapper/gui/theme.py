@@ -1,6 +1,8 @@
 """The app's colors: a dark theme (the default, comfortable at a dark control position) and a
 light one. Qt's Fusion style looks the same on macOS and Windows."""
 
+import re
+
 from PySide6.QtGui import QColor, QPalette
 
 from . import icons
@@ -44,8 +46,73 @@ COLORBLIND = {
     "unicast": "#0072b2", "multicast": "#aa4499",
     "router": "#aa4499", "switch": "#56b4e9", "access_point": "#999933", "internet": "#44aa99",
 }
+# The looks (Settings → Appearance → Look): each its own grays for the dark and light themes,
+# one accent (only for the selection and the current choice), corner rounding, how the current
+# page or choice is marked ("fill": in the accent; "quiet": a raised gray; "line": a line
+# under it), the page bar's text size, and capitals for section headings.
+LOOKS = {
+    "current": {"title": "Current", "dark": {}, "light": {}, "radius": 6, "checked": "fill",
+                "page_size": 1.1, "caps": True},
+    "mac": {
+        "title": "Native Mac",
+        "dark": {"window": "#232325", "base": "#1e1e1f", "alt": "#252527", "panel": "#2d2d2f",
+                 "text": "#ececee", "muted": "#a9a9ae", "faint": "#808086", "border": "#3a3a3d",
+                 "accent": "#0a84ff", "map_bg": "#1c1c1e", "grid": "#202022",
+                 "node_head": "#323235", "node_body": "#262628", "node_border": "#424246",
+                 "row_hover": "#2f2f32", "row_selected": "#0b4a8f", "row_related": "#26364a",
+                 "line": "#7c7c82", "link": "#8e8e93", "label": "#c7c7cc"},
+        "light": {"window": "#ececec", "base": "#ffffff", "alt": "#f5f5f5", "panel": "#ffffff",
+                  "text": "#1d1d1f", "muted": "#4c4c50", "faint": "#808086",
+                  "border": "#d1d1d6", "accent": "#007aff", "map_bg": "#f5f5f7",
+                  "node_head": "#ebebef", "node_border": "#c7c7cc", "row_selected": "#cce4ff"},
+        "radius": 6, "checked": "quiet", "page_size": 1.0, "caps": False},
+    "audio": {
+        "title": "Pro Audio Tool",
+        "dark": {"window": "#16181b", "base": "#111316", "alt": "#15171a", "panel": "#1c1f23",
+                 "text": "#d8dce2", "muted": "#9aa2ad", "faint": "#6e7682", "border": "#2a2e34",
+                 "accent": "#d99a2b", "accent_text": "#111316", "map_bg": "#0f1113",
+                 "grid": "#14161a", "node_head": "#23272c", "node_body": "#191c20",
+                 "node_border": "#30353c", "row_hover": "#1f2328", "row_selected": "#3d3220",
+                 "row_related": "#2a2a22", "line": "#6f7a88", "link": "#8792a1",
+                 "label": "#c4cad3"},
+        "light": {"accent": "#b87a10", "row_selected": "#f5e6c8"},
+        "radius": 2, "checked": "line", "page_size": 1.0, "caps": True},
+    "network": {
+        "title": "Network Tool",
+        "dark": {"window": "#1b1f24", "base": "#0d1117", "alt": "#11161d", "panel": "#161b22",
+                 "text": "#e6edf3", "muted": "#9da7b3", "faint": "#7d8590", "border": "#30363d",
+                 "accent": "#2f81f7", "map_bg": "#0d1117", "node_head": "#161b22",
+                 "node_body": "#0d1117", "node_border": "#30363d", "row_hover": "#161b22",
+                 "row_selected": "#1f3a5f", "link": "#8b949e", "label": "#c9d1d9"},
+        "light": {"window": "#f6f8fa", "base": "#ffffff", "alt": "#f6f8fa", "panel": "#ffffff",
+                  "text": "#1f2328", "muted": "#59636e", "faint": "#818b98",
+                  "border": "#d1d9e0", "accent": "#0969da", "map_bg": "#ffffff",
+                  "grid": "#f6f8fa", "node_head": "#f6f8fa", "node_body": "#ffffff",
+                  "node_border": "#d1d9e0", "row_hover": "#f3f6f9", "row_selected": "#ddf4ff",
+                  "row_related": "#eef6ff", "line": "#818b98", "link": "#59636e",
+                  "label": "#3d444d"},
+        "radius": 3, "checked": "line", "page_size": 1.0, "caps": False},
+}
+# The map's cards for switches, routers and access points (Settings → Appearance → Map
+# Cards): "bar", a header in the kind's full color; "muted", in a muted tone of it; "mark",
+# a gray header with a stripe of the kind's color down its left edge.
+CARDS = {"bar": "Color Bar", "muted": "Muted Color Bar", "mark": "Gray with a Color Mark"}
 STATUS = dict(NORMAL)  # the colors currently in use (set_mode changes them in place)
-MODE = {"dark": True, "colorblind": False, "vibrant": True}
+MODE = {"dark": True, "colorblind": False, "vibrant": True, "look": "current", "cards": "bar"}
+
+
+def base_colors(dark, look=None):
+    """A theme's own colors (not the status colors) in a look."""
+    c = dict(DARK if dark else LIGHT)
+    c.update(LOOKS.get(look or MODE["look"], LOOKS["current"])["dark" if dark else "light"])
+    return c
+
+
+def look():
+    """The look in use (LOOKS)."""
+    return LOOKS.get(MODE["look"], LOOKS["current"])
+
+
 READABLE = 4.5  # the minimum contrast of every status color against its theme's backgrounds
 KEEP = ("error", "warning")  # left unchanged (outside color-blind mode)
 
@@ -83,7 +150,7 @@ def readable(color, backgrounds, ratio=READABLE):
 
 def fitted(dark, colorblind):
     """The status colors for a theme, each readable on its backgrounds."""
-    base = DARK if dark else LIGHT
+    base = base_colors(dark)
     backgrounds = [base[k] for k in ("base", "window", "panel", "node_body", "node_head",
                                      "row_hover", "row_related")]
     source = COLORBLIND if colorblind else NORMAL
@@ -91,14 +158,18 @@ def fitted(dark, colorblind):
             for k, v in source.items()}
 
 
-def set_mode(dark, colorblind=None, vibrant=None):
-    """Fit the status colors to a theme (and to color-blind mode and vibrant bars, if
-    given)."""
+def set_mode(dark, colorblind=None, vibrant=None, look_key=None, cards=None):
+    """Fit the status colors to a theme (and to color-blind mode, vibrant bars, a look and a
+    card style, if given)."""
     MODE["dark"] = dark
     if colorblind is not None:
         MODE["colorblind"] = bool(colorblind)
     if vibrant is not None:
         MODE["vibrant"] = bool(vibrant)
+    if look_key in LOOKS:
+        MODE["look"] = look_key
+    if cards in CARDS:
+        MODE["cards"] = cards
     STATUS.update(fitted(dark, MODE["colorblind"]))
 
 
@@ -107,7 +178,9 @@ def bar_colors(kind, c):
     Vibrant (the default): the kind's color at full strength, with the most readable text on
     it (white, or near-black on light colors). Otherwise: the theme's header, tinted with that
     color, and the theme's text. `c` is colors()."""
-    if not MODE["vibrant"]:
+    if MODE["cards"] == "mark":  # (the kind's color is a stripe: see mapview)
+        return QColor(c["node_head"]), QColor(c["text"])
+    if not MODE["vibrant"] or MODE["cards"] == "muted":
         base, tint = c["node_head"], c[kind]
         mix = 0.3 if base.lightness() < 128 else 0.22
         return QColor(*(round(a * (1 - mix) + b * mix) for a, b in (
@@ -160,7 +233,7 @@ def gear_color_key(role):
 
 def colors(dark):
     """Every color of a theme (its own and the status colors) as QColors, by key."""
-    c = dict(DARK if dark else LIGHT)
+    c = base_colors(dark)
     c.update(STATUS if dark == MODE["dark"] else fitted(dark, MODE["colorblind"]))
     return {k: QColor(v) for k, v in c.items()}
 
@@ -188,10 +261,57 @@ def palette(dark):
     return p
 
 
+def heading(text):
+    """A section heading as the look writes it: in capitals, or as it is."""
+    return text.upper() if look()["caps"] else text
+
+
+def _rounded(css):
+    """`css` with its corner radii scaled to the look's (6 px in the original)."""
+    r = look()["radius"]
+    if r == 6:
+        return css
+    return re.sub(r"radius: (\d+)px", lambda m: "radius: %dpx" % round(int(m.group(1)) * r / 6),
+                  css)
+
+
+def segment_css(c, selector="QToolButton", padding="4px 16px"):
+    """A segmented control (the page bar, Primary / Secondary / Both, …) in the look: the
+    current choice filled in the accent ("fill"), a raised gray ("quiet"), or underlined in the
+    accent ("line"). `c`: colors() as names."""
+    checked = look()["checked"]
+    css = ("%(s)s { border: 1px solid %(border)s; background: %(panel)s; color: %(text)s;"
+           " padding: %(pad)s; margin: 0; border-left-width: 0; }"
+           "%(s)s#first { border-left-width: 1px; border-top-left-radius: 6px;"
+           " border-bottom-left-radius: 6px; }"
+           "%(s)s#last { border-top-right-radius: 6px; border-bottom-right-radius: 6px; }"
+           "%(s)s:hover { background: %(row_hover)s; }"
+           "%(s)s:disabled { color: %(faint)s; background: %(window)s; }")
+    if checked == "fill":
+        css += ("%(s)s:checked { background: %(accent)s; color: %(accent_text)s;"
+                " border-color: %(accent)s; }")
+    elif checked == "quiet":
+        css += ("%(s)s:checked { background: %(node_border)s; color: %(text)s;"
+                " font-weight: 600; }")
+    else:  # "line": no box around each choice; a line under the current one
+        css = ("%(s)s { border: none; border-bottom: 2px solid transparent; background:"
+               " transparent; color: %(muted)s; padding: %(pad)s; margin: 0 2px; }"
+               "%(s)s:hover { color: %(text)s; }"
+               "%(s)s:checked { color: %(text)s; border-bottom: 2px solid %(accent)s;"
+               " font-weight: 600; }"
+               "%(s)s:disabled { color: %(faint)s; }")
+    return _rounded(css % dict(c, s=selector, pad=padding))
+
+
 def stylesheet(c):
-    """A consistent appearance for every standard widget, in the theme's colors: flat,
-    rounded and understated, like a current macOS or Windows 11 app (Qt's own Fusion style is
+    """A consistent appearance for every standard widget, in the theme's colors and the look:
+    flat and understated, like a current macOS or Windows 11 app (Qt's own Fusion style is
     dated). `c` is colors() as names ("#rrggbb")."""
+    return _rounded(_stylesheet(c)) + segment_css(c, 'QToolButton[segment="true"]',
+                                                  "2px 12px")
+
+
+def _stylesheet(c):
     return """
 QWidget { color: %(text)s; }
 QMainWindow, QDialog { background: %(window)s; }
@@ -276,16 +396,6 @@ QGroupBox::title { subcontrol-origin: margin; left: 10px; color: %(muted)s; }
 QDockWidget { border: none; }
 
 QWidget#pagebar { background: %(window)s; border-bottom: 1px solid %(border)s; }
-QToolButton[segment="true"] { border: 1px solid %(border)s; background: %(panel)s;
-    color: %(text)s; padding: 2px 12px; border-left-width: 0; }
-QToolButton[segment="true"]#first { border-left-width: 1px; border-top-left-radius: 5px;
-    border-bottom-left-radius: 5px; }
-QToolButton[segment="true"]#last { border-top-right-radius: 5px;
-    border-bottom-right-radius: 5px; }
-QToolButton[segment="true"]:hover { background: %(row_hover)s; }
-QToolButton[segment="true"]:checked { background: %(accent)s; color: %(accent_text)s;
-    border-color: %(accent)s; }
-QToolButton[segment="true"]:disabled { color: %(faint)s; background: %(window)s; }
 QListWidget#settingsList { background: %(window)s; border: none;
     border-right: 1px solid %(border)s; padding: 6px 0; outline: none; }
 QListWidget#settingsList::item { padding: 0 12px; margin: 1px 8px; border-radius: 6px; }

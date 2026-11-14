@@ -128,7 +128,10 @@ class MainWindow(BuildMixin, AvbAccessMixin, ToolsMixin, CardsMixin, OfflineMixi
             self.offline = {}
         self.colorblind = self.settings.value("colorblind", False, type=bool)
         self.vibrant = self.settings.value("vibrant", True, type=bool)
-        theme.set_mode(self.dark, self.colorblind, self.vibrant)
+        # Settings → Appearance → Look and Map Cards (theme.LOOKS, theme.CARDS)
+        self.look = self.settings.value("look", "current") or "current"
+        self.cards = self.settings.value("cards", "bar") or "bar"
+        theme.set_mode(self.dark, self.colorblind, self.vibrant, self.look, self.cards)
         self.engine = None
         self.model = self.raw_model = None
         self.generation = -1

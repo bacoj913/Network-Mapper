@@ -748,7 +748,8 @@ class BuildMixin:
         """Apply the current theme (dark or light, color-blind, vibrant) to everything: the
         app's palette and style, the icons, the toolbar, the map, and each page's colors."""
         app = QApplication.instance()
-        theme.set_mode(self.dark, self.colorblind, self.vibrant)
+        theme.set_mode(self.dark, self.colorblind, self.vibrant, getattr(self, "look", None),
+                       getattr(self, "cards", None))
         app.setPalette(theme.palette(self.dark))
         self.colors = theme.colors(self.dark)
         self.view.setBackgroundBrush(self.colors["map_bg"])
@@ -772,36 +773,35 @@ class BuildMixin:
                 "QToolButton#tool:hover { background: %(row_hover)s; }"
                 "QToolButton#tool:checked { background: %(row_selected)s; }" % c)
         self.search_icon.setIcon(icons.icon("search", c["muted"], 16))
-        # The segmented control and search field, in the theme's colors.
-        segmented = (
-            "QToolButton { border: 1px solid %(border)s; background: %(panel)s; color: %(text)s;"
-            " padding: 4px 16px; margin: 0; border-left-width: 0; }"
-            "QToolButton#first { border-left-width: 1px; border-top-left-radius: 6px;"
-            " border-bottom-left-radius: 6px; }"
-            "QToolButton#last { border-top-right-radius: 6px; border-bottom-right-radius: 6px; }"
-            "QToolButton:checked { background: %(accent)s; color: %(accent_text)s;"
-            " border-color: %(accent)s; }"
-            "QToolButton:disabled { color: %(faint)s; background: %(window)s; }" % c)
-        self.pages.setStyleSheet(segmented)
-        self.net_switch.setStyleSheet(segmented.replace("padding: 4px 16px", "padding: 2px 10px"))
+        # The page bar and Primary / Secondary / Both, as the look marks the current choice;
+        # the page bar's text in the look's size.
+        self.pages.setStyleSheet(theme.segment_css(c, "QToolButton", "4px 16px"))
+        self.net_switch.setStyleSheet(theme.segment_css(c, "QToolButton", "2px 10px"))
+        big = QApplication.font()
+        big.setPointSizeF(max(big.pointSizeF() * theme.look()["page_size"],
+                              13 if theme.look()["page_size"] > 1 else 0))
+        for button in self.page_buttons:
+            button.setFont(big)
         self.connections_page.canvas.colors = self.colors
         self.connections_page.canvas.update()
-        self.search_field.setStyleSheet(
+        self.search_field.setStyleSheet(theme._rounded(
             "QLineEdit#search { border: 1px solid %(border)s; border-radius: 6px;"
             " padding: 3px 6px; background: %(base)s; color: %(text)s; }"
-            "QLineEdit#search:focus { border-color: %(accent)s; }" % c)
+            "QLineEdit#search:focus { border-color: %(accent)s; }" % c))
         self.search_count.setStyleSheet("color: %(muted)s; padding-right: 6px;" % c)
         # The map's zoom buttons: one rounded group, like the Primary / Secondary / Both control.
-        self.view.buttons.setStyleSheet(
+        self.view.buttons.setStyleSheet(theme._rounded(
             "QFrame#zoom { border: 1px solid %(border)s; border-radius: 6px;"
             " background: %(panel)s; }"
             "QToolButton { border: none; color: %(text)s; padding: 0; }"
             "QToolButton:hover { background: %(row_hover)s; border-radius: 4px; }"
             "QToolButton:checked { background: %(accent)s; border-radius: 4px; }"
-            "QFrame#zoomDivider { background: %(border)s; }" % c)
+            "QFrame#zoomDivider { background: %(border)s; }" % c))
         for dock in (self.status_dock, self.details_dock):
             dock.titleBarWidget().setStyleSheet(
                 "color: %(muted)s; font-weight: 600; padding: 8px 10px 4px 10px;" % c)
+            if isinstance(dock.titleBarWidget(), DockTitle):
+                dock.titleBarWidget().setText(theme.heading(dock.windowTitle()))
         self._redraw()
         if self.model and hasattr(self, "clock_page"):
             # Every page in the new colors (the map is redrawn above).

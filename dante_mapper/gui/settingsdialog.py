@@ -32,7 +32,7 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox,
                                QPushButton, QScrollArea, QSpinBox, QStackedWidget, QTableWidget,
                                QTableWidgetItem, QVBoxLayout, QWidget)
 
-from . import tablefit, switches
+from . import switches, tablefit, theme
 from .. import company, engine, logins as logins_module, netif, topology, usm
 
 PAGES = ("General", "Appearance", "Workspace", "Map", "PA View", "Scan", "Switches",
@@ -50,7 +50,8 @@ PREFS = {
     "beta": False, "beta_routing": False, "beta_device": False, "beta_bridge": False,
     "confirm_changes": False,
     "dark": True,
-    "vibrant": True, "colorblind": False, "workspace": "Default",
+    "vibrant": True, "colorblind": False, "workspace": "Default", "look": "current",
+    "cards": "bar",
     "pa_view": False, "use_naming_profile": True, "color_code": "",
     # VLAN labels ({"4000": "Management"} as JSON), shown wherever a VLAN is.
     "vlan_labels": "",
@@ -604,6 +605,12 @@ class SettingsDialog(QDialog):
         self.colorblind = QCheckBox("Color-blind mode")
         self.colorblind.setToolTip("No red against green; errors and warnings marked by shape")
         self.colorblind.setChecked(bool(self.prefs["colorblind"]))
+        self.look = _combo([(k, v["title"]) for k, v in theme.LOOKS.items()], self.prefs["look"])
+        self.look.setToolTip("The window's grays, accent, corners and headings")
+        self.cards = _combo(list(theme.CARDS.items()), self.prefs["cards"])
+        self.cards.setToolTip("How switches, routers and access points are drawn on the map")
+        form.addRow("Look", self.look)
+        form.addRow("Map Cards", self.cards)
         form.addRow("Colors", self.dark)
         form.addRow("", self.vibrant)
         form.addRow("", self.colorblind)
@@ -845,6 +852,8 @@ class SettingsDialog(QDialog):
                 getattr(self, box).setChecked(d[box])
             set_combo(self.text_size, d["text_size"])
             set_combo(self.tooltip_delay, d["tooltip_delay"])
+            set_combo(self.look, d["look"])
+            set_combo(self.cards, d["cards"])
         elif page == "Map":
             self.link_labels.setChecked(d["link_labels"])
             self.audio_only.setChecked(d["audio_only"])
@@ -919,6 +928,7 @@ class SettingsDialog(QDialog):
             "beta_bridge": self.beta_bridge.isChecked(),
             "confirm_changes": self.confirm_changes.isChecked(),
             "dark": self.dark.isChecked(), "vibrant": self.vibrant.isChecked(),
+            "look": self.look.currentData(), "cards": self.cards.currentData(),
             "colorblind": self.colorblind.isChecked(), "workspace": self.workspace_chosen(),
             "pa_view": self.color.pa_view.isChecked(),
             "use_naming_profile": self.use_profile.isChecked(),

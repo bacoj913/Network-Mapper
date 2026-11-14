@@ -81,7 +81,7 @@ class Sidebar(QTreeWidget):
         bold.setBold(True)
         bold.setPointSizeF(bold.pointSizeF() * 0.85)
         for key in SECTIONS:
-            item = QTreeWidgetItem([TITLES[key].upper()])
+            item = QTreeWidgetItem([theme.heading(TITLES[key])])
             item.setData(0, KIND_ROLE, "section")
             item.setData(0, ID_ROLE, key)
             item.setFont(0, bold)
@@ -120,7 +120,8 @@ class Sidebar(QTreeWidget):
         """The Errors section: each problem in the color of its severity (or "No errors")."""
         section = self.sections["problems"]
         count = sum(1 for i in issues if i["severity"] in ("error", "warning"))
-        section.setText(0, "ERRORS  (%d)" % count)  # errors and warnings (not notes)
+        # (errors and warnings, not notes)
+        section.setText(0, "%s  (%d)" % (theme.heading("Errors"), count))
         if not issues:
             item = QTreeWidgetItem(["No errors"])
             item.setIcon(0, self.dot_icon(theme.STATUS["ok"]))
@@ -142,7 +143,7 @@ class Sidebar(QTreeWidget):
         """The Groups section: All Devices, then each group with its device count; the group
         in use is shown in bold, with a dot."""
         section = self.sections["groups"]
-        section.setText(0, "GROUPS  (%d)" % len(groups))
+        section.setText(0, "%s  (%d)" % (theme.heading("Groups"), len(groups)))
         for name in [ALL] + sorted(groups, key=natural_key):
             count = "" if name == ALL else "  (%d)" % len(groups[name])
             item = QTreeWidgetItem([name + count])
@@ -164,7 +165,7 @@ class Sidebar(QTreeWidget):
         by_type = {}
         for d in devices:
             by_type.setdefault(category(d), []).append(d)
-        section.setText(0, "DEVICES  (%d)" % len(devices))
+        section.setText(0, "%s  (%d)" % (theme.heading("Devices"), len(devices)))
         for kind in sorted(by_type, key=natural_key):
             folder = QTreeWidgetItem(["%s  (%d)" % (kind, len(by_type[kind]))])
             folder.setData(0, KIND_ROLE, "section")
@@ -196,7 +197,8 @@ class Sidebar(QTreeWidget):
         points and other network equipment."""
         section = self.sections["switches"]
         gear = [d for d in model["devices"] if d["kind"] == "network"]  # network equipment
-        section.setText(0, "SWITCHES AND ROUTERS  (%d)" % (len(model["switches"]) + len(gear)))
+        section.setText(0, "%s  (%d)" % (theme.heading("Switches and Routers"),
+                                         len(model["switches"]) + len(gear)))
         for s in sorted(model["switches"], key=lambda s: natural_key(s["name"])):
             item = QTreeWidgetItem([s["name"]])
             item.setIcon(0, self.dot_icon(theme.STATUS["switch"]))

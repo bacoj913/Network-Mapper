@@ -241,7 +241,7 @@ class ClockPage(QWidget):
                                                       self.colors["border"].name()))
         grid = QGridLayout(card)
         grid.setContentsMargins(14, 10, 14, 12)
-        head = QLabel(title.upper())
+        head = QLabel(theme.heading(title))
         head.setStyleSheet("color: %s; font-weight: 600; border: none;"
                            % self.colors["muted"].name())
         grid.addWidget(head, 0, 0)

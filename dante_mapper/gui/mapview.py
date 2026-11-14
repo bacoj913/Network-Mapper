@@ -159,6 +159,12 @@ class HubItem(QGraphicsItem):
         p.fillPath(head, fill)
         if self.hub.devices:
             p.fillRect(QRectF(hr.x(), hr.bottom() - 8, hr.width(), 8), fill)
+        if kind and not split and theme.MODE["cards"] == "mark":
+            # Map Cards: Gray with a Color Mark: the kind's color down the header's left edge.
+            p.save()
+            p.setClipPath(head)
+            p.fillRect(QRectF(hr.x(), hr.y(), 5, hr.height()), c[kind])
+            p.restore()
         pen = QPen(c["accent"] if self.selected else c["node_border"], 2 if self.selected else 1)
         p.setPen(pen)
         p.setBrush(Qt.NoBrush)

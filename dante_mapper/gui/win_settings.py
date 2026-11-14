@@ -26,6 +26,7 @@ class SettingsMixin:
         were stored under older names before Settings held them all."""
         prefs = dict(settingsdialog.PREFS)
         older = {"dark": "dark", "vibrant": "vibrant", "colorblind": "colorblind",
+                 "look": "look", "cards": "cards",
                  "audio_only": "audio_only", "show_internet": "show_internet",
                  "link_labels": "show_link_labels",
                  "network_view": "network_view", "workspace": "workspace",
@@ -95,6 +96,11 @@ class SettingsMixin:
         # and Settings agree.
         self.act_dark.setChecked(bool(p["dark"]))
         self.act_vibrant.setChecked(bool(p["vibrant"]))
+        if (p["look"], p["cards"]) != (self.look, self.cards):  # Appearance → Look, Map Cards
+            self.look, self.cards = p["look"], p["cards"]
+            self.settings.setValue("look", self.look)
+            self.settings.setValue("cards", self.cards)
+            self.apply_theme()
         if bool(p["colorblind"]) != self.colorblind:
             self.set_colorblind(bool(p["colorblind"]))
         self.act_labels.setChecked(bool(p["link_labels"]))
@@ -143,6 +149,7 @@ class SettingsMixin:
         """Settings' current values (the menus can change some of them)."""
         p = dict(self.prefs)
         p.update(dark=self.dark, vibrant=self.vibrant, colorblind=self.colorblind,
+                 look=self.look, cards=self.cards,
                  link_labels=self.act_labels.isChecked(), audio_only=self.act_audio.isChecked(),
                  show_internet=self.act_internet.isChecked(),
                  network_view=self.network_view,

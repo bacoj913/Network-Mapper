@@ -168,8 +168,8 @@ class DockTitle(QLabel):
 
     def __init__(self, dock):
         """Follow the panel's title, in capitals."""
-        super().__init__(dock.windowTitle().upper())
-        dock.windowTitleChanged.connect(lambda title: self.setText(title.upper()))
+        super().__init__(theme.heading(dock.windowTitle()))
+        dock.windowTitleChanged.connect(lambda title: self.setText(theme.heading(title)))
 
 
 SORT_ROLE = Qt.UserRole + 5  # a table cell's sort key (natural order: 10.0.0.9 before .22)
