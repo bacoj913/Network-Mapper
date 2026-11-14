@@ -385,7 +385,7 @@ class MainWindow(QMainWindow):
         self.routeDone.connect(self._route_done)
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.poll)
-        self.timer.start(700)
+        self.timer.start(300)  # (a device going offline is shown within about a second)
         self.auto_timer = QTimer(self)  # Settings → General → Rescan automatically
         self.auto_timer.timeout.connect(self._auto_rescan)
         self.apply_prefs(self.prefs, initial=True)

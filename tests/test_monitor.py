@@ -24,6 +24,16 @@ class TrackerTest(unittest.TestCase):
         """The events so far as (source, text, state)."""
         return [(e["source"], e["text"], e.get("state")) for e in self.t.events]
 
+    def test_fast_heartbeats_offline_within_a_second(self):
+        """A device sending four heartbeats a second is offline after under a second of
+        silence (HEARTBEAT_MIN), as quickly as Dante Controller shows it."""
+        for n in range(8):
+            self.t.heartbeat("192.168.10.33", n * 0.25)
+        self.t.tick(1.75 + 0.7)
+        self.assertEqual(self.t.events, [])
+        self.t.tick(1.75 + 0.9)
+        self.assertEqual([e.get("state") for e in self.t.events], ["offline"])
+
     def test_heartbeats(self):
         """A silent device goes offline once, comes back, and a device heard only once is never
         offline."""
@@ -31,8 +41,10 @@ class TrackerTest(unittest.TestCase):
             self.t.heartbeat("192.168.10.33", second)
             self.t.tick(second)
         self.assertEqual(self.t.events, [])
-        self.t.tick(3 + monitor.HEARTBEAT_TIMEOUT + 1)
-        self.assertEqual(self.texts(), [("AMP-SUB", "Went offline (no Dante heartbeat for 6 s)",
+        self.t.tick(3 + 2.9)  # (one heartbeat a second: offline after three seconds' silence)
+        self.assertEqual(self.t.events, [])
+        self.t.tick(3 + 3.1)
+        self.assertEqual(self.texts(), [("AMP-SUB", "Went offline (no Dante heartbeat for 3.1 s)",
                                          "offline")])
         self.assertEqual(self.t.events[0]["device"], self.ids["AMP-SUB"])
         self.assertEqual(self.t.events[0]["severity"], "error")
@@ -49,7 +61,7 @@ class TrackerTest(unittest.TestCase):
         self.assertFalse(any(e["source"] == "192.168.10.123" and "offline" in e["text"]
                              for e in self.t.events))
         self.assertEqual(self.texts()[-1][:2], ("AMP-SUB", "Went offline (no Dante heartbeat "
-                                                "for 6 s)"))  # silent again since 31
+                                                "for 29.0 s)"))  # silent again since 31
         self.assertEqual([e["seq"] for e in self.t.events], [1, 2, 3, 4])
         self.assertEqual(len(self.t.since(2)), 2)
 
@@ -168,6 +180,44 @@ class IcmpTest(unittest.TestCase):
             self.assertEqual(sweeper.sweep(["10.0.0.1", "10.0.0.2"]), {"10.0.0.1"})
         finally:
             engine.ping = old
+
+
+class SweepCardsTest(unittest.TestCase):
+    """Each address is pinged from its own card: one socket per card, bound to that card's
+    address (macOS otherwise sends every 169.254 ping out of one card)."""
+
+    def test_one_socket_per_card(self):
+        from dante_mapper import icmp
+
+        class Fake:
+            made = []
+
+            def __init__(self):
+                self.bound, self.sent = None, []
+                Fake.made.append(self)
+
+            def bind(self, address):
+                self.bound = address[0]
+
+            def sendto(self, packet, address):
+                self.sent.append(address[0])
+
+            def fileno(self):
+                return -1
+
+            def close(self):
+                pass
+        cards = {"169.254.3.10": "169.254.16.5", "10.100.0.2": "10.100.0.50"}
+        old = icmp.open_socket
+        icmp.open_socket = Fake
+        try:
+            sweeper = icmp.Sweeper(source_for=cards.get)
+            sweeper.sweep(list(cards), timeout=0)
+        finally:
+            icmp.open_socket = old
+        sent = {f.bound: f.sent for f in Fake.made if f.sent}
+        self.assertEqual(sent, {"169.254.16.5": ["169.254.3.10"],
+                                "10.100.0.50": ["10.100.0.2"]})
 
 
 class AvbTest(unittest.TestCase):
