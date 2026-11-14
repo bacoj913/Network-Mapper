@@ -2076,6 +2076,19 @@ class MainWindow(QMainWindow):
             self._redraw()
 
     def _fill_devices(self):
+        """Fill the Devices table, now if its page is shown, else when it is next shown (or
+        read: devices_table_now): rebuilding it takes most of a redraw on a large network."""
+        self.devices_stale = True
+        if hasattr(self, "tabs") and PAGES[self.tabs.currentIndex()] == "Devices":
+            self.devices_table_now()
+
+    def devices_table_now(self):
+        """The Devices table, filled from the latest map if it is not yet."""
+        if getattr(self, "devices_stale", False) and self.model:
+            self.devices_stale = False
+            self._fill_devices_now()
+
+    def _fill_devices_now(self):
         """Fill the Devices table from the map: a row per device shown, its problems in the
         Status column, the rows with errors flashing."""
         m = self.devices_model
@@ -3513,6 +3526,8 @@ class MainWindow(QMainWindow):
         page = PAGES[index]
         last = getattr(self, "last_page", "Network")
         self.last_page = page
+        if page == "Devices":
+            self.devices_table_now()  # (filled when shown: see _fill_devices)
         if hasattr(self, "details_dock") and page != last:
             if last == "Network":
                 self.map_details = self.details_dock.isVisible()

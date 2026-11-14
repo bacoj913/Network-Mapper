@@ -120,16 +120,27 @@ class Hub:
         self.attached = False  # ... and whether it is on a managed switch's port
 
 
+class _Discard(list):
+    """A list that keeps nothing: a trial arrangement's lines and labels (only its size
+    counts)."""
+
+    def append(self, item):
+        pass
+
+
 class Layout:
     """The result of build(): placed hubs, each device's row, and the lines and labels."""
 
-    def __init__(self):
+    def __init__(self, sizing=False):
+        """`sizing`: a trial arrangement, of which only the hubs' places are kept (its rows,
+        lines and labels are not worked out)."""
+        self.sizing = sizing
         self.hubs = []
         self.rows = {}  # device id -> Rect of its row
         self.row_hub = {}  # device id -> Hub
         self.row_port = {}  # device id -> port key or None
-        self.lines = []  # {"kind": "link"|"rail", "points": [...], ...}
-        self.labels = []  # {"text", "x", "y" (baseline), "max_width", ...}
+        self.lines = _Discard() if sizing else []  # {"kind": "link"|"rail", "points": ...}
+        self.labels = _Discard() if sizing else []  # {"text", "x", "y" (baseline), ...}
         self.bounds = Rect(0, 0, 0, 0)
         self.base_lines = []  # the lines as first laid out, before switches were moved
         self.moved = {}  # the moves applied: {hub id: (dx, dy)}
@@ -440,9 +451,14 @@ def build(model, show_other=True, aspect=TARGET_ASPECT, moved=None, pa=False, ta
             hub.right.append(router)
             router.in_line = True  # (its link straight across from the switch's side)
 
+    heights = {}  # hub id -> its card's height (the same for every arrangement tried)
+
     def node_h(hub):
         """A switch card's height: header plus a row per device."""
-        return HEAD_H + sum(row_h(d) for d, _ in hub.devices) + (LIST_PAD if hub.devices else 0)
+        if hub.id not in heights:
+            heights[hub.id] = HEAD_H + sum(row_h(d) for d, _ in hub.devices) + \
+                (LIST_PAD if hub.devices else 0)
+        return heights[hub.id]
 
     def measure(hub, cols):
         """Calculate each hub's child rows and the width and height of its whole subtree
@@ -493,7 +509,7 @@ def build(model, show_other=True, aspect=TARGET_ASPECT, moved=None, pa=False, ta
         hub.head = Rect(node_x, y, NODE_W, HEAD_H)
         out.hubs.append(hub)
         row_y = y + HEAD_H
-        for d, port in hub.devices:
+        for d, port in ([] if out.sizing else hub.devices):
             out.rows[d["id"]] = Rect(node_x, row_y, NODE_W, row_h(d))
             out.row_hub[d["id"]] = hub
             out.row_port[d["id"]] = port
@@ -586,10 +602,10 @@ def build(model, show_other=True, aspect=TARGET_ASPECT, moved=None, pa=False, ta
                 out.lines.append({"kind": "rail", "points": [(min(xs), rail_y),
                                                              (max(xs), rail_y)], "hub": hub.id})
 
-    def arrange(cols, root_cols):
+    def arrange(cols, root_cols, sizing=False):
         """A whole Layout with these columns per row under switches, and `root_cols` trees
-        per row."""
-        result = Layout()
+        per row (`sizing`: only the hubs' places, to compare its shape)."""
+        result = Layout(sizing)
         for r in roots:
             measure(r, cols)
         y = 0
@@ -613,7 +629,7 @@ def build(model, show_other=True, aspect=TARGET_ASPECT, moved=None, pa=False, ta
                for branch in range(1, most(True) + 1)]
     for cols in choices:
         for root_cols in range(1, min(len(roots), ROOT_COLS) + 1):
-            trial = arrange(cols, root_cols)
+            trial = arrange(cols, root_cols, sizing=True)
             xs = [h.rect.x for h in trial.hubs] + [h.rect.right for h in trial.hubs]
             ys = [h.rect.y for h in trial.hubs] + [h.rect.bottom for h in trial.hubs]
             w, h = max(xs) - min(xs), max(ys) - min(ys)

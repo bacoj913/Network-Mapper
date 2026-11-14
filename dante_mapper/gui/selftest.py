@@ -120,6 +120,7 @@ def _try_rename(app, win, report):
     win.set_label(d, "SUB LEFT")
     renamed = win._device(d["id"])
     rows = win.view.map.rows.get(d["id"])
+    win.devices_table_now()  # (the table is filled when shown)
     in_table = any(win.devices_model.item(r, 0).text() == "SUB LEFT"
                    for r in range(win.devices_model.rowCount()))
     report["rename"] = [renamed["name"], renamed.get("original_name"), in_table]
@@ -233,6 +234,7 @@ def _try_workspaces(app, win, report):
     # An amplifier in standby: grayed out in the Devices table (and on the map and sidebar).
     standby = [d for d in win.model["devices"] if topology.in_standby(d)]
     report["standby"] = [d["name"] for d in standby]
+    win.devices_table_now()  # (the table is filled when shown)
     for d in standby:
         cells = win.devices_model.findItems(d["name"])
         if cells and cells[0].foreground().color() != win.colors["faint"]:
@@ -574,6 +576,7 @@ def _try_sidebar(app, win, report):
     else:
         bar.itemClicked.emit(group, 0)
         app.processEvents()
+        win.devices_table_now()  # (the table is filled when shown)
         shown = sorted(win.devices_proxy.index(r, 0).data()
                        for r in range(win.devices_proxy.rowCount()))
         report["group_devices"] = shown
@@ -585,6 +588,7 @@ def _try_sidebar(app, win, report):
         all_item = bar.sections["groups"].child(0)
         bar.itemClicked.emit(all_item, 0)
         app.processEvents()
+        win.devices_table_now()  # (the table is filled when shown)
         if win.group is not None or win.devices_proxy.rowCount() < 10:
             problems.append("All Devices did not bring every device back")
     win._save_groups({})
@@ -1208,6 +1212,7 @@ def _try_device_columns(app, win, report, png):
     problems = []
     win.tabs.setCurrentWidget(win.devices_table)
     app.processEvents()
+    win.devices_table_now()  # (the table is filled when shown)
     model = win.devices_model
     headers = [model.horizontalHeaderItem(c).text() for c in range(model.columnCount())]
     report["device_columns"] = headers
@@ -1291,6 +1296,7 @@ def _try_lights(app, win, report):
     # RECORD-PC has warnings only: its light flashes, its row stays still.
     record = next(d for d in win.model["devices"] if d["name"] == "RECORD-PC")
     warn = win.view.map.rows.get(record["id"])
+    win.devices_table_now()  # (the table is filled when shown)
     fill_row = next(r for r in range(win.devices_model.rowCount())
                     if win.devices_model.item(r, 0).text() == "AMP-FILL")
     tints, table, warn_lights, warn_tints = set(), set(), set(), set()
@@ -1518,6 +1524,7 @@ def _try_toolbar_and_sorting(app, win, report):
     report["pages_off_center"] = center - win.width() // 2
     if abs(report["pages_off_center"]) > 4:
         problems.append("page switcher %d px off center" % report["pages_off_center"])
+    win.devices_table_now()  # (the table is filled when shown)
     model = win.devices_model
     ip_column = next(c for c in range(model.columnCount())
                      if model.horizontalHeaderItem(c).text() == "IP")
@@ -1546,6 +1553,7 @@ def _try_audio_only(app, win, report):
     app.processEvents()
     kinds = {d["id"]: d["kind"] for d in win.model["devices"]}
     on_map = [i for i in win.view.map.rows if kinds.get(i) in layout.HIDDEN_KINDS]
+    win.devices_table_now()  # (the table is filled when shown)
     in_table = [win.devices_model.item(r, 0).text() for r in range(win.devices_model.rowCount())
                 if kinds.get(win.devices_model.item(r, 0).data(Qt.UserRole))
                 in layout.HIDDEN_KINDS]
