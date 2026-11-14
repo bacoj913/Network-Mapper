@@ -441,7 +441,7 @@ def _try_routing(app, win, report, png):
 def _try_pages_when_shown(app, win, report):
     """A new map rebuilds the page shown at once, and each other page when it is shown."""
     problems = []
-    win.fill_hidden_pages = False
+    eager, win.fill_hidden_pages = win.fill_hidden_pages, False
     try:
         win.tabs.setCurrentIndex(0)
         app.processEvents()
@@ -460,7 +460,7 @@ def _try_pages_when_shown(app, win, report):
         if "TALKBACK" in names or "Devices" in win.stale_pages:
             problems.append("the Devices page was not rebuilt when shown")
     finally:
-        win.fill_hidden_pages = True
+        win.fill_hidden_pages = eager
         win.tabs.setCurrentIndex(0)
         win.set_model(before)  # (the map as it was, on every page)
     return problems
@@ -1777,7 +1777,9 @@ def run(app, options, png):
     QSettings.setPath(QSettings.IniFormat, QSettings.UserScope, tempfile.mkdtemp())
     report = {}
     win = W.MainWindow({"demo": True})
-    win.fill_hidden_pages = True  # (the checks read pages that are not shown: see below)
+    # (The checks read pages that are not shown: each is built at once. NM_SELFTEST_DEFERRED=1:
+    # built when shown, as in the app.)
+    win.fill_hidden_pages = not os.environ.get("NM_SELFTEST_DEFERRED")
     win.resize(1440, 900)
     win.show()
     # The routing checks change (demo) devices: allowed here, as Settings > Beta would.

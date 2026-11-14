@@ -480,6 +480,37 @@ class SwitchesPageTest(unittest.TestCase):
 
 @unittest.skipUnless(HAVE_QT, "PySide6 not installed")
 @SLOW
+@unittest.skipUnless(HAVE_QT, "PySide6 is not installed")
+class DeferredPagesTest(unittest.TestCase):
+    """The window drawn from fresh settings, with the pages other than the map not yet built
+    (they are built when shown): it draws, and each page is built when shown. (Drawing it with
+    the Connections page never built crashed PySide: that page is always built.)"""
+
+    def test_draw_with_pages_not_built(self):
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PySide6.QtCore import QSettings
+        from PySide6.QtWidgets import QApplication
+        from dante_mapper.gui import window
+        app = QApplication.instance() or QApplication([])
+        QSettings.setDefaultFormat(QSettings.IniFormat)
+        with tempfile.TemporaryDirectory() as tmp:
+            QSettings.setPath(QSettings.IniFormat, QSettings.UserScope, tmp)
+            for which in ("show", "pa"):
+                win = window.MainWindow({"demo": which})
+                win.resize(1200, 800)
+                win.show()
+                win.set_model(topology.build(demo.raw_for(which)))
+                app.processEvents()
+                self.assertEqual(win.stale_pages, window.TABLE_PAGES)
+                self.assertFalse(win.grab().isNull())
+                for i, page in enumerate(window.PAGES):
+                    win.tabs.setCurrentIndex(i)
+                    app.processEvents()
+                    self.assertNotIn(page, win.stale_pages)
+                win.close()
+
+
+@SLOW
 class OwnWindowsTest(unittest.TestCase):
     """Settings, Device Settings and Errors are windows of their own, not inside the main
     window: no parent, Settings does not block the app, and all close with the main window."""

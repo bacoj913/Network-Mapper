@@ -195,7 +195,9 @@ DEVICE_COLUMN_TIPS = {
     "Secondary": "Switch port on the secondary network",
 }
 # The pages rebuilt from each new map when they are shown (the map is always drawn).
-TABLE_PAGES = {"Devices", "Flows", "Connections", "Switches", "Clock"}
+# (Connections is always rebuilt: it is quick, and drawing the window while it has never been
+# built crashes PySide.)
+TABLE_PAGES = {"Devices", "Flows", "Switches", "Clock"}
 REREAD_DELAY = 1.5  # seconds: after a change to a device, before it is read again
 POWER_CHECK_SECONDS = 15  # Turn On / Standby: how long to wait for the amplifier to change
 KNOWN_NAMES = 2000  # the device names remembered by MAC, for devices found later unnamed

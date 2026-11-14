@@ -342,6 +342,7 @@ class MainWindow(BuildMixin, AvbAccessMixin, ToolsMixin, CardsMixin, OfflineMixi
         self._ping_targets()  # the devices to ping, as the map has them now
         self._watch_internet()
         self._refresh_pages(TABLE_PAGES)  # (the one shown now; the others when shown)
+        self.connections_page.canvas.show_model(self._grouped(self.model), self.colors)
         self._fill_issues()
         if self.selected:
             self.select(*self.selected, center=False)
@@ -629,8 +630,6 @@ class MainWindow(BuildMixin, AvbAccessMixin, ToolsMixin, CardsMixin, OfflineMixi
             self._fill_devices_now()
         elif page == "Flows":
             self.routing_view.show_model(self._grouped(self.model))
-        elif page == "Connections":
-            self.connections_page.canvas.show_model(self._grouped(self.model), self.colors)
         elif page == "Switches":
             self.switches_page.show_model(self.model, self.colors)
         elif page == "Clock":
@@ -775,9 +774,11 @@ class MainWindow(BuildMixin, AvbAccessMixin, ToolsMixin, CardsMixin, OfflineMixi
                 item.setBackground(QBrush(tint))
 
     def _fill_flows(self):
-        """The Flows grid and the Connections page from the map (only the group shown): now
-        if shown, see _refresh_pages."""
-        self._refresh_pages({"Flows", "Connections"})
+        """The Flows grid (now if shown, see _refresh_pages) and the Connections page from the
+        map (only the group shown)."""
+        self._refresh_pages({"Flows"})
+        if self.model:
+            self.connections_page.canvas.show_model(self._grouped(self.model), self.colors)
 
     def _connection_clicked(self, index):
         """A line on the Connections page: that flow's details."""
