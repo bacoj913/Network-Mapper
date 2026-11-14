@@ -33,6 +33,11 @@ def scenarios():
     }
 
 
+# NM_QUICK=1: skip the tests that open the app's window (about 45 s of the run), for a quick
+# check while working; the full run (and the self-test) before each commit stays as it is.
+SLOW = unittest.skipIf(os.environ.get("NM_QUICK"), "NM_QUICK: the window's tests skipped")
+
+
 class LayoutTest(unittest.TestCase):
     """Laying the map out (no window needed)."""
     def test_every_scenario_draws_cleanly(self):
@@ -326,6 +331,7 @@ class StartFromDefaultsTest(unittest.TestCase):
 
 
 @unittest.skipUnless(HAVE_QT, "PySide6 not installed")
+@SLOW
 class AppWindowTest(unittest.TestCase):
     """The real window, drawn off screen: the demo, then 270 devices on 20 switches."""
 
@@ -344,6 +350,7 @@ class AppWindowTest(unittest.TestCase):
 
 
 @unittest.skipUnless(HAVE_QT, "PySide6 not installed")
+@SLOW
 class CardPromptTest(unittest.TestCase):
     """Each time the app opens, the network card is chosen before anything is scanned."""
 
@@ -472,6 +479,7 @@ class SwitchesPageTest(unittest.TestCase):
 
 
 @unittest.skipUnless(HAVE_QT, "PySide6 not installed")
+@SLOW
 class OwnWindowsTest(unittest.TestCase):
     """Settings, Device Settings and Errors are windows of their own, not inside the main
     window: no parent, Settings does not block the app, and all close with the main window."""
@@ -511,6 +519,7 @@ class OwnWindowsTest(unittest.TestCase):
 
 
 @unittest.skipUnless(HAVE_QT, "PySide6 not installed")
+@SLOW
 class VlanOverlayTest(unittest.TestCase):
     """View → Map Overlays → VLANs: the VLAN and CTL tags on device rows, on and off."""
 
@@ -559,6 +568,7 @@ class TapeDialogTest(unittest.TestCase):
 
 
 @unittest.skipUnless(HAVE_QT, "PySide6 not installed")
+@SLOW
 class HideUnresolvedTest(unittest.TestCase):
     """Hide Unresolved Devices: off by default; on, the map and Devices leave them out."""
 
@@ -586,6 +596,7 @@ class HideUnresolvedTest(unittest.TestCase):
 
 
 @unittest.skipUnless(HAVE_QT, "PySide6 not installed")
+@SLOW
 class ViewMenuTest(unittest.TestCase):
     """The View pop-up menu: Audio View, PA View and Comms View."""
 

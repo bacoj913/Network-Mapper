@@ -74,7 +74,17 @@ the one-time Milan / AVB access setup on a Mac (see
 
 | Module | Purpose |
 |---|---|
-| `window.py` | The main window: menus and actions (`_actions`), toolbar, pages, engine polling, `run()` |
+| `window.py` | The main window's core: starting up, engine polling, showing a map (`set_model`; the pages other than the map are rebuilt when shown), selection, `run()`. Its other parts are mixin classes, one file each: |
+| `win_build.py` | Its widgets, actions (`_actions`), menus and toolbar |
+| `win_avb.py`, `win_cards.py` | Milan / AVB access on a Mac; the network card chooser and connection status |
+| `win_tools.py` | Network Tools and flashing a device |
+| `win_offline.py` | Working offline, saving and loading the routing, opening and saving maps |
+| `win_eventlog.py`, `win_labels.py` | The event log; device labels and quick-select groups |
+| `win_menus.py`, `win_find.py`, `win_details.py` | Right-click menus; Find; the Details panel's content |
+| `win_internet.py`, `win_settings.py`, `win_workspaces.py` | The ISP node; Settings and changing devices; workspaces |
+| `winbase.py` | The shared constants and helpers (also provided by `window.py`) |
+| `tags.py` | The map's tags (D, M, AVB, CTL, a VLAN), for rows and router cards |
+| `tablefit.py` | Table columns fitted to the window, with tooltips for cut-off text |
 | `mapview.py` | The Network page: draws the layout from `layout.py` and handles mouse input |
 | `routing.py` | The Flows page: the routing grid |
 | `connections.py` | The Connections page: talkers, listeners and the lines between them |
@@ -250,11 +260,14 @@ routing in the same way as it changes the live map's routing.
 
 ```
 python3 -m unittest discover -s tests
+NM_QUICK=1 python3 -m unittest discover -s tests   # quick check (about 25 s): no window tests
 ```
 
 - No hardware is required: the tests use fake Dante, AVB and SNMP devices on localhost.
 - The tests lay out made-up networks of up to 600 devices on 40 switches, and verify that
   nothing overlaps and that no line crosses a node or a label.
+- `tests/test_speed.py` times building, laying out and drawing a 2,000-device network, so that
+  a slowdown fails a test.
 - The application window is tested off screen where PySide6 is installed (set
   `QT_QPA_PLATFORM=offscreen` on a machine without a display).
 - The AVB tests send raw frames on the loopback interface, so they run only on Linux as root
