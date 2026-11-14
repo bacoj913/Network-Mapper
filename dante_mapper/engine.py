@@ -32,7 +32,7 @@ DEFAULTS = {
     # The default SNMPv3 user: {"user", "auth", "auth_password", "priv", "priv_password"}.
     "snmp_v3": {},
     # Rescan: leave out devices known only from the ARP cache that do not answer a ping.
-    "prune_missing": False,
+    "prune_missing": True,
     # Read every Dante and AVB device again every 30 s, in case a change notification was
     # missed. Off: a device is read again only when it reports a change.
     "reread_audio": False,

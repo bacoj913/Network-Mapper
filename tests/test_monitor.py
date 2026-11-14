@@ -290,6 +290,29 @@ class RereadTest(unittest.TestCase):
                                  [("switch", switch["ip"])]])
 
 
+class AmpPowerTest(unittest.TestCase):
+    """Between scans, each amplifier's power state is read again: a change (its front panel,
+    an Armonia button) is logged and shown."""
+
+    def test_read_amps(self):
+        state = cli.State(engine.args_from({}))
+        state.raw = demo.raw()
+        state.raw["unica"]["192.168.10.31"]["standby"] = False
+        state.model = topology.build(state.raw)
+        state._publish = lambda why: setattr(state, "published", why)
+        now = {"192.168.10.31": True, "192.168.10.33": True}  # AMP-MAIN-L went to standby
+
+        def read(ip, user, password):
+            if ip not in now:
+                raise OSError("no answer")
+            return now[ip]
+        self.assertEqual(state.read_amps(read), ["AMP-MAIN-L"])
+        self.assertTrue(state.raw["unica"]["192.168.10.31"]["standby"])
+        self.assertEqual(state.published, "Updated: AMP-MAIN-L")
+        self.assertEqual(state.monitor.tracker.events[-1]["text"], "In standby")
+        self.assertEqual(state.read_amps(read), [])  # (no change: nothing published)
+
+
 class DiscoverTest(unittest.TestCase):
     """Between scans: a device that joins goes onto the map, without scanning again."""
 

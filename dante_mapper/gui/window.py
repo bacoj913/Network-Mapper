@@ -323,6 +323,11 @@ class MainWindow(QMainWindow):
                 self.options.update(json.loads(saved))
             except (TypeError, ValueError):
                 pass
+        if self.settings.value("prune_default_on") is None:  # (on by default since 2026-11)
+            self.options["prune_missing"] = True
+            self.settings.setValue("prune_default_on", True)
+            self.settings.setValue("options", json.dumps(
+                {k: v for k, v in self.options.items() if k not in ("demo", "load")}))
         for key, value in options.items():
             if value not in (None, "", [], False) or key in ("demo", "load"):
                 self.options[key] = value

@@ -567,16 +567,21 @@ class Monitor:
         try:
             while self.running:
                 started = time.monotonic()
-                with self.lock:
-                    targets = self.tracker.presence_targets(round_number)
-                    dante = {ip for ip in targets
-                             if (self.tracker.watched.get(ip) or {}).get("dante")}
-                answered = sweeper.sweep(targets, timeout=PING_WAIT) if targets else set()
-                # A Dante device that does not answer ping (some do not, or not on every
-                # card): asked its name over Dante control instead, from its own card.
-                answered |= self._dante_answers(dante - answered)
-                with self.lock:
-                    self.tracker.presence(targets, answered)
+                try:
+                    with self.lock:
+                        targets = self.tracker.presence_targets(round_number)
+                        dante = {ip for ip in targets
+                                 if (self.tracker.watched.get(ip) or {}).get("dante")}
+                    answered = sweeper.sweep(targets, timeout=PING_WAIT) if targets else set()
+                    # A Dante device that does not answer ping (some do not, or not on every
+                    # card): asked its name over Dante control instead, from its own card.
+                    answered |= self._dante_answers(dante - answered)
+                    with self.lock:
+                        self.tracker.presence(targets, answered)
+                except Exception as err:  # (one bad round must not stop the presence check)
+                    if not self.running:
+                        break
+                    self.log("Monitoring: presence check: %s" % err)
                 round_number += 1
                 time.sleep(max(0.1, PRESENCE_INTERVAL - (time.monotonic() - started)))
         finally:

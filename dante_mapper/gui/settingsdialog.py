@@ -297,10 +297,11 @@ class SettingsDialog(QDialog):
         self.unica_state.setChecked(bool(self.prefs.get("unica_state", True)))
         form.addRow("", self.unica_state)
         self.prune = QCheckBox("Remove devices that do not answer on Rescan")
-        self.prune.setToolTip("Devices known only from this computer's ARP cache are pinged; "
-                              "those that do not answer are removed (also devices that block "
-                              "ping)")
-        self.prune.setChecked(bool(self.prefs.get("prune_missing", False)))
+        self.prune.setToolTip("Devices known only from this computer's ARP cache or from mDNS "
+                              "(which a sleep proxy can answer for) are pinged from their "
+                              "card; those that do not answer are removed (also devices that "
+                              "block ping)")
+        self.prune.setChecked(bool(self.prefs.get("prune_missing", True)))
         form.addRow("", self.prune)
         self.reread = QCheckBox("Read Dante and AVB devices again every 30 s")
         self.reread.setToolTip("In case a change notification was missed. Off: a device is read "

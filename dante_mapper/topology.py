@@ -478,17 +478,30 @@ def scan(interface_ip=None, switches=(), duration=4.0, unica_user="powersoft",
     raw["arp_cards"] = {ip: card for ip, card in arp_cards.items() if ip in raw["arp"]}
     netif.remember_cards(raw["arp_cards"])
     if prune:
-        # Present: whatever answered something in this scan (and this computer).
+        # Present: whatever answered something itself in this scan (and this computer). The
+        # others are pinged, each from its card: an address known only from this computer's
+        # ARP cache (kept for minutes after a device leaves), or only from mDNS (a sleep proxy,
+        # an Apple TV for one, answers for devices that are asleep or gone).
         answered = {ip for d in raw["devices"].values() for ip in d["ips"]}
-        answered |= {ip for h in mdns_hosts.values() for ip in h["ips"]}
         answered |= set(raw["unica"]) | set(raw["gear"]) | set(raw.get("upnp") or {})
         answered |= {s.get("ip") for s in raw["switches"]} | {i.ip for i in ifaces}
         answered |= set(raw.get("gateways") or [])
-        check = [ip for ip in raw["arp"] if ip not in answered]
-        gone = set(check) - hosts.alive(check)
+        mdns_only = {ip for h in mdns_hosts.values() for ip in h["ips"]} - answered
+        check = sorted((set(raw["arp"]) | mdns_only) - answered)
+        from . import icmp
+        sweeper = icmp.Sweeper()
+        try:
+            alive = set()
+            for _ in range(2):  # (twice: one lost ping does not remove a device)
+                alive |= sweeper.sweep([ip for ip in check if ip not in alive], timeout=1.0)
+        finally:
+            sweeper.close()
+        gone = set(check) - alive
         for ip in gone:
-            del raw["arp"][ip]
-        log("  Not answering (removed): %d of %d known only from the ARP cache" % (
+            raw["arp"].pop(ip, None)
+        for host in [k for k, h in mdns_hosts.items() if h["ips"] and set(h["ips"]) <= gone]:
+            del mdns_hosts[host]
+        log("  Not answering (removed): %d of %d known only from the ARP cache or mDNS" % (
             len(gone), len(check)))
     named = {ip for h in mdns_hosts.values() for ip in h["ips"]} | set(names)
     unnamed = sorted(set(raw["arp"]) - named)

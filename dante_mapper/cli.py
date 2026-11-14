@@ -30,6 +30,7 @@ from . import (arc, avb, demo, engine, gear, hosts, logins, monitor, netif, rout
 
 IDENTIFY_SECONDS = 10
 DISCOVER_SECONDS = 5  # seconds between searches for devices that joined since the scan
+AMP_SECONDS = 3  # seconds between readings of the Powersoft amplifiers' power state
 # Reading devices again without a rescan (see State.refresh): each device that reported a change
 # immediately (but not more often than REFRESH_GAP), and periodically: switches' port tables (a
 # device moved to another port) every SWITCH_SECONDS, and, when Settings → Scan turns it on
@@ -562,8 +563,57 @@ class State:
                 self.take_neighbors(self.monitor.snapshot_neighbors())
                 if tick % DISCOVER_SECONDS == 0:
                     self.discover()
+                if tick % AMP_SECONDS == 0 and not getattr(self, "reading_amps", False):
+                    self.reading_amps = True  # (one round at a time: each read may wait)
+                    threading.Thread(target=self._amps_quietly, daemon=True).start()
             except Exception as err:  # monitoring must never stop the scanner
                 self.say("Monitoring for changes: %s" % err)
+
+    def _amps_quietly(self):
+        try:
+            self.read_amps()
+        except Exception as err:  # monitoring must never stop the scanner
+            self.say("Reading the amplifiers' power: %s" % err)
+        finally:
+            self.reading_amps = False
+
+    def read_amps(self, read=None):
+        """Read each Powersoft amplifier's power state again (it can be changed from its front
+        panel, an Armonia button or ArmoniaPlus between scans): a change is logged and the
+        map published again. Returns the names of the amplifiers that changed. `read(ip, user,
+        password)`: for tests."""
+        raw = self.raw
+        if not raw or self.scanning or self.args.demo or self.args.load or \
+                getattr(self.args, "no_unica_state", False):
+            return []
+        from . import unica
+        read = read or (lambda ip, user, password: unica.read_standby(
+            ip, user, password, timeout=2.0))
+        names = {ip: d["name"] for d in (self.model or {}).get("devices", [])
+                 for ip in d.get("ips") or []}
+        ids = {ip: d["id"] for d in (self.model or {}).get("devices", [])
+               for ip in d.get("ips") or []}
+        changed = []
+        for ip, info in list((raw.get("unica") or {}).items()):
+            if info.get("standby") is None:
+                continue  # never read (refused, or controlled by ArmoniaPlus): not asked
+            user, password = logins.credentials(
+                getattr(self.args, "logins", None), "powersoft", ip,
+                self.args.unica_user, self.args.unica_password)
+            try:
+                standby = read(ip, user, password)
+            except Exception:  # offline or busy: the presence check reports it
+                continue
+            if standby != info.get("standby"):
+                info["standby"] = standby
+                name = names.get(ip, ip)
+                changed.append(name)
+                with self.monitor.lock:
+                    self.monitor.tracker._add("info", name, "In standby" if standby else "On",
+                                              device=ids.get(ip))
+        if changed and not self.scanning:
+            self._publish("Updated: %s" % ", ".join(changed))
+        return changed
 
     def _quietly(self, call, *args):
         """Run a background call (an identify, or turning it off), logging any error instead of
