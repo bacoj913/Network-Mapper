@@ -541,12 +541,7 @@ def build(model, show_other=True, aspect=TARGET_ASPECT, moved=None, pa=False, ta
             out.lines.append({"kind": "link", "across": True, "side": side,
                               "points": across_points(start, (drop, child.rect.y), side),
                               "link": child.link, "parent": hub.id, "child": child.id})
-            ends = [child.downlink.get("port") if child.downlink else None,
-                    child.uplink.get("port") if child.uplink else None]
-            text = " ↔ ".join(str(p) for p in ends if p)
-            speed = child.link.get("speed") if child.link else None
-            if speed:
-                text = (text + "  ·  " if text else "") + speed_text(speed)
+            text = _link_text(child)
             if text:
                 out.labels.append({"text": text, "x": drop + 7, "y": child.rect.y - 9,
                                    "max_width": child.tree_x + child.tree_w - drop - 13,
@@ -569,12 +564,7 @@ def build(model, show_other=True, aspect=TARGET_ASPECT, moved=None, pa=False, ta
                                   "link": child.link, "parent": hub.id, "child": child.id})
                 # The link's label ("45 ↔ 24  ·  1 Gb/s") is placed directly above the child, right
                 # of the drop line, and may extend no further than the child's subtree.
-                ends = [child.downlink.get("port") if child.downlink else None,
-                        child.uplink.get("port") if child.uplink else None]
-                text = " ↔ ".join(str(p) for p in ends if p)
-                speed = child.link.get("speed") if child.link else None
-                if speed:
-                    text = (text + "  ·  " if text else "") + speed_text(speed)
+                text = _link_text(child)
                 if text:
                     out.labels.append({"text": text, "x": drop + 7, "y": child.rect.y - 9,
                                        "max_width": child.tree_x + child.tree_w - drop - 13,

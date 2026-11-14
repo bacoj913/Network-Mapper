@@ -11,7 +11,7 @@ from PySide6.QtWidgets import (QFrame, QGraphicsItem, QGraphicsScene, QGraphicsS
                                QGraphicsView, QHBoxLayout, QToolButton)
 
 from .. import layout as L, roles, topology
-from . import theme
+from . import tags as tags_, theme
 from .widgets import Blinker, issue_lines
 
 GIGABIT = 1000
@@ -211,22 +211,14 @@ class HubItem(QGraphicsItem):
             p.drawText(QRectF(hr.right() - 26, hr.y() + 4, 18, 18), Qt.AlignCenter, "★")
             width -= 18
         if self.tags and self.show_vlan:  # its VLAN (and CTL), at the right, as on a row
-            tag_font = QFont()
-            tag_font.setPixelSize(10)
-            tag_font.setBold(True)
+            tag_font = tags_.font()
+            metrics = QFontMetrics(tag_font)
             right = hr.right() - 8 - (20 if self.gm else 0)
             for text, color, filled in self.tags:
-                w = _tag_w(QFontMetrics(tag_font), text)
-                box = QRectF(round(right - w) + 0.5, round(hr.y() + 7) + 0.5, w - 1, 13)
-                p.setPen(QPen(color, 1))
-                p.setBrush(color if filled else Qt.NoBrush)
-                p.drawRoundedRect(box, 3, 3)
-                p.setFont(tag_font)
-                p.setPen((QColor("#ffffff") if color.lightness() < 140 else QColor("#000000"))
-                         if filled else color)
-                p.drawText(box, Qt.AlignCenter, text)
-                right -= w + 4
-                width -= w + 4
+                w = tags_.draw(p, right, hr.y() + 14, text, color, filled, tag_font,
+                               metrics) + tags_.GAP
+                right -= w
+                width -= w
         # Two lines, spaced by the fonts' real heights (fonts differ between systems) and
         # centered in the header.
         f = QFont()
@@ -397,9 +389,7 @@ class RowItem(QGraphicsItem):
         small = QFont(f)
         small.setPixelSize(10)
         sfm = QFontMetrics(small)
-        tag_font = QFont(f)
-        tag_font.setPixelSize(9)
-        tag_font.setBold(True)
+        tag_font = tags_.font(f)
         tfm = QFontMetrics(tag_font)
         # The same pieces, in the same sizes and gaps, as paint() lays out.
         width = 16 + fm.horizontalAdvance(self.shown_name()) + 6 + 8
@@ -414,7 +404,7 @@ class RowItem(QGraphicsItem):
         width += 12 if self.severity in ("error", "warning") else 0
         width += 12 if d.get("unica") else 0
         width += 14 if (d.get("clock") or {}).get("role") == "leader" else 0
-        width += sum(_tag_w(tfm, t) + 4 for t, *_ in self.tags()) + 2
+        width += sum(tags_.width(tfm, t) + tags_.GAP for t, *_ in self.tags()) + 2
         return width
 
     def tags(self):
@@ -522,9 +512,7 @@ class RowItem(QGraphicsItem):
         small = QFont(f)
         small.setPixelSize(10)
         tags = self.tags()
-        tag_font = QFont(f)
-        tag_font.setPixelSize(9)
-        tag_font.setBold(True)
+        tag_font = tags_.font(f)
         show_cable = bool(self.cable)
         sfm, tfm = QFontMetrics(small), QFontMetrics(tag_font)
         # The overlay numbers (traffic, ping time) get the space that remains once the port,
@@ -540,7 +528,7 @@ class RowItem(QGraphicsItem):
         fixed += 12 if self.severity in ("error", "warning") else 0
         fixed += 12 if d.get("unica") else 0
         fixed += 14 if (d.get("clock") or {}).get("role") == "leader" else 0
-        fixed += sum(_tag_w(tfm, t) + 4 for t, *_ in tags)
+        fixed += sum(tags_.width(tfm, t) + tags_.GAP for t, *_ in tags)
         budget = r.width() - fixed - min(fm.horizontalAdvance(self.shown_name()), NAME_MIN)
         numbers = []  # (text, color), port side first
         if self.traffic:
@@ -555,28 +543,8 @@ class RowItem(QGraphicsItem):
         p.setRenderHint(QPainter.Antialiasing)
         f2 = tag_font
         for tag, color, *filled in tags:  # drawn right to left: the first at the right edge
-            p.setFont(f2)
-            # Centered on the letters' own outline (not the font's line height, which differs
-            # between systems and leaves the letter off center), the box on whole pixels so
-            # its 1 px border is sharp, and at least square.
-            w = _tag_w(QFontMetrics(f2), tag)
-            box = QRectF(round(right - w) + 0.5, round(r.center().y() - 7) + 0.5, w - 1, 13)
-            p.setPen(QPen(color, 1))
-            p.setBrush(color if filled else Qt.NoBrush)
-            p.drawRoundedRect(box, 3, 3)
-            # The letters as an outline, centered on its exact bounds: the font's measurements
-            # are those of its small hinted size, which differ from the letters drawn when
-            # zoomed in (on macOS especially), and leave them off center.
-            letters = QPainterPath()
-            letters.addText(0, 0, f2, tag)
-            bounds = letters.boundingRect()
-            letters.translate(box.center().x() - bounds.center().x(),
-                              box.center().y() - bounds.center().y())
-            p.setPen(Qt.NoPen)
-            p.fillPath(letters, (QColor("#ffffff") if color.lightness() < 140 else
-                                 QColor("#000000")) if filled else color)
-            p.setFont(f)
-            right -= w + 4
+            right -= tags_.draw(p, right, r.center().y(), tag, color, bool(filled), f2,
+                                tfm) + tags_.GAP
         clock = d.get("clock")
         if clock and clock.get("role") == "leader":
             p.setPen(c["leader"])
@@ -669,11 +637,6 @@ class RowItem(QGraphicsItem):
         p.setFont(chip_font)
         p.setPen(QColor("#ffffff") if spare else c["text"])
         p.drawText(box, Qt.AlignCenter, text)
-
-
-def _tag_w(metrics, tag):
-    """A row tag's width (D, M, AVB, CTL...): its letters plus padding, at least square."""
-    return max(round(metrics.tightBoundingRect(tag).width()) + 8, 14)
 
 
 def _device_id(row):
