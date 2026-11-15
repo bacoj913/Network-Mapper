@@ -308,6 +308,25 @@ class SettingsDialog(QDialog):
                                "again only when it reports a change.")
         self.reread.setChecked(bool(self.prefs.get("reread_audio", False)))
         form.addRow("", self.reread)
+        # Intercom systems (comms.py), shown in the Config tab.
+        self.comms = QCheckBox("Read intercom systems")
+        self.comms.setToolTip("Clear-Com FreeSpeak II, HelixNet, LQ and Arcadia (CCM), RTS and "
+                              "OMNEO devices (AES70), Green-GO (OSC script), Riedel Artist "
+                              "(RRCS); read only")
+        self.comms.setChecked(bool(self.prefs.get("comms", True)))
+        form.addRow("Intercom", self.comms)
+        self.rrcs = QLineEdit(self.prefs.get("rrcs_servers") or "")
+        self.rrcs.setPlaceholderText("10.0.0.5, 10.0.0.6:8193")
+        self.rrcs.setToolTip("Riedel Artist and Bolero (integrated): the RRCS gateways to read, "
+                             "comma separated; port 8193 unless given")
+        form.addRow("RRCS Gateways", self.rrcs)
+        self.greengo_port = QSpinBox()
+        self.greengo_port.setRange(1, 65535)
+        self.greengo_port.setValue(int(self.prefs.get("greengo_port") or 8000))
+        self.greengo_port.setToolTip("The control port in Green-GO's OSC remote script")
+        form.addRow("Green-GO OSC Port", self.greengo_port)
+        form.addRow("", _note("Green-GO answers only with its OSC remote script loaded, and "
+                              "this computer's address set as the script's remoteIP."))
 
     def _switches(self, form):
         """The Switches page: switch discovery, the SNMP read community and additional switches."""
@@ -823,6 +842,9 @@ class SettingsDialog(QDialog):
             self.unica_state.setChecked(d["unica_state"])
             self.prune.setChecked(d["prune_missing"])
             self.reread.setChecked(d["reread_audio"])
+            self.comms.setChecked(d["comms"])
+            self.rrcs.setText(d["rrcs_servers"])
+            self.greengo_port.setValue(d["greengo_port"])
         elif page == "Switches":
             self.find_switches.setChecked(d["find_switches"])
             self.read_community.setText(d["read_community"])
@@ -892,6 +914,8 @@ class SettingsDialog(QDialog):
                 "sweep": self.sweep.isChecked(), "unica_state": self.unica_state.isChecked(),
                 "prune_missing": self.prune.isChecked(),
                 "reread_audio": self.reread.isChecked(),
+                "comms": self.comms.isChecked(), "rrcs_servers": self.rrcs.text().strip(),
+                "greengo_port": self.greengo_port.value(),
                 "unica_user": self.unica_user.text(),
                 "unica_password": self.unica_password.text(),
                 "logins": self.login_rows()}

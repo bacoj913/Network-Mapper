@@ -249,8 +249,9 @@ class RecordCache:
                 entry = hosts.setdefault(host, {
                     "host": srv["target"].rstrip("."),
                     "ips": sorted(self.addr.get(host, ()) or self.sources.get(host, ())),
-                    "services": set(), "names": set(), "txt": {}})
+                    "services": set(), "names": set(), "txt": {}, "ports": {}})
                 entry["services"].add(short)
+                entry["ports"].setdefault(short, srv.get("port"))  # (an OCP.1 port, for one)
                 # What the device reports about itself: its friendly name (fn= on a Chromecast),
                 # model and manufacturer.
                 for key, value in (self.txt.get(instance.lower()) or {}).items():

@@ -120,6 +120,7 @@ python3 -m pip install -r requirements.txt
 python3 -m dante_mapper --demo              # the app, on a made-up 96 kHz show network
 python3 -m dante_mapper --demo pa           # a made-up PA system (PA View)
 python3 -m dante_mapper --demo laptop       # a laptop on two cards, on one switch
+python3 -m dante_mapper --demo comms        # every intercom system read (Config page)
 python3 -m dante_mapper                     # the app, scanning
 python3 -m dante_mapper --json map.json     # scan once and save the map, no window
 python3 -m dante_mapper --check-deps        # every package the app needs is installed
@@ -170,7 +171,7 @@ ports 319 and 320) when running from the command line, run as root / administrat
 - **On the left** are icon buttons (hover over each to see its name): **Sidebar**,
   **Settings** and **Rescan**; the **View** pop-up menu (Audio View, PA View, Comms View); then
   **Audio Devices Only** and **Flash Front Panel**.
-- **In the center** are the seven pages: Network, Devices, Flows, Connections, Clock, Switches
+- **In the center** are the seven pages: Network, Devices, Flows, Connections, Clock, Config
   and Log (⌘1–⌘7 (macOS) / Ctrl+1–Ctrl+7 (Windows)).
 - **On the right** is the search field (⌘F (macOS) / Ctrl+F (Windows)). On the map, it finds a
   device; in Devices, Flows, Connections and Log, it filters the displayed content.
@@ -199,7 +200,7 @@ The Details panel shows the current selection:
 
 - a **device**, with every subscription;
 - a **switch**: model, firmware, VLANs, trunks, every port in use with its VLANs, and a link to
-  its Switches page;
+  its Config page;
 - a **flow**.
 
 Selecting a device also highlights the devices it sends to and receives from. Click an empty
@@ -253,8 +254,8 @@ application idle until a card is chosen in the status bar.
   MAC, or by their manufacturer and address ("Netgear (10.0.0.9)"). Audio devices, network
   equipment and devices you have renamed are always shown.
 - **Comms View** (the toolbar's View pop-up menu, View menu, ⇧⌘C (macOS) / Ctrl+Shift+C
-  (Windows)) shows only the intercom devices: Clear-Com and HME, RTS and Telex, Riedel (by
-  their maker, model or name; a Bosch device only as an RTS product such as OMNEO, ODIN, ROAMEO
+  (Windows)) shows only the intercom devices: Clear-Com and HME, RTS and Telex, Riedel,
+  Green-GO and Pliant (by their maker, model or name; a Bosch device only as an RTS product such as OMNEO, ODIN, ROAMEO
   or a KP keypanel), with the switches and network equipment they are on. **Audio View** is the
   ordinary map.
 - **PA View** (the toolbar's View pop-up menu, View menu, ⇧⌘P (macOS) / Ctrl+Shift+P
@@ -443,11 +444,17 @@ The clocks that the audio is synchronized to.
   rate that differs from the rest is shown in amber) and media clock (unlocked is shown in
   red). Click a device for its details.
 
-### Switches
+### Config
 
-This page shows one switch at a time, sized to fit the window. Columns with no content are
-hidden; long names are shortened, with the full text shown on hover. Select one of five
-sections with the segmented control beside the switch's name:
+This page shows the configuration of one device at a time: a switch, an intercom device or a
+Dante device. Choose it in the **Device** list, or select it anywhere in the app (on the map,
+in Devices, in Details): the page follows the selection. A device's right-click menu has
+**Show Config**. The page was called Switches in earlier versions; saved workspaces still open
+on it.
+
+For a switch, the page is sized to fit the window. Columns with no content are hidden; long
+names are shortened, with the full text shown on hover. Select one of five sections with the
+segmented control beside the switch's name:
 
 - **Ports**: every port (shown as **Port 6**; the switch's own name for it, such as Gi1/0/6,
   and its description are shown on hover), with:
@@ -471,8 +478,8 @@ sections with the segmented control beside the switch's name:
   - Transmitted and received light levels of SFP optics (amber below −14 dBm received, which
     indicates a dirty or long fiber).
   - Each warning is also listed in Errors.
-- **Config**: the running configuration of a switch read over SSH, as the switch reports it,
-  with passwords and SNMP communities hidden. A switch read over SNMP has none.
+- **Running Config**: the running configuration of a switch read over SSH, as the switch
+  reports it, with passwords and SNMP communities hidden. A switch read over SNMP has none.
 
 Switches found but not read (heard over LLDP or CDP, or found by Netgear or Ubiquiti
 discovery) are listed too, marked **(not read)**: the page shows what is known about the
@@ -480,6 +487,44 @@ switch, this computer's port on it, and why it could not be read.
 
 A switch that restarted between scans (indicated by a decrease in its uptime) is recorded in
 the Log.
+
+For an intercom device, the sections depend on the system (see
+[Intercom systems](#intercom-systems)). For a Dante device, **Dante** lists its name, model,
+sample rate, encoding, latency, clock, AES67, channels, addresses and switch port, and
+**Device Settings…** opens its settings.
+
+#### Intercom systems
+
+Network Mapper reads intercom systems after each scan, and the live state of beltpacks and
+gateways every 5 seconds between scans. Everything is read only. Settings → Scan →
+**Intercom** turns it off.
+
+| System | Read with | Config sections |
+|---|---|---|
+| Clear-Com FreeSpeak II base, HelixNet, LQ, Arcadia | CCM, the station's web page interface (HTTP, port 80) | **Beltpacks** (role, transceiver, battery, time left, link, RSSI, talking), **Transceivers**, **Channels** (members, talking, call), **Roles**, **Ports** (2-wire, 4-wire, station, program, GPI / GPO) |
+| Riedel Artist, and Bolero in integrated mode | RRCS, on the gateways in Settings → Scan → **RRCS Gateways** | **Ports** (panels, beltpacks, 2-wire, 4-wire: address, type, keys, state), **Conferences** |
+| Riedel Bolero, standalone | Bonjour (its web page), SAP (its AES67 streams) | **Antenna** (with a link to its web page), **Streams** |
+| RTS ODIN and other OMNEO devices, any AES70 device | AES70 (OCA), on the port it announces (`_oca._tcp`) | **Device**: manufacturer, model, firmware, serial number, state |
+| Green-GO (MCX, BPX, Q4WR, SI, …) | OSC, through Green-GO's OSC remote script | **Channels** 1 to 6 (talk, call, cue, listen, level), **Levels** |
+| Clear-Com FreeSpeak II on an Eclipse frame (E-IPA), Pliant CrewCom | Identified only | **Device**, with the reason it cannot be read |
+
+Notes:
+
+- The CCM interface has no login: anyone who can reach the station can change it. Keep the
+  station on the production network, away from guest networks.
+- Green-GO answers only with its OSC remote script loaded on the device, and this computer's
+  address set as the script's `remoteIP`. The control port (8000 unless changed in the script)
+  is set in Settings → Scan → **Green-GO OSC Port**. Wireless beltpacks and antennas (WBPX,
+  WAA) do not run scripts.
+- Bolero's AES67 streams are announced every 30 seconds: they appear within half a minute of a
+  scan. Bolero needs a PTPv2 clock leader; a network with Bolero antennas and none is reported.
+- FreeSpeak II on an Eclipse frame is configured in EHX only, and Pliant CrewCom with CrewWare
+  over USB: neither has a network interface to read.
+
+Reported in Errors: a beltpack battery under 20%, a beltpack radio link under 30%, a
+transceiver offline, an RRCS gateway not connected to Artist, and a device that could not be
+read. Recorded in the Log between scans: a beltpack or transceiver going offline or coming back,
+a low battery, and a beltpack taking another role.
 
 ### Log
 
@@ -771,7 +816,7 @@ page for each area:
 | **Scan** | The network card (every card, **every card except Wi-Fi**, or one card; with one card chosen, devices seen through other cards are left out) and the secondary network's card; the listening duration; AVB / Milan; probing every address on the subnet (each card's own /24
 at most, skipping addresses already in the ARP cache, paced at 100 packets per second per
 network so that small devices are not overrun); querying Powersoft amplifiers for their on or standby state; **Remove devices that do not answer on Rescan** (off by default: a Rescan pings the devices known only from this computer's ARP cache, which keeps unplugged devices for minutes, and removes those that do not answer); **Read Dante and AVB devices again every 30 s** (off by default) |
-| **Switches** | **Find switches and other network equipment automatically** (on by default), the **Read community** used to find them, **Additional switches** for any switch that is not found automatically, **VLANs** (a label, color and usage note for each VLAN number, such as 4000 Management; the label is shown on the Switches page, Details and exports, the color on the Switches page and as a tag on each device's row on the map; the company profile's VLANs are listed in gray), the **SNMPv3** user (authentication and privacy), and **SSH / Telnet**: read a switch that does not answer SNMP over its command line (on by default), **Also try Telnet** (off by default), and the switch **User** and **Password** |
+| **Switches** | **Find switches and other network equipment automatically** (on by default), the **Read community** used to find them, **Additional switches** for any switch that is not found automatically, **VLANs** (a label, color and usage note for each VLAN number, such as 4000 Management; the label is shown on the Config page, Details and exports, the color on the Config page and as a tag on each device's row on the map; the company profile's VLANs are listed in gray), the **SNMPv3** user (authentication and privacy), and **SSH / Telnet**: read a switch that does not answer SNMP over its command line (on by default), **Also try Telnet** (off by default), and the switch **User** and **Password** |
 | **Device Logins** | The user and password for Powersoft amplifiers; logins for specific devices (by name or IP address): Powersoft, Switch (SNMPv2c), Switch (SNMPv3), Switch (SSH / Telnet) |
 | **Errors & Log** | Keeping devices that went offline in Errors; notes (blue) in the Errors list; the number of Log entries to keep |
 | **Beta** | Each beta feature, turned on individually (see [Beta features](#beta-features)) |
@@ -1030,7 +1075,7 @@ configuration is required for the application to find them.
   privacy (DES, AES-128), with their passwords. When a user is set, it is tried before the
   communities. A switch with its own SNMPv3 user takes a **Switch (SNMPv3)** login in
   **Settings → Device Logins** (user, auth password, privacy password; the protocols are those
-  on the Switches page). Cable tests on an SNMPv3 switch use the same user. The passwords are
+  on the Config page). Cable tests on an SNMPv3 switch use the same user. The passwords are
   stored on this computer only; maps keep only the user name.
 - **Additional switches** (**Settings → Switches**) is needed only for a switch that is not found
   automatically: `192.168.10.2` or `192.168.10.2@read-password`.
@@ -1078,7 +1123,7 @@ switches and other network equipment automatically**, and none of them changes a
   Configuration**) that permits the laptop's address, or an SNMPv3 user (**SNMP → SNMPv3 →
   User Configuration**, SHA and AES-128), and leave LLDP on (the default); or let the
   application read it over its command line (below). The VLANs, trunks, IGMP querier, EEE and
-  QoS trust are then shown on the Switches page. A port with an inbound service policy
+  QoS trust are then shown on the Config page. A port with an inbound service policy
   (`service-policy in`, which can classify Dante's DSCP values itself) is not reported for
   trusting 802.1p instead of DSCP.
 - **Management address**: the switch announces it over LLDP (some M4250 firmware labels it
@@ -1128,7 +1173,7 @@ precedence.
 uses the switches' own cable tester (Netgear M4250, M4300 and other FASTPATH switches). A test
 writes to the switch.
 
-- The test reports each cable's length and any open or short circuit, shown on the Switches
+- The test reports each cable's length and any open or short circuit, shown on the Config
   page (Cable), in Details, and on the map with the Cable Lengths overlay.
 - It requires the switches' **write password** (their SNMP write community; the Netgear default
   is "private").
@@ -1330,6 +1375,9 @@ python3 -m dante_mapper [options]
 | `--write-community NAME` | The switches' SNMP write community, for `--cable-test`. Default: private |
 | `--duration 4` | Seconds to listen for devices and clocks (default 4) |
 | `--no-avb` | Do not search for AVB / Milan devices |
+| `--no-comms` | Do not read intercom systems |
+| `--rrcs HOST[:PORT],...` | Riedel Artist: the RRCS gateways to read (port 8193 unless given) |
+| `--greengo-port PORT` | Green-GO: the port of the OSC remote script (default 8000) |
 | `--no-sweep` | Do not probe every address on the subnet |
 | `--no-unica-state` | Do not query Powersoft amplifiers for their standby state |
 | `--unica-user`, `--unica-password` | Powersoft login (`powersoft` / `powersoft` by default) |

@@ -1,13 +1,18 @@
-"""The Switches tab: one switch at a time, in four sections (chosen with a segmented control):
+"""The Config tab: one device at a time, chosen in its Device list. A switch, in five sections
+(chosen with a segmented control):
 
-    Ports       tagged and untagged VLANs, access or trunk, LAG, PoE, errors, connected devices,
-                and the front panel
-    Statistics  each port's unicast, multicast and broadcast packets in and out, discards and
-                errors (counted since the switch started)
-    VLANs       member ports, IGMP snooping and querier
-    Health      CPU, uptime, temperatures, fans, SFP optical power and voltages
+    Ports           tagged and untagged VLANs, access or trunk, LAG, PoE, errors, connected
+                    devices, and the front panel
+    Statistics      each port's unicast, multicast and broadcast packets in and out, discards
+                    and errors (counted since the switch started)
+    VLANs           member ports, IGMP snooping and querier
+    Health          CPU, uptime, temperatures, fans, SFP optical power and voltages
+    Running Config  the configuration text, read over SSH
 
-Read-only, like the rest of the app: it shows what the switch reported over SNMP."""
+An intercom device (comms.py: beltpacks, transceivers, channels, roles, ports, ...) or a Dante
+device (its settings) in the sections device_sections() gives it.
+
+Read-only, like the rest of the app: it shows what each device reported."""
 
 import re
 
@@ -15,7 +20,8 @@ from PySide6.QtCore import QEvent, QPoint, QRectF, QSortFilterProxyModel, Qt, Si
 from PySide6.QtGui import (QColor, QFont, QFontMetrics, QPainter, QPainterPath, QPen,
                            QStandardItem, QStandardItemModel)
 from PySide6.QtWidgets import (QAbstractItemView, QAbstractScrollArea, QComboBox, QFrame,
-                               QHBoxLayout, QLabel, QScrollArea, QVBoxLayout, QWidget)
+                               QHBoxLayout, QLabel, QPushButton, QScrollArea, QVBoxLayout,
+                               QWidget)
 
 from .. import colorcode, layout as L, topology
 from . import tablefit, theme
@@ -38,7 +44,7 @@ SECTIONS = (("Ports", "Link, VLANs, PoE, cable, front panel"),
             ("Statistics", "Packet counts since the switch started"),
             ("VLANs", "Member ports, IGMP snooping, querier"),
             ("Health", "CPU, temperatures, fans, SFP light"),
-            ("Config", "The running configuration, read over SSH (passwords hidden)"))
+            ("Running Config", "The running configuration, read over SSH (passwords hidden)"))
 SENSOR_KIND_TEXT = {"temperature": "Temperature", "fan": "Fan", "optic_rx": "SFP received",
                     "optic_tx": "SFP sent", "voltage": "Voltage", "current": "Current",
                     "power": "Power", "other": "Other"}
@@ -200,6 +206,7 @@ class SwitchesPage(QWidget):
 
     deviceActivated = Signal(str)  # double-click on a port with a device on it
     deviceMenu = Signal(str, QPoint)  # right-click on a port with a device on it
+    settingsRequested = Signal(str)  # Device Settings… for a Dante device
 
     def __init__(self, table_factory):
         """Build the page; table_factory(model) makes each table, styled like the app's others."""
@@ -210,7 +217,7 @@ class SwitchesPage(QWidget):
         box = QVBoxLayout(self)
         box.setContentsMargins(8, 8, 8, 8)
         top = QHBoxLayout()
-        self.picker_label = QLabel("Switch")
+        self.picker_label = QLabel("Device")
         top.addWidget(self.picker_label)
         self.picker = QComboBox()
         self.picker.setMinimumContentsLength(24)
@@ -220,6 +227,16 @@ class SwitchesPage(QWidget):
         self.sections = Segmented(SECTIONS)
         self.sections.changed.connect(self.show_section)
         top.addWidget(self.sections)
+        # Another device's sections (built for each kind of device), and Device Settings….
+        self.top = top
+        self.other_sections = None
+        self.section_controls = {}  # (section names) -> its segmented control
+        self.other_names = []
+        self.other_section = None
+        self.settings_button = QPushButton("Device Settings…")
+        self.settings_button.clicked.connect(
+            lambda: self.settingsRequested.emit(self.picker.currentData() or ""))
+        top.addWidget(self.settings_button)
         top.addSpacing(10)
         top.addStretch(1)
         box.addLayout(top)
@@ -296,7 +313,7 @@ class SwitchesPage(QWidget):
                 ("Statistics", [self.stats_note, self.stats_table]),
                 ("VLANs", [self.vlans_table]),
                 ("Health", [self.health_note, self.health_table]),
-                ("Config", [self.config_note, self.config_text])):
+                ("Running Config", [self.config_note, self.config_text])):
             part = QWidget()
             part_lay = QVBoxLayout(part)
             part_lay.setContentsMargins(0, 0, 0, 0)
@@ -322,7 +339,29 @@ class SwitchesPage(QWidget):
             "Switches are read over SNMPv2c or SNMPv3 (Settings → Switches). Switches "
             "that cannot be read still appear on the map.")
         box.addWidget(self.empty, 1)
+        # Another device: a note (what cannot be read, a web page) and one table per section.
+        self.device_note = QLabel()
+        self.device_note.setTextFormat(Qt.RichText)
+        self.device_note.setWordWrap(True)
+        self.device_note.setOpenExternalLinks(True)
+        self.device_note.setTextInteractionFlags(Qt.TextBrowserInteraction)
+        self.device_model = QStandardItemModel()
+        proxy = QSortFilterProxyModel()
+        proxy.setSortRole(SORT_ROLE)
+        proxy.setSourceModel(self.device_model)
+        self.device_table = table_factory(proxy)
+        self.device_table.setSelectionMode(QAbstractItemView.NoSelection)
+        self.device_page = QWidget()
+        lay = QVBoxLayout(self.device_page)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.addWidget(self.device_note)
+        lay.addWidget(self.device_table)
+        lay.addStretch(1)
+        box.addWidget(self.device_page, 1)
+        self.devices = {}  # id -> the map device of each other device listed
+        self.other = []
         self.show_section(0)
+        self._show_device(None)
 
     # -----------------------------------------------------------------------------------
 
@@ -341,17 +380,26 @@ class SwitchesPage(QWidget):
         self.unread = {d["id"]: d for d in unread_switches(model)}
         for d in sorted(self.unread.values(), key=lambda d: d["name"].lower()):
             self.picker.addItem("%s  (not read)" % d["name"], d["id"])
+        # Then the intercom devices, then the Dante devices.
+        self.devices = {}
+        group = None
+        for d, kind in config_devices(model):
+            if kind != group and self.picker.count():
+                self.picker.insertSeparator(self.picker.count())
+            group = kind
+            self.devices[d["id"]] = d
+            self.picker.addItem("%s  (%s)" % (d["name"], kind), d["id"])
         index = self.picker.findData(current)
         self.picker.setCurrentIndex(index if index >= 0 else 0)
         self.picker.blockSignals(False)
-        any_switch = bool(model["switches"] or self.unread)
+        any_switch = bool(model["switches"] or self.unread or self.devices)
         self.empty.setVisible(not any_switch)
         for widget in (self.picker, self.picker_label):
             widget.setVisible(any_switch)
         self._picked()
 
     def show_section(self, which):
-        """Ports, Statistics, VLANs or Health (by name or index)."""
+        """Ports, Statistics, VLANs, Health or Running Config (by name or index)."""
         name = SECTIONS[which][0] if isinstance(which, int) else which
         self.section = name
         self.sections.buttons[[n for n, _ in SECTIONS].index(name)].setChecked(True)
@@ -361,10 +409,16 @@ class SwitchesPage(QWidget):
             self._fit()
 
     def show_switch(self, switch_id):
-        """Select the switch with this id, if it is in the list."""
+        """Select the switch (or other device) with this id, if it is in the list. True if it
+        is."""
         index = self.picker.findData(switch_id)
         if index >= 0:
             self.picker.setCurrentIndex(index)
+        return index >= 0
+
+    def has(self, item_id):
+        """Whether this switch or device is in the Device list."""
+        return self.picker.findData(item_id) >= 0
 
     def current(self):
         """The selected switch (its dict from the scan), or None."""
@@ -385,8 +439,10 @@ class SwitchesPage(QWidget):
             model.setHorizontalHeaderLabels(columns)
             _header_tips(model, columns, tips)
         unread = self.unread.get(self.picker.currentData()) if self.model else None
+        other = self.devices.get(self.picker.currentData()) if self.model else None
         for widget in (self.scroll, self.summary, self.sections):
             widget.setVisible(sw is not None)
+        self._show_device(other)
         self.unread_note.setVisible(unread is not None)
         if unread is not None:
             self.unread_note.setText(unread_html(self.model, unread))
@@ -412,6 +468,56 @@ class SwitchesPage(QWidget):
             self.select_port(self.picked_port[1])
         else:
             self.picked_port = None
+
+    def _show_device(self, d):
+        """Show a device that is not a switch (or hide that part, for None): its sections, the
+        selected one's table, and Device Settings… for a Dante device."""
+        self.device_page.setVisible(d is not None)
+        self.settings_button.setVisible(bool(d and d.get("dante") and d.get("ips") and
+                                             not d.get("virtual")))
+        if d is None:
+            if self.other_sections is not None:
+                self.other_sections.hide()
+            return
+        self.other = device_sections(d, self.model)
+        names = [x["name"] for x in self.other]
+        if names != self.other_names:  # another kind of device: its own sections
+            if self.other_sections is not None:
+                self.other_sections.hide()
+            # One control per set of sections, made once and kept (never deleted while shown).
+            key = tuple(names)
+            if key not in self.section_controls:
+                control = Segmented([(x["name"], x["tip"]) for x in self.other])
+                control.changed.connect(self._other_section)
+                self.top.insertWidget(self.top.indexOf(self.settings_button), control)
+                self.section_controls[key] = control
+            self.other_sections = self.section_controls[key]
+            self.other_names = names
+        self.other_sections.setVisible(len(names) > 1)
+        if self.other_section not in names:
+            self.other_section = names[0] if names else None
+        self._other_section(names.index(self.other_section) if names else 0)
+
+    def _other_section(self, index):
+        """Show one of another device's sections."""
+        if not self.other:
+            return
+        section = self.other[index]
+        self.other_section = section["name"]
+        if self.other_sections is not None:
+            self.other_sections.buttons[index].setChecked(True)
+        empty_model(self.device_model)
+        self.device_model.setHorizontalHeaderLabels(section["columns"])
+        for row in section["rows"]:
+            self.device_model.appendRow([_DeviceItem(text, mark) for text, mark in row])
+        self.device_note.setText(section["note"])
+        self.device_note.setVisible(bool(section["note"]))
+        self.device_table.setVisible(bool(section["rows"]))
+        # The device's own order (a list of settings has no other), until a heading is clicked.
+        self.device_table.model().sort(-1)
+        self.device_table.horizontalHeader().setSortIndicator(-1, Qt.AscendingOrder)
+        self.device_table.setSortingEnabled(section["columns"] != ["Setting", "Value"])
+        _fit(self.device_table, self.device_page.width() or self.width())
 
     def select_port(self, index):
         """Select a port (from the front panel, or with Show Switch Port): select its row,
@@ -1032,3 +1138,191 @@ class Faceplate(QWidget):
         if entry:
             self.select(entry[0])
             self.portClicked.emit(entry[0])
+
+
+# --- other devices: intercom systems and Dante devices ------------------------------------
+
+def _yes(value):
+    return "" if value is None else "Yes" if value else "No"
+
+
+def _online(value):
+    return ("", None) if value is None else ("Online", None) if value else ("Offline", "bad")
+
+
+def _percent(value, low):
+    if not isinstance(value, (int, float)):
+        return ("", None)
+    return ("%d%%" % value, "warn" if value < low else None)
+
+
+def _rate(hz):
+    return ("%g kHz" % (hz / 1000)) if hz else ""
+
+
+def device_sections(d, model=None):
+    """The Config tab's sections for a device that is not a switch: [{"name", "tip",
+    "columns", "rows", "note"}], each row a list of (text, mark) cells, mark None, "warn" or
+    "bad". An intercom device (d["comms"], see comms.py) or a Dante device."""
+    from .. import comms
+    info = d.get("comms") or {}
+    system = info.get("system")
+    sections = []
+
+    def section(name, tip, columns, rows, note=""):
+        sections.append({"name": name, "tip": tip, "columns": columns,
+                         "rows": [[c if isinstance(c, tuple) else (str(c), None) for c in r]
+                                  for r in rows], "note": note})
+
+    error = info.get("error")
+    note = info.get("note") or ("Not read: %s" % error if error else "")
+    if system == "ccm":
+        packs = info.get("beltpacks") or []
+        section("Beltpacks", "Battery, radio link and role of each beltpack",
+                ["Beltpack", "Role", "State", "Transceiver", "Battery", "Time Left", "Link",
+                 "RSSI", "Talking", "Firmware"],
+                [[b.get("label") or "", b.get("role") or "", _online(b.get("online")),
+                  "" if b.get("antenna") is None else str(b["antenna"]),
+                  _percent(b.get("battery"), comms.LOW_BATTERY), b.get("time_left") or "",
+                  _percent(b.get("link"), comms.WEAK_LINK),
+                  "" if b.get("rssi") is None else "%s dBm" % b["rssi"],
+                  ", ".join("Key %s" % k for k in b.get("talking") or []) +
+                  (" (calling)" if b.get("calling") else ""), b.get("firmware") or ""]
+                 for b in packs], note)
+        section("Transceivers", "Each transceiver and the beltpacks on it",
+                ["Transceiver", "State", "Beltpacks", "Model", "Firmware"],
+                [[t.get("label") or "", _online(t.get("online")), t.get("beltpacks", ""),
+                  t.get("type") or "", t.get("firmware") or ""]
+                 for t in info.get("transceivers") or []])
+        section("Channels", "Partylines and groups, their members, and who is talking",
+                ["Channel", "Type", "Members", "Talking", "Call"],
+                [[c.get("label") or "", (c.get("type") or "").title(),
+                  ", ".join(c.get("members") or []), ", ".join(c.get("talking") or []),
+                  ("Calling", "warn") if c.get("calling") else ""]
+                 for c in info.get("channels") or []])
+        section("Roles", "The roles beltpacks take", ["Role", "Type", "Beltpacks"],
+                [[r.get("label") or "", r.get("type") or "",
+                  ", ".join(b.get("label") or "" for b in packs if b.get("role") ==
+                            r.get("label"))] for r in info.get("roles") or []])
+        section("Ports", "The station's 2-wire, 4-wire, station and program ports",
+                ["Port", "Type", "State", "Channels"],
+                [[p.get("label") or "", p.get("type") or "", _online(p.get("online")),
+                  ", ".join(p.get("channels") or [])] for p in info.get("ports") or []] +
+                [[g.get("label") or "", g.get("kind") or "",
+                  "" if g.get("on") is None else "On" if g["on"] else "Off", ""]
+                 for g in info.get("gpio") or []])
+    elif system == "rrcs":
+        section("Ports", "Every Artist port: panels, beltpacks, 2-wire, 4-wire",
+                ["Port", "Label", "Address", "Type", "Keys", "State"],
+                [[p.get("name") or "", p.get("label") or "", p.get("address") or "",
+                  str(p.get("type") or ""), "" if not p.get("keys") else p["keys"],
+                  _online(p.get("online"))] for p in info.get("ports") or []], note)
+        section("Conferences", "Artist conferences (partylines) and their members",
+                ["Conference", "Label", "Members"],
+                [[c.get("name") or "", c.get("label") or "", ", ".join(c.get("members") or [])]
+                 for c in info.get("conferences") or []])
+    elif system == "bolero":
+        web = info.get("web") or ""
+        section("Antenna", "Configured on the antenna's web page", ["Setting", "Value"],
+                [["Web Page", web], ["Model", d.get("model") or ""],
+                 ["IP Address", ", ".join(d.get("ips") or [])]],
+                "Bolero in standalone mode is configured on each antenna's web page. "
+                "<a href='%s'>Open Web Page</a>" % web if web else "")
+        section("Streams", "AES67 streams the antenna announces (SAP, every 30 s)",
+                ["Stream", "Multicast", "Port", "Rate", "Channels", "PTP Leader", "Domain"],
+                [[s.get("name") or "", s.get("multicast") or "", s.get("port") or "",
+                  _rate(s.get("rate")), s.get("channels") or "", s.get("ptp_clock") or "",
+                  "" if s.get("domain") is None else s["domain"]]
+                 for s in info.get("streams") or []],
+                "" if info.get("streams") else "No AES67 stream heard yet: announcements "
+                "repeat every 30 seconds.")
+    elif system == "greengo":
+        channels = info.get("channels") or {}
+        section("Channels", "Channels 1 to 6, from Green-GO's OSC remote script",
+                ["Channel", "Talk", "Call", "Cue", "Listen", "Level", "Input"],
+                [[n, _yes(c.get("talk")), ("Calling", "warn") if c.get("call") else "",
+                  _yes(c.get("cue")), _yes(c.get("listen")),
+                  "" if c.get("level") is None else "%d%%" % round(c["level"] * 100),
+                  _yes(c.get("input"))]
+                 for n, c in sorted(channels.items(), key=lambda x: int(x[0]))], note)
+        section("Levels", "Main, program and direct levels", ["Setting", "Value"],
+                [[label, "%d%%" % round(info[key] * 100) if isinstance(info.get(key), float)
+                  else info.get(key)] for key, label in (
+                     ("level_main", "Main Level"), ("level_pgm", "Program Level"),
+                     ("level_direct", "Direct Level"), ("audio_gain", "Input Gain"),
+                     ("audio_source", "Input Source"), ("mode_isolate", "Isolate"))
+                 if info.get(key) is not None])
+    elif system == "aes70":
+        section("Device", "Read over AES70 (OCA)", ["Setting", "Value"],
+                [[label, info.get(key)] for key, label in (
+                    ("manufacturer", "Manufacturer"), ("model", "Model"),
+                    ("version", "Firmware"), ("serial", "Serial Number"), ("name", "Name"),
+                    ("role", "Role"), ("state", "State"), ("revision", "Revision"),
+                    ("guid", "Model ID")) if info.get(key)], note)
+    elif system:
+        section("Device", comms.NAMES.get(system, ""), ["Setting", "Value"],
+                [[label, value] for label, value in (
+                    ("Manufacturer", d.get("manufacturer")), ("Model", d.get("model")),
+                    ("IP Address", ", ".join(d.get("ips") or [])),
+                    ("Switch Port", _switch_port(d, model))) if value], note)
+    if d.get("dante"):
+        rx = d.get("rx_channels") or []
+        clock = d.get("clock") or {}
+        section("Dante", "Read over Dante control; change them in Device Settings",
+                ["Setting", "Value"],
+                [[label, value] for label, value in (
+                    ("Name", d.get("name")), ("Manufacturer", d.get("manufacturer")),
+                    ("Model", d.get("model")), ("Sample Rate", _rate(d.get("sample_rate"))),
+                    ("Encoding", "PCM %s" % d["encoding"] if d.get("encoding") else ""),
+                    ("Latency", "%g ms" % d["latency_ms"] if d.get("latency_ms") else ""),
+                    ("Clock", _clock_text(clock)),
+                    ("AES67", _yes(d.get("aes67"))),
+                    ("Channels", "%s transmit, %s receive" % (d.get("tx_count", 0),
+                                                              d.get("rx_count", 0))),
+                    ("Subscribed", "%d of %d receive channels" % (
+                        sum(1 for c in rx if c.get("tx_device")), len(rx)) if rx else ""),
+                    ("IP Address", ", ".join(d.get("ips") or [])),
+                    ("MAC Address", ", ".join(d.get("macs") or [])),
+                    ("Switch Port", _switch_port(d, model))) if value])
+    return sections
+
+
+def _clock_text(clock):
+    """"Follower, PTPv1" from a device's clock."""
+    role = str(clock.get("role") or "").title()
+    version = "PTPv%s" % clock["version"] if clock.get("version") else ""
+    return ", ".join(x for x in (role, version) if x)
+
+
+def _switch_port(d, model):
+    """"SW-STAGE Port 6" for a device's first switch port, or ""."""
+    a = (d.get("attachments") or [None])[0]
+    if not a:
+        return ""
+    names = {s["id"]: s["name"] for s in (model or {}).get("switches") or []}
+    return "%s %s" % (names.get(a["switch"], a["switch"]), a.get("port") or "")
+
+
+def config_devices(model):
+    """The devices other than switches that the Config tab lists: [(device, group)], the
+    intercom devices first ("Intercom"), then the Dante devices ("Dante")."""
+    devices = model.get("devices") or []
+    comms_ids = [e["device"] for e in model.get("comms") or [] if e.get("device")]
+    by_id = {d["id"]: d for d in devices}
+    out = [(by_id[i], "Intercom") for i in comms_ids if i in by_id]
+    seen = set(comms_ids)
+    out += [(d, "Dante") for d in sorted(devices, key=lambda d: L.natural_key(d["name"]))
+            if d.get("dante") and d["id"] not in seen and not d.get("virtual")]
+    return out
+
+
+class _DeviceItem(QStandardItem):
+    """A cell of another device's table, colored by its mark ("warn", "bad")."""
+
+    def __init__(self, text, mark):
+        super().__init__(text)
+        key = text.lower()
+        number = re.match(r"^-?\d+(\.\d+)?", text)
+        self.setData((0, float(number.group(0))) if number else (1, key), SORT_ROLE)
+        if mark:
+            self.setForeground(QColor(theme.STATUS["warning" if mark == "warn" else "error"]))

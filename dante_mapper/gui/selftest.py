@@ -204,7 +204,7 @@ def _try_workspaces(app, win, report):
     report["menu_bar"] = titles
     if "Workspace" not in titles or titles.index("Workspace") != titles.index("View") + 1:
         problems.append("menu bar: no Workspace menu after View (%s)" % titles)
-    saved = dict(win.workspace_now(), page="Switches")
+    saved = dict(win.workspace_now(), page="Switches")  # (its old name: shown as Config)
     win.settings.setValue("workspaces", json.dumps({"Mine": saved}))
     win.use_workspace("Default")
     win.use_workspace("Mine")
@@ -212,7 +212,7 @@ def _try_workspaces(app, win, report):
     report["workspace"] = [W.PAGES[win.tabs.currentIndex()], win.status_dock.isVisible(),
                            win.details_dock.isVisible()]
     # (Details: on a page other than Network, only if the user added it there)
-    if report["workspace"] != ["Switches", True, "Switches" in win.details_pages]:
+    if report["workspace"] != ["Config", True, "Config" in win.details_pages]:
         problems.append("saved workspace came back as %s" % report["workspace"])
     # Details on the other pages: closed unless added there (View → Details), page by page.
     toggle = win.details_dock.toggleViewAction()

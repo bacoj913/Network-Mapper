@@ -5,7 +5,9 @@
     Flows        every audio flow (Dante subscriptions and AVB stream bindings), as a grid
     Connections  talkers on the left, listeners on the right, a line for each connection
     Clock        PTP leaders and gPTP grandmasters, their followers, sample rates and lock
-    Switches     each managed switch's ports (VLANs tagged/untagged, trunks, LAGs, PoE) and VLANs
+    Config       the selected device's configuration: a managed switch's ports (VLANs tagged /
+                 untagged, trunks, LAGs, PoE) and VLANs; an intercom system's beltpacks,
+                 channels and ports; a Dante device's settings
     Log          errors and events, from scan to scan
 
 On the left, the sidebar lists errors, groups, devices and switches; on the right, the Details
@@ -47,11 +49,12 @@ from .widgets import Blinker, empty_model, issue_lines
 APP_NAME = "Network Mapper"
 # The pages, in the order of the toolbar's segmented control (and Ctrl/⌘+1 to 7). These names
 # are also keys (workspaces, the search field's placeholders): change them everywhere at once.
-PAGES = ("Network", "Devices", "Flows", "Connections", "Clock", "Switches", "Log")
+PAGES = ("Network", "Devices", "Flows", "Connections", "Clock", "Config", "Log")
+RENAMED_PAGES = {"Switches": "Config"}  # (saved workspaces and settings use the old names)
 # The search field's placeholder on each page: on the map it finds, in a table it filters.
 PLACEHOLDERS = {"Network": "Find a device", "Devices": "Filter devices", "Flows": "Filter flows",
                 "Connections": "Filter devices", "Clock": "Filter devices",
-                "Switches": "Find a device", "Log": "Filter the Log"}
+                "Config": "Find a device", "Log": "Filter the Log"}
 HELP_URL = "https://github.com/bacoj913/Network-Mapper"
 # A device's kind as shown to the user, in Title Case (the Type column, the sidebar's
 # categories), when it has no role of its own.
@@ -237,7 +240,8 @@ STATE_VERSION = 2  # of the saved window layout
 # The views: the toolbar's View pop-up menu and the View menu (key: title, tooltip).
 VIEWS = {"audio": ("Audio View", "The ordinary map: every device on its switch port"),
          "pa": ("PA View", "The map laid out as a PA seen from FOH, in the color code"),
-         "comms": ("Comms View", "Intercom devices: Clear-Com / HME, RTS / Telex, Riedel")}
+         "comms": ("Comms View", "Intercom devices: Clear-Com / HME, RTS / Telex, Riedel, "
+                   "Green-GO, Pliant")}
 WORKSPACES = {
     "Default": {"status": True, "details": True, "page": "Network"},
     "Map Only": {"status": False, "details": False, "page": "Network"},
@@ -484,9 +488,10 @@ class MainWindow(QMainWindow):
         self.clock_page = clockpage.ClockPage(self._table)
         self.clock_page.deviceActivated.connect(lambda i: self.select("device", i))
 
-        # Switches: each managed switch's ports and VLANs.
+        # Config: the selected switch's ports and VLANs, or another device's configuration.
         self.switches_page = switches.SwitchesPage(self._table)
         self.switches_page.deviceMenu.connect(self._device_menu)
+        self.switches_page.settingsRequested.connect(self.open_device_settings)
         self.switches_page.deviceActivated.connect(
             lambda i: (self.tabs.setCurrentWidget(self.view), self.select("device", i, True)))
 
@@ -519,7 +524,7 @@ class MainWindow(QMainWindow):
         self.tabs.addTab(routing.RoutingPage(self.routing_view), "Flows")
         self.tabs.addTab(self.connections_page, "Connections")
         self.tabs.addTab(self.clock_page, "Clock")
-        self.tabs.addTab(self.switches_page, "Switches")
+        self.tabs.addTab(self.switches_page, "Config")
         self.tabs.addTab(self.log_page, "Log")
         self.setCentralWidget(self.tabs)
 
@@ -564,7 +569,8 @@ class MainWindow(QMainWindow):
         self.details_user_hidden = False  # the user closed the panel (View → Details, Map Only)
         # The pages other than Network show the panel only if the user added it there.
         added = self.settings.value("detailsPages") or []
-        self.details_pages = {added} if isinstance(added, str) else set(added)
+        self.details_pages = {RENAMED_PAGES.get(p, p) for p in
+                              ({added} if isinstance(added, str) else set(added))}
         self.map_details = True  # the panel was shown when the Network page was left
         self.details_popup = None
         self.resizeDocks([self.status_dock, self.details_dock], [260, 340], Qt.Horizontal)
@@ -2254,6 +2260,8 @@ class MainWindow(QMainWindow):
             self.act_clear_path.setEnabled(False)
             self._apply_overlays()
         self.selected = (kind, item_id) if kind else None
+        if kind in ("device", "hub") and self.switches_page.has(item_id):
+            self.switches_page.show_switch(item_id)  # the Config page follows the selection
         page = self._page()
         if page != "Network":
             pass  # (the panel stays as the user set it for this page)
@@ -2822,7 +2830,7 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, APP_NAME, "Could not save %s:\n%s" % (path, err))
 
     def show_switch(self, switch_id, port=None):
-        """The Switches page, on this switch's ports and VLANs (and on one port, selected in
+        """The Config page, on this switch's ports and VLANs (and on one port, selected in
         the table and on the front panel view)."""
         self.switches_page.show_switch(switch_id)
         self.tabs.setCurrentWidget(self.switches_page)
@@ -3075,6 +3083,8 @@ class MainWindow(QMainWindow):
         if self.offline_mode:
             menu.addSeparator()
             menu.addAction("Remove from Design", lambda: self.remove_virtual(device_id))
+        if self.switches_page.has(device_id):
+            menu.addAction("Show Config", lambda: self.show_switch(device_id))
         if d["attachments"]:
             menu.addAction("Show Switch Port", lambda: self.show_switch(
                 topology.primary_attachment(d)["switch"],
@@ -3531,7 +3541,7 @@ class MainWindow(QMainWindow):
             self._search_changed(self.search_field.text())
 
     def _search_changed(self, text):
-        """The search field: on the map (and Switches), it finds devices; in a table, it
+        """The search field: on the map (and Config), it finds devices; in a table, it
         filters the rows."""
         page = PAGES[self.tabs.currentIndex()]
         self.devices_proxy.setFilterFixedString(text if page == "Devices" else "")
@@ -3622,9 +3632,9 @@ class MainWindow(QMainWindow):
             return
         self.find_at = (self.find_at + delta) % len(self.find_matches)
         self.search_count.setText("%d of %d" % (self.find_at + 1, len(self.find_matches)))
-        # On the Switches page, find without leaving the page; elsewhere, on the map. (By name:
+        # On the Config page, find without leaving the page; elsewhere, on the map. (By name:
         # the pages' order has changed before.)
-        if self.tabs.currentIndex() != PAGES.index("Switches"):
+        if self.tabs.currentIndex() != PAGES.index("Config"):
             self.tabs.setCurrentWidget(self.view)
         self.select("device", self.find_matches[self.find_at], center=True)
 
@@ -4389,6 +4399,7 @@ class MainWindow(QMainWindow):
         old_pages = ("Network", "Devices", "Flows", "Switches", "Log")
         if isinstance(page, int):
             page = old_pages[page] if 0 <= page < len(old_pages) else "Network"
+        page = RENAMED_PAGES.get(page, page)
         self.tabs.setCurrentIndex(PAGES.index(page) if page in PAGES else 0)
         if "network" in space and space["network"] != self.network_view:
             self.show_network(space["network"])
