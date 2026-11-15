@@ -359,6 +359,7 @@ class SwitchesPage(QWidget):
         lay.addStretch(1)
         box.addWidget(self.device_page, 1)
         self.devices = {}  # id -> the map device of each other device listed
+        self.pending = None  # a device to select once the list is filled
         self.other = []
         self.show_section(0)
         self._show_device(None)
@@ -369,7 +370,8 @@ class SwitchesPage(QWidget):
         """Show a new scan: refill the switch list (keeping the selected one) and its tables."""
         self.model = model
         self.colors = colors
-        current = self.picker.currentData()
+        current = self.pending or self.picker.currentData()
+        self.pending = None
         self.picker.blockSignals(True)
         self.picker.clear()
         redundant = any(s.get("network") == "secondary" for s in model["switches"])
@@ -409,16 +411,12 @@ class SwitchesPage(QWidget):
             self._fit()
 
     def show_switch(self, switch_id):
-        """Select the switch (or other device) with this id, if it is in the list. True if it
-        is."""
+        """Select the switch (or other device) with this id. If the list does not hold it yet
+        (the page is filled when it is shown), it is selected when the list is filled."""
         index = self.picker.findData(switch_id)
+        self.pending = None if index >= 0 else switch_id
         if index >= 0:
             self.picker.setCurrentIndex(index)
-        return index >= 0
-
-    def has(self, item_id):
-        """Whether this switch or device is in the Device list."""
-        return self.picker.findData(item_id) >= 0
 
     def current(self):
         """The selected switch (its dict from the scan), or None."""
@@ -1301,6 +1299,16 @@ def _switch_port(d, model):
         return ""
     names = {s["id"]: s["name"] for s in (model or {}).get("switches") or []}
     return "%s %s" % (names.get(a["switch"], a["switch"]), a.get("port") or "")
+
+
+def config_has(model, item_id):
+    """Whether the Config page lists this switch or device (the map's switches, the switches
+    found but not read, the intercom and Dante devices)."""
+    if not model or not item_id:
+        return False
+    return any(s["id"] == item_id for s in model.get("switches") or []) or \
+        any(d["id"] == item_id for d in unread_switches(model)) or \
+        any(d["id"] == item_id for d, _ in config_devices(model))
 
 
 def config_devices(model):

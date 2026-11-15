@@ -2260,7 +2260,7 @@ class MainWindow(QMainWindow):
             self.act_clear_path.setEnabled(False)
             self._apply_overlays()
         self.selected = (kind, item_id) if kind else None
-        if kind in ("device", "hub") and self.switches_page.has(item_id):
+        if kind in ("device", "hub") and switches.config_has(self.model, item_id):
             self.switches_page.show_switch(item_id)  # the Config page follows the selection
         page = self._page()
         if page != "Network":
@@ -3083,7 +3083,7 @@ class MainWindow(QMainWindow):
         if self.offline_mode:
             menu.addSeparator()
             menu.addAction("Remove from Design", lambda: self.remove_virtual(device_id))
-        if self.switches_page.has(device_id):
+        if switches.config_has(self.model, device_id):
             menu.addAction("Show Config", lambda: self.show_switch(device_id))
         if d["attachments"]:
             menu.addAction("Show Switch Port", lambda: self.show_switch(
