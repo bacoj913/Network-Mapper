@@ -133,8 +133,15 @@ def main(argv=None):
             return 1
     with open(args[2], "w", encoding="utf-8") as f:
         f.write(lock(text, key))
-    print("Wrote %s. Import it with File → Import Company Profile…, with this key." % args[2])
+    _say("Wrote %s. Import it with File \u2192 Import Company Profile\u2026, with this key."
+         % args[2])
     return 0
+
+
+def _say(text):
+    """Print, replacing what the console cannot show (Windows consoles use cp1252)."""
+    encoding = getattr(sys.stdout, "encoding", None) or "ascii"
+    print(text.encode(encoding, "replace").decode(encoding, "replace"))
 
 
 if __name__ == "__main__":

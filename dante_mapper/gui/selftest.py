@@ -21,6 +21,11 @@ from . import (logpage, mapview, offlinedialogs, routing, settingsdialog, theme,
                window as W)
 
 
+def _menu_bar(win):
+    """The window's menu bar: on a Mac, the one menu bar every window shares."""
+    return getattr(win, "shared_menu_bar", None) or win.menuBar()
+
+
 def _wait(app, condition, seconds):
     """Let the app run until condition() is true (True) or the time is up (False)."""
     deadline = time.monotonic() + seconds
@@ -196,7 +201,7 @@ def _try_workspaces(app, win, report):
     win.tabs.setCurrentIndex(0)
     win.select("device", device["id"])
     app.processEvents()
-    titles = [a.text().replace("&", "") for a in win.menuBar().actions()]
+    titles = [a.text().replace("&", "") for a in _menu_bar(win).actions()]
     report["menu_bar"] = titles
     if "Workspace" not in titles or titles.index("Workspace") != titles.index("View") + 1:
         problems.append("menu bar: no Workspace menu after View (%s)" % titles)
@@ -1709,7 +1714,7 @@ def _try_menus(win, report):
     background = items(win._background_menu(QPoint(), show=False))
     report["menus"] = {"device": device, "switch": hub, "map": background}
     bar = {m.title().replace("&", ""): [a.text() for a in m.actions() if a.text()]
-           for m in (a.menu() for a in win.menuBar().actions()) if m}
+           for m in (a.menu() for a in _menu_bar(win).actions()) if m}
     report["menu_bar"] = list(bar)
     problems = []
     for menu, want in ((device, ["Rename…", "Flash Front Panel", "Copy IP Address",
@@ -1800,6 +1805,8 @@ def run(app, options, png):
         report["font_families"] = len(QFontDatabase.families())
         report["font"] = app.font().family()
         report["text_pixels"] = _text_renders(win)
+        # The network cards are listed in the background: wait for the list.
+        _wait(app, lambda: win.iface_box.count() >= 1, 15)
         report["connection"] = win.connection()
         report["network_cards"] = win.iface_box.count() - 1
         if win.connection()[0] != "ok" or win.iface_box.count() < 1:
