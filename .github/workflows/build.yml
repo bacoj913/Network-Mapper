@@ -1,19 +1,28 @@
 # Builds the apps on real Windows and macOS machines, tests them there, and uploads them.
 # It runs only when started by hand (Mac build minutes are costly): on the Actions page choose
 # "Build apps" -> "Run workflow", pick the branch, and enter a version to publish a release.
-# Enter a pull request number to build that pull request as a beta in the same run: its apps
-# are named "...-Beta-PR<number>" and published as the pre-release "beta-pr-<number>".
+# Build: Main (the branch picked), Beta (a pull request, by its number) or both in one run.
+# A beta's apps are named "...-Beta-PR<number>" and published as the pre-release
+# "beta-pr-<number>".
 name: Build apps
 
 on:
   workflow_dispatch:
     inputs:
+      build:
+        description: "What to build. Main is the branch picked above; Beta is the pull request below."
+        type: choice
+        options:
+          - Main
+          - Beta
+          - Main and Beta
+        default: Main
       release:
-        description: "Publish a release with this version (e.g. v1.0.1). Leave empty to only build."
+        description: "Main: publish a release with this version (e.g. v1.0.1). Empty: build only."
         required: false
         default: ""
       pull_request:
-        description: "Pull request number to also build as a beta (e.g. 12). Leave empty for none."
+        description: "Beta: the pull request's number (e.g. 12). Published as pre-release beta-pr-12."
         required: false
         default: ""
 
@@ -29,6 +38,7 @@ jobs:
       pull-requests: read
     outputs:
       targets: ${{ steps.plan.outputs.targets }}
+      main: ${{ steps.plan.outputs.main }}
       pr: ${{ steps.plan.outputs.pr }}
       pr_sha: ${{ steps.plan.outputs.pr_sha }}
     steps:
@@ -36,12 +46,23 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ inputs.pull_request }}
+          BUILD: ${{ inputs.build }}
         run: |
           PR="${PR//[#[:space:]]/}"
           MAIN='{"kind":"main","ref":"","suffix":"","label":""}'
-          if [ -z "$PR" ]; then
+          if [ "$BUILD" = "Beta" ]; then
+            echo "main=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "main=true" >> "$GITHUB_OUTPUT"
+          fi
+          if [ "$BUILD" = "Main" ]; then
+            [ -n "$PR" ] && echo "::warning::Build is Main: pull request #$PR is not built"
             echo "targets=[$MAIN]" >> "$GITHUB_OUTPUT"
             exit 0
+          fi
+          if [ -z "$PR" ]; then
+            echo "::error::Build is $BUILD: enter the pull request's number"
+            exit 1
           fi
           if ! [[ "$PR" =~ ^[0-9]+$ ]]; then
             echo "::error::Pull request number must be a number, not '$PR'"
@@ -50,7 +71,11 @@ jobs:
           SHA=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq .head.sha) || {
             echo "::error::Pull request #$PR not found"; exit 1; }
           BETA="{\"kind\":\"beta\",\"ref\":\"$SHA\",\"suffix\":\"-Beta-PR$PR\",\"label\":\" (Beta, PR #$PR)\"}"
-          echo "targets=[$MAIN,$BETA]" >> "$GITHUB_OUTPUT"
+          if [ "$BUILD" = "Beta" ]; then
+            echo "targets=[$BETA]" >> "$GITHUB_OUTPUT"
+          else
+            echo "targets=[$MAIN,$BETA]" >> "$GITHUB_OUTPUT"
+          fi
           echo "pr=$PR" >> "$GITHUB_OUTPUT"
           echo "pr_sha=$SHA" >> "$GITHUB_OUTPUT"
           echo "Building pull request #$PR at $SHA as a beta"
@@ -178,8 +203,8 @@ jobs:
 
   release:
     # (Not held back by a failed beta build: it checks that the three apps it needs are here.)
-    if: ${{ !cancelled() && inputs.release != '' }}
-    needs: build
+    if: ${{ !cancelled() && inputs.release != '' && needs.plan.outputs.main == 'true' }}
+    needs: [plan, build]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -211,7 +236,7 @@ jobs:
 
   # The pull request's apps, published as a pre-release (replaced each time it is built).
   beta:
-    if: ${{ !cancelled() && inputs.pull_request != '' && needs.plan.result == 'success' }}
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.pr != '' }}
     needs: [plan, build]
     runs-on: ubuntu-24.04
     permissions:
