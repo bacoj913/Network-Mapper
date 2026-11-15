@@ -1352,6 +1352,12 @@ The workflow runs only when started manually: on the **Actions** page, choose **
 Run workflow**, select the branch, and enter a version to publish a release (or leave it empty
 to build only).
 
+To try a pull request before merging it, also enter its number in **Pull request number**. The
+same run builds that pull request on the three platforms as a beta: its files are named
+`…-Beta-PR<number>`, and it is published as the pre-release `beta-pr-<number>` on the
+**Releases** page. Building the same pull request again replaces that pre-release. A release of
+the selected branch never includes the beta files, and a failed beta build does not stop it.
+
 To build the application on your own computer (VS Code: **Terminal → Run Build Task**):
 
 ```

@@ -1,6 +1,8 @@
 # Builds the apps on real Windows and macOS machines, tests them there, and uploads them.
 # It runs only when started by hand (Mac build minutes are costly): on the Actions page choose
 # "Build apps" -> "Run workflow", pick the branch, and enter a version to publish a release.
+# Enter a pull request number to build that pull request as a beta in the same run: its apps
+# are named "...-Beta-PR<number>" and published as the pre-release "beta-pr-<number>".
 name: Build apps
 
 on:
@@ -10,29 +12,77 @@ on:
         description: "Publish a release with this version (e.g. v1.0.1). Leave empty to only build."
         required: false
         default: ""
+      pull_request:
+        description: "Pull request number to also build as a beta (e.g. 12). Leave empty for none."
+        required: false
+        default: ""
 
 permissions:
   contents: read
 
 jobs:
+  # What to build: the branch chosen in "Run workflow", and the pull request if one is given.
+  plan:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      targets: ${{ steps.plan.outputs.targets }}
+      pr: ${{ steps.plan.outputs.pr }}
+      pr_sha: ${{ steps.plan.outputs.pr_sha }}
+    steps:
+      - id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ inputs.pull_request }}
+        run: |
+          PR="${PR//[#[:space:]]/}"
+          MAIN='{"kind":"main","ref":"","suffix":"","label":""}'
+          if [ -z "$PR" ]; then
+            echo "targets=[$MAIN]" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if ! [[ "$PR" =~ ^[0-9]+$ ]]; then
+            echo "::error::Pull request number must be a number, not '$PR'"
+            exit 1
+          fi
+          SHA=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq .head.sha) || {
+            echo "::error::Pull request #$PR not found"; exit 1; }
+          BETA="{\"kind\":\"beta\",\"ref\":\"$SHA\",\"suffix\":\"-Beta-PR$PR\",\"label\":\" (Beta, PR #$PR)\"}"
+          echo "targets=[$MAIN,$BETA]" >> "$GITHUB_OUTPUT"
+          echo "pr=$PR" >> "$GITHUB_OUTPUT"
+          echo "pr_sha=$SHA" >> "$GITHUB_OUTPUT"
+          echo "Building pull request #$PR at $SHA as a beta"
+
   build:
-    name: ${{ matrix.name }}
-    runs-on: ${{ matrix.os }}
+    name: ${{ matrix.platform.name }}${{ matrix.target.label }}
+    needs: plan
+    runs-on: ${{ matrix.platform.os }}
     strategy:
       fail-fast: false
       matrix:
-        include:
+        platform:
           - name: Windows x64
             os: windows-latest
-            file: NetworkMapper-Windows.exe
+            file: NetworkMapper-Windows
+            ext: exe
           - name: macOS Apple Silicon
             os: macos-15
-            file: NetworkMapper-macOS-AppleSilicon.dmg
+            file: NetworkMapper-macOS-AppleSilicon
+            ext: dmg
           - name: macOS Intel
             os: macos-15-intel
-            file: NetworkMapper-macOS-Intel.dmg
+            file: NetworkMapper-macOS-Intel
+            ext: dmg
+        target: ${{ fromJSON(needs.plan.outputs.targets) }}
+    env:
+      # The packaged file: e.g. NetworkMapper-Windows.exe, NetworkMapper-Windows-Beta-PR12.exe
+      FILE: ${{ matrix.platform.file }}${{ matrix.target.suffix }}.${{ matrix.platform.ext }}
     steps:
       - uses: actions/checkout@v5
+        with:
+          ref: ${{ matrix.target.ref }}  # (empty: the branch chosen in "Run workflow")
       - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
@@ -100,7 +150,7 @@ jobs:
 
       - uses: actions/upload-artifact@v6
         with:
-          name: screenshots-${{ runner.os }}-${{ runner.arch }}
+          name: screenshots-${{ runner.os }}-${{ runner.arch }}${{ matrix.target.suffix }}
           path: shots
           if-no-files-found: error
       - name: Package (macOS)
@@ -112,22 +162,23 @@ jobs:
           # hdiutil sometimes fails with "Resource busy" on the hosted Macs: try again.
           for attempt in 1 2 3 4; do
             hdiutil create -volname "Network Mapper" -srcfolder dmg -ov -format UDZO \
-              "${{ matrix.file }}" && break
+              "$FILE" && break
             [ "$attempt" = 4 ] && exit 1
             sleep $((attempt * 5))
           done
       - name: Package (Windows)
         if: runner.os == 'Windows'
-        run: copy dist\NetworkMapper.exe ${{ matrix.file }}
+        run: copy dist\NetworkMapper.exe $env:FILE
 
       - uses: actions/upload-artifact@v6
         with:
-          name: ${{ matrix.file }}
-          path: ${{ matrix.file }}
+          name: ${{ env.FILE }}
+          path: ${{ env.FILE }}
           if-no-files-found: error
 
   release:
-    if: inputs.release != ''
+    # (Not held back by a failed beta build: it checks that the three apps it needs are here.)
+    if: ${{ !cancelled() && inputs.release != '' }}
     needs: build
     runs-on: ubuntu-24.04
     permissions:
@@ -138,6 +189,11 @@ jobs:
           path: out
           pattern: NetworkMapper-*  # the apps, not the screenshots
           merge-multiple: true
+      - name: Leave out the beta apps
+        run: |
+          rm -f out/*-Beta-PR*
+          ls out
+          test "$(ls out | wc -l)" -eq 3 || { echo "::error::A build failed: no release"; exit 1; }
       - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -152,3 +208,31 @@ jobs:
             gh release create "$VERSION" out/* --repo "$GITHUB_REPOSITORY" \
               --target "$GITHUB_SHA" --title "Network Mapper $VERSION" --generate-notes
           fi
+
+  # The pull request's apps, published as a pre-release (replaced each time it is built).
+  beta:
+    if: ${{ !cancelled() && inputs.pull_request != '' && needs.plan.result == 'success' }}
+    needs: [plan, build]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          path: out
+          pattern: NetworkMapper-*-Beta-PR${{ needs.plan.outputs.pr }}.*
+          merge-multiple: true
+      - name: Publish the beta
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ needs.plan.outputs.pr }}
+          SHA: ${{ needs.plan.outputs.pr_sha }}
+        run: |
+          TAG="beta-pr-$PR"
+          ls out
+          test "$(ls out | wc -l)" -eq 3 || { echo "::error::A beta build failed: no beta"; exit 1; }
+          # A new build of the pull request replaces the previous beta (and its tag moves).
+          gh release delete "$TAG" --repo "$GITHUB_REPOSITORY" --cleanup-tag --yes 2>/dev/null || true
+          gh release create "$TAG" out/* --repo "$GITHUB_REPOSITORY" --prerelease \
+            --target "$SHA" --title "Network Mapper Beta (PR #$PR)" \
+            --notes "Beta build of pull request #$PR at ${SHA:0:7}. Not a release: for testing."
