@@ -272,7 +272,8 @@ class ArcClient:
                         data, _ = sock.recvfrom(4096)
                         if len(data) >= HEADER_SIZE and parse_header(data)[1] == message_id:
                             return data
-                except socket.timeout as err:
+                except (socket.timeout, ConnectionResetError) as err:
+                    # (Windows reports a refusal, ICMP port unreachable, as a reset.)
                     last = err
         finally:
             sock.close()

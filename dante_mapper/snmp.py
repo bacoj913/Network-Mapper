@@ -256,7 +256,7 @@ class SnmpClient:
                             if error:
                                 raise SnmpError("%s: SNMP error %d" % (self.host, error))
                             return varbinds
-                except socket.timeout:
+                except (socket.timeout, ConnectionResetError):  # (a refusal, on Windows)
                     continue
         finally:
             sock.close()
@@ -276,7 +276,7 @@ class SnmpClient:
                     got, engine, tag, pdu = usm.parse(self._engine, data)
                     if got == msg_id:
                         return engine, tag, pdu
-            except socket.timeout:
+            except (socket.timeout, ConnectionResetError):  # (a refusal, on Windows)
                 continue
         raise SnmpError("%s: no SNMP answer for %s" % (self.host, self.community))
 
