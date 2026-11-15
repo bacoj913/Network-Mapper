@@ -5,7 +5,9 @@
     Flows        every audio flow (Dante subscriptions and AVB stream bindings), as a grid
     Connections  talkers on the left, listeners on the right, a line for each connection
     Clock        PTP leaders and gPTP grandmasters, their followers, sample rates and lock
-    Switches     each managed switch's ports (VLANs tagged/untagged, trunks, LAGs, PoE) and VLANs
+    Config       the selected device's configuration: a managed switch's ports (VLANs tagged /
+                 untagged, trunks, LAGs, PoE) and VLANs; an intercom system's beltpacks,
+                 channels and ports; a Dante device's settings
     Log          errors and events, from scan to scan
 
 On the left, the sidebar lists errors, groups, devices and switches; on the right, the Details
@@ -32,6 +34,7 @@ from .. import (__version__, bugreport, colorcode, company, engine, eventlog, ex
 
 from . import errorswindow, keydialog, mapview, theme
 from .settingsdialog import SettingsDialog
+from . import switches
 from .switches import paint_vlan
 from .widgets import Blinker, empty_model, issue_lines
 from .winbase import (_avb_error_counts, _main_ip, _media_clock, _vlan_text, APP_NAME, CalmStyle,
@@ -630,7 +633,7 @@ class MainWindow(BuildMixin, AvbAccessMixin, ToolsMixin, CardsMixin, OfflineMixi
             self._fill_devices_now()
         elif page == "Flows":
             self.routing_view.show_model(self._grouped(self.model))
-        elif page == "Switches":
+        elif page == "Config":
             self.switches_page.show_model(self.model, self.colors)
         elif page == "Clock":
             self.clock_page.show_model(self.model, self.colors)
@@ -824,6 +827,8 @@ class MainWindow(BuildMixin, AvbAccessMixin, ToolsMixin, CardsMixin, OfflineMixi
             self.act_clear_path.setEnabled(False)
             self._apply_overlays()
         self.selected = (kind, item_id) if kind else None
+        if kind in ("device", "hub") and switches.config_has(self.model, item_id):
+            self.switches_page.show_switch(item_id)  # the Config page follows the selection
         page = self._page()
         if page != "Network":
             pass  # (the panel stays as the user set it for this page)

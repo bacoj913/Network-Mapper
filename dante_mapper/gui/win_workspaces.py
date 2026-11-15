@@ -4,7 +4,7 @@ import json
 
 from PySide6.QtWidgets import QInputDialog, QLineEdit, QMessageBox
 
-from .winbase import APP_NAME, PAGES, STATE_VERSION, VIEWS, WORKSPACES
+from .winbase import APP_NAME, PAGES, RENAMED_PAGES, STATE_VERSION, VIEWS, WORKSPACES
 
 
 class WorkspacesMixin:
@@ -109,6 +109,7 @@ class WorkspacesMixin:
         old_pages = ("Network", "Devices", "Flows", "Switches", "Log")
         if isinstance(page, int):
             page = old_pages[page] if 0 <= page < len(old_pages) else "Network"
+        page = RENAMED_PAGES.get(page, page)
         self.tabs.setCurrentIndex(PAGES.index(page) if page in PAGES else 0)
         if "network" in space and space["network"] != self.network_view:
             self.show_network(space["network"])

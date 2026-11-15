@@ -610,20 +610,24 @@ class MilanAddressTest(unittest.TestCase):
 
 
 class CommsDeviceTest(unittest.TestCase):
-    """Comms View: Clear-Com / HME, RTS / Telex and Riedel devices, by maker, model or name."""
+    """Comms View: Clear-Com / HME, RTS / Telex, Riedel, Green-GO and Pliant devices, by maker,
+    model or name."""
 
     def test_intercom_makers(self):
         for d in ({"manufacturer": "Clear-Com"}, {"manufacturer": "Clear Com", "name": "x"},
                   {"model": "HME DX410"}, {"manufacturer": "Riedel"},
                   {"name": "RTS-KP-5032"}, {"manufacturer": "Telex"},
                   {"manufacturer": "Bosch (RTS, EV, Dynacord)", "model": "OMNEO ODIN"},
-                  {"manufacturer": "Bosch", "model": "KP-5032"}):
+                  {"manufacturer": "Bosch", "model": "KP-5032"},
+                  {"manufacturer": "Green-GO"}, {"manufacturer": "Pliant Technologies"},
+                  {"name": "x", "comms": {"system": "bolero"}}):
             self.assertTrue(topology.comms_device(d), d)
 
     def test_not_intercom(self):
         for d in ({"manufacturer": "Bosch", "model": "Dynacord IPX 10:8"},
                   {"manufacturer": "Bosch", "name": "EV amp rack"},
-                  {"manufacturer": "Green-GO"}, {"name": "PARTS-PC"}, {"name": "HMEX"},
+                  {"name": "PARTS-PC"}, {"name": "HMEX"},
+                  {"name": "DSP", "comms": {"system": "aes70"}},
                   {"manufacturer": "Powersoft", "name": "AMP-1"}):
             self.assertFalse(topology.comms_device(d), d)
 

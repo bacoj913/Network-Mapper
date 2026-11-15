@@ -23,8 +23,8 @@ import socket
 import sys
 import time
 
-from . import (arc, avb, cable, catalog, gear, hosts, logins, mdns, names as naming, netif,
-               ptp, roles, snmp, unica, usm)
+from . import (arc, avb, cable, catalog, comms, gear, hosts, logins, mdns, names as naming,
+               netif, ptp, roles, snmp, unica, usm)
 
 GIGABIT = 1000  # Mb/s: Dante requires gigabit links between switches
 UNICAST_FANOUT_WARNING = 4  # unicast flows from one transmitter before multicast is suggested
@@ -1625,9 +1625,7 @@ def build(raw):
         del sw["_raw"]
         sw["gptp_grandmaster"] = any(g["is_switch"] and g["mac"] == sw["mac"] for g in gptp)
     subnets = _card_subnets(raw, devices)
-    order = {"error": 0, "warning": 1, "info": 2}
-    issues.sort(key=lambda i: order.get(i["severity"], 3))
-    return {
+    model = {
         "subnets": subnets,
         "generated": raw.get("finished", time.time()),
         "interface": raw.get("interface"),
@@ -1638,6 +1636,12 @@ def build(raw):
         "clock": {"leaders": leaders, "error": clock.get("error"), "gptp": gptp},
         "issues": issues,
     }
+    # Intercom systems: their readings on their devices, and their problems (comms.py).
+    comms.attach(model, raw, lambda severity, text, **refs: _issue(issues, severity, text,
+                                                                   **refs))
+    order = {"error": 0, "warning": 1, "info": 2}
+    issues.sort(key=lambda i: order.get(i["severity"], 3))
+    return model
 
 
 VIRTUAL_PORT = re.compile(r"(?i)^\s*(vlan|cpu|loopback|tunnel|management|mgmt)\b")
@@ -1741,14 +1745,19 @@ def port_mode(port):
 
 
 # Comms View: intercom devices by their maker, model or name: Clear-Com (and HME), RTS (and
-# Telex) and Riedel. RTS is a Bosch brand, so a Bosch device counts only as an RTS product (Bosch
-# also makes Electro-Voice and Dynacord loudspeakers and amplifiers).
-COMMS_MAKERS = re.compile(r"clear[- ]?com|\bhme\b|\brts\b|telex|riedel", re.I)
+# Telex), Riedel, Green-GO and Pliant. RTS is a Bosch brand, so a Bosch device counts only as an
+# RTS product (Bosch also makes Electro-Voice and Dynacord loudspeakers and amplifiers).
+COMMS_MAKERS = re.compile(r"clear[- ]?com|\bhme\b|\brts\b|telex|riedel|green-?go|pliant|"
+                          r"crewcom", re.I)
 RTS_PRODUCTS = re.compile(r"\b(omneo|odin|roameo|d?kp[- ]?\d+|keypanel|ads ?\d*)\b", re.I)
 
 
 def comms_device(device):
-    """True for an intercom device: Clear-Com / HME, RTS / Telex or Riedel."""
+    """True for an intercom device: Clear-Com / HME, RTS / Telex, Riedel, Green-GO or Pliant (or
+    one read as an intercom device, see comms.py)."""
+    if (device.get("comms") or {}).get("system") in ("ccm", "eipa", "rrcs", "bolero",
+                                                     "greengo", "pliant"):
+        return True
     fields = ("manufacturer", "model", "name", "original_name", "descr", "subtitle")
     text = " ".join(str(device.get(k) or "") for k in fields)
     if COMMS_MAKERS.search(text):

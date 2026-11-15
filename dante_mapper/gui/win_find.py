@@ -47,7 +47,7 @@ class FindMixin:
             self._search_changed(self.search_field.text())
 
     def _search_changed(self, text):
-        """The search field: on the map (and Switches), it finds devices; in a table, it
+        """The search field: on the map (and Config), it finds devices; in a table, it
         filters the rows."""
         page = PAGES[self.tabs.currentIndex()]
         self.devices_proxy.setFilterFixedString(text if page == "Devices" else "")
@@ -138,8 +138,8 @@ class FindMixin:
             return
         self.find_at = (self.find_at + delta) % len(self.find_matches)
         self.search_count.setText("%d of %d" % (self.find_at + 1, len(self.find_matches)))
-        # On the Switches page, find without leaving the page; elsewhere, on the map. (By name:
+        # On the Config page, find without leaving the page; elsewhere, on the map. (By name:
         # the pages' order has changed before.)
-        if self.tabs.currentIndex() != PAGES.index("Switches"):
+        if self.tabs.currentIndex() != PAGES.index("Config"):
             self.tabs.setCurrentWidget(self.view)
         self.select("device", self.find_matches[self.find_at], center=True)

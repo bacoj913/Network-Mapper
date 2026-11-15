@@ -8,6 +8,7 @@ from PySide6.QtWidgets import QAbstractItemView, QApplication, QMenu
 
 from .. import roles, topology
 
+from . import switches
 from .winbase import _main_ip, KIND_NAMES, natural_key
 
 
@@ -103,6 +104,8 @@ class MenusMixin:
         if self.offline_mode:
             menu.addSeparator()
             menu.addAction("Remove from Design", lambda: self.remove_virtual(device_id))
+        if switches.config_has(self.model, device_id):
+            menu.addAction("Show Config", lambda: self.show_switch(device_id))
         if d["attachments"]:
             menu.addAction("Show Switch Port", lambda: self.show_switch(
                 topology.primary_attachment(d)["switch"],

@@ -42,6 +42,9 @@ DEFAULTS = {
     # switch login ({"user", "password"}), the company profile's switch logins, then the
     # factory login.
     "switch_cli": True, "switch_telnet": False, "switch_login": {}, "switch_cli_logins": [],
+    # Intercom systems (comms.py): read them after each scan and between scans; the RRCS
+    # gateways of Riedel Artist ("10.0.0.5, 10.0.0.6:8193"); Green-GO's OSC script port.
+    "comms": True, "rrcs_servers": "", "greengo_port": 8000,
 }
 
 
@@ -88,7 +91,9 @@ def args_from(options):
         prune_missing=bool(o.get("prune_missing")),
         reread_audio=bool(o.get("reread_audio")),
         link_delay=bool(o.get("link_delay")),
-        switch_cli=switch_cli(o))
+        switch_cli=switch_cli(o),
+        no_comms=not o.get("comms", True), rrcs=o.get("rrcs_servers") or "",
+        greengo_port=int(o.get("greengo_port") or 8000))
 
 
 def switch_cli(options):

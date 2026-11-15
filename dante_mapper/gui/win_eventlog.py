@@ -170,7 +170,7 @@ class EventLogMixin:
             QMessageBox.warning(self, APP_NAME, "Could not save %s:\n%s" % (path, err))
 
     def show_switch(self, switch_id, port=None):
-        """The Switches page, on this switch's ports and VLANs (and on one port, selected in
+        """The Config page, on this switch's ports and VLANs (and on one port, selected in
         the table and on the front panel view)."""
         self.tabs.setCurrentWidget(self.switches_page)  # (first: it fills the page)
         self.switches_page.show_switch(switch_id)

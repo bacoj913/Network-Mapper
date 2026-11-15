@@ -1,0 +1,327 @@
+"""Intercom systems: which devices they are, how each is read, and what to report about them.
+
+    System                         Read with                      Shown
+    Clear-Com FreeSpeak II base,   CCM (ccm.py): HTTP, no login    beltpacks, transceivers,
+      HelixNet, LQ, Arcadia                                         channels, roles, ports
+    Clear-Com FreeSpeak II on an   (none: configured in EHX only)   what the map knows
+      Eclipse frame (E-IPA)
+    Riedel Artist (and Bolero in   RRCS (rrcs.py), on the gateway   ports, conferences
+      integrated mode)               addresses set in Settings
+    Riedel Bolero, standalone      Bonjour (its web page), SAP      antennas, AES67 streams,
+                                     (its AES67 streams), PTP        web page
+    RTS ODIN and OMNEO devices,     AES70 (aes70.py), on the port    model, serial number,
+      any AES70 device               announced as _oca._tcp          firmware, state
+    Green-GO                       OSC (greengo.py), with Green-    channels: talk, call, cue,
+                                     GO's OSC remote script loaded   listen, levels
+    Pliant CrewCom                 (none: no network interface)     what the map knows
+
+Everything is read only. The results go into the raw scan as raw["comms"] ({ip: result}) and
+raw["sap"] (the AES67 streams heard); topology.build() attaches each result to its device
+and adds the issues below."""
+
+import concurrent.futures
+import re
+import socket
+import struct
+import time
+
+from . import aes70, ccm, greengo, rrcs
+
+LOW_BATTERY = 20  # percent: a beltpack below it is reported
+WEAK_LINK = 30  # link quality (percent) below which a beltpack's radio link is reported
+SAP_SECONDS = 32  # SAP announcements repeat every 30 s
+
+NAMES = {"ccm": "Clear-Com CCM", "eipa": "Clear-Com FreeSpeak II (Eclipse)",
+         "rrcs": "Riedel Artist (RRCS)", "bolero": "Riedel Bolero", "aes70": "OMNEO (AES70)",
+         "greengo": "Green-GO", "pliant": "Pliant CrewCom"}
+# What cannot be read, and why: shown in the Config tab.
+UNREADABLE = {
+    "eipa": "FreeSpeak II on an Eclipse frame is configured in EHX only: it has no network "
+            "interface to read beltpacks from. The frame and its transceivers are on the map.",
+    "pliant": "Pliant CrewCom has no network interface to read: it is configured with "
+              "CrewWare over USB. The control unit is on the map.",
+}
+
+
+def _text(device):
+    return " ".join(str(device.get(k) or "") for k in (
+        "manufacturer", "model", "name", "original_name", "host", "descr", "subtitle"))
+
+
+def classify(device, mdns_host=None):
+    """The intercom system a map device belongs to (a key of NAMES), or None."""
+    text = _text(device)
+    names = " ".join((mdns_host or {}).get("names") or [])
+    services = set(device.get("services") or []) | set((mdns_host or {}).get("services") or [])
+    if re.search(r"bolero", text + " " + names, re.I):
+        return "bolero"
+    if re.search(r"green-?go|\bggo\b", text, re.I):
+        return "greengo"
+    if re.search(r"pliant|crewcom", text, re.I):
+        return "pliant"
+    if re.search(r"clear[- ]?com|\bhme\b", text, re.I):
+        if re.search(r"e-?ipa|eclipse", text, re.I):
+            return "eipa"
+        return "ccm"
+    if "_oca" in services:
+        return "aes70"
+    if re.search(r"\brts\b|telex|omneo|\bodin\b", text, re.I):
+        return "aes70"
+    if re.search(r"riedel|\bartist\b", text, re.I):
+        return "rrcs"
+    return None
+
+
+def candidates(model, raw):
+    """[(ip, system, device id)] of the map's intercom devices."""
+    hosts = {}
+    for h in (raw.get("mdns_hosts") or {}).values():
+        for ip in h.get("ips") or []:
+            hosts[ip] = h
+    out = []
+    for d in model.get("devices") or []:
+        ip = (d.get("ips") or [None])[0]
+        if not ip:
+            continue
+        system = classify(d, hosts.get(ip))
+        if system:
+            out.append((ip, system, d["id"]))
+    return out
+
+
+def rrcs_servers(text_or_list):
+    """RRCS gateways from the setting: "10.0.0.5, 10.0.0.6:8193" -> [(host, port)]."""
+    items = text_or_list if isinstance(text_or_list, (list, tuple)) else \
+        re.split(r"[\s,;]+", text_or_list or "")
+    out = []
+    for item in items:
+        host, _, port = str(item).strip().partition(":")
+        if host:
+            out.append((host, int(port) if port.isdigit() else rrcs.PORT))
+    return out
+
+
+def read_one(ip, system, raw, greengo_port=greengo.PORT, timeout=3.0):
+    """Read one intercom device: its result (with "system"), or {"system", "error"}."""
+    try:
+        if system == "ccm":
+            return ccm.read(ip, timeout=timeout)
+        if system == "aes70":
+            port = _oca_port(raw, ip)
+            if not port:
+                return {"system": "aes70", "error": "no AES70 port announced (_oca._tcp)"}
+            return aes70.read(ip, port, timeout=timeout)
+        if system == "greengo":
+            return greengo.read(ip, greengo_port, timeout=timeout)
+        if system == "rrcs":
+            host, _, port = ip.partition(":")
+            return rrcs.read(host, int(port) if port else rrcs.PORT, timeout=timeout)
+        if system == "bolero":
+            return {"system": "bolero", "web": "http://%s/" % ip}
+        return {"system": system}  # identified only (UNREADABLE says why)
+    except (ccm.CcmError, aes70.Aes70Error, greengo.GreenGoError, rrcs.RrcsError,
+            OSError) as err:
+        return {"system": system, "error": str(err)}
+
+
+def _oca_port(raw, ip):
+    for h in (raw.get("mdns_hosts") or {}).values():
+        if ip in (h.get("ips") or []):
+            port = (h.get("ports") or {}).get("_oca")
+            if port:
+                return port
+    return None
+
+
+def read_all(model, raw, servers=(), greengo_port=greengo.PORT, timeout=3.0, read=None,
+             workers=8):
+    """Read every intercom device on the map, and the RRCS gateways set in Settings:
+    {ip: result}. `read(ip, system)`: for tests."""
+    read = read or (lambda ip, system: read_one(ip, system, raw, greengo_port, timeout))
+    jobs = {ip: system for ip, system, _ in candidates(model, raw)}
+    for host, port in servers:
+        jobs[host if port == rrcs.PORT else "%s:%d" % (host, port)] = "rrcs"
+    # A Riedel device found on the map is read over RRCS only when it is a gateway in Settings.
+    jobs = {ip: s for ip, s in jobs.items() if s != "rrcs" or ip in
+            {h if p == rrcs.PORT else "%s:%d" % (h, p) for h, p in servers}}
+    if not jobs:
+        return {}
+    with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
+        futures = {ip: pool.submit(read, ip, system) for ip, system in jobs.items()}
+    return {ip: f.result() for ip, f in futures.items()}
+
+
+def listen_sap(duration=SAP_SECONDS, interface_ip=None, sock=None):
+    """AES67 streams announced over SAP (239.255.255.255:9875) while listening:
+    {origin ip: [{"name", "multicast", "port", "rate", "channels", "ptp_clock", "domain"}]}."""
+    from .bridge import aes67
+    own = sock is None
+    if own:
+        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_UDP)
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        if hasattr(socket, "SO_REUSEPORT"):
+            try:
+                sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEPORT, 1)
+            except OSError:
+                pass
+        sock.bind(("", aes67.SAP_PORT))
+        group = socket.inet_aton(aes67.SAP_ADDRESS)
+        local = socket.inet_aton(interface_ip or "0.0.0.0")
+        sock.setsockopt(socket.IPPROTO_IP, socket.IP_ADD_MEMBERSHIP,
+                        struct.pack("4s4s", group, local))
+    streams = {}
+    deadline = time.monotonic() + duration
+    try:
+        sock.settimeout(0.5)
+        while time.monotonic() < deadline:
+            try:
+                packet, _ = sock.recvfrom(4096)
+            except (socket.timeout, ConnectionResetError):
+                continue
+            sap = aes67.parse_sap(packet)
+            if not sap or sap["delete"] or "sdp" not in sap["type"]:
+                continue
+            sdp = aes67.parse_sdp(sap["sdp"])
+            entry = {k: sdp.get(k) for k in ("name", "multicast", "port", "rate", "channels",
+                                             "ptp_clock", "domain")}
+            found = streams.setdefault(sdp.get("origin") or sap["origin"], [])
+            if entry not in found:
+                found.append(entry)
+    finally:
+        if own:
+            sock.close()
+    return streams
+
+
+# --- the map -----------------------------------------------------------------------------
+
+def attach(model, raw, issue):
+    """Attach the intercom results to the map's devices (device["comms"]), list them in
+    model["comms"], and report their problems with `issue(severity, text, **refs)`."""
+    results = raw.get("comms") or {}
+    sap = raw.get("sap") or {}
+    hosts = {}
+    for h in (raw.get("mdns_hosts") or {}).values():
+        for ip in h.get("ips") or []:
+            hosts[ip] = h
+    by_ip = {ip: d for d in model["devices"] for ip in d.get("ips") or []}
+    entries = []
+    for d in model["devices"]:
+        ip = (d.get("ips") or [None])[0]
+        system = classify(d, hosts.get(ip)) if ip else None
+        result = results.get(ip) if ip else None
+        if result:
+            system = result.get("system") or system
+        if not system:
+            continue
+        info = dict(result or {"system": system})
+        if system == "bolero":
+            info.setdefault("web", "http://%s/" % ip)
+            info["streams"] = sap.get(ip, [])
+        if system in UNREADABLE:
+            info["note"] = UNREADABLE[system]
+        elif system == "rrcs" and not result:
+            info["note"] = ("Artist is read through its RRCS gateway: add the gateway's "
+                            "address in Settings → Scan → RRCS Gateways.")
+        d["comms"] = info
+        entries.append({"device": d["id"], "ip": ip, "name": d["name"], "system": system,
+                        "title": NAMES.get(system, system)})
+    for key, result in results.items():  # RRCS gateways not otherwise on the map
+        host = key.partition(":")[0]
+        if host in by_ip and by_ip[host].get("comms"):
+            continue
+        if host in by_ip:
+            by_ip[host]["comms"] = result
+            entries.append({"device": by_ip[host]["id"], "ip": key, "name": by_ip[host]["name"],
+                            "system": result.get("system"),
+                            "title": NAMES.get(result.get("system"), "")})
+        elif result.get("system") == "rrcs":
+            entries.append({"device": None, "ip": key, "name": "RRCS %s" % key,
+                            "system": "rrcs", "title": NAMES["rrcs"], "data": result})
+    model["comms"] = sorted(entries, key=lambda e: (e["title"], e["name"].lower()))
+    for e in model["comms"]:
+        data = e.get("data") or by_ip.get(e["ip"].partition(":")[0], {}).get("comms") or {}
+        for severity, text in problems(e["name"], data):
+            issue(severity, text, **({"device": e["device"]} if e["device"] else {}))
+    _bolero_clock(model, issue)
+
+
+def problems(name, data):
+    """[(severity, text)] about one intercom device's reading."""
+    out = []
+    system = data.get("system")
+    if data.get("error") and system not in ("bolero",):
+        out.append(("info", "%s (%s): not read: %s" % (
+            name, NAMES.get(system, system), data["error"])))
+        return out
+    if system == "ccm":
+        for b in data.get("beltpacks") or []:
+            who = b.get("label") or "Beltpack"
+            if b.get("role"):
+                who += " (%s)" % b["role"]
+            if b.get("online") and isinstance(b.get("battery"), (int, float)) and \
+                    b["battery"] < LOW_BATTERY:
+                out.append(("warning", "%s: %s battery %d%%" % (name, who, b["battery"])))
+            if b.get("online") and isinstance(b.get("link"), (int, float)) and \
+                    b["link"] < WEAK_LINK:
+                out.append(("warning", "%s: %s weak radio link (%d%%)" % (name, who, b["link"])))
+        for t in data.get("transceivers") or []:
+            if t.get("online") is False:
+                out.append(("warning", "%s: transceiver %s offline" % (
+                    name, t.get("label") or t.get("id"))))
+    elif system == "rrcs":
+        if data.get("connected") is False:
+            out.append(("error", "%s: the RRCS gateway is not connected to Artist" % name))
+    return out
+
+
+def _bolero_clock(model, issue):
+    """Bolero antennas carry AES67 (SMPTE 2110-30): they need a PTPv2 leader."""
+    antennas = [d for d in model["devices"] if (d.get("comms") or {}).get("system") == "bolero"]
+    leaders = (model.get("clock") or {}).get("leaders") or []
+    if antennas and not any(lead.get("version") == 2 for lead in leaders):
+        issue("warning", "Bolero: no PTPv2 clock leader heard (its antennas need one for "
+              "AES67): %s" % ", ".join(d["name"] for d in antennas[:4]),
+              device=antennas[0]["id"])
+
+
+# --- between scans ------------------------------------------------------------------------
+
+def changes(name, old, new):
+    """[(severity, text)] for the Log: what changed between two readings of one device."""
+    out = []
+    if (old or {}).get("system") != "ccm" or (new or {}).get("system") != "ccm":
+        if (old or {}).get("connected") is True and (new or {}).get("connected") is False:
+            out.append(("error", "%s: RRCS gateway lost Artist" % name))
+        return out
+    before = {b.get("id"): b for b in old.get("beltpacks") or []}
+    for b in new.get("beltpacks") or []:
+        was = before.get(b.get("id"))
+        who = b.get("label") or "Beltpack"
+        if b.get("role"):
+            who += " (%s)" % b["role"]
+        if was and was.get("online") and b.get("online") is False:
+            out.append(("warning", "%s: beltpack offline: %s" % (name, who)))
+        elif was and was.get("online") is False and b.get("online"):
+            out.append(("info", "%s: beltpack back online: %s" % (name, who)))
+        low_before = isinstance((was or {}).get("battery"), (int, float)) and \
+            was["battery"] < LOW_BATTERY
+        if b.get("online") and isinstance(b.get("battery"), (int, float)) and \
+                b["battery"] < LOW_BATTERY and not low_before:
+            out.append(("warning", "%s: low battery: %s %d%%" % (name, who, b["battery"])))
+        if was and was.get("role") and b.get("role") and was["role"] != b["role"]:
+            out.append(("info", "%s: %s now has role %s" % (name, b.get("label"), b["role"])))
+    before = {t.get("id"): t for t in old.get("transceivers") or []}
+    for t in new.get("transceivers") or []:
+        was = before.get(t.get("id"))
+        if was and was.get("online") and t.get("online") is False:
+            out.append(("warning", "%s: transceiver offline: %s" % (name, t.get("label"))))
+        elif was and was.get("online") is False and t.get("online"):
+            out.append(("info", "%s: transceiver back online: %s" % (name, t.get("label"))))
+    return out
+
+
+def live(result):
+    """Whether a device is read again between scans (its live state changes): CCM stations,
+    RRCS gateways and Green-GO devices that answered."""
+    return result.get("system") in ("ccm", "rrcs", "greengo") and not result.get("error")

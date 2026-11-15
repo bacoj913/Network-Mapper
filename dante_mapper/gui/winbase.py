@@ -16,11 +16,12 @@ from . import icons, switches, theme
 APP_NAME = "Network Mapper"
 # The pages, in the order of the toolbar's segmented control (and Ctrl/⌘+1 to 7). These names
 # are also keys (workspaces, the search field's placeholders): change them everywhere at once.
-PAGES = ("Network", "Devices", "Flows", "Connections", "Clock", "Switches", "Log")
+PAGES = ("Network", "Devices", "Flows", "Connections", "Clock", "Config", "Log")
+RENAMED_PAGES = {"Switches": "Config"}  # (saved workspaces and settings use the old names)
 # The search field's placeholder on each page: on the map it finds, in a table it filters.
 PLACEHOLDERS = {"Network": "Find a device", "Devices": "Filter devices", "Flows": "Filter flows",
                 "Connections": "Filter devices", "Clock": "Filter devices",
-                "Switches": "Find a device", "Log": "Filter the Log"}
+                "Config": "Find a device", "Log": "Filter the Log"}
 HELP_URL = "https://github.com/bacoj913/Network-Mapper"
 # A device's kind as shown to the user, in Title Case (the Type column, the sidebar's
 # categories), when it has no role of its own.
@@ -197,7 +198,7 @@ DEVICE_COLUMN_TIPS = {
 # The pages rebuilt from each new map when they are shown (the map is always drawn).
 # (Connections is always rebuilt: it is quick, and drawing the window while it has never been
 # built crashes PySide.)
-TABLE_PAGES = {"Devices", "Flows", "Switches", "Clock"}
+TABLE_PAGES = {"Devices", "Flows", "Config", "Clock"}
 REREAD_DELAY = 1.5  # seconds: after a change to a device, before it is read again
 POWER_CHECK_SECONDS = 15  # Turn On / Standby: how long to wait for the amplifier to change
 KNOWN_NAMES = 2000  # the device names remembered by MAC, for devices found later unnamed
@@ -210,7 +211,8 @@ STATE_VERSION = 2  # of the saved window layout
 # The views: the toolbar's View pop-up menu and the View menu (key: title, tooltip).
 VIEWS = {"audio": ("Audio View", "The ordinary map: every device on its switch port"),
          "pa": ("PA View", "The map laid out as a PA seen from FOH, in the color code"),
-         "comms": ("Comms View", "Intercom devices: Clear-Com / HME, RTS / Telex, Riedel")}
+         "comms": ("Comms View", "Intercom devices: Clear-Com / HME, RTS / Telex, Riedel, "
+                   "Green-GO, Pliant")}
 WORKSPACES = {
     "Default": {"status": True, "details": True, "page": "Network"},
     "Map Only": {"status": False, "details": False, "page": "Network"},
