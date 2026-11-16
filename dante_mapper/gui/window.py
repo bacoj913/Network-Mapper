@@ -42,7 +42,7 @@ from .. import (__version__, bugreport, colorcode, comms, company, engine, event
 from . import (bridgewindow, clockpage, connections, errorswindow, icons, logpage, mapview,
                keydialog, offlinedialogs, routing, settingsdialog, sidebar, switches, theme,
                tablefit, toolswindow)
-from .switches import paint_vlan
+from .switches import OWN_COLOR_ROLE, paint_vlan
 from .settingsdialog import SettingsDialog
 from .widgets import Blinker, empty_model, issue_lines
 
@@ -2235,10 +2235,14 @@ class MainWindow(QMainWindow):
             error = color == theme.STATUS["error"]
             dim = QColor(color)
             dim.setAlpha(255 if on or error else 60)
-            tint = QColor(color)
-            tint.setAlpha((90 if on else 20) if error else 0)
             row[1].setIcon(dot_icon(dim))
+            if not error:
+                continue  # (a warning: only its Status light, never the row's colors)
+            tint = QColor(color)
+            tint.setAlpha(90 if on else 20)
             for item in row:
+                if item.data(OWN_COLOR_ROLE):
+                    continue  # a cell with its own color (VLAN Label) keeps it
                 item.setBackground(QBrush(tint))
 
     def _fill_flows(self):
@@ -4553,7 +4557,19 @@ class MainWindow(QMainWindow):
         command itself. Copy with a device selected and no text field focused: the device's
         name, IP addresses and MAC addresses."""
         widget = QApplication.focusWidget()
-        if widget is not None and hasattr(widget, command) and \
+        # (On a Mac the menu's shortcut comes first, before the widget sees the key: every
+        # widget that holds text is handled here.) A number box or editable pop-up menu: its
+        # text field.
+        if widget is not None and not hasattr(widget, command) and \
+                callable(getattr(widget, "lineEdit", None)) and widget.lineEdit() is not None:
+            widget = widget.lineEdit()
+        if isinstance(widget, QLabel):  # selectable text (a note, a "Not read" line)
+            if command == "copy" and widget.hasSelectedText():
+                self._copy(widget.selectedText())
+            elif command == "selectAll" and \
+                    widget.textInteractionFlags() & Qt.TextSelectableByMouse:
+                widget.setSelection(0, len(widget.text()))
+        elif widget is not None and hasattr(widget, command) and \
                 not isinstance(widget, (QTableView, mapview.MapView)):
             getattr(widget, command)()
         elif command == "copy" and isinstance(widget, QTableView) and \

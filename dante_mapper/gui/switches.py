@@ -125,6 +125,10 @@ def vlan_list(vids):
     return ", ".join(str(a) if a == b else "%d-%d" % (a, b) for a, b in out)
 
 
+# A table cell with a color of its own (a VLAN's): a row that flashes leaves it as it is.
+OWN_COLOR_ROLE = Qt.UserRole + 12
+
+
 def paint_vlan(item, color):
     """A VLAN's label cell in its color (Settings → Switches → VLANs, or the company
     profile's), with readable text on it."""
@@ -132,6 +136,7 @@ def paint_vlan(item, color):
     if color and c.isValid():
         item.setBackground(c)
         item.setForeground(QColor("#ffffff" if c.lightness() < 140 else "#000000"))
+        item.setData(True, OWN_COLOR_ROLE)
 
 
 def vlan_color(switch, vid):
