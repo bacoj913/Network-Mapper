@@ -586,6 +586,37 @@ class VlanOverlayTest(unittest.TestCase):
 
 
 @unittest.skipUnless(HAVE_QT, "PySide6 not installed")
+class MenuRolesTest(unittest.TestCase):
+    """On a Mac, Qt moves an item named "Config…" or "Settings…" to the application menu as
+    Preferences: only Settings is Preferences, and no item is left to Qt's guess."""
+
+    def test_roles(self):
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PySide6.QtCore import QSettings
+        from PySide6.QtGui import QAction
+        from PySide6.QtWidgets import QApplication, QMenu
+        from dante_mapper.gui import window
+        QApplication.instance() or QApplication([])
+        QSettings.setDefaultFormat(QSettings.IniFormat)
+        with tempfile.TemporaryDirectory() as tmp:
+            QSettings.setPath(QSettings.IniFormat, QSettings.UserScope, tmp)
+            win = window.MainWindow({"demo": True})
+            bar = getattr(win, "shared_menu_bar", None) or win.menuBar()
+            roles = {"(menu) " + a.text(): a.menuRole() for a in bar.actions()}
+            for menu in bar.findChildren(QMenu):
+                menu.aboutToShow.emit()  # (items added as a menu opens)
+                for action in menu.actions():
+                    if action.text():
+                        roles[action.text().replace("&", "")] = action.menuRole()
+            self.assertEqual(roles["Config"], QAction.NoRole)  # (the page, in the View menu)
+            self.assertEqual(roles["Settings…"], QAction.PreferencesRole)
+            self.assertNotIn(QAction.TextHeuristicRole, roles.values())
+            preferences = [t for t, r in roles.items() if r == QAction.PreferencesRole]
+            self.assertEqual(preferences, ["Settings…"])
+            win.close()
+
+
+@unittest.skipUnless(HAVE_QT, "PySide6 not installed")
 class RefillWidthsTest(unittest.TestCase):
     """A table refilled with the same headings keeps its column widths at once (they do not
     flash to the default width until the next fit), the user's own widths included."""
