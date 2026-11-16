@@ -17,6 +17,7 @@ flows, and the issues.
 """
 
 import concurrent.futures
+import copy
 import ipaddress
 import re
 import socket
@@ -214,10 +215,11 @@ def pick_interfaces(interface=None):
     return [netif.Interface("default", ip)] if ip else []
 
 
-def _browse_all(interface, duration, log):
-    """mDNS on one interface: list every service type, then query all of them."""
+def _browse_all(interface, duration, log, cache=None):
+    """mDNS on one interface: list every service type, then query all of them. `cache`: the
+    RecordCache to fill (read while it fills, to show devices as they answer)."""
     ip = interface.ip if interface.name != "default" else None
-    cache = mdns.browse_cache(1.5, ip, [mdns.SERVICE_TYPES], log)
+    cache = mdns.browse_cache(1.5, ip, [mdns.SERVICE_TYPES], log, cache=cache)
     services = list(mdns.DANTE_SERVICES) + [
         t for t in cache.service_types()[:60] if t.lower() not in
         [d.lower() for d in mdns.DANTE_SERVICES]]
@@ -286,8 +288,10 @@ def scan(interface_ip=None, switches=(), duration=4.0, unica_user="powersoft",
          unica_password="powersoft", read_unica_state=True, find_avb=True, sweep=True,
          log=print, secondary=None, cable_test="off", write_community="private",
          device_logins=(), find_switches=True, read_community="public", link_delay=False,
-         snmp_v3=None, prune=False, switch_cli=None):
-    """Discover everything and return the raw results for build(). `device_logins`: logins for
+         snmp_v3=None, prune=False, switch_cli=None, progress=None):
+    """Discover everything and return the raw results for build(). `progress(raw)`: called
+    with the results so far as devices answer (at most twice a second), so that each device
+    is shown as soon as it is found, as Dante Controller does. `device_logins`: logins for
     particular devices (see logins.py), overriding the given defaults. `find_switches`: ask
     every address found whether it is a switch (SNMP), in addition to the `switches` named.
     `snmp_v3`: the default SNMPv3 user (see logins.v3_user). `prune`: the computer's ARP cache
@@ -340,7 +344,8 @@ def scan(interface_ip=None, switches=(), duration=4.0, unica_user="powersoft",
         log("Searching: mDNS, Dante heartbeats, PTP clocks, Unica amplifiers%s%s" % (
             ", Milan / AVB" if find_avb else "", ", every address" if sweep else ""))
         # Everything that only listens or sends a single query starts now, in parallel.
-        f_mdns = [pool.submit(_browse_all, i, duration, log) for i in ifaces]
+        filling = [mdns.RecordCache() for _ in ifaces]  # (read while they fill)
+        f_mdns = [pool.submit(_browse_all, i, duration, log, c) for i, c in zip(ifaces, filling)]
         f_ptp = pool.submit(ptp.listen, duration + 1.5, ips, log=log)
         f_beat = pool.submit(hosts.heartbeat, duration + 1.5, ips)
         f_unica = [pool.submit(unica.discover, min(duration, 3.0),
@@ -369,6 +374,33 @@ def scan(interface_ip=None, switches=(), duration=4.0, unica_user="powersoft",
                 device_logins, host, read_community, snmp_v3)
             f_switches[host] = pool.submit(_read_named, host, tries, log, cable_test, write)
 
+        def ready_switches():
+            out = []
+            for future in f_switches.values():
+                if future.done() and not future.exception():
+                    switch, credential = future.result()
+                    out.append(dict(switch, **logins.stored(credential)))
+            return out
+
+        def so_far(found):
+            if progress:
+                progress(dict(raw, devices=found, switches=ready_switches()))
+
+        # Until mDNS ends: each device as it answers (its mDNS name; its details follow).
+        shown = set()
+        while progress and not all(f.done() for f in f_mdns):
+            time.sleep(0.5)
+            found = {}
+            for cache in filling:
+                try:
+                    found.update(cache.devices())
+                except RuntimeError:  # (changed while read: next time)
+                    pass
+            found = {k: d for k, d in found.items()
+                     if not d["ips"] or not all(away(ip) for ip in d["ips"])}
+            if set(found) - shown:
+                shown |= set(found)
+                so_far(copy.deepcopy(found))
         caches = [f.result() for f in f_mdns]
         devices = {}
         mdns_hosts = {}
@@ -401,8 +433,14 @@ def scan(interface_ip=None, switches=(), duration=4.0, unica_user="powersoft",
             if device["ips"]:
                 port = device["services"].get("arc", {}).get("port", arc.ARC_PORT)
                 f_arc[key] = pool.submit(arc.ArcClient(device["ips"][0], port).read_all)
-        for key, future in f_arc.items():
+        last = time.monotonic()
+        for future in concurrent.futures.as_completed(list(f_arc.values())):
+            key = next(k for k, f in f_arc.items() if f is future)
             devices[key]["arc"] = future.result()
+            if progress and time.monotonic() - last >= 0.5:  # (its Dante name and details)
+                last = time.monotonic()
+                so_far(copy.deepcopy({k: d for k, d in devices.items()
+                                      if not d.get("heartbeat") or "arc" in d}))
         # A heartbeat-only address that does not answer Dante control is not a Dante device.
         for key in [k for k, d in devices.items()
                     if d.get("heartbeat") and "arc_name" not in d.get("arc", {})]:
@@ -450,6 +488,8 @@ def scan(interface_ip=None, switches=(), duration=4.0, unica_user="powersoft",
         if find_switches:
             _find_switches(raw, switches, device_logins, write_community, cable_test,
                            mdns_hosts, log, pool, read_community, snmp_v3, chosen)
+        if progress:
+            progress(dict(raw))  # (the switches: each device under its switch port)
         raw["clock"] = f_ptp.result()
         raw["gear"] = {}
         for future in f_gear:

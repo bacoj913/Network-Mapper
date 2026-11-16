@@ -878,6 +878,17 @@ class StateTest(unittest.TestCase):
             self.assertEqual(bool(state.model["comms"]), on)
             self.assertEqual(any("FS-II-BASE:" in i["text"] for i in state.model["issues"]), on)
 
+    def test_map_so_far(self):
+        """While a scan runs, the map so far (the devices found, no switches yet) is shown,
+        marked partial so that the Log does not compare it."""
+        from dante_mapper import engine
+        state = cli.State(engine.args_from({}))
+        state.say = lambda line: None
+        state._partial(dict(demo.raw(), switches=[]))
+        self.assertTrue(state.model["partial"])
+        self.assertEqual(state.model["switches"], [])
+        self.assertTrue(state.model["devices"])
+
     def test_off(self):
         state = state_for(demo.raw_for("comms"))
         state.args.no_comms = True

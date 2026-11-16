@@ -17,6 +17,7 @@ administrator password, it answers the application window over a private connect
 """
 
 import argparse
+import copy
 import json
 import os
 import sys
@@ -720,6 +721,18 @@ class State:
         except Exception as err:  # a background identify must not stop the server
             self.say("Identify: %s" % err)
 
+    def _partial(self, raw):
+        """The map so far, while a scan runs: each device shown as soon as it is found. Marked
+        "partial": the Log compares only finished maps."""
+        try:
+            model = topology.build(copy.deepcopy(dict(raw, dante_status=(
+                self.monitor.status_snapshot()))))
+        except Exception as err:  # (a map not yet complete: shown at the end instead)
+            self.say("  (map so far not shown: %s)" % err)
+            return
+        model["partial"] = True
+        self.model = model
+
     def scan(self):
         """Scan the network (or load the demo or a saved map) and build the map. Does nothing if a
         scan is already running; afterwards, monitors the network between scans."""
@@ -754,7 +767,8 @@ class State:
                     link_delay=bool(getattr(self.args, "link_delay", False)),
                     snmp_v3=getattr(self.args, "snmp_v3", None) or {},
                     prune=bool(getattr(self.args, "prune_missing", False)),
-                    switch_cli=getattr(self.args, "switch_cli", None))
+                    switch_cli=getattr(self.args, "switch_cli", None),
+                    progress=self._partial)
             if getattr(self.args, "no_comms", False):  # (a demo's intercom readings too)
                 raw.pop("comms", None)
                 raw.pop("sap", None)
