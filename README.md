@@ -246,19 +246,19 @@ application idle until a card is chosen in the status bar.
   or press F2. Your label is stored by the device's MAC address, so it persists across rescans
   and IP address changes. The device's own name remains visible in Details and Find; clearing
   the label restores it.
-- **Audio Devices Only** (toolbar, View menu, ⇧⌘A (macOS) / Ctrl+Shift+A (Windows)) shows only
+- **Audio Devices Only** (toolbar, Map menu, ⇧⌘A (macOS) / Ctrl+Shift+A (Windows)) shows only
   the audio devices and the network's own equipment (routers, access points, switches). It
   hides computers, printers, phones and other devices on the map, in Devices and in Find.
-- **Hide Unresolved Devices** (the tag button beside the map's zoom buttons, View menu, ⇧⌘U
+- **Hide Unresolved Devices** (the tag button beside the map's zoom buttons, Map menu, ⇧⌘U
   (macOS) / Ctrl+Shift+U (Windows), off by default) hides the devices that could not be named: those known only by their address or
   MAC, or by their manufacturer and address ("Netgear (10.0.0.9)"). Audio devices, network
   equipment and devices you have renamed are always shown.
-- **Comms View** (the toolbar's View pop-up menu, View menu, ⇧⌘C (macOS) / Ctrl+Shift+C
+- **Comms View** (the toolbar's View pop-up menu, Map menu, ⇧⌘C (macOS) / Ctrl+Shift+C
   (Windows)) shows only the intercom devices: Clear-Com and HME, RTS and Telex, Riedel,
   Green-GO and Pliant (by their maker, model or name; a Bosch device only as an RTS product such as OMNEO, ODIN, ROAMEO
   or a KP keypanel), with the switches and network equipment they are on. **Network View** is the
   ordinary map.
-- **PA View** (the toolbar's View pop-up menu, View menu, ⇧⌘P (macOS) / Ctrl+Shift+P
+- **PA View** (the toolbar's View pop-up menu, Map menu, ⇧⌘P (macOS) / Ctrl+Shift+P
   (Windows): it switches between PA View and Network View) lays the map out as a
   PA seen from FOH, in the AV industry color code. FOH or the drive rack is at the top, stage
   right on the left and stage left on the right. An amp rack fed across the stage sits beside
@@ -280,7 +280,7 @@ application idle until a card is chosen in the status bar.
   Manager…**, or `python -m dante_mapper.profilemanager`) and locks it with a vendor key, so
   that the file reveals nothing and opens only with the key (AES-256-GCM). **File → Import
   Company Profile…** asks for the key once; the profile and key are then kept in that
-  computer's settings. **View → Use Company Profile** turns it off and on without forgetting
+  computer's settings. **File → Use Company Profile** turns it off and on without forgetting
   it. Its passwords are not shown in Settings or written to maps, exports or the Log. See
   [docs/company-profiles.md](docs/company-profiles.md).
 - **Tables sort naturally**: numbers are sorted as numbers, so IP addresses, ports and names
@@ -564,7 +564,7 @@ Appearance**.
 ### Navigation
 
 - **Zoom to Fit**: use the four-corners button at the top right of the map (beside − and +),
-  the View menu, or ⌘0 (macOS) / Ctrl+0 (Windows).
+  the Map menu, or ⌘0 (macOS) / Ctrl+0 (Windows).
 - **Zoom**: pinch on a trackpad, or use ⌘ + scroll (macOS) / Ctrl + scroll (Windows); the map
   zooms around the pointer. You can also press **−** / **+**.
 - **Pan**: drag the map, scroll (with two fingers on a trackpad; Shift + scroll to move
@@ -606,13 +606,13 @@ rounded; for square corners, turn off **Settings → Map → Rounded line corner
 
 - The positions are stored, and remain after a rescan or restart.
 - To return a single switch to its original position, right-click it and choose **Reset
-  Position**. To return all of them, choose **View → Reset Switch Positions**, or right-click
+  Position**. To return all of them, choose **Map → Reset Switch Positions**, or right-click
   the map background.
 - Dragging a device (rather than a switch) still places it under a switch, as described above.
 
 ### Map Overlays
 
-Open **View → Map Overlays**. Each overlay is turned on and off independently, and its state is
+Open **Map → Map Overlays**. Each overlay is turned on and off independently, and its state is
 retained.
 
 - **Switch Ports** (off by default): each device's port on its row ("Port 5"), in amber when
@@ -1479,5 +1479,5 @@ the switch has a cable tester (Netgear M4250, M4300 and other FASTPATH switches)
 link are tested only with **All ports**.
 
 **No speeds on the map**: speeds come only from managed switches (see
-[Why speeds need switches](#why-speeds-need-switches)), and Traffic must be turned on in **View →
+[Why speeds need switches](#why-speeds-need-switches)), and Traffic must be turned on in **Map →
 Map Overlays**.

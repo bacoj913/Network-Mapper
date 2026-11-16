@@ -719,6 +719,36 @@ class PaSystemLayoutTest(unittest.TestCase):
         self.assertIs(lay.row_hub["%s@%s" % (amp["id"], sec)].id, sec)
 
 
+class DeviceSettingsLateResultTest(unittest.TestCase):
+    """A result that arrives after Device Settings closed: no crash ("Signal source has been
+    deleted"), and a change's result still reaches the Log."""
+
+    def test_after_close(self):
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PySide6.QtCore import QCoreApplication, QEvent, QObject
+        from PySide6.QtWidgets import QApplication
+        QApplication.instance() or QApplication([])
+        from dante_mapper.gui.devicesettings import DeviceSettingsDialog
+
+        class Window(QObject):
+            def __init__(self):
+                super().__init__()
+                self.logged = []
+
+            def device_settings_logged(self, severity, message):
+                self.logged.append((severity, message))
+        window = Window()
+        model = topology.build(demo.raw())
+        device = dict(next(d for d in model["devices"] if d["name"] == "AMP-FILL"), ips=[])
+        dialog = DeviceSettingsDialog(window, device)
+        results = dialog.results
+        dialog.deleteLater()
+        QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+        results.read_done.emit({"sample_rate": 48000})  # (it raised before)
+        results.done.emit("info", "Sent: latency 1 ms")
+        self.assertEqual(window.logged, [("info", "Sent: latency 1 ms")])
+
+
 class PortTagsTest(unittest.TestCase):
     """TRUNK and LAG tags: a device on a trunk or LAG port, and Settings → Map → Ports."""
 
