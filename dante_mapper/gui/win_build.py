@@ -672,6 +672,9 @@ class BuildMixin:
                 for key, (title, tip) in VIEWS.items():
                     self.view_box.addItem(title, key)
                     self.view_box.setItemData(self.view_box.count() - 1, tip, Qt.ToolTipRole)
+                # Wide enough for its longest view's name (the toolbar must not squeeze it).
+                self.view_box.setSizeAdjustPolicy(QComboBox.AdjustToContents)
+                self.view_box.setMinimumContentsLength(max(len(t) for t, _ in VIEWS.values()))
                 self.view_box.setCurrentIndex(self.view_box.findData(self.view_mode))
                 self.view_box.activated.connect(
                     lambda i: self.set_view(self.view_box.itemData(i)))
