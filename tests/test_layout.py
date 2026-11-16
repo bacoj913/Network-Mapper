@@ -420,6 +420,33 @@ class FlowsDoubleClickTest(unittest.TestCase):
         self.assertEqual(opened, [view.routing.rows[0][0], view.routing.cols[0][0]])
 
 
+class PortGroupTest(unittest.TestCase):
+    """Devices on one switch port: under a header row ("Port 7 · 2 devices"), indented; a
+    closed group shows only its header row."""
+
+    def test_group(self):
+        model = topology.build(demo.raw())
+        lay = layout.build(model)
+        hub = next(h for h in lay.hubs if sum(1 for d, p in h.devices if p) >= 2)
+        (one, port), (two, _) = [(d, p) for d, p in hub.devices if p][:2]
+        a = next(a for a in two["attachments"] if a["switch"] == hub.id)
+        b = next(a for a in one["attachments"] if a["switch"] == hub.id)
+        a["if"], a["port"] = b["if"], b.get("port")
+        lay = layout.build(model)
+        header = [i for i in lay.rows if "#group:" in i]
+        self.assertEqual(len(header), 1)
+        self.assertTrue({one["id"], two["id"]} <= lay.indented)
+        self.assertLess(lay.rows[header[0]].y, lay.rows[one["id"]].y)
+        h = next(h for h in lay.hubs if h.id == hub.id)
+        name = next(d["name"] for d, p in h.devices if d.get("group_header"))
+        self.assertTrue(name.endswith("· 2 devices"), name)
+        key = next(d["group_key"] for d, p in h.devices if d.get("group_header"))
+        lay = layout.build(dict(model, rows_closed=[key]))
+        self.assertNotIn(one["id"], lay.rows)
+        self.assertNotIn(two["id"], lay.rows)
+        self.assertEqual(len([i for i in lay.rows if "#group:" in i]), 1)
+
+
 @unittest.skipUnless(HAVE_QT, "PySide6 not installed")
 class FlowsDomainTest(unittest.TestCase):
     """Flows: Milan / AVB chosen on a network with none stays chosen (its empty note)."""

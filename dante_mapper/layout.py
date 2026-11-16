@@ -63,6 +63,19 @@ PA_SIDES = {"SR": 0, None: 1, "SL": 2}  # PA System, seen from FOH: stage right 
 HIDDEN_KINDS = ("other", "group", "self")
 
 
+def group_row_name(hub_id, key, members):
+    """The header row of devices on one switch port or with one MAC: "Port 7 · 3 devices"."""
+    first = members[0][0]
+    if key.startswith("port:"):
+        a = next((a for a in first.get("attachments") or [] if a.get("switch") == hub_id), {})
+        where = "Port %s" % (a.get("port") or key[5:]) if not str(
+            a.get("port") or "").lower().startswith(("port", "eth", "ge", "gi", "te"))\
+            else a["port"]
+    else:
+        where = key[4:]
+    return "%s · %d devices" % (where, len(members))
+
+
 def port_row_name(port):
     """A joined device's port, as its row under it on the map: "Dante · 192.168.1.5"."""
     where = (port.get("ips") or port.get("macs") or [""])[0]
@@ -115,6 +128,7 @@ class Hub:
         self.id = data["id"]
         self.cloud = cloud
         self.devices = []  # [(device, port key or None)]
+        self.indent = set()  # the ids of rows drawn indented (in a group under a header row)
         self.children = []
         self.child_rows = []
         self.parent = None
@@ -135,6 +149,7 @@ class Layout:
         self.rows = {}  # device id -> Rect of its row
         self.row_hub = {}  # device id -> Hub
         self.row_port = {}  # device id -> port key or None
+        self.indented = set()  # the rows in a group, under its header row
         self.lines = []  # {"kind": "link"|"rail", "points": [...], ...}
         self.labels = []  # {"text", "x", "y" (baseline), "max_width", ...}
         self.bounds = Rect(0, 0, 0, 0)
@@ -332,11 +347,44 @@ def build(model, show_other=True, aspect=TARGET_ASPECT, moved=None, pa=False, ta
     for hub in switches + list(clouds.values()):
         hub.devices.sort(key=lambda dp: (_port_sort(dp[1]) if dp[1] else 10 ** 9,
                                          natural_key(dp[0]["name"])))
+    closed = set(model.get("rows_closed") or ())
     for hub in switches + list(clouds.values()) + gear:
-        # A device with several network ports (joined): its ports in rows under it, when
-        # opened (its row's triangle).
+        # Devices on one switch port, or with one MAC address: under a header row ("Port 7 ·
+        # 3 devices"), which closes and opens them. A device with several network ports
+        # (joined): its ports in rows under it, when opened (its row's triangle).
         rows = []
+
+        def key(d, port):
+            if d.get("copy_of"):
+                return None  # (a device shown on a second switch too)
+            if port:
+                return "port:" + port
+            return "mac:" + d["macs"][0] if d.get("macs") else None
+        counts = {}
         for d, port in hub.devices:
+            k = key(d, port)
+            if k:
+                counts[k] = counts.get(k, 0) + 1
+        done = set()
+        ordered = []
+        for d, port in hub.devices:
+            k = key(d, port)
+            if k and counts[k] > 1:
+                if k in done:
+                    continue
+                done.add(k)
+                members = [(m, p) for m, p in hub.devices if key(m, p) == k]
+                group = "%s|%s" % (hub.id, k)
+                ordered.append(({"id": "%s#group:%s" % (hub.id, k), "group_header": True,
+                                 "group_key": group, "kind": "group", "count": len(members),
+                                 "name": group_row_name(hub.id, k, members), "ips": [],
+                                 "macs": [], "attachments": []}, None))
+                if group not in closed:
+                    ordered += members
+                    hub.indent |= {m["id"] for m, _ in members}
+            else:
+                ordered.append((d, port))
+        for d, port in ordered:
             rows.append((d, port))
             if d.get("ports") and d.get("copy_of", d["id"]) in opened:
                 for i, pt in enumerate(d["ports"]):
@@ -516,6 +564,7 @@ def build(model, show_other=True, aspect=TARGET_ASPECT, moved=None, pa=False, ta
         hub.head = Rect(node_x, y, NODE_W, HEAD_H)
         out.hubs.append(hub)
         row_y = y + HEAD_H
+        out.indented |= hub.indent
         for d, port in hub.devices:
             out.rows[d["id"]] = Rect(node_x, row_y, NODE_W, row_h(d))
             out.row_hub[d["id"]] = hub

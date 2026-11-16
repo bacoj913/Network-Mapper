@@ -319,6 +319,8 @@ class RowItem(QGraphicsItem):
         self.state = None  # None | "selected" | "related"
         self.hover = False
         self.ports_open = False  # its ports shown under it (a device with several)
+        self.indented = False  # in a group under a header row (one switch port or MAC)
+        self.closed = False  # a header row: its group closed
         self.severity = severity
         self.attachment = attachment
         self.traffic = None  # (down, up) bit/s, from the device's side (Map Overlays)
@@ -514,6 +516,18 @@ class RowItem(QGraphicsItem):
         else:
             p.fillRect(QRectF(r.x() + 6, r.y() + 5, 3, r.height() - 10),
                        c.get(d["kind"], c["dante"]))
+        if d.get("group_header") and lod >= ZOOMED_OUT:
+            # Devices on one switch port, or with one MAC: a triangle and "Port 7 · 3 devices".
+            f = QFont()
+            f.setPixelSize(12)
+            p.setFont(f)
+            p.setPen(c["muted"])
+            p.drawText(QRectF(r.x() + 14, r.y(), 12, r.height()), Qt.AlignCenter,
+                       "▸" if self.closed else "▾")
+            p.drawText(QRectF(r.x() + 14 + TRIANGLE_W, r.y(), r.width() - 36, r.height()),
+                       Qt.AlignVCenter, QFontMetrics(f).elidedText(
+                           d["name"], Qt.ElideRight, int(r.width() - 36)))
+            return
         if lod < ZOOMED_OUT:
             # Too small to read: a bar for the name, and the status light, which remains visible.
             bar = c["faint"] if d["kind"] in ("other", "group") else c["muted"]
@@ -640,7 +654,7 @@ class RowItem(QGraphicsItem):
             p.setFont(f)
             right -= cw + 8
         # Name; a device with several network ports: a triangle that shows them under it.
-        left = r.x() + 16
+        left = r.x() + 16 + (INDENT if self.indented else 0)
         if d.get("ports") and not d.get("port_row"):
             p.setPen(c["muted"])
             p.drawText(QRectF(left - 2, r.y(), 12, r.height()), Qt.AlignCenter,
@@ -706,6 +720,7 @@ def _tag_w(metrics, tag):
 
 
 TRIANGLE_W = 12  # the triangle before a name that shows the device's ports
+INDENT = 12  # a row in a group under a header row
 
 
 def _device_id(row):
@@ -825,6 +840,13 @@ class MapScene(QGraphicsScene):
                 row = RowItem(d, lay.rows[d["id"]], port, attachment, colors,
                               severity.get(d["id"]), issues.get(d["id"], ()))
                 row.ports_open = d.get("copy_of", d["id"]) in set(model.get("ports_open") or ())
+                row.indented = d["id"] in lay.indented
+                if d.get("group_header"):
+                    row.closed = d["group_key"] in set(model.get("rows_closed") or ())
+                    row.setToolTip("Click to close or open this group")
+                    self.addItem(row)
+                    self.copies[d["id"]] = row  # (not a device)
+                    continue
                 if pa is not None:
                     row.pa = amps.get(d.get("copy_of", d["id"]), {})
                 vlan = (attachment or {}).get("vlan")
@@ -1077,6 +1099,7 @@ class MapView(QGraphicsView):
     reshaped = Signal()  # the window's shape changed enough to lay the map out again
     deviceClicked = Signal(str)
     portsToggled = Signal(str)  # the triangle on a device with several ports: its id
+    groupToggled = Signal(str)  # a header row (devices on one port or MAC): its group key
     deviceAdded = Signal(str)  # Command- or Shift-click: added to or removed from the selection
     deviceMenu = Signal(str, QPoint)  # right-click on a device: its id and the position (on screen)
     hubMenu = Signal(str, QPoint)  # ... on a switch
@@ -1318,7 +1341,7 @@ class MapView(QGraphicsView):
         if event.button() == Qt.LeftButton:
             scene_pos = self.mapToScene(event.position().toPoint())
             for item in self.map.items(scene_pos):
-                if isinstance(item, RowItem):
+                if isinstance(item, RowItem) and not item.device.get("group_header"):
                     self._dragging = item
                     self.setDragMode(QGraphicsView.NoDrag)
                     break
@@ -1396,7 +1419,9 @@ class MapView(QGraphicsView):
         scene_pos = self.mapToScene(event.position().toPoint())
         for item in self.map.items(scene_pos):
             if isinstance(item, RowItem):
-                if item.device.get("ports") and not item.device.get("port_row") and \
+                if item.device.get("group_header"):
+                    self.groupToggled.emit(item.device["group_key"])
+                elif item.device.get("ports") and not item.device.get("port_row") and \
                         scene_pos.x() < item.rect.x() + 16 + TRIANGLE_W:
                     self.portsToggled.emit(_device_id(item))
                 elif event.modifiers() & (Qt.ControlModifier | Qt.ShiftModifier):

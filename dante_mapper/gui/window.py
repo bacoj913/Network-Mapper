@@ -510,6 +510,7 @@ class MainWindow(QMainWindow):
         self.view.deviceClicked.connect(lambda i: self.select("device", i))
         self.view.deviceAdded.connect(self.add_to_selection)
         self.view.portsToggled.connect(self.toggle_ports)
+        self.view.groupToggled.connect(self.toggle_group_rows)
         self.picked = []  # the devices selected together (Command-click), or empty
         self.view.hubClicked.connect(lambda i: self.select("hub", i))
         self.view.backgroundClicked.connect(self._clicked_off)
@@ -1685,7 +1686,8 @@ class MainWindow(QMainWindow):
         # The generation increases with each finished scan: a new map to show.
         if status.get("generation") != self.generation and status.get("model"):
             self.generation = status["generation"]
-            self.log_scan(status["model"], status.get("log") or [])
+            if not status["model"].get("partial"):  # (a map so far, mid-scan: not compared)
+                self.log_scan(status["model"], status.get("log") or [])
             self.set_model(status["model"])
             if self.pending_design is not None:  # back online from a design: compare
                 QTimer.singleShot(0, self._compare_design)
@@ -1973,7 +1975,8 @@ class MainWindow(QMainWindow):
             opened = set(self.ports_open())
             self.model = dict(self.model, ports_open=[
                 d["id"] for d in self.model["devices"]
-                if d.get("ports") and set(d.get("macs") or []) & opened])
+                if d.get("ports") and set(d.get("macs") or []) & opened],
+                rows_closed=self.rows_closed())
         ids = {d["id"] for d in self.model["devices"]} | \
             {s["id"] for s in self.model.get("switches", [])}
         live = [i for device, i in self.live_issues.items() if device in ids]
@@ -3351,6 +3354,23 @@ class MainWindow(QMainWindow):
         except ValueError:
             found = []
         return [str(m) for m in found] if isinstance(found, list) else []
+
+    def rows_closed(self):
+        """The map's closed groups (devices on one switch port or MAC): their keys."""
+        try:
+            found = json.loads(self.settings.value("rows_closed") or "[]")
+        except ValueError:
+            found = []
+        return [str(k) for k in found] if isinstance(found, list) else []
+
+    def toggle_group_rows(self, key):
+        """A header row on the map (devices on one switch port or MAC): close the group, or
+        open it."""
+        closed = self.rows_closed()
+        closed = [k for k in closed if k != key] if key in closed else closed + [key]
+        self.settings.setValue("rows_closed", json.dumps(closed))
+        if self.raw_model:
+            self.set_model(self.raw_model)
 
     def toggle_ports(self, device_id):
         """The triangle on a device with several network ports: show its ports under it on
