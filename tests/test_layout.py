@@ -586,6 +586,49 @@ class VlanOverlayTest(unittest.TestCase):
 
 
 @unittest.skipUnless(HAVE_QT, "PySide6 not installed")
+class FinishEditingTest(unittest.TestCase):
+    """Typing still in a table cell (Save or OK clicked without leaving it: on a Mac a button
+    takes no focus) is kept; a Profile Manager login with no device is reported, not dropped."""
+
+    def test_open_cell(self):
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PySide6.QtWidgets import (QApplication, QLineEdit, QTableWidget,
+                                       QTableWidgetItem, QVBoxLayout, QWidget)
+        from dante_mapper.gui.widgets import finish_editing
+        app = QApplication.instance() or QApplication([])
+        window = QWidget()
+        table = QTableWidget(1, 2)
+        QVBoxLayout(window).addWidget(table)
+        table.setItem(0, 0, QTableWidgetItem(""))
+        window.show()
+        window.activateWindow()
+        table.setCurrentCell(0, 0)
+        table.editItem(table.item(0, 0))
+        for _ in range(5):
+            app.processEvents()
+        editors = [e for e in table.findChildren(QLineEdit) if e.isVisible()]
+        if not editors:
+            self.skipTest("no cell editor on this platform")
+        editors[0].setText("STATION-1")
+        finish_editing(window)
+        self.assertEqual(table.item(0, 0).text(), "STATION-1")
+        window.close()
+
+    def test_login_without_device(self):
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from unittest import mock
+        from PySide6.QtWidgets import QApplication, QMessageBox
+        from dante_mapper.gui import profilemanager
+        QApplication.instance() or QApplication([])
+        manager = profilemanager.ManagerWindow()
+        manager._add_login({"device": "", "kind": "ccm", "user": "admin", "password": "x"})
+        with mock.patch.object(QMessageBox, "warning") as warned:
+            self.assertIsNone(manager._ready())
+        self.assertIn("login 1 has a user or password but no device", warned.call_args[0][2])
+        manager.close()
+
+
+@unittest.skipUnless(HAVE_QT, "PySide6 not installed")
 class ProfileManagerUseTest(unittest.TestCase):
     """A CCM login added in the Profile Manager: Use in This App makes it the profile in use,
     shown in Show Contents by its kind's name, its password hidden."""

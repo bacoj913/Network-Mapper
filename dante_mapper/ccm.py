@@ -76,7 +76,10 @@ def _exchange(ip, path, timeout, token=None, body=None, form=False):
     req = urllib.request.Request("%s://%s%s" % (scheme, ip, path), data=data, headers=headers)
     try:
         with urllib.request.urlopen(req, timeout=timeout, context=_tls()) as reply:
-            return reply.read().decode("utf-8", "replace"), reply.headers
+            headers = reply.headers
+            # (Where the answer came from, after redirects: a login lands on ?authcode=…)
+            headers["X-Final-URL"] = reply.geturl()
+            return reply.read().decode("utf-8", "replace"), headers
     except urllib.error.HTTPError as err:
         raise CcmError("%s: %s" % (path, err.reason), err.code) from err
     except (urllib.error.URLError, OSError) as err:
@@ -116,13 +119,17 @@ def login(ip, user, password, timeout=3.0):
     # The CCM page's own login (Arcadia 4.x): a web form, answered with the page, which holds
     # the token in <meta name="data-ccmjwt" content="...">. Wrong login: the form again.
     try:
-        page, _ = _exchange(ip, path, timeout, form=True, body={
+        page, headers = _exchange(ip, path, timeout, form=True, body={
             "logemail": user, "logpassword": password, "origin": "/"})
+        # A refused login answers with the login form again (whose page holds a token too,
+        # one that opens nothing): the token counts only when the form is gone, or the
+        # answer came through the login's redirect (…?authcode=…).
+        landed = "authcode=" in str((headers or {}).get("X-Final-URL") or "")
+        if not landed and re.search(r'name="logpassword"', page or ""):
+            raise CcmError(refused, 401)
         match = re.search(r'name="data-ccmjwt"\s+content="([^"]+)"', page or "")
         if match:
             return match.group(1)
-        if "logpassword" in (page or ""):
-            raise CcmError(refused, 401)
     except CcmError as err:
         if err.status in (400, 401, 403):
             raise CcmError(refused, err.status) from err
@@ -208,7 +215,15 @@ def read(ip, device_id=1, timeout=3.0, get=None, credentials=None, log_in=None):
             if err.status not in (401, 403):
                 raise
             sign_in()  # (the token has expired)
-            device = station()
+            try:
+                device = station()
+            except CcmError as again:
+                if again.status in (401, 403):  # (a new token, refused too: the login)
+                    _TOKENS.pop(ip, None)
+                    raise CcmError("login refused: the station did not accept the login. "
+                                   "Check its user and password in Settings → Device "
+                                   "Logins (Clear-Com CCM)", again.status) from again
+                raise
         device = device if isinstance(device, dict) else {}
         status = {"label": device.get("device_label") or device.get("label"),
                   "version": device.get("versionSW") or device.get("device_versionSW"),

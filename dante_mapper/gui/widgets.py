@@ -137,6 +137,21 @@ def number_box(box, width=None):
     return box
 
 
+def finish_editing(window):
+    """Finish the typing in a table cell that is still being edited in `window`, so that
+    it is read with the rest. (On a Mac a button takes no keyboard focus: clicking Save or OK
+    leaves the cell's editor open, and its text unsaved.)"""
+    from PySide6.QtWidgets import QAbstractItemView, QApplication
+    focus = QApplication.focusWidget()
+    if focus is not None and window.isAncestorOf(focus):
+        focus.clearFocus()  # (an item editor saves its text when it loses focus)
+    for view in window.findChildren(QAbstractItemView):
+        if view.state() == QAbstractItemView.EditingState:
+            index = view.currentIndex()
+            view.setCurrentIndex(view.model().index(-1, -1) if view.model() else index)
+            view.setCurrentIndex(index)
+
+
 def empty_model(model):
     """Empty a QStandardItemModel safely. Its clear() deletes the items in C++ without
     PySide's knowledge: the Python wrappers of the items outlive them, and a later object at the

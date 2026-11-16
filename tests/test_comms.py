@@ -144,6 +144,9 @@ class CcmTest(unittest.TestCase):
         class Reply(io.BytesIO):
             headers = email.message.Message()
 
+            def geturl(self):
+                return asked[-1]
+
             def __enter__(self):
                 return self
 
@@ -173,10 +176,12 @@ class CcmTest(unittest.TestCase):
         saved = ccm._exchange
         sent = []
 
-        def page(text):
+        def page(text, url="http://10.0.0.9/view/configure/channels?authcode=0A1B2C"):
             def exchange(ip, path, timeout, token=None, body=None, form=False):
                 sent.append((path, form, sorted(body or {})))
-                return text, email.message.Message()
+                headers = email.message.Message()
+                headers["X-Final-URL"] = url
+                return text, headers
             ccm._exchange = exchange
         try:
             page('<html><head><meta name="data-ccmjwt" content="eyJ.a.b">'
@@ -184,7 +189,10 @@ class CcmTest(unittest.TestCase):
             self.assertEqual(ccm.login("10.0.0.9", "admin", "x"), "eyJ.a.b")
             self.assertEqual(sent, [("/auth/local/login", True,
                                      ["logemail", "logpassword", "origin"])])
-            page('<form><input name="logemail"><input name="logpassword"></form>')
+            # Refused: the login form again, whose page holds a token that opens nothing.
+            page('<meta name="data-ccmjwt" content="eyJ.guest.x"><form>'
+                 '<input name="logemail"><input name="logpassword"></form>',
+                 url="http://10.0.0.9/login")
             with self.assertRaises(ccm.CcmError) as caught:
                 ccm.login("10.0.0.9", "admin", "wrong")
             self.assertIn("login refused", str(caught.exception))
@@ -218,6 +226,18 @@ class CcmTest(unittest.TestCase):
             self.assertIn("not JSON (it starts: <!DOCTYPE html>", str(caught.exception))
         finally:
             ccm._exchange = saved
+
+    def test_token_refused(self):
+        """A token the station then refuses (twice: after a new login too): the login is
+        said to be refused, not "Unauthorized"."""
+        get, log_in, seen = arcadia()
+
+        def refusing(ip, path, timeout, token=None):
+            raise ccm.CcmError("%s: Unauthorized" % path, 401)
+        with self.assertRaises(ccm.CcmError) as caught:
+            ccm.read("10.0.0.9", get=refusing, log_in=log_in, credentials=("admin", "secret"))
+        self.assertIn("login refused", str(caught.exception))
+        self.assertNotIn("10.0.0.9", ccm._TOKENS)  # (not kept: the next reading logs in)
 
     def test_login_refused(self):
         get, log_in, seen = arcadia()

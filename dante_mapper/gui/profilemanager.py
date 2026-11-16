@@ -28,6 +28,7 @@ from .. import colorcode, company, logins as logins_module, profilelock, usm
 from . import keydialog, switches as switches_page, tablefit
 from .colorpage import ColorCodePage
 from .settingsdialog import _combo, _heading, _note
+from .widgets import finish_editing
 
 PAGES = ("General", "PA View", "Switches", "Device Logins", "Beta")
 # The Name Formats table: each rule first, its description last.
@@ -454,6 +455,7 @@ class ManagerWindow(QMainWindow):
 
     def data(self):
         """The profile as shown, ready for company.clean()."""
+        finish_editing(self)
         login_rows = []
         for row in range(self.logins.rowCount()):
             device = _text(self.logins, row, 0)
@@ -616,11 +618,19 @@ class ManagerWindow(QMainWindow):
         """The profile's JSON text, or None (with a message) if it has problems."""
         data = company.clean(self.data())
         problems = company.check(data)
+        problems += ["login %d has a user or password but no device: enter the device's "
+                     "name or IP address" % n for n in self._logins_without_device()]
         if problems:
             QMessageBox.warning(self, "Company Profile Manager",
                                 "Fix these first:\n\n" + "\n".join(problems))
             return None
         return json.dumps(data, indent=1)
+
+    def _logins_without_device(self):
+        """The login rows (numbered from 1) with a user or password but no device."""
+        return [row + 1 for row in range(self.logins.rowCount())
+                if not _text(self.logins, row, 0) and
+                (_text(self.logins, row, 2) or self.logins.cellWidget(row, 3).text())]
 
     def use_here(self):
         """Use in This App: this profile becomes the one this computer uses (as if saved and

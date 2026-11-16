@@ -33,7 +33,7 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox,
                                QTableWidgetItem, QVBoxLayout, QWidget)
 
 from . import tablefit, switches
-from .widgets import number_box
+from .widgets import finish_editing, number_box
 from .. import company, engine, logins as logins_module, netif, topology, usm
 
 PAGES = ("General", "Appearance", "Workspace", "Map", "PA View", "Scan", "Switches",
@@ -595,6 +595,7 @@ class SettingsDialog(QDialog):
     def login_rows(self):
         """The logins in the table as dicts (device, kind, user, password; priv_password for
         SNMPv3), without blank rows."""
+        finish_editing(self)
         out = []
         for row in range(self.logins.rowCount()):
             cell = self.logins.item(row, 0)
