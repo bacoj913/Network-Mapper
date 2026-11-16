@@ -391,16 +391,20 @@ class ConfigSectionsTest(unittest.TestCase):
     def test_sections(self):
         from dante_mapper.gui import switches
         model = topology.build(demo.raw_for("comms"))
-        sections = {d["name"]: [s["name"] for s in switches.device_sections(d, model)]
+        sections = {d["name"]: switches.config_section_names(d, model)
                     for d, _ in switches.config_devices(model)}
         self.assertEqual(sections["FS-II-BASE"], ["Beltpacks", "Transceivers", "Channels",
-                                                  "Roles", "Ports", "Dante"])
+                                                  "Roles", "Ports", "Dante", "Dante Channels",
+                                                  "Dante Network"])
         self.assertEqual(sections["ARTIST-1024"], ["Ports", "Conferences"])
         self.assertEqual(sections["BOLERO-ANT-1"], ["Antenna", "Streams"])
         self.assertEqual(sections["GGO-MCX-FOH"], ["Channels", "Levels"])
-        self.assertEqual(sections["OMNEO-ODIN"], ["Device", "Dante"])
+        self.assertEqual(sections["OMNEO-ODIN"], ["AES70", "Dante", "Dante Channels",
+                                                  "Dante Network"])
         self.assertEqual(sections["CREWCOM-CU"], ["Device"])
-        self.assertEqual(sections["AMP-FILL"], ["Dante"])
+        self.assertEqual(sections["AMP-FILL"], ["Device", "Channels", "Network"])
+        for names in sections.values():
+            self.assertEqual(len(names), len(set(names)))  # (no two buttons alike)
         groups = [g for _, g in switches.config_devices(model)]
         self.assertEqual(groups, sorted(groups, key=lambda g: g != "Intercom"))  # intercom first
         base = next(d for d in model["devices"] if d["name"] == "FS-II-BASE")

@@ -105,7 +105,7 @@ class BuildMixin:
         # Config: the selected switch's ports and VLANs, or another device's configuration.
         self.switches_page = switches.SwitchesPage(self._table)
         self.switches_page.deviceMenu.connect(self._device_menu)
-        self.switches_page.settingsRequested.connect(self.open_device_settings)
+        self.switches_page.settings_panel = self._config_settings_panel  # (Dante devices)
         self.switches_page.deviceActivated.connect(
             lambda i: (self.tabs.setCurrentWidget(self.view), self.select("device", i, True)))
 
