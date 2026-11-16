@@ -267,7 +267,8 @@ class ColorCodePage:
     def _show_tapes(self):
         """How many amplifiers have their cable colors set by hand (Set Cable Tape…)."""
         main = self.dialog._main()
-        count = len(main._amp_tapes()) if main is not None else 0
+        from ..views import pa
+        count = len(pa.amp_tapes(main)) if main is not None else 0
         self.tapes_note.setText(
             "%d amp%s (map: right-click → Set Cable Tape…)." % (count, "" if count == 1 else "s")
             if count else "None (map: right-click an amp → Set Cable Tape…).")

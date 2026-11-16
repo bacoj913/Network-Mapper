@@ -90,6 +90,12 @@ def _paths(name):
                                (2, 9.5, 3.5, 9.5), (22, 9.5, 20.5, 9.5)):
             p.moveTo(x1, y1)
             p.lineTo(x2, y2)
+    elif name == "lighting":  # a stage light and its beam: Lighting View
+        p.addRoundedRect(QRectF(7, 2.5, 10, 7), 2, 2)
+        p.moveTo(9, 9.5)
+        p.lineTo(4.5, 21)
+        p.lineTo(19.5, 21)
+        p.lineTo(15, 9.5)
     elif name == "audio":  # a waveform: audio devices only
         for x, h in ((4, 4), (8, 10), (12, 16), (16, 8), (20, 12)):
             p.moveTo(x, 12 - h / 2)

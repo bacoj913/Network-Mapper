@@ -1765,6 +1765,30 @@ def comms_device(device):
     return bool(re.search(r"\bbosch\b", text, re.I) and RTS_PRODUCTS.search(text))
 
 
+LIGHTING_MAKERS = re.compile(
+    r"electronic theatre controls|\betc\b|ma lighting|chamsys|avolites|high end systems|"
+    r"pathway connectivity|luminex|obsidian control|elation|\brobe\b|martin professional|"
+    r"clay ?paky|\bglp\b|german light products|ayrton|vari-?lite|chauvet|dmxking|swisson|"
+    r"doug fleenor|elc lighting|enttec|lumenradio|city theatrical|strand lighting|zero ?88|"
+    r"color kinetics|robert juliat|\bcast software\b", re.I)
+LIGHTING_PRODUCTS = re.compile(
+    r"\bgrand ?ma\d?\b|\bdot2\b|\beos\b|\bgio\b|\bion ?xe?\b|\bhog ?\d\b|magicq|"
+    r"\bart-?net\b|\bsacn\b|\bdmx\b|\blighting\b|\blx\b", re.I)
+HOME_LIGHTING = re.compile(r"signify|philips lighting|\bhue\b|lifx|nanoleaf", re.I)
+
+
+def lighting_device(device):
+    """True for lighting control: a console, a node or a fixture (ETC, MA Lighting, ChamSys,
+    Avolites, Pathway, Luminex, …), one whose model names a lighting product or protocol
+    (grandMA, Eos, Hog 4, MagicQ, Art-Net, sACN, DMX), or one named for lighting ("LIGHTING-DESK",
+    "LX NODE 1"). Smart home lights (Philips Hue and the like) are not."""
+    fields = ("manufacturer", "model", "name", "original_name", "descr", "subtitle")
+    text = " ".join(str(device.get(k) or "") for k in fields)
+    if HOME_LIGHTING.search(text):
+        return False
+    return bool(LIGHTING_MAKERS.search(text) or LIGHTING_PRODUCTS.search(text))
+
+
 def dante_addresses(ips, dante_mac, arp, heard, nets):
     """A Dante device's own addresses among those its mDNS host name has. A computer running
     Dante Virtual Soundcard answers for its name with every card's address (its management

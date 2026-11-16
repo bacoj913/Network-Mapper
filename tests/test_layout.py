@@ -650,7 +650,7 @@ class ViewMenuTest(unittest.TestCase):
             amp.update(name="FS-II BASE", manufacturer="Clear-Com")
             win.set_model(model)
             self.assertEqual([win.view_box.itemText(i) for i in range(win.view_box.count())],
-                             ["Network View", "PA View", "Comms View"])
+                             ["Network View", "PA View", "Comms View", "Lighting View"])
             everything = len(win.view.map.rows)
             win.set_view("comms")
             # (the demo's own intercoms too: FS-II-BASE and OMNEO-ODIN)

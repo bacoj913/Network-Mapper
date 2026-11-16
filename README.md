@@ -175,8 +175,11 @@ ports 319 and 320) when running from the command line, run as root / administrat
 ### The toolbar
 
 - **On the left** are icon buttons (hover over each to see its name): **Sidebar**,
-  **Settings** and **Rescan**; the **View** pop-up menu (Network View, PA View, Comms View); then
+  **Settings** and **Rescan**; the **View** pop-up menu (Network View, PA View, …); then
   **Audio Devices Only** and **Flash Front Panel**.
+- **Views**: each view shows the network for one department and keeps its own workspace (the
+  panels, the page, the network shown and the filters); switching views puts back how that
+  view was last left. See [docs/view-plugins.md](docs/view-plugins.md).
 - **In the center** are the seven pages: Network, Devices, Flows, Connections, Clock, Config
   and Log (⌘1–⌘7 (macOS) / Ctrl+1–Ctrl+7 (Windows)).
 - **On the right** is the search field (⌘F (macOS) / Ctrl+F (Windows)). On the map, it finds a

@@ -36,7 +36,8 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QButtonGroup, QC
                                QPushButton, QSizePolicy, QStyle, QTabWidget, QTableView,
                                QTextBrowser, QToolBar, QToolButton, QVBoxLayout, QWidget)
 
-from .. import (__version__, bugreport, colorcode, company, engine, eventlog, exports,
+from .. import views as view_modes
+from .. import (__version__, bugreport, company, engine, eventlog, exports,
                 layout as L, logins, netif, nettools, offline, pinger, profilelock, report, roles,
                 routes, topology, wan)
 from . import (bridgewindow, clockpage, connections, errorswindow, icons, logpage, mapview,
@@ -237,11 +238,6 @@ MAX_COLUMN = 180  # px: longer text is truncated, and shown in full in the cell'
 COLUMN_CAPS = {"Status": 120, "Type": 120}
 STATE_VERSION = 2  # of the saved window layout
 # Built-in workspaces: the panels shown, and the page.
-# The views: the toolbar's View pop-up menu and the Map menu (key: title, tooltip).
-VIEWS = {"audio": ("Network View", "The ordinary map: every device on its switch port"),
-         "pa": ("PA View", "The map laid out as a PA seen from FOH, in the color code"),
-         "comms": ("Comms View", "Intercom devices: Clear-Com / HME, RTS / Telex, Riedel, "
-                   "Green-GO, Pliant")}
 WORKSPACES = {
     "Default": {"status": True, "details": True, "page": "Network"},
     "Map Only": {"status": False, "details": False, "page": "Network"},
@@ -718,23 +714,23 @@ class MainWindow(QMainWindow):
         self.act_pa = a("PA View", lambda on: self.set_view("pa" if on else "audio"),
                         "Ctrl+Shift+P", checkable=True,
                         checked=self.settings.value("pa_view", False, type=bool))
-        # The view: Network View (the ordinary map), PA View or Comms View (intercom devices).
+        # View modes (views/): Network View, PA View, …, each a plugin with its own workspace.
+        # The one shown, as last left (before views were plugins: PA View on or off).
         self.view_mode = self.settings.value("view_mode", "") or \
-            ("pa" if self.act_pa.isChecked() else "audio")
-        if self.view_mode not in VIEWS:
-            self.view_mode = "audio"
-        self.act_pa.setChecked(self.view_mode == "pa")
+            ("pa" if self.act_pa.isChecked() else view_modes.DEFAULT)
+        self.view_mode = view_modes.get(self.view_mode).key
+        self.act_pa.setChecked(view_modes.get(self.view_mode).pa_layout)
         self.view_group = QActionGroup(self)
         self.view_actions = {}
-        for key, (title, tip) in VIEWS.items():
-            act = QAction(title, self, checkable=True)
-            act.setToolTip(tip)
-            act.setChecked(key == self.view_mode)
-            act.triggered.connect(lambda _=False, k=key: self.set_view(k))
+        for mode in view_modes.views():
+            act = QAction(mode.title, self, checkable=True)
+            act.setToolTip(mode.about)
+            if mode.shortcut and not mode.pa_layout:  # (PA View's: Ctrl+Shift+P, below)
+                act.setShortcut(mode.shortcut)
+            act.setChecked(mode.key == self.view_mode)
+            act.triggered.connect(lambda _=False, k=mode.key: self.set_view(k))
             self.view_group.addAction(act)
-            self.view_actions[key] = act
-        self.act_comms = self.view_actions["comms"]
-        self.act_comms.setShortcut("Ctrl+Shift+C")
+            self.view_actions[mode.key] = act
         # Use Company Profile: the imported profile on or off, kept loaded (with its key).
         self.act_use_profile = a("Use Company Profile", self._use_profile_toggled,
                                  checkable=True,
@@ -1050,16 +1046,18 @@ class MainWindow(QMainWindow):
             if act is None:
                 row.addSpacing(10)
                 continue
-            if act == "views":  # the view, as a pop-up menu
+            if act == "views":  # the view modes, as a pop-up menu
                 self.view_box = QComboBox()
-                self.view_box.setToolTip("View: the ordinary map, PA View or Comms View")
+                self.view_box.setToolTip("View: how the map is shown, each with its own "
+                                         "workspace")
                 self.view_box.setFocusPolicy(Qt.NoFocus)
-                for key, (title, tip) in VIEWS.items():
-                    self.view_box.addItem(title, key)
-                    self.view_box.setItemData(self.view_box.count() - 1, tip, Qt.ToolTipRole)
-                # Wide enough for its longest view's name (the toolbar must not squeeze it).
-                self.view_box.setSizeAdjustPolicy(QComboBox.AdjustToContents)
-                self.view_box.setMinimumContentsLength(max(len(t) for t, _ in VIEWS.values()))
+                for mode in view_modes.views():
+                    self.view_box.addItem(mode.title, mode.key)
+                # As wide as its longest name ("Lighting View"), whichever is shown: the text,
+                # the style's padding and the arrow (the size Qt gives leaves out the padding).
+                metrics = self.view_box.fontMetrics()
+                self.view_box.setMinimumWidth(max(metrics.horizontalAdvance(m.title)
+                                                  for m in view_modes.views()) + 48)
                 self.view_box.setCurrentIndex(self.view_box.findData(self.view_mode))
                 self.view_box.activated.connect(
                     lambda i: self.set_view(self.view_box.itemData(i)))
@@ -1841,7 +1839,7 @@ class MainWindow(QMainWindow):
         view = self._network_switch()
         moved = self.moved()
         self.act_reset_moved.setEnabled(bool(moved))
-        pa = self._pa_codes() if self.act_pa.isChecked() and self.model else None
+        pa = view_modes.get(self.view_mode).map_codes(self)  # (PA View: its color code)
         self.view.map.show_model(self._with_internet(self._grouped(
                                      topology.network_model(self.model, view))),
                                  self.colors, show_other=not self.act_audio.isChecked(),
@@ -1863,17 +1861,6 @@ class MainWindow(QMainWindow):
             self._highlight()
 
     # -- PA View: the color code ------------------------------------------------------
-
-    def color_rules(self):
-        """The color code's rules: the defaults, with what Settings has saved over them."""
-        try:
-            saved = json.loads(self.settings.value("color_code", "") or "{}")
-        except ValueError:
-            saved = {}
-        company = self.active_company() or {}
-        rules = colorcode.merged(saved if isinstance(saved, dict) else {},
-                                 company.get("color_code"))
-        return colorcode.amp_zone_colors(rules, company.get("naming"))
 
     def active_company(self):
         """The company profile when it is imported and in use, else None."""
@@ -1965,122 +1952,6 @@ class MainWindow(QMainWindow):
         self.settings.remove("naming_profile_key")
         self.load_naming_profile()
         self.log_page.add([eventlog.entry("info", "Settings", "Company profile removed")])
-        if self.model:
-            self._redraw()
-
-    def _amp_tapes(self):
-        """The cable colors set by hand (Set Cable Tape…): {amplifier MAC: {"tape": [color
-        names], "label"}}."""
-        try:
-            saved = json.loads(self.settings.value("amp_tapes", "") or "{}")
-        except ValueError:
-            saved = {}
-        saved = saved if isinstance(saved, dict) else {}
-        if self.options.get("demo") == "pa" and self.model:  # the demo's, under your own
-            from .. import demo
-            for d in self.model["devices"]:
-                if d["name"] in demo.PA_TAPES and d.get("macs"):
-                    saved.setdefault(d["macs"][0], demo.PA_TAPES[d["name"]])
-        return saved
-
-    def _pa_codes(self):
-        """PA View's color code for the map: {"switches": {switch id: {"tape":
-        [colors], "side", "side_color", "text"}}, "amps": {device id: {"tape", "label",
-        "hand", "spare_color"}}}, the colors as drawn (hex). An amplifier's comes from the
-        colors set by hand, else its name read with the naming profile."""
-        rules = self.color_rules()
-
-        def hex_of(name):
-            """A color name as drawn."""
-            return colorcode.hex_of(name, rules)
-        switches = {}
-        for switch_id, code in colorcode.assign(self.model, rules).items():
-            switches[switch_id] = {
-                "tape": [hex_of(c) for c in (code["base"], code["stripe"]) if c],
-                "side": code["side"],
-                "side_color": hex_of(code["side_color"]) if code["side_color"] else None,
-                "text": code["text"]}
-        by_hand = self._amp_tapes()
-        amps = {}
-        for d in self.model["devices"]:
-            # Any audio device: the naming profile says which names are amplifiers'.
-            if d["kind"] not in topology.AUDIO_KINDS:
-                continue
-            if d["kind"] == "amplifier" or (d.get("role") or "").lower() == "amplifier":
-                # No cable colors yet: the no-tape stripe, and (if wanted) a place for its
-                # label.
-                amps[d["id"]] = {"amp": True, "tape": [hex_of(rules["no_tape"])],
-                                 "placeholder": bool(rules["placeholder"])}
-            hand = next((by_hand[m] for m in d.get("macs") or [] if m in by_hand), None)
-            if hand:
-                amps[d["id"]] = {"tape": [hex_of(c) for c in hand.get("tape") or []],
-                                 "label": hand.get("label") or "", "hand": True,
-                                 "spare_color": None, "amp": True}
-                continue
-            read = colorcode.amp_label(
-                d.get("original_name") or d["name"],
-                self.naming_profile if self.act_use_profile.isChecked() else None, rules)
-            if read and (read["tape"] or read["label"] != d["name"]):
-                amps[d["id"]] = {"tape": [hex_of(c) for c in read["tape"]],
-                                 "label": read["label"], "hand": False,
-                                 "spare_color": hex_of(read["spare_color"])
-                                 if read["spare_color"] else None, "amp": True}
-        try:
-            style = json.loads(self.settings.value("color_code", "") or "{}").get("style")
-        except (ValueError, AttributeError):
-            style = None
-        return {"switches": switches, "amps": amps,
-                "copies": self._pa_copies() if rules["secondary_rows"] else [],
-                "style": style or "tape"}
-
-    def _pa_copies(self):
-        """PA System, both networks: each device on both is listed under its secondary switch
-        too; one on the primary only, in a rack whose secondary switch has the others, is
-        listed there grayed, as missing. [(device id, switch id, missing)]."""
-        if self._network_switch() != "both" or not topology.has_secondary(self.model):
-            return []
-        names = {s["id"]: s["name"] for s in self.model["switches"]}
-        twins = {}  # primary switch id → its secondary twin's (by name: -PRI → -SEC)
-        by_name = {n.upper(): i for i, n in names.items()}
-        for i, n in names.items():
-            twin = by_name.get(re.sub(r"PRI(MARY)?\b", lambda m: "SEC" if m.group(0) ==
-                                      "PRI" else "SECONDARY", n.upper()))
-            if twin and twin != i:
-                twins[i] = twin
-        copies, on_twin = [], set()
-        for d in self.model["devices"]:
-            atts = [a for a in d["attachments"] if a["switch"] in names]
-            first = next((a for a in atts if a.get("network") != "secondary"), None)
-            for a in atts:
-                if a is not first and a.get("network") == "secondary":
-                    copies.append((d["id"], a["switch"], False))
-                    on_twin.add(a["switch"])
-        for d in self.model["devices"]:
-            atts = [a for a in d["attachments"] if a["switch"] in names]
-            if len(atts) == 1 and atts[0].get("network") != "secondary" and \
-                    twins.get(atts[0]["switch"]) in on_twin:
-                copies.append((d["id"], twins[atts[0]["switch"]], True))
-        return copies
-
-    def set_cable_tape(self, device_id):
-        """Set Cable Tape…: an amplifier's cable colors and fanout label, by hand (for one
-        whose name does not follow the amp name formats, such as a Milan amplifier), in one
-        window: one or two colors and the label. Kept by its MAC address; Clear forgets them."""
-        d = self._device(device_id)
-        if not d or not d.get("macs"):
-            return
-        tapes = self._amp_tapes()
-        mine = next((tapes[m] for m in d["macs"] if m in tapes), {})
-        from .tapedialog import TapeDialog
-        dialog = TapeDialog(d["name"], mine.get("tape"), mine.get("label") or "")
-        if dialog.exec() != QDialog.Accepted:
-            return
-        for m in d["macs"]:
-            tapes.pop(m, None)
-        tape = dialog.tape()
-        if tape and not dialog.cleared:  # (no color, or Clear: the tape is removed)
-            tapes[d["macs"][0]] = {"tape": tape, "label": dialog.fanout_label()}
-        self.settings.setValue("amp_tapes", json.dumps(tapes))
         if self.model:
             self._redraw()
 
@@ -3026,8 +2897,7 @@ class MainWindow(QMainWindow):
         menu = QMenu(self)
         # Its name, and its front panel.
         menu.addAction("Rename…", lambda: self.rename(device_id))
-        if d["kind"] in topology.AUDIO_KINDS and self.act_pa.isChecked():
-            menu.addAction("Set Cable Tape…", lambda: self.set_cable_tape(device_id))
+        view_modes.get(self.view_mode).device_menu(self, d, menu)  # (PA View: Set Cable Tape…)
         if d.get("original_name"):
             menu.addAction("Restore Name “%s”" % d["original_name"], lambda: self.set_label(d, ""))
         flash = menu.addAction("Flash Front Panel", self.flash)
@@ -3366,11 +3236,12 @@ class MainWindow(QMainWindow):
     def _grouped(self, model):
         """`model` cut down to the group shown (its flows too), without the devices Hide
         Unresolved Devices hides."""
+        mode = view_modes.get(self.view_mode)
         if not model or (self.group is None and not self.act_unresolved.isChecked() and
-                         self.view_mode != "comms"):
+                         type(mode).shows is view_modes.View.shows):
             return model
         devices = [d for d in model["devices"]
-                   if (self.group is None or self.in_group(d)) and self.in_view(d) and
+                   if (self.group is None or self.in_group(d)) and mode.shows(d) and
                    not (self.act_unresolved.isChecked() and topology.unresolved(d))]
         kept = {d["id"] for d in devices}
         return dict(model, devices=devices,
@@ -3466,17 +3337,11 @@ class MainWindow(QMainWindow):
         menu.exec(pos)
 
     def audio_only(self, device):
-        """True if Audio Devices Only, Hide Unresolved Devices or Comms View hides this
+        """True if Audio Devices Only, Hide Unresolved Devices or the view shown hides this
         device."""
         return (self.act_audio.isChecked() and device["kind"] in L.HIDDEN_KINDS) or \
             (self.act_unresolved.isChecked() and topology.unresolved(device)) or \
-            not self.in_view(device)
-
-    def in_view(self, device):
-        """Whether the view shown includes this device: Comms View, only intercom devices
-        (with the network equipment and this computer); the others, every device."""
-        return self.view_mode != "comms" or topology.comms_device(device) or \
-            device["kind"] in ("network", "self")
+            not view_modes.get(self.view_mode).shows(device)
 
     # The Secondary and Both buttons' tooltip while there is no secondary network.
     NO_SECONDARY = "No secondary network found"
@@ -3749,17 +3614,7 @@ class MainWindow(QMainWindow):
                 u.get("model", ""), u.get("firmware", "?"), u.get("serial", "?")))))
             if u.get("state_error"):
                 rows.append(("Powersoft API", esc(u["state_error"])))
-        # An amplifier whose name follows none of the company's amp name formats: why it has
-        # no cable colors in PA View, with examples of the formats for its zone.
-        profile = self.naming_profile if self.act_use_profile.isChecked() else None
-        if profile and (u or d.get("role") == "Amplifier") and \
-                not any(m in self._amp_tapes() for m in d.get("macs") or []) and \
-                colorcode.amp_label(d.get("original_name") or d["name"], profile) is None:
-            examples = colorcode.name_examples(d.get("original_name") or d["name"], profile)
-            like = " (for example %s)" % ", ".join(examples[:3]) if examples else ""
-            rows.append(("Amp Names", esc(
-                "Name matches no amp name format%s, so it has no cable colors. Rename it, "
-                "or use Set Cable Tape…" % like)))
+        rows += view_modes.get(self.view_mode).details_rows(self, d)  # (the view's own)
         a = d.get("avb")
         if a:
             rows += [("Entity ID", esc(a["entity_id"])),
@@ -4401,11 +4256,20 @@ class MainWindow(QMainWindow):
 
     def use_workspace(self, name):
         """Arrange the window as workspace `name` specifies: panels, page, network and
-        filters."""
-        import base64
+        filters, and its view."""
         space = WORKSPACES.get(name) or self.saved_workspaces().get(name)
         if not space:
             return
+        # Its view (older workspaces: PA View on or off), without that view's own workspace.
+        self.set_view(space.get("view") or ("pa" if space.get("pa_view") else "audio"),
+                      restore=False)
+        self.apply_space(space)
+        self.settings.setValue("workspace", name)
+
+    def apply_space(self, space):
+        """Arrange the window as a workspace dict says: panels, page, network and filters
+        (not its view)."""
+        import base64
         if space.get("state"):
             try:
                 self.restoreState(base64.b64decode(space["state"]), STATE_VERSION)
@@ -4439,24 +4303,38 @@ class MainWindow(QMainWindow):
                 space["use_naming_profile"] != self.act_use_profile.isChecked():
             self.act_use_profile.setChecked(space["use_naming_profile"])
             self._use_profile_toggled()
-        # Its view (older workspaces and the built-in ones: PA View on or off).
-        self.set_view(space.get("view") or ("pa" if space.get("pa_view") else "audio"))
-        self.settings.setValue("workspace", name)
 
-    def set_view(self, key):
-        """Show the map as Network View (the ordinary map), PA View or Comms View."""
-        self.view_mode = key if key in VIEWS else "audio"
-        self.settings.setValue("view_mode", self.view_mode)
+    def set_view(self, key, restore=True):
+        """Show view mode `key` (views/): the workspace of the view left is kept, and the new
+        view's own workspace is put back (`restore`; else the window stays as it is)."""
+        mode = view_modes.get(key)
+        if mode.key != self.view_mode:
+            spaces = self._view_spaces()
+            spaces[self.view_mode] = self.workspace_now()
+            self.settings.setValue("view_spaces", json.dumps(spaces))
+            self.view_mode = mode.key
+            self.settings.setValue("view_mode", mode.key)
+            self._show_view()  # (before its workspace, which may draw the map)
+            if restore:
+                self.apply_space(spaces.get(mode.key) or dict(mode.workspace))
         self._show_view()
         if self.model:
             self._redraw()
             self._fill_devices()
-            self._fill_issues()
+            self._fill_issues()  # (the sidebar's devices follow the view too)
+
+    def _view_spaces(self):
+        """{view key: its workspace as last left}."""
+        try:
+            spaces = json.loads(self.settings.value("view_spaces", "") or "{}")
+        except ValueError:
+            spaces = {}
+        return spaces if isinstance(spaces, dict) else {}
 
     def _show_view(self):
         """Every control that shows the view, without each calling back to set_view."""
         self.act_pa.blockSignals(True)
-        self.act_pa.setChecked(self.view_mode == "pa")
+        self.act_pa.setChecked(view_modes.get(self.view_mode).pa_layout)
         self.act_pa.blockSignals(False)
         self.view_actions[self.view_mode].setChecked(True)
         if hasattr(self, "view_box"):
