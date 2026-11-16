@@ -238,7 +238,7 @@ COLUMN_CAPS = {"Status": 120, "Type": 120}
 STATE_VERSION = 2  # of the saved window layout
 # Built-in workspaces: the panels shown, and the page.
 # The views: the toolbar's View pop-up menu and the View menu (key: title, tooltip).
-VIEWS = {"audio": ("Audio View", "The ordinary map: every device on its switch port"),
+VIEWS = {"audio": ("Network View", "The ordinary map: every device on its switch port"),
          "pa": ("PA View", "The map laid out as a PA seen from FOH, in the color code"),
          "comms": ("Comms View", "Intercom devices: Clear-Com / HME, RTS / Telex, Riedel, "
                    "Green-GO, Pliant")}
@@ -718,7 +718,7 @@ class MainWindow(QMainWindow):
         self.act_pa = a("PA View", lambda on: self.set_view("pa" if on else "audio"),
                         "Ctrl+Shift+P", checkable=True,
                         checked=self.settings.value("pa_view", False, type=bool))
-        # The view: Audio View (the ordinary map), PA View or Comms View (intercom devices).
+        # The view: Network View (the ordinary map), PA View or Comms View (intercom devices).
         self.view_mode = self.settings.value("view_mode", "") or \
             ("pa" if self.act_pa.isChecked() else "audio")
         if self.view_mode not in VIEWS:
@@ -974,9 +974,9 @@ class MainWindow(QMainWindow):
         m.addAction(self.act_audio)  # (ISP / WAN is in Settings → Map)
         m.addAction(self.act_unresolved)
         m.addAction(self.act_addresses)
-        for act in self.view_actions.values():  # Audio View, PA View, Comms View: one at a time
+        for act in self.view_actions.values():  # Network View, PA View, Comms View: one at a time
             m.addAction(act)
-        self.addAction(self.act_pa)  # (its shortcut switches between PA View and Audio View)
+        self.addAction(self.act_pa)  # (its shortcut switches between PA View and Network View)
         m.addAction(self.act_use_profile)
         overlays = m.addMenu("Map Overlays")
         for act in (self.act_ports, self.act_vlans, self.act_traffic, self.act_load, self.act_ping,
@@ -4418,7 +4418,7 @@ class MainWindow(QMainWindow):
         self.settings.setValue("workspace", name)
 
     def set_view(self, key):
-        """Show the map as Audio View (the ordinary map), PA View or Comms View."""
+        """Show the map as Network View (the ordinary map), PA View or Comms View."""
         self.view_mode = key if key in VIEWS else "audio"
         self.settings.setValue("view_mode", self.view_mode)
         self._show_view()
