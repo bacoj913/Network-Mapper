@@ -131,6 +131,36 @@ class CcmTest(unittest.TestCase):
         ccm.read("10.0.0.9", get=get, log_in=log_in, credentials=("admin", "secret"))
         self.assertEqual(len(seen), 1)
 
+    def test_https_when_http_refused(self):
+        """A station that refuses HTTP (port 80) is asked over HTTPS, and remembered."""
+        import io
+        import urllib.error
+        import urllib.request
+        asked = []
+
+        class Reply(io.BytesIO):
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+        def urlopen(req, timeout=None, context=None):
+            asked.append(req.full_url)
+            if req.full_url.startswith("http:"):
+                raise urllib.error.URLError(ConnectionRefusedError(61, "Connection refused"))
+            return Reply(b'{"label": "EDGE", "version": "1.0"}')
+        saved = urllib.request.urlopen
+        urllib.request.urlopen = urlopen
+        try:
+            self.assertEqual(ccm._get("10.0.0.7", "/api/1/x", 1)["label"], "EDGE")
+            ccm._get("10.0.0.7", "/api/1/y", 1)
+        finally:
+            urllib.request.urlopen = saved
+            ccm._SCHEMES.clear()
+        self.assertEqual(asked, ["http://10.0.0.7/api/1/x", "https://10.0.0.7/api/1/x",
+                                 "https://10.0.0.7/api/1/y"])
+
     def test_login_refused(self):
         get, log_in, seen = arcadia()
         with self.assertRaises(ccm.CcmError):
