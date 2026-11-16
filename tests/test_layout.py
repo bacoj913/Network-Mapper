@@ -438,6 +438,14 @@ class SwitchesPageTest(unittest.TestCase):
         self.page = switches.SwitchesPage(table)
         self.colors = theme.colors(True)
 
+    def test_opens_on_the_first_switch(self):
+        """With nothing selected, Config shows its first switch (not the separator before
+        the intercom devices)."""
+        model = topology.build(demo.raw_for("comms"))
+        self.page.show_model(model, self.colors)
+        self.assertEqual(self.page.picker.currentIndex(), 0)
+        self.assertIsNotNone(self.page.current())
+
     def test_unread_switch_listed(self):
         raw = demo.raw()
         raw["switches"] = []

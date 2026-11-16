@@ -358,6 +358,8 @@ class SwitchesPage(QWidget):
         lay.addWidget(self.device_table)
         lay.addStretch(1)
         box.addWidget(self.device_page, 1)
+        # The Device row stays at the top when nothing below it is shown.
+        box.addStretch(0)
         self.devices = {}  # id -> the map device of each other device listed
         self.pending = None  # a device to select once the list is filled
         self.other = []
@@ -391,7 +393,8 @@ class SwitchesPage(QWidget):
             group = kind
             self.devices[d["id"]] = d
             self.picker.addItem("%s  (%s)" % (d["name"], kind), d["id"])
-        index = self.picker.findData(current)
+        # (No device chosen yet: the first. A separator has no data: never look one up.)
+        index = self.picker.findData(current) if current else -1
         self.picker.setCurrentIndex(index if index >= 0 else 0)
         self.picker.blockSignals(False)
         any_switch = bool(model["switches"] or self.unread or self.devices)
