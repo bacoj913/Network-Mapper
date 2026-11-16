@@ -202,8 +202,8 @@ def _try_workspaces(app, win, report):
     app.processEvents()
     titles = [a.text().replace("&", "") for a in _menu_bar(win).actions()]
     report["menu_bar"] = titles
-    if "Workspace" not in titles or titles.index("Workspace") != titles.index("View") + 1:
-        problems.append("menu bar: no Workspace menu after View (%s)" % titles)
+    if "Workspace" not in titles or titles.index("Workspace") != titles.index("Map") + 1:
+        problems.append("menu bar: no Workspace menu after Map (%s)" % titles)
     saved = dict(win.workspace_now(), page="Switches")  # (its old name: shown as Config)
     win.settings.setValue("workspaces", json.dumps({"Mine": saved}))
     win.use_workspace("Default")
@@ -606,7 +606,7 @@ def _try_sidebar(app, win, report):
 
 
 def _try_pa_view(app, win, report):
-    """View → PA View: the map laid out from FOH, each switch with its cable tape; off
+    """Map → PA View: the map laid out from FOH, each switch with its cable tape; off
     again, the ordinary map."""
     win.act_pa.setChecked(True)
     win._redraw()
@@ -1358,7 +1358,7 @@ def _try_errors_window(app, win, report):
 
 
 def _try_networks(app, win, report):
-    """The View menu's networks: choosing one shows it once, and only it is ticked."""
+    """The Map menu's networks: choosing one shows it once, and only it is ticked."""
     problems = []
     calls = []
     show = win.show_network
@@ -1370,7 +1370,7 @@ def _try_networks(app, win, report):
             app.processEvents()
             ticked = [k for k, act in win.net_actions.items() if act.isChecked()]
             if calls != [key] or ticked != [key] or win.network_view != key:
-                problems.append("View > %s network: shown %s, ticked %s" % (key, calls, ticked))
+                problems.append("Map > %s network: shown %s, ticked %s" % (key, calls, ticked))
     finally:
         del win.show_network
     report["networks_menu"] = not problems
@@ -1695,8 +1695,16 @@ def _try_menus(win, report):
     view = bar.get("View", [])
     if "Dark Theme" in view or "Network" not in view or view.count("Enter Full Screen") > 1:
         problems.append("View menu: %s" % view)
-    if list(bar) != ["File", "Edit", "Scan", "Network Tools", "View", "Workspace", "Window",
-                     "Help"]:
+    # View holds the window (pages, panels); Map holds the map (view, network, overlays, zoom).
+    map_menu = bar.get("Map", [])
+    if not all(w in map_menu for w in ("Network View", "PA View", "Comms View",
+                                       "Primary Network", "Map Overlays", "Zoom to Fit")) or \
+            any(w in view for w in ("Network View", "Map Overlays", "Zoom to Fit")):
+        problems.append("Map menu: %s; View menu: %s" % (map_menu, view))
+    if not any(t.startswith("Use Company Profile") for t in bar.get("File", [])):
+        problems.append("File menu without Use Company Profile")
+    if list(bar) != ["File", "Edit", "Scan", "Network Tools", "View", "Map", "Workspace",
+                     "Window", "Help"]:
         problems.append("menu bar: %s" % list(bar))
     for menu, want in (("File", ["Open Map…", "Open Recent", "Close Window", "Save Map",
                                  "Save Map As…"]),
