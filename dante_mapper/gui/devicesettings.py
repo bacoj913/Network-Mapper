@@ -12,7 +12,7 @@ is written to the Log.
 
 import threading
 
-from PySide6.QtCore import Qt, QTimer, Signal
+from PySide6.QtCore import QObject, Qt, QTimer, Signal
 from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDialog,
                                QDialogButtonBox, QFormLayout, QHBoxLayout, QLabel,
                                QLineEdit, QMessageBox, QPushButton, QTableWidget,
@@ -37,12 +37,32 @@ def _row(*widgets):
     return holder
 
 
+class _Results(QObject):
+    """Where the reading and sending threads report, owned by the main window: it outlives
+    the Device Settings window, so a result that arrives after that window closed neither
+    crashes ("Signal source has been deleted") nor is lost (it still reaches the Log, and a
+    change that needs one still rescans)."""
+
+    done = Signal(str, str)  # (severity, message) of a change sent
+    read_done = Signal(dict)  # the device's current settings
+
+    def __init__(self, window):
+        super().__init__(window if isinstance(window, QObject) else None)
+        self.done.connect(self._to_window)
+
+    def _to_window(self, severity, message):
+        """A change's result, for the main window: the Log, or a rescan."""
+        window = self.parent()
+        if severity == "rescan":
+            if hasattr(window, "rescan"):
+                window.rescan()
+        elif hasattr(window, "device_settings_logged"):
+            window.device_settings_logged(severity, message)
+
+
 class DeviceSettingsDialog(QDialog):
     """The window for one Dante device. `window`: the main window (it allows each change and
     keeps the Log); `device`: the device on the map."""
-
-    done = Signal(str, str)  # (severity, message), from the thread that sent a change
-    read_done = Signal(dict)  # the device's current settings, from the reading thread
 
     def __init__(self, window, device):
         super().__init__(None)  # (a window of its own; `window` is the main window)
@@ -65,8 +85,10 @@ class DeviceSettingsDialog(QDialog):
         buttons = QDialogButtonBox(QDialogButtonBox.Close)
         buttons.rejected.connect(self.reject)
         box.addWidget(buttons)
-        self.done.connect(self._show_result)
-        self.read_done.connect(self._show_current)
+        # The threads report to an object the main window owns (see _Results).
+        self.results = _Results(window)
+        self.results.done.connect(self._show_result)
+        self.results.read_done.connect(self._show_current)
         self.touched = set()  # controls the user changed (no longer filled from the device)
         for key, box in (("encoding", self.encoding), ("leader", self.leader),
                          ("aes67", self.aes67)):
@@ -228,26 +250,22 @@ class DeviceSettingsDialog(QDialog):
             try:
                 action()
             except DS.SettingsError as err:
-                self.done.emit("error", "%s: %s" % (what, err))
+                self.results.done.emit("error", "%s: %s" % (what, err))
                 return
             except OSError as err:
-                self.done.emit("error", "%s: %s" % (what, err))
+                self.results.done.emit("error", "%s: %s" % (what, err))
                 return
-            self.done.emit("info", "Sent: %s" % what)
+            self.results.done.emit("info", "Sent: %s" % what)
             if rescan:
-                self.done.emit("rescan", "")
+                self.results.done.emit("rescan", "")
             elif hasattr(self.window, "reread_device"):  # read it again: what it actually did
                 self.window.reread_device(self.device["id"], wait=False)
         threading.Thread(target=run, daemon=True).start()
 
     def _show_result(self, severity, message):
-        if severity == "rescan":
-            if hasattr(self.window, "rescan"):
-                self.window.rescan()
-            return
-        self.status.setText(message)
-        if hasattr(self.window, "device_settings_logged"):
-            self.window.device_settings_logged(severity, message)
+        """A change's result, in this window (the Log and a rescan: _Results)."""
+        if severity != "rescan":
+            self.status.setText(message)
 
     def _poll(self):
         """Take the device's latest status from the map (the first poll also asks the device
@@ -315,7 +333,7 @@ class DeviceSettingsDialog(QDialog):
             values = self.settings.read()
         except (DS.SettingsError, OSError) as err:
             values = {"error": str(err)}
-        self.read_done.emit(values)
+        self.results.read_done.emit(values)
 
     def _show_current(self, values):
         if values.get("error"):
