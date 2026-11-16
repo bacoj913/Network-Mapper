@@ -3,9 +3,10 @@ of a FreeSpeak II base (FSII-BASE-II), and of HelixNet, LQ and Arcadia stations.
 
 The CCM page reads the station over HTTP on port 80 (HTTPS on port 443 for a station that
 refuses HTTP), as JSON under /api/1/. A FreeSpeak II base asks no login: anyone who can reach
-it can also change it. An Arcadia or FreeSpeak Edge (and newer firmware) asks for one: POST
-/auth/local/login gives a token (JWT), sent as "Authorization: Bearer". This module only
-reads.
+it can also change it. An Arcadia or FreeSpeak Edge (and newer firmware) asks for one: the
+login form, posted to /auth/local/login, answers with the CCM page, which holds the token
+(JWT) in <meta name="data-ccmjwt">; other firmware answers JSON {"jwt"}. The token is sent as
+"Authorization: Bearer". This module only reads.
 
     /api/1/devices/<id>/liveStatus          the station: label, firmware, state, uptime
     /api/1/devices/<id>/endpoints           beltpacks, transceivers and stations (remote and
@@ -23,6 +24,7 @@ import json
 import re
 import ssl
 import urllib.error
+import urllib.parse
 import urllib.request
 
 PORT = 80
@@ -55,14 +57,19 @@ def _tls():
     return context
 
 
-def _exchange(ip, path, timeout, token=None, body=None):
-    """GET a CCM path (POST `body` as JSON): (the answer's text, its headers). A station that
-    refuses HTTP (newer firmware: HTTPS only) is asked over HTTPS, and remembered."""
-    headers = {"Accept": "application/json"}  # (else a station may answer with its web page)
+def _exchange(ip, path, timeout, token=None, body=None, form=False):
+    """GET a CCM path (POST `body` as JSON, or as a web form with `form`): (the answer's
+    text, its headers). A station that refuses HTTP (newer firmware: HTTPS only) is asked over
+    HTTPS, and remembered."""
+    # (Asked for JSON, else a station may answer with its web page; a form's answer is one.)
+    headers = {"Accept": "text/html" if form else "application/json"}
     if token:
         headers["Authorization"] = "Bearer " + token
     data = None
-    if body is not None:
+    if body is not None and form:
+        data = urllib.parse.urlencode(body).encode()
+        headers["Content-Type"] = "application/x-www-form-urlencoded"
+    elif body is not None:
         data = json.dumps(body).encode()
         headers["Content-Type"] = "application/json"
     scheme = _SCHEMES.get(ip, "http")
@@ -76,7 +83,7 @@ def _exchange(ip, path, timeout, token=None, body=None):
         reason = getattr(err, "reason", err)
         if scheme == "http" and isinstance(reason, ConnectionRefusedError):
             _SCHEMES[ip] = "https"
-            return _exchange(ip, path, timeout, token, body)
+            return _exchange(ip, path, timeout, token, body, form)
         raise CcmError("%s: %s" % (path, reason)) from err
 
 
@@ -104,13 +111,28 @@ def login(ip, user, password, timeout=3.0):
     """Log in to a station that asks for it (Arcadia, FreeSpeak Edge, newer firmware): its
     token. Raises CcmError if the login is refused."""
     path = "/auth/local/login"
+    refused = ("login refused: set the station's user and password in Settings → Device "
+               "Logins (Clear-Com CCM)")
+    # The CCM page's own login (Arcadia 4.x): a web form, answered with the page, which holds
+    # the token in <meta name="data-ccmjwt" content="...">. Wrong login: the form again.
+    try:
+        page, _ = _exchange(ip, path, timeout, form=True, body={
+            "logemail": user, "logpassword": password, "origin": "/"})
+        match = re.search(r'name="data-ccmjwt"\s+content="([^"]+)"', page or "")
+        if match:
+            return match.group(1)
+        if "logpassword" in (page or ""):
+            raise CcmError(refused, 401)
+    except CcmError as err:
+        if err.status in (400, 401, 403):
+            raise CcmError(refused, err.status) from err
+    # Else a login answered with JSON {"jwt"} (other firmware), or a cookie holding the token.
     try:
         text, headers = _exchange(ip, path, timeout,
                                   body={"logemail": user, "logpassword": password})
     except CcmError as err:
         if err.status in (400, 401, 403):
-            raise CcmError("login refused: set the station's user and password in Settings "
-                           "→ Device Logins (Clear-Com CCM)", err.status) from err
+            raise CcmError(refused, err.status) from err
         raise
     # The token: "jwt" in the JSON answer, or a cookie holding one (a JWT: three parts).
     cookies = " ".join(headers.get_all("Set-Cookie") or []) if headers else ""
@@ -164,18 +186,29 @@ def read(ip, device_id=1, timeout=3.0, get=None, credentials=None, log_in=None):
         try:
             status = fetch("/api/1/devices/%d/liveStatus" % device_id)
         except CcmError as err:
-            if err.status not in (401, 403):
+            if err.status not in (401, 403, 404):  # (404: not a FreeSpeak II base's paths)
                 raise
             sign_in()
     signed_in = bool(token)
     if signed_in:
+        def station():
+            # The stations list (Arcadia 4.x: the station itself is "isHost"), else the
+            # device on its own.
+            try:
+                listed = [d for d in _list(fetch("/api/2/devices"))]
+                if listed:
+                    return next((d for d in listed if d.get("isHost")), listed[0])
+            except CcmError as err:
+                if err.status in (401, 403):
+                    raise
+            return fetch("/api/1/devices/%d" % device_id)
         try:
-            device = fetch("/api/1/devices/%d" % device_id)
+            device = station()
         except CcmError as err:
             if err.status not in (401, 403):
                 raise
             sign_in()  # (the token has expired)
-            device = fetch("/api/1/devices/%d" % device_id)
+            device = station()
         device = device if isinstance(device, dict) else {}
         status = {"label": device.get("device_label") or device.get("label"),
                   "version": device.get("versionSW") or device.get("device_versionSW"),
@@ -242,7 +275,7 @@ def read(ip, device_id=1, timeout=3.0, get=None, credentials=None, log_in=None):
                    for g in _list(part("/api/1/devices/%d/gpio" % device_id, []))]
     # The interfaces and GPIO a station does not have answer 404: not errors worth showing.
     out["errors"] = [e for e in out["errors"] if "/interfaces/" not in e and
-                     not ("/gpio" in e and "404" in e)]
+                     not ("/gpio" in e and ("404" in e or "Not Found" in e))]
     for t in out["transceivers"]:
         t["beltpacks"] = sum(1 for b in out["beltpacks"]
                              if b["online"] and b.get("antenna") == t.get("index"))
@@ -359,8 +392,10 @@ def parse_endpoint(e, role_names=None, role_gids=None):
         "beltpack" if "BP" in upper or "BELT" in upper else \
         "transceiver" if "ANT" in upper or "TCVR" in upper or "TRANSCEIVER" in upper else "other"
     status = str(live.get("status") or "").lower()
+    # (Arcadia: an empty live status is an endpoint that is offline.)
+    offline = isinstance(e.get("liveStatus"), dict) and not e["liveStatus"]
     entry = {"kind": kind, "id": e.get("id"), "label": e.get("label"), "type": kind_text,
-             "online": status == "online" if status else None,
+             "online": status == "online" if status else (False if offline else None),
              "firmware": e.get("versionSW")}
     if kind == "transceiver":
         entry["index"] = e.get("antennaIndex", live.get("antennaIndex", e.get("id")))
@@ -400,7 +435,8 @@ def parse_port(p, channel_names=None):
     """A station port: {"label", "type" (2W, 4W, SA, PGM, …), "online", "channels"}."""
     joined = [(channel_names or {}).get(int(c) if str(c).isdigit() else c, str(c))
               for c, state in (p.get("port_connections") or {}).items()
-              if (state or {}).get("connectionState")]
+              # (FreeSpeak II base: connectionState; Arcadia: joinMode, "Talk-Listen" or so)
+              if (state or {}).get("connectionState") or (state or {}).get("joinMode")]
     return {"label": p.get("port_label") or p.get("port_desc") or str(p.get("port_id")),
             "type": p.get("audioInterfaceType_shortName") or p.get("port_config_type"),
             "online": (p.get("liveStatus") or {}).get("online"),

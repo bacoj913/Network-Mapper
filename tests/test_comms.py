@@ -57,8 +57,10 @@ def ccm_get(answers):
 
 # An Arcadia: every path needs the token of a login; roles as rolesets and keysets.
 ARCADIA = {
-    "/api/1/devices/1": {"device_label": "ARCADIA-1", "versionSW": "4.2.83",
-                         "device_liveStatus": {"state": "Connected"}, "uptime": 50},
+    "/api/2/devices": [{"device_label": "REMOTE", "isHost": False},
+                       {"device_label": "ARCADIA-1", "versionSW": "4.2.83", "isHost": True,
+                        "deviceType_name": "NEP-ARCADIA",
+                        "device_liveStatus": {"state": "Connected"}, "uptime": 50}],
     "/api/2/rolesets": [{"id": 7, "gid": "g-foh", "label": "FOH", "sessions": {
         "a": {"data": {"type": "HRM-4X", "settings": {"defaultRole": 70}}},
         "b": {"data": {"type": "FSII-BP", "settings": {"defaultRole": 71}}}}},
@@ -164,6 +166,31 @@ class CcmTest(unittest.TestCase):
         self.assertEqual(asked, ["http://10.0.0.7/api/1/x", "https://10.0.0.7/api/1/x",
                                  "https://10.0.0.7/api/1/y"])
 
+    def test_form_login(self):
+        """Arcadia 4.x: the login is a web form; the page it answers with holds the token in
+        <meta name="data-ccmjwt">. The form shown again: the login is refused."""
+        import email.message
+        saved = ccm._exchange
+        sent = []
+
+        def page(text):
+            def exchange(ip, path, timeout, token=None, body=None, form=False):
+                sent.append((path, form, sorted(body or {})))
+                return text, email.message.Message()
+            ccm._exchange = exchange
+        try:
+            page('<html><head><meta name="data-ccmjwt" content="eyJ.a.b">'
+                 '<title>Clear-Com CCM</title>')
+            self.assertEqual(ccm.login("10.0.0.9", "admin", "x"), "eyJ.a.b")
+            self.assertEqual(sent, [("/auth/local/login", True,
+                                     ["logemail", "logpassword", "origin"])])
+            page('<form><input name="logemail"><input name="logpassword"></form>')
+            with self.assertRaises(ccm.CcmError) as caught:
+                ccm.login("10.0.0.9", "admin", "wrong")
+            self.assertIn("login refused", str(caught.exception))
+        finally:
+            ccm._exchange = saved
+
     def test_login_answers(self):
         """The token in the JSON answer or in a cookie; a web page instead: said so."""
         import email.message
@@ -173,7 +200,12 @@ class CcmTest(unittest.TestCase):
             headers = email.message.Message()
             if cookie:
                 headers["Set-Cookie"] = cookie
-            ccm._exchange = lambda *args, **kwargs: (text, headers)
+
+            def exchange(*args, **kwargs):
+                if kwargs.get("form"):
+                    raise ccm.CcmError("/auth/local/login: Not Found", 404)
+                return text, headers
+            ccm._exchange = exchange
         try:
             answer('{"jwt": "a.b.c"}')
             self.assertEqual(ccm.login("10.0.0.9", "admin", "x"), "a.b.c")
