@@ -242,6 +242,7 @@ VIEWS = {"audio": ("Network View", "The ordinary map: every device on its switch
          "pa": ("PA View", "The map laid out as a PA seen from FOH, in the color code"),
          "comms": ("Comms View", "Intercom devices: Clear-Com / HME, RTS / Telex, Riedel, "
                    "Green-GO, Pliant")}
+DOCK_WIDTHS = (260, 340)  # px: the sidebar and the Details panel, as first shown
 WORKSPACES = {
     "Default": {"status": True, "details": True, "page": "Network"},
     "Map Only": {"status": False, "details": False, "page": "Network"},
@@ -573,7 +574,7 @@ class MainWindow(QMainWindow):
                               ({added} if isinstance(added, str) else set(added))}
         self.map_details = True  # the panel was shown when the Network page was left
         self.details_popup = None
-        self.resizeDocks([self.status_dock, self.details_dock], [260, 340], Qt.Horizontal)
+        self._default_widths()
 
         # -- menus and toolbar --
         self._actions()
@@ -4476,6 +4477,11 @@ class MainWindow(QMainWindow):
         if self.settings.value("workspace") == name:
             self.settings.setValue("workspace", "Default")
 
+    def _default_widths(self):
+        """The sidebar and the Details panel at their first widths (DOCK_WIDTHS)."""
+        self.resizeDocks([self.status_dock, self.details_dock], list(DOCK_WIDTHS),
+                         Qt.Horizontal)
+
     def use_workspace(self, name):
         """Arrange the window as workspace `name` specifies: panels, page, network and
         filters."""
@@ -4498,6 +4504,9 @@ class MainWindow(QMainWindow):
             self.details_user_hidden = not space.get("details", True)
         for dock in (self.status_dock, self.details_dock):
             dock.setFloating(False)
+        if not space.get("state"):  # a built-in workspace: the panels at their first widths
+            self._default_widths()
+            QTimer.singleShot(0, self._default_widths)  # (once the panels are laid out)
         page = space.get("page", 0)  # a page's name (older workspaces: its number)
         old_pages = ("Network", "Devices", "Flows", "Switches", "Log")
         if isinstance(page, int):

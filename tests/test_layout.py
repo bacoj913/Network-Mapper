@@ -592,7 +592,7 @@ class PanelsKeepWidthTest(unittest.TestCase):
 
     def test_config_row(self):
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-        from PySide6.QtCore import QSettings
+        from PySide6.QtCore import QSettings, Qt
         from PySide6.QtWidgets import QApplication
         from dante_mapper.gui import window
         app = QApplication.instance() or QApplication([])
@@ -616,6 +616,13 @@ class PanelsKeepWidthTest(unittest.TestCase):
             win.tabs.setCurrentIndex(0)
             settle()
             self.assertEqual((win.status_dock.width(), win.details_dock.width()), before)
+            # Workspace → Reset to Default: the panels at their first widths again.
+            win.resizeDocks([win.status_dock, win.details_dock], [120, 180], Qt.Horizontal)
+            settle()
+            win.use_workspace("Default")
+            settle()
+            self.assertEqual((win.status_dock.width(), win.details_dock.width()),
+                             window.DOCK_WIDTHS)
             win.close()
 
 
