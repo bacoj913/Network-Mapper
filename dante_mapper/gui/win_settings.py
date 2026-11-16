@@ -89,6 +89,8 @@ class SettingsMixin:
         if not p["track_offline"] and self.offline:
             self.dismiss_offline()
         self.act_bridge.setVisible(self.beta_on("bridge"))  # each Beta feature separately
+        if (old.get("beta"), old.get("beta_device")) != (p.get("beta"), p.get("beta_device")):
+            self.switches_page.rebuild_panel()  # (Config: a Dante device's settings editable)
         self.act_cable.setVisible(bool(p["beta"]))
         if self.model and old.get("beta") != p["beta"]:
             self._apply_overlays()  # cable lengths appear and disappear with Beta
@@ -354,6 +356,16 @@ class SettingsMixin:
         dialog = DeviceSettingsDialog(self, d)
         dialog.setAttribute(Qt.WA_DeleteOnClose)
         self.own_window(dialog)
+
+    def _config_settings_panel(self, device):
+        """A Dante device's settings in the Config tab: the Device Settings panel, one page per
+        section button; read only unless Settings → Beta → Change device settings is on."""
+        from .devicesettings import DeviceSettingsPanel
+        panel = DeviceSettingsPanel(self, device, tabs=False)
+        panel.set_editable(self.beta_on("device") and not device.get("virtual"),
+                           "Read only. To change these settings, turn on Settings → Beta → "
+                           "Change device settings.")
+        return panel
 
     def device_settings_logged(self, severity, message):
         """A Device Settings change's result, in the Log and the status bar."""
