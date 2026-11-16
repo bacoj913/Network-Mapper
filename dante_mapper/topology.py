@@ -856,6 +856,12 @@ def build(raw):
     ip_of_mac = {}
     for ip, mac in arp.items():
         ip_of_mac.setdefault(mac, ip)
+    # Then the switches' and routers' ARP tables (SNMP): the addresses of devices this
+    # computer has not talked to (another VLAN, across a router). This computer's own ARP cache
+    # comes first.
+    for sw in raw.get("switches") or []:
+        for ip, mac in sorted((sw.get("arp") or {}).items()):
+            ip_of_mac.setdefault(mac, ip)
 
     # Milan / AVB entities ----------------------------------------------------------------
     by_entity = {}
