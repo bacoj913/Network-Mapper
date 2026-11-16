@@ -586,6 +586,44 @@ class VlanOverlayTest(unittest.TestCase):
 
 
 @unittest.skipUnless(HAVE_QT, "PySide6 not installed")
+class RefillWidthsTest(unittest.TestCase):
+    """A table refilled with the same headings keeps its column widths at once (they do not
+    flash to the default width until the next fit), the user's own widths included."""
+
+    def test_devices_refill(self):
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PySide6.QtCore import QSettings
+        from PySide6.QtWidgets import QApplication
+        from dante_mapper.gui import window
+        app = QApplication.instance() or QApplication([])
+        QSettings.setDefaultFormat(QSettings.IniFormat)
+        with tempfile.TemporaryDirectory() as tmp:
+            QSettings.setPath(QSettings.IniFormat, QSettings.UserScope, tmp)
+            win = window.MainWindow({"demo": True})
+            win.resize(1400, 800)
+            win.show()
+            win.set_model(topology.build(demo.raw()))
+            win.tabs.setCurrentIndex(1)
+            for _ in range(10):
+                app.processEvents()
+            header = win.devices_table.horizontalHeader()
+
+            def widths():
+                return [header.sectionSize(c) for c in range(header.count())]
+            before = widths()
+            win._fill_devices()
+            self.assertEqual(widths(), before)  # (at once: no event processed between)
+            # Widths the user chose are kept too.
+            fitter = win.devices_table.fitter
+            fitter.user_sized = True
+            header.resizeSection(0, 250)
+            fitter._remember()
+            win._fill_devices()
+            self.assertEqual(header.sectionSize(0), 250)
+            win.close()
+
+
+@unittest.skipUnless(HAVE_QT, "PySide6 not installed")
 class IntercomRolesTest(unittest.TestCase):
     """Details for an intercom device: who has each role and its keys; the links open the
     Roles and Role Settings sections in Config."""
