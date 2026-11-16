@@ -164,6 +164,19 @@ def login(ip, user, password, timeout=3.0):
         if err.status in (400, 401, 403):
             raise CcmError(refused, err.status) from err
         form_note = str(err)
+    # LQ (and other firmware without the page's login form): POST /api/1/auth/login with
+    # JSON {"username", "password"}, answered "204 No Content" with the token in its
+    # Authorization header ("Bearer …").
+    try:
+        _, headers = _exchange(ip, "/api/1/auth/login", timeout,
+                               body={"username": user, "password": password})
+        bearer = str((headers or {}).get("Authorization") or "")
+        match = re.match(r"Bearer\s+(\S+)", bearer)
+        if match:
+            return match.group(1)
+    except CcmError as err:
+        if err.status in (400, 401, 403):
+            raise CcmError(refused, err.status) from err
     # Else a login answered with JSON {"jwt"} (other firmware), or a cookie holding the token.
     try:
         text, headers = _exchange(ip, path, timeout,
@@ -299,8 +312,16 @@ def read(ip, device_id=1, timeout=3.0, get=None, credentials=None, log_in=None):
             return default
 
     if signed_in:
-        roles = parse_rolesets(_list(part("/api/2/rolesets", [])),
-                               _list(part("/api/2/keysets", [])))
+        try:  # (Arcadia: role sets and key sets; LQ: roles, as a FreeSpeak II base has)
+            rolesets = fetch("/api/2/rolesets")
+        except CcmError as err:
+            if err.status in (401, 403):
+                raise
+            rolesets = None
+        if rolesets is not None:
+            roles = parse_rolesets(_list(rolesets), _list(part("/api/2/keysets", [])))
+        else:
+            roles = [parse_role(r) for r in _list(part("/api/1/roles", []))]
         endpoints = part("/api/1/devices/endpoints", [])
     else:
         roles = [parse_role(r) for r in _list(part("/api/1/roles", []))]
@@ -513,68 +534,23 @@ def parse_port(p, channel_names=None):
 
 
 def check(ip, user, password, timeout=5.0, say=print):
-    """Check a station's login step by step, for a login that fails (python -m
-    dante_mapper.ccm ADDRESS): the login's answer, the token, the cookies it sets, and the
-    device list asked with the token alone, with its cookies too, and with the cookies alone.
-    Never prints the password, the login code or the token."""
-    import http.cookiejar
-    jar = http.cookiejar.CookieJar()
+    """Check a station's login the way the app logs in, for a login that fails (python -m
+    dante_mapper.ccm ADDRESS): the login, then the device list asked with its token. Never
+    prints the password or the token."""
     source = netif.source_address(ip)
     say("Station %s, sent from %s" % (ip, source[0] if source else "the default route"))
-
-    class Http(urllib.request.HTTPHandler):
-        def http_open(self, request):
-            return self.do_open(functools.partial(http.client.HTTPConnection,
-                                                  source_address=source), request)
-
-    class Https(urllib.request.HTTPSHandler):
-        def https_open(self, request):
-            return self.do_open(functools.partial(http.client.HTTPSConnection,
-                                                  source_address=source), request,
-                                context=_tls())
-    handlers = [urllib.request.HTTPCookieProcessor(jar)] + ([Http, Https] if source else [
-        urllib.request.HTTPSHandler(context=_tls())])
-    opener = urllib.request.build_opener(*handlers)
-    scheme = _SCHEMES.get(ip, "http")
-    form = urllib.parse.urlencode({"logemail": user, "logpassword": password,
-                                   "origin": LOGIN_ORIGIN}).encode()
-    req = urllib.request.Request("%s://%s/auth/local/login" % (scheme, ip), data=form,
-                                 headers={"Accept": "text/html", "Content-Type":
-                                          "application/x-www-form-urlencoded"})
     try:
-        with opener.open(req, timeout=timeout) as reply:
-            final, page = reply.geturl(), reply.read().decode("utf-8", "replace")
-    except (urllib.error.URLError, OSError) as err:
-        say("1. Login: no answer (%s)" % getattr(err, "reason", err))
+        token = login(ip, user, password, timeout)
+    except CcmError as err:
+        say("1. Login: %s" % err)
         return
-    landed = "authcode=" in final
-    say("1. Login: %s (answered from %s)" % (
-        "accepted" if landed else "refused: no login code", urllib.parse.urlsplit(final).path))
-    match = re.search(r'name="data-ccmjwt"\s+content="([^"]+)"', page)
-    token = match.group(1) if match else ""
-    say("2. Token on the page: %s" % (
-        "none" if not token else "a placeholder, not a token" if token.startswith("<%")
-        else "found (%d characters, starts %s)" % (len(token), token[:6])))
-    say("3. Cookies set: %s" % (", ".join(sorted({c.name for c in jar})) or "none"))
-    for label, use_token, use_cookies in (("token alone", True, False),
-                                          ("token and cookies", True, True),
-                                          ("cookies alone", False, True)):
-        headers = {"Accept": "application/json"}
-        if use_token and token:
-            headers["Authorization"] = "Bearer " + token
-        if use_cookies:
-            headers["Cookie"] = "; ".join("%s=%s" % (c.name, c.value) for c in jar)
-        ask = urllib.request.Request("%s://%s/api/2/devices" % (scheme, ip), headers=headers)
-        plain = urllib.request.build_opener(*([Http, Https] if source else [
-            urllib.request.HTTPSHandler(context=_tls())]))
-        try:
-            with plain.open(ask, timeout=timeout) as reply:
-                status = reply.status
-        except urllib.error.HTTPError as err:
-            status = err.code
-        except (urllib.error.URLError, OSError) as err:
-            status = "no answer (%s)" % getattr(err, "reason", err)
-        say("4. Device list with the %s: %s" % (label, status))
+    say("1. Login: accepted (a token of %d characters, starts %s)" % (len(token), token[:6]))
+    try:
+        listed = _list(_request(ip, "/api/2/devices", timeout, token))
+        say("2. Device list with the token: read (%d device%s)" % (
+            len(listed), "" if len(listed) == 1 else "s"))
+    except CcmError as err:
+        say("2. Device list with the token: %s" % (err.status or err))
 
 
 if __name__ == "__main__":

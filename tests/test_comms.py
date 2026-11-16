@@ -133,6 +133,65 @@ class CcmTest(unittest.TestCase):
         ccm.read("10.0.0.9", get=get, log_in=log_in, credentials=("admin", "secret"))
         self.assertEqual(len(seen), 1)
 
+    def test_lq_login(self):
+        """LQ: no login form (/auth/local/login: Not Found); POST /api/1/auth/login with JSON
+        {"username", "password"}, answered 204 with the token in its Authorization header.
+        Its roles are /api/1/roles (no role sets)."""
+        import http.server
+        import json as json_
+
+        class Station(http.server.BaseHTTPRequestHandler):
+            def answer(self, status, body=b"", headers=()):
+                self.send_response(status)
+                for name, value in headers:
+                    self.send_header(name, value)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def do_POST(self):
+                body = self.rfile.read(int(self.headers["Content-Length"]))
+                if self.path != "/api/1/auth/login":
+                    return self.answer(404)
+                given = json_.loads(body)
+                if given.get("password") != "secret":
+                    return self.answer(401)
+                self.answer(204, headers=[("Authorization", "Bearer eyJ.lq.x")])
+
+            def do_GET(self):
+                if self.headers.get("Authorization") != "Bearer eyJ.lq.x":
+                    return self.answer(401)
+                data = {"/api/2/devices": [{"device_label": "LQ-R", "isHost": True,
+                                            "deviceType_name": "LQ-R"}],
+                        "/api/1/roles": [{"id": 1, "label": "Director", "type": "LQ"}],
+                        "/api/1/devices/endpoints": [], "/api/1/connections": [],
+                        "/api/1/connections/liveStatus": [],
+                        "/api/1/devices/interfaces/ports": []}.get(self.path)
+                if data is None:
+                    return self.answer(404)
+                self.answer(200, json_.dumps(data).encode(),
+                            [("Content-Type", "application/json")])
+
+            def log_message(self, *args):
+                pass
+        server = http.server.HTTPServer(("127.0.0.1", 0), Station)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        address = "127.0.0.1:%d" % server.server_port
+        try:
+            self.assertEqual(ccm.login(address, "admin", "secret"), "eyJ.lq.x")
+            out = ccm.read(address, credentials=("admin", "secret"))
+            with self.assertRaises(ccm.CcmError) as caught:
+                ccm._TOKENS.clear()
+                ccm.login(address, "admin", "wrong")
+        finally:
+            server.shutdown()
+            server.server_close()
+            ccm._TOKENS.clear()
+        self.assertIn("login refused", str(caught.exception))
+        self.assertEqual((out["label"], out["model"]), ("LQ-R", "LQ Series"))
+        self.assertEqual([r["label"] for r in out["roles"]], ["Director"])
+        self.assertEqual(out["errors"], [])
+
     def test_login_lands_on_an_app_page(self):
         """The station fills in the token only on its app pages ("/" is a plain file with a
         placeholder): the login asks to come back to one, and the token is read there."""
