@@ -53,9 +53,14 @@ the one-time Milan / AVB access setup on a Mac (see
 | `switchconfig.py` | A switch's configuration and health over SNMP: VLANs, trunks, LAGs, PoE, sensors, statistics, Netgear IGMP |
 | `cable.py` | Cable lengths and faults from a switch's cable tester (Netgear FASTPATH) |
 | `unica.py` | Powersoft Unica discovery, standby state and blink |
+| `comms.py` | Intercom systems: which devices they are, reading them after a scan and between scans, their issues and Log entries |
+| `ccm.py` | Clear-Com stations configured with CCM (FreeSpeak II base, HelixNet, LQ, Arcadia): beltpacks, transceivers, roles, channels, ports (HTTP, JSON) |
+| `rrcs.py` | Riedel Artist through its RRCS gateway (XML-RPC, TCP 8193): ports and conferences |
+| `aes70.py` | AES70 (OCA) over OCP.1: an OMNEO or other AES70 device's description |
+| `greengo.py` | Green-GO over OSC, through its OSC remote script: channels and levels |
 | `logins.py` | Device logins (**Settings → Device Logins**): Powersoft users and passwords, switches' SNMP communities and SNMPv3 users |
 | `company.py` | Company profiles: naming, switch logins, device logins and PA View settings, filled in under the user's own (see [company-profiles.md](company-profiles.md)) |
-| `views/` | View modes as plugins: Audio View, PA View, …, each with its default workspace (see [view-plugins.md](view-plugins.md)) |
+| `views/` | View modes as plugins: Network View, PA View, …, each with its default workspace (see [view-plugins.md](view-plugins.md)) |
 | `profilelock.py` | Locking a profile with a vendor key (AES-256-GCM, PBKDF2-SHA256) |
 | `profilemanager.py` | `python -m dante_mapper.profilemanager`: the Company Profile Manager on its own (the window is `gui/profilemanager.py`) |
 | `routes.py` | Routing changes: plan, send and apply a Dante subscription or an AVB / Milan connection |
@@ -80,7 +85,7 @@ the one-time Milan / AVB access setup on a Mac (see
 | `routing.py` | The Flows page: the routing grid |
 | `connections.py` | The Connections page: talkers, listeners and the lines between them |
 | `clockpage.py` | The Clock page |
-| `switches.py` | The Switches page: Ports, Statistics, VLANs, Health, and the front panel |
+| `switches.py` | The Config page: a switch's Ports, Statistics, VLANs, Health, Running Config and front panel; an intercom or Dante device's sections (`device_sections`) |
 | `logpage.py` | The Log page |
 | `sidebar.py` | The sidebar: Errors, Groups, Devices, Switches |
 | `errorswindow.py` | The Errors window |
@@ -289,7 +294,7 @@ The self-test opens the real window, operates it, and saves images next to the s
 - the Log, live events, Errors and the Errors window, and Clear Log clearing count-only errors;
 - Settings, Beta, offline mode, the bridge window, exports and the Network Report;
 - Map Overlays, card width, Network Tools, the Internet node, Audio Devices Only;
-- the Switches page's sections, its front panel and Show Switch Port;
+- the Config page's sections, its front panel and Show Switch Port;
 - that a 270-device, 20-switch network (and a 48-port switch) is laid out and drawn correctly;
 - the light theme.
 

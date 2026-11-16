@@ -23,8 +23,8 @@ import socket
 import sys
 import time
 
-from . import (arc, avb, cable, catalog, gear, hosts, logins, mdns, names as naming, netif,
-               ptp, roles, snmp, unica, usm)
+from . import (arc, avb, cable, catalog, comms, gear, hosts, logins, mdns, names as naming,
+               netif, ptp, roles, snmp, unica, usm)
 
 GIGABIT = 1000  # Mb/s: Dante requires gigabit links between switches
 UNICAST_FANOUT_WARNING = 4  # unicast flows from one transmitter before multicast is suggested
@@ -478,17 +478,30 @@ def scan(interface_ip=None, switches=(), duration=4.0, unica_user="powersoft",
     raw["arp_cards"] = {ip: card for ip, card in arp_cards.items() if ip in raw["arp"]}
     netif.remember_cards(raw["arp_cards"])
     if prune:
-        # Present: whatever answered something in this scan (and this computer).
+        # Present: whatever answered something itself in this scan (and this computer). The
+        # others are pinged, each from its card: an address known only from this computer's
+        # ARP cache (kept for minutes after a device leaves), or only from mDNS (a sleep proxy,
+        # an Apple TV for one, answers for devices that are asleep or gone).
         answered = {ip for d in raw["devices"].values() for ip in d["ips"]}
-        answered |= {ip for h in mdns_hosts.values() for ip in h["ips"]}
         answered |= set(raw["unica"]) | set(raw["gear"]) | set(raw.get("upnp") or {})
         answered |= {s.get("ip") for s in raw["switches"]} | {i.ip for i in ifaces}
         answered |= set(raw.get("gateways") or [])
-        check = [ip for ip in raw["arp"] if ip not in answered]
-        gone = set(check) - hosts.alive(check)
+        mdns_only = {ip for h in mdns_hosts.values() for ip in h["ips"]} - answered
+        check = sorted((set(raw["arp"]) | mdns_only) - answered)
+        from . import icmp
+        sweeper = icmp.Sweeper()
+        try:
+            alive = set()
+            for _ in range(2):  # (twice: one lost ping does not remove a device)
+                alive |= sweeper.sweep([ip for ip in check if ip not in alive], timeout=1.0)
+        finally:
+            sweeper.close()
+        gone = set(check) - alive
         for ip in gone:
-            del raw["arp"][ip]
-        log("  Not answering (removed): %d of %d known only from the ARP cache" % (
+            raw["arp"].pop(ip, None)
+        for host in [k for k, h in mdns_hosts.items() if h["ips"] and set(h["ips"]) <= gone]:
+            del mdns_hosts[host]
+        log("  Not answering (removed): %d of %d known only from the ARP cache or mDNS" % (
             len(gone), len(check)))
     named = {ip for h in mdns_hosts.values() for ip in h["ips"]} | set(names)
     unnamed = sorted(set(raw["arp"]) - named)
@@ -1612,9 +1625,7 @@ def build(raw):
         del sw["_raw"]
         sw["gptp_grandmaster"] = any(g["is_switch"] and g["mac"] == sw["mac"] for g in gptp)
     subnets = _card_subnets(raw, devices)
-    order = {"error": 0, "warning": 1, "info": 2}
-    issues.sort(key=lambda i: order.get(i["severity"], 3))
-    return {
+    model = {
         "subnets": subnets,
         "generated": raw.get("finished", time.time()),
         "interface": raw.get("interface"),
@@ -1625,6 +1636,12 @@ def build(raw):
         "clock": {"leaders": leaders, "error": clock.get("error"), "gptp": gptp},
         "issues": issues,
     }
+    # Intercom systems: their readings on their devices, and their problems (comms.py).
+    comms.attach(model, raw, lambda severity, text, **refs: _issue(issues, severity, text,
+                                                                   **refs))
+    order = {"error": 0, "warning": 1, "info": 2}
+    issues.sort(key=lambda i: order.get(i["severity"], 3))
+    return model
 
 
 VIRTUAL_PORT = re.compile(r"(?i)^\s*(vlan|cpu|loopback|tunnel|management|mgmt)\b")
@@ -1728,14 +1745,19 @@ def port_mode(port):
 
 
 # Comms View: intercom devices by their maker, model or name: Clear-Com (and HME), RTS (and
-# Telex) and Riedel. RTS is a Bosch brand, so a Bosch device counts only as an RTS product (Bosch
-# also makes Electro-Voice and Dynacord loudspeakers and amplifiers).
-COMMS_MAKERS = re.compile(r"clear[- ]?com|\bhme\b|\brts\b|telex|riedel", re.I)
+# Telex), Riedel, Green-GO and Pliant. RTS is a Bosch brand, so a Bosch device counts only as an
+# RTS product (Bosch also makes Electro-Voice and Dynacord loudspeakers and amplifiers).
+COMMS_MAKERS = re.compile(r"clear[- ]?com|\bhme\b|\brts\b|telex|riedel|green-?go|pliant|"
+                          r"crewcom", re.I)
 RTS_PRODUCTS = re.compile(r"\b(omneo|odin|roameo|d?kp[- ]?\d+|keypanel|ads ?\d*)\b", re.I)
 
 
 def comms_device(device):
-    """True for an intercom device: Clear-Com / HME, RTS / Telex or Riedel."""
+    """True for an intercom device: Clear-Com / HME, RTS / Telex, Riedel, Green-GO or Pliant (or
+    one read as an intercom device, see comms.py)."""
+    if (device.get("comms") or {}).get("system") in ("ccm", "eipa", "rrcs", "bolero",
+                                                     "greengo", "pliant"):
+        return True
     fields = ("manufacturer", "model", "name", "original_name", "descr", "subtitle")
     text = " ".join(str(device.get(k) or "") for k in fields)
     if COMMS_MAKERS.search(text):
@@ -2116,6 +2138,7 @@ def _check_switch_config(switches, links, uplinks, devices, issues):
             att["vlan"] = native_vlan(port)
             att["tagged"] = port["tagged"]
             att["mode"] = port["mode"]
+            att["lag"] = port.get("lag")  # (a LAG member port: its group)
             if device["kind"] in ("other", "self", "group") or not device.get("dante"):
                 continue
             if att["vlan"] and att.get("network") != "secondary":

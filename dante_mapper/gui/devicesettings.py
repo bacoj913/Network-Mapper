@@ -1,5 +1,6 @@
 """Device Settings…: a Dante device's settings, changed as in Dante Controller's Device View
-(dantesettings.py). Three tabs:
+(dantesettings.py). Three pages, in DeviceSettingsPanel: as tabs in the Device Settings window
+(right-click a device → Device Settings…), and as section buttons in the Config tab:
 
     Device    name, sample rate, encoding, latency, preferred leader, AES67, reboot
     Channels  transmit and receive channel names
@@ -12,15 +13,17 @@ is written to the Log.
 
 import threading
 
-from PySide6.QtCore import Qt, QTimer, Signal
+from PySide6.QtCore import QObject, Qt, QTimer, Signal
 from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDialog,
                                QDialogButtonBox, QFormLayout, QHBoxLayout, QLabel,
-                               QLineEdit, QMessageBox, QPushButton, QTableWidget,
-                               QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget)
+                               QLineEdit, QMessageBox, QPushButton, QStackedWidget,
+                               QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout,
+                               QWidget)
 
 from .. import dantesettings as DS, dantestatus
 from . import tablefit
 from .settingsdialog import _heading, _note
+from .switches import DANTE_PAGES
 
 
 def _rate_text(rate):
@@ -37,41 +40,88 @@ def _row(*widgets):
     return holder
 
 
-class DeviceSettingsDialog(QDialog):
-    """The window for one Dante device. `window`: the main window (it allows each change and
-    keeps the Log); `device`: the device on the map."""
+class _Results(QObject):
+    """Where the reading and sending threads report, owned by the main window: it outlives
+    the Device Settings window, so a result that arrives after that window closed neither
+    crashes ("Signal source has been deleted") nor is lost (it still reaches the Log, and a
+    change that needs one still rescans)."""
 
-    done = Signal(str, str)  # (severity, message), from the thread that sent a change
-    read_done = Signal(dict)  # the device's current settings, from the reading thread
+    done = Signal(str, str)  # (severity, message) of a change sent
+    read_done = Signal(dict)  # the device's current settings
+
+    def __init__(self, window):
+        super().__init__(window if isinstance(window, QObject) else None)
+        self.done.connect(self._to_window)
+
+    def _to_window(self, severity, message):
+        """A change's result, for the main window: the Log, or a rescan."""
+        window = self.parent()
+        if severity == "rescan":
+            if hasattr(window, "rescan"):
+                window.rescan()
+        elif hasattr(window, "device_settings_logged"):
+            window.device_settings_logged(severity, message)
+
+
+# The pages: (name, tooltip), as tabs in the window and as section buttons in Config.
+PAGES = DANTE_PAGES
+
+
+class DeviceSettingsDialog(QDialog):
+    """The Device Settings window for one Dante device: the panel's pages as tabs, and Close.
+    `window`: the main window (it allows each change and keeps the Log); `device`: the device
+    on the map."""
 
     def __init__(self, window, device):
         super().__init__(None)  # (a window of its own; `window` is the main window)
+        self.setWindowTitle("Device Settings: %s" % device["name"])
+        self.resize(560, 600)
+        box = QVBoxLayout(self)
+        self.panel = DeviceSettingsPanel(window, device, tabs=True)
+        box.addWidget(self.panel, 1)
+        buttons = QDialogButtonBox(QDialogButtonBox.Close)
+        buttons.rejected.connect(self.reject)
+        box.addWidget(buttons)
+        self.results = self.panel.results  # (where its threads report)
+
+
+class DeviceSettingsPanel(QWidget):
+    """A Dante device's settings, in three pages (PAGES): as tabs (`tabs`, the Device Settings
+    window) or one page at a time (show_page: the Config tab's section buttons)."""
+
+    def __init__(self, window, device, tabs=True):
+        super().__init__()
         self.window = window
         self.device = device
         self.ip = (device.get("ips") or [None])[0]
         self.settings = DS.DeviceSettings(self.ip) if self.ip else None
-        self.setWindowTitle("Device Settings: %s" % device["name"])
-        self.resize(560, 600)
         box = QVBoxLayout(self)
-        tabs = QTabWidget()
-        tabs.addTab(self._device_tab(), "Device")
-        tabs.addTab(self._channels_tab(), "Channels")
-        tabs.addTab(self._network_tab(), "Network")
-        box.addWidget(tabs, 1)
+        box.setContentsMargins(0, 0, 0, 0)
+        self.editable_note = _note("")
+        self.editable_note.hide()
+        box.addWidget(self.editable_note)
+        pages = (self._device_tab(), self._channels_tab(), self._network_tab())
+        if tabs:
+            self.pages = QTabWidget()
+            for page, (name, _tip) in zip(pages, PAGES):
+                self.pages.addTab(page, name)
+        else:
+            self.pages = QStackedWidget()
+            for page in pages:
+                self.pages.addWidget(page)
+        box.addWidget(self.pages, 1)
         self.status = QLabel("")
         self.status.setObjectName("emptyDetail")
         self.status.setWordWrap(True)
         box.addWidget(self.status)
-        buttons = QDialogButtonBox(QDialogButtonBox.Close)
-        buttons.rejected.connect(self.reject)
-        box.addWidget(buttons)
-        self.done.connect(self._show_result)
-        self.read_done.connect(self._show_current)
+        # The threads report to an object the main window owns (see _Results).
+        self.results = _Results(window)
+        self.results.done.connect(self._show_result)
+        self.results.read_done.connect(self._show_current)
         self.touched = set()  # controls the user changed (no longer filled from the device)
-        for key, box in (("encoding", self.encoding), ("leader", self.leader),
-                         ("aes67", self.aes67)):
-            signal = box.currentIndexChanged if isinstance(box, QComboBox) else box.toggled
-            signal.connect(lambda *_, k=key: self.touched.add(k))
+        self.encoding.currentIndexChanged.connect(self._touch_encoding)
+        self.leader.toggled.connect(self._touch_leader)
+        self.aes67.toggled.connect(self._touch_aes67)
         self._show_reported()
         if self.settings:
             threading.Thread(target=self._read, daemon=True).start()
@@ -81,6 +131,32 @@ class DeviceSettingsDialog(QDialog):
             self.poll = QTimer(self)
             self.poll.timeout.connect(self._poll)
             self.poll.start(1000)
+
+    # (Methods, not lambdas: a lambda holding the panel can crash Python as it quits.)
+    def _touch_encoding(self, *_args):
+        self.touched.add("encoding")
+
+    def _touch_leader(self, *_args):
+        self.touched.add("leader")
+
+    def _touch_aes67(self, *_args):
+        self.touched.add("aes67")
+
+    def show_page(self, index):
+        """Show one page (Config's section buttons)."""
+        self.pages.setCurrentIndex(index)
+
+    def set_editable(self, on, why=""):
+        """Allow changes, or show the settings read only with `why` above them (Config, with
+        Settings → Beta → Change device settings off)."""
+        for kind in (QPushButton, QLineEdit, QComboBox, QCheckBox, QTableWidget):
+            for widget in self.pages.findChildren(kind):
+                widget.setEnabled(on)
+        if on:
+            for interface in ("primary", "secondary"):
+                self._address_mode(interface)
+        self.editable_note.setText(why)
+        self.editable_note.setVisible(bool(why) and not on)
 
     # --- tabs --------------------------------------------------------------------------------
 
@@ -102,7 +178,7 @@ class DeviceSettingsDialog(QDialog):
         self.name.setMaxLength(31)
         form.addRow("Name", self.name)
         form.addRow("", _row(self._button("Rename", self._rename),
-                             self._button("Reset Name", lambda: self._rename(reset=True))))
+                             self._button("Reset Name", self._reset_name)))
         form.addRow(_heading("Audio"))
         self.rate = QComboBox()
         for rate in DS.SAMPLE_RATES:
@@ -158,14 +234,15 @@ class DeviceSettingsDialog(QDialog):
         tx = [(i + 1, n) for i, n in enumerate(d.get("tx_channels") or [])]
         rx = [(c.get("number"), c.get("name")) for c in d.get("rx_channels") or []]
         self.tables = {}
-        for kind, title, rows in (("tx", "Transmit Channels", tx), ("rx", "Receive Channels", rx)):
+        for kind, title, rows, apply, reset in (
+                ("tx", "Transmit Channels", tx, self._rename_tx, self._reset_tx),
+                ("rx", "Receive Channels", rx, self._rename_rx, self._reset_rx)):
             box.addWidget(_heading(title))
             table = self._channel_table(rows)
             self.tables[kind] = table
             box.addWidget(table, 1)
-            box.addWidget(_row(
-                self._button("Apply Names", lambda k=kind: self._rename_channels(k)),
-                self._button("Reset Selected", lambda k=kind: self._reset_channels(k))))
+            box.addWidget(_row(self._button("Apply Names", apply),
+                               self._button("Reset Selected", reset)))
         box.addWidget(_note("Double-click a name to edit it. Letters, digits, hyphens, "
                             "underscores and colons; up to 31 characters."))
         return page
@@ -185,17 +262,37 @@ class DeviceSettingsDialog(QDialog):
             form.addRow(label, field)
         if interface == "primary" and self.ip:
             fields["ip"].setText(self.ip)
-
-        def toggled():
-            for field in fields.values():
-                field.setEnabled(mode.currentData() == "static")
-        mode.currentIndexChanged.connect(toggled)
-        toggled()
+        self.addresses[interface] = (mode, fields)
+        mode.currentIndexChanged.connect(self._primary_mode if interface == "primary" else
+                                         self._secondary_mode)
+        self._address_mode(interface)
         form.addRow("", _row(self._button(
-            "Apply", lambda: self._set_address(interface, mode.currentData(), fields))))
+            "Apply", self._apply_primary if interface == "primary" else
+            self._apply_secondary)))
+
+    def _address_mode(self, interface):
+        """An interface's address fields: editable only for a static address."""
+        mode, fields = self.addresses[interface]
+        for field in fields.values():
+            field.setEnabled(mode.currentData() == "static" and mode.isEnabled())
+
+    def _primary_mode(self, *_args):
+        self._address_mode("primary")
+
+    def _secondary_mode(self, *_args):
+        self._address_mode("secondary")
+
+    def _apply_primary(self):
+        mode, fields = self.addresses["primary"]
+        self._set_address("primary", mode.currentData(), fields)
+
+    def _apply_secondary(self):
+        mode, fields = self.addresses["secondary"]
+        self._set_address("secondary", mode.currentData(), fields)
 
     def _network_tab(self):
         page, form = self._form()
+        self.addresses = {}  # interface -> (mode pop-up menu, {field: line edit})
         self.redundant = QComboBox()
         self.redundant.addItem("Redundant", True)
         self.redundant.addItem("Switched", False)
@@ -228,26 +325,22 @@ class DeviceSettingsDialog(QDialog):
             try:
                 action()
             except DS.SettingsError as err:
-                self.done.emit("error", "%s: %s" % (what, err))
+                self.results.done.emit("error", "%s: %s" % (what, err))
                 return
             except OSError as err:
-                self.done.emit("error", "%s: %s" % (what, err))
+                self.results.done.emit("error", "%s: %s" % (what, err))
                 return
-            self.done.emit("info", "Sent: %s" % what)
+            self.results.done.emit("info", "Sent: %s" % what)
             if rescan:
-                self.done.emit("rescan", "")
+                self.results.done.emit("rescan", "")
             elif hasattr(self.window, "reread_device"):  # read it again: what it actually did
                 self.window.reread_device(self.device["id"], wait=False)
         threading.Thread(target=run, daemon=True).start()
 
     def _show_result(self, severity, message):
-        if severity == "rescan":
-            if hasattr(self.window, "rescan"):
-                self.window.rescan()
-            return
-        self.status.setText(message)
-        if hasattr(self.window, "device_settings_logged"):
-            self.window.device_settings_logged(severity, message)
+        """A change's result, in this window (the Log and a rescan: _Results)."""
+        if severity != "rescan":
+            self.status.setText(message)
 
     def _poll(self):
         """Take the device's latest status from the map (the first poll also asks the device
@@ -315,7 +408,7 @@ class DeviceSettingsDialog(QDialog):
             values = self.settings.read()
         except (DS.SettingsError, OSError) as err:
             values = {"error": str(err)}
-        self.read_done.emit(values)
+        self.results.read_done.emit(values)
 
     def _show_current(self, values):
         if values.get("error"):
@@ -340,6 +433,26 @@ class DeviceSettingsDialog(QDialog):
 
     def _name(self):
         return self.device["name"]
+
+    def _reset_name(self):
+        self._rename(reset=True)
+
+    def _rename_tx(self):
+        self._rename_channels("tx")
+
+    def _rename_rx(self):
+        self._rename_channels("rx")
+
+    def _reset_tx(self):
+        self._reset_channels("tx")
+
+    def _reset_rx(self):
+        self._reset_channels("rx")
+
+    def stop(self):
+        """Stop reading the device's status (the panel is no longer shown)."""
+        if getattr(self, "poll", None) is not None:
+            self.poll.stop()
 
     def _rename(self, reset=False):
         name = "" if reset else self.name.text().strip()

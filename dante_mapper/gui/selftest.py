@@ -21,6 +21,11 @@ from . import (logpage, mapview, offlinedialogs, routing, settingsdialog, theme,
                window as W)
 
 
+def _menu_bar(win):
+    """The window's menu bar: on a Mac, the one menu bar every window shares."""
+    return getattr(win, "shared_menu_bar", None) or win.menuBar()
+
+
 def _wait(app, condition, seconds):
     """Let the app run until condition() is true (True) or the time is up (False)."""
     deadline = time.monotonic() + seconds
@@ -195,11 +200,11 @@ def _try_workspaces(app, win, report):
     win.tabs.setCurrentIndex(0)
     win.select("device", device["id"])
     app.processEvents()
-    titles = [a.text().replace("&", "") for a in win.menuBar().actions()]
+    titles = [a.text().replace("&", "") for a in _menu_bar(win).actions()]
     report["menu_bar"] = titles
-    if "Workspace" not in titles or titles.index("Workspace") != titles.index("View") + 1:
-        problems.append("menu bar: no Workspace menu after View (%s)" % titles)
-    saved = dict(win.workspace_now(), page="Switches")
+    if "Workspace" not in titles or titles.index("Workspace") != titles.index("Map") + 1:
+        problems.append("menu bar: no Workspace menu after Map (%s)" % titles)
+    saved = dict(win.workspace_now(), page="Switches")  # (its old name: shown as Config)
     win.settings.setValue("workspaces", json.dumps({"Mine": saved}))
     win.use_workspace("Default")
     win.use_workspace("Mine")
@@ -207,7 +212,7 @@ def _try_workspaces(app, win, report):
     report["workspace"] = [W.PAGES[win.tabs.currentIndex()], win.status_dock.isVisible(),
                            win.details_dock.isVisible()]
     # (Details: on a page other than Network, only if the user added it there)
-    if report["workspace"] != ["Switches", True, "Switches" in win.details_pages]:
+    if report["workspace"] != ["Config", True, "Config" in win.details_pages]:
         problems.append("saved workspace came back as %s" % report["workspace"])
     # Details on the other pages: closed unless added there (View → Details), page by page.
     toggle = win.details_dock.toggleViewAction()
@@ -430,8 +435,33 @@ def _try_routing(app, win, report, png):
         problems.append("routing grid: AMP-FILL did not close to one row")
     grid.set_all(True)
     problems += _try_route_click(app, win, report)
+    problems += _try_route_many(win, report)
     win.grab().save(png.replace(".png", "-flows.png"))
     win.tabs.setCurrentIndex(0)
+    return problems
+
+
+def _try_route_many(win, report):
+    """Ctrl-click (⌘-click) in the routing grid, as in Dante Controller: a diagonal from a
+    crosspoint; 1 to 1 where two devices meet; clearing where they already have
+    subscriptions."""
+    problems = []
+    ids = {d["name"]: d["id"] for d in win.model["devices"]}
+    sent = []
+    batch, win.route_batch = win.route_batch, sent.append
+    try:
+        win._route_many(ids["AMP-MAIN-L"], "In 3", ids["FOH-CONSOLE"], "03")
+        win._route_many(ids["DS10-DELAYS"], None, ids["STAGEBOX-1"], None)
+        win._route_many(ids["AMP-MAIN-L"], None, ids["FOH-CONSOLE"], None)
+    finally:
+        win.route_batch = batch
+    got = [[(r, t, on) for _, r, _, t, on in todo] for todo in sent]
+    report["route_many"] = got
+    want = [[("In 3", "03", True), ("In 4", "04", True)],
+            [("In 1", "01", True), ("In 2", "02", True)],
+            [("In 1", "L", False), ("In 2", "L", False)]]
+    if got != want:
+        problems.append("Ctrl-click routing: %s, not %s" % (got, want))
     return problems
 
 
@@ -576,7 +606,7 @@ def _try_sidebar(app, win, report):
 
 
 def _try_pa_view(app, win, report):
-    """View → PA View: the map laid out from FOH, each switch with its cable tape; off
+    """Map → PA View: the map laid out from FOH, each switch with its cable tape; off
     again, the ordinary map."""
     win.act_pa.setChecked(True)
     win._redraw()
@@ -1269,6 +1299,8 @@ def _try_lights(app, win, report):
     fill_row = next(r for r in range(win.devices_model.rowCount())
                     if win.devices_model.item(r, 0).text() == "AMP-FILL")
     tints, table, warn_lights, warn_tints = set(), set(), set(), set()
+    running = beat.timer.isActive()
+    beat.timer.stop()  # (two beats by hand: its own timer would add a third between them)
     for _ in range(2):
         beat._beat()
         app.processEvents()
@@ -1277,6 +1309,8 @@ def _try_lights(app, win, report):
         table.add(win.devices_model.item(fill_row, 4).background().color().alpha())
         warn_lights.add(warn._light().alpha())
         warn_tints.add(warn._flash().alpha())
+    if running:
+        beat.timer.start(600)
     report["light_alphas"] = [sorted(seen), sorted(tints), sorted(warn_lights),
                               sorted(warn_tints)]
     if len(tints) != 2 or len(table) != 2:
@@ -1324,7 +1358,7 @@ def _try_errors_window(app, win, report):
 
 
 def _try_networks(app, win, report):
-    """The View menu's networks: choosing one shows it once, and only it is ticked."""
+    """The Map menu's networks: choosing one shows it once, and only it is ticked."""
     problems = []
     calls = []
     show = win.show_network
@@ -1336,7 +1370,7 @@ def _try_networks(app, win, report):
             app.processEvents()
             ticked = [k for k, act in win.net_actions.items() if act.isChecked()]
             if calls != [key] or ticked != [key] or win.network_view != key:
-                problems.append("View > %s network: shown %s, ticked %s" % (key, calls, ticked))
+                problems.append("Map > %s network: shown %s, ticked %s" % (key, calls, ticked))
     finally:
         del win.show_network
     report["networks_menu"] = not problems
@@ -1648,7 +1682,7 @@ def _try_menus(win, report):
     background = items(win._background_menu(QPoint(), show=False))
     report["menus"] = {"device": device, "switch": hub, "map": background}
     bar = {m.title().replace("&", ""): [a.text() for a in m.actions() if a.text()]
-           for m in (a.menu() for a in win.menuBar().actions()) if m}
+           for m in (a.menu() for a in _menu_bar(win).actions()) if m}
     report["menu_bar"] = list(bar)
     problems = []
     for menu, want in ((device, ["Rename…", "Flash Front Panel", "Copy IP Address",
@@ -1661,8 +1695,16 @@ def _try_menus(win, report):
     view = bar.get("View", [])
     if "Dark Theme" in view or "Network" not in view or view.count("Enter Full Screen") > 1:
         problems.append("View menu: %s" % view)
-    if list(bar) != ["File", "Edit", "Scan", "Network Tools", "View", "Workspace", "Window",
-                     "Help"]:
+    # View holds the window (pages, panels); Map holds the map (view, network, overlays, zoom).
+    map_menu = bar.get("Map", [])
+    if not all(w in map_menu for w in ("Network View", "PA View", "Comms View",
+                                       "Primary Network", "Map Overlays", "Zoom to Fit")) or \
+            any(w in view for w in ("Network View", "Map Overlays", "Zoom to Fit")):
+        problems.append("Map menu: %s; View menu: %s" % (map_menu, view))
+    if not any(t.startswith("Use Company Profile") for t in bar.get("File", [])):
+        problems.append("File menu without Use Company Profile")
+    if list(bar) != ["File", "Edit", "Scan", "Network Tools", "View", "Map", "Workspace",
+                     "Window", "Help"]:
         problems.append("menu bar: %s" % list(bar))
     for menu, want in (("File", ["Open Map…", "Open Recent", "Close Window", "Save Map",
                                  "Save Map As…"]),
@@ -1736,6 +1778,8 @@ def run(app, options, png):
         report["font_families"] = len(QFontDatabase.families())
         report["font"] = app.font().family()
         report["text_pixels"] = _text_renders(win)
+        # The network cards are listed in the background: wait for the list.
+        _wait(app, lambda: win.iface_box.count() >= 1, 15)
         report["connection"] = win.connection()
         report["network_cards"] = win.iface_box.count() - 1
         if win.connection()[0] != "ok" or win.iface_box.count() < 1:

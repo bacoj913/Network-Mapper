@@ -39,20 +39,25 @@ application takes each one once, and a "state" ("offline" or "online") for those
 device's state.
 """
 
+import concurrent.futures
 import socket
 import threading
 import time
 
-from . import dantestatus, eventlog, hosts, icmp, netif, ptp
+from . import arc, dantestatus, eventlog, hosts, icmp, netif, ptp
 
-HEARTBEAT_TIMEOUT = 6.0  # seconds without a Dante heartbeat: offline
+HEARTBEAT_TIMEOUT = 6.0  # seconds without a Dante heartbeat: offline, at most
+HEARTBEAT_GAPS = 3  # ... or sooner: this many of the device's own heartbeat intervals
+HEARTBEAT_MIN = 0.8  # ... but never under this many seconds
 HEARTBEATS_TO_TRUST = 2  # heartbeats required before silence counts as offline
 LEADER_TIMEOUT = 6.0  # seconds without the clock leader
 ADP_GRACE = 2.0  # seconds allowed beyond an entity's own valid time
 KEEP = 500  # events kept for the application to collect
 RATE_INTERVAL = 5.0  # seconds between readings of the switches' byte counters
-PRESENCE_INTERVAL = 1.0  # seconds between pings to audio devices, switches and network devices
-OTHER_EVERY = 10  # all other devices are pinged every this many rounds
+PRESENCE_INTERVAL = 0.3  # seconds between pings to audio devices, switches and network devices
+PING_WAIT = 0.25  # seconds to wait for the replies (a few milliseconds on a local network)
+OTHER_EVERY = 10  # all other devices are pinged every this many rounds (every 3 s)
+TICK = 0.2  # seconds between evaluations of silence (offline devices, lost clocks)
 MISSES = 3  # consecutive pings missed by a device that was answering: offline
 AUDIO_KINDS = ("dante", "amplifier", "avb", "network")  # (with "network": routers, APs, …)
 DANTE_NOTICES = ("224.0.0.231", 8702)  # where Dante devices announce their changes
@@ -156,6 +161,7 @@ class Tracker:
         self.names = {}  # IP -> (device id, name), from the last map
         self.entities = {}  # entity id -> (device id, name)
         self.heard = {}  # IP -> [last time, times heard]
+        self.gaps = {}  # IP -> its usual interval between heartbeats (smoothed), seconds
         self.offline = set()  # IPs now offline
         self.leaders = {}  # clock key -> (leader MAC, last time)
         self.leader_names = {}  # MAC -> name
@@ -195,7 +201,8 @@ class Tracker:
             self.watched[d["ips"][0]] = {
                 "ref": {"device": d["id"]}, "name": d["name"],
                 "often": d.get("kind") in AUDIO_KINDS,
-                "sleeps": d.get("role") == "Phone / tablet"}
+                "sleeps": d.get("role") == "Phone / tablet",
+                "dante": bool(d.get("dante"))}
         for s in (model or {}).get("switches", []):
             if s.get("ip"):
                 self.watched[s["ip"]] = {"ref": {"switch": s["id"]}, "name": s["name"],
@@ -236,6 +243,9 @@ class Tracker:
     def heartbeat(self, ip, now):
         """A Dante heartbeat from `ip` at `now`: logs a device coming back online, or a new one."""
         seen = self.heard.setdefault(ip, [now, 0])
+        if seen[1]:  # its interval between heartbeats (smoothed), for its own timeout
+            gap = now - seen[0]
+            self.gaps[ip] = gap if ip not in self.gaps else 0.8 * self.gaps[ip] + 0.2 * gap
         seen[0] = now
         seen[1] += 1
         device_id, name = self._name(ip)
@@ -408,11 +418,15 @@ class Tracker:
         for ip, (last, count) in self.heard.items():
             if ip in self.offline or count < HEARTBEATS_TO_TRUST:
                 continue
-            if now - last > HEARTBEAT_TIMEOUT:
+            # Silent for three of its own heartbeat intervals (within HEARTBEAT_MIN and
+            # HEARTBEAT_TIMEOUT): offline, as quickly as Dante Controller shows it.
+            timeout = min(HEARTBEAT_TIMEOUT, max(HEARTBEAT_MIN, HEARTBEAT_GAPS *
+                                                 self.gaps.get(ip, HEARTBEAT_TIMEOUT)))
+            if now - last > timeout:
                 self.offline.add(ip)
                 device_id, name = self._name(ip)
-                self._add("error", name, "Went offline (no Dante heartbeat for %d s)"
-                          % HEARTBEAT_TIMEOUT, state="offline", device=device_id)
+                self._add("error", name, "Went offline (no Dante heartbeat for %.1f s)"
+                          % (now - last), state="offline", device=device_id)
         for key, (leader, last) in self.leaders.items():
             if key not in self.lost_leader and now - last > LEADER_TIMEOUT:
                 self.lost_leader.add(key)
@@ -553,15 +567,42 @@ class Monitor:
         try:
             while self.running:
                 started = time.monotonic()
-                with self.lock:
-                    targets = self.tracker.presence_targets(round_number)
-                answered = sweeper.sweep(targets, timeout=0.8) if targets else set()
-                with self.lock:
-                    self.tracker.presence(targets, answered)
+                try:
+                    with self.lock:
+                        targets = self.tracker.presence_targets(round_number)
+                        dante = {ip for ip in targets
+                                 if (self.tracker.watched.get(ip) or {}).get("dante")}
+                    answered = sweeper.sweep(targets, timeout=PING_WAIT) if targets else set()
+                    # A Dante device that does not answer ping (some do not, or not on every
+                    # card): asked its name over Dante control instead, from its own card.
+                    answered |= self._dante_answers(dante - answered)
+                    with self.lock:
+                        self.tracker.presence(targets, answered)
+                except Exception as err:  # (one bad round must not stop the presence check)
+                    if not self.running:
+                        break
+                    self.log("Monitoring: presence check: %s" % err)
                 round_number += 1
                 time.sleep(max(0.1, PRESENCE_INTERVAL - (time.monotonic() - started)))
         finally:
             sweeper.close()
+
+    @staticmethod
+    def _dante_answers(ips):
+        """The addresses among `ips` whose Dante device answers a name request (one quick
+        request each, together)."""
+        if not ips:
+            return set()
+
+        def answers(ip):
+            try:
+                arc.ArcClient(ip, timeout=PING_WAIT, retries=0).device_name()
+                return True
+            except (arc.ArcError, OSError):
+                return False
+        ips = list(ips)
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(16, len(ips))) as pool:
+            return {ip for ip, ok in zip(ips, pool.map(answers, ips)) if ok}
 
     def _udp(self, port, group):
         """A UDP socket on `port` that has joined multicast `group`, sharing the port with other
@@ -603,6 +644,11 @@ class Monitor:
             sock = self._udp(hosts.HEARTBEAT_PORT, hosts.HEARTBEAT_GROUP)
         except OSError as err:
             self.log("Monitoring: Dante heartbeats unavailable (%s)" % err)
+            with self.lock:  # (in the Log too: devices going offline are then found by ping)
+                self.tracker._add("warning", "Monitoring", "Dante heartbeats cannot be heard "
+                                  "(UDP port %d in use by another program?): devices going "
+                                  "offline are found by ping and Dante control instead (%s)"
+                                  % (hosts.HEARTBEAT_PORT, err))
             return
         with sock:
             while self.running:
@@ -726,8 +772,9 @@ class Monitor:
                                       msg["talker"], msg["talker_unique_id"], msg["status"])
 
     def _ticks(self):
-        """Once per second, let the tracker evaluate silence (offline devices, lost clocks)."""
+        """Every TICK seconds, let the tracker evaluate silence (offline devices, lost
+        clocks)."""
         while self.running:
-            time.sleep(1.0)
+            time.sleep(TICK)
             with self.lock:
                 self.tracker.tick(time.monotonic())

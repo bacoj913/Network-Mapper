@@ -1,13 +1,29 @@
-# Builds the apps on real Windows and macOS machines, tests them there, and uploads them.
+# Builds the apps on real Windows, macOS and Linux machines, tests them there, and uploads them
+# with their installers.
 # It runs only when started by hand (Mac build minutes are costly): on the Actions page choose
 # "Build apps" -> "Run workflow", pick the branch, and enter a version to publish a release.
+# Build: Main (the branch picked), Beta (a pull request, by its number) or both in one run.
+# A beta's apps are named "...-Beta-PR<number>" and published as the pre-release
+# "beta-pr-<number>".
 name: Build apps
 
 on:
   workflow_dispatch:
     inputs:
+      build:
+        description: "What to build. Main is the branch picked above; Beta is the pull request below."
+        type: choice
+        options:
+          - Main
+          - Beta
+          - Main and Beta
+        default: Main
       release:
-        description: "Publish a release with this version (e.g. v1.0.1). Leave empty to only build."
+        description: "Main: publish a release with this version (e.g. v1.0.1). Empty: build only."
+        required: false
+        default: ""
+      pull_request:
+        description: "Beta: the pull request's number (e.g. 12). Published as pre-release beta-pr-12."
         required: false
         default: ""
 
@@ -15,27 +31,98 @@ permissions:
   contents: read
 
 jobs:
+  # What to build: the branch chosen in "Run workflow", and the pull request if one is given.
+  plan:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      targets: ${{ steps.plan.outputs.targets }}
+      main: ${{ steps.plan.outputs.main }}
+      pr: ${{ steps.plan.outputs.pr }}
+      pr_sha: ${{ steps.plan.outputs.pr_sha }}
+    steps:
+      - id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ inputs.pull_request }}
+          BUILD: ${{ inputs.build }}
+        run: |
+          PR="${PR//[#[:space:]]/}"
+          MAIN='{"kind":"main","ref":"","suffix":"","label":""}'
+          if [ "$BUILD" = "Beta" ]; then
+            echo "main=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "main=true" >> "$GITHUB_OUTPUT"
+          fi
+          if [ "$BUILD" = "Main" ]; then
+            [ -n "$PR" ] && echo "::warning::Build is Main: pull request #$PR is not built"
+            echo "targets=[$MAIN]" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ -z "$PR" ]; then
+            echo "::error::Build is $BUILD: enter the pull request's number"
+            exit 1
+          fi
+          if ! [[ "$PR" =~ ^[0-9]+$ ]]; then
+            echo "::error::Pull request number must be a number, not '$PR'"
+            exit 1
+          fi
+          SHA=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq .head.sha) || {
+            echo "::error::Pull request #$PR not found"; exit 1; }
+          BETA="{\"kind\":\"beta\",\"ref\":\"$SHA\",\"suffix\":\"-Beta-PR$PR\",\"label\":\" (Beta, PR #$PR)\"}"
+          if [ "$BUILD" = "Beta" ]; then
+            echo "targets=[$BETA]" >> "$GITHUB_OUTPUT"
+          else
+            echo "targets=[$MAIN,$BETA]" >> "$GITHUB_OUTPUT"
+          fi
+          echo "pr=$PR" >> "$GITHUB_OUTPUT"
+          echo "pr_sha=$SHA" >> "$GITHUB_OUTPUT"
+          echo "Building pull request #$PR at $SHA as a beta"
+
   build:
-    name: ${{ matrix.name }}
-    runs-on: ${{ matrix.os }}
+    name: ${{ matrix.platform.name }}${{ matrix.target.label }}
+    needs: plan
+    runs-on: ${{ matrix.platform.os }}
     strategy:
       fail-fast: false
       matrix:
-        include:
+        platform:
           - name: Windows x64
             os: windows-latest
-            file: NetworkMapper-Windows.exe
+            file: NetworkMapper-Windows
           - name: macOS Apple Silicon
             os: macos-15
-            file: NetworkMapper-macOS-AppleSilicon.dmg
+            file: NetworkMapper-macOS-AppleSilicon
           - name: macOS Intel
             os: macos-15-intel
-            file: NetworkMapper-macOS-Intel.dmg
+            file: NetworkMapper-macOS-Intel
+          - name: Linux x64
+            os: ubuntu-24.04
+            file: NetworkMapper-Linux-x86_64
+        target: ${{ fromJSON(needs.plan.outputs.targets) }}
+    env:
+      # The packaged files' name, without extension: e.g. NetworkMapper-Windows,
+      # NetworkMapper-Windows-Beta-PR12. Each platform makes two (see Package):
+      #   Windows  NAME-Setup.exe (installer) and NAME.exe (one file, nothing to install)
+      #   macOS    NAME.pkg (installer) and NAME.dmg (drag to Applications)
+      #   Linux    NAME.deb (Debian, Ubuntu) and NAME.AppImage (most distributions)
+      NAME: ${{ matrix.platform.file }}${{ matrix.target.suffix }}
     steps:
       - uses: actions/checkout@v5
+        with:
+          ref: ${{ matrix.target.ref }}  # (empty: the branch chosen in "Run workflow")
       - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
+      - name: Qt's system libraries (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q libegl1 libgl1 libxkbcommon0 libxkbcommon-x11-0 \
+            libfontconfig1 libdbus-1-3 libxcb-cursor0 libxcb-icccm4 libxcb-keysyms1 \
+            libxcb-shape0 libxcb-xinerama0 libpcap0.8
       - name: Install PyInstaller and Qt
         run: python -m pip install pyinstaller==6.22.3 pillow -r requirements.txt
       - name: Network cards this machine sees
@@ -51,6 +138,8 @@ jobs:
           # switches, checked (layout, and that text really renders) and pictured. Run from the
           # source code: the apps people download don't contain the self-test.
           mkdir -p shots
+          # (Linux: no display on the runner, the window draws off screen.)
+          if [ "$RUNNER_OS" = Linux ]; then export QT_QPA_PLATFORM=offscreen; fi
           python -m dante_mapper --demo --selftest "$PWD/shots/${{ runner.os }}-${{ runner.arch }}.png" \
             || { cat shots/*-report.txt; exit 1; }
           cat shots/*-report.txt
@@ -98,37 +187,101 @@ jobs:
           if ($p.ExitCode -ne 0) { throw "scan failed: $($p.ExitCode)" }
           python -c "import json; m=json.load(open('scan.json')); print([d['name'] for d in m['devices']]); print(m['issues'])"
 
+      - name: Try the app (Linux)
+        if: runner.os == 'Linux'
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          set -e
+          # Everything the app needs is inside it (Qt, SSH, encryption): nothing to install.
+          dist/NetworkMapper --check-deps deps.txt || { cat deps.txt; exit 1; }
+          cat deps.txt
+          # The built app opens its window (the demo network) and quits on its own.
+          dist/NetworkMapper --demo --quit-after 8
+          dist/NetworkMapper --json scan.json --duration 2
+          python -c "import json; m=json.load(open('scan.json')); print([d['name'] for d in m['devices']]); print(m['issues'])"
+
       - uses: actions/upload-artifact@v6
         with:
-          name: screenshots-${{ runner.os }}-${{ runner.arch }}
+          name: screenshots-${{ runner.os }}-${{ runner.arch }}${{ matrix.target.suffix }}
           path: shots
           if-no-files-found: error
       - name: Package (macOS)
         if: runner.os == 'macOS'
         run: |
-          mkdir dmg
+          set -e
+          mkdir -p out dmg
+          VERSION=$(python -c "from dante_mapper import __version__; print(__version__)")
+          # The installer: puts Network Mapper in Applications.
+          pkgbuild --component "dist/Network Mapper.app" --install-location /Applications \
+            --identifier io.github.bacoj913.networkmapper --version "$VERSION" "out/$NAME.pkg"
+          pkgutil --payload-files "out/$NAME.pkg" | grep -q "Network Mapper.app/Contents/MacOS"
+          # The disk image: drag the app to Applications.
           cp -R "dist/Network Mapper.app" dmg/
           ln -s /Applications dmg/Applications
           # hdiutil sometimes fails with "Resource busy" on the hosted Macs: try again.
           for attempt in 1 2 3 4; do
             hdiutil create -volname "Network Mapper" -srcfolder dmg -ov -format UDZO \
-              "${{ matrix.file }}" && break
+              "out/$NAME.dmg" && break
             [ "$attempt" = 4 ] && exit 1
             sleep $((attempt * 5))
           done
       - name: Package (Windows)
         if: runner.os == 'Windows'
-        run: copy dist\NetworkMapper.exe ${{ matrix.file }}
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force out | Out-Null
+          $version = python -c "from dante_mapper import __version__; print(__version__)"
+          # The installer (Inno Setup): Program Files, Start menu, desktop shortcut, uninstaller.
+          choco install innosetup -y --no-progress
+          python -c "from PIL import Image; Image.open('packaging/icon.png').save('dist/icon.ico', sizes=[(256, 256), (64, 64), (48, 48), (32, 32), (16, 16)])"
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /Qp "/DAppVersion=$version" "/DOutputName=$env:NAME-Setup" packaging\windows_installer.iss
+          if ($LASTEXITCODE -ne 0) { throw "the installer was not built" }
+          Copy-Item "dist\$env:NAME-Setup.exe" "out\$env:NAME-Setup.exe"
+          # The one-file app: runs without installing.
+          Copy-Item dist\NetworkMapper.exe "out\$env:NAME.exe"
+          # The installer installs a working app (silently), and the uninstaller removes it.
+          $p = Start-Process -FilePath "out\$env:NAME-Setup.exe" -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "the installer failed: $($p.ExitCode)" }
+          $p = Start-Process -FilePath "$env:ProgramFiles\Network Mapper\NetworkMapper.exe" -ArgumentList "--check-deps", "$PWD\deps2.txt" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "the installed app is missing a package" }
+          $p = Start-Process -FilePath "$env:ProgramFiles\Network Mapper\unins000.exe" -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "the uninstaller failed: $($p.ExitCode)" }
+      - name: Package (Linux)
+        if: runner.os == 'Linux'
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          set -e
+          mkdir -p out
+          # The .deb: /opt/network-mapper, the network-mapper command, a menu entry and icon.
+          DEB=$(python packaging/linux_package.py deb build/linux | tail -1)
+          cp "$DEB" "out/$NAME.deb"
+          # It installs a working app, and removes cleanly.
+          sudo apt-get install -y -q "./out/$NAME.deb"
+          network-mapper --check-deps deps2.txt || { cat deps2.txt; exit 1; }
+          network-mapper --demo --quit-after 5
+          sudo apt-get remove -y -q network-mapper
+          # The AppImage: one file that runs on most distributions.
+          python packaging/linux_package.py appdir build/linux
+          curl -sSL -o appimagetool \
+            https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
+          chmod +x appimagetool
+          ARCH=x86_64 ./appimagetool --appimage-extract-and-run build/linux/NetworkMapper.AppDir \
+            "out/$NAME.AppImage"
+          "out/$NAME.AppImage" --appimage-extract-and-run --check-deps deps3.txt \
+            || { cat deps3.txt; exit 1; }
 
       - uses: actions/upload-artifact@v6
         with:
-          name: ${{ matrix.file }}
-          path: ${{ matrix.file }}
+          name: ${{ env.NAME }}
+          path: out/*
           if-no-files-found: error
 
   release:
-    if: inputs.release != ''
-    needs: build
+    # (Not held back by a failed beta build: it checks that all eight files it needs are here.)
+    if: ${{ !cancelled() && inputs.release != '' && needs.plan.outputs.main == 'true' }}
+    needs: [plan, build]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -138,6 +291,12 @@ jobs:
           path: out
           pattern: NetworkMapper-*  # the apps, not the screenshots
           merge-multiple: true
+      - name: Leave out the beta apps
+        run: |
+          rm -f out/*-Beta-PR*
+          ls out
+          # Two files for each of the four platforms (see the build's NAME).
+          test "$(ls out | wc -l)" -eq 8 || { echo "::error::A build failed: no release"; exit 1; }
       - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -152,3 +311,31 @@ jobs:
             gh release create "$VERSION" out/* --repo "$GITHUB_REPOSITORY" \
               --target "$GITHUB_SHA" --title "Network Mapper $VERSION" --generate-notes
           fi
+
+  # The pull request's apps, published as a pre-release (replaced each time it is built).
+  beta:
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.pr != '' }}
+    needs: [plan, build]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          path: out
+          pattern: NetworkMapper-*-Beta-PR${{ needs.plan.outputs.pr }}
+          merge-multiple: true
+      - name: Publish the beta
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ needs.plan.outputs.pr }}
+          SHA: ${{ needs.plan.outputs.pr_sha }}
+        run: |
+          TAG="beta-pr-$PR"
+          ls out
+          test "$(ls out | wc -l)" -eq 8 || { echo "::error::A beta build failed: no beta"; exit 1; }
+          # A new build of the pull request replaces the previous beta (and its tag moves).
+          gh release delete "$TAG" --repo "$GITHUB_REPOSITORY" --cleanup-tag --yes 2>/dev/null || true
+          gh release create "$TAG" out/* --repo "$GITHUB_REPOSITORY" --prerelease \
+            --target "$SHA" --title "Network Mapper Beta (PR #$PR)" \
+            --notes "Beta build of pull request #$PR at ${SHA:0:7}. Not a release: for testing."

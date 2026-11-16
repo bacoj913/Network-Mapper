@@ -438,6 +438,52 @@ class SwitchesPageTest(unittest.TestCase):
         self.page = switches.SwitchesPage(table)
         self.colors = theme.colors(True)
 
+    def test_dante_settings(self):
+        """A Dante device in Config: its settings under Device, Channels and Network (the
+        Device Settings panel), read only unless Beta allows changes."""
+        from PySide6.QtWidgets import QPushButton
+        from dante_mapper.gui.devicesettings import DeviceSettingsPanel
+        model = topology.build(demo.raw_for("comms"))
+        for d in model["devices"]:
+            d["ips"] = []  # (nothing is read from the network)
+        made = []
+
+        def panel(device, editable=False):
+            p = DeviceSettingsPanel(None, device, tabs=False)
+            p.set_editable(editable, "Read only.")
+            made.append(p)
+            return p
+        self.page.settings_panel = panel
+        self.page.show()
+        self.page.show_model(model, self.colors)
+        amp = next(d for d in model["devices"] if d["name"] == "AMP-FILL")
+        self.page.show_switch(amp["id"])
+        self.assertEqual(self.page.other_names, ["Device", "Channels", "Network"])
+        self.page._other_section(1)
+        self.assertIsNotNone(self.page.panel)
+        self.assertEqual(self.page.panel.pages.currentIndex(), 1)
+        self.assertFalse(any(b.isEnabled() for b in self.page.panel.findChildren(QPushButton)))
+        # Another device: the panel is made again for it; a switch: no panel.
+        base = next(d for d in model["devices"] if d["name"] == "FS-II-BASE")
+        self.page.show_switch(base["id"])
+        self.assertIn("Dante Channels", self.page.other_names)
+        self.page.show_switch(model["switches"][0]["id"])
+        self.assertIsNone(self.page.panel)
+
+    def test_nothing_selected(self):
+        """With nothing selected, Config shows its Device list (Select a device) and a note;
+        selecting a switch shows it."""
+        model = topology.build(demo.raw_for("comms"))
+        self.page.show()
+        self.page.show_model(model, self.colors)
+        self.assertEqual(self.page.picker.currentIndex(), -1)
+        self.assertIsNone(self.page.current())
+        self.assertTrue(self.page.choose.isVisible())
+        self.assertTrue(self.page.picker.isVisible())
+        self.page.show_switch(model["switches"][0]["id"])
+        self.assertFalse(self.page.choose.isVisible())
+        self.assertIsNotNone(self.page.current())
+
     def test_unread_switch_listed(self):
         raw = demo.raw()
         raw["switches"] = []
@@ -587,7 +633,7 @@ class HideUnresolvedTest(unittest.TestCase):
 
 @unittest.skipUnless(HAVE_QT, "PySide6 not installed")
 class ViewMenuTest(unittest.TestCase):
-    """The View pop-up menu: Audio View, PA View and Comms View."""
+    """The View pop-up menu: Network View, PA View and Comms View."""
 
     def test_views(self):
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -604,14 +650,14 @@ class ViewMenuTest(unittest.TestCase):
             amp.update(name="FS-II BASE", manufacturer="Clear-Com")
             win.set_model(model)
             self.assertEqual([win.view_box.itemText(i) for i in range(win.view_box.count())],
-                             ["Audio View", "PA View", "Comms View", "Lighting View"])
+                             ["Network View", "PA View", "Comms View", "Lighting View"])
             everything = len(win.view.map.rows)
             win.set_view("comms")
             # (the demo's own intercoms too: FS-II-BASE and OMNEO-ODIN)
             self.assertEqual(sorted(win.view.map.rows),
                              [amp["id"], "dev-fs-ii-base", "dev-omneo-odin", "self"])
             self.assertFalse(win.act_pa.isChecked())
-            win.act_pa.trigger()  # (Ctrl+Shift+P: PA View, then back to Audio View)
+            win.act_pa.trigger()  # (Ctrl+Shift+P: PA View, then back to Network View)
             self.assertEqual((win.view_mode, win.view_box.currentText()), ("pa", "PA View"))
             win.act_pa.trigger()
             self.assertEqual(win.view_mode, "audio")
@@ -661,6 +707,61 @@ class PaSystemLayoutTest(unittest.TestCase):
         copy = lay.rows["%s@%s" % (amp["id"], sec)]
         self.assertEqual(copy.h, L.TALL_ROW_H)
         self.assertIs(lay.row_hub["%s@%s" % (amp["id"], sec)].id, sec)
+
+
+class DeviceSettingsLateResultTest(unittest.TestCase):
+    """A result that arrives after Device Settings closed: no crash ("Signal source has been
+    deleted"), and a change's result still reaches the Log."""
+
+    def test_after_close(self):
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PySide6.QtCore import QCoreApplication, QEvent, QObject
+        from PySide6.QtWidgets import QApplication
+        QApplication.instance() or QApplication([])
+        from dante_mapper.gui.devicesettings import DeviceSettingsDialog
+
+        class Window(QObject):
+            def __init__(self):
+                super().__init__()
+                self.logged = []
+
+            def device_settings_logged(self, severity, message):
+                self.logged.append((severity, message))
+        window = Window()
+        model = topology.build(demo.raw())
+        device = dict(next(d for d in model["devices"] if d["name"] == "AMP-FILL"), ips=[])
+        dialog = DeviceSettingsDialog(window, device)
+        results = dialog.results
+        dialog.deleteLater()
+        QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+        results.read_done.emit({"sample_rate": 48000})  # (it raised before)
+        results.done.emit("info", "Sent: latency 1 ms")
+        self.assertEqual(window.logged, [("info", "Sent: latency 1 ms")])
+
+
+class PortTagsTest(unittest.TestCase):
+    """TRUNK and LAG tags: a device on a trunk or LAG port, and Settings → Map → Ports."""
+
+    def test_rule(self):
+        from dante_mapper.gui import mapview
+        self.assertEqual(mapview.port_mode_tag({"mode": "trunk", "lag": None}), "TRUNK")
+        self.assertEqual(mapview.port_mode_tag({"mode": "trunk", "lag": "po1"}), "LAG")
+        self.assertIsNone(mapview.port_mode_tag({"mode": "access"}))
+        self.assertIsNone(mapview.port_mode_tag(None))
+
+    def test_on_the_map(self):
+        """The laptop demo's own card is on a trunk management port: TRUNK, unless off."""
+        from PySide6.QtWidgets import QApplication
+        QApplication.instance() or QApplication([])
+        from dante_mapper.gui import mapview, theme
+        model = topology.build(demo.raw_for("laptop"))
+        for on in (True, False):
+            scene = mapview.MapScene()
+            scene.port_tags = on
+            scene.show_model(model, theme.colors(True))
+            tagged = sorted(r.device["name"] for r in scene.rows.values()
+                            if "TRUNK" in [t[0] for t in r.tags()])
+            self.assertEqual(tagged, ["This computer (en6)"] if on else [])
 
 
 class RoundedCornersTest(unittest.TestCase):

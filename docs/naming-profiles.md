@@ -13,10 +13,10 @@ Tape…**.
 
 1. Choose **File → Import Company Profile…** and select the file. A plain naming profile (only
    the keys below) is accepted too.
-2. Turn on **View → PA View**. Amplifiers whose names follow the convention show their
+2. Turn on **Map → PA View**. Amplifiers whose names follow the convention show their
    cable colors and fanout labels at once.
 
-The profile is stored in this computer's settings. **View → Use Company Profile** turns it
+The profile is stored in this computer's settings. **File → Use Company Profile** turns it
 off and on without forgetting it; **File → Remove Company Profile** forgets it (and its key).
 Keep the file itself out of any shared repository: a folder named `private` in the Network
 Mapper folder is ignored by git for this purpose.

@@ -25,11 +25,13 @@ import time
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from . import (arc, avb, demo, engine, gear, hosts, logins, monitor, netif, routes, snmp,
+from . import (arc, avb, comms, demo, engine, gear, hosts, logins, monitor, netif, routes, snmp,
                topology, unica, usm)
 
 IDENTIFY_SECONDS = 10
 DISCOVER_SECONDS = 5  # seconds between searches for devices that joined since the scan
+AMP_SECONDS = 3  # seconds between readings of the Powersoft amplifiers' power state
+COMMS_SECONDS = 5  # seconds between readings of the intercom systems (beltpacks, gateways)
 # Reading devices again without a rescan (see State.refresh): each device that reported a change
 # immediately (but not more often than REFRESH_GAP), and periodically: switches' port tables (a
 # device moved to another port) every SWITCH_SECONDS, and, when Settings → Scan turns it on
@@ -562,8 +564,146 @@ class State:
                 self.take_neighbors(self.monitor.snapshot_neighbors())
                 if tick % DISCOVER_SECONDS == 0:
                     self.discover()
+                if tick % AMP_SECONDS == 0 and not getattr(self, "reading_amps", False):
+                    self.reading_amps = True  # (one round at a time: each read may wait)
+                    threading.Thread(target=self._amps_quietly, daemon=True).start()
+                if tick % COMMS_SECONDS == 0 and not getattr(self, "reading_comms", False) \
+                        and self._comms_live():
+                    self.reading_comms = True
+                    threading.Thread(target=self._comms_quietly, daemon=True).start()
             except Exception as err:  # monitoring must never stop the scanner
                 self.say("Monitoring for changes: %s" % err)
+
+    def _amps_quietly(self):
+        try:
+            self.read_amps()
+        except Exception as err:  # monitoring must never stop the scanner
+            self.say("Reading the amplifiers' power: %s" % err)
+        finally:
+            self.reading_amps = False
+
+    def read_amps(self, read=None):
+        """Read each Powersoft amplifier's power state again (it can be changed from its front
+        panel, an Armonia button or ArmoniaPlus between scans): a change is logged and the
+        map published again. Returns the names of the amplifiers that changed. `read(ip, user,
+        password)`: for tests."""
+        raw = self.raw
+        if not raw or self.scanning or self.args.demo or self.args.load or \
+                getattr(self.args, "no_unica_state", False):
+            return []
+        from . import unica
+        read = read or (lambda ip, user, password: unica.read_standby(
+            ip, user, password, timeout=2.0))
+        names = {ip: d["name"] for d in (self.model or {}).get("devices", [])
+                 for ip in d.get("ips") or []}
+        ids = {ip: d["id"] for d in (self.model or {}).get("devices", [])
+               for ip in d.get("ips") or []}
+        changed = []
+        for ip, info in list((raw.get("unica") or {}).items()):
+            if info.get("standby") is None:
+                continue  # never read (refused, or controlled by ArmoniaPlus): not asked
+            user, password = logins.credentials(
+                getattr(self.args, "logins", None), "powersoft", ip,
+                self.args.unica_user, self.args.unica_password)
+            try:
+                standby = read(ip, user, password)
+            except Exception:  # offline or busy: the presence check reports it
+                continue
+            if standby != info.get("standby"):
+                info["standby"] = standby
+                name = names.get(ip, ip)
+                changed.append(name)
+                with self.monitor.lock:
+                    self.monitor.tracker._add("info", name, "In standby" if standby else "On",
+                                              device=ids.get(ip))
+        if changed and not self.scanning:
+            self._publish("Updated: %s" % ", ".join(changed))
+        return changed
+
+    def _comms_live(self):
+        """Whether any intercom system is read between scans (a thread is started only then)."""
+        raw = self.raw or {}
+        return not (self.args.demo or self.args.load or getattr(self.args, "no_comms", False)) \
+            and any(comms.live(r) for r in (raw.get("comms") or {}).values())
+
+    def _comms_quietly(self):
+        try:
+            self.reread_comms()
+        except Exception as err:  # monitoring must never stop the scanner
+            self.say("Reading the intercom systems: %s" % err)
+        finally:
+            self.reading_comms = False
+
+    def read_comms(self, read=None, sap=None):
+        """After a scan: read the intercom systems on the map (comms.py) and publish the map
+        again with their readings; with a Bolero antenna on the map, listen for its AES67
+        streams (SAP, every 30 s) in the background. Returns the readings. `read(ip, system)`,
+        `sap()`: for tests."""
+        raw, model = self.raw, self.model
+        if not raw or not model or self.args.demo or self.args.load or \
+                getattr(self.args, "no_comms", False):
+            return {}
+        servers = comms.rrcs_servers(getattr(self.args, "rrcs", ""))
+        found = comms.read_all(model, raw, servers, getattr(self.args, "greengo_port", 8000),
+                               read=read)
+        if raw is not self.raw or self.scanning:
+            return found  # a new scan started meanwhile: its own reading follows
+        raw["comms"] = found
+        if found:
+            self._publish("Read intercom systems: %d" % len(found))
+        if any(s == "bolero" for _, s, _ in comms.candidates(self.model, raw)):
+            if sap is not None:
+                raw["sap"] = sap()
+            else:
+                threading.Thread(target=self._listen_sap, args=(raw,), daemon=True).start()
+        return found
+
+    def _listen_sap(self, raw):
+        """Bolero's AES67 streams, heard over SAP for half a minute, added to the map."""
+        try:
+            card = (topology.pick_interfaces(self.args.interface) or [None])[0]
+            streams = comms.listen_sap(interface_ip=getattr(card, "ip", None))
+        except OSError as err:
+            self.say("Listening for AES67 streams (SAP): %s" % err)
+            return
+        if raw is self.raw and not self.scanning:
+            raw["sap"] = streams
+            heard = sum(len(v) for v in streams.values())
+            self._publish("AES67 streams heard (SAP): %d" % heard)
+
+    def reread_comms(self, read=None):
+        """Between scans: read the intercom systems with a live state again (beltpacks,
+        transceivers, gateways): each change is logged, and the map published again. Returns
+        the names of the devices that changed. `read(ip, system)`: for tests."""
+        raw = self.raw
+        if not raw or self.scanning or self.args.demo or self.args.load or \
+                getattr(self.args, "no_comms", False):
+            return []
+        read = read or (lambda ip, system: comms.read_one(
+            ip, system, raw, getattr(self.args, "greengo_port", 8000), timeout=2.0))
+        names = {ip: d["name"] for d in (self.model or {}).get("devices", [])
+                 for ip in d.get("ips") or []}
+        ids = {ip: d["id"] for d in (self.model or {}).get("devices", [])
+               for ip in d.get("ips") or []}
+        changed = []
+        for ip, old in list((raw.get("comms") or {}).items()):
+            if not comms.live(old):
+                continue
+            new = read(ip, old["system"])
+            if new.get("error"):
+                continue  # offline or busy: the presence check reports a device that left
+            name = names.get(ip.partition(":")[0], ip)
+            notes = comms.changes(name, old, new)
+            if _comms_view(old) != _comms_view(new):
+                raw["comms"][ip] = new
+                changed.append(name)
+            with self.monitor.lock:
+                for severity, text in notes:
+                    self.monitor.tracker._add(severity, name, text,
+                                              device=ids.get(ip.partition(":")[0]))
+        if changed and raw is self.raw and not self.scanning:
+            self._publish("Updated: %s" % ", ".join(changed))
+        return changed
 
     def _quietly(self, call, *args):
         """Run a background call (an identify, or turning it off), logging any error instead of
@@ -608,6 +748,9 @@ class State:
                     snmp_v3=getattr(self.args, "snmp_v3", None) or {},
                     prune=bool(getattr(self.args, "prune_missing", False)),
                     switch_cli=getattr(self.args, "switch_cli", None))
+            if getattr(self.args, "no_comms", False):  # (a demo's intercom readings too)
+                raw.pop("comms", None)
+                raw.pop("sap", None)
             self.switch_reads = [(s["ip"], self._switch_credential(s))
                                  for s in raw.get("switches", [])
                                  if s.get("ip") and s.get("read_by") != "cli"]
@@ -622,6 +765,8 @@ class State:
             self._watch()
             if not self.args.demo:  # the slow part of naming equipment, after the map is shown
                 threading.Thread(target=self._quietly, args=(self.identify_gear,),
+                                 daemon=True).start()
+                threading.Thread(target=self._quietly, args=(self.read_comms,),
                                  daemon=True).start()
         finally:
             self.scanning = False
@@ -639,6 +784,13 @@ def _switch_view(switch):
     each port's speed and link, and its LLDP neighbors (not its counters)."""
     ports = {p: (d.get("speed"), d.get("up")) for p, d in (switch.get("ports") or {}).items()}
     return json.dumps([switch.get("fdb"), ports, switch.get("lldp")], sort_keys=True,
+                      default=str)
+
+
+def _comms_view(result):
+    """The relevant parts of an intercom reading, to detect changes: everything but the
+    station's uptime."""
+    return json.dumps({k: v for k, v in result.items() if k != "uptime"}, sort_keys=True,
                       default=str)
 
 
@@ -772,7 +924,8 @@ def options_from(args):
             "load": args.load, "find_switches": not args.no_find_switches,
             "read_community": args.read_community, "snmp_v3": _snmp_v3(args),
             "switch_cli": not args.no_switch_cli, "switch_telnet": args.telnet,
-            "switch_login": _switch_login(args)}
+            "switch_login": _switch_login(args), "comms": not args.no_comms,
+            "rrcs_servers": args.rrcs, "greengo_port": args.greengo_port}
 
 
 def _switch_login(args):
@@ -874,6 +1027,14 @@ def main(argv=None):
     parser.add_argument("--reread-audio", action="store_true",
                         help="read every Dante and AVB device again every %d s, in case a change "
                         "notification was missed" % AUDIO_SECONDS)
+    parser.add_argument("--no-comms", action="store_true",
+                        help="do not read intercom systems (Clear-Com CCM, Riedel, AES70, "
+                        "Green-GO)")
+    parser.add_argument("--rrcs", default="", metavar="HOST[:PORT],...",
+                        help="Riedel Artist: the RRCS gateways to read (default port %d)"
+                        % 8193)
+    parser.add_argument("--greengo-port", type=int, default=8000,
+                        help="Green-GO: the port of the OSC remote script (default 8000)")
     parser.add_argument("--no-avb", action="store_true",
                         help="do not search for Milan / AVB devices")
     parser.add_argument("--no-sweep", action="store_true",
@@ -907,6 +1068,7 @@ def main(argv=None):
     state = State(args)
     if args.json:
         state.scan()
+        state.read_comms()
         with open(args.json, "w") as f:
             json.dump(state.model, f, indent=1)
         out("Wrote %s" % args.json)

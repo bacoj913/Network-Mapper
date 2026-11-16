@@ -3,7 +3,7 @@
 A view is a way of looking at the same network for one department. Each view is a plugin. Four
 are built in:
 
-- **Audio View**: every device on its switch port.
+- **Network View**: every device on its switch port.
 - **PA View**: the map laid out as a PA seen from FOH, in the color code (cable tape, amp
   names, its own Settings page).
 - **Comms View**: intercom devices (Clear-Com / HME, RTS / Telex, Riedel) and the network
@@ -16,7 +16,7 @@ are built in:
 ## For users
 
 - Choose the view from the **View** pop-up menu in the toolbar, or from the **View** menu.
-  ⇧⌘P (macOS) / Ctrl+Shift+P (Windows) switches between PA View and Audio View.
+  ⇧⌘P (macOS) / Ctrl+Shift+P (Windows) switches between PA View and Network View.
 - Each view keeps its own workspace: the panels and their sizes, the page, the network shown
   (Primary, Secondary or Both) and the filters. Switching views puts back how that view was
   last left. A view opened for the first time uses its default workspace (PA View: the map,
@@ -50,7 +50,7 @@ class VideoView(views.View):
 | Attribute | Meaning |
 |---|---|
 | `key` | A short, fixed identifier, used in the saved settings ("audio", "pa") |
-| `title` | Its name in the View menu and pop-up menu |
+| `title` | Its name in the Map menu and the toolbar's View pop-up menu |
 | `icon` | An icon name from `gui/icons.py` |
 | `about` | One sentence, for its tooltip |
 | `pa_layout` | True to lay the map out as a PA seen from FOH |

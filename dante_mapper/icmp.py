@@ -57,14 +57,36 @@ def open_socket():
 
 
 class Sweeper:
-    """Pings a list of addresses once each, together; reuses one socket."""
+    """Pings a list of addresses once each, together, each from the card it is on (one socket
+    per card, bound to that card's address: macOS otherwise sends every 169.254 ping out of
+    one card, often not the device's, and it would never answer)."""
 
-    def __init__(self):
-        """No socket yet; it is opened on the first sweep."""
-        self.sock = None
+    def __init__(self, source_for=None):
+        """No socket yet; one is opened per card on the first sweep. `source_for(ip)`: this
+        computer's address on `ip`'s card (netif.source_for), or None."""
+        self.sock = None  # (the socket for addresses with no particular card)
+        self.socks = {}  # this computer's address -> its socket
         self.tried = False
         self.seq = 0
         self.ident = os.getpid()
+        if source_for is None:
+            from .netif import source_for
+        self.source_for = source_for
+
+    def _socket(self, source):
+        """The socket for pings from `source` (None: any card), opened once."""
+        if source is None:
+            return self.sock
+        if source not in self.socks:
+            sock = open_socket()
+            if sock is not None:
+                try:
+                    sock.bind((source, 0))
+                except OSError:
+                    sock.close()
+                    sock = None
+            self.socks[source] = sock or self.sock
+        return self.socks[source]
 
     def sweep(self, ips, timeout=0.8):
         """The addresses among `ips` that answer within `timeout` seconds."""
@@ -78,9 +100,16 @@ class Sweeper:
             return self._with_command(ips, timeout)
         self.seq += 1
         packet = echo_request(self.ident, self.seq)
+        used = set()
         for ip in ips:
             try:
-                self.sock.sendto(packet, (ip, 0))
+                source = self.source_for(ip)
+            except Exception:  # (the cards could not be read: any card)
+                source = None
+            sock = self._socket(source)
+            used.add(sock)
+            try:
+                sock.sendto(packet, (ip, 0))
             except OSError:
                 pass  # no route or an invalid address: treated as no answer
         answered = set()
@@ -90,15 +119,16 @@ class Sweeper:
             left = deadline - time.monotonic()
             if left <= 0:
                 break
-            ready, _, _ = select.select([self.sock], [], [], left)
+            ready, _, _ = select.select(list(used), [], [], left)
             if not ready:
                 break
-            try:
-                data, (ip, _) = self.sock.recvfrom(2048)
-            except OSError:
-                continue
-            if ip in wanted and is_reply(data):
-                answered.add(ip)
+            for sock in ready:
+                try:
+                    data, (ip, _) = sock.recvfrom(2048)
+                except OSError:
+                    continue
+                if ip in wanted and is_reply(data):
+                    answered.add(ip)
         return answered
 
     def _with_command(self, ips, timeout):
@@ -109,7 +139,8 @@ class Sweeper:
             return {ip for ip, ok in zip(ips, results) if ok}
 
     def close(self):
-        """Close the socket."""
-        if self.sock is not None:
-            self.sock.close()
-            self.sock = None
+        """Close the sockets."""
+        for sock in set(self.socks.values()) | {self.sock}:
+            if sock is not None:
+                sock.close()
+        self.sock, self.socks = None, {}

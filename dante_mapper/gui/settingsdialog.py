@@ -33,6 +33,7 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox,
                                QTableWidgetItem, QVBoxLayout, QWidget)
 
 from . import tablefit, switches
+from .widgets import number_box
 from .. import company, engine, logins as logins_module, netif, topology, usm
 from .. import views as view_modes
 
@@ -46,7 +47,7 @@ PREFS = {
     "startup": "scan", "start_default": False, "auto_rescan": 0, "text_size": "default",
     "blink": True,
     "tooltip_delay": "normal", "link_labels": False, "audio_only": False, "show_internet": False,
-    "round_corners": True,
+    "round_corners": True, "port_tags": True,
     "network_view": "primary", "card_width": "standard", "track_offline": True,
     "keep_log": False, "log_limit": 1000,
     "show_notes": True,
@@ -290,6 +291,7 @@ class SettingsDialog(QDialog):
         self.duration.setSuffix(" s")
         self.duration.setValue(float(self.prefs.get("duration", 4)))
         self.duration.setToolTip("Listening time per scan (default 4 s)")
+        number_box(self.duration, 110)
         form.addRow("Listen for", self.duration)
         self.avb = QCheckBox("Find Milan / AVB devices")
         self.avb.setChecked(bool(self.prefs.get("avb", True)))
@@ -302,10 +304,11 @@ class SettingsDialog(QDialog):
         self.unica_state.setChecked(bool(self.prefs.get("unica_state", True)))
         form.addRow("", self.unica_state)
         self.prune = QCheckBox("Remove devices that do not answer on Rescan")
-        self.prune.setToolTip("Devices known only from this computer's ARP cache are pinged; "
-                              "those that do not answer are removed (also devices that block "
-                              "ping)")
-        self.prune.setChecked(bool(self.prefs.get("prune_missing", False)))
+        self.prune.setToolTip("Devices known only from this computer's ARP cache or from mDNS "
+                              "(which a sleep proxy can answer for) are pinged from their "
+                              "card; those that do not answer are removed (also devices that "
+                              "block ping)")
+        self.prune.setChecked(bool(self.prefs.get("prune_missing", True)))
         form.addRow("", self.prune)
         self.reread = QCheckBox("Read Dante and AVB devices again every 30 s")
         self.reread.setToolTip("In case a change notification was missed. Off: a device is read "
@@ -636,6 +639,11 @@ class SettingsDialog(QDialog):
         self.round_corners = QCheckBox("Rounded line corners")
         self.round_corners.setChecked(bool(self.prefs["round_corners"]))
         form.addRow("Lines", self.round_corners)
+        self.port_tags = QCheckBox("Show trunk and LAG ports (TRUNK, LAG tags)")
+        self.port_tags.setToolTip("On a device or router whose switch port carries several VLANs "
+                                  "(trunk) or is in a link aggregation group")
+        self.port_tags.setChecked(bool(self.prefs.get("port_tags", True)))
+        form.addRow("Ports", self.port_tags)
         form.addRow("Network Shown", self.network_view)
         self.card_width = _combo(CARD_WIDTHS, self.prefs["card_width"])
         form.addRow("Card Width", self.card_width)
@@ -651,6 +659,7 @@ class SettingsDialog(QDialog):
         self.log_limit.setRange(100, 20000)
         self.log_limit.setSingleStep(500)
         self.log_limit.setSuffix(" entries")
+        number_box(self.log_limit, 150)
         self.log_limit.setValue(int(self.prefs["log_limit"]))
         self.log_limit.setToolTip("Oldest entries are removed first")
         self.keep_log = QCheckBox("Keep Log and Errors after quitting")
@@ -684,7 +693,8 @@ class SettingsDialog(QDialog):
                               "Profile."))
 
     def _beta(self, form):
-        """The Beta page: the main Beta setting, then routing, cable tests and the bridge."""
+        """The Beta page: the main Beta setting, then routing, device settings, cable tests,
+        intercom systems and the bridge."""
         self.beta = QCheckBox("Enable beta features")
         self.beta.setChecked(bool(self.prefs["beta"]))
         self.beta.toggled.connect(self._beta_toggled)
@@ -725,7 +735,29 @@ class SettingsDialog(QDialog):
         self.write_community = QLineEdit(self.prefs.get("write_community") or "private")
         self.write_community.setToolTip("SNMP v2c write community. Default: private")
         form.addRow("Write Community", self.write_community)
-        form.addRow("", _note("Shown with View → Map Overlays → Cable Lengths."))
+        form.addRow("", _note("Shown with Map → Map Overlays → Cable Lengths."))
+        # Intercom systems (comms.py), shown in the Config tab.
+        self.comms = QCheckBox("Read intercom systems")
+        self.comms.setToolTip("Clear-Com FreeSpeak II, HelixNet, LQ and Arcadia (CCM), RTS and "
+                              "OMNEO devices (AES70), Green-GO (OSC script), Riedel Artist "
+                              "(RRCS); read only")
+        self.comms.setChecked(bool(self.prefs.get("comms", False)))
+        self.comms.toggled.connect(self._beta_toggled)
+        form.addRow(_heading("Intercom Systems"))
+        form.addRow("", self.comms)
+        self.rrcs = QLineEdit(self.prefs.get("rrcs_servers") or "")
+        self.rrcs.setPlaceholderText("10.0.0.5, 10.0.0.6:8193")
+        self.rrcs.setToolTip("Riedel Artist and Bolero (integrated): the RRCS gateways to read, "
+                             "comma separated; port 8193 unless given")
+        form.addRow("RRCS Gateways", self.rrcs)
+        self.greengo_port = QSpinBox()
+        self.greengo_port.setRange(1, 65535)
+        self.greengo_port.setValue(int(self.prefs.get("greengo_port") or 8000))
+        self.greengo_port.setToolTip("The control port in Green-GO's OSC remote script")
+        number_box(self.greengo_port, 110)
+        form.addRow("Green-GO OSC Port", self.greengo_port)
+        form.addRow("", _note("Green-GO answers only with its OSC remote script loaded, and "
+                              "this computer's address set as the script's remoteIP."))
         # The bridge.
         form.addRow(_heading("Dante ↔ Milan Bridge"))
         self.beta_bridge = QCheckBox("Enable the Dante ↔ Milan bridge")
@@ -739,8 +771,11 @@ class SettingsDialog(QDialog):
     def _beta_toggled(self, *_args):
         """Enable each Beta feature only while Beta is on, and its options only while it is on."""
         on = self.beta.isChecked()
-        for box in (self.beta_routing, self.beta_device, self.cable, self.beta_bridge):
+        for box in (self.beta_routing, self.beta_device, self.cable, self.beta_bridge,
+                    self.comms):
             box.setEnabled(on)
+        for box in (self.rrcs, self.greengo_port):
+            box.setEnabled(on and self.comms.isChecked())
         self.confirm_changes.setEnabled(on and (self.beta_routing.isChecked() or
                                                 self.beta_device.isChecked()))
         self.cable_scope.setEnabled(on and self.cable.isChecked())
@@ -849,6 +884,7 @@ class SettingsDialog(QDialog):
             self.audio_only.setChecked(d["audio_only"])
             self.show_internet.setChecked(d["show_internet"])
             self.round_corners.setChecked(d["round_corners"])
+            self.port_tags.setChecked(d["port_tags"])
             set_combo(self.network_view, d["network_view"])
             set_combo(self.card_width, d["card_width"])
         elif page == "Errors & Log":
@@ -869,6 +905,9 @@ class SettingsDialog(QDialog):
             self.cable.setChecked(False)
             self.cable_scope.setCurrentIndex(0)
             self.write_community.setText(d["write_community"])
+            self.comms.setChecked(d["comms"])
+            self.rrcs.setText(d["rrcs_servers"])
+            self.greengo_port.setValue(d["greengo_port"])
         self._beta_toggled()
 
     def options(self):
@@ -891,6 +930,8 @@ class SettingsDialog(QDialog):
                 "sweep": self.sweep.isChecked(), "unica_state": self.unica_state.isChecked(),
                 "prune_missing": self.prune.isChecked(),
                 "reread_audio": self.reread.isChecked(),
+                "comms": self.comms.isChecked(), "rrcs_servers": self.rrcs.text().strip(),
+                "greengo_port": self.greengo_port.value(),
                 "unica_user": self.unica_user.text(),
                 "unica_password": self.unica_password.text(),
                 "logins": self.login_rows()}
@@ -907,6 +948,7 @@ class SettingsDialog(QDialog):
             "audio_only": self.audio_only.isChecked(),
             "show_internet": self.show_internet.isChecked(),
             "round_corners": self.round_corners.isChecked(),
+            "port_tags": self.port_tags.isChecked(),
             "network_view": self.network_view.currentData(),
             "card_width": self.card_width.currentData(),
             "track_offline": self.track_offline.isChecked(),

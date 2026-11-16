@@ -58,7 +58,7 @@ class ColorCodePage:
         self.combos = []  # every color pop-up menu, refilled when the palette changes
 
         self.pa_view = QCheckBox("Use PA View")
-        self.pa_view.setStatusTip("View menu, ⇧⌘P")
+        self.pa_view.setStatusTip("Map menu, ⇧⌘P")
         self.pa_view.setToolTip("Map laid out from FOH, in the AV color code")
         self.pa_view.setChecked(bool(prefs.get("pa_view")))
         if not profile:

@@ -5,7 +5,9 @@
     Flows        every audio flow (Dante subscriptions and AVB stream bindings), as a grid
     Connections  talkers on the left, listeners on the right, a line for each connection
     Clock        PTP leaders and gPTP grandmasters, their followers, sample rates and lock
-    Switches     each managed switch's ports (VLANs tagged/untagged, trunks, LAGs, PoE) and VLANs
+    Config       the selected device's configuration: a managed switch's ports (VLANs tagged /
+                 untagged, trunks, LAGs, PoE) and VLANs; an intercom system's beltpacks,
+                 channels and ports; a Dante device's settings
     Log          errors and events, from scan to scan
 
 On the left, the sidebar lists errors, groups, devices and switches; on the right, the Details
@@ -48,11 +50,12 @@ from .widgets import Blinker, empty_model, issue_lines
 APP_NAME = "Network Mapper"
 # The pages, in the order of the toolbar's segmented control (and Ctrl/⌘+1 to 7). These names
 # are also keys (workspaces, the search field's placeholders): change them everywhere at once.
-PAGES = ("Network", "Devices", "Flows", "Connections", "Clock", "Switches", "Log")
+PAGES = ("Network", "Devices", "Flows", "Connections", "Clock", "Config", "Log")
+RENAMED_PAGES = {"Switches": "Config"}  # (saved workspaces and settings use the old names)
 # The search field's placeholder on each page: on the map it finds, in a table it filters.
 PLACEHOLDERS = {"Network": "Find a device", "Devices": "Filter devices", "Flows": "Filter flows",
                 "Connections": "Filter devices", "Clock": "Filter devices",
-                "Switches": "Find a device", "Log": "Filter the Log"}
+                "Config": "Find a device", "Log": "Filter the Log"}
 HELP_URL = "https://github.com/bacoj913/Network-Mapper"
 # A device's kind as shown to the user, in Title Case (the Type column, the sidebar's
 # categories), when it has no role of its own.
@@ -320,6 +323,11 @@ class MainWindow(QMainWindow):
                 self.options.update(json.loads(saved))
             except (TypeError, ValueError):
                 pass
+        if self.settings.value("prune_default_on") is None:  # (on by default since 2026-11)
+            self.options["prune_missing"] = True
+            self.settings.setValue("prune_default_on", True)
+            self.settings.setValue("options", json.dumps(
+                {k: v for k, v in self.options.items() if k not in ("demo", "load")}))
         for key, value in options.items():
             if value not in (None, "", [], False) or key in ("demo", "load"):
                 self.options[key] = value
@@ -382,7 +390,7 @@ class MainWindow(QMainWindow):
         self.routeDone.connect(self._route_done)
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.poll)
-        self.timer.start(700)
+        self.timer.start(300)  # (a device going offline is shown within about a second)
         self.auto_timer = QTimer(self)  # Settings → General → Rescan automatically
         self.auto_timer.timeout.connect(self._auto_rescan)
         self.apply_prefs(self.prefs, initial=True)
@@ -476,9 +484,10 @@ class MainWindow(QMainWindow):
         self.clock_page = clockpage.ClockPage(self._table)
         self.clock_page.deviceActivated.connect(lambda i: self.select("device", i))
 
-        # Switches: each managed switch's ports and VLANs.
+        # Config: the selected switch's ports and VLANs, or another device's configuration.
         self.switches_page = switches.SwitchesPage(self._table)
         self.switches_page.deviceMenu.connect(self._device_menu)
+        self.switches_page.settings_panel = self._config_settings_panel  # (Dante devices)
         self.switches_page.deviceActivated.connect(
             lambda i: (self.tabs.setCurrentWidget(self.view), self.select("device", i, True)))
 
@@ -511,7 +520,7 @@ class MainWindow(QMainWindow):
         self.tabs.addTab(routing.RoutingPage(self.routing_view), "Flows")
         self.tabs.addTab(self.connections_page, "Connections")
         self.tabs.addTab(self.clock_page, "Clock")
-        self.tabs.addTab(self.switches_page, "Switches")
+        self.tabs.addTab(self.switches_page, "Config")
         self.tabs.addTab(self.log_page, "Log")
         self.setCentralWidget(self.tabs)
 
@@ -556,7 +565,8 @@ class MainWindow(QMainWindow):
         self.details_user_hidden = False  # the user closed the panel (View → Details, Map Only)
         # The pages other than Network show the panel only if the user added it there.
         added = self.settings.value("detailsPages") or []
-        self.details_pages = {added} if isinstance(added, str) else set(added)
+        self.details_pages = {RENAMED_PAGES.get(p, p) for p in
+                              ({added} if isinstance(added, str) else set(added))}
         self.map_details = True  # the panel was shown when the Network page was left
         self.details_popup = None
         self.resizeDocks([self.status_dock, self.details_dock], [260, 340], Qt.Horizontal)
@@ -704,7 +714,7 @@ class MainWindow(QMainWindow):
         self.act_pa = a("PA View", lambda on: self.set_view("pa" if on else "audio"),
                         "Ctrl+Shift+P", checkable=True,
                         checked=self.settings.value("pa_view", False, type=bool))
-        # View modes (views/): Audio View, PA View, …, each a plugin with its own workspace.
+        # View modes (views/): Network View, PA View, …, each a plugin with its own workspace.
         # The one shown, as last left (before views were plugins: PA View on or off).
         self.view_mode = self.settings.value("view_mode", "") or \
             ("pa" if self.act_pa.isChecked() else view_modes.DEFAULT)
@@ -773,7 +783,7 @@ class MainWindow(QMainWindow):
         self.act_labels = a("Link Labels", self._redraw, checkable=True,
                             checked=self.settings.value("show_link_labels", False, type=bool))
 
-        # Map Overlays (View menu): each independent, each remembered.
+        # Map Overlays (Map menu): each independent, each remembered.
         def overlay(text, key, default):
             """A checkable Map Overlays action, remembered under `key` in the settings."""
             return a(text, self._overlays_changed, checkable=True,
@@ -882,6 +892,7 @@ class MainWindow(QMainWindow):
         m.addSeparator()
         m.addAction(self.act_import_profile)
         m.addAction(self.act_remove_profile)
+        m.addAction(self.act_use_profile)
         m.addAction(self.act_profile_manager)
         m.addSeparator()
         export = m.addMenu("Export")
@@ -932,7 +943,7 @@ class MainWindow(QMainWindow):
         m.addAction(self.act_clear_path)
         m.addSeparator()
         m.addAction(self.act_tools_window)
-        # View: the pages, the network shown, zoom, overlays and the panels
+        # View: the pages, the panels and windows.
         m = bar.addMenu("&View")
         self.tab_actions = []
         for i, name in enumerate(PAGES):
@@ -940,55 +951,53 @@ class MainWindow(QMainWindow):
             m.addAction(act)
             self.tab_actions.append(act)
         m.addSeparator()
+        self.panels_menu = m
+        m.addAction(self.act_sidebar)
+        m.addAction(self.details_dock.toggleViewAction())
+        self.details_dock.toggleViewAction().triggered.connect(self._details_by_user)
+        self.toolbar_slot = m.addSeparator()  # Show Toolbar goes before it, once it exists
+        m.addAction(self.act_errors)
+        m.addAction(self.act_bridge)
+        if sys.platform == "darwin":
+            self.addAction(self.act_full)  # macOS adds its own Enter Full Screen to View
+        else:
+            m.addSeparator()
+            m.addAction(self.act_full)
+        # Map: the view, the network shown, what the map shows, overlays and zoom.
+        m = bar.addMenu("&Map")
+        for act in self.view_actions.values():  # Network View, PA View, Comms View: one at a time
+            m.addAction(act)
+        self.addAction(self.act_pa)  # (its shortcut switches between PA View and Network View)
+        m.addSeparator()
         # The network shown: one at a time, like radio buttons.
-        network_menu = m.addMenu("Network")
         self.net_actions = {}
         networks = QActionGroup(self)
-        for key, text in (("primary", "Primary"), ("secondary", "Secondary"),
-                          ("both", "Both")):
+        for key, text in (("primary", "Primary Network"), ("secondary", "Secondary Network"),
+                          ("both", "Both Networks")):
             # Only the action turned on acts: the others turning off must not call back.
             act = a(text, lambda on, k=key: on and self.show_network(k), checkable=True,
                     checked=key == self.settings.value("network_view", "primary"))
             networks.addAction(act)
-            network_menu.addAction(act)
+            m.addAction(act)
             self.net_actions[key] = act
         m.addSeparator()
-        for act in (self.act_zoom_in, self.act_zoom_out, self.act_fit, self.act_reset_moved):
-            m.addAction(act)
-        m.addSeparator()
-        # What the map shows.
         m.addAction(self.act_audio)  # (ISP / WAN is in Settings → Map)
         m.addAction(self.act_unresolved)
         m.addAction(self.act_addresses)
-        for act in self.view_actions.values():  # Audio View, PA View, …: one at a time
-            m.addAction(act)
-        self.addAction(self.act_pa)  # (its shortcut switches between PA View and Audio View)
-        m.addAction(self.act_use_profile)
         overlays = m.addMenu("Map Overlays")
         for act in (self.act_ports, self.act_vlans, self.act_traffic, self.act_load, self.act_ping,
                     self.act_cable, self.act_labels):
             overlays.addAction(act)
         m.addSeparator()
-        # Panels and windows.
-        self.panels_menu = m
-        m.addAction(self.act_sidebar)
-        m.addAction(self.details_dock.toggleViewAction())
-        self.details_dock.toggleViewAction().triggered.connect(self._details_by_user)
-        m.addAction(self.act_errors)
-        m.addAction(self.act_bridge)
-        self.toolbar_slot = m.addSeparator()  # Show Toolbar goes here, once the toolbar exists
+        for act in (self.act_zoom_in, self.act_zoom_out, self.act_fit, self.act_reset_moved):
+            m.addAction(act)
         # Dark Theme and Vibrant Colors are in Settings → Appearance (set once, not during a
         # show). Toolbar icons belong on the toolbar, not in the menu.
         for act in (self.act_audio, self.act_pa, self.act_sidebar, self.act_unresolved,
                     self.act_addresses):
             act.setIconVisibleInMenu(False)
         self.addAction(self.act_internet)  # its shortcut works without a menu item
-        if sys.platform == "darwin":
-            self.addAction(self.act_full)  # macOS adds its own Enter Full Screen to View
-        else:
-            m.addSeparator()
-            m.addAction(self.act_full)
-        # Workspaces: a menu of their own, between View and Window (filled when it opens).
+        # Workspaces: a menu of their own, between Map and Window (filled when it opens).
         self.workspace_menu = bar.addMenu("Wor&kspace")
         self.workspace_menu.aboutToShow.connect(self._fill_workspaces)
         self._fill_workspaces()
@@ -1482,6 +1491,7 @@ class MainWindow(QMainWindow):
             options["cable_test"] = "off"  # it writes to the switches (Settings → Beta)
         # Milan devices' link delay (Beta's cable lengths): never requested with Beta off.
         options["link_delay"] = bool(self.prefs.get("beta"))
+        options["comms"] = self._comms_on(options)
         # Settings → Scan: only a rescan the user asks for removes devices that do not answer.
         options["prune_missing"] = bool(forced and options.get("prune_missing"))
         if not options.get("demo"):
@@ -1880,7 +1890,7 @@ class MainWindow(QMainWindow):
         return self.company
 
     def _use_profile_toggled(self):
-        """View → Use Company Profile: the profile's naming, logins and defaults used, or not
+        """File → Use Company Profile: the profile's naming, logins and defaults used, or not
         (it stays imported, with its key). Logins take effect at the next scan."""
         self.settings.setValue("use_naming_profile", self.act_use_profile.isChecked())
         if self.raw_model:
@@ -2124,6 +2134,8 @@ class MainWindow(QMainWindow):
             self.act_clear_path.setEnabled(False)
             self._apply_overlays()
         self.selected = (kind, item_id) if kind else None
+        if kind in ("device", "hub") and switches.config_has(self.model, item_id):
+            self.switches_page.show_switch(item_id)  # the Config page follows the selection
         page = self._page()
         if page != "Network":
             pass  # (the panel stays as the user set it for this page)
@@ -2255,6 +2267,8 @@ class MainWindow(QMainWindow):
         grid = self.routing_view.routing
         rx, rx_channel = grid.rows[index.row()]
         tx, tx_channel = grid.cols[index.column()]
+        if QApplication.keyboardModifiers() & Qt.ControlModifier:  # (⌘ on a Mac)
+            return self._route_many(rx, rx_channel, tx, tx_channel)
         if rx_channel is not None and tx_channel is not None:
             on = not routes.connected(self.model, rx, rx_channel, tx, tx_channel)
             self.route(rx, rx_channel, tx, tx_channel, on)
@@ -2264,6 +2278,30 @@ class MainWindow(QMainWindow):
                 return self.select("flow", i)
         if self._device(rx):
             self.select("device", rx)
+
+    def _route_many(self, rx, rx_channel, tx, tx_channel):
+        """Ctrl-click (⌘-click) in the routing grid, as in Dante Controller. On a crosspoint
+        between two channels: a diagonal from it (that channel, then each next receive channel
+        from each next transmit channel, while both devices have one). Where two devices meet
+        (or a device and a channel): channel 1 to 1, 2 to 2, … from there; or, when the two
+        already have subscriptions between them, clear them all."""
+        grid = self.routing_view.routing
+        rx_list = next((c for i, _, c in grid.rx_devices if i == rx), [])
+        tx_list = next((c for i, _, c in grid.tx_devices if i == tx), [])
+        if not rx_list or not tx_list:
+            return
+        if rx_channel is None and tx_channel is None:
+            linked = {r: t for (r_dev, r, t_dev, t) in grid.links if r_dev == rx and t_dev == tx}
+            if linked:
+                return self.route_batch([(rx, r, tx, linked[r], False)
+                                         for r in rx_list + sorted(set(linked) - set(rx_list))
+                                         if r in linked])
+        i = rx_list.index(rx_channel) if rx_channel in rx_list else 0
+        j = tx_list.index(tx_channel) if tx_channel in tx_list else 0
+        todo = [(rx, r, tx, t, True) for r, t in zip(rx_list[i:], tx_list[j:])
+                if not routes.connected(self.model, rx, r, tx, t)]
+        if todo:
+            self.route_batch(todo)
 
     def route(self, rx, rx_channel, tx, tx_channel, on=True):
         """Connect a receive channel (or stream input) to a transmit channel, or clear it. On
@@ -2665,8 +2703,14 @@ class MainWindow(QMainWindow):
         except OSError as err:
             QMessageBox.warning(self, APP_NAME, "Could not save %s:\n%s" % (path, err))
 
+    def _comms_on(self, options):
+        """Whether intercom systems are read: Settings → Beta → Intercom Systems, with Beta on
+        (and always on the intercom demo, --demo comms, which exists to show them)."""
+        return bool(options.get("demo") == "comms" or
+                    (self.prefs.get("beta") and options.get("comms")))
+
     def show_switch(self, switch_id, port=None):
-        """The Switches page, on this switch's ports and VLANs (and on one port, selected in
+        """The Config page, on this switch's ports and VLANs (and on one port, selected in
         the table and on the front panel view)."""
         self.switches_page.show_switch(switch_id)
         self.tabs.setCurrentWidget(self.switches_page)
@@ -2918,6 +2962,8 @@ class MainWindow(QMainWindow):
         if self.offline_mode:
             menu.addSeparator()
             menu.addAction("Remove from Design", lambda: self.remove_virtual(device_id))
+        if switches.config_has(self.model, device_id):
+            menu.addAction("Show Config", lambda: self.show_switch(device_id))
         if d["attachments"]:
             menu.addAction("Show Switch Port", lambda: self.show_switch(
                 topology.primary_attachment(d)["switch"],
@@ -3369,7 +3415,7 @@ class MainWindow(QMainWindow):
             self._search_changed(self.search_field.text())
 
     def _search_changed(self, text):
-        """The search field: on the map (and Switches), it finds devices; in a table, it
+        """The search field: on the map (and Config), it finds devices; in a table, it
         filters the rows."""
         page = PAGES[self.tabs.currentIndex()]
         self.devices_proxy.setFilterFixedString(text if page == "Devices" else "")
@@ -3460,9 +3506,9 @@ class MainWindow(QMainWindow):
             return
         self.find_at = (self.find_at + delta) % len(self.find_matches)
         self.search_count.setText("%d of %d" % (self.find_at + 1, len(self.find_matches)))
-        # On the Switches page, find without leaving the page; elsewhere, on the map. (By name:
+        # On the Config page, find without leaving the page; elsewhere, on the map. (By name:
         # the pages' order has changed before.)
-        if self.tabs.currentIndex() != PAGES.index("Switches"):
+        if self.tabs.currentIndex() != PAGES.index("Config"):
             self.tabs.setCurrentWidget(self.view)
         self.select("device", self.find_matches[self.find_at], center=True)
 
@@ -3752,7 +3798,8 @@ class MainWindow(QMainWindow):
                     "blink", "tooltip_delay",
                     "track_offline", "keep_log", "log_limit", "show_notes", "beta",
                     "beta_routing", "beta_device",
-                    "beta_bridge", "confirm_changes", "round_corners", "vlan_labels"):
+                    "beta_bridge", "confirm_changes", "round_corners", "vlan_labels",
+                    "port_tags"):
             self.settings.setValue("pref_" + key, p[key])
         app = QApplication.instance()
         L.set_card_width(p["card_width"])
@@ -3772,6 +3819,8 @@ class MainWindow(QMainWindow):
         if not p["track_offline"] and self.offline:
             self.dismiss_offline()
         self.act_bridge.setVisible(self.beta_on("bridge"))  # each Beta feature separately
+        if (old.get("beta"), old.get("beta_device")) != (p.get("beta"), p.get("beta_device")):
+            self.switches_page.rebuild_panel()  # (Config: a Dante device's settings editable)
         self.act_cable.setVisible(bool(p["beta"]))
         if self.model and old.get("beta") != p["beta"]:
             self._apply_overlays()  # cable lengths appear and disappear with Beta
@@ -3779,6 +3828,15 @@ class MainWindow(QMainWindow):
             if not self.beta_on("bridge"):
                 self.bridge_window.close()
             self.bridge_window.set_network(self.model, self.beta_on("bridge"))
+        # Settings → Map → Rounded line corners, and Ports (TRUNK and LAG tags): also at
+        # startup.
+        radius = 8 if p["round_corners"] else 0
+        if self.view.map.corner_radius != radius or \
+                self.view.map.port_tags != bool(p.get("port_tags", True)):
+            self.view.map.corner_radius = radius
+            self.view.map.port_tags = bool(p.get("port_tags", True))
+            if self.model:
+                self._redraw()
         if initial:
             return
         # The settings that the menus also hold: set through their actions, so that the menus
@@ -3805,12 +3863,6 @@ class MainWindow(QMainWindow):
             self._use_profile_toggled()
         if self.act_pa.isChecked() != bool(p["pa_view"]):
             self.set_view("pa" if p["pa_view"] else "audio")
-        # Settings → Map → Rounded line corners.
-        radius = 8 if p["round_corners"] else 0
-        if self.view.map.corner_radius != radius:
-            self.view.map.corner_radius = radius
-            if self.model:
-                self._redraw()
         if p["network_view"] in self.net_actions:
             self.net_actions[p["network_view"]].setChecked(True)
         if p["workspace"] != self.settings.value("workspace", "Default"):
@@ -3879,6 +3931,7 @@ class MainWindow(QMainWindow):
         if not self.prefs.get("beta"):
             chosen["cable_test"] = "off"  # it writes to the switches
         chosen["link_delay"] = bool(self.prefs.get("beta"))  # (see rescan)
+        chosen["comms"] = self._comms_on(chosen)
         if all(self.options.get(k) == v for k, v in chosen.items()):
             return  # no scan setting changed: no need to scan again
         self.card_chosen = True  # (Settings → Scan shows the network card)
@@ -4033,6 +4086,16 @@ class MainWindow(QMainWindow):
         dialog = DeviceSettingsDialog(self, d)
         dialog.setAttribute(Qt.WA_DeleteOnClose)
         self.own_window(dialog)
+
+    def _config_settings_panel(self, device):
+        """A Dante device's settings in the Config tab: the Device Settings panel, one page per
+        section button; read only unless Settings → Beta → Change device settings is on."""
+        from .devicesettings import DeviceSettingsPanel
+        panel = DeviceSettingsPanel(self, device, tabs=False)
+        panel.set_editable(self.beta_on("device") and not device.get("virtual"),
+                           "Read only. To change these settings, turn on Settings → Beta → "
+                           "Change device settings.")
+        return panel
 
     def device_settings_logged(self, severity, message):
         """A Device Settings change's result, in the Log and the status bar."""
@@ -4226,6 +4289,7 @@ class MainWindow(QMainWindow):
         old_pages = ("Network", "Devices", "Flows", "Switches", "Log")
         if isinstance(page, int):
             page = old_pages[page] if 0 <= page < len(old_pages) else "Network"
+        page = RENAMED_PAGES.get(page, page)
         self.tabs.setCurrentIndex(PAGES.index(page) if page in PAGES else 0)
         if "network" in space and space["network"] != self.network_view:
             self.show_network(space["network"])

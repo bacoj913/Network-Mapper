@@ -22,7 +22,7 @@ class RegistryTest(unittest.TestCase):
     def test_builtin_views(self):
         self.assertEqual([v.key for v in views.views()][:2], ["audio", "pa"])
         self.assertTrue(views.get("pa").pa_layout)
-        self.assertEqual(views.get("no-such-view").key, "audio")  # (an unknown key: Audio View)
+        self.assertEqual(views.get("no-such-view").key, "audio")  # (an unknown key: Network View)
 
     def test_lighting_view(self):
         """Lighting View: lighting control (by maker, product, protocol or name) and the
@@ -93,7 +93,7 @@ class WindowViewsTest(unittest.TestCase):
     def test_each_view_keeps_its_workspace(self):
         win = self.window()
         self.assertEqual(win.view_mode, "audio")
-        win.tabs.setCurrentIndex(window_page("Devices"))  # Audio View left on Devices
+        win.tabs.setCurrentIndex(window_page("Devices"))  # Network View left on Devices
         win.set_view("pa")
         self.assertTrue(win.act_pa.isChecked())
         self.assertEqual(win.view_box.currentData(), "pa")

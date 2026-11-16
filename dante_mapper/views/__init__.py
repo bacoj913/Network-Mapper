@@ -1,15 +1,15 @@
-"""View modes as plugins: Audio View, PA View, Comms View and Lighting View.
+"""View modes as plugins: Network View, PA View, Comms View and Lighting View.
 
 A view is a way of looking at the same network for one department. Each is a plugin: a class
 derived from View, registered with register(). The window lists the registered views in its
-View menu and toolbar, shows the map as the selected view says, and keeps a workspace for each
+Map menu and toolbar, shows the map as the selected view says, and keeps a workspace for each
 view (its panels, page, network shown and overlays), so that switching views brings back how
 that view was last left. See docs/view-plugins.md.
 
 A view says:
 
     key           a short, fixed identifier ("audio", "pa"), used in saved settings
-    title         its name in the menu ("Audio View")
+    title         its name in the menu ("Network View")
     icon          an icon name from gui/icons.py
     about         one sentence for its tooltip
     shortcut      its keyboard shortcut, or None
@@ -29,7 +29,7 @@ and it can add to the window (each hook does nothing unless the view defines it)
                                        settings_restore(dialog), and settings_values(dialog)
                                        returns its settings
 
-Audio View is registered here; PA View (pa.py), Comms View (comms.py) and Lighting View
+Network View is registered here; PA View (pa.py), Comms View (comms.py) and Lighting View
 (lighting.py) register themselves the same way, as a view for another department would.
 """
 
@@ -89,12 +89,12 @@ def register(view_class):
 
 
 def views():
-    """Every registered view, in registration order (Audio View first)."""
+    """Every registered view, in registration order (Network View first)."""
     return list(_REGISTRY.values())
 
 
 def get(key):
-    """The view registered under `key`, else Audio View."""
+    """The view registered under `key`, else Network View."""
     return _REGISTRY.get(key) or _REGISTRY[DEFAULT]
 
 
@@ -106,12 +106,12 @@ class AudioView(View):
     """The network as it is: every device on its switch port."""
 
     key = "audio"
-    title = "Audio View"
+    title = "Network View"
     icon = "audio"
     about = "Every device on its switch port"
 
 
-# The other built-in views (each registers itself), after Audio View.
+# The other built-in views (each registers itself), after Network View.
 from . import pa, comms, lighting  # noqa: E402
 
 BUILT_IN = (pa, comms, lighting)

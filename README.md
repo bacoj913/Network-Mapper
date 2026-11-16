@@ -44,11 +44,17 @@ plan for the Dante ↔ Milan bridge is described in [docs/bridge.md](docs/bridge
 Download the application from the [Releases](../../releases) page, or from the latest run under
 **Actions → Build apps**:
 
-| Computer | File |
-|---|---|
-| Mac with Apple Silicon (M1 and later), macOS 14 or later | `NetworkMapper-macOS-AppleSilicon.dmg` |
-| Mac with an Intel processor, macOS 14 or later | `NetworkMapper-macOS-Intel.dmg` |
-| Windows 10 or 11 (Windows 11 on ARM runs it through x64 emulation) | `NetworkMapper-Windows.exe` |
+| Computer | Installer | Without installing |
+|---|---|---|
+| Mac with Apple Silicon (M1 and later), macOS 14 or later | `NetworkMapper-macOS-AppleSilicon.pkg` | `NetworkMapper-macOS-AppleSilicon.dmg` (drag to Applications) |
+| Mac with an Intel processor, macOS 14 or later | `NetworkMapper-macOS-Intel.pkg` | `NetworkMapper-macOS-Intel.dmg` (drag to Applications) |
+| Windows 10 or 11 (Windows 11 on ARM runs it through x64 emulation) | `NetworkMapper-Windows-Setup.exe` | `NetworkMapper-Windows.exe` |
+| Linux, 64-bit (Ubuntu, Debian) | `NetworkMapper-Linux-x86_64.deb` | `NetworkMapper-Linux-x86_64.AppImage` (most distributions) |
+
+The installers put Network Mapper with the other applications (Applications on a Mac, Program
+Files on Windows, `/opt/network-mapper` on Linux), add it to the Start menu or applications
+menu, and can be removed like any other application: Windows → Settings → Apps; Linux →
+`sudo apt remove network-mapper`; Mac → drag it from Applications to the Trash.
 
 To identify your Mac, choose Apple menu → **About This Mac**. "Chip: Apple M…" indicates Apple
 Silicon.
@@ -120,6 +126,7 @@ python3 -m pip install -r requirements.txt
 python3 -m dante_mapper --demo              # the app, on a made-up 96 kHz show network
 python3 -m dante_mapper --demo pa           # a made-up PA system (PA View)
 python3 -m dante_mapper --demo laptop       # a laptop on two cards, on one switch
+python3 -m dante_mapper --demo comms        # every intercom system read (Config page)
 python3 -m dante_mapper                     # the app, scanning
 python3 -m dante_mapper --json map.json     # scan once and save the map, no window
 python3 -m dante_mapper --check-deps        # every package the app needs is installed
@@ -168,12 +175,12 @@ ports 319 and 320) when running from the command line, run as root / administrat
 ### The toolbar
 
 - **On the left** are icon buttons (hover over each to see its name): **Sidebar**,
-  **Settings** and **Rescan**; the **View** pop-up menu (Audio View, PA View, …); then **Audio
-  Devices Only** and **Flash Front Panel**.
+  **Settings** and **Rescan**; the **View** pop-up menu (Network View, PA View, …); then
+  **Audio Devices Only** and **Flash Front Panel**.
 - **Views**: each view shows the network for one department and keeps its own workspace (the
   panels, the page, the network shown and the filters); switching views puts back how that
   view was last left. See [docs/view-plugins.md](docs/view-plugins.md).
-- **In the center** are the seven pages: Network, Devices, Flows, Connections, Clock, Switches
+- **In the center** are the seven pages: Network, Devices, Flows, Connections, Clock, Config
   and Log (⌘1–⌘7 (macOS) / Ctrl+1–Ctrl+7 (Windows)).
 - **On the right** is the search field (⌘F (macOS) / Ctrl+F (Windows)). On the map, it finds a
   device; in Devices, Flows, Connections and Log, it filters the displayed content.
@@ -202,7 +209,7 @@ The Details panel shows the current selection:
 
 - a **device**, with every subscription;
 - a **switch**: model, firmware, VLANs, trunks, every port in use with its VLANs, and a link to
-  its Switches page;
+  its Config page;
 - a **flow**.
 
 Selecting a device also highlights the devices it sends to and receives from. Click an empty
@@ -248,15 +255,20 @@ application idle until a card is chosen in the status bar.
   or press F2. Your label is stored by the device's MAC address, so it persists across rescans
   and IP address changes. The device's own name remains visible in Details and Find; clearing
   the label restores it.
-- **Audio Devices Only** (toolbar, View menu, ⇧⌘A (macOS) / Ctrl+Shift+A (Windows)) shows only
+- **Audio Devices Only** (toolbar, Map menu, ⇧⌘A (macOS) / Ctrl+Shift+A (Windows)) shows only
   the audio devices and the network's own equipment (routers, access points, switches). It
   hides computers, printers, phones and other devices on the map, in Devices and in Find.
-- **Hide Unresolved Devices** (the tag button beside the map's zoom buttons, View menu, ⇧⌘U
+- **Hide Unresolved Devices** (the tag button beside the map's zoom buttons, Map menu, ⇧⌘U
   (macOS) / Ctrl+Shift+U (Windows), off by default) hides the devices that could not be named: those known only by their address or
   MAC, or by their manufacturer and address ("Netgear (10.0.0.9)"). Audio devices, network
   equipment and devices you have renamed are always shown.
-- **PA View** (the toolbar's View pop-up menu, View menu, ⇧⌘P (macOS) / Ctrl+Shift+P
-  (Windows): it switches between PA View and Audio View) lays the map out as a
+- **Comms View** (the toolbar's View pop-up menu, Map menu, ⇧⌘C (macOS) / Ctrl+Shift+C
+  (Windows)) shows only the intercom devices: Clear-Com and HME, RTS and Telex, Riedel,
+  Green-GO and Pliant (by their maker, model or name; a Bosch device only as an RTS product such as OMNEO, ODIN, ROAMEO
+  or a KP keypanel), with the switches and network equipment they are on. **Network View** is the
+  ordinary map.
+- **PA View** (the toolbar's View pop-up menu, Map menu, ⇧⌘P (macOS) / Ctrl+Shift+P
+  (Windows): it switches between PA View and Network View) lays the map out as a
   PA seen from FOH, in the AV industry color code. FOH or the drive rack is at the top, stage
   right on the left and stage left on the right. An amp rack fed across the stage sits beside
   the rack that feeds it. Each switch header shows its cable tape and side tag. The first color
@@ -277,7 +289,7 @@ application idle until a card is chosen in the status bar.
   Manager…**, or `python -m dante_mapper.profilemanager`) and locks it with a vendor key, so
   that the file reveals nothing and opens only with the key (AES-256-GCM). **File → Import
   Company Profile…** asks for the key once; the profile and key are then kept in that
-  computer's settings. **View → Use Company Profile** turns it off and on without forgetting
+  computer's settings. **File → Use Company Profile** turns it off and on without forgetting
   it. Its passwords are not shown in Settings or written to maps, exports or the Log. See
   [docs/company-profiles.md](docs/company-profiles.md).
 - **Tables sort naturally**: numbers are sorted as numbers, so IP addresses, ports and names
@@ -387,6 +399,11 @@ The routing grid, as in Dante Controller and Milan Manager.
   to one row or expand it again.
 - Devices are always sorted by name, and channels in their own order. Making or breaking a
   connection never moves a row or column, and the grid retains its scroll position.
+- **Ctrl-click** (⌘-click on a Mac), as in Dante Controller: on a crosspoint between two
+  channels, routes a diagonal from it (that channel, then each next receive channel from each
+  next transmit channel, while both devices have one). Where two devices meet, routes channel
+  1 to 1, 2 to 2, and so on; if they already have subscriptions between them, clears them
+  all.
 
 The grid displays the following:
 
@@ -436,11 +453,17 @@ The clocks that the audio is synchronized to.
   rate that differs from the rest is shown in amber) and media clock (unlocked is shown in
   red). Click a device for its details.
 
-### Switches
+### Config
 
-This page shows one switch at a time, sized to fit the window. Columns with no content are
-hidden; long names are shortened, with the full text shown on hover. Select one of five
-sections with the segmented control beside the switch's name:
+This page shows the configuration of one device at a time: a switch, an intercom device or a
+Dante device. Choose it in the **Device** list, or select it anywhere in the app (on the map,
+in Devices, in Details): the page follows the selection. A device's right-click menu has
+**Show Config**. The page was called Switches in earlier versions; saved workspaces still open
+on it.
+
+For a switch, the page is sized to fit the window. Columns with no content are hidden; long
+names are shortened, with the full text shown on hover. Select one of five sections with the
+segmented control beside the switch's name:
 
 - **Ports**: every port (shown as **Port 6**; the switch's own name for it, such as Gi1/0/6,
   and its description are shown on hover), with:
@@ -464,8 +487,8 @@ sections with the segmented control beside the switch's name:
   - Transmitted and received light levels of SFP optics (amber below −14 dBm received, which
     indicates a dirty or long fiber).
   - Each warning is also listed in Errors.
-- **Config**: the running configuration of a switch read over SSH, as the switch reports it,
-  with passwords and SNMP communities hidden. A switch read over SNMP has none.
+- **Running Config**: the running configuration of a switch read over SSH, as the switch
+  reports it, with passwords and SNMP communities hidden. A switch read over SNMP has none.
 
 Switches found but not read (heard over LLDP or CDP, or found by Netgear or Ubiquiti
 discovery) are listed too, marked **(not read)**: the page shows what is known about the
@@ -473,6 +496,52 @@ switch, this computer's port on it, and why it could not be read.
 
 A switch that restarted between scans (indicated by a decrease in its uptime) is recorded in
 the Log.
+
+For an intercom device, the sections depend on the system (see
+[Intercom systems](#intercom-systems)). For a Dante device, its settings, as in the Device
+Settings window (right-click it → **Device Settings…**):
+
+- **Device**: name, sample rate, encoding, latency, preferred leader, AES67, reboot.
+- **Channels**: transmit and receive channel names.
+- **Network**: redundant or switched, and each interface's address.
+
+They are read only unless **Settings → Beta → Change device settings** is on. On a device that
+is also an intercom device, they follow its own sections as **Dante**, **Dante Channels** and
+**Dante Network**.
+
+#### Intercom systems
+
+A beta feature: turn it on in **Settings → Beta → Intercom Systems → Read intercom systems**
+(with **Enable beta features** on). Network Mapper then reads intercom systems after each scan,
+and the live state of beltpacks and gateways every 5 seconds between scans. Everything is read
+only. The intercom demo (`--demo comms`) always shows them.
+
+| System | Read with | Config sections |
+|---|---|---|
+| Clear-Com FreeSpeak II base, HelixNet, LQ, Arcadia | CCM, the station's web page interface (HTTP, port 80) | **Beltpacks** (role, transceiver, battery, time left, link, RSSI, talking), **Transceivers**, **Channels** (members, talking, call), **Roles**, **Ports** (2-wire, 4-wire, station, program, GPI / GPO) |
+| Riedel Artist, and Bolero in integrated mode | RRCS, on the gateways in Settings → Beta → **RRCS Gateways** | **Ports** (panels, beltpacks, 2-wire, 4-wire: address, type, keys, state), **Conferences** |
+| Riedel Bolero, standalone | Bonjour (its web page), SAP (its AES67 streams) | **Antenna** (with a link to its web page), **Streams** |
+| RTS ODIN and other OMNEO devices, any AES70 device | AES70 (OCA), on the port it announces (`_oca._tcp`) | **Device**: manufacturer, model, firmware, serial number, state |
+| Green-GO (MCX, BPX, Q4WR, SI, …) | OSC, through Green-GO's OSC remote script | **Channels** 1 to 6 (talk, call, cue, listen, level), **Levels** |
+| Clear-Com FreeSpeak II on an Eclipse frame (E-IPA), Pliant CrewCom | Identified only | **Device**, with the reason it cannot be read |
+
+Notes:
+
+- The CCM interface has no login: anyone who can reach the station can change it. Keep the
+  station on the production network, away from guest networks.
+- Green-GO answers only with its OSC remote script loaded on the device, and this computer's
+  address set as the script's `remoteIP`. The control port (8000 unless changed in the script)
+  is set in Settings → Beta → **Green-GO OSC Port**. Wireless beltpacks and antennas (WBPX,
+  WAA) do not run scripts.
+- Bolero's AES67 streams are announced every 30 seconds: they appear within half a minute of a
+  scan. Bolero needs a PTPv2 clock leader; a network with Bolero antennas and none is reported.
+- FreeSpeak II on an Eclipse frame is configured in EHX only, and Pliant CrewCom with CrewWare
+  over USB: neither has a network interface to read.
+
+Reported in Errors: a beltpack battery under 20%, a beltpack radio link under 30%, a
+transceiver offline, an RRCS gateway not connected to Artist, and a device that could not be
+read. Recorded in the Log between scans: a beltpack or transceiver going offline or coming back,
+a low battery, and a beltpack taking another role.
 
 ### Log
 
@@ -494,6 +563,7 @@ The network's history, similar to the event logs in Dante Controller and Milan M
 | ○ green / amber | Powersoft amplifier on / in standby |
 | **D** / **M** / **AVB** | A Dante device / a Milan device / an AVB device |
 | **CTL** | On a control network (a VLAN named control, ctrl, mgmt, …) |
+| **TRUNK** / **LAG** | On a switch port that carries several VLANs (a trunk) / that is in a link aggregation group. Also on a router's card. **Settings → Map → Ports** turns them off |
 | **NEW** | A virtual device added to an offline design |
 | **Router** (pink) | A router. The router this computer uses as its default gateway is labeled "Router (default gateway)" |
 | **Switch** (steel blue) | A switch, managed or unmanaged |
@@ -510,7 +580,7 @@ Appearance**.
 ### Navigation
 
 - **Zoom to Fit**: use the four-corners button at the top right of the map (beside − and +),
-  the View menu, or ⌘0 (macOS) / Ctrl+0 (Windows).
+  the Map menu, or ⌘0 (macOS) / Ctrl+0 (Windows).
 - **Zoom**: pinch on a trackpad, or use ⌘ + scroll (macOS) / Ctrl + scroll (Windows); the map
   zooms around the pointer. You can also press **−** / **+**.
 - **Pan**: drag the map, scroll (with two fingers on a trackpad; Shift + scroll to move
@@ -552,13 +622,13 @@ rounded; for square corners, turn off **Settings → Map → Rounded line corner
 
 - The positions are stored, and remain after a rescan or restart.
 - To return a single switch to its original position, right-click it and choose **Reset
-  Position**. To return all of them, choose **View → Reset Switch Positions**, or right-click
+  Position**. To return all of them, choose **Map → Reset Switch Positions**, or right-click
   the map background.
 - Dragging a device (rather than a switch) still places it under a switch, as described above.
 
 ### Map Overlays
 
-Open **View → Map Overlays**. Each overlay is turned on and off independently, and its state is
+Open **Map → Map Overlays**. Each overlay is turned on and off independently, and its state is
 retained.
 
 - **Switch Ports** (off by default): each device's port on its row ("Port 5"), in amber when
@@ -764,7 +834,7 @@ page for each area:
 | **Scan** | The network card (every card, **every card except Wi-Fi**, or one card; with one card chosen, devices seen through other cards are left out) and the secondary network's card; the listening duration; AVB / Milan; probing every address on the subnet (each card's own /24
 at most, skipping addresses already in the ARP cache, paced at 100 packets per second per
 network so that small devices are not overrun); querying Powersoft amplifiers for their on or standby state; **Remove devices that do not answer on Rescan** (off by default: a Rescan pings the devices known only from this computer's ARP cache, which keeps unplugged devices for minutes, and removes those that do not answer); **Read Dante and AVB devices again every 30 s** (off by default) |
-| **Switches** | **Find switches and other network equipment automatically** (on by default), the **Read community** used to find them, **Additional switches** for any switch that is not found automatically, **VLANs** (a label, color and usage note for each VLAN number, such as 4000 Management; the label is shown on the Switches page, Details and exports, the color on the Switches page and as a tag on each device's row on the map; the company profile's VLANs are listed in gray), the **SNMPv3** user (authentication and privacy), and **SSH / Telnet**: read a switch that does not answer SNMP over its command line (on by default), **Also try Telnet** (off by default), and the switch **User** and **Password** |
+| **Switches** | **Find switches and other network equipment automatically** (on by default), the **Read community** used to find them, **Additional switches** for any switch that is not found automatically, **VLANs** (a label, color and usage note for each VLAN number, such as 4000 Management; the label is shown on the Config page, Details and exports, the color on the Config page and as a tag on each device's row on the map; the company profile's VLANs are listed in gray), the **SNMPv3** user (authentication and privacy), and **SSH / Telnet**: read a switch that does not answer SNMP over its command line (on by default), **Also try Telnet** (off by default), and the switch **User** and **Password** |
 | **Device Logins** | The user and password for Powersoft amplifiers; logins for specific devices (by name or IP address): Powersoft, Switch (SNMPv2c), Switch (SNMPv3), Switch (SSH / Telnet) |
 | **Errors & Log** | Keeping devices that went offline in Errors; notes (blue) in the Errors list; the number of Log entries to keep |
 | **Beta** | Each beta feature, turned on individually (see [Beta features](#beta-features)) |
@@ -800,6 +870,10 @@ you want. Each feature can be enabled individually:
   - **Write community**: the switches' SNMP write community (the Netgear default is "private").
     Reading a switch never requires it.
   - See [Cable lengths](#cable-lengths) for details.
+- **Intercom systems**: read Clear-Com, Riedel, RTS / OMNEO and Green-GO systems, shown in
+  the Config page (see [Intercom systems](#intercom-systems)). Read only. **RRCS Gateways**:
+  the Riedel Artist gateways to read; **Green-GO OSC Port**: the port of Green-GO's OSC
+  remote script.
 - **Dante ↔ Milan Bridge**: enables **View → Dante ↔ Milan Bridge** (see
   [below](#dante--milan-bridge-beta-groundwork)).
 
@@ -1023,7 +1097,7 @@ configuration is required for the application to find them.
   privacy (DES, AES-128), with their passwords. When a user is set, it is tried before the
   communities. A switch with its own SNMPv3 user takes a **Switch (SNMPv3)** login in
   **Settings → Device Logins** (user, auth password, privacy password; the protocols are those
-  on the Switches page). Cable tests on an SNMPv3 switch use the same user. The passwords are
+  on the Config page). Cable tests on an SNMPv3 switch use the same user. The passwords are
   stored on this computer only; maps keep only the user name.
 - **Additional switches** (**Settings → Switches**) is needed only for a switch that is not found
   automatically: `192.168.10.2` or `192.168.10.2@read-password`.
@@ -1071,7 +1145,7 @@ switches and other network equipment automatically**, and none of them changes a
   Configuration**) that permits the laptop's address, or an SNMPv3 user (**SNMP → SNMPv3 →
   User Configuration**, SHA and AES-128), and leave LLDP on (the default); or let the
   application read it over its command line (below). The VLANs, trunks, IGMP querier, EEE and
-  QoS trust are then shown on the Switches page. A port with an inbound service policy
+  QoS trust are then shown on the Config page. A port with an inbound service policy
   (`service-policy in`, which can classify Dante's DSCP values itself) is not reported for
   trusting 802.1p instead of DSCP.
 - **Management address**: the switch announces it over LLDP (some M4250 firmware labels it
@@ -1121,7 +1195,7 @@ precedence.
 uses the switches' own cable tester (Netgear M4250, M4300 and other FASTPATH switches). A test
 writes to the switch.
 
-- The test reports each cable's length and any open or short circuit, shown on the Switches
+- The test reports each cable's length and any open or short circuit, shown on the Config
   page (Cable), in Details, and on the map with the Cable Lengths overlay.
 - It requires the switches' **write password** (their SNMP write community; the Netgear default
   is "private").
@@ -1323,6 +1397,9 @@ python3 -m dante_mapper [options]
 | `--write-community NAME` | The switches' SNMP write community, for `--cable-test`. Default: private |
 | `--duration 4` | Seconds to listen for devices and clocks (default 4) |
 | `--no-avb` | Do not search for AVB / Milan devices |
+| `--no-comms` | Do not read intercom systems |
+| `--rrcs HOST[:PORT],...` | Riedel Artist: the RRCS gateways to read (port 8193 unless given) |
+| `--greengo-port PORT` | Green-GO: the port of the OSC remote script (default 8000) |
 | `--no-sweep` | Do not probe every address on the subnet |
 | `--no-unica-state` | Do not query Powersoft amplifiers for their standby state |
 | `--unica-user`, `--unica-password` | Powersoft login (`powersoft` / `powersoft` by default) |
@@ -1335,15 +1412,28 @@ AVB / Milan devices (raw Ethernet).
 ## Building the apps
 
 GitHub Actions builds the applications (`.github/workflows/build.yml`) on Windows, an Apple
-Silicon Mac and an Intel Mac. On each platform, the workflow:
+Silicon Mac, an Intel Mac and Linux, each with its installer: `-Setup.exe` (Inno Setup,
+`packaging/windows_installer.iss`), `.pkg`, and `.deb` (`packaging/linux_package.py`), beside the
+`.exe`, `.dmg` and AppImage that need no installing. On each platform, the workflow:
 
 - checks the code from the source (see [docs/developing.md](docs/developing.md));
 - builds the application, which excludes the tests, and verifies that it opens;
-- performs a real scan and, on macOS, tests the root helper.
+- performs a real scan and, on macOS, tests the root helper;
+- installs the app with its installer, checks the installed app, and removes it again (Windows
+  and Linux; on macOS it checks the installer holds the app).
 
 The workflow runs only when started manually: on the **Actions** page, choose **Build apps →
 Run workflow**, select the branch, and enter a version to publish a release (or leave it empty
 to build only).
+
+**Build** chooses what the run builds:
+
+- **Main**: the branch selected (usually `main`). Enter a version in **Release** to publish it.
+- **Beta**: a pull request, to try it before merging it. Enter its number in **Pull request
+  number**. Its files are named `…-Beta-PR<number>`, and it is published as the pre-release
+  `beta-pr-<number>` on the **Releases** page; building it again replaces that pre-release.
+- **Main and Beta**: both in the same run. A release of the main build never includes the
+  beta files, and a failed beta build does not stop it.
 
 To build the application on your own computer (VS Code: **Terminal → Run Build Task**):
 
@@ -1409,5 +1499,5 @@ the switch has a cable tester (Netgear M4250, M4300 and other FASTPATH switches)
 link are tested only with **All ports**.
 
 **No speeds on the map**: speeds come only from managed switches (see
-[Why speeds need switches](#why-speeds-need-switches)), and Traffic must be turned on in **View →
+[Why speeds need switches](#why-speeds-need-switches)), and Traffic must be turned on in **Map →
 Map Overlays**.
