@@ -452,8 +452,7 @@ def freespeak_reading():
                               "index": n, "beltpacks": sum(1 for b in packs if b["online"] and
                                                            b["antenna"] == n)}
                              for n in (1, 2)],
-            "roles": [{"id": n, "label": r, "type": "FSII-BP", "keys": []}
-                      for n, r in enumerate(roles, 1)],
+            "roles": [fsii_role(n, r, channels) for n, r in enumerate(roles, 1)],
             "channels": channels,
             "ports": [{"label": "2W A", "type": "2W", "online": True, "channels": ["Production"]},
                       {"label": "2W B", "type": "2W", "online": True, "channels": []},
@@ -464,6 +463,81 @@ def freespeak_reading():
             "gpio": [{"label": "GPI 1", "kind": "GPI", "on": False},
                      {"label": "GPO 1", "kind": "GPO", "on": True}],
             "errors": []}
+
+
+# Each role's keys: (key, channels, talk mode); the reply key is key 5.
+ROLE_KEYS = {"Director": [(1, ["Production"], "Talk and Listen"), (2, ["Camera"], "Talk"),
+                          (3, ["Audio", "Lighting"], "Talk and Listen")],
+             "Producer": [(1, ["Production"], "Talk and Listen"), (2, ["Audio"], "Listen")],
+             "Camera 1": [(1, ["Camera"], "Talk and Listen"), (2, ["Production"], "Listen")],
+             "Camera 2": [(1, ["Camera"], "Talk and Listen"), (2, ["Production"], "Listen")],
+             "Audio": [(1, ["Audio"], "Talk and Listen"), (2, ["Production"], "Talk and Listen")],
+             "Lighting": [(1, ["Lighting"], "Talk and Listen")],
+             "Stage Manager": [(1, ["Production"], "Talk and Listen"),
+                               (2, ["Lighting"], "Talk and Listen"), (3, ["Camera"], "Listen")]}
+
+
+def fsii_role(n, label, channels, kind="FSII-BP"):
+    """A role as ccm.parse_role gives it: its keys (from ROLE_KEYS) and its settings."""
+    ids = {c["label"]: c["id"] for c in channels}
+    keys = [{"key": key, "channels": [ids[c] for c in names if c in ids],
+             "channel_names": names, "reply": False,
+             "options": [["Activation", mode], ["Latching", "On" if mode != "Listen" else "Off"]]}
+            for key, names, mode in ROLE_KEYS.get(label, [])]
+    keys.append({"key": 5, "channels": [], "channel_names": [], "reply": True, "options": []})
+    return {"id": n, "label": label, "type": kind, "keys": keys, "settings": [
+        ["Headset Type", "Dual Ear" if label in ("Director", "Audio") else "Single Ear"],
+        ["Mic Gain", "Medium" if label != "Stage Manager" else "High"],
+        ["Sidetone", "On"], ["Sidetone Level", "-12 dB"],
+        ["Volume", "-6 dB"], ["Call Alert", "On"],
+        ["Battery Alarm", "On"], ["Menu Level", "Basic" if label.startswith("Camera")
+                                  else "Advanced"],
+        ["Volume Limit", "On" if label.startswith("Camera") else "Off"]]}
+
+
+def arcadia_reading():
+    """A Clear-Com Arcadia as read over CCM (ccm.read): HelixNet remote and speaker stations
+    and beltpacks on its network, with their roles."""
+    channels = [{"id": 1, "label": "Production", "type": "partyline",
+                 "members": ["HRM-FOH", "HKB-MON", "HBP-01"], "talking": [], "calling": False},
+                {"id": 2, "label": "Video", "type": "partyline",
+                 "members": ["HRM-VIDEO", "HBP-02"], "talking": ["HRM-VIDEO"], "calling": False}]
+    stations = [{"kind": "station", "id": 10 + n, "label": label, "type": kind,
+                 "online": online, "firmware": "4.4.0", "role": role}
+                for n, (label, kind, role, online) in enumerate([
+                    ("HRM-FOH", "HRM-4X", "FOH Engineer", True),
+                    ("HRM-VIDEO", "HRM-4X", "Video Director", True),
+                    ("HKB-MON", "HKB-2X", "Monitor Engineer", True),
+                    ("HKB-DOCK", "HKB-2X", "Loading Dock", False)])]
+    packs = [{"kind": "beltpack", "id": 20 + n, "label": label, "type": "HBP-2X",
+              "online": True, "firmware": "4.4.0", "role": role, "antenna": None,
+              "slot": None, "battery": None, "battery_type": None, "time_left": None,
+              "rssi": None, "link": None, "frame_errors": None, "talking": [],
+              "calling": False}
+             for n, (label, role) in enumerate([("HBP-01", "Stage Left"),
+                                                ("HBP-02", "Camera Op")])]
+    keys = {"FOH Engineer": ["Production", "Video"], "Video Director": ["Video", "Production"],
+            "Monitor Engineer": ["Production"], "Loading Dock": ["Production"],
+            "Stage Left": ["Production"], "Camera Op": ["Video"], "Spare": ["Production"]}
+    roles = []
+    for n, (label, kind) in enumerate([
+            ("FOH Engineer", "HRM-4X"), ("Video Director", "HRM-4X"),
+            ("Monitor Engineer", "HKB-2X"), ("Loading Dock", "HKB-2X"),
+            ("Stage Left", "HBP-2X"), ("Camera Op", "HBP-2X"), ("Spare", "HBP-2X")], 1):
+        roles.append({"id": n, "label": label, "type": kind, "keys": [
+            {"key": k, "channels": [1 if c == "Production" else 2], "channel_names": [c],
+             "reply": False, "options": [["Activation", "Talk and Listen"],
+                                         ["Latching", "On"]]}
+            for k, c in enumerate(keys[label], 1)], "settings": [
+                ["Speaker Level", "-10 dB"] if kind != "HBP-2X" else ["Volume", "-6 dB"],
+                ["Mic Type", "Gooseneck" if kind == "HRM-4X" else "Headset"],
+                ["Call Alert", "On"], ["Sidetone", "Off" if kind == "HKB-2X" else "On"]]})
+    return {"system": "ccm", "label": "ARCADIA", "firmware": "4.4.0.12", "state": "ok",
+            "uptime": 402211, "beltpacks": packs, "transceivers": [], "stations": stations,
+            "roles": roles, "channels": channels,
+            "ports": [{"label": "2W A", "type": "2W", "online": True, "channels": ["Production"]},
+                      {"label": "4W 1", "type": "4W", "online": True, "channels": ["Video"]}],
+            "gpio": [], "errors": []}
 
 
 def odin_reading():
@@ -477,7 +551,8 @@ def comms():
     """The show network with every intercom system Network Mapper reads, on a switch of its own
     (SW-COMMS, behind SW-MON's port 16): two Bolero antennas (standalone, AES67), a Riedel Artist
     frame read through its RRCS gateway, a Green-GO MCX with its OSC script, a Pliant CrewCom
-    control unit and an Eclipse frame with FreeSpeak II (E-IPA): identified only."""
+    control unit and an Eclipse frame with FreeSpeak II (E-IPA): identified only; and a
+    Clear-Com Arcadia with HelixNet stations and beltpacks, read over CCM."""
     raw_ = raw()
     sw = {"ip": "192.168.10.5", "name": "SW-COMMS", "descr": "Managed gigabit switch",
           "mac": "00:11:22:00:00:05", "fdb": {}, "lldp": [
@@ -506,6 +581,8 @@ def comms():
          "Pliant Technologies", "CrewCom CU"),
         ("192.168.10.96", "00:24:6a:96:00:96", 6, "eclipse-hx.local", "ECLIPSE-HX",
          "Clear-Com", "Eclipse HX-Median (E-IPA-HX)"),
+        ("192.168.10.97", "00:24:6a:97:00:97", 7, "arcadia.local", "ARCADIA",
+         "Clear-Com", "Arcadia Central Station"),
     ]
     for ip, mac, port, host, name, maker, model in gear:
         raw_["arp"][ip] = mac
@@ -516,13 +593,14 @@ def comms():
         raw_["mdns_hosts"][host] = {"host": host, "ips": [ip], "services": ["_http"],
                                     "names": [name], "txt": {"manufacturer": maker,
                                                              "model": model}}
-    _config(sw, "M4250-10G2F-PoE+", access={10: (1, 2, 3, 4, 5, 6)}, trunk={10: (10, 20)},
+    _config(sw, "M4250-10G2F-PoE+", access={10: (1, 2, 3, 4, 5, 6, 7)}, trunk={10: (10, 20)},
             querier=(), poe=(125, 40))
     raw_["switches"].append(sw)
     raw_["comms"].update({
         "192.168.10.91": {"system": "bolero", "web": "http://192.168.10.91/"},
         "192.168.10.92": {"system": "bolero", "web": "http://192.168.10.92/"},
         "192.168.10.93": artist_reading(),
+        "192.168.10.97": arcadia_reading(),
         "192.168.10.94": {"system": "greengo", "channels": {
             1: {"talk": 1, "call": 0, "cue": 0, "listen": 1, "level": 0.8, "input": 1,
                 "input_call": 0},

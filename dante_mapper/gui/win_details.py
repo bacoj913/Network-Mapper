@@ -2,7 +2,7 @@
 
 import re
 
-from .. import colorcode, layout as L, roles, topology
+from .. import colorcode, comms, layout as L, roles, topology
 
 from . import theme
 from .winbase import _avb_error_counts, _vlan_text, esc
@@ -26,6 +26,32 @@ class DetailsMixin:
         """A colored square and its text, as HTML, for the row of badges at the top of the
         Details panel."""
         return "<span style='color:%s'>■</span>&nbsp;%s&nbsp;&nbsp;" % (color, esc(text))
+
+    def _roles_html(self, d):
+        """An intercom device's roles for the Details panel: each role, the beltpacks and
+        stations that have it, and its keys; with links to Roles and Role Settings in Config.
+        An AES70 device's own role. "" for other devices."""
+        info = d.get("comms") or {}
+        if info.get("system") == "aes70" and info.get("role"):
+            return "<h4>Role</h4>%s" % esc(info["role"])
+        roles_ = info.get("roles") or []
+        if info.get("system") != "ccm" or not roles_:
+            return ""
+        S = theme.STATUS
+        html = "<h4>Roles</h4><table cellspacing=0>"
+        for r in roles_:
+            holders = comms.role_holders(info, r.get("label"))
+            keys = "<br>".join(esc(comms.key_text(k, options=False))
+                               for k in r.get("keys") or [])
+            html += ("<tr><td style='padding:1px 10px 1px 0; vertical-align:top'><b>%s</b></td>"
+                     "<td style='padding:1px 0'>%s%s</td></tr>") % (
+                esc(r.get("label") or ""),
+                esc(", ".join(holders)) if holders else
+                "<span style='color:%s'>Not assigned</span>" % S["other"],
+                "<br><span style='color:%s'>%s</span>" % (S["other"], keys) if keys else "")
+        return html + ("</table><p><a href='config:Roles:%s'>Show Roles</a> · "
+                       "<a href='config:Role Settings:%s'>Show Role Settings</a></p>") % (
+            esc(d["id"]), esc(d["id"]))
 
     def _device_html(self, d):
         """The Details panel for device `d`, as HTML: badges (clock, protocols, power), its
@@ -151,6 +177,7 @@ class DetailsMixin:
         html = "<p>%s</p>%s<p><a href='rename:%s'>%s</a></p>" % (
             "".join(chips), self._kv(rows), esc(d["id"]),
             "Change Label…" if d.get("original_name") else "Rename…")
+        html += self._roles_html(d)
         sends = [f for f in self.model["flows"] if f["tx"] == d["id"]]
         if sends:
             html += "<h4>Sends To</h4>" + "<br>".join(

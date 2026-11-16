@@ -19,8 +19,11 @@ CCM = {
     "/api/1/devices/1/liveStatus": {"label": "BASE", "version": "4.2", "state": "ok",
                                     "uptime": 100},
     "/api/1/roles": [{"id": 1, "label": "Director", "type": "FSII-BP", "settings": {
-        "keysets": [{"keysetIndex": 0, "connections": [{"res": "/api/1/connections/3"}]}]}},
-        {"id": 2, "label": "Camera 1", "type": "FSII-BP"}],
+        "keysets": [{"keysetIndex": 0, "connections": [{"res": "/api/1/connections/3"}],
+                     "activationState": "talkListen", "isLatching": True}],
+        "sidetoneLevel": -12, "callAlert": True, "headset": {"micGain": "medium"}}},
+        {"id": 2, "label": "Camera 1", "type": "FSII-BP"},
+        {"id": 3, "label": "FOH", "type": "HRM-4X"}],
     "/api/1/devices/1/endpoints": [
         {"id": 11, "label": "BP-01", "type": "FSII-BP", "versionSW": "4.2", "liveStatus": {
             "status": "online", "role": 1, "antennaIndex": 1, "antennaSlot": 2,
@@ -29,7 +32,9 @@ CCM = {
         {"id": 12, "label": "BP-02", "type": "FSII-BP", "role": {"id": 2, "label": "Camera 1"},
          "liveStatus": {"status": "offline", "role": 65535}},
         {"id": 21, "label": "TCVR-1", "type": "FSII-Antenna", "antennaIndex": 1,
-         "liveStatus": {"status": "online"}}],
+         "liveStatus": {"status": "online"}},
+        {"id": 31, "label": "HRM-FOH", "type": "HRM-4X", "versionSW": "4.4",
+         "liveStatus": {"status": "online", "role": 3}}],
     "/api/1/connections": [{"id": 3, "label": "Production", "type": "partyline"}],
     "/api/1/connections/liveStatus": [{"id": 3, "label": "Production", "participants": [
         {"id": 11, "label": "BP-01", "joinState": "Talk-Listen"},
@@ -66,7 +71,21 @@ class CcmTest(unittest.TestCase):
                           channel["calling"]), ("Production", ["BP-01", "2W A"], ["BP-01"], True))
         self.assertEqual(out["ports"], [{"label": "2W A", "type": "2W", "online": True,
                                          "channels": ["Production"]}])
-        self.assertEqual(out["roles"][0]["keys"], [{"key": 0, "channels": [3], "reply": False}])
+        self.assertEqual(out["roles"][0]["keys"], [{
+            "key": 0, "channels": [3], "reply": False, "channel_names": ["Production"],
+            "options": [["Activation State", "talkListen"], ["Is Latching", "On"]]}])
+        self.assertEqual(out["roles"][0]["settings"], [
+            ["Sidetone Level", "-12"], ["Call Alert", "On"], ["Headset Mic Gain", "medium"]])
+        self.assertEqual(out["roles"][1]["settings"], [])
+        station, = out["stations"]
+        self.assertEqual((station["label"], station["kind"], station["role"], station["online"]),
+                         ("HRM-FOH", "station", "FOH", True))
+        self.assertEqual(comms.role_holders(out, "Director"), ["BP-01"])
+        self.assertEqual(comms.role_holders(out, "FOH"), ["HRM-FOH"])
+        self.assertEqual(comms.key_text(out["roles"][0]["keys"][0]),
+                         "Key 0: Production (Activation State: talkListen, Is Latching: On)")
+        self.assertEqual(comms.key_text({"key": 5, "channels": [], "reply": True}),
+                         "Key 5: No channel (reply key)")
         self.assertEqual(out["gpio"], [{"label": "GPO 1", "kind": "GPO", "on": True}])
         self.assertEqual(out["errors"], [])  # (missing interfaces are not errors)
 
@@ -359,8 +378,8 @@ class StateTest(unittest.TestCase):
         state = state_for(raw)
         new = demo.freespeak_reading()
         new["beltpacks"][0]["online"] = False
-        changed = state.reread_comms(read=lambda ip, system: new if system == "ccm" else
-                                     dict(raw["comms"][ip]))
+        changed = state.reread_comms(read=lambda ip, system: new if ip == "192.168.10.42"
+                                     else dict(raw["comms"][ip]))
         self.assertEqual(changed, ["FS-II-BASE"])
         texts = [e["text"] for e in state.monitor.tracker.events]
         self.assertIn("FS-II-BASE: beltpack offline: BP-01 (Director)", texts)
@@ -394,8 +413,10 @@ class ConfigSectionsTest(unittest.TestCase):
         sections = {d["name"]: switches.config_section_names(d, model)
                     for d, _ in switches.config_devices(model)}
         self.assertEqual(sections["FS-II-BASE"], ["Beltpacks", "Transceivers", "Channels",
-                                                  "Roles", "Ports", "Dante", "Dante Channels",
-                                                  "Dante Network"])
+                                                  "Roles", "Role Settings", "Ports", "Dante",
+                                                  "Dante Channels", "Dante Network"])
+        self.assertEqual(sections["ARCADIA"], ["Beltpacks", "Stations", "Transceivers",
+                                               "Channels", "Roles", "Role Settings", "Ports"])
         self.assertEqual(sections["ARTIST-1024"], ["Ports", "Conferences"])
         self.assertEqual(sections["BOLERO-ANT-1"], ["Antenna", "Streams"])
         self.assertEqual(sections["GGO-MCX-FOH"], ["Channels", "Levels"])
@@ -412,6 +433,42 @@ class ConfigSectionsTest(unittest.TestCase):
         battery = {row[0][0]: row[4] for row in packs}
         self.assertEqual(battery["BP-03"], ("14%", "warn"))
         self.assertEqual(battery["BP-01"], ("86%", None))
+
+    def test_roles(self):
+        """Who has each role, each role's keys and settings, and each station's role."""
+        from dante_mapper.gui import switches
+        model = topology.build(demo.raw_for("comms"))
+
+        def section(name, title):
+            d = next(d for d in model["devices"] if d["name"] == name)
+            return next(x for x in switches.device_sections(d, model) if x["name"] == title)
+
+        def texts(sec):
+            return [[text for text, _ in row] for row in sec["rows"]]
+
+        roles = {r[0]: r for r in texts(section("FS-II-BASE", "Roles"))}
+        self.assertEqual(roles["Director"][2], "BP-01")
+        self.assertEqual(roles["Director"][3], "Key 1: Production; Key 2: Camera; Key 3: Audio, "
+                         "Lighting; Key 5: No channel (reply key)")
+        settings = texts(section("FS-II-BASE", "Role Settings"))
+        self.assertEqual(settings[0], ["Director", "Key 1",
+                                       "Production (Activation: Talk and Listen, Latching: On)"])
+        self.assertEqual(settings[1][0], "")  # (the role's name on its first row only)
+        self.assertIn(["", "Headset Type", "Dual Ear"], settings)
+        stations = {r[0]: r for r in texts(section("ARCADIA", "Stations"))}
+        self.assertEqual(stations["HRM-FOH"][1:3], ["FOH Engineer", "Online"])
+        arcadia = {r[0]: r for r in texts(section("ARCADIA", "Roles"))}
+        self.assertEqual(arcadia["Stage Left"][2], "HBP-01")
+        self.assertEqual(arcadia["Spare"][2], "")
+
+    def test_station_changes(self):
+        old = demo.arcadia_reading()
+        new = demo.arcadia_reading()
+        new["stations"][0]["online"] = False
+        new["stations"][1]["role"] = "FOH Engineer"
+        self.assertEqual(comms.changes("ARCADIA", old, new), [
+            ("warning", "ARCADIA: station offline: HRM-FOH"),
+            ("info", "ARCADIA: HRM-VIDEO now has role FOH Engineer")])
 
 
 if __name__ == "__main__":
