@@ -133,12 +133,15 @@ class CcmTest(unittest.TestCase):
 
     def test_https_when_http_refused(self):
         """A station that refuses HTTP (port 80) is asked over HTTPS, and remembered."""
+        import email.message
         import io
         import urllib.error
         import urllib.request
         asked = []
 
         class Reply(io.BytesIO):
+            headers = email.message.Message()
+
             def __enter__(self):
                 return self
 
@@ -160,6 +163,29 @@ class CcmTest(unittest.TestCase):
             ccm._SCHEMES.clear()
         self.assertEqual(asked, ["http://10.0.0.7/api/1/x", "https://10.0.0.7/api/1/x",
                                  "https://10.0.0.7/api/1/y"])
+
+    def test_login_answers(self):
+        """The token in the JSON answer or in a cookie; a web page instead: said so."""
+        import email.message
+        saved = ccm._exchange
+
+        def answer(text, cookie=None):
+            headers = email.message.Message()
+            if cookie:
+                headers["Set-Cookie"] = cookie
+            ccm._exchange = lambda *args, **kwargs: (text, headers)
+        try:
+            answer('{"jwt": "a.b.c"}')
+            self.assertEqual(ccm.login("10.0.0.9", "admin", "x"), "a.b.c")
+            answer("", "jwt=eyJhbGciOi.eyJ1c2VyIjo.c2lnbmF0dXJl; Path=/; HttpOnly")
+            self.assertEqual(ccm.login("10.0.0.9", "admin", "x"),
+                             "eyJhbGciOi.eyJ1c2VyIjo.c2lnbmF0dXJl")
+            answer("<!DOCTYPE html><html><head><title>CCM</title>")
+            with self.assertRaises(ccm.CcmError) as caught:
+                ccm.login("10.0.0.9", "admin", "x")
+            self.assertIn("not JSON (it starts: <!DOCTYPE html>", str(caught.exception))
+        finally:
+            ccm._exchange = saved
 
     def test_login_refused(self):
         get, log_in, seen = arcadia()

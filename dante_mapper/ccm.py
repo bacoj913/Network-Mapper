@@ -55,11 +55,12 @@ def _tls():
     return context
 
 
-def _request(ip, path, timeout, token=None, body=None):
-    """GET a CCM path (POST `body` as JSON) and parse its JSON; with `token`, logged in.
-    A station that refuses HTTP (newer firmware: HTTPS only) is asked over HTTPS, and
-    remembered."""
-    headers = {"Authorization": "Bearer " + token} if token else {}
+def _exchange(ip, path, timeout, token=None, body=None):
+    """GET a CCM path (POST `body` as JSON): (the answer's text, its headers). A station that
+    refuses HTTP (newer firmware: HTTPS only) is asked over HTTPS, and remembered."""
+    headers = {"Accept": "application/json"}  # (else a station may answer with its web page)
+    if token:
+        headers["Authorization"] = "Bearer " + token
     data = None
     if body is not None:
         data = json.dumps(body).encode()
@@ -68,15 +69,30 @@ def _request(ip, path, timeout, token=None, body=None):
     req = urllib.request.Request("%s://%s%s" % (scheme, ip, path), data=data, headers=headers)
     try:
         with urllib.request.urlopen(req, timeout=timeout, context=_tls()) as reply:
-            return json.loads(reply.read().decode("utf-8", "replace") or "null")
+            return reply.read().decode("utf-8", "replace"), reply.headers
     except urllib.error.HTTPError as err:
         raise CcmError("%s: %s" % (path, err.reason), err.code) from err
-    except (urllib.error.URLError, OSError, ValueError) as err:
+    except (urllib.error.URLError, OSError) as err:
         reason = getattr(err, "reason", err)
         if scheme == "http" and isinstance(reason, ConnectionRefusedError):
             _SCHEMES[ip] = "https"
-            return _request(ip, path, timeout, token, body)
+            return _exchange(ip, path, timeout, token, body)
         raise CcmError("%s: %s" % (path, reason)) from err
+
+
+def _json(path, text):
+    """An answer's JSON; a CcmError naming what came instead (a web page, nothing)."""
+    try:
+        return json.loads(text or "null")
+    except ValueError as err:
+        start = " ".join(text.split())[:60]
+        raise CcmError("%s: the answer is not JSON (%s)" % (
+            path, "empty" if not start else "it starts: %s" % start)) from err
+
+
+def _request(ip, path, timeout, token=None, body=None):
+    """GET a CCM path (POST `body` as JSON) and parse its JSON; with `token`, logged in."""
+    return _json(path, _exchange(ip, path, timeout, token, body)[0])
 
 
 def _get(ip, path, timeout, token=None):
@@ -87,15 +103,22 @@ def _get(ip, path, timeout, token=None):
 def login(ip, user, password, timeout=3.0):
     """Log in to a station that asks for it (Arcadia, FreeSpeak Edge, newer firmware): its
     token. Raises CcmError if the login is refused."""
+    path = "/auth/local/login"
     try:
-        answer = _request(ip, "/auth/local/login", timeout,
-                          body={"logemail": user, "logpassword": password})
+        text, headers = _exchange(ip, path, timeout,
+                                  body={"logemail": user, "logpassword": password})
     except CcmError as err:
         if err.status in (400, 401, 403):
             raise CcmError("login refused: set the station's user and password in Settings "
                            "→ Device Logins (Clear-Com CCM)", err.status) from err
         raise
-    token = (answer or {}).get("jwt") if isinstance(answer, dict) else None
+    # The token: "jwt" in the JSON answer, or a cookie holding one (a JWT: three parts).
+    cookies = " ".join(headers.get_all("Set-Cookie") or []) if headers else ""
+    match = re.search(r"=(ey[\w-]+\.[\w-]+\.[\w-]+)", cookies)
+    if match:
+        return match.group(1)
+    answer = _json(path, text)
+    token = answer.get("jwt") or answer.get("token") if isinstance(answer, dict) else None
     if not token:
         raise CcmError("login: no token in the station's answer")
     return token
