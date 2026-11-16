@@ -1379,7 +1379,7 @@ def _try_errors_window(app, win, report):
                         % (rows, len(win.model["issues"])))
     elif not box.lines[0].startswith("Error"):
         problems.append("Errors window: errors are not first")
-    elif "it does not cross that link" not in box.list.toPlainText():
+    elif "it does not cross that link" not in box.text():
         problems.append("Errors window: a problem is not there in full")
     if box:
         box.close()
