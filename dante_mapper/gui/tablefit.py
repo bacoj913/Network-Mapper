@@ -89,6 +89,10 @@ class Fitter(QObject):
         self.timer.setInterval(0)
         self.timer.timeout.connect(self.refit)
         self.model = None
+        # Each column's width by its heading: a table refilled with the same headings (its
+        # model emptied, then filled again) keeps them, instead of showing the default widths
+        # until it is fitted again (the columns would flash).
+        self.widths = {}
         self.watch_model()
 
     def watch_model(self):
@@ -100,6 +104,29 @@ class Fitter(QObject):
         for signal in (model.rowsInserted, model.rowsRemoved, model.modelReset,
                        model.columnsInserted, model.columnsRemoved):
             signal.connect(self.schedule)
+        model.headerDataChanged.connect(self._restore)
+
+    def _heading(self, column):
+        return self.table.model().headerData(column, Qt.Horizontal)
+
+    def _remember(self):
+        header = self.table.horizontalHeader()
+        for c in range(header.count()):
+            self.widths[self._heading(c)] = header.sectionSize(c)
+
+    def _restore(self, orientation, first, last):
+        """Headings set again (a refill): their columns take their earlier widths at once."""
+        if orientation != Qt.Horizontal:
+            return
+        header = self.table.horizontalHeader()
+        self.fitting = True
+        try:
+            for c in range(first, min(last, header.count() - 1) + 1):
+                width = self.widths.get(self._heading(c))
+                if width and header.sectionSize(c) != width:
+                    header.resizeSection(c, width)
+        finally:
+            self.fitting = False
 
     def schedule(self, *_args):
         """Refit once the current changes are done."""
@@ -140,6 +167,7 @@ class Fitter(QObject):
                 header.resizeSection(c, w)
         finally:
             self.fitting = False
+        self._remember()
         self._scrolling()
 
     def available(self):
@@ -166,6 +194,7 @@ class Fitter(QObject):
         # (Hiding a column or a new model resizes sections too: only a drag counts.)
         if not self.fitting and QGuiApplication.mouseButtons() != Qt.NoButton:
             self.user_sized = True
+            self._remember()
             self._scrolling()
 
     def _header_menu(self, pos):

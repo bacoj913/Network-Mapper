@@ -52,7 +52,7 @@ HEADER_SIZE = 10  # a response header: protocol, length, message id, opcode, res
 # Subscription status codes (receive channel record, byte 14).
 SUBSCRIPTION_STATUS = {
     0x0000: ("none", "Not subscribed"),
-    0x0001: ("error", "Unresolved: transmitter not found"),
+    0x0001: ("warning", "Unresolved: transmitter not found"),
     0x0002: ("progress", "Resolved, setting up"),
     0x0003: ("error", "Resolve failed"),
     0x0004: ("ok", "Subscribed to itself"),

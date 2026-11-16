@@ -31,7 +31,7 @@ def _rx(names_and_sources, status=0x0009):
             tx_channel, _, tx_device = source.partition("@")
             this_status = status
             if tx_device.endswith("!"):
-                tx_device, this_status = tx_device[:-1], 0x0001
+                tx_device, this_status = tx_device[:-1], 0x0012  # receiver out of flows
             severity, label = SUBSCRIPTION_STATUS.get(this_status, ("warning", "?"))
             channels.append({"number": number, "name": name, "tx_channel": tx_channel,
                              "tx_device": tx_device, "self": False, "status": this_status,
@@ -221,7 +221,8 @@ def raw():
     """The demo show as a raw scan (as topology.scan returns it, for topology.build): a FOH
     console, stage boxes, amplifiers, monitor world and Milan devices on three managed switches,
     plus a secondary network, with a few deliberate problems for the map to find."""
-    # Four Powersoft amplifiers fed from the FOH console; AMP-FILL's one subscription fails ("!").
+    # Four Powersoft amplifiers fed from the FOH console; AMP-FILL's one subscription fails ("!":
+    # the receiver is out of flows).
     amps = []
     for name, ip, mac, left, right in [
         ("AMP-MAIN-L", "192.168.10.31", "00:1d:c1:31:00:01", "L@FOH-CONSOLE", "L@FOH-CONSOLE"),
