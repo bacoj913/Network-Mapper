@@ -1,8 +1,10 @@
 """Intercom systems: which devices they are, how each is read, and what to report about them.
 
     System                         Read with                      Shown
-    Clear-Com FreeSpeak II base,   CCM (ccm.py): HTTP, no login    beltpacks, transceivers,
-      HelixNet, LQ, Arcadia                                         channels, roles, ports
+    Clear-Com FreeSpeak II base,   CCM (ccm.py): HTTP, no login    beltpacks, stations,
+      HelixNet, LQ, Arcadia                                         transceivers, channels,
+                                                                    roles (keys, settings),
+                                                                    ports
     Clear-Com FreeSpeak II on an   (none: configured in EHX only)   what the map knows
       Eclipse frame (E-IPA)
     Riedel Artist (and Bolero in   RRCS (rrcs.py), on the gateway   ports, conferences
@@ -278,6 +280,26 @@ def problems(name, data):
     return out
 
 
+def key_text(key, options=True):
+    """A role's key as text: "Key 1: Production, Camera (Talk Mode: Latching)"; a reply key
+    says so. Without `options`: "Key 1: Production, Camera"."""
+    channels = ", ".join(key.get("channel_names") or [str(c) for c in key.get("channels") or []])
+    options = ", ".join("%s: %s" % (n, v) for n, v in key.get("options") or [] if v != "") \
+        if options else ""
+    text = "Key %s: %s" % ("" if key.get("key") is None else key["key"],
+                           channels or "No channel")
+    if key.get("reply"):
+        text += " (reply key)"
+    return text + (" (%s)" % options if options else "")
+
+
+def role_holders(data, role):
+    """The beltpacks and stations that have a role (its label), by label."""
+    return [e.get("label") or str(e.get("id"))
+            for e in (data.get("beltpacks") or []) + (data.get("stations") or [])
+            if role and e.get("role") == role]
+
+
 def _bolero_clock(model, issue):
     """Bolero antennas carry AES67 (SMPTE 2110-30): they need a PTPv2 leader."""
     antennas = [d for d in model["devices"] if (d.get("comms") or {}).get("system") == "bolero"]
@@ -314,6 +336,15 @@ def changes(name, old, new):
             out.append(("warning", "%s: low battery: %s %d%%" % (name, who, b["battery"])))
         if was and was.get("role") and b.get("role") and was["role"] != b["role"]:
             out.append(("info", "%s: %s now has role %s" % (name, b.get("label"), b["role"])))
+    before = {e.get("id"): e for e in old.get("stations") or []}
+    for e in new.get("stations") or []:
+        was = before.get(e.get("id"))
+        if was and was.get("online") and e.get("online") is False:
+            out.append(("warning", "%s: station offline: %s" % (name, e.get("label"))))
+        elif was and was.get("online") is False and e.get("online"):
+            out.append(("info", "%s: station back online: %s" % (name, e.get("label"))))
+        if was and was.get("role") and e.get("role") and was["role"] != e["role"]:
+            out.append(("info", "%s: %s now has role %s" % (name, e.get("label"), e["role"])))
     before = {t.get("id"): t for t in old.get("transceivers") or []}
     for t in new.get("transceivers") or []:
         was = before.get(t.get("id"))

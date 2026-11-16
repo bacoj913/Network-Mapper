@@ -36,7 +36,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QButtonGroup, QC
                                QPushButton, QSizePolicy, QStyle, QTabWidget, QTableView,
                                QTextBrowser, QToolBar, QToolButton, QVBoxLayout, QWidget)
 
-from .. import (__version__, bugreport, colorcode, company, engine, eventlog, exports,
+from .. import (__version__, bugreport, colorcode, comms, company, engine, eventlog, exports,
                 layout as L, logins, netif, nettools, offline, pinger, profilelock, report, roles,
                 routes, topology, wan)
 from . import (bridgewindow, clockpage, connections, errorswindow, icons, logpage, mapview,
@@ -3211,11 +3211,15 @@ class MainWindow(QMainWindow):
 
     def _link_clicked(self, link):
         """A link clicked in the Details panel: "rename:<id>" renames a device, "switch:<id>"
-        shows a switch's ports."""
+        shows a switch's ports, "config:<section>:<id>" a device's section in Config."""
         if link.startswith("rename:"):
             self.rename(link[len("rename:"):])
         elif link.startswith("switch:"):
             self.show_switch(link[len("switch:"):])
+        elif link.startswith("config:"):  # "config:<section>:<device id>"
+            section, _, item_id = link[len("config:"):].partition(":")
+            self.switches_page.show_device_section(item_id, section)
+            self.tabs.setCurrentWidget(self.switches_page)
 
     # --- the ISP node (Settings → Map → ISP / WAN) -----------------------------------------
 
@@ -3662,6 +3666,32 @@ class MainWindow(QMainWindow):
         Details panel."""
         return "<span style='color:%s'>■</span>&nbsp;%s&nbsp;&nbsp;" % (color, esc(text))
 
+    def _roles_html(self, d):
+        """An intercom device's roles for the Details panel: each role, the beltpacks and
+        stations that have it, and its keys; with links to Roles and Role Settings in Config.
+        An AES70 device's own role. "" for other devices."""
+        info = d.get("comms") or {}
+        if info.get("system") == "aes70" and info.get("role"):
+            return "<h4>Role</h4>%s" % esc(info["role"])
+        roles = info.get("roles") or []
+        if info.get("system") != "ccm" or not roles:
+            return ""
+        S = theme.STATUS
+        html = "<h4>Roles</h4><table cellspacing=0>"
+        for r in roles:
+            holders = comms.role_holders(info, r.get("label"))
+            keys = "<br>".join(esc(comms.key_text(k, options=False))
+                               for k in r.get("keys") or [])
+            html += ("<tr><td style='padding:1px 10px 1px 0; vertical-align:top'><b>%s</b></td>"
+                     "<td style='padding:1px 0'>%s%s</td></tr>") % (
+                esc(r.get("label") or ""),
+                esc(", ".join(holders)) if holders else
+                "<span style='color:%s'>Not assigned</span>" % S["other"],
+                "<br><span style='color:%s'>%s</span>" % (S["other"], keys) if keys else "")
+        return html + ("</table><p><a href='config:Roles:%s'>Show Roles</a> · "
+                       "<a href='config:Role Settings:%s'>Show Role Settings</a></p>") % (
+            esc(d["id"]), esc(d["id"]))
+
     def _device_html(self, d):
         """The Details panel for device `d`, as HTML: badges (clock, protocols, power), its
         addresses and switch ports, counters, what it sends to and what it receives."""
@@ -3786,6 +3816,7 @@ class MainWindow(QMainWindow):
         html = "<p>%s</p>%s<p><a href='rename:%s'>%s</a></p>" % (
             "".join(chips), self._kv(rows), esc(d["id"]),
             "Change Label…" if d.get("original_name") else "Rename…")
+        html += self._roles_html(d)
         sends = [f for f in self.model["flows"] if f["tx"] == d["id"]]
         if sends:
             html += "<h4>Sends To</h4>" + "<br>".join(

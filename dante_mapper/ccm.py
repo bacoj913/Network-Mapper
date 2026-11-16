@@ -5,8 +5,10 @@ The CCM page reads the station over HTTP on port 80, as JSON under /api/1/. No l
 anyone who can reach the station can also change it, so this module only reads.
 
     /api/1/devices/<id>/liveStatus          the station: label, firmware, state, uptime
-    /api/1/devices/<id>/endpoints           beltpacks and transceivers, with their live status
-    /api/1/roles                            roles (the configuration a beltpack takes)
+    /api/1/devices/<id>/endpoints           beltpacks, transceivers and stations (remote and
+                                            speaker stations, panels), with their live status
+    /api/1/roles                            roles (the configuration a beltpack or station
+                                            takes): keys and settings
     /api/1/connections                      channels (partylines and groups)
     /api/1/connections/liveStatus           each channel's members, talking and calling
     /api/1/devices/<id>/interfaces/<n>/ports  2-wire, 4-wire and station ports
@@ -15,6 +17,7 @@ anyone who can reach the station can also change it, so this module only reads.
 Not documented by Clear-Com: the paths and fields are those the CCM page itself uses."""
 
 import json
+import re
 import urllib.error
 import urllib.request
 
@@ -51,16 +54,16 @@ def probe(ip, device_id=1, timeout=2.0, get=None):
 
 def read(ip, device_id=1, timeout=3.0, get=None):
     """Read a station: {"system": "ccm", "label", "firmware", "state", "uptime", "beltpacks",
-    "transceivers", "roles", "channels", "ports", "gpio", "errors"}. Raises CcmError if the
-    station does not answer at all. `get(ip, path, timeout)`: for tests."""
+    "transceivers", "stations", "roles", "channels", "ports", "gpio", "errors"}. Raises
+    CcmError if the station does not answer at all. `get(ip, path, timeout)`: for tests."""
     get = get or _get
     status = get(ip, "/api/1/devices/%d/liveStatus" % device_id, timeout)
     if not isinstance(status, dict):
         raise CcmError("not a CCM station")
     out = {"system": "ccm", "label": status.get("label"), "firmware": status.get("version"),
            "state": status.get("state"), "uptime": status.get("uptime"), "beltpacks": [],
-           "transceivers": [], "roles": [], "channels": [], "ports": [], "gpio": [],
-           "errors": []}
+           "transceivers": [], "stations": [], "roles": [], "channels": [], "ports": [],
+           "gpio": [], "errors": []}
 
     def part(path, default):
         try:
@@ -72,14 +75,11 @@ def read(ip, device_id=1, timeout=3.0, get=None):
 
     roles = part("/api/1/roles", [])
     role_names = {r.get("id"): r.get("label") for r in _list(roles)}
-    out["roles"] = [{"id": r.get("id"), "label": r.get("label"), "type": r.get("type"),
-                     "keys": _role_keys(r)} for r in _list(roles)]
+    out["roles"] = [parse_role(r) for r in _list(roles)]
     for e in _list(part("/api/1/devices/%d/endpoints" % device_id, [])):
         out_entry = parse_endpoint(e, role_names)
-        if out_entry["kind"] == "beltpack":
-            out["beltpacks"].append(out_entry)
-        elif out_entry["kind"] == "transceiver":
-            out["transceivers"].append(out_entry)
+        out[{"beltpack": "beltpacks", "transceiver": "transceivers"}.get(
+            out_entry["kind"], "stations")].append(out_entry)
     channels = {c.get("id"): {"id": c.get("id"), "label": c.get("label"),
                               "type": c.get("type"), "members": [], "talking": [],
                               "calling": False}
@@ -98,6 +98,9 @@ def read(ip, device_id=1, timeout=3.0, get=None):
                 channel["calling"] = True
     out["channels"] = sorted(channels.values(), key=lambda c: str(c["label"] or ""))
     names = {c["id"]: c["label"] for c in channels.values()}
+    for r in out["roles"]:
+        for k in r["keys"]:
+            k["channel_names"] = [names.get(i) or str(i) for i in k["channels"]]
     for hw in INTERFACES:
         for p in _list(part("/api/1/devices/%d/interfaces/%d/ports" % (device_id, hw), [])):
             out["ports"].append(parse_port(p, names))
@@ -124,17 +127,59 @@ def _list(value):
 
 
 def _role_keys(role):
-    """A role's keys: [{"key": 1, "channels": [connection ids], "reply": bool}]."""
+    """A role's keys: [{"key": 1, "channels": [connection ids], "reply": bool, "options":
+    [[name, value]]}], the options being the key's other settings (talk mode, latching, ...)
+    as they are named in CCM."""
     keys = []
     for k in ((role.get("settings") or {}).get("keysets") or []):
+        if not isinstance(k, dict):
+            continue
         ids = []
         for c in k.get("connections") or []:
-            tail = str(c.get("res") or "").rstrip("/").rpartition("/")[2]
+            tail = str((c or {}).get("res") or "").rstrip("/").rpartition("/")[2]
             if tail.isdigit():
                 ids.append(int(tail))
         keys.append({"key": k.get("keysetIndex"), "channels": ids,
-                     "reply": bool(k.get("isReplyKey"))})
+                     "reply": bool(k.get("isReplyKey")),
+                     "options": _settings(k, skip=("keysetIndex", "isReplyKey",
+                                                   "connections"))})
     return keys
+
+
+def setting_name(key):
+    """A CCM setting's name in words: "sidetoneLevel" -> "Sidetone Level"."""
+    words = re.sub(r"([a-z0-9])([A-Z])", r"\1 \2", str(key)).replace("_", " ").split()
+    return " ".join(w[:1].upper() + w[1:] for w in words)
+
+
+def setting_value(value):
+    """A setting's value as text: On / Off for true / false."""
+    if isinstance(value, bool):
+        return "On" if value else "Off"
+    return "" if value is None else str(value)
+
+
+def _settings(values, skip=(), prefix=""):
+    """The scalar settings in a CCM settings object, as [[name, value]] in words; a nested
+    object's settings are named after it ("Headset Mic Gain"). Lists are left out."""
+    out = []
+    for key, value in (values or {}).items():
+        if key in skip or isinstance(value, list):
+            continue
+        name = (prefix + " " + setting_name(key)).strip()
+        if isinstance(value, dict):
+            out += _settings(value, prefix=name)
+        else:
+            out.append([name, setting_value(value)])
+    return out
+
+
+def parse_role(r):
+    """A role from the roles list: {"id", "label", "type", "keys", "settings"}; settings are
+    the role's settings other than its keys, [[name, value]]."""
+    return {"id": r.get("id"), "label": r.get("label"), "type": r.get("type"),
+            "keys": _role_keys(r),
+            "settings": _settings(r.get("settings"), skip=("keysets",))}
 
 
 def parse_endpoint(e, role_names=None):
@@ -158,6 +203,9 @@ def parse_endpoint(e, role_names=None):
     if role in (None, NO_ROLE):
         role = (e.get("role") or {}).get("id")
     entry["role"] = (role_names or {}).get(role) or (e.get("role") or {}).get("label")
+    if kind == "other":  # a station: HelixNet remote or speaker station, a panel, ...
+        entry["kind"] = "station"
+        return entry
     entry["antenna"] = live.get("antennaIndex")
     entry["slot"] = live.get("antennaSlot")
     entry["battery"] = live.get("batteryLevel")

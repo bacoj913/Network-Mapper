@@ -515,7 +515,7 @@ only. The intercom demo (`--demo comms`) always shows them.
 
 | System | Read with | Config sections |
 |---|---|---|
-| Clear-Com FreeSpeak II base, HelixNet, LQ, Arcadia | CCM, the station's web page interface (HTTP, port 80) | **Beltpacks** (role, transceiver, battery, time left, link, RSSI, talking), **Transceivers**, **Channels** (members, talking, call), **Roles**, **Ports** (2-wire, 4-wire, station, program, GPI / GPO) |
+| Clear-Com FreeSpeak II base, HelixNet, LQ, Arcadia | CCM, the station's web page interface (HTTP, port 80) | **Beltpacks** (role, transceiver, battery, time left, link, RSSI, talking), **Stations** (remote stations, speaker stations, panels: role, state), **Transceivers**, **Channels** (members, talking, call), **Roles** (the beltpacks and stations that have each role, its keys), **Role Settings** (each key's channels and settings, and the role's other settings), **Ports** (2-wire, 4-wire, station, program, GPI / GPO) |
 | Riedel Artist, and Bolero in integrated mode | RRCS, on the gateways in Settings → Beta → **RRCS Gateways** | **Ports** (panels, beltpacks, 2-wire, 4-wire: address, type, keys, state), **Conferences** |
 | Riedel Bolero, standalone | Bonjour (its web page), SAP (its AES67 streams) | **Antenna** (with a link to its web page), **Streams** |
 | RTS ODIN and other OMNEO devices, any AES70 device | AES70 (OCA), on the port it announces (`_oca._tcp`) | **Device**: manufacturer, model, firmware, serial number, state |
@@ -530,6 +530,13 @@ Notes:
   address set as the script's `remoteIP`. The control port (8000 unless changed in the script)
   is set in Settings → Beta → **Green-GO OSC Port**. Wireless beltpacks and antennas (WBPX,
   WAA) do not run scripts.
+- The Details panel of a CCM station lists its roles, who has each one and its keys, with
+  links to **Roles** and **Role Settings** in Config. An AES70 device shows its own role.
+- Bolero in standalone mode keeps its beltpacks, their roles and keys on each antenna's web
+  page, with no interface to read them. In integrated mode they are Artist ports, read over
+  RRCS.
+- Beltpacks are not on the map: they connect by radio, not to a switch port. Their base
+  station, and the transceivers and antennas on the network, are on the map.
 - Bolero's AES67 streams are announced every 30 seconds: they appear within half a minute of a
   scan. Bolero needs a PTPv2 clock leader; a network with Bolero antennas and none is reported.
 - FreeSpeak II on an Eclipse frame is configured in EHX only, and Pliant CrewCom with CrewWare
@@ -537,8 +544,8 @@ Notes:
 
 Reported in Errors: a beltpack battery under 20%, a beltpack radio link under 30%, a
 transceiver offline, an RRCS gateway not connected to Artist, and a device that could not be
-read. Recorded in the Log between scans: a beltpack or transceiver going offline or coming back,
-a low battery, and a beltpack taking another role.
+read. Recorded in the Log between scans: a beltpack, station or transceiver going offline or
+coming back, a low battery, and a beltpack or station taking another role.
 
 ### Log
 
