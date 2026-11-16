@@ -45,6 +45,10 @@ UNREADABLE = {
 }
 
 
+DANTE_INTERFACE = ("This is the station's Dante interface: its CCM page is on the station's "
+                   "management port, at another address, and is read there.")
+
+
 def _text(device):
     return " ".join(str(device.get(k) or "") for k in (
         "manufacturer", "model", "name", "original_name", "host", "descr", "subtitle"))
@@ -231,6 +235,12 @@ def attach(model, raw, issue):
         elif system == "rrcs" and not result:
             info["note"] = ("Artist is read through its RRCS gateway: add the gateway's "
                             "address in Settings → Beta → RRCS Gateways.")
+        elif system == "ccm" and "refused" in str(info.get("error") or "") and \
+                (d.get("dante") or "Dante" in (d.get("protocols") or [])):
+            # A station's Dante interface (an Arcadia has its own Dante ports): its CCM page
+            # is on the station's management port, at another address. Not a problem.
+            info.pop("error")
+            info["note"] = DANTE_INTERFACE
         d["comms"] = info
         entries.append({"device": d["id"], "ip": ip, "name": d["name"], "system": system,
                         "title": NAMES.get(system, system)})

@@ -450,6 +450,19 @@ class ClassifyTest(unittest.TestCase):
         artist = next(d for d in model["devices"] if d["name"] == "ARTIST-1024")
         self.assertIn("RRCS Gateways", artist["comms"]["note"])
 
+    def test_dante_interface_refuses_ccm(self):
+        """A Clear-Com Dante interface (an Arcadia's Dante port) refuses CCM: a note, not a
+        problem."""
+        raw = demo.raw_for("comms")
+        raw["comms"]["192.168.10.42"] = {
+            "system": "ccm", "error": "/api/1/devices/1/liveStatus: [Errno 61] Connection "
+                                      "refused"}
+        model = topology.build(raw)
+        base = next(d for d in model["devices"] if d["name"] == "FS-II-BASE")
+        self.assertEqual(base["comms"].get("note"), comms.DANTE_INTERFACE)
+        self.assertNotIn("error", base["comms"])
+        self.assertFalse([i for i in model["issues"] if "FS-II-BASE (Clear-Com" in i["text"]])
+
     def test_problems(self):
         self.assertEqual(comms.problems("GW", {"system": "rrcs", "connected": False}),
                          [("error", "GW: the RRCS gateway is not connected to Artist")])
