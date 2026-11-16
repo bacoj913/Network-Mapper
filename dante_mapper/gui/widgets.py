@@ -86,6 +86,13 @@ class Segmented(QWidget):
         self.overflow = on
         self.updateGeometry()
 
+    def set_ring(self, on=True):
+        """The chosen button outlined in the accent color (a ring), not filled with it."""
+        for b in self.buttons + [self.more]:
+            b.setProperty("ring", on)
+            b.style().unpolish(b)
+            b.style().polish(b)
+
     def minimumSizeHint(self):
         if not self.overflow or not self.buttons:
             return super().minimumSizeHint()

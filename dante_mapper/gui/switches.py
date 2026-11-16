@@ -256,6 +256,7 @@ class SwitchesPage(QWidget):
         top.addSpacing(10)
         self.sections = Segmented(SECTIONS)
         self.sections.set_overflow()  # (those that do not fit: in its » menu)
+        self.sections.set_ring()
         self.sections.changed.connect(self.show_section)
         top.addWidget(self.sections)
         # Another device's sections (built for each kind of device), and Device Settings….
@@ -587,6 +588,7 @@ class SwitchesPage(QWidget):
             if key not in self.section_controls:
                 control = Segmented(list(zip(names, tips)))
                 control.set_overflow()
+                control.set_ring()
                 control.changed.connect(self._other_section)
                 self.top.insertWidget(self.top.indexOf(self.sections_end), control)
                 self.section_controls[key] = control
