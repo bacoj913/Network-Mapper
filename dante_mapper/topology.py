@@ -1883,6 +1883,29 @@ COMMS_MAKERS = re.compile(r"clear[- ]?com|\bhme\b|\brts\b|telex|riedel|green-?go
 RTS_PRODUCTS = re.compile(r"\b(omneo|odin|roameo|d?kp[- ]?\d+|keypanel|ads ?\d*)\b", re.I)
 
 
+# How far apart two MACs of one unit can be (its ports' MACs are in one block).
+SAME_UNIT_MACS = 7
+CLEARCOM_OUI = "00:0e:98"
+
+
+def _mac_value(mac):
+    """A Clear-Com MAC as a number, or None (another maker's)."""
+    mac = str(mac or "").lower()
+    if not mac.startswith(CLEARCOM_OUI):
+        return None
+    try:
+        return int(mac.replace(":", "").replace("-", ""), 16)
+    except ValueError:
+        return None
+
+
+def _mac_number(device):
+    """A device known only by its one Clear-Com MAC (no name of its own): the MAC as a
+    number, else None."""
+    macs = device.get("macs") or []
+    return _mac_value(macs[0]) if len(macs) == 1 else None
+
+
 def join_devices(model, pairs=(), auto=False):
     """The map with devices that are one device shown as one: two network ports of one unit
     (an intercom station's management port and its Dante port). `pairs`: [(MAC, MAC)] the user
@@ -1909,11 +1932,52 @@ def join_devices(model, pairs=(), auto=False):
                 set(j) & {dante_ports[0]["id"], stations[0]["id"]}
                 for j in [(x["id"], y["id"]) for x, y in joins]):
             joins.append((dante_ports[0], stations[0]))
-    moved = {}
+        # A station's other ports (an Arcadia's AES67 port): a Clear-Com device known only by
+        # its MAC, whose MAC is next to one of a station's (a unit's MACs are in one block).
+        for d in devices:
+            mac = _mac_number(d)
+            if mac is None or d.get("host") or d.get("dante") or d.get("comms") or \
+                    any(d in j for j in joins):
+                continue
+            near = [s_ for s_ in stations + dante_ports
+                    if any(m is not None and abs(m - mac) <= SAME_UNIT_MACS
+                           for m in map(_mac_value, s_.get("macs") or []))]
+            if len(near) == 1:
+                joins.append((near[0], d))
+    moved, renamed = {}, {}
+    by_id = {d["id"]: d for d in devices}
+
+    def kept(device):
+        while device["id"] in moved:
+            device = by_id[moved[device["id"]]]
+        return device
+    from . import comms as comms_
+
+    def managed(device):  # a station read at this address (its management port)
+        c = device.get("comms") or {}
+        return c.get("system") and not c.get("note") and not c.get("error")
+
+    def port_entry(device):
+        what = "Management" if managed(device) else "Dante" if device.get("dante") else \
+            "AES67" if (device.get("comms") or {}).get("note") != comms_.DANTE_INTERFACE and \
+            _mac_number(device) is not None else "Port"
+        a = primary_attachment(device) if device.get("attachments") else None
+        return {"name": device["name"], "what": what, "ips": list(device.get("ips") or []),
+                "macs": list(device.get("macs") or []), "attachment": a}
     for one, two in joins:
-        if one["id"] in moved or two["id"] in moved:
-            continue  # (already joined to another)
+        one, two = kept(one), kept(two)
+        if one is two:
+            continue  # (already joined)
         keep, other = (two, one) if two.get("dante") and not one.get("dante") else (one, two)
+        # Its ports (shown under it on the map), the management port first; its name, the
+        # station's (from its management address; the Dante name is its Original Name).
+        ports = (keep.get("ports") or [port_entry(keep)]) + \
+            (other.get("ports") or [port_entry(other)])
+        keep["ports"] = sorted(ports, key=lambda p: p["what"] != "Management")
+        if managed(other) and not managed(keep) and other["name"] != keep["name"]:
+            keep["original_name"] = keep.get("original_name") or keep["name"]
+            keep["name"] = other["name"]
+            renamed[keep["id"]] = keep["name"]
         for key in ("ips", "macs"):
             keep[key] = list(keep.get(key) or []) + [x for x in other.get(key) or []
                                                      if x not in (keep.get(key) or [])]
@@ -1927,8 +1991,12 @@ def join_devices(model, pairs=(), auto=False):
                 "arcadia" in str(other.get("model")).lower():
             keep["model"] = other["model"]
         keep["role"] = keep.get("role") or other.get("role")
-        keep["joined"] = {"id": other["id"], "name": other["name"],
-                          "macs": list(other.get("macs") or [])}
+        before = keep.get("joined")
+        keep["joined"] = {"id": other["id"],
+                          "name": ", ".join(x for x in ((before or {}).get("name"),
+                                                        other["name"]) if x),
+                          "macs": list((before or {}).get("macs") or []) +
+                          list(other.get("macs") or [])}
         moved[other["id"]] = keep["id"]
     if not moved:
         return model
@@ -1948,6 +2016,9 @@ def join_devices(model, pairs=(), auto=False):
     flows = [dict(f, tx=remap(f.get("tx")), rx=remap(f.get("rx")))
              if f.get("tx") in moved or f.get("rx") in moved else f
              for f in model.get("flows") or []]
+    flows = [dict(f, tx_name=renamed.get(f.get("tx"), f.get("tx_name")),
+                  rx_name=renamed.get(f.get("rx"), f.get("rx_name")))
+             if f.get("tx") in renamed or f.get("rx") in renamed else f for f in flows]
     return dict(model, devices=devices, issues=issues, comms=entries, flows=flows)
 
 

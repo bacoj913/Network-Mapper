@@ -11,7 +11,7 @@ import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from dante_mapper import aes70, ccm, cli, comms, demo, greengo, rrcs, topology  # noqa: E402
+from dante_mapper import aes70, ccm, cli, comms, demo, greengo, layout, rrcs, topology  # noqa: E402
 
 # --- Clear-Com CCM ------------------------------------------------------------------------
 
@@ -706,11 +706,60 @@ class ClassifyTest(unittest.TestCase):
                                          "error": "liveStatus: Connection refused"}
         model = topology.build(raw)
         auto = topology.join_devices(model, auto=True)
-        one = next(d for d in auto["devices"] if d["name"] == "FS-II-BASE")
+        one = next(d for d in auto["devices"] if d.get("joined"))
         self.assertEqual(one["joined"]["name"], "ARCADIA")
         self.assertEqual(one["comms"]["label"], "ARCADIA")  # (the station's reading)
         self.assertEqual(len(topology.join_devices(model, auto=False)["devices"]),
                          len(model["devices"]))
+
+    def test_join_more_ports(self):
+        """Three ports of one unit (Same Device for several devices) shown as one device; and
+        (the option) a Clear-Com device known only by a MAC next to the station's (an
+        Arcadia's AES67 port) joined to it, but not one whose MAC is far off."""
+        raw = demo.raw_for("comms")
+        model = topology.build(raw)
+        arcadia = next(d for d in model["devices"] if d["name"] == "ARCADIA")
+        base = next(d for d in model["devices"] if d["name"] == "FS-II-BASE")
+        mac = arcadia["macs"][0]
+        port = {"id": "aes67", "name": "Clear-Com device", "kind": "other",
+                "macs": ["00:0e:98:00:00:05"], "ips": [], "attachments": []}
+        far = dict(port, id="far", macs=["00:0e:98:00:00:40"])
+        model["devices"] += [port, far]
+        arcadia["macs"] = ["00:0e:98:00:00:01"]
+        arcadia["comms"] = {"system": "ccm", "label": "ARCADIA"}
+        joined = topology.join_devices(model, auto=True)
+        ids = [d["id"] for d in joined["devices"]]
+        self.assertNotIn("aes67", ids)
+        self.assertIn("far", ids)
+        one = next(d for d in joined["devices"] if d["id"] == arcadia["id"])
+        self.assertIn("00:0e:98:00:00:05", one["macs"])
+        # Same Device for three devices: one device, its joined names listed.
+        arcadia["macs"] = [mac]
+        joined = topology.join_devices(model, [(mac, base["macs"][0]),
+                                               (mac, "00:0e:98:00:00:40")])
+        ids = [d["id"] for d in joined["devices"]]
+        self.assertEqual(sum(i in ids for i in (arcadia["id"], base["id"], "far")), 1)
+        kept = next(d for d in joined["devices"] if d["id"] in (arcadia["id"], base["id"]))
+        self.assertEqual(len(kept["joined"]["name"].split(", ")), 2)
+        self.assertEqual(len(kept["ports"]), 3)
+        # On the map, its ports under it when opened.
+        lay = layout.build(dict(joined, ports_open=[kept["id"]]))
+        self.assertEqual(sum(1 for i in lay.rows if i.startswith(kept["id"] + "#port")), 3)
+        lay = layout.build(joined)
+        self.assertFalse(any("#port" in i for i in lay.rows))
+
+    def test_joined_name(self):
+        """A station joined with its Dante port: named as the station (its management
+        address), the Dante name kept as its Original Name."""
+        raw = demo.raw_for("comms")
+        raw["comms"]["192.168.10.42"] = {"system": "ccm",
+                                         "error": "liveStatus: Connection refused"}
+        model = topology.build(raw)
+        one = next(d for d in topology.join_devices(model, auto=True)["devices"]
+                   if d.get("joined"))
+        self.assertEqual(one["name"], "ARCADIA")
+        self.assertEqual(one["original_name"], "FS-II-BASE")
+        self.assertEqual(one["ports"][0]["what"], "Management")
 
     def test_station_type_and_model(self):
         """A Clear-Com station known only by its web page and host name (CC-ARC-…) is an

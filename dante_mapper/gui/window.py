@@ -502,6 +502,9 @@ class MainWindow(QMainWindow):
         # -- Network: the map --
         self.view = mapview.MapView()
         self.view.deviceClicked.connect(lambda i: self.select("device", i))
+        self.view.deviceAdded.connect(self.add_to_selection)
+        self.view.portsToggled.connect(self.toggle_ports)
+        self.picked = []  # the devices selected together (Command-click), or empty
         self.view.hubClicked.connect(lambda i: self.select("hub", i))
         self.view.backgroundClicked.connect(self._clicked_off)
         self.view.deviceMenu.connect(self._device_menu)
@@ -1953,6 +1956,11 @@ class MainWindow(QMainWindow):
         self.model = self._labeled(topology.join_devices(
             model, self.same_devices(), auto=bool(
                 self.prefs.get("join_stations") and self.prefs.get("beta"))) if model else model)
+        if self.model:  # (the devices whose ports are shown under them: their row's triangle)
+            opened = set(self.ports_open())
+            self.model = dict(self.model, ports_open=[
+                d["id"] for d in self.model["devices"]
+                if d.get("ports") and set(d.get("macs") or []) & opened])
         ids = {d["id"] for d in self.model["devices"]} | \
             {s["id"] for s in self.model.get("switches", [])}
         live = [i for device, i in self.live_issues.items() if device in ids]
@@ -1970,7 +1978,12 @@ class MainWindow(QMainWindow):
         self.clock_page.show_model(self.model, self.colors)
         self._fill_issues()
         if self.selected:
+            self._keep_picked = True
+            picked = [i for i in self.picked if self._device(i)]
             self.select(*self.selected, center=False)
+            self._keep_picked = False
+            if len(picked) > 1:
+                self._show_picked(picked)
         else:
             self.select(None, None)
 
@@ -2451,6 +2464,8 @@ class MainWindow(QMainWindow):
             self.path = None  # selecting another item removes the traced path
             self.act_clear_path.setEnabled(False)
             self._apply_overlays()
+        if not self._keep_picked or kind != "device" or item_id not in self.picked:
+            self.picked = []
         self.selected = (kind, item_id) if kind else None
         if kind in ("device", "hub") and switches.config_has(self.model, item_id):
             self.switches_page.show_switch(item_id)  # the Config page follows the selection
@@ -2459,7 +2474,8 @@ class MainWindow(QMainWindow):
             pass  # (the panel stays as the user set it for this page)
         elif kind and self.details_user_hidden:
             self._details_popout()  # the user closed the panel: a separate window instead
-        elif kind and not self.details_dock.isVisible():
+        elif kind and not self.details_dock.isVisible() and \
+                self.details_dock not in self.narrow_hidden:
             self.details_dock.show()  # an item is selected: show its details
         self.act_flash.setEnabled(False)
         self.act_rename.setEnabled(False)
@@ -2541,7 +2557,9 @@ class MainWindow(QMainWindow):
             self.view.map.highlight()
             return
         kind, item_id = self.selected
-        if kind == "device":
+        if kind == "device" and len(self.picked) > 1:
+            self.view.map.highlight(device_id=item_id, also=set(self.picked))
+        elif kind == "device":
             related = {f["tx"] for f in self.model["flows"] if f["rx"] == item_id} | \
                 {f["rx"] for f in self.model["flows"] if f["tx"] == item_id}
             related |= set(self.find_matches)  # tint every device found
@@ -3222,6 +3240,8 @@ class MainWindow(QMainWindow):
         d = self._device(device_id)
         if not d:
             return
+        if len(self.picked) > 1 and device_id in self.picked:
+            return self._picked_menu(pos, show)
         self.select("device", device_id)
         menu = QMenu(self)
         # Its name, and its front panel.
@@ -3308,6 +3328,102 @@ class MainWindow(QMainWindow):
                 topology.primary_attachment(d)["switch"],
                 topology.primary_attachment(d).get("if")))
         return menu.exec(pos) if show else menu
+
+    _keep_picked = False
+
+    def ports_open(self):
+        """The devices whose ports are shown under them on the map (by their MACs)."""
+        try:
+            found = json.loads(self.settings.value("ports_open") or "[]")
+        except ValueError:
+            found = []
+        return [str(m) for m in found] if isinstance(found, list) else []
+
+    def toggle_ports(self, device_id):
+        """The triangle on a device with several network ports: show its ports under it on
+        the map, or hide them."""
+        d = self._device(device_id)
+        if not d or not d.get("macs"):
+            return
+        opened = self.ports_open()
+        mac = d["macs"][0]
+        opened = [m for m in opened if m not in d["macs"]] if set(d["macs"]) & set(opened) \
+            else opened + [mac]
+        self.settings.setValue("ports_open", json.dumps(opened))
+        self.select("device", device_id)
+        if self.raw_model:
+            self.set_model(self.raw_model)
+
+    def add_to_selection(self, device_id):
+        """Command- or Shift-click on the map: add the device to the selection, or take it out
+        if it is in it."""
+        ids = list(self.picked) or ([self.selected[1]] if self.selected and
+                                    self.selected[0] == "device" and
+                                    self._device(self.selected[1]) else [])
+        if device_id in ids:
+            ids.remove(device_id)
+        else:
+            ids.append(device_id)
+        if len(ids) <= 1:
+            self.select("device", ids[0]) if ids else self.select(None, None)
+            return
+        self._show_picked(ids)
+
+    def _show_picked(self, ids):
+        """Several devices selected: marked on the map, listed in the Details panel."""
+        self.picked = list(ids)
+        self.selected = ("device", ids[-1])
+        self.view.map.highlight(device_id=ids[-1], also=set(ids))
+        self.act_flash.setEnabled(False)
+        self.act_rename.setEnabled(False)
+        names = [esc(self._device(i)["name"]) for i in ids if self._device(i)]
+        self.details.show_html(
+            "%d Devices Selected" % len(names),
+            "<p>%s</p><p style='color:%s'>Right-click one of them for Groups and Same "
+            "Device.</p>" % ("<br>".join(names), self.colors["muted"].name()))
+
+    def _picked_menu(self, pos, show=True):
+        """The context menu for several selected devices: groups, and one device."""
+        ids = [i for i in self.picked if self._device(i)]
+        devices = [self._device(i) for i in ids]
+        menu = QMenu(self)
+        groups = self.groups()
+        in_groups = menu.addMenu("Add to Group")
+        for name in sorted(groups, key=natural_key):
+            in_groups.addAction(name, lambda name=name: [
+                self.set_in_group(name, d, True) for d in devices])
+        if groups:
+            in_groups.addSeparator()
+        in_groups.addAction("New Group with These Devices…", lambda: self.new_group(ids))
+        if groups:
+            out = menu.addMenu("Remove from Group")
+            for name in sorted(groups, key=natural_key):
+                act = out.addAction(name, lambda name=name: [
+                    self.set_in_group(name, d, False) for d in devices])
+                act.setEnabled(any(self.label_key(d) in groups[name] for d in devices))
+        menu.addSeparator()
+        same = menu.addAction("Same Device", lambda: self.same_device(ids))
+        same.setToolTip("Show the selected devices as one device (network ports of one unit)")
+        same.setEnabled(all(d.get("macs") for d in devices))
+        if any(d.get("joined") for d in devices):
+            menu.addAction("Separate Devices", lambda: [
+                self.separate_devices(d["id"]) for d in devices if d.get("joined")])
+        menu.addSeparator()
+        menu.addAction("Copy Names", lambda: self._copy("\n".join(d["name"] for d in devices)))
+        return menu.exec(pos) if show else menu
+
+    def same_device(self, device_ids):
+        """The selected devices are one unit: shown as one device from now on (kept by their
+        MAC addresses)."""
+        devices = [self._device(i) for i in device_ids]
+        devices = [d for d in devices if d and d.get("macs")]
+        if len(devices) < 2:
+            return
+        macs = {m for d in devices for m in d["macs"]}
+        pairs = [p for p in self.same_devices() if not set(p) & macs]
+        first = devices[0]["macs"][0]
+        self.picked = []
+        self._save_same_devices(pairs + [(first, d["macs"][0]) for d in devices[1:]])
 
     def same_devices(self):
         """The devices joined with Same Device As…: [(MAC, MAC)]."""

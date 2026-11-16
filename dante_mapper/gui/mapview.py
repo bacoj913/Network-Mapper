@@ -318,6 +318,7 @@ class RowItem(QGraphicsItem):
         self.rect = QRectF(rect.x, rect.y, rect.w, rect.h)
         self.state = None  # None | "selected" | "related"
         self.hover = False
+        self.ports_open = False  # its ports shown under it (a device with several)
         self.severity = severity
         self.attachment = attachment
         self.traffic = None  # (down, up) bit/s, from the device's side (Map Overlays)
@@ -638,8 +639,19 @@ class RowItem(QGraphicsItem):
             p.drawText(QRectF(right - cw, r.y(), cw, r.height()), Qt.AlignVCenter, cable)
             p.setFont(f)
             right -= cw + 8
-        # Name.
+        # Name; a device with several network ports: a triangle that shows them under it.
         left = r.x() + 16
+        if d.get("ports") and not d.get("port_row"):
+            p.setPen(c["muted"])
+            p.drawText(QRectF(left - 2, r.y(), 12, r.height()), Qt.AlignCenter,
+                       "▾" if self.ports_open else "▸")
+            left += TRIANGLE_W
+        elif d.get("port_row"):  # (one of those ports: indented, in secondary text)
+            left += TRIANGLE_W + 4
+            p.setPen(c["muted"])
+            p.drawText(QRectF(left, r.y(), right - left, r.height()), Qt.AlignVCenter,
+                       fm.elidedText(self.shown_name(), Qt.ElideRight, int(right - left - 4)))
+            return
         p.setPen(c["text"])  # every name is readable; the gray stripe marks non-audio devices
         name = fm.elidedText(self.shown_name(), Qt.ElideRight, int(right - left - 4))
         label = (self.pa or {}).get("label")
@@ -691,6 +703,9 @@ def port_mode_tag(attachment):
 def _tag_w(metrics, tag):
     """A row tag's width (D, M, AVB, CTL...): its letters plus padding, at least square."""
     return max(round(metrics.tightBoundingRect(tag).width()) + 8, 14)
+
+
+TRIANGLE_W = 12  # the triangle before a name that shows the device's ports
 
 
 def _device_id(row):
@@ -809,6 +824,7 @@ class MapScene(QGraphicsScene):
                 attachment = next((a for a in d["attachments"] if a["switch"] == hub.id), None)
                 row = RowItem(d, lay.rows[d["id"]], port, attachment, colors,
                               severity.get(d["id"]), issues.get(d["id"], ()))
+                row.ports_open = d.get("copy_of", d["id"]) in set(model.get("ports_open") or ())
                 if pa is not None:
                     row.pa = amps.get(d.get("copy_of", d["id"]), {})
                 vlan = (attachment or {}).get("vlan")
@@ -1015,11 +1031,13 @@ class MapScene(QGraphicsScene):
                              if lines else pos.y())
                 label.setText("\n".join(lines))
 
-    def highlight(self, device_id=None, related=(), hub_id=None, hubs=()):
+    def highlight(self, device_id=None, related=(), hub_id=None, hubs=(), also=()):
         """Mark a device (or switch) as selected and others as related; `hubs`: additional
-        switches to mark (those on a traced path)."""
+        switches to mark (those on a traced path); `also`: more selected devices
+        (Command-click)."""
         for i, row in self.rows.items():
-            state = "selected" if i == device_id else "related" if i in related else None
+            state = "selected" if i == device_id or i in also else \
+                "related" if i in related else None
             if row.state != state:
                 row.state = state
                 row.update()
@@ -1056,6 +1074,8 @@ class MapView(QGraphicsView):
     moves it, and turns clicks, drags and right-clicks into signals."""
     reshaped = Signal()  # the window's shape changed enough to lay the map out again
     deviceClicked = Signal(str)
+    portsToggled = Signal(str)  # the triangle on a device with several ports: its id
+    deviceAdded = Signal(str)  # Command- or Shift-click: added to or removed from the selection
     deviceMenu = Signal(str, QPoint)  # right-click on a device: its id and the position (on screen)
     hubMenu = Signal(str, QPoint)  # ... on a switch
     backgroundMenu = Signal(QPoint)  # ... on the map's background
@@ -1374,7 +1394,13 @@ class MapView(QGraphicsView):
         scene_pos = self.mapToScene(event.position().toPoint())
         for item in self.map.items(scene_pos):
             if isinstance(item, RowItem):
-                self.deviceClicked.emit(_device_id(item))
+                if item.device.get("ports") and not item.device.get("port_row") and \
+                        scene_pos.x() < item.rect.x() + 16 + TRIANGLE_W:
+                    self.portsToggled.emit(_device_id(item))
+                elif event.modifiers() & (Qt.ControlModifier | Qt.ShiftModifier):
+                    self.deviceAdded.emit(_device_id(item))  # (Command is Control in Qt)
+                else:
+                    self.deviceClicked.emit(_device_id(item))
                 return
             if isinstance(item, HubItem) and item.rect.contains(scene_pos) and \
                     scene_pos.y() < item.rect.y() + L.HEAD_H:

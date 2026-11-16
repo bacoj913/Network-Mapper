@@ -43,6 +43,7 @@ CARD_WIDTHS = {"standard": 230, "wide": 290}
 # Sizes, in map units (pixels at 100% zoom).
 HEAD_H = 42  # a switch card's header height (name and address)
 ROW_H = 24  # the height of one device row
+
 TALL_ROW_H = 36  # a row with a second line (PA System: an amplifier's fanout label)
 LIST_PAD = 4  # padding under the last row
 H_GAP = 34  # the gap between neighboring subtrees
@@ -60,6 +61,12 @@ PA_SIDES = {"SR": 0, None: 1, "SL": 2}  # PA System, seen from FOH: stage right 
 # Hidden by Audio devices only: devices that are neither audio devices nor network equipment
 # (routers, access points and switches, of kind "network", remain visible).
 HIDDEN_KINDS = ("other", "group", "self")
+
+
+def port_row_name(port):
+    """A joined device's port, as its row under it on the map: "Dante · 192.168.1.5"."""
+    where = (port.get("ips") or port.get("macs") or [""])[0]
+    return " · ".join(x for x in (port.get("what"), where) if x)
 
 
 def set_card_width(name, fit=None):
@@ -321,9 +328,25 @@ def build(model, show_other=True, aspect=TARGET_ASPECT, moved=None, pa=False, ta
         a = next((a for a in d["attachments"] if a["switch"] == switch_id), None)
         hub.devices.append((dict(d, id="%s@%s" % (device_id, switch_id), copy_of=device_id,
                                  missing=missing), str(a["if"]) if a else None))
+    opened = set(model.get("ports_open") or ())
     for hub in switches + list(clouds.values()):
         hub.devices.sort(key=lambda dp: (_port_sort(dp[1]) if dp[1] else 10 ** 9,
                                          natural_key(dp[0]["name"])))
+    for hub in switches + list(clouds.values()) + gear:
+        # A device with several network ports (joined): its ports in rows under it, when
+        # opened (its row's triangle).
+        rows = []
+        for d, port in hub.devices:
+            rows.append((d, port))
+            if d.get("ports") and d.get("copy_of", d["id"]) in opened:
+                for i, pt in enumerate(d["ports"]):
+                    a = pt.get("attachment")
+                    rows.append(({"id": "%s#port%d" % (d["id"], i), "copy_of": d.get(
+                        "copy_of", d["id"]), "port_row": pt, "kind": d["kind"],
+                        "name": port_row_name(pt), "ips": pt.get("ips") or [],
+                        "macs": pt.get("macs") or [], "attachments": [a] if a else []},
+                        str(a["if"]) if a and a["switch"] == hub.id else None))
+        hub.devices = rows
 
     # The tree: each group of connected switches is rooted at its most central switch (usually
     # the core), so that the tree is as shallow as possible. Neighbors are in port order.

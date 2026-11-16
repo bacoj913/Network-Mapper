@@ -899,6 +899,45 @@ class EditCopyTest(unittest.TestCase):
 
 
 @unittest.skipUnless(HAVE_QT, "PySide6 not installed")
+class PickedDevicesTest(unittest.TestCase):
+    """Command- or Shift-click on the map selects several devices; their menu adds them to a
+    group, or shows them as one device (Same Device)."""
+
+    def test_picked(self):
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PySide6.QtCore import QPoint, QSettings
+        from PySide6.QtWidgets import QApplication
+        from dante_mapper.gui import window
+        QApplication.instance() or QApplication([])
+        QSettings.setDefaultFormat(QSettings.IniFormat)
+        with tempfile.TemporaryDirectory() as tmp:
+            QSettings.setPath(QSettings.IniFormat, QSettings.UserScope, tmp)
+            win = window.MainWindow({"demo": True})
+            win.set_model(topology.build(demo.raw()))
+            one, two, three = [d for d in win.model["devices"]
+                               if d.get("macs") and d["id"] in win.view.map.rows][:3]
+            win.select("device", one["id"])
+            win.add_to_selection(two["id"])
+            win.add_to_selection(three["id"])
+            self.assertEqual(win.picked, [one["id"], two["id"], three["id"]])
+            self.assertEqual(win.view.map.rows[one["id"]].state, "selected")
+            self.assertEqual(win.view.map.rows[three["id"]].state, "selected")
+            win.add_to_selection(three["id"])  # (again: taken out)
+            self.assertEqual(win.picked, [one["id"], two["id"]])
+            menu = win._device_menu(one["id"], QPoint(), show=False)
+            texts = [a.text() for a in menu.actions()]
+            self.assertIn("Same Device", texts)
+            self.assertIn("Add to Group", texts)
+            win.same_device([one["id"], two["id"]])
+            self.assertEqual(len(win.same_devices()), 1)
+            self.assertFalse(any(d["id"] == two["id"] for d in win.model["devices"]) and
+                             any(d["id"] == one["id"] for d in win.model["devices"]))
+            win.select("device", one["id"])  # a plain click: one device again
+            self.assertEqual(win.picked, [])
+            win.close()
+
+
+@unittest.skipUnless(HAVE_QT, "PySide6 not installed")
 class AddLoginTest(unittest.TestCase):
     """Settings → Device Logins → Add Login lists the Clear-Com stations, and a login for one
     is a Clear-Com CCM login."""

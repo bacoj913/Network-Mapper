@@ -781,10 +781,11 @@ class SettingsDialog(QDialog):
         form.addRow("Green-GO OSC Port", self.greengo_port)
         form.addRow("", _note("Green-GO answers only with its OSC remote script loaded, and "
                               "this computer's address set as the script's remoteIP."))
-        self.join_stations = QCheckBox("Join a station with its Dante port")
+        self.join_stations = QCheckBox("Join a station with its Dante and AES67 ports")
         self.join_stations.setToolTip(
             "Show a Clear-Com station and its Dante port (another address, that does not "
-            "answer CCM) as one device, when the map has one of each")
+            "answer CCM) as one device, when the map has one of each; also a Clear-Com port "
+            "known only by a MAC next to the station's (an Arcadia's AES67 port)")
         self.join_stations.setChecked(bool(self.prefs.get("join_stations", False)))
         form.addRow("", self.join_stations)
         form.addRow("", _note("Or right-click a device → Same Device As… to join any two."))
