@@ -9,7 +9,7 @@ from PySide6.QtGui import (QAction, QActionGroup, QDesktopServices, QIcon, QKeyS
                            QStandardItemModel)
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QButtonGroup, QComboBox,
                                QDockWidget, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit,
-                               QMenuBar, QProgressBar, QSizePolicy, QTableView, QTabWidget,
+                               QMenu, QMenuBar, QProgressBar, QSizePolicy, QTableView, QTabWidget,
                                QToolBar, QToolButton, QWidget)
 
 from .. import eventlog, exports, pinger, topology, wan
@@ -257,6 +257,20 @@ class BuildMixin:
         table.setWordWrap(False)
         tablefit.fit(table)
         return table
+
+    @staticmethod
+    def _no_role_guess(menu):
+        """A menu's (or the menu bar's) items keep their place on a Mac (see _actions): no
+        role from their names."""
+        for action in menu.actions():
+            if action.menuRole() == QAction.TextHeuristicRole:
+                action.setMenuRole(QAction.NoRole)
+
+    def _menu_shown(self):
+        """A menu opens: the items added to it since (Recent, Workspaces, …) get no role."""
+        menu = self.sender()
+        if isinstance(menu, QMenu):
+            self._no_role_guess(menu)
 
     def _action(self, text, slot, shortcut=None, checkable=False, checked=False):
         """A menu and toolbar action that calls `slot` (with the new state, if `checkable`).
@@ -634,6 +648,13 @@ class BuildMixin:
         m.addSeparator()
         m.addAction(self.act_about)
         self._key_tips()  # every action's tooltip: its name and shortcut
+        # On a Mac, Qt moves an item whose name starts with "Config", "Settings", "Options",
+        # … to the application menu as Preferences, in place of Settings: only Settings, About
+        # and Quit go there (their own roles); every other item stays where it is put.
+        self._no_role_guess(bar)  # (the menus' own titles)
+        for menu in bar.findChildren(QMenu):
+            self._no_role_guess(menu)
+            menu.aboutToShow.connect(self._menu_shown)
 
         # -- the toolbar --
         # Laid out like a Mac app's toolbar (and in the title bar on a Mac): actions at the left,
