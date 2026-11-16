@@ -298,6 +298,84 @@ def start_from_defaults(settings):
         settings.setValue("options", json.dumps(kept))
 
 
+# The smallest window, and the narrowest the sidebar and the Details panel get (narrower,
+# they are hidden, Details first, and come back when the window is wide enough again).
+WINDOW_MIN = (600, 420)
+PANEL_MIN = (170, 210)
+MIDDLE_MIN = 240
+
+
+class _ToolRow(QWidget):
+    """The toolbar's row: icon buttons, the pages, search. The two sides are kept at the same
+    width, so that the pages are centered, while there is room. In a narrow window the items
+    that do not fit move into a » menu at the right end (search first); the row never makes
+    the window wider."""
+
+    sides = ()
+    overflow = ()  # (widget, fill(menu)): the items that can move into the » menu, first first
+    more = None  # the » button
+
+    def minimumSizeHint(self):
+        return QSize(self.sides[1].sizeHint().width() if self.sides else 200,
+                     super().minimumSizeHint().height())
+
+    def resizeEvent(self, event):
+        if self.sides:
+            self._fit(event.size().width())
+        super().resizeEvent(event)
+
+    def _fit(self, width):
+        left, pages, right = self.sides
+        room = max(0, (width - pages.sizeHint().width() - 36) // 2)
+        # Move items into the » menu until each side fits in its half.
+        hidden = []
+        for widget, _fill in self.overflow:
+            widget.show()
+        self.more.hide()
+        for widget, fill in self.overflow:
+            if max(_natural(left), _natural(right)) <= room:
+                break
+            widget.hide()
+            hidden.append(fill)
+            self.more.show()
+        self.hidden_items = hidden
+        want = max(_natural(left), _natural(right))
+        for side in (left, right):
+            side.setMinimumWidth(min(want, room))
+
+    def fill_more(self, menu):
+        menu.clear()
+        for fill in self.hidden_items:
+            fill(menu)
+
+
+def _natural(widget):
+    """The width a toolbar side needs for its shown items."""
+    layout = widget.layout()
+    width = layout.contentsMargins().left() + layout.contentsMargins().right()
+    count = 0
+    for i in range(layout.count()):
+        item = layout.itemAt(i)
+        if item.widget() is not None:
+            if item.widget().isHidden():
+                continue
+            width += item.widget().minimumSizeHint().width() if \
+                isinstance(item.widget(), QLineEdit) else item.widget().sizeHint().width()
+            count += 1
+        elif item.spacerItem() is not None:
+            width += item.spacerItem().sizeHint().width()
+    return width + max(0, count - 1) * layout.spacing()
+
+
+class _Pages(QTabWidget):
+    """The pages in the middle of the window. They give up space first: a page's own minimum
+    size (a wide Log bar, a tall Config tab) never squeezes the side panels or makes the
+    window taller; what does not fit is cut off."""
+
+    def minimumSizeHint(self):
+        return QSize(MIDDLE_MIN, 160)
+
+
 class MainWindow(QMainWindow):
     """The app's main window: the pages (Network, Devices, Flows, …), the sidebar and the
     Details panel, the menus and toolbar, and the scanner behind them."""
@@ -412,6 +490,7 @@ class MainWindow(QMainWindow):
                 dock.show()
         for dock in (self.status_dock, self.details_dock):
             dock.setFloating(False)
+        QTimer.singleShot(0, self._remember_panels)  # the saved widths, once laid out
 
     # --- building the window ------------------------------------------------------------
 
@@ -519,7 +598,7 @@ class MainWindow(QMainWindow):
 
         # The pages; the toolbar's segmented control switches between them (there is no tab
         # bar).
-        self.tabs = QTabWidget()
+        self.tabs = _Pages()
         self.tabs.setDocumentMode(True)
         self.tabs.tabBar().hide()
         self.tabs.currentChanged.connect(self._page_changed)
@@ -531,6 +610,8 @@ class MainWindow(QMainWindow):
         self.tabs.addTab(self.switches_page, "Config")
         self.tabs.addTab(self.log_page, "Log")
         self.setCentralWidget(self.tabs)
+        # The smallest window: set here only, never by what is in it.
+        self.setMinimumSize(*WINDOW_MIN)
 
         # The sidebar (left): problems, groups, devices and switches, to get around.
         self.sidebar = sidebar.Sidebar(dot_icon)
@@ -560,6 +641,7 @@ class MainWindow(QMainWindow):
         dock.setFeatures(QDockWidget.DockWidgetClosable)  # not floatable, so it cannot be lost
         self.addDockWidget(Qt.LeftDockWidgetArea, dock)
         self.status_dock = dock
+        self.sidebar.setMinimumWidth(PANEL_MIN[0])
 
         self.details = DetailsPanel()
         self.details.flashClicked.connect(self.flash)
@@ -571,6 +653,9 @@ class MainWindow(QMainWindow):
         dock.setFeatures(QDockWidget.DockWidgetClosable)  # not floatable, so it cannot be lost
         self.addDockWidget(Qt.RightDockWidgetArea, dock)
         self.details_dock = dock
+        self.details.setMinimumWidth(PANEL_MIN[1])
+        self.narrow_hidden = []  # the side panels hidden because the window is too narrow
+        self.panel_widths = {self.status_dock: DOCK_WIDTHS[0], self.details_dock: DOCK_WIDTHS[1]}
         self.details_user_hidden = False  # the user closed the panel (View → Details, Map Only)
         # The pages other than Network show the panel only if the user added it there.
         added = self.settings.value("detailsPages") or []
@@ -1066,7 +1151,7 @@ class MainWindow(QMainWindow):
         # Three columns: icon buttons at the left (like Dante Controller's), the pages in the
         # middle of the window, search at the right. The two sides are kept at the same width,
         # so that the pages are centered in the window.
-        bar = QWidget()
+        bar = _ToolRow()
         bar.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
         grid = QGridLayout(bar)
         grid.setContentsMargins(6, 4, 6, 4)
@@ -1142,7 +1227,9 @@ class MainWindow(QMainWindow):
         self.search_field.setObjectName("search")
         self.search_field.setFont(big)
         self.search_field.setClearButtonEnabled(True)
-        self.search_field.setFixedWidth(240)
+        self.search_field.setMinimumWidth(120)
+        self.search_field.setMaximumWidth(240)
+        self.search_field.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         self.search_field.setToolTip("Find (%s)" % self.act_find.shortcut().toString(
             QKeySequence.NativeText))
         self.search_field.textChanged.connect(self._search_changed)
@@ -1154,9 +1241,36 @@ class MainWindow(QMainWindow):
         grid.addWidget(self.tool_right, 0, 2)
         grid.setColumnStretch(0, 1)
         grid.setColumnStretch(2, 1)
-        side = max(self.tool_left.sizeHint().width(), self.tool_right.sizeHint().width())
-        self.tool_left.setMinimumWidth(side)
-        self.tool_right.setMinimumWidth(side)
+        # » : the toolbar items that do not fit in a narrow window.
+        more = QToolButton()
+        more.setText("»")
+        more.setToolTip("More Toolbar Items")
+        more.setFocusPolicy(Qt.NoFocus)
+        more.setPopupMode(QToolButton.InstantPopup)
+        more.setMenu(QMenu(more))
+        more.menu().aboutToShow.connect(lambda: bar.fill_more(more.menu()))
+        more.hide()
+        self.tool_right.layout().addWidget(more)
+        bar.more = more
+
+        def views(menu):
+            sub = menu.addMenu("View")
+            for i in range(self.view_box.count()):
+                act = sub.addAction(self.view_box.itemText(i))
+                act.setCheckable(True)
+                act.setChecked(i == self.view_box.currentIndex())
+                act.triggered.connect(lambda _=False, key=self.view_box.itemData(i):
+                                      self.set_view(key))
+        by_action = {b.defaultAction(): b for b in self.tool_buttons}
+        overflow = [(self.search_field, lambda m: m.addAction(self.act_find))]
+        for act in (self.act_flash, self.act_audio):
+            overflow.append((by_action[act], lambda m, a=act: m.addAction(a)))
+        overflow.append((self.view_box, views))
+        for act in (self.act_rescan, self.act_settings):
+            overflow.append((by_action[act], lambda m, a=act: m.addAction(a)))
+        bar.overflow = overflow
+        bar.hidden_items = []
+        bar.sides = (self.tool_left, self.pages, self.tool_right)
         tb.addWidget(bar)
         self.addToolBar(Qt.TopToolBarArea, tb)
         self.toolbar = tb
@@ -4575,6 +4689,8 @@ class MainWindow(QMainWindow):
         """The sidebar and the Details panel at their first widths (DOCK_WIDTHS)."""
         self.resizeDocks([self.status_dock, self.details_dock], list(DOCK_WIDTHS),
                          Qt.Horizontal)
+        if hasattr(self, "panel_widths"):
+            self.panel_widths.update(zip((self.status_dock, self.details_dock), DOCK_WIDTHS))
 
     def use_workspace(self, name):
         """Arrange the window as workspace `name` specifies: panels, page, network and
@@ -4586,6 +4702,7 @@ class MainWindow(QMainWindow):
         if space.get("state"):
             try:
                 self.restoreState(base64.b64decode(space["state"]), STATE_VERSION)
+                QTimer.singleShot(0, self._remember_panels)
             except (ValueError, TypeError):
                 pass
         self.status_dock.setVisible(space.get("status", True))
@@ -4715,6 +4832,57 @@ class MainWindow(QMainWindow):
             self.showNormal()
         else:
             self.showFullScreen()
+
+    def event(self, event):
+        """A side panel's edge dragged (the window's own mouse events are its separators):
+        the panels' widths remembered, to come back to when a narrow window is widened."""
+        done = super().event(event)
+        if event.type() == QEvent.MouseButtonRelease:
+            self._remember_panels()
+        return done
+
+    def _remember_panels(self):
+        for dock in getattr(self, "panel_widths", {}):
+            if dock.isVisible():
+                self.panel_widths[dock] = dock.width()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._fit_panels(event.size().width())
+        QTimer.singleShot(0, self._resized)
+
+    def _resized(self):
+        """After a window resize: the side panels back at the user's widths where there is
+        room (a narrow window squeezed them)."""
+        if not hasattr(self, "panel_widths"):
+            return
+        docks = [d for d in self.panel_widths if d.isVisible()]
+        want = [self.panel_widths[d] for d in docks]
+        if docks and any(d.width() < w for d, w in zip(docks, want)) and \
+                self.width() - sum(want) >= MIDDLE_MIN + 24:
+            self.resizeDocks(docks, want, Qt.Horizontal)
+
+    def _fit_panels(self, width):
+        """Like a Mac app's sidebars: a window too narrow for the middle and the side panels
+        at their narrowest hides the Details panel, then the sidebar; they come back (sidebar
+        first) when it is wide enough again. Panels the user closed stay closed."""
+        if not hasattr(self, "details_dock"):
+            return
+        mins = {self.status_dock: PANEL_MIN[0], self.details_dock: PANEL_MIN[1]}
+
+        def needed(extra=0):
+            return MIDDLE_MIN + 24 + extra + sum(
+                m for d, m in mins.items() if d.isVisible())
+        for dock in (self.details_dock, self.status_dock):
+            if dock.isVisible() and needed() > width:
+                self.narrow_hidden.append(dock)
+                dock.hide()
+        for dock in list(reversed(self.narrow_hidden)):
+            if needed(mins[dock]) <= width:
+                self.narrow_hidden.remove(dock)
+                dock.show()
+            else:
+                break
 
     def changeEvent(self, event):
         """Keep the Full Screen menu item's wording consistent with the window's state."""

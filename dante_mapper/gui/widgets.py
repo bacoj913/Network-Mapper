@@ -29,7 +29,9 @@ class Segmented(QWidget):
         """A button per (text, tooltip) in choices, with the one at `current` selected."""
         super().__init__()
         row = QHBoxLayout(self)
-        row.setContentsMargins(0, 0, 0, 0)
+        # (Room for the selected button's outline, which the Mac's style draws a pixel or two
+        # past the button: at the last button it was cut off.)
+        row.setContentsMargins(1, 1, 2, 1)
         row.setSpacing(0)
         self.group = QButtonGroup(self)
         self.buttons = []

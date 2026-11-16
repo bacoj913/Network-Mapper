@@ -25,7 +25,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QAbstractScrollArea, QComboBox
                                QStyle, QStyleOptionComboBox, QStylePainter, QVBoxLayout,
                                QWidget)
 
-from .. import colorcode, comms, layout as L, topology
+from .. import ccm as ccm_, colorcode, comms, layout as L, topology
 from . import tablefit, theme
 from .widgets import EmptyState, Segmented, empty_model
 
@@ -1334,6 +1334,19 @@ def _role_settings(roles):
     return rows
 
 
+# The sections a Clear-Com CCM station is expected to have, by model (ccm.MODELS).
+CCM_SECTIONS = (
+    ("Arcadia", ("Beltpacks", "Stations", "Transceivers", "Channels", "Roles",
+                 "Role Settings", "Ports")),
+    ("FreeSpeak Edge", ("Beltpacks", "Transceivers", "Channels", "Roles", "Role Settings",
+                        "Ports")),
+    ("FreeSpeak II", ("Beltpacks", "Transceivers", "Channels", "Roles", "Role Settings",
+                      "Ports")),
+    ("HelixNet", ("Beltpacks", "Stations", "Channels", "Roles", "Role Settings", "Ports")),
+    ("LQ", ("Channels", "Roles", "Role Settings", "Ports")),
+)
+
+
 def _rate(hz):
     return ("%g kHz" % (hz / 1000)) if hz else ""
 
@@ -1458,7 +1471,23 @@ def device_sections(d, model=None):
                     ("Manufacturer", d.get("manufacturer")), ("Model", d.get("model")),
                     ("IP Address", ", ".join(d.get("ips") or [])),
                     ("Switch Port", _switch_port(d, model))) if value], note)
-    return sections
+    # Only the sections this kind of device is expected to have (an LQ has no beltpacks: no
+    # Beltpacks), even when empty now; a section with something in it always. A station of
+    # unknown model: the sections it has something in. At least one, to say why there is
+    # nothing.
+    expected = None
+    if system == "ccm":
+        named = str(info.get("model") or ccm_.station_model(d.get("host")) or
+                    ccm_.station_model(d.get("model")) or "")
+        expected = next((sections_ for model_, sections_ in CCM_SECTIONS if model_ in named),
+                        None)
+    shown = [x for x in sections if x["rows"] or (
+        x["name"] in expected if expected is not None else bool(x["note"]))]
+    if not shown and sections:
+        shown = sections[:1]
+    if sections and sections[0]["note"] and sections[0] not in shown:
+        shown[0] = dict(shown[0], note=sections[0]["note"])  # (why it was not read)
+    return shown
 
 
 def _switch_port(d, model):
