@@ -662,6 +662,9 @@ class MainWindow(QMainWindow):
         """A menu and toolbar action that calls `slot` (with the new state, if `checkable`).
         Returns the QAction (its tooltip, its name and shortcut, is set by _key_tips)."""
         action = QAction(text, self)
+        # On a Mac, Qt places an item when it is added to a menu, by its role: none from its
+        # name (Settings, About and Quit set theirs). See _no_role_guess.
+        action.setMenuRole(QAction.NoRole)
         if shortcut:
             action.setShortcut(QKeySequence(shortcut))
         if checkable:
@@ -742,6 +745,7 @@ class MainWindow(QMainWindow):
         self.view_actions = {}
         for key, (title, tip) in VIEWS.items():
             act = QAction(title, self, checkable=True)
+            act.setMenuRole(QAction.NoRole)
             act.setToolTip(tip)
             act.setChecked(key == self.view_mode)
             act.triggered.connect(lambda _=False, k=key: self.set_view(k))
@@ -920,7 +924,7 @@ class MainWindow(QMainWindow):
         export.addAction(self.act_export_report)
         export.addAction(self.act_export_all)
         export.addSeparator()
-        export.addAction("Log…", lambda: self.log_page.export())
+        export.addAction("Log…", lambda: self.log_page.export()).setMenuRole(QAction.NoRole)
         export.addAction(self.act_export)
         m.addSeparator()
         m.addAction(self.act_quit)
@@ -951,6 +955,8 @@ class MainWindow(QMainWindow):
             m.addSeparator()
             self.act_avb_setup = m.addAction("Set Up Milan / AVB Access…", self.setup_avb)
             self.act_avb_remove = m.addAction("Remove Milan / AVB Access…", self.remove_avb)
+            for act in (self.act_avb_setup, self.act_avb_remove):
+                act.setMenuRole(QAction.NoRole)  # (see _action)
             m.aboutToShow.connect(self._avb_menu)
         # Network Tools
         m = bar.addMenu("Network &Tools")

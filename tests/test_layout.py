@@ -586,6 +586,46 @@ class VlanOverlayTest(unittest.TestCase):
 
 
 @unittest.skipUnless(HAVE_QT, "PySide6 not installed")
+class ErrorsWindowScrollTest(unittest.TestCase):
+    """The Errors window keeps its scroll position when a scan updates it."""
+
+    def test_scroll_kept(self):
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PySide6.QtWidgets import QApplication
+        from dante_mapper.gui.errorswindow import ErrorsWindow
+        app = QApplication.instance() or QApplication([])
+        model = topology.build(demo.raw())
+        model["issues"] = model["issues"] * 8  # (enough to scroll)
+        win = ErrorsWindow()
+        win.resize(500, 200)
+        win.show()
+        win.show_model(model)
+        app.processEvents()
+        self.assertEqual(win.count(), len(model["issues"]))
+        self.assertTrue(win.lines[0].startswith("Error"))  # (worst first)
+        bar = win.list.verticalScrollBar()
+        self.assertGreater(bar.maximum(), 0)
+        bar.setValue(bar.maximum() // 2)
+        where = bar.value()
+        first = win.list.item(0, 2)
+        win.show_model(model)  # the same issues: nothing changes
+        self.assertEqual(bar.value(), where)
+        self.assertIs(win.list.item(0, 2), first)
+        more = dict(model, issues=model["issues"] + [
+            {"severity": "info", "text": "One more problem"}])
+        win.show_model(more)  # one more issue: one row added at its place, the rest stay
+        app.processEvents()
+        self.assertEqual(bar.value(), where)
+        self.assertIs(win.list.item(0, 2), first)
+        self.assertEqual(win.count(), len(more["issues"]))
+        self.assertIn("One more problem", win.text())
+        win.show_model(model)  # solved: its row goes
+        self.assertNotIn("One more problem", win.text())
+        self.assertEqual(win.count(), len(model["issues"]))
+        win.close()
+
+
+@unittest.skipUnless(HAVE_QT, "PySide6 not installed")
 class MenuRolesTest(unittest.TestCase):
     """On a Mac, Qt moves an item named "Config…" or "Settings…" to the application menu as
     Preferences: only Settings is Preferences, and no item is left to Qt's guess."""
