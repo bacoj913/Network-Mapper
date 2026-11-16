@@ -526,9 +526,10 @@ Notes:
 
 - A FreeSpeak II base's CCM interface has no login: anyone who can reach the station can
   change it. Keep the station on the production network, away from guest networks.
-- An Arcadia or FreeSpeak Edge asks for a login. Add it in **Settings → Device Logins**: the
-  station's name or IP address, **Clear-Com CCM**, its user and password. Without one, the
-  factory login (admin / admin) is tried. A refused login is reported: "login refused".
+- An Arcadia or FreeSpeak Edge asks for a login. In **Settings → Device Logins**, set
+  **Clear-Com CCM User** and **Password** for every station, or add a login for one station
+  (its name or IP address, **Clear-Com CCM**, its user and password), which comes first. A
+  company profile can hold both. Without any, the factory login (admin / admin) is tried. A refused login is reported: "login refused".
 - A station that refuses HTTP is read over HTTPS. It presents its own certificate, which
   cannot be checked: the login is sent encrypted, but to whatever answers at that address.
 - Green-GO answers only with its OSC remote script loaded on the device, and this computer's
@@ -844,7 +845,7 @@ page for each area:
 at most, skipping addresses already in the ARP cache, paced at 100 packets per second per
 network so that small devices are not overrun); querying Powersoft amplifiers for their on or standby state; **Remove devices that do not answer on Rescan** (off by default: a Rescan pings the devices known only from this computer's ARP cache, which keeps unplugged devices for minutes, and removes those that do not answer); **Read Dante and AVB devices again every 30 s** (off by default) |
 | **Switches** | **Find switches and other network equipment automatically** (on by default), the **Read community** used to find them, **Additional switches** for any switch that is not found automatically, **VLANs** (a label, color and usage note for each VLAN number, such as 4000 Management; the label is shown on the Config page, Details and exports, the color on the Config page and as a tag on each device's row on the map; the company profile's VLANs are listed in gray), the **SNMPv3** user (authentication and privacy), and **SSH / Telnet**: read a switch that does not answer SNMP over its command line (on by default), **Also try Telnet** (off by default), and the switch **User** and **Password** |
-| **Device Logins** | The user and password for Powersoft amplifiers; logins for specific devices (by name or IP address): Powersoft, Switch (SNMPv2c), Switch (SNMPv3), Switch (SSH / Telnet), Clear-Com CCM |
+| **Device Logins** | The user and password for Powersoft amplifiers; the user and password for Clear-Com CCM stations (Arcadia, FreeSpeak Edge) without a login of their own; logins for specific devices (by name or IP address): Powersoft, Switch (SNMPv2c), Switch (SNMPv3), Switch (SSH / Telnet), Clear-Com CCM |
 | **Errors & Log** | Keeping devices that went offline in Errors; notes (blue) in the Errors list; the number of Log entries to keep |
 | **Beta** | Each beta feature, turned on individually (see [Beta features](#beta-features)) |
 

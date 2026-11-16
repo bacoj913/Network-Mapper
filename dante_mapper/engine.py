@@ -26,7 +26,8 @@ import urllib.request
 DEFAULTS = {
     "interface": "", "secondary": "", "switches": [], "cable_test": "off",
     "write_community": "private", "duration": 4.0, "unica_user": "powersoft",
-    "unica_password": "powersoft", "unica_state": True, "avb": True, "sweep": True,
+    "unica_password": "powersoft", "ccm_user": "", "ccm_password": "", "unica_state": True,
+    "avb": True, "sweep": True,
     "demo": False, "load": None, "logins": [], "find_switches": True,
     "read_community": "public",
     # The default SNMPv3 user: {"user", "auth", "auth_password", "priv", "priv_password"}.
@@ -84,6 +85,7 @@ def args_from(options):
         switch=list(o["switches"]),
         duration=float(o["duration"]), unica_user=o["unica_user"],
         unica_password=o["unica_password"], no_unica_state=not o["unica_state"],
+        ccm_user=o.get("ccm_user") or "", ccm_password=o.get("ccm_password") or "",
         no_avb=not o["avb"], no_sweep=not o["sweep"], demo=o["demo"] or False,
         load=o["load"] or None, logins=list(o.get("logins") or []),
         no_find_switches=not o.get("find_switches", True),

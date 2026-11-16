@@ -39,8 +39,8 @@ LOGIN_COLUMNS = ("Device", "Kind", "User", "Password", "Privacy")
 VLAN_COLUMNS = ("VLAN", "Label", "Color", "Usage")
 # The parts of a company profile that the Manager's pages show; any other part (the network
 # standards) is kept as it was loaded.
-KNOWN_PARTS = ("company_profile", "name", "naming", "switches", "logins", "powersoft", "vlans",
-               "color_code")
+KNOWN_PARTS = ("company_profile", "name", "naming", "switches", "logins", "powersoft", "ccm",
+               "vlans", "color_code")
 COLORS = [""] + [c for c in colorcode.PALETTE]
 
 
@@ -282,6 +282,11 @@ class ManagerWindow(QMainWindow):
         self.ps_password = _password()
         form.addRow("Powersoft User", self.ps_user)
         form.addRow("Powersoft Password", self.ps_password)
+        self.ccm_user = QLineEdit()
+        self.ccm_user.setPlaceholderText("Not set")
+        self.ccm_password = _password()
+        form.addRow("Clear-Com CCM User", self.ccm_user)
+        form.addRow("Clear-Com CCM Password", self.ccm_password)
         form.addRow(_heading("Per-Device Logins"))
         self.logins = _table(LOGIN_COLUMNS)
         form.addRow(self.logins)
@@ -486,6 +491,8 @@ class ManagerWindow(QMainWindow):
                 "logins": login_rows,
                 "powersoft": {"user": self.ps_user.text().strip(),
                               "password": self.ps_password.text()},
+                "ccm": {"user": self.ccm_user.text().strip(),
+                        "password": self.ccm_password.text()},
                 "vlans": self._vlans(),
                 "color_code": code_changes(self.color.values()),
                 # Parts the Manager has no fields for (the network standards), as loaded.
@@ -533,6 +540,9 @@ class ManagerWindow(QMainWindow):
         ps = data.get("powersoft") or {}
         self.ps_user.setText(ps.get("user") or "")
         self.ps_password.setText(ps.get("password") or "")
+        cc = data.get("ccm") or {}
+        self.ccm_user.setText(cc.get("user") or "")
+        self.ccm_password.setText(cc.get("password") or "")
         self.vlans.setRowCount(0)
         for vid, info in sorted((data.get("vlans") or {}).items(),
                                 key=lambda kv: int(kv[0]) if str(kv[0]).isdigit() else 0):

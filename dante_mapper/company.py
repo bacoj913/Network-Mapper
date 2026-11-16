@@ -44,9 +44,9 @@ def parse(text):
 
 def load(text):
     """A company profile, checked and ready to use: {"name", "naming" (colorcode.load_profile,
-    or None), "switches", "logins", "powersoft", "color_code", "standard_logins" (the standard
-    device logins, standards.device_logins.logins)}. Raises ValueError with the first problem
-    found."""
+    or None), "switches", "logins", "powersoft", "ccm", "color_code", "standard_logins" (the
+    standard device logins, standards.device_logins.logins)}. Raises ValueError with the first
+    problem found."""
     data = parse(text)
     problems = check(data)
     if problems:
@@ -63,6 +63,7 @@ def load(text):
             "switches": switches,
             "logins": [dict(x) for x in data.get("logins") or []],
             "powersoft": dict(data.get("powersoft") or {}),
+            "ccm": dict(data.get("ccm") or {}),
             "vlans": {vid: v["label"] for vid, v in vlan_info(data).items() if v.get("label")},
             "vlan_info": vlan_info(data),
             "color_code": colorcode.canonical(dict(data.get("color_code") or {}))}
@@ -160,6 +161,9 @@ def apply_options(options, profile):
     if ps.get("user") and (out.get("unica_user"), out.get("unica_password")) in (
             ("powersoft", "powersoft"), ("", ""), (None, None)):
         out["unica_user"], out["unica_password"] = ps["user"], ps.get("password") or ""
+    cc = profile.get("ccm") or {}  # the CCM login for every station (yours comes first)
+    if cc.get("user") and not out.get("ccm_user"):
+        out["ccm_user"], out["ccm_password"] = cc["user"], cc.get("password") or ""
     cli = list(sw.get("cli_logins") or []) + list(profile.get("standard_logins") or [])
     out["switch_cli_logins"] = list({
         (x["user"], x.get("password") or ""): {"user": x["user"],
@@ -193,6 +197,8 @@ def summary(profile):
         parts.append("%d device login%s" % (count, "" if count == 1 else "s"))
     if (profile.get("powersoft") or {}).get("user"):
         parts.append("Powersoft login")
+    if (profile.get("ccm") or {}).get("user"):
+        parts.append("Clear-Com CCM login")
     if profile.get("vlans"):
         parts.append("VLAN labels")
     if profile.get("color_code"):
@@ -210,6 +216,7 @@ def template():
                          "switches": [], "cli_logins": []},
             "logins": [],
             "powersoft": {"user": "", "password": ""},
+            "ccm": {"user": "", "password": ""},
             "vlans": {},
             "color_code": {}}
 

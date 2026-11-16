@@ -278,7 +278,8 @@ KEEP_AT_START = ("pref_start_default", "workspaces", "recent", "labels", "placem
                  "naming_profile_key", "use_naming_profile", "amp_tapes", "color_code")
 # The scan options that are logins and switch addresses rather than settings.
 KEEP_OPTIONS = ("logins", "read_community", "write_community", "unica_user",
-                "unica_password", "switches", "snmp_v3", "switch_login")
+                "unica_password", "ccm_user", "ccm_password", "switches", "snmp_v3",
+                "switch_login")
 
 
 def start_from_defaults(settings):

@@ -7,7 +7,7 @@ A company profile is one file that sets up Network Mapper for a company's staff:
 - the **switch logins**: SNMP read and write communities, the SNMPv3 user, switches to read,
 - **logins for particular devices**: Powersoft amplifiers, SNMPv2c and SNMPv3 switches,
   Clear-Com CCM stations (Arcadia, FreeSpeak Edge),
-- the default **Powersoft login**,
+- the default **Powersoft login** and **Clear-Com CCM login**,
 - the company's **PA View** settings (colors, zones, PA View options).
 
 Network Mapper ships with no profile. A company writes its profile with the Company Profile
@@ -57,7 +57,7 @@ Everything is saved in the one profile file.
 | General | The profile's name, what it contains, and any problems |
 | PA View | The color code, with the same controls as **Settings → PA View** (classes, L and R in Names, Secondary Colors by order from FOH, by switch zone and by switch, amp rows, palette; **Use This Computer's Settings**, **Restore Defaults**); and **Amp Names**: name formats (pattern, label, cable colors, spare, description), amp zones (code, name, secondary color), side codes, box join, and a test: enter an amplifier name to see its label, cable colors, side and zone |
 | Switches | Read community, additional switches, VLANs (label, color, usage), the SNMPv3 user, switch logins for SSH / Telnet |
-| Device Logins | The default Powersoft login, and logins for particular devices (by name or IP address): Powersoft, switches (SNMPv2c, SNMPv3), Clear-Com CCM |
+| Device Logins | The default Powersoft login, the default Clear-Com CCM login, and logins for particular devices (by name or IP address): Powersoft, switches (SNMPv2c, SNMPv3), Clear-Com CCM |
 | Beta | The write community, for cable tests |
 
 **Save…** writes plain JSON, to keep and edit. Keep it private: it holds passwords.
@@ -99,6 +99,7 @@ complete, made-up example:
   {"device": "192.168.10.40", "kind": "powersoft", "user": "admin", "password": "example"}
  ],
  "powersoft": {"user": "powersoft", "password": "example"},
+ "ccm": {"user": "admin", "password": "example"},
  "color_code": {"stage_left": "blue", "stage_right": "red"}
 }
 ```
@@ -114,6 +115,7 @@ complete, made-up example:
 | `switches.cli_logins` | Logins for a switch's command line (SSH / Telnet), for switches that do not answer SNMP: a list of `{"user", "password"}`, tried in order after the user's own switch login and before the factory login (admin, no password). The standard device logins in `standards.device_logins.logins` (`{"user", "password"}`) are tried after these |
 | `logins` | `device` (name or IP address), `kind` (`powersoft`, `snmp`, `snmpv3`, `ccm`), `user`, `password`, and for `snmpv3` `priv_password`. An SNMPv3 login uses the protocols of `switches.snmp_v3` (SHA and AES-128 if none) |
 | `powersoft` | The default Powersoft amplifier login: `user`, `password` |
+| `ccm` | The Clear-Com CCM login for every station (Arcadia, FreeSpeak Edge) without one of its own: `user`, `password`. Each user's own setting comes first |
 | `vlans` | Labels for VLAN numbers: `{"4000": "Management", "10": "Dante Primary"}`, or objects with a color and usage note: `{"1301": {"label": "Program", "color": "#8B5A2B", "usage": "Main protocol of the gig"}}`. Colors and usage in `standards.vlans` (`vlan`, `label`, `color`, `usage`) are used too. A user's own entries (Settings → Switches → VLANs) come first |
 | `color_code` | PA View settings, as written by Settings → PA View → Export… |
 | `standards` | The company's network standards, for reference: any sections (a subnet plan, reserved address ranges, VLAN colors, QoS, SFP rules, syslog servers). Lists of objects are shown as tables, lists of rows as tables with no header names, objects as two columns. **Settings → General → Company Profile → Show Contents…** shows them, with every other part of the profile; a value named `password` is never shown |

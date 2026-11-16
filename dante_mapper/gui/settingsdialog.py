@@ -509,6 +509,15 @@ class SettingsDialog(QDialog):
         self.unica_password.setToolTip("For amplifiers without a login below")
         form.addRow("Powersoft User", self.unica_user)
         form.addRow("Powersoft Password", self.unica_password)
+        self.ccm_user = QLineEdit(self.prefs.get("ccm_user", ""))
+        self.ccm_user.setPlaceholderText("admin (the factory login)")
+        self.ccm_password = QLineEdit(self.prefs.get("ccm_password", ""))
+        self.ccm_password.setEchoMode(QLineEdit.Password)
+        for box in (self.ccm_user, self.ccm_password):
+            box.setToolTip("For Clear-Com stations (Arcadia, FreeSpeak Edge) without a login "
+                           "below")
+        form.addRow("Clear-Com CCM User", self.ccm_user)
+        form.addRow("Clear-Com CCM Password", self.ccm_password)
         self.logins = QTableWidget(0, 5)
         self.logins.setHorizontalHeaderLabels(["Device", "Kind", "User", "Password", "Privacy"])
         for column, tip in ((2, "Amplifier user, SNMPv2c read community or SNMPv3 user"),
@@ -887,6 +896,8 @@ class SettingsDialog(QDialog):
         elif page == "Device Logins":  # the defaults (logins for particular devices are kept)
             self.unica_user.setText(d["unica_user"])
             self.unica_password.setText(d["unica_password"])
+            self.ccm_user.setText(d.get("ccm_user", ""))
+            self.ccm_password.setText(d.get("ccm_password", ""))
         elif page == "Appearance":
             for box in ("dark", "vibrant", "colorblind", "blink"):
                 getattr(self, box).setChecked(d[box])
@@ -947,6 +958,8 @@ class SettingsDialog(QDialog):
                 "greengo_port": self.greengo_port.value(),
                 "unica_user": self.unica_user.text(),
                 "unica_password": self.unica_password.text(),
+                "ccm_user": self.ccm_user.text().strip(),
+                "ccm_password": self.ccm_password.text(),
                 "logins": self.login_rows()}
 
     def values(self):

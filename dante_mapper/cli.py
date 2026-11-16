@@ -634,6 +634,11 @@ class State:
         finally:
             self.reading_comms = False
 
+    def _ccm_login(self):
+        """The CCM login for stations without their own: (user, password), or None."""
+        user = getattr(self.args, "ccm_user", "") or ""
+        return (user, getattr(self.args, "ccm_password", "") or "") if user else None
+
     def read_comms(self, read=None, sap=None):
         """After a scan: read the intercom systems on the map (comms.py) and publish the map
         again with their readings; with a Bolero antenna on the map, listen for its AES67
@@ -645,7 +650,8 @@ class State:
             return {}
         servers = comms.rrcs_servers(getattr(self.args, "rrcs", ""))
         found = comms.read_all(model, raw, servers, getattr(self.args, "greengo_port", 8000),
-                               read=read, logins=getattr(self.args, "logins", None))
+                               read=read, logins=getattr(self.args, "logins", None),
+                               ccm_login=self._ccm_login())
         if raw is not self.raw or self.scanning:
             return found  # a new scan started meanwhile: its own reading follows
         raw["comms"] = found
@@ -681,7 +687,7 @@ class State:
             return []
         read = read or (lambda ip, system: comms.read_one(
             ip, system, raw, getattr(self.args, "greengo_port", 8000), timeout=2.0,
-            logins=getattr(self.args, "logins", None)))
+            logins=getattr(self.args, "logins", None), ccm_login=self._ccm_login()))
         names = {ip: d["name"] for d in (self.model or {}).get("devices", [])
                  for ip in d.get("ips") or []}
         ids = {ip: d["id"] for d in (self.model or {}).get("devices", [])

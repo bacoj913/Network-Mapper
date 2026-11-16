@@ -258,6 +258,30 @@ class CcmTest(unittest.TestCase):
             ccm._get, ccm.login = saved
         self.assertEqual((out.get("error"), out["label"]), (None, "ARCADIA-1"))
 
+    def test_default_ccm_login(self):
+        """A CCM login for every station: used for a station without its own login; a station's
+        own login comes first; none set: the factory login. A company profile's fills in
+        when Settings has none."""
+        from dante_mapper import company
+        used = []
+        saved = ccm.read
+        ccm.read = lambda ip, timeout=3.0, credentials=None, **kw: used.append(credentials) \
+            or {"system": "ccm"}
+        try:
+            comms.read_one("10.0.0.9", "ccm", {}, ccm_login=("ops", "pw"))
+            comms.read_one("10.0.0.9", "ccm", {}, ccm_login=("ops", "pw"), logins=[
+                {"device": "S", "ip": "10.0.0.9", "kind": "ccm", "user": "own",
+                 "password": "x"}])
+            comms.read_one("10.0.0.9", "ccm", {})
+        finally:
+            ccm.read = saved
+        self.assertEqual(used, [("ops", "pw"), ("own", "x"), ccm.DEFAULT_LOGIN])
+        profile = company.load('{"company_profile": 1, "ccm": {"user": "co", '
+                               '"password": "cp"}}')
+        self.assertEqual(company.apply_options({}, profile)["ccm_user"], "co")
+        self.assertEqual(company.apply_options({"ccm_user": "mine"}, profile)["ccm_user"],
+                         "mine")
+
     def test_company_profile_login(self):
         """A company profile can hold a CCM station's login."""
         from dante_mapper import company

@@ -116,6 +116,8 @@ def tabs_for(data):
         switches["SNMPv3 " + k] = v
     if data.get("powersoft"):
         switches.update({"Powersoft " + k: v for k, v in data["powersoft"].items()})
+    if data.get("ccm"):
+        switches.update({"Clear-Com CCM " + k: v for k, v in data["ccm"].items()})
     if switches:
         out.append(("Switches", "switches", switches))
     if data.get("logins"):
