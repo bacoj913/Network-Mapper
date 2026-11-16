@@ -198,6 +198,9 @@ def listen_sap(duration=SAP_SECONDS, interface_ip=None, sock=None):
 def attach(model, raw, issue):
     """Attach the intercom results to the map's devices (device["comms"]), list them in
     model["comms"], and report their problems with `issue(severity, text, **refs)`."""
+    if "comms" not in raw:  # intercom systems not read (Settings → Beta): nothing to show
+        model["comms"] = []
+        return
     results = raw.get("comms") or {}
     sap = raw.get("sap") or {}
     hosts = {}
@@ -222,7 +225,7 @@ def attach(model, raw, issue):
             info["note"] = UNREADABLE[system]
         elif system == "rrcs" and not result:
             info["note"] = ("Artist is read through its RRCS gateway: add the gateway's "
-                            "address in Settings → Scan → RRCS Gateways.")
+                            "address in Settings → Beta → RRCS Gateways.")
         d["comms"] = info
         entries.append({"device": d["id"], "ip": ip, "name": d["name"], "system": system,
                         "title": NAMES.get(system, system)})

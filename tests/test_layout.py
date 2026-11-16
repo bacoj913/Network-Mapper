@@ -587,7 +587,7 @@ class HideUnresolvedTest(unittest.TestCase):
 
 @unittest.skipUnless(HAVE_QT, "PySide6 not installed")
 class ViewMenuTest(unittest.TestCase):
-    """The View pop-up menu: Audio View, PA View and Comms View."""
+    """The View pop-up menu: Network View, PA View and Comms View."""
 
     def test_views(self):
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -604,14 +604,14 @@ class ViewMenuTest(unittest.TestCase):
             amp.update(name="FS-II BASE", manufacturer="Clear-Com")
             win.set_model(model)
             self.assertEqual([win.view_box.itemText(i) for i in range(win.view_box.count())],
-                             ["Audio View", "PA View", "Comms View"])
+                             ["Network View", "PA View", "Comms View"])
             everything = len(win.view.map.rows)
             win.set_view("comms")
             # (the demo's own intercoms too: FS-II-BASE and OMNEO-ODIN)
             self.assertEqual(sorted(win.view.map.rows),
                              [amp["id"], "dev-fs-ii-base", "dev-omneo-odin", "self"])
             self.assertFalse(win.act_pa.isChecked())
-            win.act_pa.trigger()  # (Ctrl+Shift+P: PA View, then back to Audio View)
+            win.act_pa.trigger()  # (Ctrl+Shift+P: PA View, then back to Network View)
             self.assertEqual((win.view_mode, win.view_box.currentText()), ("pa", "PA View"))
             win.act_pa.trigger()
             self.assertEqual(win.view_mode, "audio")

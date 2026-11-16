@@ -238,7 +238,7 @@ COLUMN_CAPS = {"Status": 120, "Type": 120}
 STATE_VERSION = 2  # of the saved window layout
 # Built-in workspaces: the panels shown, and the page.
 # The views: the toolbar's View pop-up menu and the View menu (key: title, tooltip).
-VIEWS = {"audio": ("Audio View", "The ordinary map: every device on its switch port"),
+VIEWS = {"audio": ("Network View", "The ordinary map: every device on its switch port"),
          "pa": ("PA View", "The map laid out as a PA seen from FOH, in the color code"),
          "comms": ("Comms View", "Intercom devices: Clear-Com / HME, RTS / Telex, Riedel, "
                    "Green-GO, Pliant")}
@@ -718,7 +718,7 @@ class MainWindow(QMainWindow):
         self.act_pa = a("PA View", lambda on: self.set_view("pa" if on else "audio"),
                         "Ctrl+Shift+P", checkable=True,
                         checked=self.settings.value("pa_view", False, type=bool))
-        # The view: Audio View (the ordinary map), PA View or Comms View (intercom devices).
+        # The view: Network View (the ordinary map), PA View or Comms View (intercom devices).
         self.view_mode = self.settings.value("view_mode", "") or \
             ("pa" if self.act_pa.isChecked() else "audio")
         if self.view_mode not in VIEWS:
@@ -974,9 +974,9 @@ class MainWindow(QMainWindow):
         m.addAction(self.act_audio)  # (ISP / WAN is in Settings → Map)
         m.addAction(self.act_unresolved)
         m.addAction(self.act_addresses)
-        for act in self.view_actions.values():  # Audio View, PA View, Comms View: one at a time
+        for act in self.view_actions.values():  # Network View, PA View, Comms View: one at a time
             m.addAction(act)
-        self.addAction(self.act_pa)  # (its shortcut switches between PA View and Audio View)
+        self.addAction(self.act_pa)  # (its shortcut switches between PA View and Network View)
         m.addAction(self.act_use_profile)
         overlays = m.addMenu("Map Overlays")
         for act in (self.act_ports, self.act_vlans, self.act_traffic, self.act_load, self.act_ping,
@@ -1491,6 +1491,7 @@ class MainWindow(QMainWindow):
             options["cable_test"] = "off"  # it writes to the switches (Settings → Beta)
         # Milan devices' link delay (Beta's cable lengths): never requested with Beta off.
         options["link_delay"] = bool(self.prefs.get("beta"))
+        options["comms"] = self._comms_on(options)
         # Settings → Scan: only a rescan the user asks for removes devices that do not answer.
         options["prune_missing"] = bool(forced and options.get("prune_missing"))
         if not options.get("demo"):
@@ -2829,6 +2830,12 @@ class MainWindow(QMainWindow):
         except OSError as err:
             QMessageBox.warning(self, APP_NAME, "Could not save %s:\n%s" % (path, err))
 
+    def _comms_on(self, options):
+        """Whether intercom systems are read: Settings → Beta → Intercom Systems, with Beta on
+        (and always on the intercom demo, --demo comms, which exists to show them)."""
+        return bool(options.get("demo") == "comms" or
+                    (self.prefs.get("beta") and options.get("comms")))
+
     def show_switch(self, switch_id, port=None):
         """The Config page, on this switch's ports and VLANs (and on one port, selected in
         the table and on the front panel view)."""
@@ -4061,6 +4068,7 @@ class MainWindow(QMainWindow):
         if not self.prefs.get("beta"):
             chosen["cable_test"] = "off"  # it writes to the switches
         chosen["link_delay"] = bool(self.prefs.get("beta"))  # (see rescan)
+        chosen["comms"] = self._comms_on(chosen)
         if all(self.options.get(k) == v for k, v in chosen.items()):
             return  # no scan setting changed: no need to scan again
         self.card_chosen = True  # (Settings → Scan shows the network card)
@@ -4418,7 +4426,7 @@ class MainWindow(QMainWindow):
         self.settings.setValue("workspace", name)
 
     def set_view(self, key):
-        """Show the map as Audio View (the ordinary map), PA View or Comms View."""
+        """Show the map as Network View (the ordinary map), PA View or Comms View."""
         self.view_mode = key if key in VIEWS else "audio"
         self.settings.setValue("view_mode", self.view_mode)
         self._show_view()

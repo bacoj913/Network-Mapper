@@ -9,6 +9,7 @@ from PySide6.QtWidgets import (QComboBox, QDialog, QDialogButtonBox, QFormLayout
 
 from .. import offline
 from ..layout import natural_key
+from .widgets import number_box
 
 # Common devices, to fill in the maker, model, protocol and channel counts (all editable).
 # (name, maker, model, protocol, transmit, receive)
@@ -64,6 +65,7 @@ class AddDeviceDialog(QDialog):
         self.tx, self.rx = QSpinBox(), QSpinBox()
         for box in (self.tx, self.rx):
             box.setRange(0, 512)
+            number_box(box, 110)
         self.tx.setValue(2)
         self.rx.setValue(2)
         self.switch = QComboBox()
@@ -75,6 +77,7 @@ class AddDeviceDialog(QDialog):
         self.port = QSpinBox()
         self.port.setRange(1, 128)
         self.port.setSpecialValueText("—")
+        number_box(self.port, 110)
         self.switch.currentIndexChanged.connect(self._switch)
         form = QFormLayout()
         form.addRow("Device", self.preset)

@@ -127,6 +127,16 @@ class Blinker(QObject):
         return cls._one
 
 
+def number_box(box, width=None):
+    """A spin box styled like the text fields: the theme's padding does not reach the text
+    inside a spin box, so its margin is set here; `width` keeps a number from spanning a page.
+    Returns the box."""
+    box.lineEdit().setTextMargins(5, 0, 0, 0)
+    if width:
+        box.setFixedWidth(width)
+    return box
+
+
 def empty_model(model):
     """Empty a QStandardItemModel safely. Its clear() deletes the items in C++ without
     PySide's knowledge: the Python wrappers of the items outlive them, and a later object at the
