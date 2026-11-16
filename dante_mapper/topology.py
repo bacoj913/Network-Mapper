@@ -1331,8 +1331,16 @@ def build(raw):
         device = by_mac.get(leader.get("mac")) or by_ip.get(leader.get("ip"))
         if device:
             leader["device"] = device["id"]
-            device["clock"] = {"role": "leader", "version": leader["version"],
-                               "domain": leader["domain"], "boundary": leader.get("boundary")}
+            # A clock that names another clock as its grandmaster passes on that clock's time:
+            # it follows it (a boundary clock, or a device relaying the time to its own side).
+            gm = leader.get("grandmaster")
+            relays = bool(gm and leader.get("mac") and gm.lower() != leader["mac"].lower()
+                          and not leader.get("boundary"))
+            device["clock"] = {"role": "follower" if relays else "leader",
+                               "version": leader["version"], "domain": leader["domain"],
+                               "boundary": leader.get("boundary")}
+            if relays:
+                device["clock"]["relays"] = gm
     for mac, info in (clock.get("followers") or {}).items():
         device = by_mac.get(mac) or by_ip.get(info.get("ip"))
         if device and not device["clock"]:

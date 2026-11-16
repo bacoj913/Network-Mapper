@@ -526,6 +526,17 @@ class ClockLeadersTest(unittest.TestCase):
     def test_two_grandmasters(self):
         self.assertEqual(len(self.leaders_issue("00:1d:c1:99:00:99")), 1)
 
+    def test_relay_is_a_follower(self):
+        """A device that passes on another clock's time is not marked leader."""
+        raw = demo.raw()
+        leader = raw["clock"]["leaders"][0]
+        device = next(d for d in topology.build(raw)["devices"]
+                      if (d.get("clock") or {}).get("role") == "leader")
+        leader["grandmaster"], leader["grandmaster_identity"] = "00:19:7c:14:77:17", None
+        after = next(d for d in topology.build(raw)["devices"] if d["id"] == device["id"])
+        self.assertEqual((after["clock"]["role"], after["clock"]["relays"]),
+                         ("follower", "00:19:7c:14:77:17"))
+
 
 class MacSuffixTest(unittest.TestCase):
     """A device named with the end of its MAC ("Riedel-NSA-002A-14-4A-13", found over mDNS at
