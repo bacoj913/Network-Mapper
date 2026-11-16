@@ -55,7 +55,108 @@ def ccm_get(answers):
     return get
 
 
+# An Arcadia: every path needs the token of a login; roles as rolesets and keysets.
+ARCADIA = {
+    "/api/1/devices/1": {"device_label": "ARCADIA-1", "versionSW": "4.2.83",
+                         "device_liveStatus": {"state": "Connected"}, "uptime": 50},
+    "/api/2/rolesets": [{"id": 7, "gid": "g-foh", "label": "FOH", "sessions": {
+        "a": {"data": {"type": "HRM-4X", "settings": {"defaultRole": 70}}},
+        "b": {"data": {"type": "FSII-BP", "settings": {"defaultRole": 71}}}}},
+        {"id": 8, "gid": "g-stage", "label": "Stage", "keysets": [{"id": 80}]}],
+    "/api/2/keysets": [
+        {"id": 70, "type": "HRM-4X", "settings": {"speakerLevel": -10, "keysets": [
+            {"keysetIndex": 1, "entities": [{"res": "/api/1/connections/3"}]}]}},
+        {"id": 71, "type": "FSII-BP", "settings": {"keysets": [
+            {"keysetIndex": 1, "entities": [{"res": "/api/1/connections/3"}]}]}},
+        {"id": 80, "type": "HBP-2X", "settings": {"sidetone": True, "keysets": []}}],
+    "/api/1/devices/endpoints": [
+        {"id": 31, "label": "HRM-FOH", "type": "HRM-4X",
+         "liveStatus": {"status": "online", "association": {"dpId": 7}}},
+        {"id": 32, "label": "HBP-01", "type": "HBP-2X",
+         "liveStatus": {"status": "online", "rolesetAssociation": "g-stage", "rssi": -50}},
+        {"id": 33, "label": "ANT-1", "type": "FSII-TCVR", "isGateway": True,
+         "liveStatus": {"status": "online"}}],
+    "/api/1/connections": [{"id": 3, "label": "Production", "type": "partyline"}],
+    "/api/1/connections/liveStatus": [],
+    "/api/1/devices/interfaces/ports": [
+        {"port_id": 1, "port_label": "2W A", "audioInterfaceType_shortName": "2W",
+         "port_connections": {"3": {"connectionState": 1}}, "liveStatus": {"online": True}}],
+}
+
+
+def arcadia(password="secret"):
+    """(get, log_in, logins seen) for a stand-in Arcadia whose login is admin / `password`."""
+    seen = []
+
+    def log_in(ip, user, given, timeout):
+        seen.append((user, given))
+        if (user, given) != ("admin", password):
+            raise ccm.CcmError("login refused", 401)
+        return "TOKEN"
+
+    def get(ip, path, timeout, token=None):
+        if token != "TOKEN":
+            raise ccm.CcmError("%s: Unauthorized" % path, 401)
+        if path not in ARCADIA:
+            raise ccm.CcmError("%s: HTTP Error 404" % path, 404)
+        return ARCADIA[path]
+    return get, log_in, seen
+
+
 class CcmTest(unittest.TestCase):
+    def tearDown(self):
+        ccm._TOKENS.clear()
+
+    def test_login(self):
+        """A station that asks for a login: logged in to, then read where Arcadia keeps it."""
+        get, log_in, seen = arcadia()
+        out = ccm.read("10.0.0.9", get=get, log_in=log_in, credentials=("admin", "secret"))
+        self.assertEqual(seen, [("admin", "secret")])
+        self.assertEqual((out["label"], out["firmware"], out["state"]),
+                         ("ARCADIA-1", "4.2.83", "Connected"))
+        foh, stage = out["roles"]
+        self.assertEqual((foh["label"], foh["type"], stage["type"]),
+                         ("FOH", "HRM-4X, FSII-BP", "HBP-2X"))
+        self.assertEqual(comms.key_text(foh["keys"][0]),
+                         "Key 1: Production (Device Type: HRM-4X)")
+        self.assertEqual(foh["settings"], [["HRM-4X: Speaker Level", "-10"]])
+        self.assertEqual(stage["settings"], [["Sidetone", "On"]])
+        station, = out["stations"]
+        pack, = out["beltpacks"]
+        self.assertEqual((station["role"], pack["role"], pack["rssi"]), ("FOH", "Stage", -50))
+        self.assertEqual(out["transceivers"][0]["label"], "ANT-1")
+        self.assertEqual(out["ports"][0]["channels"], ["Production"])
+        self.assertEqual(out["errors"], [])
+        # The next reading uses the same token: no new login.
+        ccm.read("10.0.0.9", get=get, log_in=log_in, credentials=("admin", "secret"))
+        self.assertEqual(len(seen), 1)
+
+    def test_login_refused(self):
+        get, log_in, seen = arcadia()
+        with self.assertRaises(ccm.CcmError):
+            ccm.read("10.0.0.9", get=get, log_in=log_in)  # (the factory login: refused)
+        self.assertEqual(seen, [ccm.DEFAULT_LOGIN])
+
+    def test_login_from_device_logins(self):
+        """comms.read_one takes the station's login from Settings → Device Logins."""
+        get, log_in, seen = arcadia()
+        saved = ccm._get, ccm.login
+        ccm._get, ccm.login = get, log_in
+        try:
+            out = comms.read_one("10.0.0.9", "ccm", {}, logins=[
+                {"device": "ARCADIA-1", "ip": "10.0.0.9", "kind": "ccm", "user": "admin",
+                 "password": "secret"}])
+        finally:
+            ccm._get, ccm.login = saved
+        self.assertEqual((out.get("error"), out["label"]), (None, "ARCADIA-1"))
+
+    def test_company_profile_login(self):
+        """A company profile can hold a CCM station's login."""
+        from dante_mapper import company
+        login = {"device": "ARCADIA-1", "kind": "ccm", "user": "admin", "password": "x"}
+        self.assertEqual(company.check({"logins": [login]}), [])
+        self.assertTrue(company.check({"logins": [dict(login, kind="other")]}))
+
     def test_read(self):
         out = ccm.read("10.0.0.1", get=ccm_get(CCM))
         self.assertEqual((out["label"], out["firmware"]), ("BASE", "4.2"))

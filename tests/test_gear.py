@@ -595,6 +595,15 @@ Ethernet adapter Office:
                                          "ips": ["10.248.0.2"], "macs": ["94:83:c4:81:30:42"]}),
                          "Router")
 
+    def test_luminex_gigacore_is_a_switch(self):
+        for name in ("GigaCore 16Xt", "GIGACORE26i-1A2B", "GC-10", "Luminex Araneo"):
+            self.assertEqual(roles.classify({"name": name, "manufacturer": "Luminex"}),
+                             "Switch", name)
+        self.assertEqual(roles.classify({"name": "gc", "model": "", "web": {
+            "web_title": "Luminex GigaCore 30i"}}), "Switch")
+        # A LumiNode is a DMX node, not a switch.
+        self.assertIsNone(roles.classify({"name": "LumiNode 12", "manufacturer": "Luminex"}))
+
 
 class MilanAddressTest(unittest.TestCase):
     """A Milan / AVB device (found over AVDECC, which carries no address) gets its address from

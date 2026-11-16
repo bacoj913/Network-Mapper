@@ -6,6 +6,7 @@ A company profile is one file that sets up Network Mapper for a company's staff:
   [naming-profiles.md](naming-profiles.md)),
 - the **switch logins**: SNMP read and write communities, the SNMPv3 user, switches to read,
 - **logins for particular devices**: Powersoft amplifiers, SNMPv2c and SNMPv3 switches,
+  Clear-Com CCM stations (Arcadia, FreeSpeak Edge),
 - the default **Powersoft login**,
 - the company's **PA View** settings (colors, zones, PA View options).
 
@@ -109,7 +110,7 @@ complete, made-up example:
 | `switches.snmp_v3` | `user`; `auth`: MD5, SHA, SHA-224, SHA-256, SHA-384 or SHA-512 (or none); `auth_password`; `priv`: DES or AES-128 (or none); `priv_password` (empty: the auth password) |
 | `switches.switches` | Switches to read that are not found automatically: `IP` or `IP@community` |
 | `switches.cli_logins` | Logins for a switch's command line (SSH / Telnet), for switches that do not answer SNMP: a list of `{"user", "password"}`, tried in order after the user's own switch login and before the factory login (admin, no password). The standard device logins in `standards.device_logins.logins` (`{"user", "password"}`) are tried after these |
-| `logins` | `device` (name or IP address), `kind` (`powersoft`, `snmp`, `snmpv3`), `user`, `password`, and for `snmpv3` `priv_password`. An SNMPv3 login uses the protocols of `switches.snmp_v3` (SHA and AES-128 if none) |
+| `logins` | `device` (name or IP address), `kind` (`powersoft`, `snmp`, `snmpv3`, `ccm`), `user`, `password`, and for `snmpv3` `priv_password`. An SNMPv3 login uses the protocols of `switches.snmp_v3` (SHA and AES-128 if none) |
 | `powersoft` | The default Powersoft amplifier login: `user`, `password` |
 | `vlans` | Labels for VLAN numbers: `{"4000": "Management", "10": "Dante Primary"}`, or objects with a color and usage note: `{"1301": {"label": "Program", "color": "#8B5A2B", "usage": "Main protocol of the gig"}}`. Colors and usage in `standards.vlans` (`vlan`, `label`, `color`, `usage`) are used too. A user's own entries (Settings → Switches → VLANs) come first |
 | `color_code` | PA View settings, as written by Settings → PA View → Export… |

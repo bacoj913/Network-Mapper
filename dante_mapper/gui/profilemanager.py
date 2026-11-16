@@ -358,8 +358,10 @@ class ManagerWindow(QMainWindow):
         self.logins.insertRow(row)
         self.logins.setItem(row, 0, QTableWidgetItem(login.get("device") or ""))
         kind = QComboBox()
+        # (The kinds a profile holds: a switch's command line logins have their own table.)
         for key, (text, _, _) in logins_module.KINDS.items():
-            kind.addItem(text, key)
+            if key in company.LOGIN_KINDS:
+                kind.addItem(text, key)
         kind.setCurrentIndex(max(0, kind.findData(login.get("kind") or "snmpv3")))
         self.logins.setCellWidget(row, 1, kind)
         self.logins.setItem(row, 2, QTableWidgetItem(login.get("user") or ""))

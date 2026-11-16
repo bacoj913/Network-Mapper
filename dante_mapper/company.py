@@ -22,7 +22,7 @@ import json
 from . import colorcode
 
 FORMAT = 1
-LOGIN_KINDS = ("powersoft", "snmp", "snmpv3")
+LOGIN_KINDS = ("powersoft", "snmp", "snmpv3", "ccm")
 SNMP_V3_KEYS = ("user", "auth", "auth_password", "priv", "priv_password")
 
 

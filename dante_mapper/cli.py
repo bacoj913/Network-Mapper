@@ -645,7 +645,7 @@ class State:
             return {}
         servers = comms.rrcs_servers(getattr(self.args, "rrcs", ""))
         found = comms.read_all(model, raw, servers, getattr(self.args, "greengo_port", 8000),
-                               read=read)
+                               read=read, logins=getattr(self.args, "logins", None))
         if raw is not self.raw or self.scanning:
             return found  # a new scan started meanwhile: its own reading follows
         raw["comms"] = found
@@ -680,7 +680,8 @@ class State:
                 getattr(self.args, "no_comms", False):
             return []
         read = read or (lambda ip, system: comms.read_one(
-            ip, system, raw, getattr(self.args, "greengo_port", 8000), timeout=2.0))
+            ip, system, raw, getattr(self.args, "greengo_port", 8000), timeout=2.0,
+            logins=getattr(self.args, "logins", None)))
         names = {ip: d["name"] for d in (self.model or {}).get("devices", [])
                  for ip in d.get("ips") or []}
         ids = {ip: d["id"] for d in (self.model or {}).get("devices", [])

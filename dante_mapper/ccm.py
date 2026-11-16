@@ -1,8 +1,10 @@
 """Clear-Com stations configured with the Core Configuration Manager (CCM), the web page
 of a FreeSpeak II base (FSII-BASE-II), and of HelixNet, LQ and Arcadia stations.
 
-The CCM page reads the station over HTTP on port 80, as JSON under /api/1/. No login is asked:
-anyone who can reach the station can also change it, so this module only reads.
+The CCM page reads the station over HTTP on port 80, as JSON under /api/1/. A FreeSpeak II
+base asks no login: anyone who can reach it can also change it. An Arcadia or FreeSpeak Edge
+(and newer firmware) asks for one: POST /auth/local/login gives a token (JWT), sent as
+"Authorization: Bearer". This module only reads.
 
     /api/1/devices/<id>/liveStatus          the station: label, firmware, state, uptime
     /api/1/devices/<id>/endpoints           beltpacks, transceivers and stations (remote and
@@ -26,18 +28,58 @@ NO_ROLE = 65535  # a beltpack's live role while it is offline
 INTERFACES = range(5)  # the station's port interfaces (hardware index 0 to 4)
 
 
+# The login a station has as it leaves the factory, tried when Settings → Device Logins has
+# none for it.
+DEFAULT_LOGIN = ("admin", "admin")
+_TOKENS = {}  # {ip: the token of the last login}: kept between readings
+
+
 class CcmError(Exception):
-    """The station did not answer, or its answer was not CCM's."""
+    """The station did not answer, or its answer was not CCM's. `status`: the HTTP status
+    (401 or 403: it asks for a login), or None."""
+
+    def __init__(self, text, status=None):
+        super().__init__(text)
+        self.status = status
 
 
-def _get(ip, path, timeout):
-    """GET a CCM path and parse its JSON."""
-    url = "http://%s%s" % (ip, path)
+def _request(ip, path, timeout, token=None, body=None):
+    """GET a CCM path (POST `body` as JSON) and parse its JSON; with `token`, logged in."""
+    headers = {"Authorization": "Bearer " + token} if token else {}
+    data = None
+    if body is not None:
+        data = json.dumps(body).encode()
+        headers["Content-Type"] = "application/json"
+    req = urllib.request.Request("http://%s%s" % (ip, path), data=data, headers=headers)
     try:
-        with urllib.request.urlopen(url, timeout=timeout) as reply:
+        with urllib.request.urlopen(req, timeout=timeout) as reply:
             return json.loads(reply.read().decode("utf-8", "replace") or "null")
+    except urllib.error.HTTPError as err:
+        raise CcmError("%s: %s" % (path, err.reason), err.code) from err
     except (urllib.error.URLError, OSError, ValueError) as err:
         raise CcmError("%s: %s" % (path, getattr(err, "reason", err))) from err
+
+
+def _get(ip, path, timeout, token=None):
+    """GET a CCM path and parse its JSON."""
+    return _request(ip, path, timeout, token)
+
+
+def login(ip, user, password, timeout=3.0):
+    """Log in to a station that asks for it (Arcadia, FreeSpeak Edge, newer firmware): its
+    token. Raises CcmError if the login is refused."""
+    try:
+        answer = _request(ip, "/auth/local/login", timeout,
+                          body={"logemail": user, "logpassword": password})
+    except CcmError as err:
+        if err.status in (400, 401, 403):
+            raise CcmError("login refused: set the station's user and password in Settings "
+                           "→ Device Logins (Clear-Com CCM)", err.status) from err
+        raise
+    token = (answer or {}).get("jwt") if isinstance(answer, dict) else None
+    if not token:
+        raise CcmError("login: no token in the station's answer")
+    return token
 
 
 def probe(ip, device_id=1, timeout=2.0, get=None):
@@ -52,12 +94,51 @@ def probe(ip, device_id=1, timeout=2.0, get=None):
     return None
 
 
-def read(ip, device_id=1, timeout=3.0, get=None):
+def read(ip, device_id=1, timeout=3.0, get=None, credentials=None, log_in=None):
     """Read a station: {"system": "ccm", "label", "firmware", "state", "uptime", "beltpacks",
     "transceivers", "stations", "roles", "channels", "ports", "gpio", "errors"}. Raises
-    CcmError if the station does not answer at all. `get(ip, path, timeout)`: for tests."""
+    CcmError if the station does not answer at all, or refuses the login.
+
+    A FreeSpeak II base answers without a login. A station that asks for one (Arcadia,
+    FreeSpeak Edge, newer firmware) is logged in to with `credentials` ((user, password),
+    else DEFAULT_LOGIN), and read where those stations have their data: the device at
+    /api/1/devices/<id>, every endpoint at /api/1/devices/endpoints, the roles as rolesets
+    and keysets (/api/2/), the ports at /api/1/devices/interfaces/ports.
+    `get(ip, path, timeout[, token])`, `log_in(ip, user, password, timeout)`: for tests."""
     get = get or _get
-    status = get(ip, "/api/1/devices/%d/liveStatus" % device_id, timeout)
+    log_in = log_in or login
+    token = _TOKENS.get(ip)
+
+    def fetch(path):
+        return get(ip, path, timeout, token) if token else get(ip, path, timeout)
+
+    def sign_in():
+        nonlocal token
+        token = log_in(ip, *(credentials or DEFAULT_LOGIN), timeout)
+        _TOKENS[ip] = token
+
+    status = None
+    if not token:  # (with a token from an earlier reading: a station that asks for a login)
+        try:
+            status = fetch("/api/1/devices/%d/liveStatus" % device_id)
+        except CcmError as err:
+            if err.status not in (401, 403):
+                raise
+            sign_in()
+    signed_in = bool(token)
+    if signed_in:
+        try:
+            device = fetch("/api/1/devices/%d" % device_id)
+        except CcmError as err:
+            if err.status not in (401, 403):
+                raise
+            sign_in()  # (the token has expired)
+            device = fetch("/api/1/devices/%d" % device_id)
+        device = device if isinstance(device, dict) else {}
+        status = {"label": device.get("device_label") or device.get("label"),
+                  "version": device.get("versionSW") or device.get("device_versionSW"),
+                  "state": (device.get("device_liveStatus") or {}).get("state"),
+                  "uptime": device.get("uptime")}
     if not isinstance(status, dict):
         raise CcmError("not a CCM station")
     out = {"system": "ccm", "label": status.get("label"), "firmware": status.get("version"),
@@ -67,17 +148,24 @@ def read(ip, device_id=1, timeout=3.0, get=None):
 
     def part(path, default):
         try:
-            value = get(ip, path, timeout)
+            value = fetch(path)
             return value if value is not None else default
         except CcmError as err:
             out["errors"].append(str(err))
             return default
 
-    roles = part("/api/1/roles", [])
-    role_names = {r.get("id"): r.get("label") for r in _list(roles)}
-    out["roles"] = [parse_role(r) for r in _list(roles)]
-    for e in _list(part("/api/1/devices/%d/endpoints" % device_id, [])):
-        out_entry = parse_endpoint(e, role_names)
+    if signed_in:
+        roles = parse_rolesets(_list(part("/api/2/rolesets", [])),
+                               _list(part("/api/2/keysets", [])))
+        endpoints = part("/api/1/devices/endpoints", [])
+    else:
+        roles = [parse_role(r) for r in _list(part("/api/1/roles", []))]
+        endpoints = part("/api/1/devices/%d/endpoints" % device_id, [])
+    out["roles"] = roles
+    role_names = {r["id"]: r["label"] for r in roles}
+    role_gids = {r["gid"]: r["label"] for r in roles if r.get("gid")}
+    for e in _list(endpoints):
+        out_entry = parse_endpoint(e, role_names, role_gids)
         out[{"beltpack": "beltpacks", "transceiver": "transceivers"}.get(
             out_entry["kind"], "stations")].append(out_entry)
     channels = {c.get("id"): {"id": c.get("id"), "label": c.get("label"),
@@ -101,14 +189,18 @@ def read(ip, device_id=1, timeout=3.0, get=None):
     for r in out["roles"]:
         for k in r["keys"]:
             k["channel_names"] = [names.get(i) or str(i) for i in k["channels"]]
-    for hw in INTERFACES:
+    if signed_in:
+        out["ports"] = [parse_port(p, names)
+                        for p in _list(part("/api/1/devices/interfaces/ports", []))]
+    for hw in INTERFACES if not signed_in else ():
         for p in _list(part("/api/1/devices/%d/interfaces/%d/ports" % (device_id, hw), [])):
             out["ports"].append(parse_port(p, names))
     out["gpio"] = [{"label": g.get("label"), "kind": "GPO" if g.get("type") == 1 else "GPI",
                     "on": (g.get("liveStatus") or {}).get("status")}
                    for g in _list(part("/api/1/devices/%d/gpio" % device_id, []))]
-    # The interfaces a station does not have answer 404: not an error worth showing.
-    out["errors"] = [e for e in out["errors"] if "/interfaces/" not in e]
+    # The interfaces and GPIO a station does not have answer 404: not errors worth showing.
+    out["errors"] = [e for e in out["errors"] if "/interfaces/" not in e and
+                     not ("/gpio" in e and "404" in e)]
     for t in out["transceivers"]:
         t["beltpacks"] = sum(1 for b in out["beltpacks"]
                              if b["online"] and b.get("antenna") == t.get("index"))
@@ -135,14 +227,14 @@ def _role_keys(role):
         if not isinstance(k, dict):
             continue
         ids = []
-        for c in k.get("connections") or []:
+        for c in (k.get("connections") or []) + (k.get("entities") or []):
             tail = str((c or {}).get("res") or "").rstrip("/").rpartition("/")[2]
             if tail.isdigit():
                 ids.append(int(tail))
         keys.append({"key": k.get("keysetIndex"), "channels": ids,
                      "reply": bool(k.get("isReplyKey")),
                      "options": _settings(k, skip=("keysetIndex", "isReplyKey",
-                                                   "connections"))})
+                                                   "connections", "entities"))})
     return keys
 
 
@@ -174,6 +266,37 @@ def _settings(values, skip=(), prefix=""):
     return out
 
 
+def parse_rolesets(rolesets, keysets):
+    """The roles of a station that holds them as rolesets (Arcadia): each roleset names a
+    keyset per device type (FreeSpeak beltpack, HelixNet beltpack, remote station, ...), and
+    the keysets hold the keys and settings. As parse_role gives them, with "gid"; a role with
+    keysets for several device types names the type on each key and setting."""
+    by_id = {k.get("id"): k for k in keysets}
+    roles = []
+    for rs in rolesets:
+        sessions = rs.get("sessions") or {}
+        sessions = sessions.values() if isinstance(sessions, dict) else sessions
+        refs = [(((x or {}).get("data") or {}).get("settings") or {}).get("defaultRole")
+                for x in sessions] + [(k or {}).get("id") for k in rs.get("keysets") or []]
+        found = [by_id[i] for i in dict.fromkeys(refs) if i in by_id]
+        many = len(found) > 1
+        keys, settings, types = [], [], []
+        for ks in found:
+            kind = ks.get("type") or ""
+            types.append(kind)
+            role = parse_role(ks)
+            for k in role["keys"]:
+                if many:
+                    k["options"].insert(0, ["Device Type", kind])
+                keys.append(k)
+            settings += [["%s: %s" % (kind, n) if many else n, v] for n, v in role["settings"]]
+        roles.append({"id": rs.get("id"), "gid": rs.get("gid"),
+                      "label": rs.get("label") or rs.get("name") or "Role %s" % rs.get("id"),
+                      "type": ", ".join(t for t in types if t), "keys": keys,
+                      "settings": settings})
+    return roles
+
+
 def parse_role(r):
     """A role from the roles list: {"id", "label", "type", "keys", "settings"}; settings are
     the role's settings other than its keys, [[name, value]]."""
@@ -182,7 +305,7 @@ def parse_role(r):
             "settings": _settings(r.get("settings"), skip=("keysets",))}
 
 
-def parse_endpoint(e, role_names=None):
+def parse_endpoint(e, role_names=None, role_gids=None):
     """A beltpack or transceiver from the endpoints list: {"kind", "id", "label", "type",
     "online", "firmware", ...}; a beltpack adds role, antenna, slot, battery (percent),
     time_left ("5 h 20 min"), rssi, link (link quality), frame_errors and talking (the keys
@@ -190,7 +313,8 @@ def parse_endpoint(e, role_names=None):
     live = e.get("liveStatus") or {}
     kind_text = str(e.get("type") or "")
     upper = kind_text.upper()
-    kind = "beltpack" if "BP" in upper or "BELT" in upper else \
+    kind = "transceiver" if e.get("isGateway") is True else \
+        "beltpack" if "BP" in upper or "BELT" in upper else \
         "transceiver" if "ANT" in upper or "TCVR" in upper or "TRANSCEIVER" in upper else "other"
     status = str(live.get("status") or "").lower()
     entry = {"kind": kind, "id": e.get("id"), "label": e.get("label"), "type": kind_text,
@@ -199,10 +323,18 @@ def parse_endpoint(e, role_names=None):
     if kind == "transceiver":
         entry["index"] = e.get("antennaIndex", live.get("antennaIndex", e.get("id")))
         return entry
+    # Arcadia: the roleset the endpoint is associated with (by id, or by gid on 4.2.83).
+    online = status == "online"
+    gid = (live.get("rolesetAssociation") if online else None) or \
+        (e.get("settings") or {}).get("rolesetAssociation") or live.get("rolesetAssociation")
+    assoc = (live.get("association") or {}).get("dpId")
+    if assoc is None:
+        assoc = (e.get("association") or {}).get("dpId")
     role = live.get("role")
     if role in (None, NO_ROLE):
         role = (e.get("role") or {}).get("id")
-    entry["role"] = (role_names or {}).get(role) or (e.get("role") or {}).get("label")
+    entry["role"] = (role_gids or {}).get(gid) or (role_names or {}).get(assoc) or \
+        (role_names or {}).get(role) or (e.get("role") or {}).get("label")
     if kind == "other":  # a station: HelixNet remote or speaker station, a panel, ...
         entry["kind"] = "station"
         return entry
@@ -213,7 +345,7 @@ def parse_endpoint(e, role_names=None):
     left = live.get("longevity") or {}
     entry["time_left"] = ("%d h %02d min" % (left.get("hours") or 0, left.get("minutes") or 0)
                           if left else None)
-    entry["rssi"] = live.get("RSSI")
+    entry["rssi"] = live.get("RSSI", live.get("rssi"))
     entry["link"] = live.get("linkQuality")
     entry["frame_errors"] = live.get("frameErrorRate")
     entry["talking"] = [k.get("keysetIndex") for k in live.get("keyState") or []
