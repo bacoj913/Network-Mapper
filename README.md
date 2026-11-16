@@ -515,7 +515,7 @@ only. The intercom demo (`--demo comms`) always shows them.
 
 | System | Read with | Config sections |
 |---|---|---|
-| Clear-Com FreeSpeak II base, HelixNet, LQ, Arcadia | CCM, the station's web page interface (HTTP, port 80) | **Beltpacks** (role, transceiver, battery, time left, link, RSSI, talking), **Stations** (remote stations, speaker stations, panels: role, state), **Transceivers**, **Channels** (members, talking, call), **Roles** (the beltpacks and stations that have each role, its keys), **Role Settings** (each key's channels and settings, and the role's other settings), **Ports** (2-wire, 4-wire, station, program, GPI / GPO) |
+| Clear-Com FreeSpeak II base, HelixNet, LQ, Arcadia, FreeSpeak Edge | CCM, the station's web page interface (HTTP, port 80); Arcadia and FreeSpeak Edge with a login | **Beltpacks** (role, transceiver, battery, time left, link, RSSI, talking), **Stations** (remote stations, speaker stations, panels: role, state), **Transceivers**, **Channels** (members, talking, call), **Roles** (the beltpacks and stations that have each role, its keys), **Role Settings** (each key's channels and settings, and the role's other settings), **Ports** (2-wire, 4-wire, station, program, GPI / GPO) |
 | Riedel Artist, and Bolero in integrated mode | RRCS, on the gateways in Settings → Beta → **RRCS Gateways** | **Ports** (panels, beltpacks, 2-wire, 4-wire: address, type, keys, state), **Conferences** |
 | Riedel Bolero, standalone | Bonjour (its web page), SAP (its AES67 streams) | **Antenna** (with a link to its web page), **Streams** |
 | RTS ODIN and other OMNEO devices, any AES70 device | AES70 (OCA), on the port it announces (`_oca._tcp`) | **Device**: manufacturer, model, firmware, serial number, state |
@@ -524,8 +524,11 @@ only. The intercom demo (`--demo comms`) always shows them.
 
 Notes:
 
-- The CCM interface has no login: anyone who can reach the station can change it. Keep the
-  station on the production network, away from guest networks.
+- A FreeSpeak II base's CCM interface has no login: anyone who can reach the station can
+  change it. Keep the station on the production network, away from guest networks.
+- An Arcadia or FreeSpeak Edge asks for a login. Add it in **Settings → Device Logins**: the
+  station's name or IP address, **Clear-Com CCM**, its user and password. Without one, the
+  factory login (admin / admin) is tried. A refused login is reported: "login refused".
 - Green-GO answers only with its OSC remote script loaded on the device, and this computer's
   address set as the script's `remoteIP`. The control port (8000 unless changed in the script)
   is set in Settings → Beta → **Green-GO OSC Port**. Wireless beltpacks and antennas (WBPX,
@@ -839,13 +842,13 @@ page for each area:
 at most, skipping addresses already in the ARP cache, paced at 100 packets per second per
 network so that small devices are not overrun); querying Powersoft amplifiers for their on or standby state; **Remove devices that do not answer on Rescan** (off by default: a Rescan pings the devices known only from this computer's ARP cache, which keeps unplugged devices for minutes, and removes those that do not answer); **Read Dante and AVB devices again every 30 s** (off by default) |
 | **Switches** | **Find switches and other network equipment automatically** (on by default), the **Read community** used to find them, **Additional switches** for any switch that is not found automatically, **VLANs** (a label, color and usage note for each VLAN number, such as 4000 Management; the label is shown on the Config page, Details and exports, the color on the Config page and as a tag on each device's row on the map; the company profile's VLANs are listed in gray), the **SNMPv3** user (authentication and privacy), and **SSH / Telnet**: read a switch that does not answer SNMP over its command line (on by default), **Also try Telnet** (off by default), and the switch **User** and **Password** |
-| **Device Logins** | The user and password for Powersoft amplifiers; logins for specific devices (by name or IP address): Powersoft, Switch (SNMPv2c), Switch (SNMPv3), Switch (SSH / Telnet) |
+| **Device Logins** | The user and password for Powersoft amplifiers; logins for specific devices (by name or IP address): Powersoft, Switch (SNMPv2c), Switch (SNMPv3), Switch (SSH / Telnet), Clear-Com CCM |
 | **Errors & Log** | Keeping devices that went offline in Errors; notes (blue) in the Errors list; the number of Log entries to keep |
 | **Beta** | Each beta feature, turned on individually (see [Beta features](#beta-features)) |
 
 - **Restore Defaults** restores the current page to its default settings.
-- **Device Logins** can hold an amplifier's own user and password, or a switch's own read and
-  write communities. They are stored on this computer and sent only to the device they belong
+- **Device Logins** can hold an amplifier's own user and password, a switch's own read and
+  write communities, or a Clear-Com station's CCM login. They are stored on this computer and sent only to the device they belong
   to. A switch's own login takes precedence over the passwords on the Switches and Beta pages.
 
 ---
