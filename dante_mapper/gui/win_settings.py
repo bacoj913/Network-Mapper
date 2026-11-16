@@ -67,7 +67,8 @@ class SettingsMixin:
                     "blink", "tooltip_delay",
                     "track_offline", "keep_log", "log_limit", "show_notes", "beta",
                     "beta_routing", "beta_device",
-                    "beta_bridge", "confirm_changes", "round_corners", "vlan_labels"):
+                    "beta_bridge", "confirm_changes", "round_corners", "vlan_labels",
+                    "port_tags"):
             self.settings.setValue("pref_" + key, p[key])
         app = QApplication.instance()
         L.set_card_width(p["card_width"])
@@ -95,6 +96,15 @@ class SettingsMixin:
             if not self.beta_on("bridge"):
                 self.bridge_window.close()
             self.bridge_window.set_network(self.model, self.beta_on("bridge"))
+        # Settings → Map → Rounded line corners, and Ports (TRUNK and LAG tags): also at
+        # startup.
+        radius = 8 if p["round_corners"] else 0
+        if self.view.map.corner_radius != radius or \
+                self.view.map.port_tags != bool(p.get("port_tags", True)):
+            self.view.map.corner_radius = radius
+            self.view.map.port_tags = bool(p.get("port_tags", True))
+            if self.model:
+                self._redraw()
         if initial:
             return
         # The settings that the menus also hold: set through their actions, so that the menus
@@ -121,12 +131,6 @@ class SettingsMixin:
             self._use_profile_toggled()
         if self.act_pa.isChecked() != bool(p["pa_view"]):
             self.set_view("pa" if p["pa_view"] else "audio")
-        # Settings → Map → Rounded line corners.
-        radius = 8 if p["round_corners"] else 0
-        if self.view.map.corner_radius != radius:
-            self.view.map.corner_radius = radius
-            if self.model:
-                self._redraw()
         if p["network_view"] in self.net_actions:
             self.net_actions[p["network_view"]].setChecked(True)
         if p["workspace"] != self.settings.value("workspace", "Default"):

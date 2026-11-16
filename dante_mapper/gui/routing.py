@@ -371,10 +371,11 @@ class TopHeader(QHeaderView):
         if font:
             painter.setFont(font)
         painter.setPen(self.palette().windowText().color())
-        # Rotate the text: from the section's bottom, reading upwards, centered horizontally.
-        painter.translate(rect.x() + rect.width() / 2 + 5, rect.bottom() - 6)
+        # Rotate the text: from the section's bottom, reading upwards, centered horizontally
+        # (once turned, the text's box spans the column's width either side of its center).
+        painter.translate(rect.x() + rect.width() / 2, rect.bottom() - 6)
         painter.rotate(-90)
-        painter.drawText(QRect(0, -rect.width(), rect.height() - 10, rect.width()),
+        painter.drawText(QRect(0, -(rect.width() // 2), rect.height() - 10, rect.width()),
                          Qt.AlignLeft | Qt.AlignVCenter,
                          painter.fontMetrics().elidedText(str(text or ""), Qt.ElideRight,
                                                           rect.height() - 12))

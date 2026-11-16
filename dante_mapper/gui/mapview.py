@@ -210,11 +210,13 @@ class HubItem(QGraphicsItem):
             p.setPen(c["leader"] if theme.contrast(c["leader"], under) >= 2 else ink)
             p.drawText(QRectF(hr.right() - 26, hr.y() + 4, 18, 18), Qt.AlignCenter, "★")
             width -= 18
-        if self.tags and self.show_vlan:  # its VLAN (and CTL), at the right, as on a row
+        # Its VLAN and CTL (Map Overlays → VLANs) and TRUNK or LAG, at the right, as on a row.
+        shown = [t for t in self.tags if self.show_vlan or t[0] in ("TRUNK", "LAG")]
+        if shown:
             tag_font = tags_.font()
             metrics = QFontMetrics(tag_font)
             right = hr.right() - 8 - (20 if self.gm else 0)
-            for text, color, filled in self.tags:
+            for text, color, filled in shown:
                 w = tags_.draw(p, right, hr.y() + 14, text, color, filled, tag_font,
                                metrics) + tags_.GAP
                 right -= w
@@ -313,6 +315,7 @@ class RowItem(QGraphicsItem):
         self.traffic = None  # (down, up) bit/s, from the device's side (Map Overlays)
         self.ping = None  # ("0.4 ms", None / "warning" / "error"): Map Overlays → Ping Times
         self.control = False  # on a control / management VLAN (its CTL tag)
+        self.port_mode = None  # "TRUNK" or "LAG": its switch port (Settings → Map)
         self.vlan_tag = None  # (VLAN number, color, label): a colored VLAN's own tag
         self.cable = None  # cable_text(...), when Cable Lengths is on
         # PA View: {"tape": [colors], "label", "hand", "spare_color"} (an
@@ -366,7 +369,9 @@ class RowItem(QGraphicsItem):
                        "○ Amplifier on" if u.get("standby") is False else
                        "○ Amplifier state unknown")
         meaning = {"NEW": "virtual, not on the network", "D": "Dante", "M": "Milan",
-                   "AVB": "AVB", "CTL": "on a control network"}
+                   "AVB": "AVB", "CTL": "on a control network",
+                   "TRUNK": "its switch port carries several VLANs (trunk)",
+                   "LAG": "its switch port is in a link aggregation group"}
         tags = ["%s: %s" % (tag, meaning[tag]) for tag, *_ in self.tags() if tag in meaning]
         if self.vlan_tag:
             vid, _, label = self.vlan_tag
@@ -425,6 +430,9 @@ class RowItem(QGraphicsItem):
             out.append(("CTL", c["muted"]))
         if self.vlan_tag and getattr(self, "show_vlan", True):  # its VLAN, in its color
             out.append((self.vlan_tag[0], QColor(self.vlan_tag[1]), True))
+        if self.port_mode:  # its switch port: a trunk or a LAG (as on the front panel)
+            out.append((self.port_mode, c["multicast"] if self.port_mode == "LAG" else
+                        c["info"]))
         return out
 
     def _blink(self, _on):
@@ -639,6 +647,15 @@ class RowItem(QGraphicsItem):
         p.drawText(box, Qt.AlignCenter, text)
 
 
+def port_mode_tag(attachment):
+    """"LAG" for a device on a LAG member port, "TRUNK" on a port that carries tagged VLANs,
+    else None (an access port, or not known)."""
+    a = attachment or {}
+    if a.get("lag"):
+        return "LAG"
+    return "TRUNK" if a.get("mode") == "trunk" else None
+
+
 def _device_id(row):
     """The id of the device a row shows (a copy's row, its original's)."""
     return row.device.get("copy_of", row.device["id"])
@@ -662,6 +679,7 @@ class MapScene(QGraphicsScene):
     gear_nodes = True
     # Settings → Map → Rounded line corners: the radius of each corner, 0 for square ones.
     corner_radius = 8
+    port_tags = True  # TRUNK and LAG tags on devices and routers (Settings → Map)
 
     def __init__(self):
         """An empty map."""
@@ -744,6 +762,10 @@ class MapScene(QGraphicsScene):
                     # (drawn from the right, as a row's: "4000 CTL", the VLAN first)
                     control = CONTROL_VLAN.search(vlan_names.get((a["switch"], str(vlan)), ""))
                     item.tags = ([("CTL", ink, False)] if control else []) + tag
+                mode = port_mode_tag(a)
+                if mode and self.port_tags:  # its port: TRUNK or LAG, left of its VLAN
+                    item.tags = item.tags + [(mode, colors["multicast"] if mode == "LAG" else
+                                              colors["info"], False)]
             self.addItem(item)
             self.hubs[hub.id] = item
             for d, port in hub.devices:
@@ -759,7 +781,8 @@ class MapScene(QGraphicsScene):
                     else None
                 if info and QColor(info.get("color") or "").isValid():
                     row.vlan_tag = (str(vlan), info["color"], info.get("label") or "")
-                if row.control or row.vlan_tag:  # its tags, explained in its tooltip
+                row.port_mode = port_mode_tag(attachment) if self.port_tags else None
+                if row.control or row.vlan_tag or row.port_mode:  # explained in its tooltip
                     row.setToolTip(row.full_tip())
                 self.addItem(row)
                 if d.get("copy_of"):

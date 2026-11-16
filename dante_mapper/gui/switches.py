@@ -221,6 +221,7 @@ class SwitchesPage(QWidget):
         top.addWidget(self.picker_label)
         self.picker = QComboBox()
         self.picker.setMinimumContentsLength(24)
+        self.picker.setPlaceholderText("Select a device")
         self.picker.currentIndexChanged.connect(self._picked)
         top.addWidget(self.picker)
         top.addSpacing(10)
@@ -234,8 +235,7 @@ class SwitchesPage(QWidget):
         self.other_names = []
         self.other_section = None
         self.settings_button = QPushButton("Device Settings…")
-        self.settings_button.clicked.connect(
-            lambda: self.settingsRequested.emit(self.picker.currentData() or ""))
+        self.settings_button.clicked.connect(self._settings_clicked)
         top.addWidget(self.settings_button)
         top.addSpacing(10)
         top.addStretch(1)
@@ -339,6 +339,12 @@ class SwitchesPage(QWidget):
             "Switches are read over SNMPv2c or SNMPv3 (Settings → Switches). Switches "
             "that cannot be read still appear on the map.")
         box.addWidget(self.empty, 1)
+        # Nothing selected yet: what to do.
+        self.choose = EmptyState(
+            "No device selected",
+            "Select a switch, an intercom device or a Dante device in the Device list above, "
+            "or on the map.")
+        box.addWidget(self.choose, 1)
         # Another device: a note (what cannot be read, a web page) and one table per section.
         self.device_note = QLabel()
         self.device_note.setTextFormat(Qt.RichText)
@@ -358,11 +364,14 @@ class SwitchesPage(QWidget):
         lay.addWidget(self.device_table)
         lay.addStretch(1)
         box.addWidget(self.device_page, 1)
+        # The Device row stays at the top when nothing below it is shown.
+        box.addStretch(0)
         self.devices = {}  # id -> the map device of each other device listed
         self.pending = None  # a device to select once the list is filled
         self.other = []
         self.show_section(0)
         self._show_device(None)
+        self.choose.hide()
 
     # -----------------------------------------------------------------------------------
 
@@ -391,8 +400,9 @@ class SwitchesPage(QWidget):
             group = kind
             self.devices[d["id"]] = d
             self.picker.addItem("%s  (%s)" % (d["name"], kind), d["id"])
-        index = self.picker.findData(current)
-        self.picker.setCurrentIndex(index if index >= 0 else 0)
+        # (No device chosen yet: none. A separator has no data: never look one up.)
+        index = self.picker.findData(current) if current else -1
+        self.picker.setCurrentIndex(index)
         self.picker.blockSignals(False)
         any_switch = bool(model["switches"] or self.unread or self.devices)
         self.empty.setVisible(not any_switch)
@@ -438,6 +448,8 @@ class SwitchesPage(QWidget):
             _header_tips(model, columns, tips)
         unread = self.unread.get(self.picker.currentData()) if self.model else None
         other = self.devices.get(self.picker.currentData()) if self.model else None
+        self.choose.setVisible(bool(self.model) and self.picker.count() > 0 and
+                               self.picker.currentIndex() < 0)
         for widget in (self.scroll, self.summary, self.sections):
             widget.setVisible(sw is not None)
         self._show_device(other)
@@ -466,6 +478,11 @@ class SwitchesPage(QWidget):
             self.select_port(self.picked_port[1])
         else:
             self.picked_port = None
+
+    def _settings_clicked(self):
+        """Device Settings…: for the device selected. (A method, not a lambda holding the page:
+        that crashes Python as it quits.)"""
+        self.settingsRequested.emit(self.picker.currentData() or "")
 
     def _show_device(self, d):
         """Show a device that is not a switch (or hide that part, for None): its sections, the
