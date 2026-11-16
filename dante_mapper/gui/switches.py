@@ -1409,11 +1409,12 @@ def device_sections(d, model=None):
                 "" if any(r.get("keys") or r.get("settings") for r in roles) else
                 "No role settings read.")
         section("Ports", "The station's 2-wire, 4-wire, station and program ports",
-                ["Port", "Type", "State", "Channels"],
+                ["Port", "Type", "State", "Nulling", "Channels"],
                 [[p.get("label") or "", p.get("type") or "", _online(p.get("online")),
-                  ", ".join(p.get("channels") or [])] for p in info.get("ports") or []] +
+                  p.get("nulling") or "", ", ".join(p.get("channels") or [])]
+                 for p in info.get("ports") or []] +
                 [[g.get("label") or "", g.get("kind") or "",
-                  "" if g.get("on") is None else "On" if g["on"] else "Off", ""]
+                  "" if g.get("on") is None else "On" if g["on"] else "Off", "", ""]
                  for g in info.get("gpio") or []])
     elif system == "rrcs":
         section("Ports", "Every Artist port: panels, beltpacks, 2-wire, 4-wire",

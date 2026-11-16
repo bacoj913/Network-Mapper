@@ -83,7 +83,9 @@ ARCADIA = {
     "/api/1/connections/liveStatus": [],
     "/api/1/devices/interfaces/ports": [
         {"port_id": 1, "port_label": "2W A", "audioInterfaceType_shortName": "2W",
+         "res": "/api/1/devices/1/interfaces/1/ports/1",
          "port_connections": {"3": {"connectionState": 1}}, "liveStatus": {"online": True}}],
+    "/api/1/devices/1/interfaces/1/ports/1/nulling": {"nulling": "done"},
 }
 
 
@@ -114,6 +116,7 @@ class CcmTest(unittest.TestCase):
         """A station that asks for a login: logged in to, then read where Arcadia keeps it."""
         get, log_in, seen = arcadia()
         out = ccm.read("10.0.0.9", get=get, log_in=log_in, credentials=("admin", "secret"))
+        self.assertEqual(out["ports"][0]["nulling"], "Nulled")  # (a 2-wire port's nulling)
         self.assertEqual(seen, [("admin", "secret")])
         self.assertEqual((out["label"], out["firmware"], out["state"]),
                          ("ARCADIA-1", "4.2.83", "Connected"))
@@ -711,6 +714,13 @@ class ClassifyTest(unittest.TestCase):
         self.assertEqual(one["comms"]["label"], "ARCADIA")  # (the station's reading)
         self.assertEqual(len(topology.join_devices(model, auto=False)["devices"]),
                          len(model["devices"]))
+
+    def test_nulling_text(self):
+        """A 2-wire port's nulling, in the words shown in the Ports section."""
+        for answer, text in (({"nulling": True}, "Nulled"), ({"nulling": False}, "Not nulled"),
+                             ({"nulling": "in_progress"}, "Nulling"), ({}, ""),
+                             ({"nulling": "failed"}, "Failed"), ({"nulling": "odd"}, "Odd")):
+            self.assertEqual(ccm.nulling_text(answer), text)
 
     def test_join_more_ports(self):
         """Three ports of one unit (Same Device for several devices) shown as one device; and

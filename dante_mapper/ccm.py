@@ -361,12 +361,20 @@ def read(ip, device_id=1, timeout=3.0, get=None, credentials=None, log_in=None):
     for r in out["roles"]:
         for k in r["keys"]:
             k["channel_names"] = [names.get(i) or str(i) for i in k["channels"]]
+    raw_ports = []
     if signed_in:
-        out["ports"] = [parse_port(p, names)
-                        for p in _list(part("/api/1/devices/interfaces/ports", []))]
+        raw_ports = _list(part("/api/1/devices/interfaces/ports", []))
     for hw in INTERFACES if not signed_in else ():
-        for p in _list(part("/api/1/devices/%d/interfaces/%d/ports" % (device_id, hw), [])):
-            out["ports"].append(parse_port(p, names))
+        raw_ports += _list(part("/api/1/devices/%d/interfaces/%d/ports" % (device_id, hw), []))
+    for p in raw_ports:
+        port = parse_port(p, names)
+        # A 2-wire port: its auto nulling ({res}/nulling), when the station answers it.
+        if port["type"] == "2W" and p.get("res"):
+            try:
+                port["nulling"] = nulling_text(fetch(str(p["res"]).rstrip("/") + "/nulling"))
+            except CcmError:
+                pass
+        out["ports"].append(port)
     out["gpio"] = [{"label": g.get("label"), "kind": "GPO" if g.get("type") == 1 else "GPI",
                     "on": (g.get("liveStatus") or {}).get("status")}
                    for g in _list(part("/api/1/devices/%d/gpio" % device_id, []))]
@@ -540,6 +548,24 @@ def parse_port(p, channel_names=None):
             "type": p.get("audioInterfaceType_shortName") or p.get("port_config_type"),
             "online": (p.get("liveStatus") or {}).get("online"),
             "channels": sorted(str(c) for c in joined)}
+
+
+def nulling_text(answer):
+    """A 2-wire port's nulling ({"nulling": …}) as shown: "Nulled", "Nulling", "Not nulled",
+    or the station's own word; "" when not given."""
+    value = (answer or {}).get("nulling") if isinstance(answer, dict) else answer
+    if value is None or value == "":
+        return ""
+    if value is True:
+        return "Nulled"
+    if value is False:
+        return "Not nulled"
+    text = str(value).replace("_", " ").strip()
+    known = {"done": "Nulled", "nulled": "Nulled", "complete": "Nulled", "completed": "Nulled",
+             "in progress": "Nulling", "inprogress": "Nulling", "running": "Nulling",
+             "nulling": "Nulling", "none": "Not nulled", "idle": "Not nulled",
+             "failed": "Failed", "fail": "Failed", "error": "Failed"}
+    return known.get(text.lower(), text[:1].upper() + text[1:])
 
 
 def check(ip, user, password, timeout=5.0, say=print):
