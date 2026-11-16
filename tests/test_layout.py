@@ -586,6 +586,35 @@ class VlanOverlayTest(unittest.TestCase):
 
 
 @unittest.skipUnless(HAVE_QT, "PySide6 not installed")
+class AddLoginTest(unittest.TestCase):
+    """Settings → Device Logins → Add Login lists the Clear-Com stations, and a login for one
+    is a Clear-Com CCM login."""
+
+    def test_ccm_stations(self):
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from unittest import mock
+        from PySide6.QtCore import QSettings
+        from PySide6.QtWidgets import QApplication, QInputDialog
+        from dante_mapper.gui import window
+        QApplication.instance() or QApplication([])
+        QSettings.setDefaultFormat(QSettings.IniFormat)
+        with tempfile.TemporaryDirectory() as tmp:
+            QSettings.setPath(QSettings.IniFormat, QSettings.UserScope, tmp)
+            win = window.MainWindow({"demo": "comms"})
+            win.set_model(topology.build(demo.raw_for("comms")))
+            dialog = window.SettingsDialog(dict(win.options, **win.prefs_now()), win,
+                                           "Device Logins")
+            names = dialog._known_devices()
+            self.assertTrue({"ARCADIA", "FS-II-BASE"} <= set(names))
+            self.assertNotIn("ECLIPSE-HX", names)  # (FreeSpeak on Eclipse: no CCM)
+            with mock.patch.object(QInputDialog, "getItem", return_value=("ARCADIA", True)):
+                dialog._add_login()
+            self.assertEqual(dialog.login_rows()[-1]["kind"], "ccm")
+            dialog.close()
+            win.close()
+
+
+@unittest.skipUnless(HAVE_QT, "PySide6 not installed")
 class ErrorsWindowScrollTest(unittest.TestCase):
     """The Errors window keeps its scroll position when a scan updates it."""
 
