@@ -116,41 +116,63 @@ def login(ip, user, password, timeout=3.0):
     path = "/auth/local/login"
     refused = ("login refused: set the station's user and password in Settings → Device "
                "Logins (Clear-Com CCM)")
-    # The CCM page's own login (Arcadia 4.x): a web form, answered with the page, which holds
-    # the token in <meta name="data-ccmjwt" content="...">. Wrong login: the form again.
+    # The CCM page's own login (Arcadia 4.x): a web form; a login that works is redirected
+    # to the page with a login code (…?authcode=…), and that page holds the token in
+    # <meta name="data-ccmjwt" content="...">. Any other answer is no login: the CCM page is
+    # a web app, whose every page (its login page too) holds a token that opens nothing.
+    form_note = None
     try:
         page, headers = _exchange(ip, path, timeout, form=True, body={
             "logemail": user, "logpassword": password, "origin": "/"})
-        # A refused login answers with the login form again (whose page holds a token too,
-        # one that opens nothing): the token counts only when the form is gone, or the
-        # answer came through the login's redirect (…?authcode=…).
-        landed = "authcode=" in str((headers or {}).get("X-Final-URL") or "")
-        if not landed and re.search(r'name="logpassword"', page or ""):
-            raise CcmError(refused, 401)
+        final = str((headers or {}).get("X-Final-URL") or "")
         match = re.search(r'name="data-ccmjwt"\s+content="([^"]+)"', page or "")
-        if match:
+        if "authcode=" in final and match:
             return match.group(1)
+        where = urllib.parse.urlsplit(final).path or path
+        form_note = "the login form was answered from %s, with no login code" % where
     except CcmError as err:
         if err.status in (400, 401, 403):
             raise CcmError(refused, err.status) from err
+        form_note = str(err)
     # Else a login answered with JSON {"jwt"} (other firmware), or a cookie holding the token.
     try:
         text, headers = _exchange(ip, path, timeout,
                                   body={"logemail": user, "logpassword": password})
     except CcmError as err:
-        if err.status in (400, 401, 403):
-            raise CcmError(refused, err.status) from err
-        raise
+        status = err.status if err.status in (400, 401, 403) else 401
+        raise CcmError("%s (%s)" % (refused, form_note), status) from err
     # The token: "jwt" in the JSON answer, or a cookie holding one (a JWT: three parts).
     cookies = " ".join(headers.get_all("Set-Cookie") or []) if headers else ""
     match = re.search(r"=(ey[\w-]+\.[\w-]+\.[\w-]+)", cookies)
     if match:
         return match.group(1)
-    answer = _json(path, text)
+    try:
+        answer = _json(path, text)
+    except CcmError:
+        answer = None
     token = answer.get("jwt") or answer.get("token") if isinstance(answer, dict) else None
     if not token:
-        raise CcmError("login: no token in the station's answer")
+        raise CcmError("%s (%s)" % (refused, form_note), 401)
     return token
+
+
+# A station's model by its type (as the station reports it) or by the start of its host name,
+# as Clear-Com names them: (pattern, model).
+MODELS = ((r"arcadia|^cc-arc", "Arcadia Central Station"),
+          (r"edge|^cc-fse", "FreeSpeak Edge Base Station"),
+          (r"fsii-base|^cc-fsii|^fs-?ii", "FreeSpeak II Base Station"),
+          (r"hms|^cc-hms", "HelixNet Main Station"),
+          (r"lq|^cc-lq", "LQ Series"))
+
+
+def station_model(text):
+    """A station's model from its reported type or its host name ("NEP-ARCADIA",
+    "CC-ARC-00033C06.local" -> "Arcadia Central Station"), or None."""
+    text = str(text or "").lower()
+    for pattern, model in MODELS:
+        if text and re.search(pattern, text):
+            return model
+    return None
 
 
 def probe(ip, device_id=1, timeout=2.0, get=None):
@@ -228,10 +250,12 @@ def read(ip, device_id=1, timeout=3.0, get=None, credentials=None, log_in=None):
         status = {"label": device.get("device_label") or device.get("label"),
                   "version": device.get("versionSW") or device.get("device_versionSW"),
                   "state": (device.get("device_liveStatus") or {}).get("state"),
-                  "uptime": device.get("uptime")}
+                  "uptime": device.get("uptime"),
+                  "type": device.get("deviceType_name")}  # ("NEP-ARCADIA")
     if not isinstance(status, dict):
         raise CcmError("not a CCM station")
     out = {"system": "ccm", "label": status.get("label"), "firmware": status.get("version"),
+           "model": station_model(status.get("type") or status.get("deviceType_name")),
            "state": status.get("state"), "uptime": status.get("uptime"), "beltpacks": [],
            "transceivers": [], "stations": [], "roles": [], "channels": [], "ports": [],
            "gpio": [], "errors": []}

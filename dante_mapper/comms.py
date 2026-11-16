@@ -230,6 +230,17 @@ def attach(model, raw, issue):
         if not system:
             continue
         info = dict(result or {"system": system})
+        # An intercom device is an intercom device, whatever else its names suggest (a
+        # Clear-Com station with only a web page was "Other"); a CCM station's model from what
+        # it reports, else from its host name (CC-ARC-…: an Arcadia).
+        if d["kind"] == "other":
+            d["role"] = "Intercom"
+        if system == "ccm":
+            named = info.get("model") or ccm.station_model(d.get("host"))
+            generic = str(d.get("model") or "").strip().lower() in (
+                "", "clear-com", "clearcom", (d.get("manufacturer") or "").lower())
+            if named and generic:
+                d["model"] = named
         if system == "bolero":
             info.setdefault("web", "http://%s/" % ip)
             info["streams"] = sap.get(ip, [])

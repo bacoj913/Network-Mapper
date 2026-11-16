@@ -190,12 +190,13 @@ class CcmTest(unittest.TestCase):
             self.assertEqual(sent, [("/auth/local/login", True,
                                      ["logemail", "logpassword", "origin"])])
             # Refused: the login form again, whose page holds a token that opens nothing.
-            page('<meta name="data-ccmjwt" content="eyJ.guest.x"><form>'
-                 '<input name="logemail"><input name="logpassword"></form>',
+            # Refused: no login code; the page (a web app) holds a token that opens nothing.
+            page('<meta name="data-ccmjwt" content="eyJ.guest.x"><app-root></app-root>',
                  url="http://10.0.0.9/login")
             with self.assertRaises(ccm.CcmError) as caught:
                 ccm.login("10.0.0.9", "admin", "wrong")
             self.assertIn("login refused", str(caught.exception))
+            self.assertIn("answered from /login, with no login code", str(caught.exception))
         finally:
             ccm._exchange = saved
 
@@ -223,7 +224,7 @@ class CcmTest(unittest.TestCase):
             answer("<!DOCTYPE html><html><head><title>CCM</title>")
             with self.assertRaises(ccm.CcmError) as caught:
                 ccm.login("10.0.0.9", "admin", "x")
-            self.assertIn("not JSON (it starts: <!DOCTYPE html>", str(caught.exception))
+            self.assertIn("login refused", str(caught.exception))
         finally:
             ccm._exchange = saved
 
@@ -551,6 +552,22 @@ class ClassifyTest(unittest.TestCase):
         model = topology.build(raw)
         artist = next(d for d in model["devices"] if d["name"] == "ARTIST-1024")
         self.assertIn("RRCS Gateways", artist["comms"]["note"])
+
+    def test_station_type_and_model(self):
+        """A Clear-Com station known only by its web page and host name (CC-ARC-…) is an
+        Intercom device, an Arcadia; read, its model is what it reports."""
+        raw = demo.raw_for("comms")
+        host = "CC-ARC-00033C06.local"
+        raw["arp"]["192.168.10.98"] = "00:0e:98:08:14:b9"
+        raw["mdns_hosts"][host] = {"host": host, "ips": ["192.168.10.98"],
+                                   "services": ["_http", "_cc-hn-ivr"], "names": ["STATION-1"],
+                                   "txt": {"manufacturer": "Clear-Com"}}
+        raw["comms"]["192.168.10.98"] = {"system": "ccm", "error": "login refused"}
+        station = next(d for d in topology.build(raw)["devices"] if d.get("host") == host)
+        self.assertEqual((station["role"], station["model"]),
+                         ("Intercom", "Arcadia Central Station"))
+        arcadia = next(d for d in topology.build(raw)["devices"] if d["name"] == "ARCADIA")
+        self.assertEqual(arcadia["role"], "Intercom")
 
     def test_dante_interface_refuses_ccm(self):
         """A Clear-Com Dante interface (an Arcadia's Dante port) refuses CCM: a note, not a
