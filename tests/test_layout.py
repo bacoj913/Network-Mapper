@@ -586,6 +586,44 @@ class VlanOverlayTest(unittest.TestCase):
 
 
 @unittest.skipUnless(HAVE_QT, "PySide6 not installed")
+class SameDeviceTest(unittest.TestCase):
+    """Right-click → Same Device As…: two devices shown as one, kept across scans (by MAC);
+    Separate Devices undoes it."""
+
+    def test_same_device_as(self):
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from unittest import mock
+        from PySide6.QtCore import QSettings
+        from PySide6.QtWidgets import QApplication, QInputDialog
+        from dante_mapper.gui import window
+        QApplication.instance() or QApplication([])
+        QSettings.setDefaultFormat(QSettings.IniFormat)
+        with tempfile.TemporaryDirectory() as tmp:
+            QSettings.setPath(QSettings.IniFormat, QSettings.UserScope, tmp)
+            win = window.MainWindow({"demo": "comms"})
+            win.set_model(topology.build(demo.raw_for("comms")))
+            base = next(d for d in win.model["devices"] if d["name"] == "FS-II-BASE")
+            arcadia = next(d for d in win.model["devices"] if d["name"] == "ARCADIA")
+            menu = win._device_menu(base["id"], None, show=False)
+            self.assertIn("Same Device As…", [a.text() for a in menu.actions()])
+            choice = "ARCADIA  (%s)" % ", ".join(arcadia["ips"])
+            with mock.patch.object(QInputDialog, "getItem", return_value=(choice, True)):
+                win.same_device_as(base["id"])
+            names = [d["name"] for d in win.model["devices"]]
+            self.assertNotIn("ARCADIA", names)
+            one = win._device(base["id"])
+            self.assertEqual(one["joined"]["name"], "ARCADIA")
+            self.assertIn("Same Device As", win._device_html(one))
+            win.set_model(topology.build(demo.raw_for("comms")))  # (a rescan: still one)
+            self.assertNotIn("ARCADIA", [d["name"] for d in win.model["devices"]])
+            menu = win._device_menu(base["id"], None, show=False)
+            self.assertIn("Separate Devices", [a.text() for a in menu.actions()])
+            win.separate_devices(base["id"])
+            self.assertIn("ARCADIA", [d["name"] for d in win.model["devices"]])
+            win.close()
+
+
+@unittest.skipUnless(HAVE_QT, "PySide6 not installed")
 class FinishEditingTest(unittest.TestCase):
     """Typing still in a table cell (Save or OK clicked without leaving it: on a Mac a button
     takes no focus) is kept; a Profile Manager login with no device is reported, not dropped."""

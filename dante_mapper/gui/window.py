@@ -1835,7 +1835,10 @@ class MainWindow(QMainWindow):
         """Show a new map (`model`, as scanned) on every page, with the user's labels and
         groups and the live errors heard since; the selection is kept if it still exists."""
         self.raw_model = model  # as scanned; self.model has the user's labels on it
-        self.model = self._labeled(model)
+        # (Devices that are one device, joined: Same Device As…, or the station option.)
+        self.model = self._labeled(topology.join_devices(
+            model, self.same_devices(), auto=bool(
+                self.prefs.get("join_stations") and self.prefs.get("beta"))) if model else model)
         ids = {d["id"] for d in self.model["devices"]} | \
             {s["id"] for s in self.model.get("switches", [])}
         live = [i for device, i in self.live_issues.items() if device in ids]
@@ -3177,11 +3180,64 @@ class MainWindow(QMainWindow):
             menu.addAction("Remove from Design", lambda: self.remove_virtual(device_id))
         if switches.config_has(self.model, device_id):
             menu.addAction("Show Config", lambda: self.show_switch(device_id))
+        # Two network ports of one unit (a station's management and Dante ports): one device.
+        menu.addSeparator()
+        if d.get("joined"):
+            menu.addAction("Separate Devices",
+                           functools.partial(self.separate_devices, device_id))
+        else:
+            same = menu.addAction("Same Device As…",
+                                  functools.partial(self.same_device_as, device_id))
+            same.setEnabled(bool(d.get("macs")))
         if d["attachments"]:
             menu.addAction("Show Switch Port", lambda: self.show_switch(
                 topology.primary_attachment(d)["switch"],
                 topology.primary_attachment(d).get("if")))
         return menu.exec(pos) if show else menu
+
+    def same_devices(self):
+        """The devices joined with Same Device As…: [(MAC, MAC)]."""
+        try:
+            pairs = json.loads(self.settings.value("same_devices") or "[]")
+        except ValueError:
+            pairs = []
+        return [tuple(p) for p in pairs if isinstance(p, list) and len(p) == 2]
+
+    def _save_same_devices(self, pairs):
+        self.settings.setValue("same_devices", json.dumps([list(p) for p in pairs]))
+        if self.raw_model:
+            self.set_model(self.raw_model)
+
+    def same_device_as(self, device_id):
+        """Right-click → Same Device As…: this device and another are one unit (two network
+        ports of it): shown as one device, from now on (kept by their MAC addresses)."""
+        d = self._device(device_id)
+        if not d or not d.get("macs"):
+            return
+        others = sorted((o for o in self.model["devices"]
+                         if o["id"] != device_id and o.get("macs") and not o.get("joined")),
+                        key=lambda o: L.natural_key(o["name"]))
+        labels = ["%s  (%s)" % (o["name"], ", ".join(o.get("ips") or o["macs"]))
+                  for o in others]
+        if not labels:
+            return
+        choice, ok = QInputDialog.getItem(
+            self, "Same Device As", "%s is the same device as:" % d["name"], labels, 0, False)
+        if not ok or choice not in labels:
+            return
+        other = others[labels.index(choice)]
+        pairs = [p for p in self.same_devices()
+                 if not set(p) & set(d["macs"] + other["macs"])]
+        self._save_same_devices(pairs + [(d["macs"][0], other["macs"][0])])
+
+    def separate_devices(self, device_id):
+        """Right-click → Separate Devices: undo Same Device As (or the station option, until
+        it is turned off: Settings → Beta)."""
+        d = self._device(device_id)
+        if not d or not d.get("joined"):
+            return
+        macs = set(d.get("macs") or [])
+        self._save_same_devices([p for p in self.same_devices() if not set(p) & macs])
 
     def moved(self):
         """The switches dragged on the map: {switch id: (dx, dy)} from where the layout puts
@@ -3851,6 +3907,8 @@ class MainWindow(QMainWindow):
             ("Firmware", esc(d["firmware"]) if d.get("firmware") and d["kind"] in (
                 "other", "network") else ""),
             ("Identified By", esc(d.get("found_by") or "")),
+            # Two network ports of one unit (Same Device As…): the other port's device name.
+            ("Same Device As", esc((d.get("joined") or {}).get("name") or "")),
             ("Web Page", esc((d.get("web") or {}).get("web_title") or "")),
             ("SSH", esc((d.get("web") or {}).get("ssh") or "")),
             ("Connected To", "<br>".join(esc("%s, %s (%s, heard over %s)" % (

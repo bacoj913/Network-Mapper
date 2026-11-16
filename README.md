@@ -541,6 +541,12 @@ Notes:
 - Bolero in standalone mode keeps its beltpacks, their roles and keys on each antenna's web
   page, with no interface to read them. In integrated mode they are Artist ports, read over
   RRCS.
+- A station with separate management and Dante ports (an Arcadia set up that way) is on
+  the map twice, once per port. Right-click one → **Same Device As…** and choose the other to
+  show them as one device (kept by MAC address; **Separate Devices** undoes it). Or turn on
+  **Settings → Beta → Intercom Systems → Join a station with its Dante port**: a Clear-Com
+  Dante port that does not answer CCM is joined with the station when the map has one of
+  each.
 - Beltpacks are not on the map: they connect by radio, not to a switch port. Their base
   station, and the transceivers and antennas on the network, are on the map.
 - Bolero's AES67 streams are announced every 30 seconds: they appear within half a minute of a

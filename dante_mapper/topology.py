@@ -1883,6 +1883,74 @@ COMMS_MAKERS = re.compile(r"clear[- ]?com|\bhme\b|\brts\b|telex|riedel|green-?go
 RTS_PRODUCTS = re.compile(r"\b(omneo|odin|roameo|d?kp[- ]?\d+|keypanel|ads ?\d*)\b", re.I)
 
 
+def join_devices(model, pairs=(), auto=False):
+    """The map with devices that are one device shown as one: two network ports of one unit
+    (an intercom station's management port and its Dante port). `pairs`: [(MAC, MAC)] the user
+    joined (Same Device As…). `auto`: also join, when the map has exactly one of each, a
+    Clear-Com Dante interface whose address does not answer CCM with the Clear-Com station read
+    at another address. The device kept is the Dante one (its name is what flows and
+    subscriptions use); it takes the other's addresses, MACs, switch ports, intercom reading
+    and model, and names it as its station ("joined": its id, name and MACs, to separate
+    them). Returns a new model; the one given is left as it is."""
+    devices = [dict(d) for d in model.get("devices") or []]
+    by_mac = {mac: d for d in devices for mac in d.get("macs") or []}
+    joins = []
+    for a, b in pairs or ():
+        one, two = by_mac.get(str(a).lower()), by_mac.get(str(b).lower())
+        if one is not None and two is not None and one is not two:
+            joins.append((one, two))
+    if auto:
+        from . import comms
+        dante_ports = [d for d in devices
+                       if (d.get("comms") or {}).get("note") == comms.DANTE_INTERFACE]
+        stations = [d for d in devices if (d.get("comms") or {}).get("system") == "ccm"
+                    and not d.get("dante") and d not in dante_ports]
+        if len(dante_ports) == 1 and len(stations) == 1 and not any(
+                set(j) & {dante_ports[0]["id"], stations[0]["id"]}
+                for j in [(x["id"], y["id"]) for x, y in joins]):
+            joins.append((dante_ports[0], stations[0]))
+    moved = {}
+    for one, two in joins:
+        if one["id"] in moved or two["id"] in moved:
+            continue  # (already joined to another)
+        keep, other = (two, one) if two.get("dante") and not one.get("dante") else (one, two)
+        for key in ("ips", "macs"):
+            keep[key] = list(keep.get(key) or []) + [x for x in other.get(key) or []
+                                                     if x not in (keep.get(key) or [])]
+        keep["attachments"] = list(keep.get("attachments") or []) + \
+            list(other.get("attachments") or [])
+        keep["host"] = keep.get("host") or other.get("host")
+        theirs, mine = other.get("comms") or {}, keep.get("comms") or {}
+        if theirs and (not mine or mine.get("note") or mine.get("error")):
+            keep["comms"] = theirs  # (the station's reading, from its management address)
+        if other.get("model") and other.get("role") == "Intercom" and \
+                "arcadia" in str(other.get("model")).lower():
+            keep["model"] = other["model"]
+        keep["role"] = keep.get("role") or other.get("role")
+        keep["joined"] = {"id": other["id"], "name": other["name"],
+                          "macs": list(other.get("macs") or [])}
+        moved[other["id"]] = keep["id"]
+    if not moved:
+        return model
+    devices = [d for d in devices if d["id"] not in moved]
+
+    def remap(value):
+        return moved.get(value, value)
+    issues = [dict(i, device=remap(i.get("device"))) if i.get("device") in moved else i
+              for i in model.get("issues") or []]
+    entries, seen = [], set()
+    for e in model.get("comms") or []:
+        e = dict(e, device=remap(e.get("device"))) if e.get("device") in moved else e
+        if e.get("device") and e["device"] in seen:
+            continue
+        seen.add(e.get("device"))
+        entries.append(e)
+    flows = [dict(f, tx=remap(f.get("tx")), rx=remap(f.get("rx")))
+             if f.get("tx") in moved or f.get("rx") in moved else f
+             for f in model.get("flows") or []]
+    return dict(model, devices=devices, issues=issues, comms=entries, flows=flows)
+
+
 def comms_device(device):
     """True for an intercom device: Clear-Com / HME, RTS / Telex, Riedel, Green-GO or Pliant (or
     one read as an intercom device, see comms.py)."""

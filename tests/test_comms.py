@@ -584,6 +584,36 @@ class ClassifyTest(unittest.TestCase):
         artist = next(d for d in model["devices"] if d["name"] == "ARTIST-1024")
         self.assertIn("RRCS Gateways", artist["comms"]["note"])
 
+    def test_join_devices(self):
+        """Two network ports of one unit shown as one device: joined by MAC (Same Device As…),
+        or (the option) a Clear-Com Dante port that does not answer CCM with the one station
+        read; the Dante device is kept, with the station's addresses, ports and reading."""
+        raw = demo.raw_for("comms")
+        model = topology.build(raw)
+        base = next(d for d in model["devices"] if d["name"] == "FS-II-BASE")
+        arcadia = next(d for d in model["devices"] if d["name"] == "ARCADIA")
+        joined = topology.join_devices(model, [(arcadia["macs"][0], base["macs"][0])])
+        names = [d["name"] for d in joined["devices"]]
+        self.assertIn("FS-II-BASE", names)
+        self.assertNotIn("ARCADIA", names)
+        one = next(d for d in joined["devices"] if d["name"] == "FS-II-BASE")
+        self.assertEqual(set(one["ips"]), set(base["ips"] + arcadia["ips"]))
+        self.assertEqual(one["joined"]["name"], "ARCADIA")
+        self.assertEqual(len(one["attachments"]),
+                         len(base["attachments"]) + len(arcadia["attachments"]))
+        self.assertTrue(all(i.get("device") != arcadia["id"] for i in joined["issues"]))
+        self.assertEqual(len(model["devices"]), len(topology.join_devices(model)["devices"]))
+        # The option: a Dante port that does not answer CCM, and the one station read.
+        raw["comms"]["192.168.10.42"] = {"system": "ccm",
+                                         "error": "liveStatus: Connection refused"}
+        model = topology.build(raw)
+        auto = topology.join_devices(model, auto=True)
+        one = next(d for d in auto["devices"] if d["name"] == "FS-II-BASE")
+        self.assertEqual(one["joined"]["name"], "ARCADIA")
+        self.assertEqual(one["comms"]["label"], "ARCADIA")  # (the station's reading)
+        self.assertEqual(len(topology.join_devices(model, auto=False)["devices"]),
+                         len(model["devices"]))
+
     def test_station_type_and_model(self):
         """A Clear-Com station known only by its web page and host name (CC-ARC-…) is an
         Intercom device, an Arcadia; read, its model is what it reports."""

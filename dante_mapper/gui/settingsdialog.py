@@ -49,6 +49,7 @@ PREFS = {
     "keep_log": False, "log_limit": 1000,
     "show_notes": True,
     "beta": False, "beta_routing": False, "beta_device": False, "beta_bridge": False,
+    "join_stations": False,
     "confirm_changes": False,
     "dark": True,
     "vibrant": True, "colorblind": False, "workspace": "Default",
@@ -780,6 +781,13 @@ class SettingsDialog(QDialog):
         form.addRow("Green-GO OSC Port", self.greengo_port)
         form.addRow("", _note("Green-GO answers only with its OSC remote script loaded, and "
                               "this computer's address set as the script's remoteIP."))
+        self.join_stations = QCheckBox("Join a station with its Dante port")
+        self.join_stations.setToolTip(
+            "Show a Clear-Com station and its Dante port (another address, that does not "
+            "answer CCM) as one device, when the map has one of each")
+        self.join_stations.setChecked(bool(self.prefs.get("join_stations", False)))
+        form.addRow("", self.join_stations)
+        form.addRow("", _note("Or right-click a device → Same Device As… to join any two."))
         # The bridge.
         form.addRow(_heading("Dante ↔ Milan Bridge"))
         self.beta_bridge = QCheckBox("Enable the Dante ↔ Milan bridge")
@@ -796,7 +804,7 @@ class SettingsDialog(QDialog):
         for box in (self.beta_routing, self.beta_device, self.cable, self.beta_bridge,
                     self.comms):
             box.setEnabled(on)
-        for box in (self.rrcs, self.greengo_port):
+        for box in (self.rrcs, self.greengo_port, self.join_stations):
             box.setEnabled(on and self.comms.isChecked())
         self.confirm_changes.setEnabled(on and (self.beta_routing.isChecked() or
                                                 self.beta_device.isChecked()))
@@ -932,6 +940,7 @@ class SettingsDialog(QDialog):
             self.comms.setChecked(d["comms"])
             self.rrcs.setText(d["rrcs_servers"])
             self.greengo_port.setValue(d["greengo_port"])
+            self.join_stations.setChecked(d.get("join_stations", False))
         self._beta_toggled()
 
     def options(self):
@@ -983,6 +992,7 @@ class SettingsDialog(QDialog):
             "beta": self.beta.isChecked(),
             "beta_routing": self.beta_routing.isChecked(),
             "beta_device": self.beta_device.isChecked(),
+            "join_stations": self.join_stations.isChecked(),
             "beta_bridge": self.beta_bridge.isChecked(),
             "confirm_changes": self.confirm_changes.isChecked(),
             "dark": self.dark.isChecked(), "vibrant": self.vibrant.isChecked(),
