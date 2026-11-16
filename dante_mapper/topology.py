@@ -2114,6 +2114,7 @@ def _check_switch_config(switches, links, uplinks, devices, issues):
             att["vlan"] = native_vlan(port)
             att["tagged"] = port["tagged"]
             att["mode"] = port["mode"]
+            att["lag"] = port.get("lag")  # (a LAG member port: its group)
             if device["kind"] in ("other", "self", "group") or not device.get("dante"):
                 continue
             if att["vlan"] and att.get("network") != "secondary":

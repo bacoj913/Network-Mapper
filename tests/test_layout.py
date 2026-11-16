@@ -663,6 +663,31 @@ class PaSystemLayoutTest(unittest.TestCase):
         self.assertIs(lay.row_hub["%s@%s" % (amp["id"], sec)].id, sec)
 
 
+class PortTagsTest(unittest.TestCase):
+    """TRUNK and LAG tags: a device on a trunk or LAG port, and Settings → Map → Ports."""
+
+    def test_rule(self):
+        from dante_mapper.gui import mapview
+        self.assertEqual(mapview.port_mode_tag({"mode": "trunk", "lag": None}), "TRUNK")
+        self.assertEqual(mapview.port_mode_tag({"mode": "trunk", "lag": "po1"}), "LAG")
+        self.assertIsNone(mapview.port_mode_tag({"mode": "access"}))
+        self.assertIsNone(mapview.port_mode_tag(None))
+
+    def test_on_the_map(self):
+        """The laptop demo's own card is on a trunk management port: TRUNK, unless off."""
+        from PySide6.QtWidgets import QApplication
+        QApplication.instance() or QApplication([])
+        from dante_mapper.gui import mapview, theme
+        model = topology.build(demo.raw_for("laptop"))
+        for on in (True, False):
+            scene = mapview.MapScene()
+            scene.port_tags = on
+            scene.show_model(model, theme.colors(True))
+            tagged = sorted(r.device["name"] for r in scene.rows.values()
+                            if "TRUNK" in [t[0] for t in r.tags()])
+            self.assertEqual(tagged, ["This computer (en6)"] if on else [])
+
+
 class RoundedCornersTest(unittest.TestCase):
     """layout.join_corners: every right-angle corner belongs to one line, so it is rounded."""
 

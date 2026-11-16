@@ -547,6 +547,7 @@ The network's history, similar to the event logs in Dante Controller and Milan M
 | ○ green / amber | Powersoft amplifier on / in standby |
 | **D** / **M** / **AVB** | A Dante device / a Milan device / an AVB device |
 | **CTL** | On a control network (a VLAN named control, ctrl, mgmt, …) |
+| **TRUNK** / **LAG** | On a switch port that carries several VLANs (a trunk) / that is in a link aggregation group. Also on a router's card. **Settings → Map → Ports** turns them off |
 | **NEW** | A virtual device added to an offline design |
 | **Router** (pink) | A router. The router this computer uses as its default gateway is labeled "Router (default gateway)" |
 | **Switch** (steel blue) | A switch, managed or unmanaged |

@@ -1058,6 +1058,9 @@ class MainWindow(QMainWindow):
                 for key, (title, tip) in VIEWS.items():
                     self.view_box.addItem(title, key)
                     self.view_box.setItemData(self.view_box.count() - 1, tip, Qt.ToolTipRole)
+                # Wide enough for its longest view's name (the toolbar must not squeeze it).
+                self.view_box.setSizeAdjustPolicy(QComboBox.AdjustToContents)
+                self.view_box.setMinimumContentsLength(max(len(t) for t, _ in VIEWS.values()))
                 self.view_box.setCurrentIndex(self.view_box.findData(self.view_mode))
                 self.view_box.activated.connect(
                     lambda i: self.set_view(self.view_box.itemData(i)))
@@ -3941,7 +3944,8 @@ class MainWindow(QMainWindow):
                     "blink", "tooltip_delay",
                     "track_offline", "keep_log", "log_limit", "show_notes", "beta",
                     "beta_routing", "beta_device",
-                    "beta_bridge", "confirm_changes", "round_corners", "vlan_labels"):
+                    "beta_bridge", "confirm_changes", "round_corners", "vlan_labels",
+                    "port_tags"):
             self.settings.setValue("pref_" + key, p[key])
         app = QApplication.instance()
         L.set_card_width(p["card_width"])
@@ -3968,6 +3972,15 @@ class MainWindow(QMainWindow):
             if not self.beta_on("bridge"):
                 self.bridge_window.close()
             self.bridge_window.set_network(self.model, self.beta_on("bridge"))
+        # Settings → Map → Rounded line corners, and Ports (TRUNK and LAG tags): also at
+        # startup.
+        radius = 8 if p["round_corners"] else 0
+        if self.view.map.corner_radius != radius or \
+                self.view.map.port_tags != bool(p.get("port_tags", True)):
+            self.view.map.corner_radius = radius
+            self.view.map.port_tags = bool(p.get("port_tags", True))
+            if self.model:
+                self._redraw()
         if initial:
             return
         # The settings that the menus also hold: set through their actions, so that the menus
@@ -3994,12 +4007,6 @@ class MainWindow(QMainWindow):
             self._use_profile_toggled()
         if self.act_pa.isChecked() != bool(p["pa_view"]):
             self.set_view("pa" if p["pa_view"] else "audio")
-        # Settings → Map → Rounded line corners.
-        radius = 8 if p["round_corners"] else 0
-        if self.view.map.corner_radius != radius:
-            self.view.map.corner_radius = radius
-            if self.model:
-                self._redraw()
         if p["network_view"] in self.net_actions:
             self.net_actions[p["network_view"]].setChecked(True)
         if p["workspace"] != self.settings.value("workspace", "Default"):
