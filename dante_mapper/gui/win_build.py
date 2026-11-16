@@ -17,7 +17,7 @@ from .. import eventlog, exports, pinger, topology, wan
 from . import (clockpage, connections, icons, logpage, mapview, routing, sidebar, switches,
                tablefit, theme)
 from .winbase import (COLUMN_CAPS, DetailsPanel, DockTitle, dot_icon, EXPORT_TITLES, HELP_URL,
-                      MAX_COLUMN, PAGES, SORT_ROLE, TABLE_PAGES, VIEWS)
+                      MAX_COLUMN, PAGES, RENAMED_PAGES, SORT_ROLE, TABLE_PAGES, VIEWS)
 
 
 class BuildMixin:
@@ -102,9 +102,10 @@ class BuildMixin:
         self.clock_page = clockpage.ClockPage(self._table)
         self.clock_page.deviceActivated.connect(lambda i: self.select("device", i))
 
-        # Switches: each managed switch's ports and VLANs.
+        # Config: the selected switch's ports and VLANs, or another device's configuration.
         self.switches_page = switches.SwitchesPage(self._table)
         self.switches_page.deviceMenu.connect(self._device_menu)
+        self.switches_page.settingsRequested.connect(self.open_device_settings)
         self.switches_page.deviceActivated.connect(
             lambda i: (self.tabs.setCurrentWidget(self.view), self.select("device", i, True)))
 
@@ -137,7 +138,7 @@ class BuildMixin:
         self.tabs.addTab(routing.RoutingPage(self.routing_view), "Flows")
         self.tabs.addTab(self.connections_page, "Connections")
         self.tabs.addTab(self.clock_page, "Clock")
-        self.tabs.addTab(self.switches_page, "Switches")
+        self.tabs.addTab(self.switches_page, "Config")
         self.tabs.addTab(self.log_page, "Log")
         self.setCentralWidget(self.tabs)
 
@@ -182,7 +183,8 @@ class BuildMixin:
         self.details_user_hidden = False  # the user closed the panel (View → Details, Map Only)
         # The pages other than Network show the panel only if the user added it there.
         added = self.settings.value("detailsPages") or []
-        self.details_pages = {added} if isinstance(added, str) else set(added)
+        self.details_pages = {RENAMED_PAGES.get(p, p) for p in
+                              ({added} if isinstance(added, str) else set(added))}
         self.map_details = True  # the panel was shown when the Network page was left
         self.details_popup = None
         self.resizeDocks([self.status_dock, self.details_dock], [260, 340], Qt.Horizontal)
@@ -330,7 +332,7 @@ class BuildMixin:
         self.act_pa = a("PA View", lambda on: self.set_view("pa" if on else "audio"),
                         "Ctrl+Shift+P", checkable=True,
                         checked=self.settings.value("pa_view", False, type=bool))
-        # The view: Audio View (the ordinary map), PA View or Comms View (intercom devices).
+        # The view: Network View (the ordinary map), PA View or Comms View (intercom devices).
         self.view_mode = self.settings.value("view_mode", "") or \
             ("pa" if self.act_pa.isChecked() else "audio")
         if self.view_mode not in VIEWS:
@@ -586,9 +588,9 @@ class BuildMixin:
         m.addAction(self.act_audio)  # (ISP / WAN is in Settings → Map)
         m.addAction(self.act_unresolved)
         m.addAction(self.act_addresses)
-        for act in self.view_actions.values():  # Audio View, PA View, Comms View: one at a time
+        for act in self.view_actions.values():  # Network View, PA View, Comms View: one at a time
             m.addAction(act)
-        self.addAction(self.act_pa)  # (its shortcut switches between PA View and Audio View)
+        self.addAction(self.act_pa)  # (its shortcut switches between PA View and Network View)
         m.addAction(self.act_use_profile)
         overlays = m.addMenu("Map Overlays")
         for act in (self.act_ports, self.act_vlans, self.act_traffic, self.act_load, self.act_ping,

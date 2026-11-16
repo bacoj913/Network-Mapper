@@ -4,7 +4,7 @@ import json
 
 from PySide6.QtWidgets import QInputDialog, QLineEdit, QMessageBox
 
-from .winbase import APP_NAME, PAGES, STATE_VERSION, VIEWS, WORKSPACES
+from .winbase import APP_NAME, PAGES, RENAMED_PAGES, STATE_VERSION, VIEWS, WORKSPACES
 
 
 class WorkspacesMixin:
@@ -109,6 +109,7 @@ class WorkspacesMixin:
         old_pages = ("Network", "Devices", "Flows", "Switches", "Log")
         if isinstance(page, int):
             page = old_pages[page] if 0 <= page < len(old_pages) else "Network"
+        page = RENAMED_PAGES.get(page, page)
         self.tabs.setCurrentIndex(PAGES.index(page) if page in PAGES else 0)
         if "network" in space and space["network"] != self.network_view:
             self.show_network(space["network"])
@@ -127,7 +128,7 @@ class WorkspacesMixin:
         self.settings.setValue("workspace", name)
 
     def set_view(self, key):
-        """Show the map as Audio View (the ordinary map), PA View or Comms View."""
+        """Show the map as Network View (the ordinary map), PA View or Comms View."""
         self.view_mode = key if key in VIEWS else "audio"
         self.settings.setValue("view_mode", self.view_mode)
         self._show_view()

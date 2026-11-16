@@ -179,6 +179,7 @@ class ToolsMixin:
             options["cable_test"] = "off"  # it writes to the switches (Settings → Beta)
         # Milan devices' link delay (Beta's cable lengths): never requested with Beta off.
         options["link_delay"] = bool(self.prefs.get("beta"))
+        options["comms"] = self._comms_on(options)
         # Settings → Scan: only a rescan the user asks for removes devices that do not answer.
         options["prune_missing"] = bool(forced and options.get("prune_missing"))
         if not options.get("demo"):

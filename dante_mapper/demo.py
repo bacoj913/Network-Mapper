@@ -413,9 +413,155 @@ def raw():
                      "192.168.1.22": "u6-lite-foh.venue.lan",
                      "192.168.1.27": "venue-gateway.venue.lan"},
            "gateways": ["192.168.1.27"], "dhcp_servers": ["192.168.1.27"], "heartbeat": []}
+    raw["comms"] = {"192.168.10.42": freespeak_reading(), "192.168.10.43": odin_reading()}
     _add_secondary(raw)
     _empty_ports_down(raw["switches"])
     return raw
+
+
+def freespeak_reading():
+    """The FreeSpeak II base as read over CCM (ccm.read): six beltpacks on two transceivers,
+    one with a low battery and one switched off."""
+    roles = ["Director", "Producer", "Camera 1", "Camera 2", "Audio", "Lighting", "Stage Manager"]
+    channels = [{"id": n + 1, "label": label, "type": "partyline", "members": members,
+                 "talking": talking, "calling": calling}
+                for n, (label, members, talking, calling) in enumerate([
+                    ("Production", ["BP-01", "BP-02", "BP-05", "BP-07", "2W A"], ["BP-01"], False),
+                    ("Camera", ["BP-01", "BP-03", "BP-04"], [], True),
+                    ("Audio", ["BP-05", "BP-02", "4W 1"], [], False),
+                    ("Lighting", ["BP-06", "BP-07"], [], False)])]
+    packs = []
+    for n, (role, antenna, battery, link, online) in enumerate([
+            ("Director", 1, 86, 92, True), ("Producer", 1, 64, 88, True),
+            ("Camera 1", 2, 14, 71, True), ("Camera 2", 2, 52, 24, True),
+            ("Audio", 1, 77, 95, True), ("Lighting", None, None, None, False),
+            ("Stage Manager", 2, 41, 83, True)], 1):
+        packs.append({"kind": "beltpack", "id": n, "label": "BP-%02d" % n,
+                      "type": "FSII-BP", "online": online, "firmware": "4.2.1",
+                      "role": role, "antenna": antenna, "slot": n % 5 if online else None,
+                      "battery": battery, "battery_type": "Li-ion" if online else None,
+                      "time_left": ("%d h %02d min" % (battery // 9, battery % 60)
+                                    if online else None),
+                      "rssi": -48 - n * 3 if online else None, "link": link,
+                      "frame_errors": 0 if online else None,
+                      "talking": [1] if n == 1 else [], "calling": n == 3})
+    return {"system": "ccm", "label": "FS-II-BASE", "firmware": "4.2.1.0", "state": "ok",
+            "uptime": 812345, "beltpacks": packs,
+            "transceivers": [{"kind": "transceiver", "id": 100 + n, "label": "TCVR-%d" % n,
+                              "type": "FSII-TCVR-24", "online": True, "firmware": "4.2.1",
+                              "index": n, "beltpacks": sum(1 for b in packs if b["online"] and
+                                                           b["antenna"] == n)}
+                             for n in (1, 2)],
+            "roles": [{"id": n, "label": r, "type": "FSII-BP", "keys": []}
+                      for n, r in enumerate(roles, 1)],
+            "channels": channels,
+            "ports": [{"label": "2W A", "type": "2W", "online": True, "channels": ["Production"]},
+                      {"label": "2W B", "type": "2W", "online": True, "channels": []},
+                      {"label": "4W 1", "type": "4W", "online": True, "channels": ["Audio"]},
+                      {"label": "4W 2", "type": "4W", "online": False, "channels": []},
+                      {"label": "SA", "type": "SA", "online": True, "channels": []},
+                      {"label": "PGM", "type": "PGM", "online": True, "channels": []}],
+            "gpio": [{"label": "GPI 1", "kind": "GPI", "on": False},
+                     {"label": "GPO 1", "kind": "GPO", "on": True}],
+            "errors": []}
+
+
+def odin_reading():
+    """The RTS ODIN as read over AES70 (aes70.read)."""
+    return {"system": "aes70", "manufacturer": "RTS", "model": "ODIN", "version": "2.4.1",
+            "serial": "ODN0043", "name": "OMNEO-ODIN", "role": "Main station",
+            "state": "Operational", "revision": "B", "guid": "00-1C-44 / 0000012A"}
+
+
+def comms():
+    """The show network with every intercom system Network Mapper reads, on a switch of its own
+    (SW-COMMS, behind SW-MON's port 16): two Bolero antennas (standalone, AES67), a Riedel Artist
+    frame read through its RRCS gateway, a Green-GO MCX with its OSC script, a Pliant CrewCom
+    control unit and an Eclipse frame with FreeSpeak II (E-IPA): identified only."""
+    raw_ = raw()
+    sw = {"ip": "192.168.10.5", "name": "SW-COMMS", "descr": "Managed gigabit switch",
+          "mac": "00:11:22:00:00:05", "fdb": {}, "lldp": [
+              {"local_if": 10, "chassis": "00:11:22:00:00:04", "port": "Gi1/0/16",
+               "sys_name": "SW-MON", "addresses": ["192.168.10.4"]}],
+          "ports": {i: {"name": "Gi1/0/%d" % i, "speed": 1000, "up": True, "in_errors": 0}
+                    for i in range(1, 11)}}
+    mon, stage, foh = (next(x for x in raw_["switches"] if x["name"] == n)
+                       for n in ("SW-MON", "SW-STAGE", "SW-FOH"))
+    mon["lldp"].append({"local_if": 16, "chassis": sw["mac"], "port": "Gi1/0/10",
+                        "sys_name": "SW-COMMS", "addresses": [sw["ip"]]})
+    mon["ports"][16].update(up=True, speed=1000)
+    for mac in ("00:11:22:00:00:04", "00:11:22:00:00:03", "00:11:22:00:00:02", SELF_MAC,
+                "00:1d:c1:10:00:10"):
+        sw["fdb"][mac] = 10
+    gear = [  # (ip, mac, port, mDNS host, name, manufacturer, model)
+        ("192.168.10.91", "00:0e:e8:91:00:91", 1, "bolero-ant-1.local", "BOLERO-ANT-1",
+         "Riedel", "Bolero Antenna"),
+        ("192.168.10.92", "00:0e:e8:92:00:92", 2, "bolero-ant-2.local", "BOLERO-ANT-2",
+         "Riedel", "Bolero Antenna"),
+        ("192.168.10.93", "00:0e:e8:93:00:93", 3, "artist-1024.local", "ARTIST-1024",
+         "Riedel", "Artist-1024"),
+        ("192.168.10.94", "00:24:6a:94:00:94", 4, "ggo-mcx-foh.local", "GGO-MCX-FOH",
+         "Green-GO", "MCX"),
+        ("192.168.10.95", "00:24:6a:95:00:95", 5, "crewcom-cu.local", "CREWCOM-CU",
+         "Pliant Technologies", "CrewCom CU"),
+        ("192.168.10.96", "00:24:6a:96:00:96", 6, "eclipse-hx.local", "ECLIPSE-HX",
+         "Clear-Com", "Eclipse HX-Median (E-IPA-HX)"),
+    ]
+    for ip, mac, port, host, name, maker, model in gear:
+        raw_["arp"][ip] = mac
+        sw["fdb"][mac] = port
+        mon["fdb"][mac] = 16
+        stage["fdb"][mac] = 10
+        foh["fdb"][mac] = 9
+        raw_["mdns_hosts"][host] = {"host": host, "ips": [ip], "services": ["_http"],
+                                    "names": [name], "txt": {"manufacturer": maker,
+                                                             "model": model}}
+    _config(sw, "M4250-10G2F-PoE+", access={10: (1, 2, 3, 4, 5, 6)}, trunk={10: (10, 20)},
+            querier=(), poe=(125, 40))
+    raw_["switches"].append(sw)
+    raw_["comms"].update({
+        "192.168.10.91": {"system": "bolero", "web": "http://192.168.10.91/"},
+        "192.168.10.92": {"system": "bolero", "web": "http://192.168.10.92/"},
+        "192.168.10.93": artist_reading(),
+        "192.168.10.94": {"system": "greengo", "channels": {
+            1: {"talk": 1, "call": 0, "cue": 0, "listen": 1, "level": 0.8, "input": 1,
+                "input_call": 0},
+            2: {"talk": 0, "call": 1, "cue": 0, "listen": 1, "level": 0.7, "input": 0,
+                "input_call": 0},
+            3: {"talk": 0, "call": 0, "cue": 0, "listen": 0, "level": 0.5, "input": 0,
+                "input_call": 0}},
+            "level_main": 0.9, "level_pgm": 0.4, "audio_source": 1, "mode_isolate": 0},
+    })
+    raw_["sap"] = {ip: [{"name": "BOLERO-ANT-%d TX" % n, "multicast": "239.69.91.%d" % n,
+                         "port": 5004, "rate": 48000, "channels": 8,
+                         "ptp_clock": "IEEE1588-2008:00-1D-C1-FF-FE-43-00-43", "domain": 0}]
+                   for n, ip in ((1, "192.168.10.91"), (2, "192.168.10.92"))}
+    # Bolero's AES67 needs a PTPv2 leader: the ODIN.
+    raw_["clock"]["leaders"].append({
+        "version": 2, "domain": 0, "mac": "00:1d:c1:43:00:43", "ip": "192.168.10.43",
+        "grandmaster": "00:1d:c1:43:00:43", "boundary": False, "preferred": False,
+        "stratum": 2, "steps_removed": 0})
+    _empty_ports_down([sw])
+    return raw_
+
+
+def artist_reading():
+    """A Riedel Artist frame read through its RRCS gateway (rrcs.read): panels, Bolero
+    beltpacks (integrated mode), 2-wire and 4-wire ports, and its conferences."""
+    def port(label, name, node, n, kind, keys=0, online=True):
+        return {"label": label, "name": name, "address": "1.%d.%d" % (node, n), "type": kind,
+                "input": True, "output": True, "keys": keys, "online": online}
+    return {"system": "rrcs", "version": "8.6.1", "connected": True, "state": "Working",
+            "ports": [port("DIR", "Director Panel", 2, 1, "SmartPanel", 12),
+                      port("PROD", "Producer Panel", 2, 2, "SmartPanel", 12),
+                      port("BP01", "Bolero BP-01", 2, 9, "Bolero Beltpack", 6),
+                      port("BP02", "Bolero BP-02", 2, 10, "Bolero Beltpack", 6, online=False),
+                      port("2W-A", "Partyline A", 2, 17, "2-Wire"),
+                      port("4W-1", "Camera CCU", 2, 18, "4-Wire")],
+            "conferences": [{"label": "PROD", "name": "Production",
+                             "members": ["Director Panel", "Producer Panel", "Bolero BP-01"]},
+                            {"label": "CAM", "name": "Camera", "members": ["Camera CCU"]}],
+            "errors": []}
 
 
 def _empty_ports_down(switches):
@@ -601,7 +747,8 @@ PA_TAPES = {
 
 def raw_for(which):
     """The demo `which` names: True or "show" (the show network), "pa" (PA_SYSTEM), "laptop"
-    (one computer on two cards, see laptop), or the path of a JSON file describing a PA system
+    (one computer on two cards, see laptop), "comms" (every intercom system, see comms), or the
+    path of a JSON file describing a PA system
     (see pa_system)."""
     if which in (True, "show", "", None):
         return raw()
@@ -609,6 +756,8 @@ def raw_for(which):
         return pa_system(PA_SYSTEM)
     if which == "laptop":
         return laptop()
+    if which == "comms":
+        return comms()
     import json
     with open(which) as f:
         return pa_system(json.load(f))

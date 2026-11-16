@@ -1,0 +1,414 @@
+"""Intercom systems: the readers (Clear-Com CCM, AES70, Riedel RRCS, Green-GO OSC), against
+stand-in devices, and what the map and the Config tab make of their readings."""
+
+import argparse
+import os
+import socket
+import struct
+import sys
+import threading
+import unittest
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+
+from dante_mapper import aes70, ccm, cli, comms, demo, greengo, rrcs, topology  # noqa: E402
+
+# --- Clear-Com CCM ------------------------------------------------------------------------
+
+CCM = {
+    "/api/1/devices/1/liveStatus": {"label": "BASE", "version": "4.2", "state": "ok",
+                                    "uptime": 100},
+    "/api/1/roles": [{"id": 1, "label": "Director", "type": "FSII-BP", "settings": {
+        "keysets": [{"keysetIndex": 0, "connections": [{"res": "/api/1/connections/3"}]}]}},
+        {"id": 2, "label": "Camera 1", "type": "FSII-BP"}],
+    "/api/1/devices/1/endpoints": [
+        {"id": 11, "label": "BP-01", "type": "FSII-BP", "versionSW": "4.2", "liveStatus": {
+            "status": "online", "role": 1, "antennaIndex": 1, "antennaSlot": 2,
+            "batteryLevel": 12, "longevity": {"hours": 1, "minutes": 5}, "RSSI": -60,
+            "linkQuality": 80, "keyState": [{"keysetIndex": 0, "currentState": "talk+listen"}]}},
+        {"id": 12, "label": "BP-02", "type": "FSII-BP", "role": {"id": 2, "label": "Camera 1"},
+         "liveStatus": {"status": "offline", "role": 65535}},
+        {"id": 21, "label": "TCVR-1", "type": "FSII-Antenna", "antennaIndex": 1,
+         "liveStatus": {"status": "online"}}],
+    "/api/1/connections": [{"id": 3, "label": "Production", "type": "partyline"}],
+    "/api/1/connections/liveStatus": [{"id": 3, "label": "Production", "participants": [
+        {"id": 11, "label": "BP-01", "joinState": "Talk-Listen"},
+        {"id": 90, "label": "2W A", "events": {"call": True}}]}],
+    "/api/1/devices/1/interfaces/0/ports": [
+        {"port_id": 1, "port_label": "2W A", "audioInterfaceType_shortName": "2W",
+         "port_connections": {"3": {"connectionState": 1}}, "liveStatus": {"online": True}}],
+    "/api/1/devices/1/gpio": [{"id": 1, "label": "GPO 1", "type": 1,
+                               "liveStatus": {"status": True}}],
+}
+
+
+def ccm_get(answers):
+    def get(ip, path, timeout):
+        if path not in answers:
+            raise ccm.CcmError("%s: HTTP Error 404" % path)
+        return answers[path]
+    return get
+
+
+class CcmTest(unittest.TestCase):
+    def test_read(self):
+        out = ccm.read("10.0.0.1", get=ccm_get(CCM))
+        self.assertEqual((out["label"], out["firmware"]), ("BASE", "4.2"))
+        bp1, bp2 = out["beltpacks"]
+        self.assertEqual((bp1["role"], bp1["online"], bp1["battery"], bp1["time_left"],
+                          bp1["talking"], bp1["antenna"]),
+                         ("Director", True, 12, "1 h 05 min", [0], 1))
+        # Offline: its live role is "none"; its configured role is shown.
+        self.assertEqual((bp2["online"], bp2["role"]), (False, "Camera 1"))
+        self.assertEqual(out["transceivers"][0]["beltpacks"], 1)
+        channel = out["channels"][0]
+        self.assertEqual((channel["label"], channel["members"], channel["talking"],
+                          channel["calling"]), ("Production", ["BP-01", "2W A"], ["BP-01"], True))
+        self.assertEqual(out["ports"], [{"label": "2W A", "type": "2W", "online": True,
+                                         "channels": ["Production"]}])
+        self.assertEqual(out["roles"][0]["keys"], [{"key": 0, "channels": [3], "reply": False}])
+        self.assertEqual(out["gpio"], [{"label": "GPO 1", "kind": "GPO", "on": True}])
+        self.assertEqual(out["errors"], [])  # (missing interfaces are not errors)
+
+    def test_not_a_station(self):
+        with self.assertRaises(ccm.CcmError):
+            ccm.read("10.0.0.1", get=ccm_get({}))
+        self.assertIsNone(ccm.probe("10.0.0.1", get=ccm_get({})))
+        self.assertEqual(ccm.probe("10.0.0.1", get=ccm_get(CCM))["label"], "BASE")
+
+    def test_part_missing(self):
+        answers = dict(CCM)
+        del answers["/api/1/roles"]
+        out = ccm.read("10.0.0.1", get=ccm_get(answers))
+        self.assertEqual(len(out["beltpacks"]), 2)
+        self.assertTrue(any("/api/1/roles" in e for e in out["errors"]))
+
+
+# --- AES70 --------------------------------------------------------------------------------
+
+def ocp_string(text):
+    data = text.encode()
+    return struct.pack(">H", len(text)) + data
+
+
+def ocp_response(handle, status, params):
+    pdu = struct.pack(">IIBB", 10 + len(params), handle, status, 1 if params else 0) + params
+    return bytes([0x3B]) + struct.pack(">HIBH", 1, 9 + len(pdu), 3, 1) + pdu
+
+
+class Aes70Test(unittest.TestCase):
+    def test_command(self):
+        msg = aes70.command(7, 1, 3, 6)
+        self.assertEqual(msg[0], 0x3B)
+        version, size, kind, count = struct.unpack(">HIBH", msg[1:10])
+        self.assertEqual((version, size, kind, count), (1, len(msg) - 1, 1, 1))
+        self.assertEqual(struct.unpack(">IIIHHB", msg[10:]), (17, 7, 1, 3, 6, 0))
+
+    def test_strings(self):
+        self.assertEqual(aes70.read_string(ocp_string("Grüße") + b"x"), ("Grüße", 9))
+        data = ocp_string("RTS") + ocp_string("ODIN") + ocp_string("2.4")
+        self.assertEqual(aes70.parse_model_description(data), ("RTS", "ODIN", "2.4"))
+
+    def test_read_from_device(self):
+        """A stand-in OCP.1 device on this computer answers the Device Manager's calls."""
+        server = socket.socket()
+        server.bind(("127.0.0.1", 0))
+        server.listen(1)
+        port = server.getsockname()[1]
+        answers = {6: ocp_string("RTS") + ocp_string("ODIN") + ocp_string("2.4.1"),
+                   3: ocp_string("SN42"), 4: ocp_string("OMNEO-ODIN"), 13: struct.pack(">H", 1)}
+
+        def device():
+            conn, _ = server.accept()
+            data = b""
+            while len(data) < 7 * 27:
+                data += conn.recv(4096)
+            out = b""
+            for n in range(7):
+                handle, _, _, index = struct.unpack_from(">IIHH", data, n * 27 + 14)
+                status = 0 if index in answers else 4  # (not implemented)
+                out += ocp_response(handle, status, answers.get(index, b""))
+            conn.sendall(out[:30])  # (in two parts: a message can arrive cut)
+            conn.sendall(out[30:])
+            conn.close()
+        thread = threading.Thread(target=device)
+        thread.start()
+        try:
+            info = aes70.read("127.0.0.1", port, timeout=2)
+        finally:
+            thread.join()
+            server.close()
+        self.assertEqual({k: info.get(k) for k in ("manufacturer", "model", "version", "serial",
+                                                   "name", "state")},
+                         {"manufacturer": "RTS", "model": "ODIN", "version": "2.4.1",
+                          "serial": "SN42", "name": "OMNEO-ODIN", "state": "Operational"})
+        self.assertNotIn("role", info)  # refused: left out
+
+    def test_no_device(self):
+        with self.assertRaises(aes70.Aes70Error):
+            aes70.read("127.0.0.1", 1, timeout=0.5)
+
+
+# --- Riedel RRCS --------------------------------------------------------------------------
+
+class FakeRrcs:
+    """The RRCS methods, answering as the gateway does: the transaction key first."""
+    def __init__(self, connected=True):
+        self.connected = connected
+        self.keys = []
+
+    def __getattr__(self, method):
+        def call(key, *params):
+            self.keys.append(key)
+            return {"GetAlive": [key, 0], "GetVersion": [key, 0, "8.6.1"],
+                    "IsConnectedToArtist": [key, 0, self.connected],
+                    "GetState": [key, 0, "Working"],
+                    "GetAllPorts": [key, [{"ObjectID": 1, "LongName": "Director Panel",
+                                           "Label": "DIR", "Net": 1, "Node": 2, "Port": 1,
+                                           "Input": True, "Output": True, "KeyCount": 12,
+                                           "PortExType": 7}], 0],
+                    "GetAllConferences": [key, [{"LongName": "Production", "Label": "PROD"}]],
+                    }[method]
+        return call
+
+
+class RrcsTest(unittest.TestCase):
+    def test_read(self):
+        server = FakeRrcs()
+        out = rrcs.read("10.0.0.5", server=server)
+        self.assertEqual((out["version"], out["connected"], out["state"]),
+                         ("8.6.1", True, "Working"))
+        self.assertEqual(out["ports"][0]["address"], "1.2.1")
+        self.assertEqual((out["ports"][0]["name"], out["ports"][0]["keys"]),
+                         ("Director Panel", 12))
+        self.assertEqual(out["conferences"][0]["name"], "Production")
+        self.assertTrue(all(k.startswith("C") and len(k) == 11 for k in server.keys))
+        self.assertEqual(len(set(server.keys)), len(server.keys))  # a new key for each call
+
+    def test_servers_setting(self):
+        self.assertEqual(comms.rrcs_servers("10.0.0.5, 10.0.0.6:9000;  "),
+                         [("10.0.0.5", 8193), ("10.0.0.6", 9000)])
+        self.assertEqual(comms.rrcs_servers(""), [])
+
+    def test_no_gateway(self):
+        with self.assertRaises(rrcs.RrcsError):
+            rrcs.read("127.0.0.1", 1, timeout=0.5)
+
+
+# --- Green-GO -----------------------------------------------------------------------------
+
+class GreenGoTest(unittest.TestCase):
+    def test_osc(self):
+        msg = greengo.message("/ggo/state/channel/talk", 1, 2)
+        self.assertEqual(len(msg) % 4, 0)
+        self.assertEqual(greengo.parse(msg), ("/ggo/state/channel/talk", [1, 2]))
+        self.assertEqual(greengo.parse(greengo.message("/a", 0.5, "x")), ("/a", [0.5, "x"]))
+        self.assertIsNone(greengo.parse(b"junk"))
+
+    def test_read_from_device(self):
+        """A stand-in device answers "update" with its state, as the OSC script does."""
+        device = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        device.bind(("127.0.0.1", 0))
+        ours = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        ours.bind(("127.0.0.1", 0))
+
+        def answer():
+            data, sender = device.recvfrom(1024)
+            self.assertEqual(greengo.parse(data)[0], "/ggo/cmd/update")
+            for m in (greengo.message("/ggo/state/heartbeat", 1),
+                      greengo.message("/ggo/state/channel/talk", 1, 1),
+                      greengo.message("/ggo/state/channel/level", 0.75, 1),
+                      greengo.message("/ggo/state/channel/input/call", 0, 2),
+                      greengo.message("/ggo/state/level/main", 0.9),
+                      greengo.message("/ggo/state/updated", 1)):
+                device.sendto(m, sender)
+        thread = threading.Thread(target=answer)
+        thread.start()
+        try:
+            state = greengo.read("127.0.0.1", device.getsockname()[1], timeout=2, sock=ours)
+        finally:
+            thread.join()
+            device.close()
+            ours.close()
+        self.assertEqual(state["channels"], {1: {"talk": 1, "level": 0.75},
+                                             2: {"input_call": 0}})
+        self.assertEqual(state["level_main"], 0.9)
+
+    def test_no_answer(self):
+        ours = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        ours.bind(("127.0.0.1", 0))
+        try:
+            with self.assertRaises(greengo.GreenGoError):
+                greengo.read("127.0.0.1", ours.getsockname()[1] + 1 or 9, timeout=0.5,
+                             sock=ours)
+        finally:
+            ours.close()
+
+
+# --- the map ------------------------------------------------------------------------------
+
+class ClassifyTest(unittest.TestCase):
+    def test_systems(self):
+        cases = [
+            ({"manufacturer": "Clear-Com", "model": "FreeSpeak II Base"}, "ccm"),
+            ({"manufacturer": "Clear-Com", "model": "Eclipse HX-Median (E-IPA-HX)"}, "eipa"),
+            ({"name": "BOLERO-ANT-1", "manufacturer": "Riedel"}, "bolero"),
+            ({"manufacturer": "Riedel", "model": "Artist-1024"}, "rrcs"),
+            ({"manufacturer": "Bosch", "model": "RTS OMNEO ODIN"}, "aes70"),
+            ({"name": "GGO-MCX"}, "greengo"),
+            ({"manufacturer": "Pliant Technologies"}, "pliant"),
+            ({"name": "AMP-1", "manufacturer": "Powersoft"}, None),
+            ({"name": "DSP", "services": ["_oca"]}, "aes70"),
+        ]
+        for device, want in cases:
+            self.assertEqual(comms.classify(device), want, device)
+        # Bolero announces its web page over Bonjour with its name.
+        self.assertEqual(comms.classify({"name": "10.0.0.9"}, {"names": ["Bolero Antenna 3"]}),
+                         "bolero")
+
+    def test_show_demo(self):
+        model = topology.build(demo.raw())
+        self.assertEqual([(c["name"], c["system"]) for c in model["comms"]],
+                         [("FS-II-BASE", "ccm"), ("OMNEO-ODIN", "aes70")])
+        texts = [i["text"] for i in model["issues"]]
+        self.assertIn("FS-II-BASE: BP-03 (Camera 1) battery 14%", texts)
+        self.assertIn("FS-II-BASE: BP-04 (Camera 2) weak radio link (24%)", texts)
+
+    def test_comms_demo(self):
+        model = topology.build(demo.raw_for("comms"))
+        systems = sorted({c["system"] for c in model["comms"]})
+        self.assertEqual(systems, ["aes70", "bolero", "ccm", "eipa", "greengo", "pliant",
+                                   "rrcs"])
+        by_name = {d["name"]: d for d in model["devices"]}
+        self.assertEqual(len(by_name["BOLERO-ANT-1"]["comms"]["streams"]), 1)
+        self.assertIn("CrewWare", by_name["CREWCOM-CU"]["comms"]["note"])
+        self.assertTrue(all(topology.comms_device(by_name[c["name"]]) for c in model["comms"]
+                            if c["system"] != "aes70"))
+        # The ODIN is the PTPv2 leader: no Bolero clock warning.
+        self.assertFalse([i for i in model["issues"] if "PTPv2" in i["text"]])
+
+    def test_bolero_without_ptp2(self):
+        raw = demo.raw_for("comms")
+        raw["clock"]["leaders"] = [x for x in raw["clock"]["leaders"] if x["version"] != 2]
+        model = topology.build(raw)
+        self.assertTrue([i for i in model["issues"] if "no PTPv2 clock leader" in i["text"]])
+
+    def test_rrcs_gateway_not_set(self):
+        raw = demo.raw_for("comms")
+        del raw["comms"]["192.168.10.93"]
+        model = topology.build(raw)
+        artist = next(d for d in model["devices"] if d["name"] == "ARTIST-1024")
+        self.assertIn("RRCS Gateways", artist["comms"]["note"])
+
+    def test_problems(self):
+        self.assertEqual(comms.problems("GW", {"system": "rrcs", "connected": False}),
+                         [("error", "GW: the RRCS gateway is not connected to Artist")])
+        self.assertEqual(comms.problems("X", {"system": "greengo", "error": "no answer"}),
+                         [("info", "X (Green-GO): not read: no answer")])
+
+    def test_changes(self):
+        old = demo.freespeak_reading()
+        new = demo.freespeak_reading()
+        new["beltpacks"][0]["online"] = False
+        new["beltpacks"][1]["battery"] = 10
+        new["beltpacks"][5]["online"] = True
+        new["transceivers"][1]["online"] = False
+        self.assertEqual(comms.changes("BASE", old, new), [
+            ("warning", "BASE: beltpack offline: BP-01 (Director)"),
+            ("warning", "BASE: low battery: BP-02 (Producer) 10%"),
+            ("info", "BASE: beltpack back online: BP-06 (Lighting)"),
+            ("warning", "BASE: transceiver offline: TCVR-2")])
+        self.assertEqual(comms.changes("BASE", old, old), [])
+
+
+# --- reading after and between scans --------------------------------------------------------
+
+def state_for(raw):
+    args = argparse.Namespace(demo=False, load=None, no_comms=False, rrcs="10.0.0.5",
+                              greengo_port=8000, interface=None)
+    state = cli.State(args)
+    state.say = lambda line: None
+    state.raw = raw
+    state.model = topology.build(raw)
+    return state
+
+
+class StateTest(unittest.TestCase):
+    def test_read_after_scan(self):
+        raw = demo.raw_for("comms")
+        raw.pop("comms")
+        raw.pop("sap")
+        state = state_for(raw)
+        asked = []
+
+        def read(ip, system):
+            asked.append((ip, system))
+            return {"system": system, "error": "test"} if system != "ccm" else \
+                demo.freespeak_reading()
+        found = state.read_comms(read=read, sap=lambda: {})
+        self.assertIn(("192.168.10.42", "ccm"), asked)
+        self.assertIn(("10.0.0.5", "rrcs"), asked)  # the gateway in Settings
+        # A Riedel device on the map is read over RRCS only when it is a gateway in Settings.
+        self.assertNotIn(("192.168.10.93", "rrcs"), asked)
+        self.assertEqual(found["192.168.10.42"]["label"], "FS-II-BASE")
+        base = next(d for d in state.model["devices"] if d["name"] == "FS-II-BASE")
+        self.assertEqual(len(base["comms"]["beltpacks"]), 7)
+
+    def test_reread_logs_changes(self):
+        raw = demo.raw_for("comms")
+        state = state_for(raw)
+        new = demo.freespeak_reading()
+        new["beltpacks"][0]["online"] = False
+        changed = state.reread_comms(read=lambda ip, system: new if system == "ccm" else
+                                     dict(raw["comms"][ip]))
+        self.assertEqual(changed, ["FS-II-BASE"])
+        texts = [e["text"] for e in state.monitor.tracker.events]
+        self.assertIn("FS-II-BASE: beltpack offline: BP-01 (Director)", texts)
+        base = next(d for d in state.model["devices"] if d["name"] == "FS-II-BASE")
+        self.assertFalse(base["comms"]["beltpacks"][0]["online"])
+
+    def test_scan_with_comms_off(self):
+        """Intercom systems off (Settings → Beta): a scan shows none, even a demo's."""
+        from dante_mapper import engine
+        for on in (False, True):
+            state = cli.State(engine.args_from({"demo": "comms", "comms": on}))
+            state.say = lambda line: None
+            state._watch = lambda: None
+            state.scan()
+            self.assertEqual(bool(state.model["comms"]), on)
+            self.assertEqual(any("FS-II-BASE:" in i["text"] for i in state.model["issues"]), on)
+
+    def test_off(self):
+        state = state_for(demo.raw_for("comms"))
+        state.args.no_comms = True
+        self.assertEqual(state.read_comms(read=lambda *a: self.fail("read")), {})
+        self.assertEqual(state.reread_comms(read=lambda *a: self.fail("read")), [])
+
+
+# --- the Config tab -------------------------------------------------------------------------
+
+class ConfigSectionsTest(unittest.TestCase):
+    def test_sections(self):
+        from dante_mapper.gui import switches
+        model = topology.build(demo.raw_for("comms"))
+        sections = {d["name"]: [s["name"] for s in switches.device_sections(d, model)]
+                    for d, _ in switches.config_devices(model)}
+        self.assertEqual(sections["FS-II-BASE"], ["Beltpacks", "Transceivers", "Channels",
+                                                  "Roles", "Ports", "Dante"])
+        self.assertEqual(sections["ARTIST-1024"], ["Ports", "Conferences"])
+        self.assertEqual(sections["BOLERO-ANT-1"], ["Antenna", "Streams"])
+        self.assertEqual(sections["GGO-MCX-FOH"], ["Channels", "Levels"])
+        self.assertEqual(sections["OMNEO-ODIN"], ["Device", "Dante"])
+        self.assertEqual(sections["CREWCOM-CU"], ["Device"])
+        self.assertEqual(sections["AMP-FILL"], ["Dante"])
+        groups = [g for _, g in switches.config_devices(model)]
+        self.assertEqual(groups, sorted(groups, key=lambda g: g != "Intercom"))  # intercom first
+        base = next(d for d in model["devices"] if d["name"] == "FS-II-BASE")
+        packs = switches.device_sections(base, model)[0]["rows"]
+        battery = {row[0][0]: row[4] for row in packs}
+        self.assertEqual(battery["BP-03"], ("14%", "warn"))
+        self.assertEqual(battery["BP-01"], ("86%", None))
+
+
+if __name__ == "__main__":
+    unittest.main()

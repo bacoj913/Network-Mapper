@@ -39,6 +39,15 @@
       "justMyCode": true
     },
     {
+      "name": "Network Mapper: demo intercom systems",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "dante_mapper",
+      "args": ["--demo", "comms"],
+      "cwd": "${workspaceFolder}",
+      "justMyCode": true
+    },
+    {
       // Needs private/company-demo.json (not in the repository; see private/README.txt).
       "name": "Network Mapper: demo PA system (company, private)",
       "type": "debugpy",

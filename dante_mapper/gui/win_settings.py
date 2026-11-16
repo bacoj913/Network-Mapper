@@ -53,6 +53,12 @@ class SettingsMixin:
             prefs["beta_routing"] = prefs["beta_bridge"] = True
         return prefs
 
+    def _comms_on(self, options):
+        """Whether intercom systems are read: Settings → Beta → Intercom Systems, with Beta on
+        (and always on the intercom demo, --demo comms, which exists to show them)."""
+        return bool(options.get("demo") == "comms" or
+                    (self.prefs.get("beta") and options.get("comms")))
+
     def apply_prefs(self, values, initial=False):
         """Put Settings' values into effect (and store them)."""
         old = dict(self.prefs)
@@ -196,6 +202,7 @@ class SettingsMixin:
         if not self.prefs.get("beta"):
             chosen["cable_test"] = "off"  # it writes to the switches
         chosen["link_delay"] = bool(self.prefs.get("beta"))  # (see rescan)
+        chosen["comms"] = self._comms_on(chosen)
         if all(self.options.get(k) == v for k, v in chosen.items()):
             return  # no scan setting changed: no need to scan again
         self.card_chosen = True  # (Settings → Scan shows the network card)
