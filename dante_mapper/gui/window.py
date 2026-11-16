@@ -1953,6 +1953,7 @@ class MainWindow(QMainWindow):
         from . import profilemanager
         if self.profile_manager is None:
             self.profile_manager = profilemanager.ManagerWindow(self.settings)
+            self.profile_manager.useProfile.connect(self.use_profile_text)
         self.profile_manager.show()
         self.profile_manager.raise_()
         self.profile_manager.activateWindow()
@@ -1981,12 +1982,25 @@ class MainWindow(QMainWindow):
         except (OSError, ValueError) as err:
             QMessageBox.warning(self, "Import Company Profile", str(err))
             return
+        self._use_profile(data, key, profile, os.path.basename(path))
+
+    def use_profile_text(self, text):
+        """The Profile Manager's Use in This App: its profile (JSON text) is imported."""
+        try:
+            profile = company.load(text)
+        except ValueError as err:
+            QMessageBox.warning(self, "Company Profile", str(err))
+            return
+        self._use_profile(text, "", profile, "Company Profile Manager")
+
+    def _use_profile(self, data, key, profile, source):
+        """Keep a company profile (its file's text, and the key of a locked one) and use it."""
         self.settings.setValue("naming_profile", data)
         self.settings.setValue("naming_profile_key", key)
         self.load_naming_profile()
         self.log_page.add([eventlog.entry(
             "info", "Settings", "Company profile imported: %s (%s)" % (
-                profile.get("name") or os.path.basename(path), company.summary(profile)))])
+                profile.get("name") or source, company.summary(profile)))])
         if self.model:
             self._redraw()
 

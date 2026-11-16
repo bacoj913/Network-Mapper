@@ -57,14 +57,16 @@ Everything is saved in the one profile file.
 | General | The profile's name, what it contains, and any problems |
 | PA View | The color code, with the same controls as **Settings → PA View** (classes, L and R in Names, Secondary Colors by order from FOH, by switch zone and by switch, amp rows, palette; **Use This Computer's Settings**, **Restore Defaults**); and **Amp Names**: name formats (pattern, label, cable colors, spare, description), amp zones (code, name, secondary color), side codes, box join, and a test: enter an amplifier name to see its label, cable colors, side and zone |
 | Switches | Read community, additional switches, VLANs (label, color, usage), the SNMPv3 user, switch logins for SSH / Telnet |
-| Device Logins | The default Powersoft login, and logins for particular devices (by name or IP address) |
+| Device Logins | The default Powersoft login, and logins for particular devices (by name or IP address): Powersoft, switches (SNMPv2c, SNMPv3), Clear-Com CCM |
 | Beta | The write community, for cable tests |
 
 **Save…** writes plain JSON, to keep and edit. Keep it private: it holds passwords.
 **Save Locked…** asks for the vendor key twice (or once, from a key file chosen with **Choose
 File…**) and writes a `.nmprofile` file encrypted with
 AES-256-GCM (the key is stretched with PBKDF2-SHA256). The locked file opens only with the
-key; a lost key cannot be recovered. **Open…** opens either kind.
+key; a lost key cannot be recovered. **Open…** opens either kind. **Use in This App** makes
+the profile being edited the one this computer uses, as if it were saved and imported: its
+logins and settings apply at once (a profile only changes in the app when it is imported).
 
 From the command line, a JSON profile can also be locked with:
 

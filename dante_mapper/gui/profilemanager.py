@@ -17,7 +17,7 @@ on its own: python -m dante_mapper.profilemanager
 import json
 import os
 
-from PySide6.QtCore import QSize, Qt
+from PySide6.QtCore import QSize, Qt, Signal
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QFormLayout, QFrame,
                                QHBoxLayout, QLabel, QLineEdit, QListWidget,
                                QMainWindow, QMessageBox, QPlainTextEdit, QPushButton,
@@ -94,6 +94,8 @@ def code_changes(code):
 class ManagerWindow(QMainWindow):
     """The Manager. `settings`: the application's QSettings, for its PA View settings."""
 
+    useProfile = Signal(str)  # Use in This App: the profile's JSON text
+
     def __init__(self, settings=None, parent=None):
         super().__init__(parent)
         self.settings = settings
@@ -140,7 +142,8 @@ class ManagerWindow(QMainWindow):
         body.addWidget(self.stack, 1)
         box.addLayout(body, 1)
         bottom = _buttons(("New", self.new), ("Open…", self.open_file), ("Save…", self.save),
-                          ("Save Locked…", self.save_locked))
+                          ("Save Locked…", self.save_locked),
+                          ("Use in This App", self.use_here))
         self.status = QLabel("")
         self.status.setObjectName("emptyDetail")
         bottom.addWidget(self.status)
@@ -618,6 +621,14 @@ class ManagerWindow(QMainWindow):
                                 "Fix these first:\n\n" + "\n".join(problems))
             return None
         return json.dumps(data, indent=1)
+
+    def use_here(self):
+        """Use in This App: this profile becomes the one this computer uses (as if saved and
+        imported), so its logins and settings apply now."""
+        text = self._ready()
+        if text is not None:
+            self.useProfile.emit(text)
+            self.status.setText("In use in this app")
 
     def save(self):
         """Save the profile as plain JSON (to keep and edit; not for handing out)."""

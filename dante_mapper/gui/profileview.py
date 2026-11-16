@@ -119,7 +119,12 @@ def tabs_for(data):
     if switches:
         out.append(("Switches", "switches", switches))
     if data.get("logins"):
-        out.append(("Logins", "logins", data["logins"]))
+        from .. import logins as logins_module
+        out.append(("Logins", "logins", [
+            {"Device": x.get("device"),
+             "Kind": logins_module.KINDS.get(x.get("kind"), (x.get("kind"),))[0],
+             "User": x.get("user"), "Password": HIDDEN if x.get("password") else ""}
+            for x in data["logins"] if isinstance(x, dict)]))
     vlans = (data.get("standards") or {}).get("vlans") or [
         {"vlan": int(k), "label": v} for k, v in (data.get("vlans") or {}).items()]
     if vlans:

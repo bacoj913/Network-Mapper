@@ -586,6 +586,36 @@ class VlanOverlayTest(unittest.TestCase):
 
 
 @unittest.skipUnless(HAVE_QT, "PySide6 not installed")
+class ProfileManagerUseTest(unittest.TestCase):
+    """A CCM login added in the Profile Manager: Use in This App makes it the profile in use,
+    shown in Show Contents by its kind's name, its password hidden."""
+
+    def test_use_in_this_app(self):
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PySide6.QtCore import QSettings
+        from PySide6.QtWidgets import QApplication
+        from dante_mapper.gui import profileview, window
+        QApplication.instance() or QApplication([])
+        QSettings.setDefaultFormat(QSettings.IniFormat)
+        with tempfile.TemporaryDirectory() as tmp:
+            QSettings.setPath(QSettings.IniFormat, QSettings.UserScope, tmp)
+            win = window.MainWindow({"demo": True})
+            win.open_profile_manager()
+            manager = win.profile_manager
+            manager._add_login({"device": "BrettHans", "kind": "ccm", "user": "admin",
+                                "password": "secret"})
+            manager.use_here()
+            self.assertEqual([(x["device"], x["kind"]) for x in win.company["logins"]],
+                             [("BrettHans", "ccm")])
+            tabs = dict((t[0], t[2]) for t in profileview.tabs_for(win.company_data))
+            self.assertEqual(tabs["Logins"], [{"Device": "BrettHans", "Kind": "Clear-Com CCM",
+                                               "User": "admin",
+                                               "Password": profileview.HIDDEN}])
+            manager.close()
+            win.close()
+
+
+@unittest.skipUnless(HAVE_QT, "PySide6 not installed")
 class ConfigPickTest(unittest.TestCase):
     """A device chosen in Config's pop-up menu stays chosen through a live update (it was put
     back to the device selected on the map); a port picked in the list is kept, shown on the
