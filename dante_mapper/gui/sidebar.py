@@ -24,6 +24,7 @@ KIND_ROLE = Qt.UserRole + 1  # "issue", "group", "device", "switch" or "section"
 ID_ROLE = Qt.UserRole + 2
 SWITCH_ROLE = Qt.UserRole + 3
 OFFLINE_ROLE = Qt.UserRole + 4  # the id of a device that went offline
+COUNTER_ROLE = Qt.UserRole + 5  # a port counter's key: "<switch id>:<ifIndex>:<counter>"
 SECTIONS = ("problems", "groups", "devices", "switches")
 TITLES = {"problems": "Errors", "groups": "Groups", "devices": "Devices",
           "switches": "Switches and Routers"}
@@ -37,6 +38,7 @@ class Sidebar(QTreeWidget):
 
     issueActivated = Signal(object, object)  # device id, switch id
     openErrors = Signal()  # every error in full, in a separate window
+    portErrors = Signal(str, str)  # a port's errors: switch id, ifIndex
     errorsInLog = Signal()
     dismissOffline = Signal(object)  # a device that went offline (None: all of them)
     deviceActivated = Signal(str)
@@ -64,8 +66,7 @@ class Sidebar(QTreeWidget):
         self.setContextMenuPolicy(Qt.CustomContextMenu)
         self.customContextMenuRequested.connect(self._menu)
         self.itemClicked.connect(self._clicked)
-        self.itemDoubleClicked.connect(  # an error in full, in the Errors window
-            lambda item, _c: item.data(0, KIND_ROLE) == "issue" and self.openErrors.emit())
+        self.itemDoubleClicked.connect(self._double_clicked)
         self.itemExpanded.connect(self._remember)
         self.itemCollapsed.connect(self._remember)
         self.settings = QSettings()
@@ -136,6 +137,7 @@ class Sidebar(QTreeWidget):
             item.setData(0, ID_ROLE, issue.get("device"))
             item.setData(0, SWITCH_ROLE, issue.get("switch"))
             item.setData(0, OFFLINE_ROLE, issue.get("offline"))
+            item.setData(0, COUNTER_ROLE, (issue.get("counter") or {}).get("key"))
             section.addChild(item)
 
     def _fill_groups(self, groups):
@@ -214,6 +216,19 @@ class Sidebar(QTreeWidget):
             section.addChild(item)
 
     # --- using it -----------------------------------------------------------------------
+
+    def _double_clicked(self, item, _column=0):
+        """A problem double-clicked: a port's errors, what they are (in Config); any other,
+        in full, in the Errors window."""
+        if item.data(0, KIND_ROLE) != "issue":
+            return
+        switch, port, counter = (str(item.data(0, COUNTER_ROLE) or "").split(":") +
+                                 ["", "", ""])[:3]
+        if switch and port and counter in ("in_errors", "out_errors", "in_discards",
+                                           "out_discards"):
+            self.portErrors.emit(switch, port)
+        else:
+            self.openErrors.emit()
 
     def _clicked(self, item, _column=0):
         """A click: collapse or expand a heading, or go to the problem, device, switch or

@@ -16,6 +16,7 @@ the background (engine.py).
 """
 
 import copy
+import functools
 import html
 import json
 import os
@@ -492,6 +493,7 @@ class MainWindow(QMainWindow):
         # Config: the selected switch's ports and VLANs, or another device's configuration.
         self.switches_page = switches.SwitchesPage(self._table)
         self.switches_page.deviceMenu.connect(self._device_menu)
+        self.switches_page.picked.connect(self._config_picked)
         self.switches_page.settings_panel = self._config_settings_panel  # (Dante devices)
         self.switches_page.deviceActivated.connect(
             lambda i: (self.tabs.setCurrentWidget(self.view), self.select("device", i, True)))
@@ -539,6 +541,7 @@ class MainWindow(QMainWindow):
         self.sidebar.openErrors.connect(self.show_errors)
         self.sidebar.errorsInLog.connect(self.errors_in_log)
         self.sidebar.dismissOffline.connect(self.dismiss_offline)
+        self.sidebar.portErrors.connect(self._port_errors)
         self.errors_window = None
         # Windows of their own (Settings, Device Settings, Errors, Network Tools, …): not
         # inside the main window, so they move on their own and can go behind it. Kept here so
@@ -2297,6 +2300,13 @@ class MainWindow(QMainWindow):
 
     # --- selection ------------------------------------------------------------------------
 
+    def _config_picked(self, item_id):
+        """A switch or device chosen in Config's pop-up menu: the selection everywhere."""
+        if self.model and any(s["id"] == item_id for s in self.model["switches"]):
+            self.select("hub", item_id)
+        else:
+            self.select("device", item_id)
+
     def select(self, kind, item_id, center=False):
         """Select an item and show it in the Details panel and on the map: `kind` is "device",
         "hub" (a switch, or the network) or "flow", or None for no selection; `center` moves the
@@ -2716,6 +2726,17 @@ class MainWindow(QMainWindow):
             self.select("device", device_id, center=True)
         elif switch_id:
             self.show_switch(switch_id)
+
+    def _port_errors(self, switch_id, port):
+        """A port's errors double-clicked in the sidebar: the port in Config, and what its
+        errors are."""
+        sw = next((s for s in (self.model or {}).get("switches") or [] if s["id"] == switch_id),
+                  None)
+        if sw is not None:
+            if port not in sw["ports"]:  # (a port given by its name)
+                port = next((i for i, p in sw["ports"].items() if p.get("name") == port), port)
+            self.show_switch(switch_id, port)
+            QTimer.singleShot(0, functools.partial(self.switches_page.show_port_errors, port))
 
     def _log_clicked(self, device_id, switch_id):
         """A Log entry's Show on Map / Show Ports: its device on the map, or its switch's

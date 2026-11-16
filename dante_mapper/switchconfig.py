@@ -61,6 +61,12 @@ STAT_TABLES = (
     ("in_bcast", "1.3.6.1.2.1.31.1.1.1.9"), ("out_ucast", "1.3.6.1.2.1.31.1.1.1.11"),
     ("out_mcast", "1.3.6.1.2.1.31.1.1.1.12"), ("out_bcast", "1.3.6.1.2.1.31.1.1.1.13"),
     ("in_discards", "1.3.6.1.2.1.2.2.1.13"), ("out_errors", "1.3.6.1.2.1.2.2.1.20"),
+    # The kinds of errors (EtherLike-MIB dot3StatsTable, indexed by ifIndex).
+    ("alignment_errors", "1.3.6.1.2.1.10.7.2.1.2"), ("fcs_errors", "1.3.6.1.2.1.10.7.2.1.3"),
+    ("late_collisions", "1.3.6.1.2.1.10.7.2.1.8"),
+    ("excessive_collisions", "1.3.6.1.2.1.10.7.2.1.9"),
+    ("mac_tx_errors", "1.3.6.1.2.1.10.7.2.1.10"), ("frame_too_long", "1.3.6.1.2.1.10.7.2.1.13"),
+    ("mac_rx_errors", "1.3.6.1.2.1.10.7.2.1.16"), ("symbol_errors", "1.3.6.1.2.1.10.7.2.1.18"),
 )
 HR_PROCESSOR_LOAD = "1.3.6.1.2.1.25.3.3.1.2"  # % per processor
 ENT_PHYSICAL_NAME = "1.3.6.1.2.1.47.1.1.1.1.7"

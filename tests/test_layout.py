@@ -586,6 +586,102 @@ class VlanOverlayTest(unittest.TestCase):
 
 
 @unittest.skipUnless(HAVE_QT, "PySide6 not installed")
+class ConfigPickTest(unittest.TestCase):
+    """A device chosen in Config's pop-up menu stays chosen through a live update (it was put
+    back to the device selected on the map); a port picked in the list is kept, shown on the
+    front panel, and the page does not move."""
+
+    def test_pick_and_update(self):
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PySide6.QtCore import QSettings
+        from PySide6.QtWidgets import QApplication
+        from dante_mapper.gui import switches, window
+        app = QApplication.instance() or QApplication([])
+        QSettings.setDefaultFormat(QSettings.IniFormat)
+        with tempfile.TemporaryDirectory() as tmp:
+            QSettings.setPath(QSettings.IniFormat, QSettings.UserScope, tmp)
+            raw = demo.raw_for("comms")
+            win = window.MainWindow({"demo": "comms"})
+            win.resize(1400, 800)
+            win.show()
+            win.set_model(topology.build(raw))
+
+            def settle():
+                for _ in range(15):
+                    app.processEvents()
+            base = next(d["id"] for d in win.model["devices"] if d["name"] == "FS-II-BASE")
+            win.select("device", base)
+            page = win.switches_page
+            win.tabs.setCurrentWidget(page)
+            settle()
+            sw = win.model["switches"][0]["id"]
+            page.picker.setCurrentIndex(page.picker.findData(sw))
+            page.picker.activated.emit(page.picker.currentIndex())
+            settle()
+            table = page.ports_table
+            table.clicked.emit(table.model().index(3, 2))
+            port = str(table.model().index(3, 0).data(switches.PORT_ROLE))
+            self.assertEqual(str(page.faceplate.selected), port)
+            bar = page.scroll.verticalScrollBar()
+            bar.setValue(bar.maximum() // 2)
+            where = bar.value()
+            raw["switches"][0]["ports"][1]["in_errors"] = 99999  # (an update that changes it)
+            win.set_model(topology.build(raw))
+            settle()
+            self.assertEqual(page.picker.currentData(), sw)
+            self.assertEqual([i.row() for i in table.selectionModel().selectedRows()], [3])
+            self.assertEqual(bar.value(), where)
+            win.close()
+
+
+@unittest.skipUnless(HAVE_QT, "PySide6 not installed")
+class PortErrorsTest(unittest.TestCase):
+    """A port's errors: double-click in Statistics, or on the problem in the sidebar, shows
+    each counter and what it usually means."""
+
+    def test_port_errors(self):
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from unittest import mock
+        from PySide6.QtCore import QSettings, Qt
+        from PySide6.QtWidgets import QApplication, QMessageBox
+        from dante_mapper.gui import sidebar, window
+        app = QApplication.instance() or QApplication([])
+        QSettings.setDefaultFormat(QSettings.IniFormat)
+        with tempfile.TemporaryDirectory() as tmp:
+            QSettings.setPath(QSettings.IniFormat, QSettings.UserScope, tmp)
+            raw = demo.raw()
+            stage = next(s for s in raw["switches"] if s["name"] == "SW-STAGE")
+            stage["ports"][6].setdefault("stats", {})["fcs_errors"] = 1300
+            win = window.MainWindow({"demo": True})
+            win.show()
+            win.set_model(topology.build(raw))
+            shown = []
+            with mock.patch.object(QMessageBox, "information",
+                                   lambda parent, title, text: shown.append(text)):
+                item = next(
+                    win.sidebar.sections["problems"].child(i)
+                    for i in range(win.sidebar.sections["problems"].childCount())
+                    if "1342 input errors" in win.sidebar.sections["problems"].child(i).text(0))
+                win.sidebar._double_clicked(item)
+                for _ in range(10):
+                    app.processEvents()
+                self.assertIs(win.tabs.currentWidget(), win.switches_page)
+                self.assertTrue(shown and "FCS (CRC) Errors" in shown[-1] and "1300" in
+                                shown[-1] and "faulty cable" in shown[-1])
+                page = win.switches_page
+                table = page.stats_table
+                column = next(c for c in range(table.model().columnCount())
+                              if table.model().headerData(c, Qt.Horizontal) == "Errors")
+                row = next(r for r in range(table.model().rowCount())
+                           if str(table.model().index(r, 0).data(sidebar.Qt.UserRole + 2))
+                           == "6")
+                shown.clear()
+                page._stats_double_clicked(table.model().index(row, column))
+                self.assertTrue(shown and "Input Errors" in shown[-1])
+            win.close()
+
+
+@unittest.skipUnless(HAVE_QT, "PySide6 not installed")
 class PanelsKeepWidthTest(unittest.TestCase):
     """A device with many sections in Config does not make the pages wider: the sidebar and
     the Details panel keep their widths (they were squeezed on every page)."""

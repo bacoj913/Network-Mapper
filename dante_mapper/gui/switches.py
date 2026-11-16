@@ -21,8 +21,8 @@ from PySide6.QtCore import (QEvent, QPoint, QRectF, QSize, QSortFilterProxyModel
 from PySide6.QtGui import (QColor, QFont, QFontMetrics, QPainter, QPainterPath, QPen,
                            QStandardItem, QStandardItemModel)
 from PySide6.QtWidgets import (QAbstractItemView, QAbstractScrollArea, QComboBox, QFrame,
-                               QHBoxLayout, QLabel, QScrollArea, QSizePolicy, QVBoxLayout,
-                               QWidget)
+                               QHBoxLayout, QLabel, QMessageBox, QScrollArea, QSizePolicy,
+                               QVBoxLayout, QWidget)
 
 from .. import colorcode, comms, layout as L, topology
 from . import tablefit, theme
@@ -97,8 +97,8 @@ STAT_TIPS = {
     "Multicast In / Out": "Received / sent",
     "Broadcast In / Out": "Received / sent",
     "Broadcast": "Share of packets in; amber over 1%",
-    "Discards": "Packets dropped in or out; amber if any",
-    "Errors": "Bad packets in or out; red if any",
+    "Discards": "Packets dropped in or out; amber if any. Double-click: what they are",
+    "Errors": "Bad packets in or out; red if any. Double-click: what they are",
 }
 HEALTH_TIPS = {
     "Reading": "°C, RPM, V, A, W; light in dBm",
@@ -233,6 +233,7 @@ class SwitchesPage(QWidget):
 
     deviceActivated = Signal(str)  # double-click on a port with a device on it
     deviceMenu = Signal(str, QPoint)  # right-click on a port with a device on it
+    picked = Signal(str)  # a switch or device chosen in the Device pop-up menu
 
     def __init__(self, table_factory):
         """Build the page; table_factory(model) makes each table, styled like the app's others."""
@@ -249,6 +250,7 @@ class SwitchesPage(QWidget):
         self.picker.setMinimumContentsLength(24)
         self.picker.setPlaceholderText("Select a device")
         self.picker.currentIndexChanged.connect(self._picked)
+        self.picker.activated.connect(self._chosen)  # (by the user, not by an update)
         top.addWidget(self.picker)
         top.addSpacing(10)
         self.sections = Segmented(SECTIONS)
@@ -311,7 +313,7 @@ class SwitchesPage(QWidget):
         proxy.setSortRole(SORT_ROLE)
         proxy.setSourceModel(self.stats_model)
         self.stats_table = table_factory(proxy)
-        self.stats_table.doubleClicked.connect(self._port_double_clicked)
+        self.stats_table.doubleClicked.connect(self._stats_double_clicked)
         self.health_model = QStandardItemModel()
         proxy = QSortFilterProxyModel()
         proxy.setSortRole(SORT_ROLE)
@@ -502,6 +504,12 @@ class SwitchesPage(QWidget):
             bar.setValue(min(self.scroll_wanted, bar.maximum()))
             if bar.value() != self.scroll_wanted:
                 QTimer.singleShot(0, self._scroll_back)
+
+    def _chosen(self, _index):
+        """A switch or device chosen in the pop-up menu: it becomes the selection (the map,
+        Details), so that an update does not put back the one selected before."""
+        if self.picker.currentData():
+            self.picked.emit(self.picker.currentData())
 
     def _scroll_back(self):
         self.scroll.verticalScrollBar().setValue(self.scroll_wanted)
@@ -988,6 +996,24 @@ class SwitchesPage(QWidget):
         if device:
             self.deviceMenu.emit(device, self.ports_table.viewport().mapToGlobal(pos))
 
+    def show_port_errors(self, port):
+        """A port's error and discard counters, each with what it usually means."""
+        sw = self.current()
+        info = (sw or {}).get("ports", {}).get(str(port))
+        if info is not None:
+            QMessageBox.information(self, "Port Errors", port_errors_html(sw, info))
+
+    def _stats_double_clicked(self, index):
+        """Double-click in Statistics: on Discards or Errors, what they are; elsewhere, the
+        device on the port."""
+        heading = self.stats_table.model().headerData(index.column(), Qt.Horizontal)
+        port = index.sibling(index.row(), 0).data(PORT_ROLE)
+        sw = self.current()
+        if heading in ("Discards", "Errors") and sw and port is not None:
+            self.show_port_errors(port)
+        else:
+            self._port_double_clicked(index)
+
     def _port_double_clicked(self, index):
         """Double-click on a port with a device on it: open that device."""
         device = index.data(Qt.UserRole)
@@ -1464,6 +1490,54 @@ def config_devices(model):
     out += [(d, "Dante") for d in sorted(devices, key=lambda d: L.natural_key(d["name"]))
             if d.get("dante") and d["id"] not in seen and not d.get("virtual")]
     return out
+
+
+# A port's error and discard counters: (key, where it is: the port or its stats, name, what it
+# usually means).
+PORT_COUNTERS = (
+    ("in_errors", "port", "Input Errors", "Frames received with any error (the total)."),
+    ("fcs_errors", "stats", "FCS (CRC) Errors",
+     "Frames damaged in transit: a faulty cable, connector or patch, or interference."),
+    ("alignment_errors", "stats", "Alignment Errors",
+     "Frames that did not end on a whole byte: usually a duplex mismatch or a bad cable."),
+    ("symbol_errors", "stats", "Symbol Errors",
+     "Invalid signals on the wire: a bad cable, a dirty fiber or a weak SFP."),
+    ("frame_too_long", "stats", "Frames Too Long",
+     "Frames over the maximum size: a device sending jumbo frames the port does not accept."),
+    ("mac_rx_errors", "stats", "Receive Errors (Other)",
+     "Frames the port could not receive for another reason (often overload)."),
+    ("late_collisions", "stats", "Late Collisions",
+     "Collisions late in a frame: a duplex mismatch (one side half duplex)."),
+    ("excessive_collisions", "stats", "Excessive Collisions",
+     "Frames dropped after 16 collisions: a half-duplex link that is overloaded."),
+    ("out_errors", "stats", "Output Errors", "Frames the port could not send."),
+    ("mac_tx_errors", "stats", "Send Errors (Other)",
+     "Frames the port could not send for another reason."),
+    ("in_discards", "stats", "Input Discards",
+     "Good frames dropped on the way in: the switch was too busy, or the frame was for a "
+     "VLAN the port is not in."),
+    ("out_discards", "port", "Output Discards",
+     "Good frames dropped on the way out: the port's queue was full (too much traffic for "
+     "the link, or QoS)."),
+)
+
+
+def port_errors_html(sw, port):
+    """A port's error and discard counters, each with what it usually means (rich text)."""
+    stats = port.get("stats") or {}
+    rows = []
+    for key, where, name, meaning in PORT_COUNTERS:
+        value = (port if where == "port" else stats).get(key)
+        if value is None:
+            continue
+        mark = " style='color:%s'" % theme.STATUS["error"] if value else ""
+        rows.append("<tr><td%s><b>%s</b></td><td align=right%s>%s</td><td>%s</td></tr>" % (
+            mark, name, mark, value, meaning))
+    title = "<p><b>%s %s</b>: counted since the switch started.</p>" % (
+        sw["name"], port.get("name") or "")
+    if not rows:
+        return title + "<p>The switch does not report error counts for this port.</p>"
+    return title + "<table cellspacing=6>%s</table>" % "".join(rows)
 
 
 def _shown_key(model, item_id, colors):
