@@ -1,4 +1,4 @@
-"""Ping Times (View → Map Overlays): each device's response time and lost replies, from one
+"""Ping Times (Map → Map Overlays): each device's response time and lost replies, from one
 ping every few seconds. Ping cannot measure a device's traffic (on a switched network that
 traffic never passes this computer; the switches' counters show it); it shows whether a device
 answers, and how quickly. Each round sends one small packet per device, a few at a time, which

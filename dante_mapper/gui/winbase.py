@@ -208,7 +208,7 @@ MAX_COLUMN = 180  # px: longer text is truncated, and shown in full in the cell'
 COLUMN_CAPS = {"Status": 120, "Type": 120}
 STATE_VERSION = 2  # of the saved window layout
 # Built-in workspaces: the panels shown, and the page.
-# The views: the toolbar's View pop-up menu and the View menu (key: title, tooltip).
+# The views: the toolbar's View pop-up menu and the Map menu (key: title, tooltip).
 VIEWS = {"audio": ("Network View", "The ordinary map: every device on its switch port"),
          "pa": ("PA View", "The map laid out as a PA seen from FOH, in the color code"),
          "comms": ("Comms View", "Intercom devices: Clear-Com / HME, RTS / Telex, Riedel, "

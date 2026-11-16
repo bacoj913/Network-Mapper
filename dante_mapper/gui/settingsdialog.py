@@ -735,7 +735,7 @@ class SettingsDialog(QDialog):
         self.write_community = QLineEdit(self.prefs.get("write_community") or "private")
         self.write_community.setToolTip("SNMP v2c write community. Default: private")
         form.addRow("Write Community", self.write_community)
-        form.addRow("", _note("Shown with View → Map Overlays → Cable Lengths."))
+        form.addRow("", _note("Shown with Map → Map Overlays → Cable Lengths."))
         # Intercom systems (comms.py), shown in the Config tab.
         self.comms = QCheckBox("Read intercom systems")
         self.comms.setToolTip("Clear-Com FreeSpeak II, HelixNet, LQ and Arcadia (CCM), RTS and "

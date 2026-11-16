@@ -430,7 +430,7 @@ class MainWindow(BuildMixin, AvbAccessMixin, ToolsMixin, CardsMixin, OfflineMixi
         return self.company
 
     def _use_profile_toggled(self):
-        """View → Use Company Profile: the profile's naming, logins and defaults used, or not
+        """File → Use Company Profile: the profile's naming, logins and defaults used, or not
         (it stays imported, with its key). Logins take effect at the next scan."""
         self.settings.setValue("use_naming_profile", self.act_use_profile.isChecked())
         if self.raw_model:

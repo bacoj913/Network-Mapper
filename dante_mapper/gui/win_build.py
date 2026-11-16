@@ -401,7 +401,7 @@ class BuildMixin:
         self.act_labels = a("Link Labels", self._redraw, checkable=True,
                             checked=self.settings.value("show_link_labels", False, type=bool))
 
-        # Map Overlays (View menu): each independent, each remembered.
+        # Map Overlays (Map menu): each independent, each remembered.
         def overlay(text, key, default):
             """A checkable Map Overlays action, remembered under `key` in the settings."""
             return a(text, self._overlays_changed, checkable=True,
@@ -510,6 +510,7 @@ class BuildMixin:
         m.addSeparator()
         m.addAction(self.act_import_profile)
         m.addAction(self.act_remove_profile)
+        m.addAction(self.act_use_profile)
         m.addAction(self.act_profile_manager)
         m.addSeparator()
         export = m.addMenu("Export")
@@ -560,7 +561,7 @@ class BuildMixin:
         m.addAction(self.act_clear_path)
         m.addSeparator()
         m.addAction(self.act_tools_window)
-        # View: the pages, the network shown, zoom, overlays and the panels
+        # View: the pages, the panels and windows.
         m = bar.addMenu("&View")
         self.tab_actions = []
         for i, name in enumerate(PAGES):
@@ -568,55 +569,53 @@ class BuildMixin:
             m.addAction(act)
             self.tab_actions.append(act)
         m.addSeparator()
+        self.panels_menu = m
+        m.addAction(self.act_sidebar)
+        m.addAction(self.details_dock.toggleViewAction())
+        self.details_dock.toggleViewAction().triggered.connect(self._details_by_user)
+        self.toolbar_slot = m.addSeparator()  # Show Toolbar goes before it, once it exists
+        m.addAction(self.act_errors)
+        m.addAction(self.act_bridge)
+        if sys.platform == "darwin":
+            self.addAction(self.act_full)  # macOS adds its own Enter Full Screen to View
+        else:
+            m.addSeparator()
+            m.addAction(self.act_full)
+        # Map: the view, the network shown, what the map shows, overlays and zoom.
+        m = bar.addMenu("&Map")
+        for act in self.view_actions.values():  # Network View, PA View, Comms View: one at a time
+            m.addAction(act)
+        self.addAction(self.act_pa)  # (its shortcut switches between PA View and Network View)
+        m.addSeparator()
         # The network shown: one at a time, like radio buttons.
-        network_menu = m.addMenu("Network")
         self.net_actions = {}
         networks = QActionGroup(self)
-        for key, text in (("primary", "Primary"), ("secondary", "Secondary"),
-                          ("both", "Both")):
+        for key, text in (("primary", "Primary Network"), ("secondary", "Secondary Network"),
+                          ("both", "Both Networks")):
             # Only the action turned on acts: the others turning off must not call back.
             act = a(text, lambda on, k=key: on and self.show_network(k), checkable=True,
                     checked=key == self.settings.value("network_view", "primary"))
             networks.addAction(act)
-            network_menu.addAction(act)
+            m.addAction(act)
             self.net_actions[key] = act
         m.addSeparator()
-        for act in (self.act_zoom_in, self.act_zoom_out, self.act_fit, self.act_reset_moved):
-            m.addAction(act)
-        m.addSeparator()
-        # What the map shows.
         m.addAction(self.act_audio)  # (ISP / WAN is in Settings → Map)
         m.addAction(self.act_unresolved)
         m.addAction(self.act_addresses)
-        for act in self.view_actions.values():  # Network View, PA View, Comms View: one at a time
-            m.addAction(act)
-        self.addAction(self.act_pa)  # (its shortcut switches between PA View and Network View)
-        m.addAction(self.act_use_profile)
         overlays = m.addMenu("Map Overlays")
         for act in (self.act_ports, self.act_vlans, self.act_traffic, self.act_load, self.act_ping,
                     self.act_cable, self.act_labels):
             overlays.addAction(act)
         m.addSeparator()
-        # Panels and windows.
-        self.panels_menu = m
-        m.addAction(self.act_sidebar)
-        m.addAction(self.details_dock.toggleViewAction())
-        self.details_dock.toggleViewAction().triggered.connect(self._details_by_user)
-        m.addAction(self.act_errors)
-        m.addAction(self.act_bridge)
-        self.toolbar_slot = m.addSeparator()  # Show Toolbar goes here, once the toolbar exists
+        for act in (self.act_zoom_in, self.act_zoom_out, self.act_fit, self.act_reset_moved):
+            m.addAction(act)
         # Dark Theme and Vibrant Colors are in Settings → Appearance (set once, not during a
         # show). Toolbar icons belong on the toolbar, not in the menu.
         for act in (self.act_audio, self.act_pa, self.act_sidebar, self.act_unresolved,
                     self.act_addresses):
             act.setIconVisibleInMenu(False)
         self.addAction(self.act_internet)  # its shortcut works without a menu item
-        if sys.platform == "darwin":
-            self.addAction(self.act_full)  # macOS adds its own Enter Full Screen to View
-        else:
-            m.addSeparator()
-            m.addAction(self.act_full)
-        # Workspaces: a menu of their own, between View and Window (filled when it opens).
+        # Workspaces: a menu of their own, between Map and Window (filled when it opens).
         self.workspace_menu = bar.addMenu("Wor&kspace")
         self.workspace_menu.aboutToShow.connect(self._fill_workspaces)
         self._fill_workspaces()

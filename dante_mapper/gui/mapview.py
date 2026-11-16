@@ -78,7 +78,7 @@ class HubItem(QGraphicsItem):
                 self.subtitle = data.get("ip", "")
         self.gm = bool(data.get("gptp_grandmaster"))
         self.tags = []  # a router's VLAN on its switch port, and CTL: (text, color, filled)
-        self.show_vlan = True  # (View → Map Overlays → VLANs)
+        self.show_vlan = True  # (Map → Map Overlays → VLANs)
         # PA View: its color code {"tape": [colors], "side", "side_color", "text"}.
         self.pa = None
         self.setToolTip(self._tooltip(data))
@@ -922,7 +922,7 @@ class MapScene(QGraphicsScene):
             hub.update()
         for row in self.rows.values():
             row.show_port = ports
-            row.show_vlan = vlans  # (its VLAN tag and CTL: View → Map Overlays → VLANs)
+            row.show_vlan = vlans  # (its VLAN tag and CTL: Map → Map Overlays → VLANs)
             row.show_address = addresses  # (Show IP Addresses: its address for its name)
             a = row.attachment or {}
             r = (rates.get(a.get("switch")) or {}).get(str(a.get("if")))

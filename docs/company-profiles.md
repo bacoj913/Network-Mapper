@@ -17,7 +17,7 @@ Manager, locks it with a vendor key, and gives the locked file and the key to it
 1. Choose **File → Import Company Profile…** (or **Settings → General → Company Profile →
    Import…**) and select the file. A locked file asks for the vendor key once: type it, or
    click **Choose File…** and select the text file that holds it.
-2. The profile is kept in this computer's settings, with its key. **View → Use Company
+2. The profile is kept in this computer's settings, with its key. **File → Use Company
    Profile** turns it off and on without forgetting it. **File → Remove Company Profile**
    forgets it and its key.
 
@@ -103,7 +103,7 @@ complete, made-up example:
 | Key | Meaning |
 |---|---|
 | `company_profile` | The format version: 1 |
-| `name` | The profile's name, shown in Settings and the View menu |
+| `name` | The profile's name, shown in Settings and the File menu |
 | `naming` | **Amp Names**: how amplifier names are read (the naming convention), as in [naming-profiles.md](naming-profiles.md) |
 | `switches.read_community`, `write_community` | SNMPv2c communities |
 | `switches.snmp_v3` | `user`; `auth`: MD5, SHA, SHA-224, SHA-256, SHA-384 or SHA-512 (or none); `auth_password`; `priv`: DES or AES-128 (or none); `priv_password` (empty: the auth password) |
