@@ -1147,8 +1147,8 @@ def _try_flow_errors(app, win, report, png):
     tip = model.headerData(channel, Qt.Vertical, Qt.ToolTipRole) or ""
     report["flow_row_status"] = [status, tip]
     red = QColor(theme.STATUS["error"])
-    if not status or status[0] != "error" or "Unresolved" not in status[1] or color != red \
-            or device_color != red or "transmitter not found" not in tip:
+    if not status or status[0] != "error" or "Receiver out of flows" not in status[1] or \
+            color != red or device_color != red or "out of flows" not in tip:
         problems.append("Flows: AMP-FILL In 1 does not show its error (%s, %s)" % (status, tip))
     ok = rows.get((fill, "In 2"))
     if ok is not None and model.headerData(ok, Qt.Vertical, Qt.ForegroundRole) is not None:
@@ -1355,13 +1355,13 @@ def _try_lights(app, win, report):
     if len(warn_lights) != 2 or warn_tints != {0}:
         problems.append("RECORD-PC's warning: light %s, row %s (the light should flash, the "
                         "row stay still)" % (sorted(warn_lights), sorted(warn_tints)))
-    if "transmitter not found" not in row.toolTip():
+    if "out of flows" not in row.toolTip():
         problems.append("hovering AMP-FILL on the map does not show its error")
     items = [win.sidebar.sections["devices"].child(i).child(j)
              for i in range(win.sidebar.sections["devices"].childCount())
              for j in range(win.sidebar.sections["devices"].child(i).childCount())]
     side = next((i for i in items if i.text(0) == "AMP-FILL"), None)
-    if side is None or "transmitter not found" not in side.toolTip(0):
+    if side is None or "out of flows" not in side.toolTip(0):
         problems.append("hovering AMP-FILL in the sidebar does not show its error")
     return problems
 
