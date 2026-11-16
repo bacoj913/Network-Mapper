@@ -9,6 +9,10 @@
       Eclipse frame (E-IPA)
     Riedel Artist (and Bolero in   RRCS (rrcs.py), on the gateway   ports, conferences
       integrated mode)               addresses set in Settings
+    Riedel SmartPanel              WebSocket (smartpanel.py), on    panel type, firmware,
+                                     every Riedel device not set     health, alarms, Artist
+                                     as an RRCS gateway              connection, interfaces,
+                                                                     PTP
     Riedel Bolero, standalone      Bonjour (its web page), SAP      antennas, AES67 streams,
                                      (its AES67 streams), PTP        web page
     RTS ODIN and OMNEO devices,     AES70 (aes70.py), on the port    model, serial number,
@@ -27,7 +31,7 @@ import socket
 import struct
 import time
 
-from . import aes70, ccm, greengo, logins as logins_, rrcs
+from . import aes70, ccm, greengo, logins as logins_, rrcs, smartpanel
 
 LOW_BATTERY = 20  # percent: a beltpack below it is reported
 WEAK_LINK = 30  # link quality (percent) below which a beltpack's radio link is reported
@@ -35,7 +39,8 @@ SAP_SECONDS = 32  # SAP announcements repeat every 30 s
 
 NAMES = {"ccm": "Clear-Com CCM", "eipa": "Clear-Com FreeSpeak II (Eclipse)",
          "rrcs": "Riedel Artist (RRCS)", "bolero": "Riedel Bolero", "aes70": "OMNEO (AES70)",
-         "greengo": "Green-GO", "pliant": "Pliant CrewCom"}
+         "greengo": "Green-GO", "pliant": "Pliant CrewCom",
+         "smartpanel": "Riedel SmartPanel"}
 # What cannot be read, and why: shown in the Config tab.
 UNREADABLE = {
     "eipa": "FreeSpeak II on an Eclipse frame is configured in EHX only: it has no network "
@@ -129,6 +134,11 @@ def read_one(ip, system, raw, greengo_port=greengo.PORT, timeout=3.0, logins=Non
             return rrcs.read(host, int(port) if port else rrcs.PORT, timeout=timeout)
         if system == "bolero":
             return {"system": "bolero", "web": "http://%s/" % ip}
+        if system == "smartpanel":  # (a Riedel device with no WebSocket: not a panel)
+            try:
+                return smartpanel.read(ip, timeout=timeout)
+            except (smartpanel.SmartPanelError, OSError):
+                return None
         return {"system": system}  # identified only (UNREADABLE says why)
     except (ccm.CcmError, aes70.Aes70Error, greengo.GreenGoError, rrcs.RrcsError,
             OSError) as err:
@@ -153,14 +163,17 @@ def read_all(model, raw, servers=(), greengo_port=greengo.PORT, timeout=3.0, rea
     jobs = {ip: system for ip, system, _ in candidates(model, raw)}
     for host, port in servers:
         jobs[host if port == rrcs.PORT else "%s:%d" % (host, port)] = "rrcs"
-    # A Riedel device found on the map is read over RRCS only when it is a gateway in Settings.
-    jobs = {ip: s for ip, s in jobs.items() if s != "rrcs" or ip in
-            {h if p == rrcs.PORT else "%s:%d" % (h, p) for h, p in servers}}
+    # A Riedel device found on the map is read over RRCS only when it is a gateway in Settings;
+    # otherwise as a SmartPanel, over its WebSocket (a device without one is left as it is).
+    gateways = {h if p == rrcs.PORT else "%s:%d" % (h, p) for h, p in servers}
+    jobs = {ip: s if s != "rrcs" or ip in gateways else "smartpanel"
+            for ip, s in jobs.items()}
     if not jobs:
         return {}
     with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
         futures = {ip: pool.submit(read, ip, system) for ip, system in jobs.items()}
-    return {ip: f.result() for ip, f in futures.items()}
+    found = {ip: f.result() for ip, f in futures.items()}
+    return {ip: r for ip, r in found.items() if r is not None}
 
 
 def listen_sap(duration=SAP_SECONDS, interface_ip=None, sock=None):
@@ -241,6 +254,10 @@ def attach(model, raw, issue):
                 "", "clear-com", "clearcom", (d.get("manufacturer") or "").lower())
             if named and generic:
                 d["model"] = named
+        if system == "smartpanel":  # its panel type as its model ("RSP-2318")
+            if info.get("panel_type") and str(d.get("model") or "").strip().lower() in (
+                    "", "riedel", (d.get("manufacturer") or "").lower()):
+                d["model"] = info["panel_type"]
         if system == "bolero":
             info.setdefault("web", "http://%s/" % ip)
             info["streams"] = sap.get(ip, [])
@@ -304,6 +321,19 @@ def problems(name, data):
     elif system == "rrcs":
         if data.get("connected") is False:
             out.append(("error", "%s: the RRCS gateway is not connected to Artist" % name))
+    elif system == "smartpanel":
+        if smartpanel.connected(data.get("artist_connection")) is False:
+            out.append(("error", "%s: not connected to Artist (%s)" % (
+                name, data["artist_connection"])))
+        if smartpanel.healthy(data.get("health")) is False:
+            out.append(("warning", "%s: health %s" % (name, data["health"])))
+        for alarm in data.get("alarms") or []:
+            out.append(("warning", "%s: alarm: %s" % (name, alarm)))
+        for i in data.get("interfaces") or []:
+            # (Media 1 only: Media 2 is unused on a panel without a redundant network)
+            if i.get("name") == "Media 1" and i.get("link") and \
+                    str(i["link"]).lower() not in ("up", "connected", "linkup", "link up"):
+                out.append(("warning", "%s: %s link %s" % (name, i["name"], i["link"])))
     return out
 
 

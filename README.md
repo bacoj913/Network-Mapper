@@ -516,7 +516,8 @@ only. The intercom demo (`--demo comms`) always shows them.
 | System | Read with | Config sections |
 |---|---|---|
 | Clear-Com FreeSpeak II base, HelixNet, LQ, Arcadia, FreeSpeak Edge | CCM, the station's web page interface (HTTP, port 80); Arcadia and FreeSpeak Edge with a login | **Beltpacks** (role, transceiver, battery, time left, link, RSSI, talking), **Stations** (remote stations, speaker stations, panels: role, state), **Transceivers**, **Channels** (members, talking, call), **Roles** (the beltpacks and stations that have each role, its keys), **Role Settings** (each key's channels and settings, and the role's other settings), **Ports** (2-wire, 4-wire, station, program, GPI / GPO) |
-| Riedel Artist, and Bolero in integrated mode | RRCS, on the gateways in Settings → Beta → **RRCS Gateways** | **Ports** (panels, beltpacks, 2-wire, 4-wire: address, type, keys, state), **Conferences** |
+| Riedel Artist, and Bolero in integrated mode | RRCS, on the gateways in Settings → Beta → **RRCS Gateways** | **Gateway** (net name, version, state), **Frames**, **Ports** (panels, beltpacks, 2-wire, 4-wire: address, type, keys, state), **Conferences**, **Panel Keys**, **IFBs**, **Groups**, **Trunk Lines** |
+| Riedel SmartPanel | its WebSocket (`ws://PANEL/websocket`), on every Riedel device that is not an RRCS gateway | **Panel** (type, serial number, firmware, health, Artist connection), **Network** (Media 1 and 2, Config, Expansion), **Clock** (PTP), **Alarms** |
 | Riedel Bolero, standalone | Bonjour (its web page), SAP (its AES67 streams) | **Antenna** (with a link to its web page), **Streams** |
 | RTS ODIN and other OMNEO devices, any AES70 device | AES70 (OCA), on the port it announces (`_oca._tcp`) | **Device**: manufacturer, model, firmware, serial number, state |
 | Green-GO (MCX, BPX, Q4WR, SI, …) | OSC, through Green-GO's OSC remote script | **Channels** 1 to 6 (talk, call, cue, listen, level), **Levels** |
@@ -541,6 +542,9 @@ Notes:
 - Bolero in standalone mode keeps its beltpacks, their roles and keys on each antenna's web
   page, with no interface to read them. In integrated mode they are Artist ports, read over
   RRCS.
+- RRCS record fields are not fully documented. To check what a gateway answers, run
+  `python -m dante_mapper.rrcs ADDRESS`: it prints each method's field names and record
+  counts, never their values.
 - A station with separate management and Dante ports (an Arcadia set up that way) is on
   the map twice, once per port. Right-click one → **Same Device As…** and choose the other to
   show them as one device (kept by MAC address; **Separate Devices** undoes it). Or turn on
@@ -555,8 +559,9 @@ Notes:
   over USB: neither has a network interface to read.
 
 Reported in Errors: a beltpack battery under 20%, a beltpack radio link under 30%, a
-transceiver offline, an RRCS gateway not connected to Artist, and a device that could not be
-read. Recorded in the Log between scans: a beltpack, station or transceiver going offline or
+transceiver offline, an RRCS gateway not connected to Artist, a SmartPanel not connected to
+Artist, with a health warning, an active alarm or its Media 1 link down, and a device that
+could not be read. Recorded in the Log between scans: a beltpack, station or transceiver going offline or
 coming back, a low battery, and a beltpack or station taking another role.
 
 ### Log

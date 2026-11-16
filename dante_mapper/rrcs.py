@@ -11,7 +11,17 @@ whose first item repeats it:
     GetState             the gateway's state (working, standby)
     GetAllPorts          every port: panels, beltpacks, 2-wire, 4-wire, codecs (label, net, node,
                          port, type, input / output, key count)
-    GetAllConferences    every conference (partyline) and its members"""
+    GetAllConferences    every conference (partyline) and its members
+    GetNetName           the Artist net's name
+    GetAllDevices        the frames and devices configured (Artist frames, panels, gateways)
+    GetAllIFBs           every IFB
+    GetAllGroups         every group and its members
+    GetTrunklineSetup    the trunk lines between Artist nets
+    GetAllKeyConfigurations  a panel's keys (asked for each port with keys, up to KEY_PORTS)
+
+The records' field names are not documented in full: the likely ones are read, and
+`python -m dante_mapper.rrcs ADDRESS` prints what a gateway answers (field names and counts
+only, never values) to confirm them."""
 
 import socket
 import xmlrpc.client
@@ -19,6 +29,7 @@ import xmlrpc.client
 from . import netif
 
 PORT = 8193
+KEY_PORTS = 64  # the most ports whose keys are read in one scan
 
 
 class RrcsError(Exception):
@@ -105,6 +116,55 @@ def parse_conference(c):
             c.get("Name"), "members": names}
 
 
+def _name(record):
+    return record.get("LongName") or record.get("Name") or record.get("Label") or \
+        record.get("Alias") or ""
+
+
+def _members(record):
+    members = record.get("Members") or record.get("Ports") or record.get("Sources") or []
+    return [_name(m) or str(m) if isinstance(m, dict) else str(m)
+            for m in members] if isinstance(members, list) else []
+
+
+def parse_device(d):
+    """A device (frame) record: {"name", "label", "type", "address", "online", "firmware"}."""
+    address = ".".join(str(d[k]) for k in ("Net", "Node") if d.get(k) is not None)
+    online = next((d[k] for k in ("Online", "IsOnline", "Available", "Connected", "State")
+                   if k in d), None)
+    return {"name": _name(d), "label": d.get("Label") or d.get("ShortName"),
+            "type": d.get("DeviceType") or d.get("Type") or d.get("FrameType"),
+            "address": address or d.get("IPAddress") or d.get("IP") or "",
+            "online": online, "firmware": d.get("Firmware") or d.get("FirmwareVersion") or
+            d.get("Version")}
+
+
+def parse_group(g):
+    """An IFB or group record: {"name", "label", "members"}."""
+    return {"name": _name(g), "label": g.get("Label") or g.get("ShortName"),
+            "members": _members(g)}
+
+
+def parse_trunkline(t):
+    """A trunk line record: {"name", "from", "to", "state"}."""
+    return {"name": _name(t), "from": t.get("SourceNet") or t.get("FromNet") or
+            t.get("Net1") or "", "to": t.get("DestinationNet") or t.get("ToNet") or
+            t.get("Net2") or "", "state": t.get("State") or t.get("Status") or ""}
+
+
+def parse_key(k):
+    """A key configuration: {"key", "label", "function", "target"}."""
+    key = k.get("KeyNumber") or k.get("Key") or k.get("KeyIndex")
+    page = k.get("Page") or k.get("KeyPage")
+    target = k.get("Target") or k.get("Destination") or k.get("TargetLabel") or ""
+    if isinstance(target, dict):
+        target = _name(target)
+    return {"key": "%s/%s" % (page, key) if page not in (None, "", 0) else key,
+            "label": k.get("Label") or k.get("KeyLabel") or "",
+            "function": k.get("Function") or k.get("KeyFunction") or k.get("Type") or "",
+            "target": str(target)}
+
+
 def read(host, port=PORT, timeout=3.0, server=None):
     """Read an Artist network through its RRCS gateway: {"system": "rrcs", "version",
     "connected", "state", "ports", "conferences", "errors"}. Raises RrcsError if the gateway
@@ -112,7 +172,8 @@ def read(host, port=PORT, timeout=3.0, server=None):
     client = Client(host, port, timeout, server)
     client.call("GetAlive")  # (raises if nothing answers)
     out = {"system": "rrcs", "version": None, "connected": None, "state": None, "ports": [],
-           "conferences": [], "errors": []}
+           "conferences": [], "net_name": None, "devices": [], "ifbs": [], "groups": [],
+           "trunklines": [], "errors": []}
     for key, method, kinds in (("version", "GetVersion", (str,)),
                                ("connected", "IsConnectedToArtist", (bool,)),
                                ("state", "GetState", (str,))):  # (its error code is an int)
@@ -120,8 +181,10 @@ def read(host, port=PORT, timeout=3.0, server=None):
             out[key] = _value(client.call(method), kinds)
         except RrcsError as err:
             out["errors"].append(str(err))
+    raw_ports = []
     try:
-        out["ports"] = [parse_port(p) for p in _list_of_dicts(client.call("GetAllPorts"))]
+        raw_ports = _list_of_dicts(client.call("GetAllPorts"))
+        out["ports"] = [parse_port(p) for p in raw_ports]
     except RrcsError as err:
         out["errors"].append(str(err))
     try:
@@ -129,4 +192,71 @@ def read(host, port=PORT, timeout=3.0, server=None):
                               _list_of_dicts(client.call("GetAllConferences"))]
     except RrcsError as err:
         out["errors"].append(str(err))
+    try:
+        out["net_name"] = _value(client.call("GetNetName"), (str,))
+    except RrcsError as err:
+        out["errors"].append(str(err))
+    for key, method, parse in (("devices", "GetAllDevices", parse_device),
+                               ("ifbs", "GetAllIFBs", parse_group),
+                               ("groups", "GetAllGroups", parse_group),
+                               ("trunklines", "GetTrunklineSetup", parse_trunkline)):
+        try:
+            out[key] = [parse(x) for x in _list_of_dicts(client.call(method))]
+        except RrcsError as err:
+            out[key] = []
+            out["errors"].append(str(err))
+    # Each panel's keys (ports with keys), as many as KEY_PORTS: one call each.
+    keyed = [p for p in raw_ports if p.get("KeyCount")][:KEY_PORTS]
+    for p in keyed:
+        try:
+            keys = _list_of_dicts(client.call("GetAllKeyConfigurations", p.get("Net"),
+                                              p.get("Node"), p.get("Port")))
+        except RrcsError as err:
+            out["errors"].append(str(err))
+            break  # (not answered: the others would not be either)
+        label = p.get("LongName") or p.get("Label") or ""
+        for k in out["ports"]:
+            if k["name"] == label or k["label"] == p.get("Label"):
+                k["key_list"] = [parse_key(x) for x in keys]
+                break
     return out
+
+
+def structure(host, port=PORT, timeout=5.0, server=None, say=print):
+    """What a gateway answers, to confirm the field names (python -m dante_mapper.rrcs
+    ADDRESS): each method's record count and field names. Never prints a value."""
+    client = Client(host, port, timeout, server)
+    calls = [("GetVersion", ()), ("GetNetName", ()), ("GetAllPorts", ()),
+             ("GetAllConferences", ()), ("GetAllDevices", ()), ("GetAllIFBs", ()),
+             ("GetAllGroups", ()), ("GetTrunklineSetup", ())]
+    keyed = None
+    for method, params in calls:
+        try:
+            answer = client.call(method, *params)
+        except RrcsError as err:
+            say("%s: not answered (%s)" % (method, str(err).split(": ", 1)[-1][:80]))
+            continue
+        records = _list_of_dicts(answer)
+        fields = sorted({k for r in records for k in r})
+        say("%s: %d record%s; fields: %s" % (method, len(records), "" if len(records) == 1
+                                             else "s", ", ".join(fields) or "(none)"))
+        if method == "GetAllPorts":
+            keyed = next((r for r in records if r.get("KeyCount")), None)
+    if keyed:
+        try:
+            records = _list_of_dicts(client.call("GetAllKeyConfigurations", keyed.get("Net"),
+                                                 keyed.get("Node"), keyed.get("Port")))
+            say("GetAllKeyConfigurations (one panel): %d record%s; fields: %s" % (
+                len(records), "" if len(records) == 1 else "s",
+                ", ".join(sorted({k for r in records for k in r})) or "(none)"))
+        except RrcsError as err:
+            say("GetAllKeyConfigurations: not answered (%s)" % str(err).split(": ", 1)[-1][:80])
+
+
+if __name__ == "__main__":
+    import sys
+    if len(sys.argv) < 2:
+        print("Usage: python -m dante_mapper.rrcs ADDRESS[:PORT]")
+        sys.exit(2)
+    host, _, given = sys.argv[1].partition(":")
+    structure(host, int(given) if given else PORT)

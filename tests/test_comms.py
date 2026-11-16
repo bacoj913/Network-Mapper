@@ -11,7 +11,8 @@ import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from dante_mapper import aes70, ccm, cli, comms, demo, greengo, layout, rrcs, topology  # noqa: E402
+from dante_mapper import (aes70, ccm, cli, comms, demo, greengo, layout, rrcs,  # noqa: E402
+                          smartpanel, topology)
 
 # --- Clear-Com CCM ------------------------------------------------------------------------
 
@@ -553,6 +554,18 @@ class FakeRrcs:
                                            "Input": True, "Output": True, "KeyCount": 12,
                                            "PortExType": 7}], 0],
                     "GetAllConferences": [key, [{"LongName": "Production", "Label": "PROD"}]],
+                    "GetNetName": [key, 0, "NET-1"],
+                    "GetAllDevices": [key, [{"LongName": "Frame 1", "Net": 1, "Node": 2,
+                                             "DeviceType": "Artist-1024", "Online": True}]],
+                    "GetAllIFBs": [key, [{"ObjectID": 5, "LongName": "IFB 1",
+                                          "Members": [{"LongName": "Presenter"}]}]],
+                    "GetAllGroups": [key, [{"LongName": "Camera Group",
+                                            "Members": ["CAM 1", "CAM 2"]}]],
+                    "GetTrunklineSetup": [key, [{"LongName": "Trunk A", "SourceNet": "NET-1",
+                                                 "DestinationNet": "NET-2", "State": "Up"}]],
+                    "GetAllKeyConfigurations": [key, [{"KeyNumber": 1, "Page": 0,
+                                                       "Label": "PROD", "Function": "Talk",
+                                                       "Target": "Production"}]],
                     }[method]
         return call
 
@@ -567,8 +580,28 @@ class RrcsTest(unittest.TestCase):
         self.assertEqual((out["ports"][0]["name"], out["ports"][0]["keys"]),
                          ("Director Panel", 12))
         self.assertEqual(out["conferences"][0]["name"], "Production")
+        self.assertEqual(out["net_name"], "NET-1")
+        self.assertEqual((out["devices"][0]["name"], out["devices"][0]["address"]),
+                         ("Frame 1", "1.2"))
+        self.assertEqual(out["ifbs"][0]["members"], ["Presenter"])
+        self.assertEqual(out["groups"][0]["members"], ["CAM 1", "CAM 2"])
+        self.assertEqual(out["trunklines"][0]["to"], "NET-2")
+        self.assertEqual(out["ports"][0]["key_list"][0],
+                         {"key": 1, "label": "PROD", "function": "Talk", "target": "Production"})
+        self.assertEqual(out["errors"], [])
         self.assertTrue(all(k.startswith("C") and len(k) == 11 for k in server.keys))
         self.assertEqual(len(set(server.keys)), len(server.keys))  # a new key for each call
+
+    def test_structure(self):
+        """python -m dante_mapper.rrcs ADDRESS: field names and counts, never a value."""
+        lines = []
+        rrcs.structure("10.0.0.5", server=FakeRrcs(), say=lines.append)
+        text = "\n".join(lines)
+        self.assertIn("GetAllPorts: 1 record; fields:", text)
+        self.assertIn("KeyCount", text)
+        self.assertIn("GetAllKeyConfigurations (one panel): 1 record", text)
+        for value in ("Director Panel", "Production", "NET-1", "Presenter"):
+            self.assertNotIn(value, text)
 
     def test_servers_setting(self):
         self.assertEqual(comms.rrcs_servers("10.0.0.5, 10.0.0.6:9000;  "),
@@ -581,6 +614,145 @@ class RrcsTest(unittest.TestCase):
 
 
 # --- Green-GO -----------------------------------------------------------------------------
+
+PANEL_ANSWERS = {
+    "/DeviceInfo/FetchDeviceInfo": {"deviceName": "PANEL-1", "firmwareVersion": "2.4.1",
+                                    "deviceInfo": {"panelType": "RSP-2318", "serialNumber": "S1",
+                                                   "headsetAConnectorType": "XLR4M"}},
+    "/MediaPortAssignment/FetchMediaPortAssignment": {"mediaPortAssignment": {
+        "media1ExternalPort": "Port 1", "media1Speed": "1 Gb/s"}},
+    "/Intercom/FetchArtistName": {"artistName": "ARTIST-1"},
+    "/Intercom/FetchArtistConnectionStatus": {"connectionStatus": "Disconnected"},
+    "/StatusInfo/FetchHealthStatus": {"healthStatus": "Warning"},
+    "/StatusInfo/FetchAlarmList": {"alarmList": [{"description": "Fan failure"}]},
+    "/Ptp/FetchPtpStatus": {"ptpStatus": "Locked", "timeTransmitter": "00-0E-DD-FF-FE-00-00-01"},
+    "/Ptp/FetchPtpSettings": {"domain": 0, "hybridMode": True, "timeReceiverOnly": False},
+    "/Nmos/FetchStatus": {"enabled": False},
+}
+
+
+def panel_server(answers=PANEL_ANSWERS):
+    """A stand-in SmartPanel on 127.0.0.1: answers its WebSocket's requests. Returns the port
+    and the topics it received."""
+    import base64
+    import hashlib
+    import json
+    server = socket.socket()
+    server.bind(("127.0.0.1", 0))
+    server.listen(1)
+    seen = []
+
+    def frame(text):
+        data = text.encode()
+        n = len(data)
+        head = bytes([0x81, n]) if n < 126 else bytes([0x81, 126]) + struct.pack(">H", n)
+        return head + data
+
+    def serve():
+        conn, _ = server.accept()
+        buf = b""
+        while b"\r\n\r\n" not in buf:
+            buf += conn.recv(4096)
+        head, buf = buf.split(b"\r\n\r\n", 1)
+        key = [line.split(b": ", 1)[1] for line in head.split(b"\r\n")
+               if line.lower().startswith(b"sec-websocket-key")][0]
+        accept = base64.b64encode(hashlib.sha1(
+            key + b"258EAFA5-E914-47DA-95CA-C5AB0DC11B9E").digest())
+        conn.sendall(b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\n"
+                     b"Connection: Upgrade\r\nSec-WebSocket-Accept: " + accept + b"\r\n\r\n")
+        conn.settimeout(2)
+        try:
+            while True:
+                while len(buf) < 2:
+                    buf += conn.recv(4096)
+                n = buf[1] & 0x7F
+                start = 2
+                if n == 126:
+                    n, start = struct.unpack(">H", buf[2:4])[0], 4
+                while len(buf) < start + 4 + n:
+                    buf += conn.recv(4096)
+                mask, data = buf[start:start + 4], buf[start + 4:start + 4 + n]
+                buf = buf[start + 4 + n:]
+                message = json.loads(bytes(b ^ mask[i % 4] for i, b in enumerate(data)))
+                seen.append(message["topic"])
+                topic, body = message["topic"], message.get("body") or {}
+                if topic == "/NetworkStatus/FetchNetworkStatus":
+                    reply = {"interfaceId": body["interfaceId"], "macAddress":
+                             "00:0e:dd:00:00:01", "ipv4Status": {"ipAddress": "10.0.0.9"}} \
+                        if body["interfaceId"] == "Media1" else {"interfaceId": body[
+                            "interfaceId"]}
+                elif topic == "/NetworkStatus/FetchNetworkLinkStatus":
+                    reply = {"interfaceId": body["interfaceId"], "linkStatus":
+                             "Up" if body["interfaceId"] == "Media1" else "Down"}
+                else:
+                    reply = answers.get(topic, {})
+                conn.sendall(frame(json.dumps({"topic": topic + "Response", "body": reply})))
+        except (OSError, ValueError):
+            pass
+        finally:
+            conn.close()
+            server.close()
+    threading.Thread(target=serve, daemon=True).start()
+    return server.getsockname()[1], seen
+
+
+class SmartPanelTest(unittest.TestCase):
+    def test_read(self):
+        """A panel read over its WebSocket: every request answered and parsed."""
+        port, seen = panel_server()
+        out = smartpanel.read("127.0.0.1", port, timeout=3)
+        self.assertEqual(len(seen), len(smartpanel.requests()))
+        self.assertTrue(all("Fetch" in t for t in seen))  # (read only)
+        self.assertEqual((out["name"], out["panel_type"], out["firmware"]),
+                         ("PANEL-1", "RSP-2318", "2.4.1"))
+        self.assertEqual(out["alarms"], ["Fan failure"])
+        media = next(i for i in out["interfaces"] if i["name"] == "Media 1")
+        self.assertEqual((media["ip"], media["link"], media["port"]),
+                         ("10.0.0.9", "Up", "Port 1"))
+        self.assertEqual(out["ptp"]["state"], "Locked")
+        texts = [t for _, t in comms.problems("PANEL-1", out)]
+        self.assertTrue(any("not connected to Artist" in t for t in texts))
+        self.assertTrue(any("health Warning" in t for t in texts))
+        self.assertTrue(any("alarm: Fan failure" in t for t in texts))
+        self.assertFalse(any("Media 2" in t for t in texts))  # (unused: not reported)
+
+    def test_not_a_panel(self):
+        """A Riedel device without a WebSocket: not read as a panel, and no error."""
+        server = socket.socket()
+        server.bind(("127.0.0.1", 0))
+        server.listen(1)
+        port = server.getsockname()[1]
+
+        def answer():
+            conn, _ = server.accept()
+            conn.recv(4096)
+            conn.sendall(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n")
+            conn.close()
+            server.close()
+        threading.Thread(target=answer, daemon=True).start()
+        with self.assertRaises(smartpanel.SmartPanelError):
+            smartpanel.read("127.0.0.1", port, timeout=2)
+
+    def test_riedel_devices_read_as_panels(self):
+        """A Riedel device that is not an RRCS gateway is read as a SmartPanel; one that is
+        not a panel is left out of the results."""
+        model = {"devices": [{"id": "a", "name": "Riedel device", "ips": ["10.0.0.9"],
+                              "manufacturer": "Riedel"},
+                             {"id": "b", "name": "Riedel device", "ips": ["10.0.0.10"],
+                              "manufacturer": "Riedel"}]}
+        asked = []
+
+        def read(ip, system):
+            asked.append((ip, system))
+            return {"system": "smartpanel"} if ip == "10.0.0.9" else None
+        out = comms.read_all(model, {}, read=read)
+        self.assertEqual(sorted(asked), [("10.0.0.10", "smartpanel"),
+                                         ("10.0.0.9", "smartpanel")])
+        self.assertEqual(list(out), ["10.0.0.9"])
+        self.assertTrue(smartpanel.connected("Connected"))
+        self.assertFalse(smartpanel.connected("Disconnected"))
+        self.assertTrue(smartpanel.healthy("OK"))
+
 
 class GreenGoTest(unittest.TestCase):
     def test_osc(self):
@@ -909,7 +1081,7 @@ class ConfigSectionsTest(unittest.TestCase):
                                                   "Dante Channels", "Dante Network"])
         self.assertEqual(sections["ARCADIA"], ["Beltpacks", "Stations", "Transceivers",
                                                "Channels", "Roles", "Role Settings", "Ports"])
-        self.assertEqual(sections["ARTIST-1024"], ["Ports", "Conferences"])
+        self.assertEqual(sections["ARTIST-1024"], ["Gateway", "Ports", "Conferences"])
         self.assertEqual(sections["BOLERO-ANT-1"], ["Antenna", "Streams"])
         self.assertEqual(sections["GGO-MCX-FOH"], ["Channels", "Levels"])
         self.assertEqual(sections["OMNEO-ODIN"], ["AES70", "Dante", "Dante Channels",
@@ -925,6 +1097,19 @@ class ConfigSectionsTest(unittest.TestCase):
         battery = {row[0][0]: row[4] for row in packs}
         self.assertEqual(battery["BP-03"], ("14%", "warn"))
         self.assertEqual(battery["BP-01"], ("86%", None))
+
+    def test_smartpanel_sections(self):
+        """A SmartPanel's sections: Panel, Network, Clock, Alarms."""
+        from dante_mapper.gui import switches
+        port, _ = panel_server()
+        info = smartpanel.read("127.0.0.1", port, timeout=3)
+        d = {"id": "p", "name": "PANEL-1", "kind": "other", "ips": ["10.0.0.9"],
+             "comms": info}
+        sections = switches.device_sections(d, {"devices": [d]})
+        self.assertEqual([x["name"] for x in sections], ["Panel", "Network", "Clock", "Alarms"])
+        panel = {r[0][0]: r[1][0] for r in sections[0]["rows"]}
+        self.assertEqual((panel["Panel Type"], panel["Artist Connection"]),
+                         ("RSP-2318", "Disconnected"))
 
     def test_roles(self):
         """Who has each role, each role's keys and settings, and each station's role."""

@@ -1427,6 +1427,19 @@ def device_sections(d, model=None):
                   "" if g.get("on") is None else "On" if g["on"] else "Off", "", ""]
                  for g in info.get("gpio") or []])
     elif system == "rrcs":
+        connected = info.get("connected")
+        section("Gateway", "The RRCS gateway and the Artist net it reaches", ["Setting", "Value"],
+                [[k, v] for k, v in (
+                    ("Net Name", info.get("net_name") or ""),
+                    ("RRCS Version", info.get("version") or ""),
+                    ("State", info.get("state") or ""),
+                    ("Connected to Artist", "" if connected is None else
+                     "Yes" if connected else "No")) if v != ""], note)
+        section("Frames", "The Artist frames and devices configured",
+                ["Device", "Label", "Address", "Type", "State", "Firmware"],
+                [[f.get("name") or "", f.get("label") or "", f.get("address") or "",
+                  str(f.get("type") or ""), _online(f.get("online")), f.get("firmware") or ""]
+                 for f in info.get("devices") or []])
         section("Ports", "Every Artist port: panels, beltpacks, 2-wire, 4-wire",
                 ["Port", "Label", "Address", "Type", "Keys", "State"],
                 [[p.get("name") or "", p.get("label") or "", p.get("address") or "",
@@ -1436,6 +1449,53 @@ def device_sections(d, model=None):
                 ["Conference", "Label", "Members"],
                 [[c.get("name") or "", c.get("label") or "", ", ".join(c.get("members") or [])]
                  for c in info.get("conferences") or []])
+        section("Panel Keys", "Each panel's keys: label, function and target",
+                ["Panel", "Key", "Label", "Function", "Target"],
+                [[p.get("name") or p.get("label") or "", str(k.get("key") or ""),
+                  k.get("label") or "", str(k.get("function") or ""), k.get("target") or ""]
+                 for p in info.get("ports") or [] for k in p.get("key_list") or []])
+        section("IFBs", "Interrupted foldbacks and their members", ["IFB", "Label", "Members"],
+                [[g.get("name") or "", g.get("label") or "", ", ".join(g.get("members") or [])]
+                 for g in info.get("ifbs") or []])
+        section("Groups", "Groups and their members", ["Group", "Label", "Members"],
+                [[g.get("name") or "", g.get("label") or "", ", ".join(g.get("members") or [])]
+                 for g in info.get("groups") or []])
+        section("Trunk Lines", "Trunk lines between Artist nets",
+                ["Trunk Line", "From", "To", "State"],
+                [[t.get("name") or "", str(t.get("from") or ""), str(t.get("to") or ""),
+                  str(t.get("state") or "")] for t in info.get("trunklines") or []])
+    elif system == "smartpanel":
+        ptp = info.get("ptp") or {}
+
+        def yes_no(value):
+            return "" if value is None else "Yes" if value else "No"
+        section("Panel", "The panel's type, firmware, health and Artist connection",
+                ["Setting", "Value"],
+                [[k, v] for k, v in (
+                    ("Name", info.get("name") or ""), ("Panel Type", info.get("panel_type")
+                                                       or ""),
+                    ("Serial Number", info.get("serial") or ""),
+                    ("Firmware", info.get("firmware") or ""),
+                    ("Headset Connectors", ", ".join(info.get("headsets") or [])),
+                    ("Health", info.get("health") or ""),
+                    ("Artist", info.get("artist") or ""),
+                    ("Artist Connection", info.get("artist_connection") or ""),
+                    ("NMOS", "" if info.get("nmos") is None else
+                     "On" if info["nmos"] else "Off")) if v != ""], note)
+        section("Network", "The panel's interfaces: Media 1 and 2 carry audio, Config its "
+                "settings", ["Interface", "IP Address", "MAC", "Link", "Port", "Speed"],
+                [[i.get("name") or "", i.get("ip") or "", i.get("mac") or "",
+                  i.get("link") or "", i.get("port") or "", i.get("speed") or ""]
+                 for i in info.get("interfaces") or []])
+        section("Clock", "PTP as the panel reports it", ["Setting", "Value"],
+                [[k, v] for k, v in (
+                    ("State", ptp.get("state") or ""), ("Leader", ptp.get("leader") or ""),
+                    ("Domain", "" if ptp.get("domain") is None else str(ptp["domain"])),
+                    ("Hybrid Mode", yes_no(ptp.get("hybrid"))),
+                    ("Follower Only", yes_no(ptp.get("follower_only")))) if v != ""])
+        section("Alarms", "The panel's active alarms", ["Alarm"],
+                [[a] for a in info.get("alarms") or []],
+                "" if info.get("alarms") else "No active alarms.")
     elif system == "bolero":
         web = info.get("web") or ""
         section("Antenna", "Configured on the antenna's web page", ["Setting", "Value"],
