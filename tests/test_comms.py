@@ -133,6 +133,44 @@ class CcmTest(unittest.TestCase):
         ccm.read("10.0.0.9", get=get, log_in=log_in, credentials=("admin", "secret"))
         self.assertEqual(len(seen), 1)
 
+    def test_login_lands_on_an_app_page(self):
+        """The station fills in the token only on its app pages ("/" is a plain file with a
+        placeholder): the login asks to come back to one, and the token is read there."""
+        import http.server
+        import urllib.parse
+        asked = []
+
+        class Station(http.server.BaseHTTPRequestHandler):
+            def do_POST(self):
+                form = urllib.parse.parse_qs(
+                    self.rfile.read(int(self.headers["Content-Length"])).decode())
+                self.send_response(302)
+                self.send_header("Location", form["origin"][0] + "?authcode=0A1B")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+
+            def do_GET(self):
+                asked.append(self.path)
+                token = "eyJ.a.b" if self.path.startswith("/view/") else "<%= jwt %>"
+                body = ('<meta name="data-ccmjwt" content="%s">' % token).encode()
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *args):
+                pass
+        server = http.server.HTTPServer(("127.0.0.1", 0), Station)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            token = ccm.login("127.0.0.1:%d" % server.server_port, "admin", "x")
+        finally:
+            server.shutdown()
+            server.server_close()
+        self.assertEqual(token, "eyJ.a.b")
+        self.assertTrue(asked[0].startswith(ccm.LOGIN_ORIGIN + "?authcode="))
+
     def test_sent_from_the_station_card(self):
         """A CCM request leaves from this computer's card on the station's network (here the
         loopback card, 127.0.0.1), whatever the routing table says."""

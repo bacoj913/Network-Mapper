@@ -39,6 +39,10 @@ INTERFACES = range(5)  # the station's port interfaces (hardware index 0 to 4)
 # The login a station has as it leaves the factory, tried when Settings → Device Logins has
 # none for it.
 DEFAULT_LOGIN = ("admin", "admin")
+# Where a login asks to come back to: an app page (as the CCM page's own login does). The
+# station fills in the token (<meta name="data-ccmjwt">) only on its app pages; "/" is served
+# as a plain file, with a placeholder.
+LOGIN_ORIGIN = "/view/configure/channels"
 _TOKENS = {}  # {ip: the token of the last login}: kept between readings
 _SCHEMES = {}  # {ip: "https"}: the stations that refused HTTP
 
@@ -149,7 +153,7 @@ def login(ip, user, password, timeout=3.0):
     form_note = None
     try:
         page, headers = _exchange(ip, path, timeout, form=True, body={
-            "logemail": user, "logpassword": password, "origin": "/"})
+            "logemail": user, "logpassword": password, "origin": LOGIN_ORIGIN})
         final = str((headers or {}).get("X-Final-URL") or "")
         match = re.search(r'name="data-ccmjwt"\s+content="([^"]+)"', page or "")
         if "authcode=" in final and match:
@@ -533,7 +537,7 @@ def check(ip, user, password, timeout=5.0, say=print):
     opener = urllib.request.build_opener(*handlers)
     scheme = _SCHEMES.get(ip, "http")
     form = urllib.parse.urlencode({"logemail": user, "logpassword": password,
-                                   "origin": "/"}).encode()
+                                   "origin": LOGIN_ORIGIN}).encode()
     req = urllib.request.Request("%s://%s/auth/local/login" % (scheme, ip), data=form,
                                  headers={"Accept": "text/html", "Content-Type":
                                           "application/x-www-form-urlencoded"})
