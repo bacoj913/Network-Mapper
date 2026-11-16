@@ -326,8 +326,10 @@ class Tracker:
             if old and old.get("role") != values.get("role") and values.get("role"):
                 add("info", "Now clock %s" % values["role"])
         elif kind == dantestatus.KIND_INTERFACES:
+            # (A change only: the first report is the scan's, in Errors: "reports a 100 Mb/s
+            # link". Logged here too, it was the same warning twice.)
             speed = values.get("link_speed")
-            if speed and speed < 1000 and speed != (old or {}).get("link_speed"):
+            if speed and speed < 1000 and old and speed != old.get("link_speed"):
                 add("warning", "Linked at %d Mb/s (the device's report)" % speed)
             if values.get("reboot_required") and not (old or {}).get("reboot_required"):
                 add("warning", "Network settings changed: they apply after a reboot")

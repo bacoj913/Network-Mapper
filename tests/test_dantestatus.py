@@ -140,6 +140,11 @@ class MonitorTest(unittest.TestCase):
         tracker.dante_status("10.0.0.5", *S.parse(clock_message(servo=2)))
         tracker.dante_status("10.0.0.5", *S.parse(clock_message(servo=3)))
         tracker.dante_status("10.0.0.5", *S.parse(configurable(0x0080, 48000, 96000)))
+        # The first report of a 100 Mb/s link is the scan's (Errors): not logged here too.
+        tracker.dante_status("10.0.0.5", *S.parse(interfaces_message(speed=100)))
+        self.assertFalse([e for e in tracker.events if "Mb/s" in e["text"]])
+        # A change is: gigabit, then 100 Mb/s.
+        tracker.dante_status("10.0.0.5", *S.parse(interfaces_message(speed=1000)))
         tracker.dante_status("10.0.0.5", *S.parse(interfaces_message(speed=100)))
         texts = [(e["severity"], e["text"]) for e in tracker.events]
         self.assertEqual(texts, [
