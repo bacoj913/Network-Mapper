@@ -524,6 +524,36 @@ def scan(interface_ip=None, switches=(), duration=4.0, unica_user="powersoft",
     return raw
 
 
+def _drop_foreign_mdns(raw, devices):
+    """A device known only from an mDNS answer (no MAC: not in this computer's ARP cache, nor
+    in a switch's MAC table) at an address on none of the scanned cards' networks: not on this
+    network. The answer came from elsewhere (another card, or the computer's own cache): a
+    printer shared by a Mac on another Wi-Fi network, for one. Link-local addresses (169.254)
+    are kept: they are always on the wire itself. A device seen on the wire keeps its place
+    whatever its address (a device with a wrong address is still shown)."""
+    nets = []
+    for card in raw.get("interfaces") or []:
+        try:
+            nets.append(ipaddress.ip_network("%s/%s" % (card["ip"], card["netmask"]),
+                                             strict=False))
+        except (KeyError, TypeError, ValueError):
+            pass
+    if not nets:
+        return
+
+    def on_wire(ip):
+        try:
+            addr = ipaddress.ip_address(ip)
+        except (TypeError, ValueError):
+            return True
+        return addr.is_link_local or any(addr in net for net in nets)
+    for d in list(devices):
+        if d["kind"] == "other" and not d["macs"] and not d["attachments"] and \
+                d.get("ips") and d.get("host") and not d.get("virtual") and \
+                not any(on_wire(ip) for ip in d["ips"]):
+            devices.remove(d)
+
+
 def _same_by_mac_suffix(devices):
     """A device known only by name (mDNS, at an address with no MAC: a link-local address)
     whose name ends in the last three bytes of a MAC ("Riedel-NSA-002A-14-4A-13") and a device
@@ -1523,6 +1553,7 @@ def build(raw):
             index(device)
 
     _same_by_mac_suffix(devices)
+    _drop_foreign_mdns(raw, devices)
 
     # Devices onto switch ports ------------------------------------------------------------
     for device in devices:

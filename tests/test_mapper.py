@@ -538,6 +538,24 @@ class ClockLeadersTest(unittest.TestCase):
                          ("follower", "00:19:7c:14:77:17"))
 
 
+class ForeignMdnsTest(unittest.TestCase):
+    """A device known only from an mDNS answer at an address on none of the scanned cards'
+    networks (a Mac's shared printer on another Wi-Fi network) is left off; one at a link-local
+    address, or on a scanned network, stays."""
+
+    def test_foreign_answer(self):
+        raw = demo.raw()
+        self.assertTrue(raw["interfaces"] and raw["interfaces"][0].get("netmask"))
+        for host, ip in (("Jacobs-MacBook-Pro-3.local", "10.242.45.188"),
+                         ("Riedel-NSA-002A-AA-BB-CC.local", "169.254.20.74")):
+            raw["mdns_hosts"][host] = {"host": host, "ips": [ip], "services": ["_ipp"],
+                                       "names": ["HP ENVY 5540 series @ Jacob's MacBook Pro"]
+                                       if "Jacobs" in host else [], "txt": {}}
+        hosts = {d.get("host") for d in topology.build(raw)["devices"]}
+        self.assertNotIn("Jacobs-MacBook-Pro-3.local", hosts)
+        self.assertIn("Riedel-NSA-002A-AA-BB-CC.local", hosts)
+
+
 class MacSuffixTest(unittest.TestCase):
     """A device named with the end of its MAC ("Riedel-NSA-002A-14-4A-13", found over mDNS at
     a link-local address, no MAC) and the unnamed device with that MAC on a switch port: one
