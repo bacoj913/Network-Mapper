@@ -44,11 +44,17 @@ plan for the Dante ↔ Milan bridge is described in [docs/bridge.md](docs/bridge
 Download the application from the [Releases](../../releases) page, or from the latest run under
 **Actions → Build apps**:
 
-| Computer | File |
-|---|---|
-| Mac with Apple Silicon (M1 and later), macOS 14 or later | `NetworkMapper-macOS-AppleSilicon.dmg` |
-| Mac with an Intel processor, macOS 14 or later | `NetworkMapper-macOS-Intel.dmg` |
-| Windows 10 or 11 (Windows 11 on ARM runs it through x64 emulation) | `NetworkMapper-Windows.exe` |
+| Computer | Installer | Without installing |
+|---|---|---|
+| Mac with Apple Silicon (M1 and later), macOS 14 or later | `NetworkMapper-macOS-AppleSilicon.pkg` | `NetworkMapper-macOS-AppleSilicon.dmg` (drag to Applications) |
+| Mac with an Intel processor, macOS 14 or later | `NetworkMapper-macOS-Intel.pkg` | `NetworkMapper-macOS-Intel.dmg` (drag to Applications) |
+| Windows 10 or 11 (Windows 11 on ARM runs it through x64 emulation) | `NetworkMapper-Windows-Setup.exe` | `NetworkMapper-Windows.exe` |
+| Linux, 64-bit (Ubuntu, Debian) | `NetworkMapper-Linux-x86_64.deb` | `NetworkMapper-Linux-x86_64.AppImage` (most distributions) |
+
+The installers put Network Mapper with the other applications (Applications on a Mac, Program
+Files on Windows, `/opt/network-mapper` on Linux), add it to the Start menu or applications
+menu, and can be removed like any other application: Windows → Settings → Apps; Linux →
+`sudo apt remove network-mapper`; Mac → drag it from Applications to the Trash.
 
 To identify your Mac, choose Apple menu → **About This Mac**. "Chip: Apple M…" indicates Apple
 Silicon.
@@ -1403,11 +1409,15 @@ AVB / Milan devices (raw Ethernet).
 ## Building the apps
 
 GitHub Actions builds the applications (`.github/workflows/build.yml`) on Windows, an Apple
-Silicon Mac and an Intel Mac. On each platform, the workflow:
+Silicon Mac, an Intel Mac and Linux, each with its installer: `-Setup.exe` (Inno Setup,
+`packaging/windows_installer.iss`), `.pkg`, and `.deb` (`packaging/linux_package.py`), beside the
+`.exe`, `.dmg` and AppImage that need no installing. On each platform, the workflow:
 
 - checks the code from the source (see [docs/developing.md](docs/developing.md));
 - builds the application, which excludes the tests, and verifies that it opens;
-- performs a real scan and, on macOS, tests the root helper.
+- performs a real scan and, on macOS, tests the root helper;
+- installs the app with its installer, checks the installed app, and removes it again (Windows
+  and Linux; on macOS it checks the installer holds the app).
 
 The workflow runs only when started manually: on the **Actions** page, choose **Build apps →
 Run workflow**, select the branch, and enter a version to publish a release (or leave it empty
