@@ -20,8 +20,7 @@ from PySide6.QtCore import QEvent, QPoint, QRectF, QSortFilterProxyModel, Qt, Si
 from PySide6.QtGui import (QColor, QFont, QFontMetrics, QPainter, QPainterPath, QPen,
                            QStandardItem, QStandardItemModel)
 from PySide6.QtWidgets import (QAbstractItemView, QAbstractScrollArea, QComboBox, QFrame,
-                               QHBoxLayout, QLabel, QPushButton, QScrollArea, QVBoxLayout,
-                               QWidget)
+                               QHBoxLayout, QLabel, QScrollArea, QVBoxLayout, QWidget)
 
 from .. import colorcode, layout as L, topology
 from . import tablefit, theme
@@ -45,6 +44,27 @@ SECTIONS = (("Ports", "Link, VLANs, PoE, cable, front panel"),
             ("VLANs", "Member ports, IGMP snooping, querier"),
             ("Health", "CPU, temperatures, fans, SFP light"),
             ("Running Config", "The running configuration, read over SSH (passwords hidden)"))
+# A Dante device's settings in Config (devicesettings.DeviceSettingsPanel's pages).
+DANTE_PAGES = (("Device", "Name, sample rate, encoding, latency, clock, AES67, reboot"),
+               ("Channels", "Transmit and receive channel names"),
+               ("Network", "Redundant or switched; each interface's address"))
+
+
+def dante_pages(other_sections):
+    """The section buttons of a Dante device's settings: [(name, tooltip)]. After an intercom
+    device's own sections, named apart from them ("Dante", "Dante Channels", ...)."""
+    if not other_sections:
+        return list(DANTE_PAGES)
+    return [("Dante" if name == "Device" else "Dante " + name, tip)
+            for name, tip in DANTE_PAGES]
+
+
+def config_section_names(d, model=None):
+    """Every section button Config shows for a device that is not a switch."""
+    other = [x["name"] for x in device_sections(d, model)]
+    return other + ([n for n, _ in dante_pages(other)] if d.get("dante") else [])
+
+
 SENSOR_KIND_TEXT = {"temperature": "Temperature", "fan": "Fan", "optic_rx": "SFP received",
                     "optic_tx": "SFP sent", "voltage": "Voltage", "current": "Current",
                     "power": "Power", "other": "Other"}
@@ -206,7 +226,6 @@ class SwitchesPage(QWidget):
 
     deviceActivated = Signal(str)  # double-click on a port with a device on it
     deviceMenu = Signal(str, QPoint)  # right-click on a port with a device on it
-    settingsRequested = Signal(str)  # Device Settings… for a Dante device
 
     def __init__(self, table_factory):
         """Build the page; table_factory(model) makes each table, styled like the app's others."""
@@ -234,9 +253,9 @@ class SwitchesPage(QWidget):
         self.section_controls = {}  # (section names) -> its segmented control
         self.other_names = []
         self.other_section = None
-        self.settings_button = QPushButton("Device Settings…")
-        self.settings_button.clicked.connect(self._settings_clicked)
-        top.addWidget(self.settings_button)
+        self.sections_end = QWidget()  # (the other devices' sections go before it)
+        self.sections_end.setFixedWidth(0)
+        top.addWidget(self.sections_end)
         top.addSpacing(10)
         top.addStretch(1)
         box.addLayout(top)
@@ -368,6 +387,12 @@ class SwitchesPage(QWidget):
         box.addStretch(0)
         self.devices = {}  # id -> the map device of each other device listed
         self.pending = None  # a device to select once the list is filled
+        # A Dante device's settings: settings_panel(device) makes the Device Settings panel
+        # (set by the main window); the one shown, and for which device.
+        self.settings_panel = None
+        self.panel = None
+        self.panel_device = None
+        self.shown_device = None
         self.other = []
         self.show_section(0)
         self._show_device(None)
@@ -479,32 +504,33 @@ class SwitchesPage(QWidget):
         else:
             self.picked_port = None
 
-    def _settings_clicked(self):
-        """Device Settings…: for the device selected. (A method, not a lambda holding the page:
-        that crashes Python as it quits.)"""
-        self.settingsRequested.emit(self.picker.currentData() or "")
-
     def _show_device(self, d):
-        """Show a device that is not a switch (or hide that part, for None): its sections, the
-        selected one's table, and Device Settings… for a Dante device."""
+        """Show a device that is not a switch (or hide that part, for None): its sections, and
+        the selected one: a table, or for a Dante device a page of its settings (the Device
+        Settings panel, made when the page is shown: it reads the device)."""
         self.device_page.setVisible(d is not None)
-        self.settings_button.setVisible(bool(d and d.get("dante") and d.get("ips") and
-                                             not d.get("virtual")))
         if d is None:
             if self.other_sections is not None:
                 self.other_sections.hide()
+            self._drop_panel()
             return
         self.other = device_sections(d, self.model)
-        names = [x["name"] for x in self.other]
+        dante = bool(d.get("dante") and self.settings_panel is not None)
+        if not dante or (self.panel is not None and self.panel_device != d["id"]):
+            self._drop_panel()
+        self.shown_device = d
+        pages = dante_pages(self.other) if dante else []
+        names = [x["name"] for x in self.other] + [n for n, _ in pages]
+        tips = [x["tip"] for x in self.other] + [t for _, t in pages]
         if names != self.other_names:  # another kind of device: its own sections
             if self.other_sections is not None:
                 self.other_sections.hide()
             # One control per set of sections, made once and kept (never deleted while shown).
             key = tuple(names)
             if key not in self.section_controls:
-                control = Segmented([(x["name"], x["tip"]) for x in self.other])
+                control = Segmented(list(zip(names, tips)))
                 control.changed.connect(self._other_section)
-                self.top.insertWidget(self.top.indexOf(self.settings_button), control)
+                self.top.insertWidget(self.top.indexOf(self.sections_end), control)
                 self.section_controls[key] = control
             self.other_sections = self.section_controls[key]
             self.other_names = names
@@ -513,14 +539,52 @@ class SwitchesPage(QWidget):
             self.other_section = names[0] if names else None
         self._other_section(names.index(self.other_section) if names else 0)
 
+    def _drop_panel(self):
+        """Remove the Dante settings panel (another device is shown, or none)."""
+        if self.panel is not None:
+            self.panel.stop()
+            self.panel.hide()
+            self.panel.deleteLater()
+        self.panel = None
+        self.panel_device = None
+
+    def rebuild_panel(self):
+        """Make the Dante settings panel again (Settings → Beta changed what it allows)."""
+        self._drop_panel()
+        if self.shown_device is not None and self.isVisible():
+            self._show_device(self.shown_device)
+
+    def showEvent(self, event):
+        """Shown: a Dante settings page waiting for the page to be shown is made now."""
+        super().showEvent(event)
+        if self.shown_device is not None and self.panel is None and \
+                self.other_section in self.other_names[len(self.other):]:
+            self._show_device(self.shown_device)
+
     def _other_section(self, index):
-        """Show one of another device's sections."""
-        if not self.other:
+        """Show one of another device's sections: a table, or a page of a Dante device's
+        settings."""
+        names = self.other_names
+        if not names:
             return
-        section = self.other[index]
-        self.other_section = section["name"]
+        self.other_section = names[index]
         if self.other_sections is not None:
             self.other_sections.buttons[index].setChecked(True)
+        if index >= len(self.other):  # a Dante settings page
+            self.device_note.hide()
+            self.device_table.hide()
+            d = self.shown_device
+            if self.panel is None and d is not None and self.isVisible():
+                self.panel = self.settings_panel(d)
+                self.panel_device = d["id"]
+                self.device_page.layout().insertWidget(2, self.panel, 1)
+            if self.panel is not None:
+                self.panel.show()
+                self.panel.show_page(index - len(self.other))
+            return
+        if self.panel is not None:
+            self.panel.hide()
+        section = self.other[index]
         empty_model(self.device_model)
         self.device_model.setHorizontalHeaderLabels(section["columns"])
         for row in section["rows"]:
@@ -1176,9 +1240,9 @@ def _rate(hz):
 
 
 def device_sections(d, model=None):
-    """The Config tab's sections for a device that is not a switch: [{"name", "tip",
-    "columns", "rows", "note"}], each row a list of (text, mark) cells, mark None, "warn" or
-    "bad". An intercom device (d["comms"], see comms.py) or a Dante device."""
+    """The Config tab's table sections for an intercom device (d["comms"], see comms.py):
+    [{"name", "tip", "columns", "rows", "note"}], each row a list of (text, mark) cells, mark
+    None, "warn" or "bad". (A Dante device's settings follow them: DANTE_PAGES.)"""
     from .. import comms
     info = d.get("comms") or {}
     system = info.get("system")
@@ -1268,7 +1332,7 @@ def device_sections(d, model=None):
                      ("audio_source", "Input Source"), ("mode_isolate", "Isolate"))
                  if info.get(key) is not None])
     elif system == "aes70":
-        section("Device", "Read over AES70 (OCA)", ["Setting", "Value"],
+        section("AES70", "Read over AES70 (OCA)", ["Setting", "Value"],
                 [[label, info.get(key)] for key, label in (
                     ("manufacturer", "Manufacturer"), ("model", "Model"),
                     ("version", "Firmware"), ("serial", "Serial Number"), ("name", "Name"),
@@ -1280,33 +1344,7 @@ def device_sections(d, model=None):
                     ("Manufacturer", d.get("manufacturer")), ("Model", d.get("model")),
                     ("IP Address", ", ".join(d.get("ips") or [])),
                     ("Switch Port", _switch_port(d, model))) if value], note)
-    if d.get("dante"):
-        rx = d.get("rx_channels") or []
-        clock = d.get("clock") or {}
-        section("Dante", "Read over Dante control; change them in Device Settings",
-                ["Setting", "Value"],
-                [[label, value] for label, value in (
-                    ("Name", d.get("name")), ("Manufacturer", d.get("manufacturer")),
-                    ("Model", d.get("model")), ("Sample Rate", _rate(d.get("sample_rate"))),
-                    ("Encoding", "PCM %s" % d["encoding"] if d.get("encoding") else ""),
-                    ("Latency", "%g ms" % d["latency_ms"] if d.get("latency_ms") else ""),
-                    ("Clock", _clock_text(clock)),
-                    ("AES67", _yes(d.get("aes67"))),
-                    ("Channels", "%s transmit, %s receive" % (d.get("tx_count", 0),
-                                                              d.get("rx_count", 0))),
-                    ("Subscribed", "%d of %d receive channels" % (
-                        sum(1 for c in rx if c.get("tx_device")), len(rx)) if rx else ""),
-                    ("IP Address", ", ".join(d.get("ips") or [])),
-                    ("MAC Address", ", ".join(d.get("macs") or [])),
-                    ("Switch Port", _switch_port(d, model))) if value])
     return sections
-
-
-def _clock_text(clock):
-    """"Follower, PTPv1" from a device's clock."""
-    role = str(clock.get("role") or "").title()
-    version = "PTPv%s" % clock["version"] if clock.get("version") else ""
-    return ", ".join(x for x in (role, version) if x)
 
 
 def _switch_port(d, model):

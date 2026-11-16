@@ -438,6 +438,38 @@ class SwitchesPageTest(unittest.TestCase):
         self.page = switches.SwitchesPage(table)
         self.colors = theme.colors(True)
 
+    def test_dante_settings(self):
+        """A Dante device in Config: its settings under Device, Channels and Network (the
+        Device Settings panel), read only unless Beta allows changes."""
+        from PySide6.QtWidgets import QPushButton
+        from dante_mapper.gui.devicesettings import DeviceSettingsPanel
+        model = topology.build(demo.raw_for("comms"))
+        for d in model["devices"]:
+            d["ips"] = []  # (nothing is read from the network)
+        made = []
+
+        def panel(device, editable=False):
+            p = DeviceSettingsPanel(None, device, tabs=False)
+            p.set_editable(editable, "Read only.")
+            made.append(p)
+            return p
+        self.page.settings_panel = panel
+        self.page.show()
+        self.page.show_model(model, self.colors)
+        amp = next(d for d in model["devices"] if d["name"] == "AMP-FILL")
+        self.page.show_switch(amp["id"])
+        self.assertEqual(self.page.other_names, ["Device", "Channels", "Network"])
+        self.page._other_section(1)
+        self.assertIsNotNone(self.page.panel)
+        self.assertEqual(self.page.panel.pages.currentIndex(), 1)
+        self.assertFalse(any(b.isEnabled() for b in self.page.panel.findChildren(QPushButton)))
+        # Another device: the panel is made again for it; a switch: no panel.
+        base = next(d for d in model["devices"] if d["name"] == "FS-II-BASE")
+        self.page.show_switch(base["id"])
+        self.assertIn("Dante Channels", self.page.other_names)
+        self.page.show_switch(model["switches"][0]["id"])
+        self.assertIsNone(self.page.panel)
+
     def test_nothing_selected(self):
         """With nothing selected, Config shows its Device list (Select a device) and a note;
         selecting a switch shows it."""

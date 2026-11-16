@@ -489,9 +489,16 @@ A switch that restarted between scans (indicated by a decrease in its uptime) is
 the Log.
 
 For an intercom device, the sections depend on the system (see
-[Intercom systems](#intercom-systems)). For a Dante device, **Dante** lists its name, model,
-sample rate, encoding, latency, clock, AES67, channels, addresses and switch port, and
-**Device Settings…** opens its settings.
+[Intercom systems](#intercom-systems)). For a Dante device, its settings, as in the Device
+Settings window (right-click it → **Device Settings…**):
+
+- **Device**: name, sample rate, encoding, latency, preferred leader, AES67, reboot.
+- **Channels**: transmit and receive channel names.
+- **Network**: redundant or switched, and each interface's address.
+
+They are read only unless **Settings → Beta → Change device settings** is on. On a device that
+is also an intercom device, they follow its own sections as **Dante**, **Dante Channels** and
+**Dante Network**.
 
 #### Intercom systems
 
