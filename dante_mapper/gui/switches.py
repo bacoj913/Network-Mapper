@@ -505,6 +505,7 @@ class SwitchesPage(QWidget):
                           self.health_table):
                 if getattr(table, "fitter", None):
                     table.fitter.user_sized = False
+                    table.fitter.fitted = None  # (fitted again, to this switch)
         self._fit()
         # The same switch again (a new scan): the selected port stays selected.
         if self.picked_port and self.picked_port[0] == sw["id"]:
@@ -604,6 +605,11 @@ class SwitchesPage(QWidget):
         self.device_table.model().sort(-1)
         self.device_table.horizontalHeader().setSortIndicator(-1, Qt.AscendingOrder)
         self.device_table.setSortingEnabled(section["columns"][-2:] != ["Setting", "Value"])
+        key = (self.shown_device or {}).get("id"), section["name"]
+        fitter = getattr(self.device_table, "fitter", None)
+        if fitter is not None and key != getattr(self, "fitted_section", None):
+            fitter.fitted = None  # another device or section: fitted to it
+        self.fitted_section = key
         _fit(self.device_table, self.device_page.width() or self.width())
 
     def select_port(self, index):
