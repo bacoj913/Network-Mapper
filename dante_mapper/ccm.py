@@ -506,3 +506,77 @@ def parse_port(p, channel_names=None):
             "type": p.get("audioInterfaceType_shortName") or p.get("port_config_type"),
             "online": (p.get("liveStatus") or {}).get("online"),
             "channels": sorted(str(c) for c in joined)}
+
+
+def check(ip, user, password, timeout=5.0, say=print):
+    """Check a station's login step by step, for a login that fails (python -m
+    dante_mapper.ccm ADDRESS): the login's answer, the token, the cookies it sets, and the
+    device list asked with the token alone, with its cookies too, and with the cookies alone.
+    Never prints the password, the login code or the token."""
+    import http.cookiejar
+    jar = http.cookiejar.CookieJar()
+    source = netif.source_address(ip)
+    say("Station %s, sent from %s" % (ip, source[0] if source else "the default route"))
+
+    class Http(urllib.request.HTTPHandler):
+        def http_open(self, request):
+            return self.do_open(functools.partial(http.client.HTTPConnection,
+                                                  source_address=source), request)
+
+    class Https(urllib.request.HTTPSHandler):
+        def https_open(self, request):
+            return self.do_open(functools.partial(http.client.HTTPSConnection,
+                                                  source_address=source), request,
+                                context=_tls())
+    handlers = [urllib.request.HTTPCookieProcessor(jar)] + ([Http, Https] if source else [
+        urllib.request.HTTPSHandler(context=_tls())])
+    opener = urllib.request.build_opener(*handlers)
+    scheme = _SCHEMES.get(ip, "http")
+    form = urllib.parse.urlencode({"logemail": user, "logpassword": password,
+                                   "origin": "/"}).encode()
+    req = urllib.request.Request("%s://%s/auth/local/login" % (scheme, ip), data=form,
+                                 headers={"Accept": "text/html", "Content-Type":
+                                          "application/x-www-form-urlencoded"})
+    try:
+        with opener.open(req, timeout=timeout) as reply:
+            final, page = reply.geturl(), reply.read().decode("utf-8", "replace")
+    except (urllib.error.URLError, OSError) as err:
+        say("1. Login: no answer (%s)" % getattr(err, "reason", err))
+        return
+    landed = "authcode=" in final
+    say("1. Login: %s (answered from %s)" % (
+        "accepted" if landed else "refused: no login code", urllib.parse.urlsplit(final).path))
+    match = re.search(r'name="data-ccmjwt"\s+content="([^"]+)"', page)
+    token = match.group(1) if match else ""
+    say("2. Token on the page: %s" % (
+        "none" if not token else "a placeholder, not a token" if token.startswith("<%")
+        else "found (%d characters, starts %s)" % (len(token), token[:6])))
+    say("3. Cookies set: %s" % (", ".join(sorted({c.name for c in jar})) or "none"))
+    for label, use_token, use_cookies in (("token alone", True, False),
+                                          ("token and cookies", True, True),
+                                          ("cookies alone", False, True)):
+        headers = {"Accept": "application/json"}
+        if use_token and token:
+            headers["Authorization"] = "Bearer " + token
+        if use_cookies:
+            headers["Cookie"] = "; ".join("%s=%s" % (c.name, c.value) for c in jar)
+        ask = urllib.request.Request("%s://%s/api/2/devices" % (scheme, ip), headers=headers)
+        plain = urllib.request.build_opener(*([Http, Https] if source else [
+            urllib.request.HTTPSHandler(context=_tls())]))
+        try:
+            with plain.open(ask, timeout=timeout) as reply:
+                status = reply.status
+        except urllib.error.HTTPError as err:
+            status = err.code
+        except (urllib.error.URLError, OSError) as err:
+            status = "no answer (%s)" % getattr(err, "reason", err)
+        say("4. Device list with the %s: %s" % (label, status))
+
+
+if __name__ == "__main__":
+    import getpass
+    import sys
+    if len(sys.argv) != 2:
+        print("Check a Clear-Com station's login: python -m dante_mapper.ccm ADDRESS")
+        sys.exit(2)
+    check(sys.argv[1], input("User: ").strip(), getpass.getpass("Password (not shown): "))
