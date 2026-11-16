@@ -973,7 +973,7 @@ class MapScene(QGraphicsScene):
         for hub in getattr(self, "hubs", {}).values():
             hub.show_vlan = vlans
             hub.update()
-        for row in self.rows.values():
+        for row in list(self.rows.values()) + list(getattr(self, "copies", {}).values()):
             row.show_port = ports
             row.show_vlan = vlans  # (its VLAN tag and CTL: Map → Map Overlays → VLANs)
             row.show_address = addresses  # (Show IP Addresses: its address for its name)
@@ -982,7 +982,9 @@ class MapScene(QGraphicsScene):
             row.traffic = (r[1], r[0]) if traffic and r else None  # out of the switch: downstream
             port = getattr(self, "ports", {}).get((a.get("switch"), str(a.get("if"))))
             row.cable = cable_text(port) if cable and port else None
-            row.ping = (pings or {}).get(row.device["id"])
+            row.ping = (pings or {}).get(row.device["id"]) or (
+                None if row.device.get("port_row") else
+                (pings or {}).get(row.device.get("copy_of")))
             extra = []  # everything in the tooltip, whatever fits on the row
             if row.traffic:
                 extra.append(rate_text(*row.traffic))

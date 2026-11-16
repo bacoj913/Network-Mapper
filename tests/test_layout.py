@@ -421,6 +421,29 @@ class FlowsDoubleClickTest(unittest.TestCase):
 
 
 @unittest.skipUnless(HAVE_QT, "PySide6 not installed")
+class FlowsDomainTest(unittest.TestCase):
+    """Flows: Milan / AVB chosen on a network with none stays chosen (its empty note)."""
+
+    def test_milan_chosen(self):
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PySide6.QtWidgets import QApplication
+        from dante_mapper.gui import routing
+        QApplication.instance() or QApplication([])
+        raw = demo.raw()
+        raw["avb"] = {"entities": [], "errors": []}
+        model = topology.build(raw)
+        for d in model["devices"]:
+            d.pop("avb", None)
+        view = routing.RoutingView()
+        page = routing.RoutingPage(view)
+        view.show_model(model)
+        page.domain.buttons[1].click()
+        self.assertEqual(view.routing.domain, "avb")
+        self.assertIs(page.stack.currentWidget(), page.empty)
+        self.assertEqual(page.empty.title.text(), "No Milan or AVB devices")
+
+
+@unittest.skipUnless(HAVE_QT, "PySide6 not installed")
 class SwitchesPageTest(unittest.TestCase):
     """Switches page: a switch found but not read is listed; a switch read over SSH shows its
     configuration with passwords hidden."""

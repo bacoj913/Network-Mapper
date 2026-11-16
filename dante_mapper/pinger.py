@@ -67,7 +67,8 @@ def demo_replies(model, rounds=KEEP):
         replies = [ms] * rounds
         if d["name"] == "AMP-FILL":
             replies[3] = replies[7] = None
-        out[d["ips"][0]] = replies
+        for ip in d["ips"]:
+            out.setdefault(ip, replies)
     return out
 
 

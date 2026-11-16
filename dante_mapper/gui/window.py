@@ -63,6 +63,12 @@ KIND_NAMES = {"dante": "Dante", "amplifier": "Amplifier", "avb": "Milan / AVB", 
               "network": "Network Equipment", "group": "Group", "self": "This Computer"}
 
 
+def _port_ips(model):
+    """The addresses of the joined devices' ports (each pinged for its row on the map)."""
+    return [(p.get("ips") or [None])[0] for d in model.get("devices") or ()
+            for p in d.get("ports") or () if p.get("ips")]
+
+
 def esc(text):
     """Text made safe for HTML (Details, tooltips): &, < and > are escaped; None gives ""."""
     return (str(text if text is not None else "").replace("&", "&amp;").replace("<", "&lt;")
@@ -1888,8 +1894,10 @@ class MainWindow(QMainWindow):
         live = self.act_ping.isChecked() and self.model and not self.offline_mode and \
             not self.source and not self.options.get("demo")
         if live:
-            self.pinger.watch([_main_ip(d) for d in self.model["devices"]
-                               if d.get("ips") and d["kind"] != "self"])
+            ips = [_main_ip(d) for d in self.model["devices"]
+                   if d.get("ips") and d["kind"] != "self"]
+            ips += [ip for ip in _port_ips(self.model) if ip not in ips]  # (a station's ports)
+            self.pinger.watch(ips)
             self.pinger.start()
         else:
             self.pinger.stop()
@@ -1913,6 +1921,11 @@ class MainWindow(QMainWindow):
             if ip in replies and replies[ip]:
                 ms, loss, _ = pinger.summary(replies[ip])
                 pings[d["id"]] = pinger.text(ms, loss)
+            for i, port in enumerate(d.get("ports") or ()):  # (each of its ports' rows)
+                ip = (port.get("ips") or [None])[0]
+                if ip in replies and replies[ip]:
+                    ms, loss, _ = pinger.summary(replies[ip])
+                    pings["%s#port%d" % (d["id"], i)] = pinger.text(ms, loss)
         if pings != self.pings:
             self.pings = pings
             self._apply_overlays()

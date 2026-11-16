@@ -588,7 +588,7 @@ class RoutingPage(QWidget):
             self.domain.buttons[1].setChecked(True)
             self.view.set_domain("avb")
             return
-        if self.view.routing.domain == "avb" and not avb and dante:
+        elif self.view.routing.domain == "avb" and not avb and dante:
             self.domain.buttons[0].setChecked(True)
             self.view.set_domain("dante")
             return
