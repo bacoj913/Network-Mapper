@@ -438,12 +438,18 @@ class SwitchesPageTest(unittest.TestCase):
         self.page = switches.SwitchesPage(table)
         self.colors = theme.colors(True)
 
-    def test_opens_on_the_first_switch(self):
-        """With nothing selected, Config shows its first switch (not the separator before
-        the intercom devices)."""
+    def test_nothing_selected(self):
+        """With nothing selected, Config shows its Device list (Select a device) and a note;
+        selecting a switch shows it."""
         model = topology.build(demo.raw_for("comms"))
+        self.page.show()
         self.page.show_model(model, self.colors)
-        self.assertEqual(self.page.picker.currentIndex(), 0)
+        self.assertEqual(self.page.picker.currentIndex(), -1)
+        self.assertIsNone(self.page.current())
+        self.assertTrue(self.page.choose.isVisible())
+        self.assertTrue(self.page.picker.isVisible())
+        self.page.show_switch(model["switches"][0]["id"])
+        self.assertFalse(self.page.choose.isVisible())
         self.assertIsNotNone(self.page.current())
 
     def test_unread_switch_listed(self):

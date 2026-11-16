@@ -221,6 +221,7 @@ class SwitchesPage(QWidget):
         top.addWidget(self.picker_label)
         self.picker = QComboBox()
         self.picker.setMinimumContentsLength(24)
+        self.picker.setPlaceholderText("Select a device")
         self.picker.currentIndexChanged.connect(self._picked)
         top.addWidget(self.picker)
         top.addSpacing(10)
@@ -339,6 +340,12 @@ class SwitchesPage(QWidget):
             "Switches are read over SNMPv2c or SNMPv3 (Settings → Switches). Switches "
             "that cannot be read still appear on the map.")
         box.addWidget(self.empty, 1)
+        # Nothing selected yet: what to do.
+        self.choose = EmptyState(
+            "No device selected",
+            "Select a switch, an intercom device or a Dante device in the Device list above, "
+            "or on the map.")
+        box.addWidget(self.choose, 1)
         # Another device: a note (what cannot be read, a web page) and one table per section.
         self.device_note = QLabel()
         self.device_note.setTextFormat(Qt.RichText)
@@ -365,6 +372,7 @@ class SwitchesPage(QWidget):
         self.other = []
         self.show_section(0)
         self._show_device(None)
+        self.choose.hide()
 
     # -----------------------------------------------------------------------------------
 
@@ -393,9 +401,9 @@ class SwitchesPage(QWidget):
             group = kind
             self.devices[d["id"]] = d
             self.picker.addItem("%s  (%s)" % (d["name"], kind), d["id"])
-        # (No device chosen yet: the first. A separator has no data: never look one up.)
+        # (No device chosen yet: none. A separator has no data: never look one up.)
         index = self.picker.findData(current) if current else -1
-        self.picker.setCurrentIndex(index if index >= 0 else 0)
+        self.picker.setCurrentIndex(index)
         self.picker.blockSignals(False)
         any_switch = bool(model["switches"] or self.unread or self.devices)
         self.empty.setVisible(not any_switch)
@@ -441,6 +449,8 @@ class SwitchesPage(QWidget):
             _header_tips(model, columns, tips)
         unread = self.unread.get(self.picker.currentData()) if self.model else None
         other = self.devices.get(self.picker.currentData()) if self.model else None
+        self.choose.setVisible(bool(self.model) and self.picker.count() > 0 and
+                               self.picker.currentIndex() < 0)
         for widget in (self.scroll, self.summary, self.sections):
             widget.setVisible(sw is not None)
         self._show_device(other)
