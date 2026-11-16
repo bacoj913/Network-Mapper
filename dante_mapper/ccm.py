@@ -20,12 +20,16 @@ login form, posted to /auth/local/login, answers with the CCM page, which holds 
 
 Not documented by Clear-Com: the paths and fields are those the CCM page itself uses."""
 
+import functools
+import http.client
 import json
 import re
 import ssl
 import urllib.error
 import urllib.parse
 import urllib.request
+
+from . import netif
 
 PORT = 80
 NO_ROLE = 65535  # a beltpack's live role while it is offline
@@ -57,6 +61,28 @@ def _tls():
     return context
 
 
+def _open(ip, req, timeout):
+    """Send a request to a station from this computer's card on the station's network (as
+    the Dante requests are sent), whatever the routing table says; HTTPS with the station's own
+    certificate. Redirects (the login's) leave from the same card."""
+    context = _tls()
+    source = netif.source_address(ip)
+    if not source:
+        return urllib.request.urlopen(req, timeout=timeout, context=context)
+
+    class Http(urllib.request.HTTPHandler):
+        def http_open(self, request):
+            return self.do_open(functools.partial(http.client.HTTPConnection,
+                                                  source_address=source), request)
+
+    class Https(urllib.request.HTTPSHandler):
+        def https_open(self, request):
+            return self.do_open(functools.partial(http.client.HTTPSConnection,
+                                                  source_address=source), request,
+                                context=context)
+    return urllib.request.build_opener(Http, Https).open(req, timeout=timeout)
+
+
 def _exchange(ip, path, timeout, token=None, body=None, form=False):
     """GET a CCM path (POST `body` as JSON, or as a web form with `form`): (the answer's
     text, its headers). A station that refuses HTTP (newer firmware: HTTPS only) is asked over
@@ -75,7 +101,7 @@ def _exchange(ip, path, timeout, token=None, body=None, form=False):
     scheme = _SCHEMES.get(ip, "http")
     req = urllib.request.Request("%s://%s%s" % (scheme, ip, path), data=data, headers=headers)
     try:
-        with urllib.request.urlopen(req, timeout=timeout, context=_tls()) as reply:
+        with _open(ip, req, timeout) as reply:
             headers = reply.headers
             # (Where the answer came from, after redirects: a login lands on ?authcode=…)
             headers["X-Final-URL"] = reply.geturl()

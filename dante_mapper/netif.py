@@ -347,6 +347,14 @@ def source_for(target):
     return on[0].ip if on else None
 
 
+def source_address(target):
+    """(this computer's address on `target`'s card, 0): for a TCP connection
+    (socket.create_connection, http.client) to leave through that card, whatever the routing
+    table says; or None (no card on its network: as the routing table says)."""
+    source = source_for(target)
+    return (source, 0) if source else None
+
+
 def udp_socket(target, timeout=None):
     """A UDP socket for talking to `target`, bound to this computer's address on its card
     (source_for), so that it leaves through that card."""

@@ -19,6 +19,8 @@ UTF-8."""
 import socket
 import struct
 
+from . import netif
+
 SYNC = 0x3B
 PROTOCOL_VERSION = 1  # (2015: what every OCP.1 device answers)
 TYPE_COMMAND_RRQ = 1
@@ -100,7 +102,9 @@ def read(ip, port, timeout=2.0, connect=None):
     "version", "serial", "name", "role", "state", "revision", "guid"}; a value the device does not
     give is left out. Raises Aes70Error if it does not answer. `connect(address, timeout)`:
     for tests (socket.create_connection)."""
-    connect = connect or socket.create_connection
+    # (From this computer's card on the device's network, whatever the routing table says.)
+    connect = connect or (lambda address, wait: socket.create_connection(
+        address, wait, source_address=netif.source_address(address[0])))
     try:
         sock = connect((ip, int(port)), timeout)
     except OSError as err:

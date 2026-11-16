@@ -133,6 +133,37 @@ class CcmTest(unittest.TestCase):
         ccm.read("10.0.0.9", get=get, log_in=log_in, credentials=("admin", "secret"))
         self.assertEqual(len(seen), 1)
 
+    def test_sent_from_the_station_card(self):
+        """A CCM request leaves from this computer's card on the station's network (here the
+        loopback card, 127.0.0.1), whatever the routing table says."""
+        import http.server
+        from dante_mapper import netif
+        seen = []
+
+        class Station(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                seen.append(self.client_address[0])
+                body = b'{"label": "STATION-1"}'
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *args):
+                pass
+        server = http.server.HTTPServer(("127.0.0.1", 0), Station)
+        thread = threading.Thread(target=server.handle_request, daemon=True)
+        thread.start()
+        saved = netif.source_address
+        netif.source_address = lambda target: ("127.0.0.1", 0)
+        try:
+            answer = ccm._get("127.0.0.1:%d" % server.server_port, "/api/1/x", 2)
+        finally:
+            netif.source_address = saved
+            server.server_close()
+        self.assertEqual((answer["label"], seen), ("STATION-1", ["127.0.0.1"]))
+
     def test_https_when_http_refused(self):
         """A station that refuses HTTP (port 80) is asked over HTTPS, and remembered."""
         import email.message

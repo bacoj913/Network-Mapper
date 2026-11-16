@@ -16,6 +16,8 @@ whose first item repeats it:
 import socket
 import xmlrpc.client
 
+from . import netif
+
 PORT = 8193
 
 
@@ -33,6 +35,9 @@ class _Transport(xmlrpc.client.Transport):
     def make_connection(self, host):
         connection = super().make_connection(host)
         connection.timeout = self.timeout
+        # (From this computer's card on the gateway's network, whatever the routing table
+        # says.)
+        connection.source_address = netif.source_address(str(host).partition(":")[0])
         return connection
 
 

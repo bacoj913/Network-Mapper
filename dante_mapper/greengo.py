@@ -19,6 +19,8 @@ import socket
 import struct
 import time
 
+from . import netif
+
 PORT = 8000
 
 
@@ -105,7 +107,9 @@ def read(ip, port=PORT, timeout=2.0, sock=None):
         sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         try:
             sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-            sock.bind(("", port))
+            # (On this computer's card on the device's network, whatever the routing table
+            # says: the script's remoteIP is this computer's address there.)
+            sock.bind((netif.source_for(ip) or "", port))
         except OSError as err:
             sock.close()
             raise GreenGoError("port %d is in use on this computer (%s)" % (port, err)) from err
