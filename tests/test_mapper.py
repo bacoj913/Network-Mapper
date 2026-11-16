@@ -507,6 +507,33 @@ class SwitchArpTest(unittest.TestCase):
         self.assertEqual(after["ips"], ["10.249.91.42"])
 
 
+class RoutedDanteTest(unittest.TestCase):
+    """A Dante device across a router: its address from a switch's ARP table, read over Dante
+    control, and on the map by name, on its switch port, once."""
+
+    def test_routed_device(self):
+        raw = demo.raw_for("laptop")
+        mac = "d8:80:39:00:00:42"  # known only from a switch's MAC table
+        raw["switches"][0]["arp"] = {"10.249.91.42": mac, "10.249.91.43": "d8:80:39:00:00:43"}
+        asked = []
+
+        def ask(ip):
+            asked.append(ip)
+            return {"arc_name": "STAGE-RIO", "tx_count": 8, "rx_count": 8, "errors": []} \
+                if ip == "10.249.91.42" else None
+        topology._routed_dante(raw, lambda ip: False, None, ask=ask)
+        self.assertEqual(sorted(asked), ["10.249.91.42", "10.249.91.43"])
+        model = topology.build(raw)
+        rio = [d for d in model["devices"] if mac in d["macs"]]
+        self.assertEqual([d["name"] for d in rio], ["STAGE-RIO"])  # (once, by its name)
+        self.assertEqual(rio[0]["ips"], ["10.249.91.42"])
+        self.assertTrue(rio[0]["attachments"])  # (on its switch port)
+        # Addresses already known are not asked again.
+        asked.clear()
+        topology._routed_dante(raw, lambda ip: False, None, ask=ask)
+        self.assertEqual(asked, ["10.249.91.43"])
+
+
 class SnmpTest(unittest.TestCase):
     """Reading switches over SNMP, from the BER encoding up."""
     def test_find_switches(self):

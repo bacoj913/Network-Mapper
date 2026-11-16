@@ -1267,10 +1267,11 @@ cannot show a device's traffic.
 | **Switches** and their ports | SNMPv2c or SNMPv3: `sysName`, `ifName`, `ifHighSpeed`, `ifOperStatus`, `ifInErrors` |
 | **Links between switches** | LLDP neighbors. Without LLDP, the port on which each switch has learned the other's MAC address |
 | **The port each device is on** | The switches' MAC tables (Q-BRIDGE / BRIDGE MIB), matched against each device's MAC address |
+| **Addresses of devices on another VLAN or across a router** | The ARP tables of the switches and routers read over SNMP (IP-MIB `ipNetToMediaPhysAddress`, or `ipNetToPhysicalPhysAddress`). This computer's own ARP cache comes first |
 | **Switch configuration**: VLANs, tagged / untagged ports, native VLAN (PVID), LAGs, port descriptions, duplex, PoE, model, firmware | SNMP, standard MIBs: Q-BRIDGE (`dot1qVlanStaticTable`, `dot1qPvid`), IEEE 802.3 LAG, IF-MIB `ifAlias`, EtherLike duplex, POWER-ETHERNET, ENTITY |
 | **Switch health**: sensors, CPU, uptime | ENTITY-SENSOR-MIB and the standard MIBs |
 | **Netgear M4250 / M4300 extras**: IGMP snooping and querier per VLAN, flow control, Energy Efficient Ethernet, QoS trust mode, model, firmware, cable tests | Netgear's FASTPATH MIBs (`NETGEAR-SWITCHING-MIB` 1.3.6.1.4.1.4526.10.1, `NETGEAR-GREENETHERNET-PRIVATE-MIB` .10.55, `NETGEAR-QOS-COS-MIB` .10.3.3) |
-| **Dante devices**: name, model, IP address, channels, sample rate | mDNS (`_netaudio-arc`, `-cmc`, `-chan`) and Dante's heartbeat multicast, then Dante's control protocol on UDP 4440 |
+| **Dante devices**: name, model, IP address, channels, sample rate | mDNS (`_netaudio-arc`, `-cmc`, `-chan`) and Dante's heartbeat multicast, then Dante's control protocol on UDP 4440. Across a router, where mDNS and heartbeats do not reach: each address in the switches' and routers' ARP tables is asked its Dante name over UDP 4440 (one small packet, at most 512 addresses), and those that answer are read the same way. The router must let UDP 4440 through |
 | **AVB and Milan devices**: name, firmware, serial number, streams, Milan version | IEEE 1722.1 over raw Ethernet: ADP discovery, AECP descriptors, Milan's `GET_MILAN_INFO` |
 | **Powersoft amplifiers** and their on / standby state | Unica discovery on UDP 8004, and Powersoft's third-party HTTPS API on port 4843 |
 | **Audio flows** | Dante receive subscriptions, and AVB listener stream bindings (ACMP `GET_RX_STATE`) |
