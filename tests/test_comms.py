@@ -557,8 +557,8 @@ class ClassifyTest(unittest.TestCase):
         """A Clear-Com station known only by its web page and host name (CC-ARC-…) is an
         Intercom device, an Arcadia; read, its model is what it reports."""
         raw = demo.raw_for("comms")
-        host = "CC-ARC-00033C06.local"
-        raw["arp"]["192.168.10.98"] = "00:0e:98:08:14:b9"
+        host = "CC-ARC-0000A1B2.local"
+        raw["arp"]["192.168.10.98"] = "00:0e:98:00:00:01"
         raw["mdns_hosts"][host] = {"host": host, "ips": ["192.168.10.98"],
                                    "services": ["_http", "_cc-hn-ivr"], "names": ["STATION-1"],
                                    "txt": {"manufacturer": "Clear-Com"}}

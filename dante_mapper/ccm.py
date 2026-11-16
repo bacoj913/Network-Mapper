@@ -167,7 +167,7 @@ MODELS = ((r"arcadia|^cc-arc", "Arcadia Central Station"),
 
 def station_model(text):
     """A station's model from its reported type or its host name ("NEP-ARCADIA",
-    "CC-ARC-00033C06.local" -> "Arcadia Central Station"), or None."""
+    "CC-ARC-0000A1B2.local" -> "Arcadia Central Station"), or None."""
     text = str(text or "").lower()
     for pattern, model in MODELS:
         if text and re.search(pattern, text):

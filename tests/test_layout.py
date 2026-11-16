@@ -645,13 +645,13 @@ class ProfileManagerUseTest(unittest.TestCase):
             win = window.MainWindow({"demo": True})
             win.open_profile_manager()
             manager = win.profile_manager
-            manager._add_login({"device": "BrettHans", "kind": "ccm", "user": "admin",
+            manager._add_login({"device": "STATION-1", "kind": "ccm", "user": "admin",
                                 "password": "secret"})
             manager.use_here()
             self.assertEqual([(x["device"], x["kind"]) for x in win.company["logins"]],
-                             [("BrettHans", "ccm")])
+                             [("STATION-1", "ccm")])
             tabs = dict((t[0], t[2]) for t in profileview.tabs_for(win.company_data))
-            self.assertEqual(tabs["Logins"], [{"Device": "BrettHans", "Kind": "Clear-Com CCM",
+            self.assertEqual(tabs["Logins"], [{"Device": "STATION-1", "Kind": "Clear-Com CCM",
                                                "User": "admin",
                                                "Password": profileview.HIDDEN}])
             manager.close()
