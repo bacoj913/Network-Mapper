@@ -37,8 +37,9 @@ CCM = {
          "liveStatus": {"status": "online", "role": 3}}],
     "/api/1/connections": [{"id": 3, "label": "Production", "type": "partyline"}],
     "/api/1/connections/liveStatus": [{"id": 3, "label": "Production", "participants": [
-        {"id": 11, "label": "BP-01", "joinState": "Talk-Listen"},
-        {"id": 90, "label": "2W A", "events": {"call": True}}]}],
+        {"id": 11, "label": "BP-01", "type": "FSII-BP", "joinState": "Talk-Listen"},
+        {"id": 90, "label": "2W A", "type": "2W", "joinState": "Talk-Listen",
+         "events": {"call": True}}]}],
     "/api/1/devices/1/interfaces/0/ports": [
         {"port_id": 1, "port_label": "2W A", "audioInterfaceType_shortName": "2W",
          "port_connections": {"3": {"connectionState": 1}}, "liveStatus": {"online": True}}],

@@ -32,6 +32,8 @@ import urllib.request
 from . import netif
 
 PORT = 80
+# A channel participant that is a port: its joinState is its setting, not talking.
+PORT_TYPES = {"2W", "4W", "SA", "PGM", "AES67", "DANTE", "IVC", "HLI"}
 NO_ROLE = 65535  # a beltpack's live role while it is offline
 INTERFACES = range(5)  # the station's port interfaces (hardware index 0 to 4)
 
@@ -344,8 +346,13 @@ def read(ip, device_id=1, timeout=3.0, get=None, credentials=None, log_in=None):
         for p in _list(live.get("participants")):
             label = p.get("label") or str(p.get("id"))
             channel["members"].append(label)
+            # A beltpack's joinState is live ("Talk", "Talk-Listen" while it talks); a port's
+            # (2W, 4W, SA, PGM) is its fixed setting, not talking (as the FreeSpeak II
+            # Companion module has it). events.talk where a station sets it.
             state = str(p.get("joinState") or "")
-            if state.lower().startswith("talk") or (p.get("events") or {}).get("talk"):
+            port = str(p.get("type") or "").upper() in PORT_TYPES
+            if (state.lower().startswith("talk") and not port) or \
+                    (p.get("events") or {}).get("talk"):
                 channel["talking"].append(label)
             if (p.get("events") or {}).get("call"):
                 channel["calling"] = True
@@ -498,8 +505,10 @@ def parse_endpoint(e, role_names=None, role_gids=None):
     if assoc is None:
         assoc = (e.get("association") or {}).get("dpId")
     role = live.get("role")
-    if role in (None, NO_ROLE):
+    if role in (None, NO_ROLE):  # (offline: its assigned role, or its default role)
         role = (e.get("role") or {}).get("id")
+        if role is None:
+            role = (e.get("settings") or {}).get("default_role")
     entry["role"] = (role_gids or {}).get(gid) or (role_names or {}).get(assoc) or \
         (role_names or {}).get(role) or (e.get("role") or {}).get("label")
     if kind == "other":  # a station: HelixNet remote or speaker station, a panel, ...
