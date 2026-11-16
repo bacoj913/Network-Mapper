@@ -524,6 +524,37 @@ def scan(interface_ip=None, switches=(), duration=4.0, unica_user="powersoft",
     return raw
 
 
+def _same_by_mac_suffix(devices):
+    """A device known only by name (mDNS, at an address with no MAC: a link-local address)
+    whose name ends in the last three bytes of a MAC ("Riedel-NSA-002A-14-4A-13") and a device
+    known only by that MAC, unnamed (from a switch's MAC table): one device. The named one
+    takes the MAC, so it is on its switch port; the other goes."""
+    unnamed = {}
+    for d in devices:
+        if d["kind"] == "other" and d["id"].startswith("mac-") and len(d["macs"]) == 1:
+            suffix = d["macs"][0].replace(":", "")[-6:].lower()
+            unnamed.setdefault(suffix, []).append(d)
+    for d in list(devices):
+        if d["macs"] or d["id"].startswith("mac-"):
+            continue
+        suffix = None
+        for text in (d.get("host"), d.get("name")):
+            match = re.search(r"[-_ ]([0-9a-f]{2})[-:_]?([0-9a-f]{2})[-:_]?([0-9a-f]{2})$",
+                              str(text or "").split(".")[0].lower())
+            if match:
+                suffix = "".join(match.groups())
+                break
+        twins = unnamed.get(suffix) if suffix else None
+        if not twins or len(twins) != 1:
+            continue  # (no match, or more than one: not sure)
+        twin = twins[0]
+        d["macs"] = list(twin["macs"])
+        if not d.get("manufacturer"):
+            d["manufacturer"] = twin.get("manufacturer")
+        devices.remove(twin)
+        unnamed.pop(suffix, None)
+
+
 ROUTED_LIMIT = 512  # addresses asked at most, from the switches' and routers' ARP tables
 
 
@@ -1474,6 +1505,8 @@ def build(raw):
                             macs=[mac], ips=[ip] if ip else [], manufacturer=label)
             devices.append(device)
             index(device)
+
+    _same_by_mac_suffix(devices)
 
     # Devices onto switch ports ------------------------------------------------------------
     for device in devices:

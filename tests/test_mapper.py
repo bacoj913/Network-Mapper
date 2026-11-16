@@ -507,6 +507,26 @@ class SwitchArpTest(unittest.TestCase):
         self.assertEqual(after["ips"], ["10.249.91.42"])
 
 
+class MacSuffixTest(unittest.TestCase):
+    """A device named with the end of its MAC ("Riedel-NSA-002A-14-4A-13", found over mDNS at
+    a link-local address, no MAC) and the unnamed device with that MAC on a switch port: one
+    device, by its name, on the port."""
+
+    def test_one_device(self):
+        raw = demo.raw_for("laptop")
+        mac = "d8:80:39:00:00:42"  # known only from a switch's MAC table
+        host = "Riedel-NSA-002A-00-00-42.local"
+        raw["mdns_hosts"][host] = {"host": host, "ips": ["169.254.20.74"],
+                                   "services": ["_http"], "names": [], "txt": {}}
+        model = topology.build(raw)
+        same = [d for d in model["devices"] if mac in d["macs"] or
+                d.get("host") == host]
+        self.assertEqual(len(same), 1)
+        self.assertEqual(same[0]["ips"], ["169.254.20.74"])
+        self.assertTrue(same[0]["attachments"])  # (on the MAC's switch port)
+        self.assertIn("Riedel-NSA-002A-00-00-42", same[0]["name"])
+
+
 class RoutedDanteTest(unittest.TestCase):
     """A Dante device across a router: its address from a switch's ARP table, read over Dante
     control, and on the map by name, on its switch port, once."""
