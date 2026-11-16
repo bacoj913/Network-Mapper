@@ -221,8 +221,13 @@ QComboBox:hover { background: %(row_hover)s; }
 QComboBox:focus { border-color: %(accent)s; }
 QComboBox::drop-down { border: none; width: 20px; }
 QComboBox::down-arrow { image: url(%(down_arrow)s); width: 10px; height: 10px; }
-QSpinBox::up-button, QDoubleSpinBox::up-button, QSpinBox::down-button,
-QDoubleSpinBox::down-button { border: none; background: transparent; width: 16px; }
+QSpinBox, QDoubleSpinBox { padding: 3px 22px 3px 8px; min-height: 18px; }
+QSpinBox::up-button, QDoubleSpinBox::up-button { subcontrol-origin: border;
+    subcontrol-position: top right; border: none; background: transparent; width: 18px;
+    margin: 2px 2px 0 0; }
+QSpinBox::down-button, QDoubleSpinBox::down-button { subcontrol-origin: border;
+    subcontrol-position: bottom right; border: none; background: transparent; width: 18px;
+    margin: 0 2px 2px 0; }
 QSpinBox::up-arrow, QDoubleSpinBox::up-arrow { image: url(%(up_arrow)s); width: 9px;
                                               height: 9px; }
 QSpinBox::down-arrow, QDoubleSpinBox::down-arrow { image: url(%(down_arrow)s); width: 9px;

@@ -748,6 +748,9 @@ class State:
                     snmp_v3=getattr(self.args, "snmp_v3", None) or {},
                     prune=bool(getattr(self.args, "prune_missing", False)),
                     switch_cli=getattr(self.args, "switch_cli", None))
+            if getattr(self.args, "no_comms", False):  # (a demo's intercom readings too)
+                raw.pop("comms", None)
+                raw.pop("sap", None)
             self.switch_reads = [(s["ip"], self._switch_credential(s))
                                  for s in raw.get("switches", [])
                                  if s.get("ip") and s.get("read_by") != "cli"]

@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (QComboBox, QDialog, QFormLayout, QHBoxLayout,
 from .. import bridge as B
 from ..bridge import aes67, milan
 from . import tablefit, theme
+from .widgets import number_box
 
 # Each readiness state's mark in the checklist, and the color (theme.STATUS) it is drawn in.
 MARKS = {"ok": ("●", "ok"), "warning": ("●", "warning"), "blocked": ("✕", "error"),
@@ -50,6 +51,7 @@ class BridgeWindow(QDialog):
             box.setRange(0, B.config.MAX_CHANNELS)
             box.setSingleStep(B.config.CHANNELS_PER_STREAM)
             box.setSuffix(" channels")
+            number_box(box)
         self.multicast = QLineEdit()
         self.name.setToolTip("Shown in Dante Controller and Milan controllers")
         self.to_milan.setToolTip("In streams of %d channels" % B.config.CHANNELS_PER_STREAM)
