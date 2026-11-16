@@ -22,7 +22,8 @@ from PySide6.QtGui import (QColor, QFont, QFontMetrics, QPainter, QPainterPath, 
                            QStandardItem, QStandardItemModel)
 from PySide6.QtWidgets import (QAbstractItemView, QAbstractScrollArea, QComboBox, QFrame,
                                QHBoxLayout, QLabel, QMessageBox, QScrollArea, QSizePolicy,
-                               QVBoxLayout, QWidget)
+                               QStyle, QStyleOptionComboBox, QStylePainter, QVBoxLayout,
+                               QWidget)
 
 from .. import colorcode, comms, layout as L, topology
 from . import tablefit, theme
@@ -246,12 +247,12 @@ class SwitchesPage(QWidget):
         top = QHBoxLayout()
         self.picker_label = QLabel("Device")
         top.addWidget(self.picker_label)
-        self.picker = QComboBox()
+        self.picker = _ShrinkingComboBox()
         self.picker.setMinimumContentsLength(24)
         self.picker.setPlaceholderText("Select a device")
         self.picker.currentIndexChanged.connect(self._picked)
         self.picker.activated.connect(self._chosen)  # (by the user, not by an update)
-        top.addWidget(self.picker)
+        top.addWidget(self.picker, 1)  # (it gives up its width first: the names shorten)
         top.addSpacing(10)
         self.sections = Segmented(SECTIONS)
         self.sections.changed.connect(self.show_section)
@@ -1554,6 +1555,26 @@ def _shown_key(model, item_id, colors):
         return json.dumps([item, issues, id(colors)], sort_keys=True, default=str)
     except (TypeError, ValueError):
         return None
+
+
+class _ShrinkingComboBox(QComboBox):
+    """A pop-up menu as wide as its longest name when there is room, narrower when there is
+    not: the name shown is then shortened with "…"."""
+
+    def minimumSizeHint(self):
+        return QSize(min(160, super().minimumSizeHint().width()),
+                     super().minimumSizeHint().height())
+
+    def paintEvent(self, _event):
+        painter = QStylePainter(self)
+        option = QStyleOptionComboBox()
+        self.initStyleOption(option)
+        painter.drawComplexControl(QStyle.CC_ComboBox, option)
+        room = self.style().subControlRect(QStyle.CC_ComboBox, option,
+                                           QStyle.SC_ComboBoxEditField, self).width()
+        option.currentText = self.fontMetrics().elidedText(option.currentText, Qt.ElideRight,
+                                                           room)
+        painter.drawControl(QStyle.CE_ComboBoxLabel, option)
 
 
 class _ScrollRow(QScrollArea):
