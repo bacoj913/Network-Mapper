@@ -551,8 +551,10 @@ class SettingsDialog(QDialog):
         if ok and name.strip():
             model = getattr(self.main_window, "model", None) or {}
             switch = any(s["name"] == name for s in model.get("switches", []))
+            ccm = any(d["name"] == name and (d.get("comms") or {}).get("system") == "ccm"
+                      for d in model.get("devices", []))
             self._add_login_row({"device": name.strip(), "kind": "snmp" if switch else
-                                 "powersoft"})
+                                 "ccm" if ccm else "powersoft"})
 
     def _add_login_row(self, login):
         """Add one login to the table: its device, kind (pop-up menu), user and hidden password."""

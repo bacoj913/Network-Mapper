@@ -33,7 +33,9 @@ _NAMES = [
                            r"eero|velop|airport|omada|wifi|wi-fi|mesh)([^a-z]|$)"),
     ("Switch", r"(^|[^a-z])(gs\d{3}\w*|gsm\d+\w*|xs\d{3}\w*|m4[23]\d0\w*|jgs\d+|sg\d{3}\w*|"
                r"sf\d{3}\w*|cbs\d+\w*|usw\w*|switch|sw\d*|ex\d{4}|catalyst|procurve|"
-               r"aruba-?\d{4}|tl-sg\w*|sx\d{4}|crs\d+\w*|css\d+\w*)([^a-z]|$)"),
+               r"aruba-?\d{4}|tl-sg\w*|sx\d{4}|crs\d+\w*|css\d+\w*|"
+               # Luminex GigaCore (GigaCore 16Xt, GC-10) and Araneo; not LumiNode, a DMX node.
+               r"giga-?core\w*|gc-?\d{2}\w*|araneo)([^a-z]|$)"),
     ("Printer", r"(^|[^a-z])(printer|laserjet|officejet|deskjet|envy|pixma|imageclass|"
                 r"brother|epson|xerox|lexmark|kyocera|ricoh|mfc-?\w*|hl-?\w*|et-\d+)([^a-z]|$)"),
     ("NAS", r"(^|[^a-z])(nas|synology|diskstation|ds\d{3,4}\w*|qnap|truenas|freenas|"

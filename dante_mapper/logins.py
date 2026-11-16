@@ -8,6 +8,7 @@ application logs in to, and logins for particular devices.
                 password (the protocols are those set in Settings → Switches)
     switch      a managed switch's command line (SSH or Telnet): user and password, to read
                 a switch that does not answer SNMP
+    ccm         a Clear-Com station's CCM page (Arcadia, FreeSpeak Edge): user and password
 
 A login is {"device": the name or IP that the user entered, "ip": the address where it was
 found (filled in from the map), "kind", "user", "password", "priv_password"}; for an SNMPv2c
@@ -22,6 +23,7 @@ KINDS = {
     "snmp": ("Switch (SNMPv2c)", "Read community", "Write community"),
     "snmpv3": ("Switch (SNMPv3)", "User", "Password"),
     "switch": ("Switch (SSH / Telnet)", "User", "Password"),
+    "ccm": ("Clear-Com CCM", "User", "Password"),
 }
 FACTORY_SWITCH_LOGIN = ("admin", "")  # a Netgear managed switch as it leaves the factory
 

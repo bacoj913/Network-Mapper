@@ -1,9 +1,9 @@
 """Intercom systems: which devices they are, how each is read, and what to report about them.
 
     System                         Read with                      Shown
-    Clear-Com FreeSpeak II base,   CCM (ccm.py): HTTP, no login    beltpacks, stations,
-      HelixNet, LQ, Arcadia                                         transceivers, channels,
-                                                                    roles (keys, settings),
+    Clear-Com FreeSpeak II base,   CCM (ccm.py): HTTP; Arcadia    beltpacks, stations,
+      HelixNet, LQ, Arcadia,         and Edge with a login (in      transceivers, channels,
+      FreeSpeak Edge                 Settings → Device Logins)      roles (keys, settings),
                                                                     ports
     Clear-Com FreeSpeak II on an   (none: configured in EHX only)   what the map knows
       Eclipse frame (E-IPA)
@@ -27,7 +27,7 @@ import socket
 import struct
 import time
 
-from . import aes70, ccm, greengo, rrcs
+from . import aes70, ccm, greengo, logins as logins_, rrcs
 
 LOW_BATTERY = 20  # percent: a beltpack below it is reported
 WEAK_LINK = 30  # link quality (percent) below which a beltpack's radio link is reported
@@ -103,11 +103,13 @@ def rrcs_servers(text_or_list):
     return out
 
 
-def read_one(ip, system, raw, greengo_port=greengo.PORT, timeout=3.0):
-    """Read one intercom device: its result (with "system"), or {"system", "error"}."""
+def read_one(ip, system, raw, greengo_port=greengo.PORT, timeout=3.0, logins=None):
+    """Read one intercom device: its result (with "system"), or {"system", "error"}.
+    `logins`: Settings → Device Logins (a CCM station's user and password)."""
     try:
         if system == "ccm":
-            return ccm.read(ip, timeout=timeout)
+            return ccm.read(ip, timeout=timeout, credentials=logins_.credentials(
+                logins, "ccm", ip, *ccm.DEFAULT_LOGIN))
         if system == "aes70":
             port = _oca_port(raw, ip)
             if not port:
@@ -136,10 +138,11 @@ def _oca_port(raw, ip):
 
 
 def read_all(model, raw, servers=(), greengo_port=greengo.PORT, timeout=3.0, read=None,
-             workers=8):
+             workers=8, logins=None):
     """Read every intercom device on the map, and the RRCS gateways set in Settings:
     {ip: result}. `read(ip, system)`: for tests."""
-    read = read or (lambda ip, system: read_one(ip, system, raw, greengo_port, timeout))
+    read = read or (lambda ip, system: read_one(ip, system, raw, greengo_port, timeout,
+                                                logins))
     jobs = {ip: system for ip, system, _ in candidates(model, raw)}
     for host, port in servers:
         jobs[host if port == rrcs.PORT else "%s:%d" % (host, port)] = "rrcs"
