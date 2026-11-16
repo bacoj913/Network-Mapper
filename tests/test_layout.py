@@ -586,6 +586,40 @@ class VlanOverlayTest(unittest.TestCase):
 
 
 @unittest.skipUnless(HAVE_QT, "PySide6 not installed")
+class PanelsKeepWidthTest(unittest.TestCase):
+    """A device with many sections in Config does not make the pages wider: the sidebar and
+    the Details panel keep their widths (they were squeezed on every page)."""
+
+    def test_config_row(self):
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PySide6.QtCore import QSettings
+        from PySide6.QtWidgets import QApplication
+        from dante_mapper.gui import window
+        app = QApplication.instance() or QApplication([])
+        QSettings.setDefaultFormat(QSettings.IniFormat)
+        with tempfile.TemporaryDirectory() as tmp:
+            QSettings.setPath(QSettings.IniFormat, QSettings.UserScope, tmp)
+            win = window.MainWindow({"demo": "comms"})
+            win.resize(1200, 800)
+            win.show()
+            win.set_model(topology.build(demo.raw_for("comms")))
+
+            def settle():
+                for _ in range(10):
+                    app.processEvents()
+            settle()
+            before = win.status_dock.width(), win.details_dock.width()
+            base = next(d for d in win.model["devices"] if d["name"] == "FS-II-BASE")
+            win.switches_page.show_switch(base["id"])
+            win.tabs.setCurrentWidget(win.switches_page)
+            settle()
+            win.tabs.setCurrentIndex(0)
+            settle()
+            self.assertEqual((win.status_dock.width(), win.details_dock.width()), before)
+            win.close()
+
+
+@unittest.skipUnless(HAVE_QT, "PySide6 not installed")
 class FlashKeepsVlanColorTest(unittest.TestCase):
     """A Devices row that flashes (an error) or whose light flashes (a warning) keeps its VLAN
     Label cell's color."""

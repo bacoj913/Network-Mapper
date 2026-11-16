@@ -16,11 +16,12 @@ Read-only, like the rest of the app: it shows what each device reported."""
 
 import re
 
-from PySide6.QtCore import QEvent, QPoint, QRectF, QSortFilterProxyModel, Qt, Signal
+from PySide6.QtCore import QEvent, QPoint, QRectF, QSize, QSortFilterProxyModel, Qt, Signal
 from PySide6.QtGui import (QColor, QFont, QFontMetrics, QPainter, QPainterPath, QPen,
                            QStandardItem, QStandardItemModel)
 from PySide6.QtWidgets import (QAbstractItemView, QAbstractScrollArea, QComboBox, QFrame,
-                               QHBoxLayout, QLabel, QScrollArea, QVBoxLayout, QWidget)
+                               QHBoxLayout, QLabel, QScrollArea, QSizePolicy, QVBoxLayout,
+                               QWidget)
 
 from .. import colorcode, comms, layout as L, topology
 from . import tablefit, theme
@@ -263,7 +264,14 @@ class SwitchesPage(QWidget):
         top.addWidget(self.sections_end)
         top.addSpacing(10)
         top.addStretch(1)
-        box.addLayout(top)
+        top.setContentsMargins(0, 0, 0, 0)
+        # The row scrolls sideways when the page is narrower than it (a device with many
+        # sections): it never makes the page wider, which would narrow the sidebar and the
+        # Details panel on every page.
+        row = QWidget()
+        row.setLayout(top)
+        self.top_row = _ScrollRow(row)
+        box.addWidget(self.top_row)
         self.summary = QLabel()  # the switch: model, firmware, address, uptime, … (on its own line)
         self.summary.setTextFormat(Qt.RichText)
         self.summary.setWordWrap(True)
@@ -1423,6 +1431,39 @@ def config_devices(model):
     out += [(d, "Dante") for d in sorted(devices, key=lambda d: L.natural_key(d["name"]))
             if d.get("dante") and d["id"] not in seen and not d.get("virtual")]
     return out
+
+
+class _ScrollRow(QScrollArea):
+    """A row of controls that scrolls sideways when there is no room for all of it, instead of
+    asking its page for that width."""
+
+    def __init__(self, row):
+        super().__init__()
+        self.setWidget(row)
+        self.setWidgetResizable(True)
+        self.setFrameShape(QFrame.NoFrame)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+        self.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        for widget in (self, self.viewport(), row):
+            widget.setAutoFillBackground(False)
+        self.viewport().setStyleSheet("background: transparent")
+
+    def _height(self):
+        row = self.widget()
+        bar = self.horizontalScrollBar()
+        cut = row.minimumSizeHint().width() > self.viewport().width()
+        return row.sizeHint().height() + (bar.sizeHint().height() if cut else 0)
+
+    def sizeHint(self):
+        return QSize(self.widget().sizeHint().width(), self._height())
+
+    def minimumSizeHint(self):
+        return QSize(0, self._height())
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.updateGeometry()  # (the scroll bar may have come or gone)
 
 
 class _DeviceItem(QStandardItem):
