@@ -631,12 +631,15 @@ class RefillWidthsTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             QSettings.setPath(QSettings.IniFormat, QSettings.UserScope, tmp)
             win = window.MainWindow({"demo": True})
-            win.resize(1400, 800)
+            win.resize(2600, 800)  # (wide: the columns get their contents' widths)
             win.show()
             win.set_model(topology.build(demo.raw()))
             win.tabs.setCurrentIndex(1)
-            for _ in range(10):
-                app.processEvents()
+
+            def settle():
+                for _ in range(10):
+                    app.processEvents()
+            settle()
             header = win.devices_table.horizontalHeader()
 
             def widths():
@@ -644,7 +647,20 @@ class RefillWidthsTest(unittest.TestCase):
             before = widths()
             win._fill_devices()
             self.assertEqual(widths(), before)  # (at once: no event processed between)
-            # Widths the user chose are kept too.
+            # New contents (a live update): the columns stay where they are.
+            win.model["devices"][0]["ips"] = ["fe80::1234:5678:9abc:def0"]  # (a wider IP)
+            win._fill_devices()
+            settle()
+            self.assertEqual(widths(), before)
+            # Fit Columns to Window: fitted to the contents now shown.
+            win.devices_table.fitter.reset()
+            self.assertNotEqual(widths(), before)
+            # Another width: fitted again.
+            fitted = widths()
+            win.resize(1400, 800)
+            settle()
+            self.assertNotEqual(widths(), fitted)
+            # Widths the user chose are kept.
             fitter = win.devices_table.fitter
             fitter.user_sized = True
             header.resizeSection(0, 250)

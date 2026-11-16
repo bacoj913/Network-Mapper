@@ -5,6 +5,11 @@ their contents and, when that is wider than the table, narrowed so that the tabl
 widest first); text that does not fit is elided and shown in full in a tooltip. Once the user
 resizes a column, the widths are kept and the table scrolls sideways if needed. Right-click the
 header and choose Fit Columns to Window to return to the fitted widths.
+
+The widths stay where they are when the table is refilled (a rescan, a live update): they
+are fitted again only when the table's width or its columns change, when it gets its first
+rows or twice as many rows as at the last fit (a scan filling it), or on Fit Columns to
+Window. So the columns do not move with every update.
 """
 
 from PySide6.QtCore import QEvent, QObject, QTimer, Qt
@@ -93,6 +98,7 @@ class Fitter(QObject):
         # model emptied, then filled again) keeps them, instead of showing the default widths
         # until it is fitted again (the columns would flash).
         self.widths = {}
+        self.fitted = None  # (headings, width, rows) of the last fit with rows
         self.watch_model()
 
     def watch_model(self):
@@ -136,16 +142,30 @@ class Fitter(QObject):
     def reset(self):
         """Return to the fitted widths (a new switch, or Fit Columns to Window)."""
         self.user_sized = False
-        self.refit()
+        self.refit(force=True)
 
-    def refit(self, width=None):
-        """Size the columns: fitted to the width unless the user has resized them."""
+    def _needed(self, shown, rows):
+        """Whether the columns need fitting again (see the module's description)."""
+        if self.fitted is None:
+            return True
+        headings, width, fitted_rows = self.fitted
+        return headings != tuple(self._heading(c) for c in shown) or \
+            width != self.available() or (rows and rows >= 2 * max(1, fitted_rows))
+
+    def refit(self, width=None, force=False):
+        """Size the columns: fitted to the width unless the user has resized them; with the
+        same columns, width and about as many rows as at the last fit, they stay as they
+        are (unless `force`)."""
         if width is not None:
             self.width = width
         table = self.table
         header = table.horizontalHeader()
         shown = [c for c in range(header.count()) if not table.isColumnHidden(c)]
         if not shown:
+            return
+        rows = table.model().rowCount() if table.model() is not None else 0
+        if not force and not self._needed(shown, rows):
+            self._scrolling()
             return
         self.fitting = True
         try:
@@ -168,6 +188,8 @@ class Fitter(QObject):
         finally:
             self.fitting = False
         self._remember()
+        if rows:
+            self.fitted = (tuple(self._heading(c) for c in shown), self.available(), rows)
         self._scrolling()
 
     def available(self):
@@ -199,8 +221,7 @@ class Fitter(QObject):
 
     def _header_menu(self, pos):
         menu = QMenu(self.table)
-        action = menu.addAction("Fit Columns to Window")
-        action.setEnabled(self.user_sized)
+        action = menu.addAction("Fit Columns to Window")  # (to the contents now shown)
         action.triggered.connect(self.reset)
         menu.exec(self.table.horizontalHeader().viewport().mapToGlobal(pos))
 
