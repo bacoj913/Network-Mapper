@@ -626,6 +626,71 @@ class VlanOverlayTest(unittest.TestCase):
 
 
 @unittest.skipUnless(HAVE_QT, "PySide6 not installed")
+class FlashKeepsVlanColorTest(unittest.TestCase):
+    """A Devices row that flashes (an error) or whose light flashes (a warning) keeps its VLAN
+    Label cell's color."""
+
+    def test_vlan_color(self):
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PySide6.QtCore import QSettings
+        from PySide6.QtGui import QStandardItem
+        from PySide6.QtWidgets import QApplication
+        from dante_mapper.gui import theme, window
+        from dante_mapper.gui.switches import paint_vlan
+        QApplication.instance() or QApplication([])
+        QSettings.setDefaultFormat(QSettings.IniFormat)
+        with tempfile.TemporaryDirectory() as tmp:
+            QSettings.setPath(QSettings.IniFormat, QSettings.UserScope, tmp)
+            win = window.MainWindow({"demo": True})
+            win.blinking_rows, rows = [], []
+            for severity in ("error", "warning"):
+                row = [QStandardItem(x) for x in ("NAME", "1 problem", "Dante")]
+                paint_vlan(row[2], "#2563eb")
+                rows.append(row)
+                win.blinking_rows.append((row, theme.STATUS[severity]))
+            for on in (True, False, True):
+                win._blink_rows(on)
+                for row in rows:
+                    self.assertEqual(row[2].background().color().name(), "#2563eb")
+            self.assertGreater(rows[0][0].background().color().alpha(), 0)  # (error: flashes)
+            win.close()
+
+
+@unittest.skipUnless(HAVE_QT, "PySide6 not installed")
+class EditCopyTest(unittest.TestCase):
+    """Edit → Copy (⌘C; on a Mac the menu acts before the widget): the text selected in the
+    widget with focus, not the selected device."""
+
+    def test_copy(self):
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from unittest import mock
+        from PySide6.QtCore import QSettings, Qt
+        from PySide6.QtWidgets import QApplication, QLabel, QSpinBox
+        from dante_mapper.gui import window
+        app = QApplication.instance() or QApplication([])
+        QSettings.setDefaultFormat(QSettings.IniFormat)
+        with tempfile.TemporaryDirectory() as tmp:
+            QSettings.setPath(QSettings.IniFormat, QSettings.UserScope, tmp)
+            win = window.MainWindow({"demo": True})
+            win.set_model(topology.build(demo.raw()))
+            win.select("device", win.model["devices"][0]["id"])
+            label = QLabel("Not read: /api/1/devices/1/liveStatus: refused")
+            label.setTextInteractionFlags(Qt.TextSelectableByMouse)
+            label.setSelection(0, 8)
+            with mock.patch.object(QApplication, "focusWidget", return_value=label):
+                win._edit("copy")
+            self.assertEqual(app.clipboard().text(), "Not read")
+            box = QSpinBox()
+            box.setRange(1, 65535)
+            box.setValue(8000)
+            box.lineEdit().selectAll()
+            with mock.patch.object(QApplication, "focusWidget", return_value=box):
+                win._edit("copy")
+            self.assertEqual(app.clipboard().text(), "8000")
+            win.close()
+
+
+@unittest.skipUnless(HAVE_QT, "PySide6 not installed")
 class AddLoginTest(unittest.TestCase):
     """Settings → Device Logins → Add Login lists the Clear-Com stations, and a login for one
     is a Clear-Com CCM login."""

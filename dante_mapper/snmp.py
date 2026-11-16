@@ -8,6 +8,7 @@ From a managed switch it reads:
     BRIDGE-MIB   dot1dBaseBridgeAddress, dot1dBasePortIfIndex, dot1dTpFdbPort
     Q-BRIDGE-MIB dot1qTpFdbPort (MAC table per VLAN)
     LLDP-MIB     lldpLocPortId/Desc, lldpRemChassisId, lldpRemPortId, lldpRemSysName
+    IP-MIB       ipNetToMediaPhysAddress, ipNetToPhysicalPhysAddress (the ARP table)
 
 The MAC tables show which port each Dante device is behind; LLDP shows which ports connect the
 switches to each other. Together they form the physical tree.
@@ -59,6 +60,11 @@ BRIDGE_NUM_PORTS = "1.3.6.1.2.1.17.1.2.0"  # dot1dBaseNumPorts: nonzero on a swi
 BASE_PORT_IFINDEX = "1.3.6.1.2.1.17.1.4.1.2"
 DOT1D_FDB_PORT = "1.3.6.1.2.1.17.4.3.1.2"
 DOT1Q_FDB_PORT = "1.3.6.1.2.1.17.7.1.2.2.1.2"
+# The ARP table: each address's MAC, for the hosts the switch (or router) has talked to. A
+# router knows every host on the subnets it routes: the addresses of devices that this computer
+# cannot see (another VLAN, across the router).
+IP_NET_TO_MEDIA_PHYS = "1.3.6.1.2.1.4.22.1.2"  # index: ifIndex.a.b.c.d
+IP_NET_TO_PHYSICAL_PHYS = "1.3.6.1.2.1.4.35.1.4"  # index: ifIndex.type.length.address
 LLDP_LOC_CHASSIS_ID = "1.0.8802.1.1.2.1.3.2.0"
 LLDP_LOC_PORT_ID = "1.0.8802.1.1.2.1.3.7.1.3"
 LLDP_LOC_PORT_DESC = "1.0.8802.1.1.2.1.3.7.1.4"
@@ -437,8 +443,8 @@ def read_octets(client):
 def read_switch(client, log=None):
     """Read one switch.
 
-    Returns a dict: name, descr, mac, ports {ifIndex: {...}}, fdb {mac: ifIndex}, and
-    lldp [{local_if, chassis, port, sys_name, addresses}].
+    Returns a dict: name, descr, mac, ports {ifIndex: {...}}, fdb {mac: ifIndex}, lldp
+    [{local_if, chassis, port, sys_name, addresses}], and arp {IP: MAC}.
     """
 
     def safe_walk(oid):
@@ -522,5 +528,24 @@ def read_switch(client, log=None):
             "sys_name": _text(rem_name.get(suffix)),
             "addresses": addresses,
         })
+    switch["arp"] = read_arp(safe_walk)
     switchconfig.read(client, switch, bridge_to_if, safe_walk)
     return switch
+
+
+def read_arp(walk):
+    """A switch's or router's ARP table, {IPv4 address: MAC}, from the standard table, or the
+    newer one (IPv4 entries) where the device has only that. `walk(oid)`: a table, or {}."""
+    out = {}
+    for suffix, value in walk(IP_NET_TO_MEDIA_PHYS).items():
+        parts = suffix.split(".")
+        if len(parts) == 5:
+            out[".".join(parts[1:])] = _mac(value)
+    if not out:
+        for suffix, value in walk(IP_NET_TO_PHYSICAL_PHYS).items():
+            parts = suffix.split(".")
+            if len(parts) == 7 and parts[1] == "1" and parts[2] == "4":
+                out[".".join(parts[3:])] = _mac(value)
+    # Not a host: no MAC, all zeros, broadcast or multicast.
+    return {ip: mac for ip, mac in out.items()
+            if mac and mac != "00:00:00:00:00:00" and not int(mac[:2], 16) & 1}

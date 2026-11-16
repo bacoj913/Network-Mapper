@@ -477,6 +477,7 @@ def scan(interface_ip=None, switches=(), duration=4.0, unica_user="powersoft",
     raw["arp"] = {ip: mac for ip, mac in arp_table(chosen, arp_cards).items() if not away(ip)}
     raw["arp_cards"] = {ip: card for ip, card in arp_cards.items() if ip in raw["arp"]}
     netif.remember_cards(raw["arp_cards"])
+    _routed_dante(raw, away, log)
     if prune:
         # Present: whatever answered something itself in this scan (and this computer). The
         # others are pinged, each from its card: an address known only from this computer's
@@ -521,6 +522,46 @@ def scan(interface_ip=None, switches=(), duration=4.0, unica_user="powersoft",
         ip for h in mdns_hosts.values() for ip in h["ips"]}))
     raw["finished"] = time.time()
     return raw
+
+
+ROUTED_LIMIT = 512  # addresses asked at most, from the switches' and routers' ARP tables
+
+
+def _routed_dante(raw, away, log, ask=None, workers=32):
+    """Dante devices across a router (or on another VLAN): Dante discovery (mDNS, heartbeats)
+    does not cross a router, but Dante control does. Each address in the switches' and
+    routers' ARP tables (SNMP) that this computer has not otherwise found is asked its Dante
+    name, one small UDP packet; those that answer are read like the others and added to
+    raw["devices"]. `ask(ip)`: its ARC reading (with "arc_name") or None; for tests."""
+    known = set(raw.get("arp") or {}) | {ip for d in raw.get("devices", {}).values()
+                                         for ip in d.get("ips") or []}
+    known |= {s.get("ip") for s in raw.get("switches") or []}
+    remote = sorted({ip for s in raw.get("switches") or [] for ip in (s.get("arp") or {})
+                     if ip not in known and not away(ip)})[:ROUTED_LIMIT]
+    if not remote:
+        return
+
+    def default_ask(ip):
+        client = arc.ArcClient(ip, timeout=0.5, retries=1)
+        try:
+            client.device_name()
+        except (arc.ArcError, OSError):
+            return None  # (not a Dante device, or not reachable)
+        client.timeout, client.retries = 1.0, 2
+        return client.read_all()
+    import concurrent.futures
+    with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
+        answers = dict(zip(remote, pool.map(ask or default_ask, remote)))
+    found = 0
+    for ip, info in answers.items():
+        if info and info.get("arc_name"):
+            raw["devices"]["routed-" + ip] = {"host": ip, "name": None, "ips": [ip],
+                                              "services": {}, "tx_channels": [],
+                                              "arc": info, "routed": True}
+            found += 1
+    if log:
+        log("  Dante devices across a router (from the switches' ARP tables): %d of %d "
+            "addresses" % (found, len(remote)))
 
 
 # --- Building the model ----------------------------------------------------------------
@@ -748,6 +789,10 @@ def build(raw):
     mac_of = dict(arp)
     mac_of.update({i["ip"]: i["mac"].lower() for i in raw.get("interfaces") or []
                    if i.get("ip") and i.get("mac")})
+    # Then the switches' and routers' ARP tables (a device across a router).
+    for sw in raw.get("switches") or []:
+        for ip, mac in (sw.get("arp") or {}).items():
+            mac_of.setdefault(ip, mac)
     devices = []
     by_name = {}
     used_ids = set()
@@ -856,6 +901,12 @@ def build(raw):
     ip_of_mac = {}
     for ip, mac in arp.items():
         ip_of_mac.setdefault(mac, ip)
+    # Then the switches' and routers' ARP tables (SNMP): the addresses of devices this
+    # computer has not talked to (another VLAN, across a router). This computer's own ARP cache
+    # comes first.
+    for sw in raw.get("switches") or []:
+        for ip, mac in sorted((sw.get("arp") or {}).items()):
+            ip_of_mac.setdefault(mac, ip)
 
     # Milan / AVB entities ----------------------------------------------------------------
     by_entity = {}
