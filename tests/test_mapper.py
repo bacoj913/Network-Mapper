@@ -185,7 +185,7 @@ class ArcTest(unittest.TestCase):
         self.assertEqual(channels[0]["transport"], "unicast")
         self.assertTrue(channels[1]["self"])
         self.assertIsNone(channels[2]["tx_channel"])
-        self.assertEqual(channels[3]["severity"], "error")
+        self.assertEqual(channels[3]["severity"], "warning")  # (unresolved: a warning)
 
     def test_wrong_opcode_is_rejected(self):
         """A reply to a different request is refused."""
@@ -1715,8 +1715,7 @@ class ExportsTest(unittest.TestCase):
                                        "Transmit Channel"])
         by = {(r[0], r[1]): r for r in rows}
         self.assertEqual(by[("AMP-FILL", "In 1")][2:7],
-                         ["FOH-CONSOLE", "FILL", "Dante", "Unresolved: transmitter not found",
-                          "error"])
+                         ["FOH-CONSOLE", "FILL", "Dante", "Receiver out of flows", "error"])
         self.assertEqual(by[("AMP-FILL", "In 3")][2:6], ["", "", "Dante", "Not subscribed"])
         self.assertEqual(by[("LA12X-SIDEFILL", "Stream in 0")][2:5],
                          ["AVB-STAGEBOX", "Stream out 0", "Milan / AVB"])
