@@ -1339,12 +1339,20 @@ def build(raw):
             device["clock"] = {"role": "follower", "version": info["version"],
                                "domain": info["domain"]}
     # Two leaders in one domain is a problem; a boundary clock leads its own segment, so it
-    # does not count.
+    # does not count. Nor does a clock that passes on another's time: it names that clock as
+    # its grandmaster, so senders that name the same grandmaster are one clock.
     domains = {}
     for leader in leaders:
         if not leader.get("boundary"):
             domains.setdefault((leader["version"], leader["domain"]), []).append(leader)
     for (version, domain), group in domains.items():
+        clocks = {}
+        for leader in group:
+            gm = leader.get("grandmaster_identity") or leader.get("grandmaster") or \
+                leader.get("mac")
+            if gm not in clocks or leader.get("mac") == leader.get("grandmaster"):
+                clocks[gm] = leader  # (the grandmaster itself, where it is heard)
+        group = list(clocks.values())
         if len(group) > 1:
             names = [by_id_name(devices, leader.get("device")) or leader.get("mac") or "?"
                      for leader in group]

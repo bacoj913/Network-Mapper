@@ -507,6 +507,26 @@ class SwitchArpTest(unittest.TestCase):
         self.assertEqual(after["ips"], ["10.249.91.42"])
 
 
+class ClockLeadersTest(unittest.TestCase):
+    """Two leaders in one PTP domain is an error, unless they pass on the same grandmaster's
+    time (a clock that relays another's time names it as its grandmaster)."""
+
+    def leaders_issue(self, second_gm):
+        raw = demo.raw()
+        first = raw["clock"]["leaders"][0]
+        raw["clock"]["leaders"] = [first, dict(
+            first, mac="00:1d:c1:99:00:99", ip="192.168.10.99", grandmaster=second_gm,
+            grandmaster_identity=None, boundary=False)]
+        return [i for i in topology.build(raw)["issues"] if "clock leaders in" in i["text"]]
+
+    def test_same_grandmaster(self):
+        first = demo.raw()["clock"]["leaders"][0]
+        self.assertEqual(self.leaders_issue(first.get("grandmaster") or first["mac"]), [])
+
+    def test_two_grandmasters(self):
+        self.assertEqual(len(self.leaders_issue("00:1d:c1:99:00:99")), 1)
+
+
 class MacSuffixTest(unittest.TestCase):
     """A device named with the end of its MAC ("Riedel-NSA-002A-14-4A-13", found over mDNS at
     a link-local address, no MAC) and the unnamed device with that MAC on a switch port: one
@@ -927,7 +947,8 @@ class TopologyTest(unittest.TestCase):
         """Two clock leaders on one domain is an error."""
         raw = demo.raw()
         raw["clock"]["leaders"].append(dict(raw["clock"]["leaders"][0], mac="00:1d:c1:20:00:20",
-                                            ip="192.168.10.20"))
+                                            ip="192.168.10.20", grandmaster="00:1d:c1:20:00:20",
+                                            grandmaster_identity=None))
         model = topology.build(raw)
         self.assertTrue(any("2 clock leaders" in i["text"] for i in model["issues"]))
 
