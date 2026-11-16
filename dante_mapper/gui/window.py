@@ -2114,6 +2114,21 @@ class MainWindow(QMainWindow):
     def _fill_devices(self):
         """Fill the Devices table from the map: a row per device shown, its problems in the
         Status column, the rows with errors flashing."""
+        # Nothing new for the table (a live update that changed something else): it is not
+        # touched, so it does not move while it is read.
+        try:
+            key = json.dumps([self.model.get("devices"), self.model.get("issues"),
+                              [(s["id"], s["name"]) for s in self.model["switches"]],
+                              self.vlan_info(), self.group, sorted(self._group_now),
+                              self.view_mode, self.act_audio.isChecked(),
+                              self.act_unresolved.isChecked(), self.act_use_profile.isChecked(),
+                              self.prefs, id(self.colors)],
+                             sort_keys=True, default=str)
+        except (TypeError, ValueError):
+            key = None
+        if key is not None and key == getattr(self, "devices_key", None):
+            return
+        self.devices_key = key
         m = self.devices_model
         empty_model(m)
         redundant = topology.has_secondary(self.model)

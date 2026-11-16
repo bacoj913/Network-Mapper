@@ -16,7 +16,8 @@ Read-only, like the rest of the app: it shows what each device reported."""
 
 import re
 
-from PySide6.QtCore import QEvent, QPoint, QRectF, QSize, QSortFilterProxyModel, Qt, Signal
+from PySide6.QtCore import (QEvent, QPoint, QRectF, QSize, QSortFilterProxyModel, Qt, QTimer,
+                            Signal)
 from PySide6.QtGui import (QColor, QFont, QFontMetrics, QPainter, QPainterPath, QPen,
                            QStandardItem, QStandardItemModel)
 from PySide6.QtWidgets import (QAbstractItemView, QAbstractScrollArea, QComboBox, QFrame,
@@ -292,6 +293,7 @@ class SwitchesPage(QWidget):
         proxy.setSourceModel(self.ports_model)
         self.ports_table = table_factory(proxy)
         self.ports_table.doubleClicked.connect(self._port_double_clicked)
+        self.ports_table.clicked.connect(self._port_clicked)
         self.ports_table.setContextMenuPolicy(Qt.CustomContextMenu)
         self.ports_table.customContextMenuRequested.connect(self._port_menu)
         self.vlans_model = QStandardItemModel()
@@ -482,7 +484,29 @@ class SwitchesPage(QWidget):
                     None)
 
     def _picked(self, *_args):
-        """Fill every section for the selected switch."""
+        """Fill every section for the selected switch (or device). The same one again with
+        nothing new (a live update): nothing is touched. The same one changed: filled again,
+        the selected port and the page's scroll position kept."""
+        item_id = self.picker.currentData()
+        what = _shown_key(self.model, item_id, self.colors)
+        if item_id is not None and what == getattr(self, "shown_key", None):
+            return
+        same = item_id == getattr(self, "shown_id", None)
+        self.shown_id, self.shown_key = item_id, what
+        bar = self.scroll.verticalScrollBar()
+        self.scroll_wanted = bar.value() if same else 0
+        self._fill_picked()
+        if same:
+            # (after the page's new height is laid out: the tables were emptied and filled)
+            self.scroll.widget().adjustSize()
+            bar.setValue(min(self.scroll_wanted, bar.maximum()))
+            if bar.value() != self.scroll_wanted:
+                QTimer.singleShot(0, self._scroll_back)
+
+    def _scroll_back(self):
+        self.scroll.verticalScrollBar().setValue(self.scroll_wanted)
+
+    def _fill_picked(self):
         sw = self.current()
         # Emptying a model also removes its headers, so they (and their tooltips) are restored.
         for model, columns, tips in ((self.ports_model, PORT_COLUMNS, PORT_TIPS),
@@ -520,9 +544,10 @@ class SwitchesPage(QWidget):
                     table.fitter.user_sized = False
                     table.fitter.fitted = None  # (fitted again, to this switch)
         self._fit()
-        # The same switch again (a new scan): the selected port stays selected.
+        # The same switch again (a new scan, a live update): the selected port stays selected,
+        # and the page stays where it was scrolled to.
         if self.picked_port and self.picked_port[0] == sw["id"]:
-            self.select_port(self.picked_port[1])
+            self.select_port(self.picked_port[1], scroll=False)
         else:
             self.picked_port = None
 
@@ -625,23 +650,31 @@ class SwitchesPage(QWidget):
         self.fitted_section = key
         _fit(self.device_table, self.device_page.width() or self.width())
 
-    def select_port(self, index):
-        """Select a port (from the front panel, or with Show Switch Port): select its row,
-        scroll it into view, and highlight the port on the front panel."""
+    def select_port(self, index, scroll=True):
+        """Select a port (from the front panel, the list, or with Show Switch Port): select its
+        row, scroll it into view (unless `scroll` is False: an update keeping the selection),
+        and highlight the port on the front panel."""
         index = str(index)
         sw = self.current()
         self.picked_port = (sw["id"], index) if sw else None
-        if self.section != "Ports":
+        if scroll and self.section != "Ports":
             self.show_section("Ports")
         model = self.ports_table.model()
         for row in range(model.rowCount()):
             if str(model.index(row, 0).data(PORT_ROLE)) == index:
                 self.ports_table.selectRow(row)
-                rect = self.ports_table.visualRect(model.index(row, 0))
-                spot = self.ports_table.mapTo(self.scroll.widget(), rect.center())
-                self.scroll.ensureVisible(spot.x(), spot.y(), 0, 80)
+                if scroll:
+                    rect = self.ports_table.visualRect(model.index(row, 0))
+                    spot = self.ports_table.mapTo(self.scroll.widget(), rect.center())
+                    self.scroll.ensureVisible(spot.x(), spot.y(), 0, 80)
                 break
         self.faceplate.select(index)
+
+    def _port_clicked(self, index):
+        """A port picked in the list: kept across updates, and shown on the front panel."""
+        port = index.sibling(index.row(), 0).data(PORT_ROLE)
+        if port is not None:
+            self.select_port(port, scroll=False)
 
     def _summary(self, sw):
         """The summary line above the switch's tables (rich text, in the secondary color)."""
@@ -1431,6 +1464,22 @@ def config_devices(model):
     out += [(d, "Dante") for d in sorted(devices, key=lambda d: L.natural_key(d["name"]))
             if d.get("dante") and d["id"] not in seen and not d.get("virtual")]
     return out
+
+
+def _shown_key(model, item_id, colors):
+    """What the Config page shows for a switch or device, as text: the same text, nothing to
+    fill again."""
+    if not model or item_id is None:
+        return None
+    import json
+    item = next((s for s in model.get("switches") or [] if s["id"] == item_id), None) or \
+        next((d for d in model.get("devices") or [] if d["id"] == item_id), None)
+    issues = [i for i in model.get("issues") or []
+              if item_id in (i.get("device"), i.get("switch"))]
+    try:
+        return json.dumps([item, issues, id(colors)], sort_keys=True, default=str)
+    except (TypeError, ValueError):
+        return None
 
 
 class _ScrollRow(QScrollArea):
