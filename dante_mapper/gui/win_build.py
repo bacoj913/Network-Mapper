@@ -332,7 +332,7 @@ class BuildMixin:
         self.act_pa = a("PA View", lambda on: self.set_view("pa" if on else "audio"),
                         "Ctrl+Shift+P", checkable=True,
                         checked=self.settings.value("pa_view", False, type=bool))
-        # The view: Audio View (the ordinary map), PA View or Comms View (intercom devices).
+        # The view: Network View (the ordinary map), PA View or Comms View (intercom devices).
         self.view_mode = self.settings.value("view_mode", "") or \
             ("pa" if self.act_pa.isChecked() else "audio")
         if self.view_mode not in VIEWS:
@@ -588,9 +588,9 @@ class BuildMixin:
         m.addAction(self.act_audio)  # (ISP / WAN is in Settings → Map)
         m.addAction(self.act_unresolved)
         m.addAction(self.act_addresses)
-        for act in self.view_actions.values():  # Audio View, PA View, Comms View: one at a time
+        for act in self.view_actions.values():  # Network View, PA View, Comms View: one at a time
             m.addAction(act)
-        self.addAction(self.act_pa)  # (its shortcut switches between PA View and Audio View)
+        self.addAction(self.act_pa)  # (its shortcut switches between PA View and Network View)
         m.addAction(self.act_use_profile)
         overlays = m.addMenu("Map Overlays")
         for act in (self.act_ports, self.act_vlans, self.act_traffic, self.act_load, self.act_ping,

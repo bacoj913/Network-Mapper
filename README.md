@@ -169,7 +169,7 @@ ports 319 and 320) when running from the command line, run as root / administrat
 ### The toolbar
 
 - **On the left** are icon buttons (hover over each to see its name): **Sidebar**,
-  **Settings** and **Rescan**; the **View** pop-up menu (Audio View, PA View, Comms View); then
+  **Settings** and **Rescan**; the **View** pop-up menu (Network View, PA View, Comms View); then
   **Audio Devices Only** and **Flash Front Panel**.
 - **In the center** are the seven pages: Network, Devices, Flows, Connections, Clock, Config
   and Log (⌘1–⌘7 (macOS) / Ctrl+1–Ctrl+7 (Windows)).
@@ -256,10 +256,10 @@ application idle until a card is chosen in the status bar.
 - **Comms View** (the toolbar's View pop-up menu, View menu, ⇧⌘C (macOS) / Ctrl+Shift+C
   (Windows)) shows only the intercom devices: Clear-Com and HME, RTS and Telex, Riedel,
   Green-GO and Pliant (by their maker, model or name; a Bosch device only as an RTS product such as OMNEO, ODIN, ROAMEO
-  or a KP keypanel), with the switches and network equipment they are on. **Audio View** is the
+  or a KP keypanel), with the switches and network equipment they are on. **Network View** is the
   ordinary map.
 - **PA View** (the toolbar's View pop-up menu, View menu, ⇧⌘P (macOS) / Ctrl+Shift+P
-  (Windows): it switches between PA View and Audio View) lays the map out as a
+  (Windows): it switches between PA View and Network View) lays the map out as a
   PA seen from FOH, in the AV industry color code. FOH or the drive rack is at the top, stage
   right on the left and stage left on the right. An amp rack fed across the stage sits beside
   the rack that feeds it. Each switch header shows its cable tape and side tag. The first color

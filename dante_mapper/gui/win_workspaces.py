@@ -128,7 +128,7 @@ class WorkspacesMixin:
         self.settings.setValue("workspace", name)
 
     def set_view(self, key):
-        """Show the map as Audio View (the ordinary map), PA View or Comms View."""
+        """Show the map as Network View (the ordinary map), PA View or Comms View."""
         self.view_mode = key if key in VIEWS else "audio"
         self.settings.setValue("view_mode", self.view_mode)
         self._show_view()
