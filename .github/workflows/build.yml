@@ -1,4 +1,5 @@
-# Builds the apps on real Windows and macOS machines, tests them there, and uploads them.
+# Builds the apps on real Windows, macOS and Linux machines, tests them there, and uploads them
+# with their installers.
 # It runs only when started by hand (Mac build minutes are costly): on the Actions page choose
 # "Build apps" -> "Run workflow", pick the branch, and enter a version to publish a release.
 # Build: Main (the branch picked), Beta (a pull request, by its number) or both in one run.
@@ -91,19 +92,23 @@ jobs:
           - name: Windows x64
             os: windows-latest
             file: NetworkMapper-Windows
-            ext: exe
           - name: macOS Apple Silicon
             os: macos-15
             file: NetworkMapper-macOS-AppleSilicon
-            ext: dmg
           - name: macOS Intel
             os: macos-15-intel
             file: NetworkMapper-macOS-Intel
-            ext: dmg
+          - name: Linux x64
+            os: ubuntu-24.04
+            file: NetworkMapper-Linux-x86_64
         target: ${{ fromJSON(needs.plan.outputs.targets) }}
     env:
-      # The packaged file: e.g. NetworkMapper-Windows.exe, NetworkMapper-Windows-Beta-PR12.exe
-      FILE: ${{ matrix.platform.file }}${{ matrix.target.suffix }}.${{ matrix.platform.ext }}
+      # The packaged files' name, without extension: e.g. NetworkMapper-Windows,
+      # NetworkMapper-Windows-Beta-PR12. Each platform makes two (see Package):
+      #   Windows  NAME-Setup.exe (installer) and NAME.exe (one file, nothing to install)
+      #   macOS    NAME.pkg (installer) and NAME.dmg (drag to Applications)
+      #   Linux    NAME.deb (Debian, Ubuntu) and NAME.AppImage (most distributions)
+      NAME: ${{ matrix.platform.file }}${{ matrix.target.suffix }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -111,6 +116,13 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
+      - name: Qt's system libraries (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q libegl1 libgl1 libxkbcommon0 libxkbcommon-x11-0 \
+            libfontconfig1 libdbus-1-3 libxcb-cursor0 libxcb-icccm4 libxcb-keysyms1 \
+            libxcb-shape0 libxcb-xinerama0 libpcap0.8
       - name: Install PyInstaller and Qt
         run: python -m pip install pyinstaller==6.22.3 pillow -r requirements.txt
       - name: Network cards this machine sees
@@ -126,6 +138,8 @@ jobs:
           # switches, checked (layout, and that text really renders) and pictured. Run from the
           # source code: the apps people download don't contain the self-test.
           mkdir -p shots
+          # (Linux: no display on the runner, the window draws off screen.)
+          if [ "$RUNNER_OS" = Linux ]; then export QT_QPA_PLATFORM=offscreen; fi
           python -m dante_mapper --demo --selftest "$PWD/shots/${{ runner.os }}-${{ runner.arch }}.png" \
             || { cat shots/*-report.txt; exit 1; }
           cat shots/*-report.txt
@@ -173,6 +187,20 @@ jobs:
           if ($p.ExitCode -ne 0) { throw "scan failed: $($p.ExitCode)" }
           python -c "import json; m=json.load(open('scan.json')); print([d['name'] for d in m['devices']]); print(m['issues'])"
 
+      - name: Try the app (Linux)
+        if: runner.os == 'Linux'
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          set -e
+          # Everything the app needs is inside it (Qt, SSH, encryption): nothing to install.
+          dist/NetworkMapper --check-deps deps.txt || { cat deps.txt; exit 1; }
+          cat deps.txt
+          # The built app opens its window (the demo network) and quits on its own.
+          dist/NetworkMapper --demo --quit-after 8
+          dist/NetworkMapper --json scan.json --duration 2
+          python -c "import json; m=json.load(open('scan.json')); print([d['name'] for d in m['devices']]); print(m['issues'])"
+
       - uses: actions/upload-artifact@v6
         with:
           name: screenshots-${{ runner.os }}-${{ runner.arch }}${{ matrix.target.suffix }}
@@ -181,28 +209,77 @@ jobs:
       - name: Package (macOS)
         if: runner.os == 'macOS'
         run: |
-          mkdir dmg
+          set -e
+          mkdir -p out dmg
+          VERSION=$(python -c "from dante_mapper import __version__; print(__version__)")
+          # The installer: puts Network Mapper in Applications.
+          pkgbuild --component "dist/Network Mapper.app" --install-location /Applications \
+            --identifier io.github.bacoj913.networkmapper --version "$VERSION" "out/$NAME.pkg"
+          pkgutil --payload-files "out/$NAME.pkg" | grep -q "Network Mapper.app/Contents/MacOS"
+          # The disk image: drag the app to Applications.
           cp -R "dist/Network Mapper.app" dmg/
           ln -s /Applications dmg/Applications
           # hdiutil sometimes fails with "Resource busy" on the hosted Macs: try again.
           for attempt in 1 2 3 4; do
             hdiutil create -volname "Network Mapper" -srcfolder dmg -ov -format UDZO \
-              "$FILE" && break
+              "out/$NAME.dmg" && break
             [ "$attempt" = 4 ] && exit 1
             sleep $((attempt * 5))
           done
       - name: Package (Windows)
         if: runner.os == 'Windows'
-        run: copy dist\NetworkMapper.exe $env:FILE
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force out | Out-Null
+          $version = python -c "from dante_mapper import __version__; print(__version__)"
+          # The installer (Inno Setup): Program Files, Start menu, desktop shortcut, uninstaller.
+          choco install innosetup -y --no-progress
+          python -c "from PIL import Image; Image.open('packaging/icon.png').save('dist/icon.ico', sizes=[(256, 256), (64, 64), (48, 48), (32, 32), (16, 16)])"
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /Qp "/DAppVersion=$version" "/DOutputName=$env:NAME-Setup" packaging\windows_installer.iss
+          if ($LASTEXITCODE -ne 0) { throw "the installer was not built" }
+          Copy-Item "dist\$env:NAME-Setup.exe" "out\$env:NAME-Setup.exe"
+          # The one-file app: runs without installing.
+          Copy-Item dist\NetworkMapper.exe "out\$env:NAME.exe"
+          # The installer installs a working app (silently), and the uninstaller removes it.
+          $p = Start-Process -FilePath "out\$env:NAME-Setup.exe" -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "the installer failed: $($p.ExitCode)" }
+          $p = Start-Process -FilePath "$env:ProgramFiles\Network Mapper\NetworkMapper.exe" -ArgumentList "--check-deps", "$PWD\deps2.txt" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "the installed app is missing a package" }
+          $p = Start-Process -FilePath "$env:ProgramFiles\Network Mapper\unins000.exe" -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "the uninstaller failed: $($p.ExitCode)" }
+      - name: Package (Linux)
+        if: runner.os == 'Linux'
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          set -e
+          mkdir -p out
+          # The .deb: /opt/network-mapper, the network-mapper command, a menu entry and icon.
+          DEB=$(python packaging/linux_package.py deb build/linux | tail -1)
+          cp "$DEB" "out/$NAME.deb"
+          # It installs a working app, and removes cleanly.
+          sudo apt-get install -y -q "./out/$NAME.deb"
+          network-mapper --check-deps deps2.txt || { cat deps2.txt; exit 1; }
+          network-mapper --demo --quit-after 5
+          sudo apt-get remove -y -q network-mapper
+          # The AppImage: one file that runs on most distributions.
+          python packaging/linux_package.py appdir build/linux
+          curl -sSL -o appimagetool \
+            https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
+          chmod +x appimagetool
+          ARCH=x86_64 ./appimagetool --appimage-extract-and-run build/linux/NetworkMapper.AppDir \
+            "out/$NAME.AppImage"
+          "out/$NAME.AppImage" --appimage-extract-and-run --check-deps deps3.txt \
+            || { cat deps3.txt; exit 1; }
 
       - uses: actions/upload-artifact@v6
         with:
-          name: ${{ env.FILE }}
-          path: ${{ env.FILE }}
+          name: ${{ env.NAME }}
+          path: out/*
           if-no-files-found: error
 
   release:
-    # (Not held back by a failed beta build: it checks that the three apps it needs are here.)
+    # (Not held back by a failed beta build: it checks that all eight files it needs are here.)
     if: ${{ !cancelled() && inputs.release != '' && needs.plan.outputs.main == 'true' }}
     needs: [plan, build]
     runs-on: ubuntu-24.04
@@ -218,7 +295,8 @@ jobs:
         run: |
           rm -f out/*-Beta-PR*
           ls out
-          test "$(ls out | wc -l)" -eq 3 || { echo "::error::A build failed: no release"; exit 1; }
+          # Two files for each of the four platforms (see the build's NAME).
+          test "$(ls out | wc -l)" -eq 8 || { echo "::error::A build failed: no release"; exit 1; }
       - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -245,7 +323,7 @@ jobs:
       - uses: actions/download-artifact@v7
         with:
           path: out
-          pattern: NetworkMapper-*-Beta-PR${{ needs.plan.outputs.pr }}.*
+          pattern: NetworkMapper-*-Beta-PR${{ needs.plan.outputs.pr }}
           merge-multiple: true
       - name: Publish the beta
         env:
@@ -255,7 +333,7 @@ jobs:
         run: |
           TAG="beta-pr-$PR"
           ls out
-          test "$(ls out | wc -l)" -eq 3 || { echo "::error::A beta build failed: no beta"; exit 1; }
+          test "$(ls out | wc -l)" -eq 8 || { echo "::error::A beta build failed: no beta"; exit 1; }
           # A new build of the pull request replaces the previous beta (and its tag moves).
           gh release delete "$TAG" --repo "$GITHUB_REPOSITORY" --cleanup-tag --yes 2>/dev/null || true
           gh release create "$TAG" out/* --repo "$GITHUB_REPOSITORY" --prerelease \

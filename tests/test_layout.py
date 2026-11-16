@@ -626,6 +626,42 @@ class VlanOverlayTest(unittest.TestCase):
 
 
 @unittest.skipUnless(HAVE_QT, "PySide6 not installed")
+class IntercomRolesTest(unittest.TestCase):
+    """Details for an intercom device: who has each role and its keys; the links open the
+    Roles and Role Settings sections in Config."""
+
+    def test_roles_in_details(self):
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PySide6.QtCore import QSettings, Qt
+        from PySide6.QtWidgets import QApplication
+        from dante_mapper.gui import window
+        QApplication.instance() or QApplication([])
+        QSettings.setDefaultFormat(QSettings.IniFormat)
+        with tempfile.TemporaryDirectory() as tmp:
+            QSettings.setPath(QSettings.IniFormat, QSettings.UserScope, tmp)
+            win = window.MainWindow({"demo": "comms"})
+            win.set_model(topology.build(demo.raw_for("comms")))
+            arcadia = next(d for d in win.model["devices"] if d["name"] == "ARCADIA")
+            html = win._device_html(arcadia)
+            self.assertIn("<b>FOH Engineer</b>", html)
+            self.assertIn("HRM-FOH", html)
+            self.assertIn("Key 1: Production<br>Key 2: Video", html)
+            self.assertIn("Not assigned", html)  # (the Spare role)
+            odin = next(d for d in win.model["devices"] if d["name"] == "OMNEO-ODIN")
+            self.assertIn("<h4>Role</h4>Main station", win._device_html(odin))
+            win.show()
+            win._link_clicked("config:Role Settings:%s" % arcadia["id"])
+            QApplication.processEvents()
+            page = win.switches_page
+            self.assertIs(win.tabs.currentWidget(), page)
+            self.assertEqual((page.picker.currentData(), page.other_section),
+                             (arcadia["id"], "Role Settings"))
+            self.assertEqual(page.device_model.headerData(1, Qt.Horizontal), "Setting")
+            self.assertFalse(page.device_table.isSortingEnabled())  # (its own order)
+            win.close()
+
+
+@unittest.skipUnless(HAVE_QT, "PySide6 not installed")
 class TapeDialogTest(unittest.TestCase):
     """Set Cable Tape: both colors and the label in one window."""
 

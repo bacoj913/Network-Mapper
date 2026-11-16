@@ -223,8 +223,12 @@ class MenusMixin:
 
     def _link_clicked(self, link):
         """A link clicked in the Details panel: "rename:<id>" renames a device, "switch:<id>"
-        shows a switch's ports."""
+        shows a switch's ports, "config:<section>:<id>" a device's section in Config."""
         if link.startswith("rename:"):
             self.rename(link[len("rename:"):])
         elif link.startswith("switch:"):
             self.show_switch(link[len("switch:"):])
+        elif link.startswith("config:"):  # "config:<section>:<device id>"
+            section, _, item_id = link[len("config:"):].partition(":")
+            self.switches_page.show_device_section(item_id, section)
+            self.tabs.setCurrentWidget(self.switches_page)

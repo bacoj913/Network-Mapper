@@ -22,7 +22,7 @@ from PySide6.QtGui import (QColor, QFont, QFontMetrics, QPainter, QPainterPath, 
 from PySide6.QtWidgets import (QAbstractItemView, QAbstractScrollArea, QComboBox, QFrame,
                                QHBoxLayout, QLabel, QScrollArea, QVBoxLayout, QWidget)
 
-from .. import colorcode, layout as L, topology
+from .. import colorcode, comms, layout as L, topology
 from . import tablefit, theme
 from .widgets import EmptyState, Segmented, empty_model
 
@@ -453,6 +453,14 @@ class SwitchesPage(QWidget):
         if index >= 0:
             self.picker.setCurrentIndex(index)
 
+    def show_device_section(self, device_id, name):
+        """Select a device and one of its sections ("Roles"): the section is shown when the
+        device is, if the device has it."""
+        self.other_section = name
+        self.show_switch(device_id)
+        if self.picker.currentData() == device_id and name in (self.other_names or []):
+            self._other_section(self.other_names.index(name))
+
     def current(self):
         """The selected switch (its dict from the scan), or None."""
         if not self.model:
@@ -595,7 +603,7 @@ class SwitchesPage(QWidget):
         # The device's own order (a list of settings has no other), until a heading is clicked.
         self.device_table.model().sort(-1)
         self.device_table.horizontalHeader().setSortIndicator(-1, Qt.AscendingOrder)
-        self.device_table.setSortingEnabled(section["columns"] != ["Setting", "Value"])
+        self.device_table.setSortingEnabled(section["columns"][-2:] != ["Setting", "Value"])
         _fit(self.device_table, self.device_page.width() or self.width())
 
     def select_port(self, index):
@@ -1235,6 +1243,18 @@ def _percent(value, low):
     return ("%d%%" % value, "warn" if value < low else None)
 
 
+def _role_settings(roles):
+    """The Role Settings rows: for each role, its keys then its other settings; the role's
+    name on its first row only."""
+    rows = []
+    for r in roles:
+        mine = [["Key %s" % ("" if k.get("key") is None else k["key"]),
+                 comms.key_text(k).partition(": ")[2]] for k in r.get("keys") or []]
+        mine += [[name, value] for name, value in r.get("settings") or []]
+        rows += [[r.get("label") or "" if n == 0 else ""] + row for n, row in enumerate(mine)]
+    return rows
+
+
 def _rate(hz):
     return ("%g kHz" % (hz / 1000)) if hz else ""
 
@@ -1243,7 +1263,6 @@ def device_sections(d, model=None):
     """The Config tab's table sections for an intercom device (d["comms"], see comms.py):
     [{"name", "tip", "columns", "rows", "note"}], each row a list of (text, mark) cells, mark
     None, "warn" or "bad". (A Dante device's settings follow them: DANTE_PAGES.)"""
-    from .. import comms
     info = d.get("comms") or {}
     system = info.get("system")
     sections = []
@@ -1268,6 +1287,12 @@ def device_sections(d, model=None):
                   ", ".join("Key %s" % k for k in b.get("talking") or []) +
                   (" (calling)" if b.get("calling") else ""), b.get("firmware") or ""]
                  for b in packs], note)
+        stations = info.get("stations") or []
+        if stations:
+            section("Stations", "Remote stations, speaker stations and panels, and their roles",
+                    ["Station", "Role", "State", "Model", "Firmware"],
+                    [[e.get("label") or "", e.get("role") or "", _online(e.get("online")),
+                      e.get("type") or "", e.get("firmware") or ""] for e in stations])
         section("Transceivers", "Each transceiver and the beltpacks on it",
                 ["Transceiver", "State", "Beltpacks", "Model", "Firmware"],
                 [[t.get("label") or "", _online(t.get("online")), t.get("beltpacks", ""),
@@ -1279,10 +1304,18 @@ def device_sections(d, model=None):
                   ", ".join(c.get("members") or []), ", ".join(c.get("talking") or []),
                   ("Calling", "warn") if c.get("calling") else ""]
                  for c in info.get("channels") or []])
-        section("Roles", "The roles beltpacks take", ["Role", "Type", "Beltpacks"],
+        roles = info.get("roles") or []
+        section("Roles", "Each role, the beltpacks and stations that have it, and its keys",
+                ["Role", "Type", "Assigned To", "Keys"],
                 [[r.get("label") or "", r.get("type") or "",
-                  ", ".join(b.get("label") or "" for b in packs if b.get("role") ==
-                            r.get("label"))] for r in info.get("roles") or []])
+                  ", ".join(comms.role_holders(info, r.get("label"))),
+                  "; ".join(comms.key_text(k, options=False) for k in r.get("keys") or [])]
+                 for r in roles])
+        section("Role Settings", "Each role's keys and settings, as set in CCM",
+                ["Role", "Setting", "Value"],
+                _role_settings(roles),
+                "" if any(r.get("keys") or r.get("settings") for r in roles) else
+                "No role settings read.")
         section("Ports", "The station's 2-wire, 4-wire, station and program ports",
                 ["Port", "Type", "State", "Channels"],
                 [[p.get("label") or "", p.get("type") or "", _online(p.get("online")),
@@ -1305,8 +1338,10 @@ def device_sections(d, model=None):
         section("Antenna", "Configured on the antenna's web page", ["Setting", "Value"],
                 [["Web Page", web], ["Model", d.get("model") or ""],
                  ["IP Address", ", ".join(d.get("ips") or [])]],
-                "Bolero in standalone mode is configured on each antenna's web page. "
-                "<a href='%s'>Open Web Page</a>" % web if web else "")
+                "Bolero in standalone mode is configured on each antenna's web page: its "
+                "beltpacks, their roles and keys are there, with no interface to read them. "
+                "In integrated mode they are Artist ports (Settings → Beta → RRCS Gateways). "
+                + ("<a href='%s'>Open Web Page</a>" % web if web else ""))
         section("Streams", "AES67 streams the antenna announces (SAP, every 30 s)",
                 ["Stream", "Multicast", "Port", "Rate", "Channels", "PTP Leader", "Domain"],
                 [[s.get("name") or "", s.get("multicast") or "", s.get("port") or "",

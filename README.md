@@ -44,11 +44,17 @@ plan for the Dante ↔ Milan bridge is described in [docs/bridge.md](docs/bridge
 Download the application from the [Releases](../../releases) page, or from the latest run under
 **Actions → Build apps**:
 
-| Computer | File |
-|---|---|
-| Mac with Apple Silicon (M1 and later), macOS 14 or later | `NetworkMapper-macOS-AppleSilicon.dmg` |
-| Mac with an Intel processor, macOS 14 or later | `NetworkMapper-macOS-Intel.dmg` |
-| Windows 10 or 11 (Windows 11 on ARM runs it through x64 emulation) | `NetworkMapper-Windows.exe` |
+| Computer | Installer | Without installing |
+|---|---|---|
+| Mac with Apple Silicon (M1 and later), macOS 14 or later | `NetworkMapper-macOS-AppleSilicon.pkg` | `NetworkMapper-macOS-AppleSilicon.dmg` (drag to Applications) |
+| Mac with an Intel processor, macOS 14 or later | `NetworkMapper-macOS-Intel.pkg` | `NetworkMapper-macOS-Intel.dmg` (drag to Applications) |
+| Windows 10 or 11 (Windows 11 on ARM runs it through x64 emulation) | `NetworkMapper-Windows-Setup.exe` | `NetworkMapper-Windows.exe` |
+| Linux, 64-bit (Ubuntu, Debian) | `NetworkMapper-Linux-x86_64.deb` | `NetworkMapper-Linux-x86_64.AppImage` (most distributions) |
+
+The installers put Network Mapper with the other applications (Applications on a Mac, Program
+Files on Windows, `/opt/network-mapper` on Linux), add it to the Start menu or applications
+menu, and can be removed like any other application: Windows → Settings → Apps; Linux →
+`sudo apt remove network-mapper`; Mac → drag it from Applications to the Trash.
 
 To identify your Mac, choose Apple menu → **About This Mac**. "Chip: Apple M…" indicates Apple
 Silicon.
@@ -509,7 +515,7 @@ only. The intercom demo (`--demo comms`) always shows them.
 
 | System | Read with | Config sections |
 |---|---|---|
-| Clear-Com FreeSpeak II base, HelixNet, LQ, Arcadia | CCM, the station's web page interface (HTTP, port 80) | **Beltpacks** (role, transceiver, battery, time left, link, RSSI, talking), **Transceivers**, **Channels** (members, talking, call), **Roles**, **Ports** (2-wire, 4-wire, station, program, GPI / GPO) |
+| Clear-Com FreeSpeak II base, HelixNet, LQ, Arcadia | CCM, the station's web page interface (HTTP, port 80) | **Beltpacks** (role, transceiver, battery, time left, link, RSSI, talking), **Stations** (remote stations, speaker stations, panels: role, state), **Transceivers**, **Channels** (members, talking, call), **Roles** (the beltpacks and stations that have each role, its keys), **Role Settings** (each key's channels and settings, and the role's other settings), **Ports** (2-wire, 4-wire, station, program, GPI / GPO) |
 | Riedel Artist, and Bolero in integrated mode | RRCS, on the gateways in Settings → Beta → **RRCS Gateways** | **Ports** (panels, beltpacks, 2-wire, 4-wire: address, type, keys, state), **Conferences** |
 | Riedel Bolero, standalone | Bonjour (its web page), SAP (its AES67 streams) | **Antenna** (with a link to its web page), **Streams** |
 | RTS ODIN and other OMNEO devices, any AES70 device | AES70 (OCA), on the port it announces (`_oca._tcp`) | **Device**: manufacturer, model, firmware, serial number, state |
@@ -524,6 +530,13 @@ Notes:
   address set as the script's `remoteIP`. The control port (8000 unless changed in the script)
   is set in Settings → Beta → **Green-GO OSC Port**. Wireless beltpacks and antennas (WBPX,
   WAA) do not run scripts.
+- The Details panel of a CCM station lists its roles, who has each one and its keys, with
+  links to **Roles** and **Role Settings** in Config. An AES70 device shows its own role.
+- Bolero in standalone mode keeps its beltpacks, their roles and keys on each antenna's web
+  page, with no interface to read them. In integrated mode they are Artist ports, read over
+  RRCS.
+- Beltpacks are not on the map: they connect by radio, not to a switch port. Their base
+  station, and the transceivers and antennas on the network, are on the map.
 - Bolero's AES67 streams are announced every 30 seconds: they appear within half a minute of a
   scan. Bolero needs a PTPv2 clock leader; a network with Bolero antennas and none is reported.
 - FreeSpeak II on an Eclipse frame is configured in EHX only, and Pliant CrewCom with CrewWare
@@ -531,8 +544,8 @@ Notes:
 
 Reported in Errors: a beltpack battery under 20%, a beltpack radio link under 30%, a
 transceiver offline, an RRCS gateway not connected to Artist, and a device that could not be
-read. Recorded in the Log between scans: a beltpack or transceiver going offline or coming back,
-a low battery, and a beltpack taking another role.
+read. Recorded in the Log between scans: a beltpack, station or transceiver going offline or
+coming back, a low battery, and a beltpack or station taking another role.
 
 ### Log
 
@@ -1403,11 +1416,15 @@ AVB / Milan devices (raw Ethernet).
 ## Building the apps
 
 GitHub Actions builds the applications (`.github/workflows/build.yml`) on Windows, an Apple
-Silicon Mac and an Intel Mac. On each platform, the workflow:
+Silicon Mac, an Intel Mac and Linux, each with its installer: `-Setup.exe` (Inno Setup,
+`packaging/windows_installer.iss`), `.pkg`, and `.deb` (`packaging/linux_package.py`), beside the
+`.exe`, `.dmg` and AppImage that need no installing. On each platform, the workflow:
 
 - checks the code from the source (see [docs/developing.md](docs/developing.md));
 - builds the application, which excludes the tests, and verifies that it opens;
-- performs a real scan and, on macOS, tests the root helper.
+- performs a real scan and, on macOS, tests the root helper;
+- installs the app with its installer, checks the installed app, and removes it again (Windows
+  and Linux; on macOS it checks the installer holds the app).
 
 The workflow runs only when started manually: on the **Actions** page, choose **Build apps →
 Run workflow**, select the branch, and enter a version to publish a release (or leave it empty
