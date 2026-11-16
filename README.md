@@ -529,6 +529,8 @@ Notes:
 - An Arcadia or FreeSpeak Edge asks for a login. Add it in **Settings → Device Logins**: the
   station's name or IP address, **Clear-Com CCM**, its user and password. Without one, the
   factory login (admin / admin) is tried. A refused login is reported: "login refused".
+- A station that refuses HTTP is read over HTTPS. It presents its own certificate, which
+  cannot be checked: the login is sent encrypted, but to whatever answers at that address.
 - Green-GO answers only with its OSC remote script loaded on the device, and this computer's
   address set as the script's `remoteIP`. The control port (8000 unless changed in the script)
   is set in Settings → Beta → **Green-GO OSC Port**. Wireless beltpacks and antennas (WBPX,

@@ -1,10 +1,11 @@
 """Clear-Com stations configured with the Core Configuration Manager (CCM), the web page
 of a FreeSpeak II base (FSII-BASE-II), and of HelixNet, LQ and Arcadia stations.
 
-The CCM page reads the station over HTTP on port 80, as JSON under /api/1/. A FreeSpeak II
-base asks no login: anyone who can reach it can also change it. An Arcadia or FreeSpeak Edge
-(and newer firmware) asks for one: POST /auth/local/login gives a token (JWT), sent as
-"Authorization: Bearer". This module only reads.
+The CCM page reads the station over HTTP on port 80 (HTTPS on port 443 for a station that
+refuses HTTP), as JSON under /api/1/. A FreeSpeak II base asks no login: anyone who can reach
+it can also change it. An Arcadia or FreeSpeak Edge (and newer firmware) asks for one: POST
+/auth/local/login gives a token (JWT), sent as "Authorization: Bearer". This module only
+reads.
 
     /api/1/devices/<id>/liveStatus          the station: label, firmware, state, uptime
     /api/1/devices/<id>/endpoints           beltpacks, transceivers and stations (remote and
@@ -20,6 +21,7 @@ Not documented by Clear-Com: the paths and fields are those the CCM page itself 
 
 import json
 import re
+import ssl
 import urllib.error
 import urllib.request
 
@@ -32,6 +34,7 @@ INTERFACES = range(5)  # the station's port interfaces (hardware index 0 to 4)
 # none for it.
 DEFAULT_LOGIN = ("admin", "admin")
 _TOKENS = {}  # {ip: the token of the last login}: kept between readings
+_SCHEMES = {}  # {ip: "https"}: the stations that refused HTTP
 
 
 class CcmError(Exception):
@@ -43,21 +46,37 @@ class CcmError(Exception):
         self.status = status
 
 
+def _tls():
+    """For a station's HTTPS: it presents its own certificate, signed by no authority this
+    computer knows, so the certificate cannot be checked (as in a browser, which asks)."""
+    context = ssl.create_default_context()
+    context.check_hostname = False
+    context.verify_mode = ssl.CERT_NONE
+    return context
+
+
 def _request(ip, path, timeout, token=None, body=None):
-    """GET a CCM path (POST `body` as JSON) and parse its JSON; with `token`, logged in."""
+    """GET a CCM path (POST `body` as JSON) and parse its JSON; with `token`, logged in.
+    A station that refuses HTTP (newer firmware: HTTPS only) is asked over HTTPS, and
+    remembered."""
     headers = {"Authorization": "Bearer " + token} if token else {}
     data = None
     if body is not None:
         data = json.dumps(body).encode()
         headers["Content-Type"] = "application/json"
-    req = urllib.request.Request("http://%s%s" % (ip, path), data=data, headers=headers)
+    scheme = _SCHEMES.get(ip, "http")
+    req = urllib.request.Request("%s://%s%s" % (scheme, ip, path), data=data, headers=headers)
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as reply:
+        with urllib.request.urlopen(req, timeout=timeout, context=_tls()) as reply:
             return json.loads(reply.read().decode("utf-8", "replace") or "null")
     except urllib.error.HTTPError as err:
         raise CcmError("%s: %s" % (path, err.reason), err.code) from err
     except (urllib.error.URLError, OSError, ValueError) as err:
-        raise CcmError("%s: %s" % (path, getattr(err, "reason", err))) from err
+        reason = getattr(err, "reason", err)
+        if scheme == "http" and isinstance(reason, ConnectionRefusedError):
+            _SCHEMES[ip] = "https"
+            return _request(ip, path, timeout, token, body)
+        raise CcmError("%s: %s" % (path, reason)) from err
 
 
 def _get(ip, path, timeout, token=None):
