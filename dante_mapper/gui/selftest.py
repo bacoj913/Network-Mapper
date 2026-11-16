@@ -1299,6 +1299,8 @@ def _try_lights(app, win, report):
     fill_row = next(r for r in range(win.devices_model.rowCount())
                     if win.devices_model.item(r, 0).text() == "AMP-FILL")
     tints, table, warn_lights, warn_tints = set(), set(), set(), set()
+    running = beat.timer.isActive()
+    beat.timer.stop()  # (two beats by hand: its own timer would add a third between them)
     for _ in range(2):
         beat._beat()
         app.processEvents()
@@ -1307,6 +1309,8 @@ def _try_lights(app, win, report):
         table.add(win.devices_model.item(fill_row, 4).background().color().alpha())
         warn_lights.add(warn._light().alpha())
         warn_tints.add(warn._flash().alpha())
+    if running:
+        beat.timer.start(600)
     report["light_alphas"] = [sorted(seen), sorted(tints), sorted(warn_lights),
                               sorted(warn_tints)]
     if len(tints) != 2 or len(table) != 2:

@@ -235,8 +235,7 @@ class SwitchesPage(QWidget):
         self.other_names = []
         self.other_section = None
         self.settings_button = QPushButton("Device Settings…")
-        self.settings_button.clicked.connect(
-            lambda: self.settingsRequested.emit(self.picker.currentData() or ""))
+        self.settings_button.clicked.connect(self._settings_clicked)
         top.addWidget(self.settings_button)
         top.addSpacing(10)
         top.addStretch(1)
@@ -479,6 +478,11 @@ class SwitchesPage(QWidget):
             self.select_port(self.picked_port[1])
         else:
             self.picked_port = None
+
+    def _settings_clicked(self):
+        """Device Settings…: for the device selected. (A method, not a lambda holding the page:
+        that crashes Python as it quits.)"""
+        self.settingsRequested.emit(self.picker.currentData() or "")
 
     def _show_device(self, d):
         """Show a device that is not a switch (or hide that part, for None): its sections, the
