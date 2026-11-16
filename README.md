@@ -495,14 +495,15 @@ sample rate, encoding, latency, clock, AES67, channels, addresses and switch por
 
 #### Intercom systems
 
-Network Mapper reads intercom systems after each scan, and the live state of beltpacks and
-gateways every 5 seconds between scans. Everything is read only. Settings → Scan →
-**Intercom** turns it off.
+A beta feature: turn it on in **Settings → Beta → Intercom Systems → Read intercom systems**
+(with **Enable beta features** on). Network Mapper then reads intercom systems after each scan,
+and the live state of beltpacks and gateways every 5 seconds between scans. Everything is read
+only. The intercom demo (`--demo comms`) always shows them.
 
 | System | Read with | Config sections |
 |---|---|---|
 | Clear-Com FreeSpeak II base, HelixNet, LQ, Arcadia | CCM, the station's web page interface (HTTP, port 80) | **Beltpacks** (role, transceiver, battery, time left, link, RSSI, talking), **Transceivers**, **Channels** (members, talking, call), **Roles**, **Ports** (2-wire, 4-wire, station, program, GPI / GPO) |
-| Riedel Artist, and Bolero in integrated mode | RRCS, on the gateways in Settings → Scan → **RRCS Gateways** | **Ports** (panels, beltpacks, 2-wire, 4-wire: address, type, keys, state), **Conferences** |
+| Riedel Artist, and Bolero in integrated mode | RRCS, on the gateways in Settings → Beta → **RRCS Gateways** | **Ports** (panels, beltpacks, 2-wire, 4-wire: address, type, keys, state), **Conferences** |
 | Riedel Bolero, standalone | Bonjour (its web page), SAP (its AES67 streams) | **Antenna** (with a link to its web page), **Streams** |
 | RTS ODIN and other OMNEO devices, any AES70 device | AES70 (OCA), on the port it announces (`_oca._tcp`) | **Device**: manufacturer, model, firmware, serial number, state |
 | Green-GO (MCX, BPX, Q4WR, SI, …) | OSC, through Green-GO's OSC remote script | **Channels** 1 to 6 (talk, call, cue, listen, level), **Levels** |
@@ -514,7 +515,7 @@ Notes:
   station on the production network, away from guest networks.
 - Green-GO answers only with its OSC remote script loaded on the device, and this computer's
   address set as the script's `remoteIP`. The control port (8000 unless changed in the script)
-  is set in Settings → Scan → **Green-GO OSC Port**. Wireless beltpacks and antennas (WBPX,
+  is set in Settings → Beta → **Green-GO OSC Port**. Wireless beltpacks and antennas (WBPX,
   WAA) do not run scripts.
 - Bolero's AES67 streams are announced every 30 seconds: they appear within half a minute of a
   scan. Bolero needs a PTPv2 clock leader; a network with Bolero antennas and none is reported.
@@ -852,6 +853,10 @@ you want. Each feature can be enabled individually:
   - **Write community**: the switches' SNMP write community (the Netgear default is "private").
     Reading a switch never requires it.
   - See [Cable lengths](#cable-lengths) for details.
+- **Intercom systems**: read Clear-Com, Riedel, RTS / OMNEO and Green-GO systems, shown in
+  the Config page (see [Intercom systems](#intercom-systems)). Read only. **RRCS Gateways**:
+  the Riedel Artist gateways to read; **Green-GO OSC Port**: the port of Green-GO's OSC
+  remote script.
 - **Dante ↔ Milan Bridge**: enables **View → Dante ↔ Milan Bridge** (see
   [below](#dante--milan-bridge-beta-groundwork)).
 

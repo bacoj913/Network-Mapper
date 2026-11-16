@@ -367,6 +367,17 @@ class StateTest(unittest.TestCase):
         base = next(d for d in state.model["devices"] if d["name"] == "FS-II-BASE")
         self.assertFalse(base["comms"]["beltpacks"][0]["online"])
 
+    def test_scan_with_comms_off(self):
+        """Intercom systems off (Settings → Beta): a scan shows none, even a demo's."""
+        from dante_mapper import engine
+        for on in (False, True):
+            state = cli.State(engine.args_from({"demo": "comms", "comms": on}))
+            state.say = lambda line: None
+            state._watch = lambda: None
+            state.scan()
+            self.assertEqual(bool(state.model["comms"]), on)
+            self.assertEqual(any("FS-II-BASE:" in i["text"] for i in state.model["issues"]), on)
+
     def test_off(self):
         state = state_for(demo.raw_for("comms"))
         state.args.no_comms = True

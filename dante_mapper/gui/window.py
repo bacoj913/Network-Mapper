@@ -1491,6 +1491,7 @@ class MainWindow(QMainWindow):
             options["cable_test"] = "off"  # it writes to the switches (Settings → Beta)
         # Milan devices' link delay (Beta's cable lengths): never requested with Beta off.
         options["link_delay"] = bool(self.prefs.get("beta"))
+        options["comms"] = self._comms_on(options)
         # Settings → Scan: only a rescan the user asks for removes devices that do not answer.
         options["prune_missing"] = bool(forced and options.get("prune_missing"))
         if not options.get("demo"):
@@ -2829,6 +2830,12 @@ class MainWindow(QMainWindow):
         except OSError as err:
             QMessageBox.warning(self, APP_NAME, "Could not save %s:\n%s" % (path, err))
 
+    def _comms_on(self, options):
+        """Whether intercom systems are read: Settings → Beta → Intercom Systems, with Beta on
+        (and always on the intercom demo, --demo comms, which exists to show them)."""
+        return bool(options.get("demo") == "comms" or
+                    (self.prefs.get("beta") and options.get("comms")))
+
     def show_switch(self, switch_id, port=None):
         """The Config page, on this switch's ports and VLANs (and on one port, selected in
         the table and on the front panel view)."""
@@ -4061,6 +4068,7 @@ class MainWindow(QMainWindow):
         if not self.prefs.get("beta"):
             chosen["cable_test"] = "off"  # it writes to the switches
         chosen["link_delay"] = bool(self.prefs.get("beta"))  # (see rescan)
+        chosen["comms"] = self._comms_on(chosen)
         if all(self.options.get(k) == v for k, v in chosen.items()):
             return  # no scan setting changed: no need to scan again
         self.card_chosen = True  # (Settings → Scan shows the network card)
