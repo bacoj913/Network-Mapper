@@ -255,6 +255,7 @@ class SwitchesPage(QWidget):
         top.addWidget(self.picker, 1)  # (it gives up its width first: the names shorten)
         top.addSpacing(10)
         self.sections = Segmented(SECTIONS)
+        self.sections.set_overflow()  # (those that do not fit: in its » menu)
         self.sections.changed.connect(self.show_section)
         top.addWidget(self.sections)
         # Another device's sections (built for each kind of device), and Device Settings….
@@ -269,12 +270,11 @@ class SwitchesPage(QWidget):
         top.addSpacing(10)
         top.addStretch(1)
         top.setContentsMargins(0, 0, 0, 0)
-        # The row scrolls sideways when the page is narrower than it (a device with many
-        # sections): it never makes the page wider, which would narrow the sidebar and the
-        # Details panel on every page.
+        # The sections that do not fit go into a » menu at the end of their row (a device
+        # with many sections): the row never scrolls, nor makes the page wider.
         row = QWidget()
         row.setLayout(top)
-        self.top_row = _ScrollRow(row)
+        self.top_row = row
         box.addWidget(self.top_row)
         self.summary = QLabel()  # the switch: model, firmware, address, uptime, … (on its own line)
         self.summary.setTextFormat(Qt.RichText)
@@ -401,6 +401,7 @@ class SwitchesPage(QWidget):
         lay.addWidget(self.device_table)
         lay.addStretch(1)
         box.addWidget(self.device_page, 1)
+        self.device_page.installEventFilter(self)  # (refit to its width when it changes)
         # The Device row stays at the top when nothing below it is shown.
         box.addStretch(0)
         self.devices = {}  # id -> the map device of each other device listed
@@ -585,6 +586,7 @@ class SwitchesPage(QWidget):
             key = tuple(names)
             if key not in self.section_controls:
                 control = Segmented(list(zip(names, tips)))
+                control.set_overflow()
                 control.changed.connect(self._other_section)
                 self.top.insertWidget(self.top.indexOf(self.sections_end), control)
                 self.section_controls[key] = control
@@ -989,6 +991,12 @@ class SwitchesPage(QWidget):
         if watched is self.scroll.viewport() and event.type() == QEvent.Resize and self.model \
                 and event.size().width() != event.oldSize().width():
             self._fit()
+        # Another device's table: to the width of its page (the last column fills it), again
+        # whenever that changes, so that it ends at the page's edge.
+        if watched is getattr(self, "device_page", None) and event.type() == QEvent.Resize \
+                and event.size().width() != event.oldSize().width() and \
+                self.device_table.isVisible():
+            _fit(self.device_table, event.size().width())
         return False
 
     def _port_menu(self, pos):

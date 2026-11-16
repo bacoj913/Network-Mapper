@@ -1,9 +1,9 @@
 """Small components shared by the pages: the narrow bar above a page, its segmented control,
 and the empty state a page shows when it has no content."""
 
-from PySide6.QtCore import QEvent, QObject, Qt, QTimer, Signal
-from PySide6.QtWidgets import (QButtonGroup, QHBoxLayout, QLabel, QToolButton, QVBoxLayout,
-                               QWidget)
+from PySide6.QtCore import QEvent, QObject, QSize, Qt, QTimer, Signal
+from PySide6.QtWidgets import (QButtonGroup, QHBoxLayout, QLabel, QMenu, QToolButton,
+                               QVBoxLayout, QWidget)
 
 
 class PageBar(QWidget):
@@ -50,6 +50,106 @@ class Segmented(QWidget):
             row.addWidget(button)
             self.buttons.append(button)
         self.group.idClicked.connect(self.changed)
+        # » : the buttons that do not fit (overflow=True), as a menu, like a Mac toolbar's.
+        self.more = QToolButton()
+        self.more.setText("»")
+        self.more.setToolTip("More")
+        self.more.setCheckable(True)
+        self.more.setFocusPolicy(Qt.NoFocus)
+        self.more.setObjectName("last")
+        self.more.setProperty("segment", True)
+        self.more.setPopupMode(QToolButton.InstantPopup)
+        self.more.setMenu(QMenu(self.more))
+        self.more.menu().aboutToShow.connect(self._fill_more)
+        self.more.hide()
+        row.addWidget(self.more)
+        self.overflow = False
+        self.group.idToggled.connect(lambda *_: self._mark_more())
+        # The chosen button's left edge is the line its neighbor draws (the buttons share
+        # their dividers): drawn in the chosen color, so the chosen button is outlined on
+        # every side.
+        self.group.idToggled.connect(lambda *_: self._mark_neighbor())
+        self._mark_neighbor()
+
+    def _mark_neighbor(self):
+        visible = ([b for b in self.buttons if not b.isHidden()] or self.buttons) + \
+            ([self.more] if not self.more.isHidden() else [])
+        for i, b in enumerate(visible):
+            on = i + 1 < len(visible) and visible[i + 1].isChecked()
+            if bool(b.property("beforeChecked")) != on:
+                b.setProperty("beforeChecked", on)
+                b.style().unpolish(b)
+                b.style().polish(b)
+
+    def set_overflow(self, on=True):
+        """Put the buttons that do not fit into a » menu instead of asking for their width."""
+        self.overflow = on
+        self.updateGeometry()
+
+    def minimumSizeHint(self):
+        if not self.overflow or not self.buttons:
+            return super().minimumSizeHint()
+        return QSize(self.buttons[0].sizeHint().width() + self.more.sizeHint().width() + 3,
+                     super().minimumSizeHint().height())
+
+    def sizeHint(self):
+        if not self.overflow:
+            return super().sizeHint()
+        width = sum(b.sizeHint().width() for b in self.buttons) + 3
+        return QSize(width, super().sizeHint().height())
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if self.overflow:
+            self._fit(event.size().width())
+
+    def _fit(self, width):
+        """Show the buttons that fit in `width`, the others in the » menu."""
+        room = width - 3
+        total = sum(b.sizeHint().width() for b in self.buttons)
+        cut = total > room
+        if cut:
+            room -= self.more.sizeHint().width()
+        used = 0
+        for i, b in enumerate(self.buttons):
+            w = b.sizeHint().width()
+            fits = not cut or used + w <= room or i == 0
+            b.setVisible(fits)
+            used += w if fits else 0
+        self.more.setVisible(cut)
+        last = max((i for i, b in enumerate(self.buttons) if not b.isHidden()), default=0)
+        for i, b in enumerate(self.buttons):
+            name = "first" if i == 0 else "last" if i == last and not cut else "middle"
+            if b.objectName() != name:
+                b.setObjectName(name)
+                b.style().unpolish(b)
+                b.style().polish(b)
+        self._mark_more()
+        self._mark_neighbor()
+
+    def _mark_more(self):
+        """» shows as chosen when the chosen section is in its menu."""
+        chosen = self.group.checkedButton()
+        self.more.setChecked(bool(chosen is not None and chosen.isHidden() and
+                                  not self.more.isHidden()))
+        self._mark_neighbor()
+
+    def _fill_more(self):
+        menu = self.more.menu()
+        menu.clear()
+        for i, b in enumerate(self.buttons):
+            if b.isHidden():
+                act = menu.addAction(b.text(), lambda i=i: self.choose(i))
+                act.setCheckable(True)
+                act.setChecked(b.isChecked())
+                act.setToolTip(b.toolTip())
+        self._mark_more()
+
+    def choose(self, index):
+        """Choose a button (from the » menu): as a click on it."""
+        self.buttons[index].setChecked(True)
+        self.changed.emit(index)
+        self._mark_more()
 
 
 class EmptyState(QWidget):

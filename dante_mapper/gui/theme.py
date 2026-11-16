@@ -290,6 +290,7 @@ QToolButton[segment="true"]#last { border-top-right-radius: 5px;
 QToolButton[segment="true"]:hover { background: %(row_hover)s; }
 QToolButton[segment="true"]:checked { background: %(accent)s; color: %(accent_text)s;
     border-color: %(accent)s; }
+QToolButton[segment="true"][beforeChecked="true"] { border-right-color: %(accent)s; }
 QToolButton[segment="true"]:disabled { color: %(faint)s; background: %(window)s; }
 QListWidget#settingsList { background: %(window)s; border: none;
     border-right: 1px solid %(border)s; padding: 6px 0; outline: none; }
