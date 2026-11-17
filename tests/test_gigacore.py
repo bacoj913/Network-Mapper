@@ -112,7 +112,10 @@ GEN1 = {
         "%d/a/%d/x/x/x/x/%s/x/%s" % (n, 0 if n == 3 else 1, "1Gfdx" if n != 2 else "100hdx",
                                      "Up" if n in (1, 2, 13) else "Down")
         for n in range(1, 15)),
-    "config/groups": "1/x/Dante/1,2,3/x/#ff0000|2/x/Control/4,5/x/#00ff00|0/x/ISL/13,14/x/#0000ff",
+    "config/groups": "0/ISL/ISL/13,14//#999999/0/1/0/0/0/0|"
+                     "1/Management/Management///#325197/0/1/1/1/1/0|"
+                     "2/Normal/Dante/1,2,3//#ff0000/0/1331/1/1/1/0|"
+                     "3/Normal/Control/4,5//#00ff00/0/1341/1/1/1/0",
     "config/poe_config": "1|x|x|1/x/x/2,2/x/x/0",
     "stat/poe_status": "x1/a/b/c/d/PoE turned ON/f/g|2/a/b/c/d/PoE turned OFF/f/g",
     "config/profile_name": "'Show%20A'",
@@ -155,10 +158,12 @@ class Gen1Test(unittest.TestCase):
         self.assertEqual((ports[4]["up"], ports[4]["speed"]), (False, None))
         self.assertFalse(ports[3]["enabled"])
         self.assertEqual((ports[1]["alias"], ports[2]["alias"]), ("Desk", "Amp rack"))
-        self.assertEqual((ports[1]["group"], ports[1]["untagged"]), ("Dante", [1]))
-        self.assertEqual((ports[13]["trunk"], ports[13]["tagged"]), ("ISL", [1, 2]))
-        self.assertEqual(switch["vlans"]["1"]["untagged"], [1, 2, 3])
-        self.assertEqual(switch["vlans"]["2"]["tagged"], [13, 14])
+        # Groups by their VLAN ID (1331), not their number (2).
+        self.assertEqual((ports[1]["group"], ports[1]["untagged"]), ("Dante", [1331]))
+        self.assertEqual((ports[13]["trunk"], ports[13]["tagged"]), ("ISL", [1, 1331, 1341]))
+        self.assertEqual(switch["vlans"]["1331"]["untagged"], [1, 2, 3])
+        self.assertEqual(switch["vlans"]["1341"]["tagged"], [13, 14])
+        self.assertEqual(switch["vlans"]["1"]["name"], "Management")
         self.assertEqual(ports[1]["poe"]["status"], "delivering power")
         self.assertEqual(ports[2]["poe"]["status"], "disabled")
         # Read only: no page that changes a setting.

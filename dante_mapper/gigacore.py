@@ -23,7 +23,9 @@ that change nothing; the GET config/group_port page changes a port's group and i
     config/switchlegend  name, description, serial number, MAC address (comma-separated)
     config/portlegend    the port legends ("/"-separated)
     config/ports         per port ("|"-separated, fields "/"-separated): number, enabled, link
-    config/groups        the groups and the ISL trunk (group 0): id, name, ports, color
+    config/groups        the groups and the ISL trunk (group 0), "/"-separated: number, type
+                         (ISL, Management, Normal), name, member ports, -, color, -, VLAN
+                         ID, then four flags (not yet known)
     config/poe_config    whether the switch has PoE, and each port's PoE mode
     stat/poe_status      each port's PoE state ("PoE turned ON")
     config/profile_name  the active profile
@@ -256,14 +258,20 @@ def parse_gen1(ip, data):
         if gid == 0:  # the ISL trunk: every group, tagged
             isl = [(m, group_name or "ISL") for m in members]
             continue
-        vlans[str(gid)] = {"name": group_name or "Group %d" % gid, "color": color or None,
-                           "untagged": [], "tagged": [], "group_id": gid}
+        # The group's VLAN ID (field 7); the group number when the switch gives none.
+        vid = int(fields[7]) if len(fields) > 7 and fields[7].strip().isdigit() and \
+            int(fields[7]) > 0 else gid
+        if str(vid) in vlans:  # (two groups on one VLAN: kept apart by their number)
+            vid = gid
+        vlans[str(vid)] = {"name": group_name or "Group %d" % gid, "color": color or None,
+                           "untagged": [], "tagged": [], "group_id": gid,
+                           "group_type": fields[1].strip() or None}
         for m in members:
             port = switch["ports"].get(m)
             if port is not None:
-                port.update(group=vlans[str(gid)]["name"], untagged=[gid], tagged=[],
+                port.update(group=vlans[str(vid)]["name"], untagged=[vid], tagged=[],
                             member_type="group", member_id=gid)
-                vlans[str(gid)]["untagged"].append(m)
+                vlans[str(vid)]["untagged"].append(m)
     for m, trunk in isl:
         port = switch["ports"].get(m)
         if port is not None:
