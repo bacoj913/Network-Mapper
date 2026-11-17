@@ -1272,7 +1272,7 @@ def build(raw):
     def gear_device(ip, mac, name, maker=None, model=None):
         """The device at `ip` (or with `mac`), created if the map has none; None for a managed
         switch (read over SNMP, so already on the map as a switch)."""
-        if ip in switch_ips:
+        if ip in switch_ips or (not ip and same_switch_mac(mac, read_macs)):
             return None
         device = by_ip.get(ip) or by_mac.get(mac)
         if device is not None and device["kind"] == "self":
@@ -1651,7 +1651,8 @@ def build(raw):
             # Skip uplinks (those MACs are behind another switch) and multicast MACs.
             if (port in uplinks[sw["id"]] and not toward_blind(sw, port)) or \
                     mac in known_macs or int(mac[:2], 16) & 1 or \
-                    _virtual_port(sw, port) or ip_of_mac.get(mac) in switch_ips:
+                    _virtual_port(sw, port) or ip_of_mac.get(mac) in switch_ips or \
+                    same_switch_mac(mac, read_macs):  # (another of a switch's own MACs)
                 continue  # (a switch's own VLAN interface: the switch itself)
             known_macs.add(mac)
             ip = ip_of_mac.get(mac)
@@ -1804,7 +1805,7 @@ def build(raw):
         if not bridges:
             continue
         mac = _clock_mac(bridges[-1])
-        if mac in managed_macs:
+        if mac in managed_macs or same_switch_mac(mac, managed_macs):
             continue  # read over SNMP: the switch is on the map, the device on its port
         bridge = by_mac.get(mac)
         if bridge is None:

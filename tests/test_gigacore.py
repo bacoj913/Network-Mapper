@@ -175,12 +175,14 @@ class Gen1Test(unittest.TestCase):
                      "duplex": "full", "alias": "", "in_errors": None} for i in range(1, 6)}
         sw = {"ip": "10.0.0.2", "name": "SW-FOH", "descr": "", "mac": "00:00:00:00:30:01",
               "ports": ports, "lldp": [], "read_by": "cli",
-              "fdb": {"00:00:00:00:20:01": 5, "00:00:00:00:40:01": 5,
-                      "00:00:00:00:40:02": 2}}
+              "fdb": {"00:00:00:00:20:01": 5, "00:00:00:00:20:0d": 5,
+                      "00:00:00:00:40:01": 5, "00:00:00:00:40:02": 2}}
         model = topology.build({"devices": {}, "switches": [sw, gc]})
         ids = {s["name"]: s["id"] for s in model["switches"]}
         behind = [d for d in model["devices"] if "00:00:00:00:40:01" in d["macs"]]
         self.assertEqual(behind[0].get("behind_switch"), ids["GC 14R FOH"])
+        # Another of the GigaCore's own MACs (same block) is the GigaCore, not a device.
+        self.assertFalse([d for d in model["devices"] if "00:00:00:00:20:0d" in d["macs"]])
         on_port = [d for d in model["devices"] if "00:00:00:00:40:02" in d["macs"]]
         self.assertEqual(on_port[0]["attachments"][0]["if"], 2)
         out = layout.build(model)
