@@ -92,13 +92,13 @@ class Client:
     def connect(self):
         """Find the scheme the switch answers (HTTP, else HTTPS) and read /api/device.
         Raises GigaCoreError: "login refused" (401, 403), or no API."""
-        last = None
+        errors = []
         for scheme in ("http", "https"):
             try:
                 status, body = self._get("%s://%s/api/device" % (scheme, self.ip), self.headers,
                                          self.timeout)
             except OSError as err:
-                last = str(err)
+                errors.append("%s: %s" % (scheme.upper(), getattr(err, "reason", err)))
                 continue
             if status in (401, 403):
                 self.scheme = scheme
@@ -108,10 +108,11 @@ class Client:
                 try:
                     return json.loads(body.decode("utf-8", "replace"))
                 except ValueError:
-                    last = "not a GigaCore API answer"
+                    errors.append("%s: not a GigaCore API answer" % scheme.upper())
                     continue
-            last = "HTTP %s" % status
-        raise GigaCoreError("%s: no GigaCore API (%s)" % (self.ip, last or "no answer"))
+            errors.append("%s: status %s" % (scheme.upper(), status))
+        raise GigaCoreError("%s: no GigaCore API (%s)" % (self.ip, "; ".join(errors)
+                                                          or "no answer"))
 
     def get(self, path):
         """A path's JSON answer, or None when the switch does not have it."""
