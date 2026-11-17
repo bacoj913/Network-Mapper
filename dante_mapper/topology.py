@@ -1636,12 +1636,21 @@ def build(raw):
             uplinks[sw["id"]][port] = other["id"]
             add_link(sw, port, other, toward_sw(other), "fdb")
 
+    # Switches read without a MAC address table (a GigaCore): what a neighbor learns on its
+    # port facing one is behind it (or beyond it, where the next switch's table places it).
+    blind = {sw["id"]: sw for sw in switches if not sw["_raw"]["fdb"]}
+
+    def toward_blind(sw, port):
+        """The switch without a MAC table that `sw`'s `port` leads to, or None."""
+        return blind.get(uplinks[sw["id"]].get(port))
+
     # MACs that the switches learned on edge ports and that nothing else accounts for.
     known_macs = set(by_mac) | {sw["mac"] for sw in switches if sw["mac"]}
     for sw in switches:
         for mac, port in sorted(sw["_raw"]["fdb"].items()):
             # Skip uplinks (those MACs are behind another switch) and multicast MACs.
-            if port in uplinks[sw["id"]] or mac in known_macs or int(mac[:2], 16) & 1 or \
+            if (port in uplinks[sw["id"]] and not toward_blind(sw, port)) or \
+                    mac in known_macs or int(mac[:2], 16) & 1 or \
                     _virtual_port(sw, port) or ip_of_mac.get(mac) in switch_ips:
                 continue  # (a switch's own VLAN interface: the switch itself)
             known_macs.add(mac)
@@ -1668,6 +1677,14 @@ def build(raw):
                     if port is not None and port not in uplinks[sw["id"]] and \
                             not _virtual_port(sw, port):
                         spots.append((sw, port, mac))
+        if not spots:  # (port unknown: on a switch without a MAC table, by its neighbor's)
+            device.pop("behind_switch", None)
+            for mac in device["macs"]:
+                for sw in switches:
+                    port = sw["_raw"]["fdb"].get(mac)
+                    if port is not None and toward_blind(sw, port) and \
+                            toward_blind(sw, port) is not sw:
+                        device["behind_switch"] = toward_blind(sw, port)["id"]
         seen = set()
         for spot in spots:
             sw, port = spot[0], spot[1]
@@ -1704,8 +1721,8 @@ def build(raw):
                    % (by_id_name(switches, link["a"]["switch"]),
                       by_id_name(switches, link["b"]["switch"]), link["speed"]))
     if switches:
-        unplaced = [d["name"] for d in devices
-                    if not d["attachments"] and d["kind"] not in ("other", "self")]
+        unplaced = [d["name"] for d in devices if not d["attachments"] and
+                    not d.get("behind_switch") and d["kind"] not in ("other", "self")]
         if unplaced:
             _issue(issues, "info", "Not on any switch port: %s (behind an unmanaged switch, or "
                                    "MAC unknown)" % few(unplaced))

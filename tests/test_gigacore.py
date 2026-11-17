@@ -167,6 +167,25 @@ class Gen1Test(unittest.TestCase):
                                     [dict(switch, login=None)]))
         self.assertIn("GC 14R FOH", [s["name"] for s in model["switches"]])
 
+    def test_devices_behind_it(self):
+        """A GigaCore has no MAC table: what its neighbor learns on the port facing it is
+        placed under the GigaCore (port unknown), not dropped."""
+        gc = gigacore.parse_gen1("10.0.0.8", GEN1)
+        ports = {i: {"name": "Port %d" % i, "ifname": "0/%d" % i, "up": True, "speed": 1000,
+                     "duplex": "full", "alias": "", "in_errors": None} for i in range(1, 6)}
+        sw = {"ip": "10.0.0.2", "name": "SW-FOH", "descr": "", "mac": "00:00:00:00:30:01",
+              "ports": ports, "lldp": [], "read_by": "cli",
+              "fdb": {"00:00:00:00:20:01": 5, "00:00:00:00:40:01": 5,
+                      "00:00:00:00:40:02": 2}}
+        model = topology.build({"devices": {}, "switches": [sw, gc]})
+        ids = {s["name"]: s["id"] for s in model["switches"]}
+        behind = [d for d in model["devices"] if "00:00:00:00:40:01" in d["macs"]]
+        self.assertEqual(behind[0].get("behind_switch"), ids["GC 14R FOH"])
+        on_port = [d for d in model["devices"] if "00:00:00:00:40:02" in d["macs"]]
+        self.assertEqual(on_port[0]["attachments"][0]["if"], 2)
+        out = layout.build(model)
+        self.assertTrue(out)
+
     def test_refused(self):
         with self.assertRaises(gigacore.GigaCoreError) as caught:
             gigacore.read("10.0.0.8", [("admin", "wrong")], get=gen1_stand_in("secret"))

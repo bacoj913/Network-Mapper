@@ -326,6 +326,9 @@ def build(model, show_other=True, aspect=TARGET_ASPECT, moved=None, pa=False, ta
             behind.devices.append((d, None))
         elif a:
             by_id[a["switch"]].devices.append((d, str(a["if"])))
+        elif by_id.get(d.get("behind_switch")) is not None:
+            # On a switch read without a MAC table (a GigaCore): port unknown.
+            by_id[d["behind_switch"]].devices.append((d, None))
         elif by_id.get(d.get("behind")) is not None and by_id[d["behind"]].gear is not None:
             # Port unknown, but known to be behind a network device (an AVB switch on its
             # clock's path, the switch this computer receives over LLDP): place it there.
