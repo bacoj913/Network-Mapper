@@ -96,6 +96,20 @@ class OpenProfileTest(unittest.TestCase):
             win = window.MainWindow({"demo": True})
             win.import_profile_file(path)
             self.assertTrue(win.company_data)
+            # macOS's "open this file" event: a folder (a debugger's, from the command line)
+            # is not imported; a profile is.
+            from unittest import mock
+            from PySide6.QtCore import QEvent
+            from PySide6.QtGui import QFileOpenEvent
+            opener = window._FileOpener(win)
+            with mock.patch.object(win, "import_profile_file") as imported:
+                opener.eventFilter(None, QFileOpenEvent(tmp))
+                QApplication.processEvents()
+                imported.assert_not_called()
+                opener.eventFilter(None, QFileOpenEvent(path))
+                QApplication.processEvents()
+                imported.assert_called_once_with(path)
+            self.assertEqual(QFileOpenEvent(path).type(), QEvent.FileOpen)
             win.close()
 
 

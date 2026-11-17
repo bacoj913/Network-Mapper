@@ -5513,7 +5513,11 @@ class _FileOpener(QObject):
 
     def eventFilter(self, watched, event):
         if event.type() == QEvent.FileOpen and event.file():
-            QTimer.singleShot(0, lambda path=event.file(): self.window.import_profile_file(path))
+            from .. import cli
+            # (macOS also passes what is on the command line this way, a debugger's own
+            # folder for one: only company profiles are imported.)
+            for path in cli.profile_files([event.file()]):
+                QTimer.singleShot(0, lambda path=path: self.window.import_profile_file(path))
             return True
         return False
 
