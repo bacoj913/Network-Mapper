@@ -23,4 +23,4 @@ fi
 [ -x .venv/bin/python ] || "$PY" -m venv .venv
 echo "Using $(.venv/bin/python --version)"
 .venv/bin/python -m pip install --upgrade pip
-.venv/bin/python -m pip install -r requirements.txt
+.venv/bin/python -m pip install --only-binary=cryptography,bcrypt,pynacl -r requirements.txt

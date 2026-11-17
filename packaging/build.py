@@ -62,7 +62,9 @@ def main():
     if not os.path.exists(python):
         run(sys.executable, "-m", "venv", VENV)
     run(python, "-m", "pip", "install", "--upgrade", "pip")
-    run(python, "-m", "pip", "install", PYINSTALLER, "pillow", "-r", "requirements.txt")
+    # The encryption packages only ready-made (as the GitHub build): see build.yml.
+    run(python, "-m", "pip", "install", "--only-binary=cryptography,bcrypt,pynacl",
+        PYINSTALLER, "pillow", "-r", "requirements.txt")
 
     if not args.skip_tests:
         step("Unit tests")
