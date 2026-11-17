@@ -351,6 +351,30 @@ def source_for(target):
     return on[0].ip if on else None
 
 
+def link_local_sources(target):
+    """For a link-local `target` (169.254), every card with a link-local address, as
+    [(this computer's address on it, card name)], the card it answered on last first: each
+    is the same network to the routing table, but a different cable. [] for any other
+    address."""
+    try:
+        addr = ipaddress.ip_address(target)
+    except ValueError:
+        return []
+    if not addr.is_link_local:
+        return []
+    source_for(target)  # (the cards, read at most every 10 s)
+    on = [i for i in _source_cache["cards"] if addr in i.network]
+    on.sort(key=lambda i: (i.name != _arp_cards.get(target), i.wifi,
+                           getattr(i, "virtual", False)))
+    return [(i.ip, i.name) for i in on]
+
+
+def remember_card(target, card):
+    """`target` answered on `card`: requests to it go from that card first."""
+    if target and card:
+        _arp_cards[target] = card
+
+
 def source_address(target):
     """(this computer's address on `target`'s card, 0): for a TCP connection
     (socket.create_connection, http.client) to leave through that card, whatever the routing

@@ -219,6 +219,48 @@ class SweepCardsTest(unittest.TestCase):
         self.assertEqual(sent, {"169.254.16.5": ["169.254.3.10"],
                                 "10.100.0.50": ["10.100.0.2"]})
 
+    def test_link_local_from_every_card(self):
+        """A link-local device is pinged from every card with a link-local address (one
+        network to the routing table, but different cables): a 4th card must not make it
+        look offline."""
+        from dante_mapper import icmp
+
+        class Fake:
+            made = []
+
+            def __init__(self):
+                self.bound, self.sent = None, []
+                Fake.made.append(self)
+
+            def bind(self, address):
+                self.bound = address[0]
+
+            def setsockopt(self, *args):
+                pass
+
+            def sendto(self, packet, address):
+                self.sent.append(address[0])
+
+            def fileno(self):
+                return -1
+
+            def close(self):
+                pass
+        old = icmp.open_socket
+        icmp.open_socket = Fake
+        try:
+            sweeper = icmp.Sweeper(
+                source_for=lambda ip: "169.254.16.5",
+                link_local_sources=lambda ip: [("169.254.16.5", "en17"),
+                                               ("169.254.40.9", "en20")]
+                if ip.startswith("169.254.") else [])
+            sweeper.sweep(["169.254.20.74", "10.100.0.2"], timeout=0)
+        finally:
+            icmp.open_socket = old
+        sent = {f.bound: f.sent for f in Fake.made if f.sent}
+        self.assertEqual(sent, {"169.254.16.5": ["169.254.20.74", "10.100.0.2"],
+                                "169.254.40.9": ["169.254.20.74"]})
+
 
 class AvbTest(unittest.TestCase):
     """ADP and ACMP, as packets off the wire, through Monitor.handle_avb."""

@@ -12,6 +12,7 @@ import os
 import select
 import socket
 import struct
+import sys
 import time
 
 ECHO_REQUEST = 8
@@ -61,31 +62,44 @@ class Sweeper:
     per card, bound to that card's address: macOS otherwise sends every 169.254 ping out of
     one card, often not the device's, and it would never answer)."""
 
-    def __init__(self, source_for=None):
+    def __init__(self, source_for=None, link_local_sources=None, remember=None):
         """No socket yet; one is opened per card on the first sweep. `source_for(ip)`: this
-        computer's address on `ip`'s card (netif.source_for), or None."""
+        computer's address on `ip`'s card (netif.source_for), or None. A link-local address
+        (169.254) is pinged from every card with one (`link_local_sources(ip)`: [(address,
+        card)]), each socket held to its card: they are one network to the routing table but
+        different cables. The card that answers is remembered (`remember(ip, card)`)."""
         self.sock = None  # (the socket for addresses with no particular card)
         self.socks = {}  # this computer's address -> its socket
         self.tried = False
         self.seq = 0
         self.ident = os.getpid()
-        if source_for is None:
-            from .netif import source_for
-        self.source_for = source_for
+        from . import netif
+        self.source_for = source_for or netif.source_for
+        self.link_local_sources = link_local_sources or (
+            netif.link_local_sources if source_for is None else (lambda ip: []))
+        self.remember = remember or (netif.remember_card if source_for is None else
+                                     (lambda ip, card: None))
+        self.card_of = {}  # socket -> its card's name
 
-    def _socket(self, source):
-        """The socket for pings from `source` (None: any card), opened once."""
+    def _socket(self, source, card=None):
+        """The socket for pings from `source` (None: any card), held to `card` when given
+        (macOS: IP_BOUND_IF), opened once."""
         if source is None:
             return self.sock
         if source not in self.socks:
             sock = open_socket()
             if sock is not None:
                 try:
+                    if card and sys.platform == "darwin":
+                        sock.setsockopt(socket.IPPROTO_IP, 25,  # IP_BOUND_IF
+                                        socket.if_nametoindex(card))
                     sock.bind((source, 0))
                 except OSError:
                     sock.close()
                     sock = None
             self.socks[source] = sock or self.sock
+            if sock is not None and card:
+                self.card_of[sock] = card
         return self.socks[source]
 
     def sweep(self, ips, timeout=0.8):
@@ -103,15 +117,16 @@ class Sweeper:
         used = set()
         for ip in ips:
             try:
-                source = self.source_for(ip)
+                sources = self.link_local_sources(ip) or [(self.source_for(ip), None)]
             except Exception:  # (the cards could not be read: any card)
-                source = None
-            sock = self._socket(source)
-            used.add(sock)
-            try:
-                sock.sendto(packet, (ip, 0))
-            except OSError:
-                pass  # no route or an invalid address: treated as no answer
+                sources = [(None, None)]
+            for source, card in sources:
+                sock = self._socket(source, card)
+                used.add(sock)
+                try:
+                    sock.sendto(packet, (ip, 0))
+                except OSError:
+                    pass  # no route or an invalid address: treated as no answer
         answered = set()
         wanted = set(ips)
         deadline = time.monotonic() + timeout
@@ -129,6 +144,8 @@ class Sweeper:
                     continue
                 if ip in wanted and is_reply(data):
                     answered.add(ip)
+                    if self.card_of.get(sock):  # (link-local: the card it answered on)
+                        self.remember(ip, self.card_of[sock])
         return answered
 
     def _with_command(self, ips, timeout):
