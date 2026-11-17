@@ -45,7 +45,7 @@ from . import (bridgewindow, clockpage, connections, errorswindow, icons, logpag
                tablefit, toolswindow)
 from .switches import OWN_COLOR_ROLE, paint_vlan
 from .settingsdialog import SettingsDialog
-from .widgets import Blinker, empty_model, issue_lines
+from .widgets import Blinker, SelectableText, empty_model, issue_lines, table_text
 
 APP_NAME = "Network Mapper"
 # The pages, in the order of the toolbar's segmented control (and Ctrl/⌘+1 to 7). These names
@@ -5082,12 +5082,11 @@ class MainWindow(QMainWindow):
         elif widget is not None and hasattr(widget, command) and \
                 not isinstance(widget, (QTableView, mapview.MapView)):
             getattr(widget, command)()
+        elif command == "selectAll" and isinstance(widget, QTableView):
+            widget.selectAll()
         elif command == "copy" and isinstance(widget, QTableView) and \
-                widget.currentIndex().isValid():
-            row = widget.currentIndex().row()
-            model = widget.model()
-            self._copy("\t".join(str(model.index(row, c).data() or "")
-                                 for c in range(model.columnCount())))
+                (widget.currentIndex().isValid() or widget.selectionModel().hasSelection()):
+            self._copy(table_text(widget))  # (every row selected)
         elif command == "copy" and self.selected and self.selected[0] == "device":
             d = self._device(self.selected[1])
             if d:
@@ -5557,6 +5556,8 @@ def run(options, selftest=None, quit_after=None, files=()):
     app.setApplicationName(APP_NAME)
     app.setOrganizationName("NetworkMapper")
     app.setStyle(CalmStyle("Fusion"))
+    app.selectable_text = SelectableText(app)  # (text in every window: selectable)
+    app.installEventFilter(app.selectable_text)
     if selftest:
         try:
             from . import selftest as st

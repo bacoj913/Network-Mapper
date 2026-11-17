@@ -2,8 +2,8 @@
 and the empty state a page shows when it has no content."""
 
 from PySide6.QtCore import QEvent, QObject, QSize, Qt, QTimer, Signal
-from PySide6.QtWidgets import (QApplication, QButtonGroup, QHBoxLayout, QLabel, QMenu,
-                               QToolButton, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QAbstractItemView, QApplication, QButtonGroup, QHBoxLayout,
+                               QLabel, QMenu, QTableView, QToolButton, QVBoxLayout, QWidget)
 
 
 class PageBar(QWidget):
@@ -18,6 +18,37 @@ class PageBar(QWidget):
         self.row = QHBoxLayout(self)
         self.row.setContentsMargins(12, 5, 12, 5)
         self.row.setSpacing(0)
+
+
+class SelectableText(QObject):
+    """Installed on the application: the text in every window can be selected and copied.
+    Each plain label (QLabel itself, not a label used as a control) becomes selectable with
+    the mouse (its links still work); each table that took one row at a time takes several
+    (Shift- and Command-click; Edit → Select All), so Copy can take them all."""
+
+    def eventFilter(self, obj, event):
+        if event.type() == QEvent.Polish:
+            if type(obj) is QLabel:
+                flags = obj.textInteractionFlags()
+                if not flags & Qt.TextSelectableByMouse:
+                    obj.setTextInteractionFlags(flags | Qt.TextSelectableByMouse)
+            elif isinstance(obj, QTableView) and \
+                    obj.selectionMode() == QAbstractItemView.SingleSelection:
+                obj.setSelectionMode(QAbstractItemView.ExtendedSelection)
+        return False
+
+
+def table_text(view):
+    """A table's selected rows (else its current row) as text: a line per row, its columns
+    separated by tabs, as a spreadsheet pastes them."""
+    model = view.model()
+    rows = sorted({i.row() for i in view.selectionModel().selectedIndexes()}) \
+        if view.selectionModel() else []
+    if not rows and view.currentIndex().isValid():
+        rows = [view.currentIndex().row()]
+    columns = [c for c in range(model.columnCount()) if not view.isColumnHidden(c)]
+    return "\n".join("\t".join(str(model.index(r, c).data() or "") for c in columns)
+                     for r in rows)
 
 
 class Segmented(QWidget):
