@@ -906,9 +906,11 @@ def _tx_channels(announced, count):
     if not all(c.isdigit() for c in channels):
         return channels  # (mDNS order: the device's own order is not known)
     if count and len(channels) < count:
-        width = max(2, len(str(count)))
-        channels += [n for n in ("%0*d" % (width, i) for i in range(1, count + 1))
-                     if n not in channels][:count - len(channels)]
+        # Dante's default names have two digits at least ("01" ... "99", "100"): a channel
+        # announced as "1" or "001" is the same channel.
+        have = {int(c) for c in channels}
+        channels += ["%02d" % i for i in range(1, count + 1)
+                     if i not in have][:count - len(channels)]
     return sorted(channels, key=int)  # default names in channel order, however announced
 
 

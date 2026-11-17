@@ -211,6 +211,14 @@ class TxChannelsTest(unittest.TestCase):
                          ["01", "02", "03", "04"])
         self.assertEqual(topology._tx_channels(["10", "9"], None), ["9", "10"])
 
+    def test_more_than_99_channels(self):
+        """A device with 100 or more channels (a V-ODIN): its default names stay two digits
+        ("01" ... "99", "100"), not a second set "001", "002" beside those announced."""
+        names = topology._tx_channels(["01", "03", "04"], 128)
+        self.assertEqual(names[:4], ["01", "02", "03", "04"])
+        self.assertEqual((len(names), len(set(int(n) for n in names)), names[-1]),
+                         (128, 128, "128"))
+
 
 class PruneTest(unittest.TestCase):
 
