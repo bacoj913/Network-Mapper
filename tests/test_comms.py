@@ -2,6 +2,7 @@
 stand-in devices, and what the map and the Config tab make of their readings."""
 
 import argparse
+import copy
 import os
 import socket
 import struct
@@ -1128,6 +1129,30 @@ class StateTest(unittest.TestCase):
         self.assertTrue(state.model["partial"])
         self.assertEqual(state.model["switches"], [])
         self.assertTrue(state.model["devices"])
+
+    def test_map_so_far_on_rescan(self):
+        """On a rescan, the map so far is the last scan's with this scan's findings on top:
+        nothing found yet does not empty the map, and what changed is shown at once."""
+        from dante_mapper import engine
+        state = cli.State(engine.args_from({}))
+        state.say = lambda line: None
+        last = demo.raw()
+        state.raw = last
+        names = {d["name"] for d in topology.build(copy.deepcopy(last))["devices"]}
+        state._partial({"devices": {}, "switches": []})  # (nothing found yet)
+        self.assertEqual({d["name"] for d in state.model["devices"]}, names)
+        self.assertEqual(len(state.model["switches"]), len(last["switches"]))
+        new = copy.deepcopy(last["devices"]["foh-console.local"])
+        new.update(name="NEW-STAGEBOX", host="new-stagebox.local", ips=["192.168.1.250"])
+        new["arc"].update(name="NEW-STAGEBOX", arc_name="NEW-STAGEBOX")
+        state._partial({"devices": {"new-stagebox.local": new}})  # (found by this scan)
+        found = {d["name"] for d in state.model["devices"]}
+        self.assertIn("NEW-STAGEBOX", found)
+        self.assertTrue(names <= found)
+        merged = cli.overlay({"switches": [{"ip": "a", "n": 1}, {"ip": "b"}], "arp": {"x": 1}},
+                             {"switches": [{"ip": "a", "n": 2}], "arp": {"y": 2}})
+        self.assertEqual(merged["switches"], [{"ip": "a", "n": 2}, {"ip": "b"}])
+        self.assertEqual(merged["arp"], {"x": 1, "y": 2})
 
     def test_off(self):
         state = state_for(demo.raw_for("comms"))

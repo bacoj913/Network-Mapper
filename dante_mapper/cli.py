@@ -744,8 +744,12 @@ class State:
             self.say("Identify: %s" % err)
 
     def _partial(self, raw):
-        """The map so far, while a scan runs: each device shown as soon as it is found. Marked
+        """The map so far, while a scan runs: each device shown as soon as it is found. On a
+        rescan, the last scan's results with this scan's so far on top: the map changes only
+        where something changed (devices gone are removed when the scan ends). Marked
         "partial": the Log compares only finished maps."""
+        if getattr(self, "raw", None):
+            raw = overlay(self.raw, raw)
         try:
             model = topology.build(copy.deepcopy(dict(raw, dante_status=(
                 self.monitor.status_snapshot()))))
@@ -813,6 +817,25 @@ class State:
                                  daemon=True).start()
         finally:
             self.scanning = False
+
+
+def overlay(base, new):
+    """Scan results `new` (so far) laid over the last scan's `base`: each table merged key by
+    key, switches by address, an empty list from `new` not taking the place of a full one."""
+    merged = dict(base)
+    for key, value in new.items():
+        old = base.get(key)
+        if isinstance(value, dict) and isinstance(old, dict):
+            merged[key] = dict(old, **value)
+        elif key == "switches" and isinstance(old, list):
+            by_ip = {s.get("ip"): s for s in old}
+            by_ip.update({s.get("ip"): s for s in value or []})
+            merged[key] = list(by_ip.values())
+        elif isinstance(value, list) and not value and old:
+            continue
+        else:
+            merged[key] = value
+    return merged
 
 
 def _dante_view(info):
