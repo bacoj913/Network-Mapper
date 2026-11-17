@@ -521,7 +521,22 @@ class State:
         unknown = [d["ips"][0] for d in model["devices"] if d.get("ips") and (
             (d["kind"] == "other" and not d.get("role")) or
             (d["kind"] == "network" and not d.get("model")))]
-        found = (ask or gear.identify_all)(unknown[:256])
+        roles = {d["ips"][0]: d for d in model["devices"] if d.get("ips")}
+
+        def tries_for(ip):  # (a page asking for a login: the login logic's order)
+            d = roles.get(ip) or {}
+            kind = "router" if d.get("role") == "Router" or d.get("gateway") else \
+                "switch" if d.get("role") == "Switch" else "other"
+            mine = (self.args.switch_cli or {}).get("logins") if kind == "switch" else []
+            return logins.candidates(getattr(self.args, "logins", None), kind, ip, None,
+                                     self._standard(kind), mine)
+        found = (ask or (lambda ips: gear.identify_all(ips, tries_for=tries_for)))(
+            unknown[:256])
+        for ip, info in (found or {}).items():
+            login = info.pop("web_login_used", None)
+            if login:
+                kind = "router" if (roles.get(ip) or {}).get("role") == "Router" else "other"
+                logins.worked(kind, ip, login)
         if found and raw is self.raw and not self.scanning:
             raw.setdefault("web", {}).update(found)
             self._publish("Identified by web page or SSH: %d device%s" % (

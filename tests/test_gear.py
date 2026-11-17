@@ -1,6 +1,7 @@
 """Naming network gear without SNMP (gear.py): LLDP and CDP announcements, Netgear's and
 Ubiquiti's discovery, web page titles and SSH greetings; and how the map shows it."""
 
+import re
 import os
 import socket
 import struct
@@ -357,6 +358,29 @@ class ScannerTest(unittest.TestCase):
         self.assertFalse(typed & set(asked))
         device = next(d for d in self.state.model["devices"] if list(found)[0] in d["ips"])
         self.assertEqual(device["role"], "Switch")
+
+    def test_identify_gear_logins(self):
+        """A device's web page that asks for a login gets the login logic's order: the
+        standard logins for its kind when ticked (here: other devices), then the user's."""
+        from unittest import mock
+        from dante_mapper import logins
+        logins._WORKED.clear()
+        self.state.args.standard_logins = [{"user": "std", "password": "s"}]
+        self.state.args.standard_for = ["other"]
+        unknown = next(d["ips"][0] for d in self.state.model["devices"]
+                       if d["kind"] == "other" and not d.get("role") and d.get("ips"))
+        seen = {}
+
+        def identify_all(ips, tries_for=None):
+            seen["tries"] = tries_for(unknown)
+            return {unknown: {"web_title": "Box", "web_login": "accepted",
+                              "web_login_used": ("std", "s")}}
+        with mock.patch.object(gear, "identify_all", identify_all):
+            found = self.state.identify_gear()
+        self.assertEqual(seen["tries"], [("std", "s")])
+        self.assertNotIn("web_login_used", found[unknown])  # (not kept in the scan)
+        self.assertEqual(logins.credentials([], "other", unknown, "", ""), ("std", "s"))
+        logins._WORKED.clear()
 
 
 if __name__ == "__main__":
@@ -759,3 +783,68 @@ class DanteAddressesTest(unittest.TestCase):
         # Nothing to tell them apart (no heartbeat heard, no Dante ID): every address.
         self.assertEqual(topology.dante_addresses(["10.0.0.5", "192.168.10.10"], None, arp,
                                                   set(), Nets), ["10.0.0.5", "192.168.10.10"])
+
+
+class WebLoginTest(unittest.TestCase):
+    """A device's web page that asks for a login (HTTP Basic or Digest) is read with the login
+    logic's order; one that refuses them all is reported as before."""
+
+    def serve(self, kind):
+        import hashlib
+        import http.server
+        import threading
+
+        class Page(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_GET(self):
+                auth = self.headers.get("Authorization", "")
+                good = False
+                if kind == "basic":
+                    import base64
+                    good = auth == "Basic " + base64.b64encode(b"admin:right").decode()
+                elif auth.startswith("Digest "):
+                    f = dict((k, v.strip('"')) for k, v in re.findall(
+                        r'(\w+)=("[^"]*"|[^,\s]+)', auth[7:]))
+
+                    def h(t):
+                        return hashlib.md5(t.encode()).hexdigest()
+                    ha1, ha2 = h("admin:Switch:right"), h("GET:%s" % f["uri"])
+                    want = h("%s:%s:%s:%s:auth:%s" % (ha1, f["nonce"], f["nc"], f["cnonce"],
+                                                      ha2))
+                    good = f.get("response") == want
+                if good:
+                    self.send_response(200)
+                    self.end_headers()
+                    self.wfile.write(b"<title>Switch 16X</title>")
+                    return
+                self.send_response(401)
+                self.send_header("WWW-Authenticate", 'Basic realm="Switch"' if kind == "basic"
+                                 else 'Digest realm="Switch", nonce="abc123", qop="auth"')
+                self.end_headers()
+                self.wfile.write(b"<title>401 Unauthorized</title>")
+        server = http.server.HTTPServer(("127.0.0.1", 0), Page)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.shutdown)
+        return server.server_address[1]
+
+    def read(self, port, tries):
+        def get(ip, p, secure, headers=b"", path="/"):
+            if secure:
+                raise OSError("no https")
+            return gear._get(ip, port, False, headers, path)
+        return gear.identify("127.0.0.1", tries, get=get)
+
+    def test_basic_and_digest(self):
+        for kind in ("basic", "digest"):
+            info = self.read(self.serve(kind), [("admin", "wrong"), ("admin", "right")])
+            self.assertEqual((info["web_login"], info["web_title"]), ("accepted", "Switch 16X"),
+                             kind)
+            self.assertEqual(info["web_login_used"], ("admin", "right"))
+
+    def test_refused_kept_as_before(self):
+        info = self.read(self.serve("basic"), [("admin", "wrong")])
+        self.assertEqual((info["web_login"], info["web_title"]), ("refused", "401 Unauthorized"))
+        info = self.read(self.serve("basic"), [])
+        self.assertEqual((info["web_login"], info["web_title"]), ("asked", "401 Unauthorized"))

@@ -338,9 +338,10 @@ def _title(html):
     return title[:80] or None
 
 
-def _get(ip, port, secure):
-    """GET / from a device's web server: (title, Server header). HTTPS certificates are not
-    verified (only a title is read, and these devices' certificates are self-signed)."""
+def _get(ip, port, secure, headers=b"", path="/"):
+    """GET a page from a device's web server: (title, Server header, status, the login it
+    asks for: its WWW-Authenticate header or None). HTTPS certificates are not verified (only
+    a title is read, and these devices' certificates are self-signed)."""
     raw = socket.create_connection((ip, port), timeout=WEB_TIMEOUT)
     try:
         sock = raw
@@ -350,8 +351,8 @@ def _get(ip, port, secure):
             context.verify_mode = ssl.CERT_NONE
             sock = context.wrap_socket(raw, server_hostname=ip)
         sock.settimeout(WEB_TIMEOUT)
-        sock.sendall(b"GET / HTTP/1.0\r\nHost: %s\r\nUser-Agent: Network Mapper\r\n\r\n"
-                     % ip.encode())
+        sock.sendall(b"GET %s HTTP/1.0\r\nHost: %s\r\nUser-Agent: Network Mapper\r\n%s\r\n"
+                     % (path.encode(), ip.encode(), headers))
         data = b""
         while len(data) < 32768:
             chunk = sock.recv(4096)
@@ -364,7 +365,52 @@ def _get(ip, port, secure):
         raw.close()
     head, _, body = data.partition(b"\r\n\r\n")
     server = re.search(rb"^server:\s*(.+)$", head, re.I | re.M)
-    return _title(body), server and _text(server.group(1))
+    status = re.match(rb"HTTP/\d(?:\.\d)?\s+(\d{3})", head)
+    challenge = re.search(rb"^www-authenticate:\s*(.+)$", head, re.I | re.M)
+    return (_title(body), server and _text(server.group(1)),
+            int(status.group(1)) if status else None,
+            challenge.group(1).decode("latin-1").strip() if challenge else None)
+
+
+def auth_header(challenge, user, password, path="/"):
+    """The Authorization header answering a page's login challenge (Basic or Digest, MD5 or
+    SHA-256), or None for another kind (a page's own login form)."""
+    import base64
+    import hashlib
+    import os
+    kind, _, params = challenge.partition(" ")
+    kind = kind.lower()
+    if kind == "basic":
+        return "Basic " + base64.b64encode(("%s:%s" % (user, password)).encode()).decode()
+    if kind != "digest":
+        return None
+    fields = dict((k.lower(), v.strip('"')) for k, v in re.findall(
+        r'(\w+)=("[^"]*"|[^,\s]+)', params))
+    algorithm = fields.get("algorithm", "MD5").upper()
+    digest = {"MD5": hashlib.md5, "SHA-256": hashlib.sha256}.get(algorithm.replace("-SESS", ""))
+    if digest is None or "nonce" not in fields:
+        return None
+
+    def h(text):
+        return digest(text.encode()).hexdigest()
+    realm, nonce = fields.get("realm", ""), fields["nonce"]
+    ha1 = h("%s:%s:%s" % (user, realm, password))
+    cnonce = os.urandom(8).hex()
+    if algorithm.endswith("-SESS"):
+        ha1 = h("%s:%s:%s" % (ha1, nonce, cnonce))
+    ha2 = h("GET:%s" % path)
+    qop = "auth" if "auth" in fields.get("qop", "").split(",") else None
+    if qop:
+        response = h("%s:%s:00000001:%s:%s:%s" % (ha1, nonce, cnonce, qop, ha2))
+    else:
+        response = h("%s:%s:%s" % (ha1, nonce, ha2))
+    parts = ['username="%s"' % user, 'realm="%s"' % realm, 'nonce="%s"' % nonce,
+             'uri="%s"' % path, 'response="%s"' % response, "algorithm=%s" % algorithm]
+    if qop:
+        parts += ["qop=auth", "nc=00000001", 'cnonce="%s"' % cnonce]
+    if fields.get("opaque"):
+        parts.append('opaque="%s"' % fields["opaque"])
+    return "Digest " + ", ".join(parts)
 
 
 def _ssh(ip):
@@ -375,20 +421,42 @@ def _ssh(ip):
     return _text(line) if line.startswith(b"SSH-") else None
 
 
-def identify(ip):
+def identify(ip, tries=(), get=None):
     """What a device's web page and SSH greeting report: {"web_title", "web_server",
-    "ssh"} (each only if present)."""
+    "ssh"} (each only if present). A page that asks for a login (HTTP Basic or Digest) is read
+    with `tries` ([(user, password)], logins.candidates' order); "web_login": "accepted" (with
+    "web_user"), "refused" or "asked" (a page's own login form, or no login to try). When no
+    login is accepted, the page is reported as before (its title included)."""
+    get = get or _get
     info = {}
     for port, secure in WEB_PORTS:
         try:
-            title, server = _get(ip, port, secure)
+            title, server, status, challenge = get(ip, port, secure)
         except (OSError, ssl.SSLError, ValueError):
             continue
-        if title:
-            info["web_title"] = title
         if server:
             info.setdefault("web_server", server)
+        if status in (401, 403):
+            info["web_login"] = "asked"
+            for user, password in tries if challenge else ():
+                header = auth_header(challenge, user, password)
+                if header is None:
+                    break  # (not a login the app can answer)
+                try:
+                    inside, _, status, _ = get(ip, port, secure,
+                                               b"Authorization: %s\r\n" % header.encode())
+                except (OSError, ssl.SSLError, ValueError):
+                    break
+                if status not in (401, 403):
+                    info["web_login"] = "accepted"
+                    info["web_user"] = user
+                    info["web_login_used"] = (user, password)
+                    title = inside or title  # (the page behind the login)
+                    break
+                info["web_login"] = "refused"
         if title:
+            info["web_title"] = title
+        if title or info.get("web_login") == "accepted":
             break
     try:
         banner = _ssh(ip)
@@ -399,9 +467,10 @@ def identify(ip):
     return info
 
 
-def identify_all(ips, workers=32):
+def identify_all(ips, workers=32, tries_for=None):
     """identify() for each of `ips`, a few at a time: {IP: info} for those that returned
-    anything."""
+    anything. `tries_for(ip)`: the logins to try on a page that asks for one."""
     ips = list(ips)
     with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
-        return {ip: info for ip, info in zip(ips, pool.map(identify, ips)) if info}
+        found = pool.map(lambda ip: identify(ip, tries_for(ip) if tries_for else ()), ips)
+        return {ip: info for ip, info in zip(ips, found) if info}
