@@ -1202,10 +1202,18 @@ default). The application logs in, enters privileged mode (`enable`), and reads 
 sysinfo`, `show version`, `show interfaces status all`, `show mac-addr-table all`, `show lldp
 remote-device` and `show running-config` (VLANs, native VLANs, IGMP snooping and querier, QoS
 trust and service policies). Only
-`show` commands are sent. The logins are tried in this order: the switch's own **Switch (SSH /
-Telnet)** login in **Device Logins**, the **User** and **Password** in **Settings → Switches**,
-the company profile's switch logins and standard device logins, then the factory login
-(admin, no password).
+`show` commands are sent. The logins are tried in this order: the login the switch accepted
+last time; the company profile's standard logins (when switches are ticked for them); the
+factory login (admin, no password); then the switch's own **Switch (SSH / Telnet)** login in
+**Device Logins**, the **User** and **Password** in **Settings → Switches**, and the company
+profile's switch logins.
+
+Luminex GigaCore switches (second generation) are read over their REST API instead, with the
+same logins (user admin): name, model, ports (legend, link and speed, enabled, protected),
+groups (shown as VLANs, with their names and colors), trunks, PoE and the active profile.
+Only GET requests are sent. Devices are not yet placed under a GigaCore's ports: run
+`python -m dante_mapper.gigacore ADDRESS` to see which API paths your switch answers (field
+names only, never values) and send the result. First-generation GigaCores are not read yet.
 
 - SSH uses the `paramiko` package (in `requirements.txt` and in the built applications).
 - A factory Netgear M4250 has SSH off and Telnet on. **Also try Telnet** allows Telnet, which

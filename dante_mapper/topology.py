@@ -172,6 +172,44 @@ def _read_standby(ip, device_logins, user, password, standard=()):
         return standby
 
 
+def _read_gigacores(raw, mdns_hosts, device_logins, switch_cli, log):
+    """Luminex GigaCore switches (they do not answer SNMP): every Luminex device found (its
+    mDNS service, or its MAC's maker) not already read as a switch, and not a LumiNode, read
+    over its REST API (gigacore.py) with the switch logins in their order (the standard
+    logins when switches are ticked, the factory login, then the user's)."""
+    from . import gigacore
+    found = {}
+    for key, h in (mdns_hosts or {}).items():
+        services = " ".join(str(x) for x in h.get("services") or []).lower()
+        if "luminex" in services:
+            for ip in h.get("ips") or []:
+                found[ip] = str(key)
+    for ip, mac in (raw.get("arp") or {}).items():
+        if "luminex" in str(hosts.vendor(mac) or "").lower():
+            found.setdefault(ip, "")
+    done = {s.get("ip") for s in raw.get("switches") or []}
+    for ip in sorted(found):
+        if ip in done or "luminode" in found[ip].lower():
+            continue
+        tries = logins.cli_candidates(device_logins, ip, (switch_cli or {}).get("logins"),
+                                      (switch_cli or {}).get("standard"))
+        try:
+            switch = gigacore.read(ip, tries)
+        except gigacore.GigaCoreError as err:
+            if "login refused" in str(err):
+                raw.setdefault("switch_errors", {})[ip] = (
+                    "GigaCore: login refused (set its password as a switch login: Settings → "
+                    "Device Logins, or the company profile's standard logins)")
+                log("  Switch %s: GigaCore login refused" % ip)
+            continue  # (no GigaCore API: a LumiNode, or a first-generation GigaCore)
+        except OSError:
+            continue
+        logins.worked("switch", ip, switch.pop("login"))
+        raw.setdefault("switches", []).append(switch)
+        log("  Switch %s (%s): read over the GigaCore API, %d ports" % (
+            switch["name"], ip, len(switch["ports"])))
+
+
 def read_cli(host, device_logins, switch_cli, log):
     """Read a switch over its command line (switchcli.py) with the logins to try for it.
     Returns the switch record; raises switchcli.CliError."""
@@ -538,6 +576,8 @@ def scan(interface_ip=None, switches=(), duration=4.0, unica_user="powersoft",
     raw["arp_cards"] = {ip: card for ip, card in arp_cards.items() if ip in raw["arp"]}
     netif.remember_cards(raw["arp_cards"])
     _routed_dante(raw, away, log)
+    if find_switches:
+        _read_gigacores(raw, mdns_hosts, device_logins, switch_cli, log)
     if prune:
         # Present: whatever answered something itself in this scan (and this computer). The
         # others are pinged, each from its card: an address known only from this computer's
