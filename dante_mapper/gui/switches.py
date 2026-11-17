@@ -1068,11 +1068,25 @@ KEY_ROW = 20  # the height of a row of the key under the panel
 FAST = ("te", "xe", "xg", "fo", "hu", "tw", "sfp")  # fiber / uplink ports, in a block of their own
 
 
+def bolt(rect):
+    """A lightning bolt (the PoE mark) filling `rect`, as a path to fill."""
+    x, y, w, h = rect.x(), rect.y(), rect.width(), rect.height()
+    path = QPainterPath()
+    path.moveTo(x + 0.62 * w, y)
+    path.lineTo(x, y + 0.58 * h)
+    path.lineTo(x + 0.45 * w, y + 0.58 * h)
+    path.lineTo(x + 0.35 * w, y + h)
+    path.lineTo(x + w, y + 0.40 * h)
+    path.lineTo(x + 0.55 * w, y + 0.40 * h)
+    path.closeSubpath()
+    return path
+
+
 class Faceplate(QWidget):
     """Every port drawn in its position on the switch: odd ports on top, even below, in groups
     of eight, with the fast (SFP) ports in a block of their own. Green when linked at 1 Gb/s or
     more, amber when slower or half duplex, gray when down, dark when disabled; a red frame for
-    input errors; a blue bar for a trunk, purple for a LAG, ⚡ for PoE. Hover over a port for
+    input errors; a blue bar for a trunk, purple for a LAG, a bolt for PoE. Hover over a port for
     its details; click it to select it in the table."""
 
     portClicked = Signal(str)  # ifIndex
@@ -1217,10 +1231,10 @@ class Faceplate(QWidget):
             p.drawText(QRectF(rect.x(), rect.y() + BAND, rect.width(),
                               rect.height() - 2 * BAND), Qt.AlignCenter, number)
             if (port.get("poe") or {}).get("status") == "delivering power":
-                p.setFont(small)
-                p.setPen(c["leader"])  # (bottom right, clear of the VLAN band)
-                p.drawText(QRectF(rect.right() - 13, rect.bottom() - 18, 12, 12),
-                           Qt.AlignCenter, "⚡")
+                # (bottom right, clear of the VLAN band and above the mode band)
+                p.setPen(Qt.NoPen)
+                p.setBrush(QColor("#ffffff") if state in ("up", "slow") else c["text"])
+                p.drawPath(bolt(QRectF(rect.right() - 11, rect.bottom() - BAND - 13, 8, 11)))
         # The key, below the panel, wrapped onto as many rows as the width needs.
         p.setFont(small)
         metrics = QFontMetrics(small)
@@ -1229,8 +1243,12 @@ class Faceplate(QWidget):
             x = 6.0
             for label, color in row:
                 p.setPen(Qt.NoPen)
-                p.setBrush(color)
-                p.drawRoundedRect(QRectF(x, y + 3, 12, 12), 2, 2)
+                if color is None:  # (PoE: the bolt drawn on the ports)
+                    p.setBrush(c["text"])
+                    p.drawPath(bolt(QRectF(x + 2, y + 3, 8, 12)))
+                else:
+                    p.setBrush(color)
+                    p.drawRoundedRect(QRectF(x, y + 3, 12, 12), 2, 2)
                 p.setPen(c["muted"])
                 width = metrics.horizontalAdvance(label)
                 p.drawText(QRectF(x + 17, y, width + 2, 18), Qt.AlignVCenter, label)
@@ -1244,6 +1262,9 @@ class Faceplate(QWidget):
         key = [("1 Gb/s or more", c["ok"]), ("Slower / half duplex", c["warning"]),
                ("No link", c["faint"]), ("Trunk", c["info"]), ("LAG", c["multicast"]),
                ("Errors", c["error"])]
+        if any((port.get("poe") or {}).get("status") == "delivering power"
+               for _, port, _, _ in self.ports):
+            key.append(("PoE", None))
         used = sorted({topology.native_vlan(port) for _, port, _, _ in self.ports} - {None, 0})
         for vid in used:
             color = QColor(vlan_color(self.switch, vid))
