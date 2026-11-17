@@ -64,7 +64,8 @@ class GigaCoreTest(unittest.TestCase):
         self.assertEqual(gigacore.link_speed("up_100M"), 100)
         self.assertFalse(ports[2]["up"])
         self.assertEqual((ports[1]["alias"], ports[1]["group"]), ("FOH", "Dante"))
-        self.assertEqual(ports[1]["poe"], {"enabled": True, "sourcing": True})
+        self.assertEqual(ports[1]["poe"], {"enabled": True, "sourcing": True,
+                                           "status": "delivering power"})
         self.assertEqual(ports[15]["trunk"], "ISL")
         self.assertEqual(switch["vlans"]["1"]["untagged"], [1])
         self.assertEqual(switch["vlans"]["1"]["tagged"], [15])
@@ -101,6 +102,86 @@ class GigaCoreTest(unittest.TestCase):
         self.assertIn("lldp: not answered", text)
         for value in ("GC-STAGE", "FOH", "secret", "Show A"):
             self.assertNotIn(value, text)
+
+
+# A first-generation GigaCore 14R's pages (made-up values, in the module's formats).
+GEN1 = {
+    "config/switchlegend": "GC%2014R%20FOH,Front%20of%20house,x,G1-0001,x,x,00-00-00-00-20-01",
+    "config/portlegend": "Desk/Amp%20rack/" + "/" * 11,
+    "config/ports": "x|" + "|".join(
+        "%d/a/%d/x/x/x/x/%s/x/%s" % (n, 0 if n == 3 else 1, "1Gfdx" if n != 2 else "100hdx",
+                                     "Up" if n in (1, 2, 13) else "Down")
+        for n in range(1, 15)),
+    "config/groups": "1/x/Dante/1,2,3/x/#ff0000|2/x/Control/4,5/x/#00ff00|0/x/ISL/13,14/x/#0000ff",
+    "config/poe_config": "1|x|x|1/x/x/2,2/x/x/0",
+    "stat/poe_status": "x1/a/b/c/d/PoE turned ON/f/g|2/a/b/c/d/PoE turned OFF/f/g",
+    "config/profile_name": "'Show%20A'",
+}
+
+
+def gen1_stand_in(password="", requests=None):
+    """A first-generation GigaCore: no /api/ (404), its pages with basic auth as admin."""
+    import base64
+
+    def get(url, headers, timeout):
+        if requests is not None:
+            requests.append(url)
+        if not url.startswith("http://"):
+            raise OSError("refused")
+        path = url.split("/", 3)[3]
+        if path.startswith("api/"):
+            return 404, b""
+        good = "Basic " + base64.b64encode(("admin:%s" % password).encode()).decode()
+        if headers.get("Authorization") != good:
+            return 401, b""
+        return (200, GEN1[path].encode()) if path in GEN1 else (404, b"")
+    return get
+
+
+class Gen1Test(unittest.TestCase):
+    def test_read(self):
+        requests = []
+        switch = gigacore.read("10.0.0.8", [("admin", "wrong"), ("admin", "")],
+                               get=gen1_stand_in(requests=requests))
+        self.assertEqual(switch["login"], ("admin", ""))
+        self.assertEqual((switch["name"], switch["model"], switch["mac"], switch["serial"]),
+                         ("GC 14R FOH", "GigaCore 14R", "00:00:00:00:20:01", "G1-0001"))
+        self.assertEqual((switch["read_by"], switch["profile"]), ("gigacore-gen1", "Show A"))
+        ports = switch["ports"]
+        self.assertEqual(sorted(ports), list(range(1, 15)))
+        self.assertEqual((ports[1]["up"], ports[1]["speed"], ports[1]["duplex"]),
+                         (True, 1000, "full"))
+        self.assertEqual((ports[2]["speed"], ports[2]["duplex"]), (100, "half"))
+        self.assertEqual((ports[4]["up"], ports[4]["speed"]), (False, None))
+        self.assertFalse(ports[3]["enabled"])
+        self.assertEqual((ports[1]["alias"], ports[2]["alias"]), ("Desk", "Amp rack"))
+        self.assertEqual((ports[1]["group"], ports[1]["untagged"]), ("Dante", [1]))
+        self.assertEqual((ports[13]["trunk"], ports[13]["tagged"]), ("ISL", [1, 2]))
+        self.assertEqual(switch["vlans"]["1"]["untagged"], [1, 2, 3])
+        self.assertEqual(switch["vlans"]["2"]["tagged"], [13, 14])
+        self.assertEqual(ports[1]["poe"]["status"], "delivering power")
+        self.assertEqual(ports[2]["poe"]["status"], "disabled")
+        # Read only: no page that changes a setting.
+        self.assertFalse(any("group_port" in u or "?" in u for u in requests))
+        model = topology.build(dict(demo.raw(), switches=demo.raw()["switches"] +
+                                    [dict(switch, login=None)]))
+        self.assertIn("GC 14R FOH", [s["name"] for s in model["switches"]])
+
+    def test_refused(self):
+        with self.assertRaises(gigacore.GigaCoreError) as caught:
+            gigacore.read("10.0.0.8", [("admin", "wrong")], get=gen1_stand_in("secret"))
+        self.assertIn("login refused", str(caught.exception))
+
+    def test_structure(self):
+        lines = []
+        gigacore.structure("10.0.0.8", [("admin", "")], get=gen1_stand_in(),
+                           say=lines.append)
+        text = "\n".join(lines)
+        self.assertIn("first-generation GigaCore, logged in as admin (no password)", text)
+        self.assertIn("config/ports:", text)
+        self.assertIn("stat/dyna_mac: not answered", text)
+        for value in ("FOH", "Dante", "Show", "G1-0001"):
+            self.assertNotIn(value, text.replace("10.0.0.8", ""))
 
 
 if __name__ == "__main__":

@@ -175,8 +175,9 @@ def _read_standby(ip, device_logins, user, password, standard=()):
 def _read_gigacores(raw, mdns_hosts, device_logins, switch_cli, log):
     """Luminex GigaCore switches (they do not answer SNMP): every Luminex device found (its
     mDNS service, or its MAC's maker) not already read as a switch, and not a LumiNode, read
-    over its REST API (gigacore.py) with the switch logins in their order (the standard
-    logins when switches are ticked, the factory login, then the user's)."""
+    over its REST API, or a first-generation one's pages (gigacore.py), with the switch logins
+    in their order (the standard logins when switches are ticked, the factory login, then the
+    user's)."""
     from . import gigacore
     found = {}
     for key, h in (mdns_hosts or {}).items():
@@ -201,13 +202,13 @@ def _read_gigacores(raw, mdns_hosts, device_logins, switch_cli, log):
                     "GigaCore: login refused (set its password as a switch login: Settings → "
                     "Device Logins, or the company profile's standard logins)")
                 log("  Switch %s: GigaCore login refused" % ip)
-            continue  # (no GigaCore API: a LumiNode, or a first-generation GigaCore)
+            continue  # (neither generation's pages: a LumiNode, or not a GigaCore)
         except OSError:
             continue
         logins.worked("switch", ip, switch.pop("login"))
         raw.setdefault("switches", []).append(switch)
-        log("  Switch %s (%s): read over the GigaCore API, %d ports" % (
-            switch["name"], ip, len(switch["ports"])))
+        log("  Switch %s (%s): read as a %s, %d ports" % (
+            switch["name"], ip, switch.get("model") or "GigaCore", len(switch["ports"])))
 
 
 def read_cli(host, device_logins, switch_cli, log):

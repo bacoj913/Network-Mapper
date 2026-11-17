@@ -16,12 +16,25 @@ Read only: GET requests only.
 The result is a switch record like the ones read over SNMP or the command line (see
 switchcli.read_switch), so the map, Config and the checks use it the same way.
 
-First-generation GigaCores (10, 12, 14R, 16Xt, 16RFO, 26i) have another API and are not read
-yet. `python -m dante_mapper.gigacore ADDRESS` prints which API paths a switch answers and their
-field names (never values), to find its MAC address table and LLDP neighbors."""
+First-generation GigaCores (10, 12, 14R, 16Xt, 16RFO, 26i) answer text pages instead, always
+with HTTP basic auth as "admin" (an empty password too), read by read_gen1 (GET, and only pages
+that change nothing; the GET config/group_port page changes a port's group and is never used):
+
+    config/switchlegend  name, description, serial number, MAC address (comma-separated)
+    config/portlegend    the port legends ("/"-separated)
+    config/ports         per port ("|"-separated, fields "/"-separated): number, enabled, link
+    config/groups        the groups and the ISL trunk (group 0): id, name, ports, color
+    config/poe_config    whether the switch has PoE, and each port's PoE mode
+    stat/poe_status      each port's PoE state ("PoE turned ON")
+    config/profile_name  the active profile
+
+`python -m dante_mapper.gigacore ADDRESS` prints which paths a switch answers and their field
+names or record counts (never values), to find its MAC address table and LLDP neighbors."""
 
 import base64
 import json
+import re
+import urllib.parse
 import ssl
 import urllib.error
 import urllib.request
@@ -34,6 +47,16 @@ PATHS = ("device", "ports/port", "groups/group", "trunks/trunk", "poe/capable", 
 PROBE = ("lldp", "lldp/neighbors", "lldp/remote", "mac", "mac/table", "mactable", "fdb",
          "macs", "ports/statistics", "ports/stats", "statistics", "igmp", "multicast",
          "ptp", "network", "interfaces", "vlans", "system")
+
+
+GEN1_PATHS = ("config/switchlegend", "config/portlegend", "config/ports", "config/groups",
+              "config/poe_config", "stat/poe_status", "config/profile_name")
+# Gen1 pages that may hold the MAC address table and LLDP neighbors (to be confirmed).
+GEN1_PROBE = ("stat/lldp_neighbor", "stat/lldp_neighbors", "stat/dyna_mac", "stat/mac_table",
+              "stat/mac", "stat/ports", "stat/port", "stat/lldp", "config/lldp",
+              "config/portprotect")
+GEN1_MODELS = {10: "GigaCore 10", 12: "GigaCore 12", 14: "GigaCore 14R",
+               16: "GigaCore 16Xt/16RFO", 26: "GigaCore 26i"}
 
 
 class GigaCoreError(Exception):
@@ -70,12 +93,12 @@ class Client:
     """One switch's API, with one login. `get(url, headers, timeout)`: for tests, returns
     (status, body bytes)."""
 
-    def __init__(self, ip, user="admin", password="", timeout=4.0, get=None):
+    def __init__(self, ip, user="admin", password="", timeout=4.0, get=None, always=False):
         self.ip = ip
         self.timeout = timeout
         self.scheme = None
         self.headers = {"Accept": "application/json"}
-        if password:  # (no password: the switch has none, no header)
+        if password or always:  # (Gen2 with no password: no header; Gen1 always one)
             token = base64.b64encode(("%s:%s" % (user or "admin", password)).encode()).decode()
             self.headers["Authorization"] = "Basic " + token
         self._get = get or self._urlopen
@@ -138,6 +161,144 @@ class Client:
         except ValueError:
             return None
 
+    def text(self, path):
+        """A Gen1 page's text, or None."""
+        try:
+            status, body = self._get("http://%s/%s" % (self.ip, path), self.headers,
+                                     self.timeout)
+        except OSError:
+            return None
+        return body.decode("utf-8", "replace") if status == 200 else None
+
+
+def login_gen1(ip, tries, timeout=4.0, get=None):
+    """A first-generation GigaCore: (client, switch legend text, (user, password)) with the
+    first password it accepts (as "admin"). Raises GigaCoreError."""
+    refused = False
+    for user, password in tries or [("admin", "")]:
+        client = Client(ip, "admin", password, timeout, get, always=True)
+        try:
+            status, body = client._get("http://%s/config/switchlegend" % ip, client.headers,
+                                       timeout)
+        except OSError as err:
+            raise GigaCoreError("%s: no GigaCore page (HTTP: %s)" % (
+                ip, getattr(err, "reason", err)))
+        if status in (401, 403):
+            refused = True
+            continue
+        text = body.decode("utf-8", "replace")
+        if status == 200 and "," in text:
+            client.scheme = "http"
+            return client, text, ("admin", password)
+        raise GigaCoreError("%s: no first-generation GigaCore pages (status %s)" % (ip, status))
+    raise GigaCoreError("%s: login refused" % ip if refused else "%s: no login to try" % ip)
+
+
+def read_gen1(ip, tries=(("admin", ""),), timeout=4.0, get=None):
+    """Read a first-generation GigaCore: a switch record, as read() returns."""
+    client, legend, accepted = login_gen1(ip, list(tries), timeout, get)
+    data = {path: client.text(path) for path in GEN1_PATHS[1:]}
+    data["config/switchlegend"] = legend
+    switch = parse_gen1(ip, data)
+    switch["login"] = accepted
+    return switch
+
+
+def _unquote(text):
+    return urllib.parse.unquote(str(text or "")).strip()
+
+
+def _speed_duplex(fields):
+    """(speed in Mb/s, "full" / "half") from a Gen1 port's fields ("1Gfdx", "100hdx"), else
+    (None, None)."""
+    for field in fields:
+        found = re.fullmatch(r"(\d+)(G|M)?(fdx|hdx)", field.strip(), re.I)
+        if found:
+            speed = int(found.group(1)) * (1000 if (found.group(2) or "").upper() == "G" else 1)
+            return speed, "full" if found.group(3).lower() == "fdx" else "half"
+    return None, None
+
+
+def parse_gen1(ip, data):
+    """A switch record from a first-generation GigaCore's pages ({path: text})."""
+    legend = (data.get("config/switchlegend") or "").split(",", 7)
+    legend += [""] * (7 - len(legend))
+    port_rows = [r.split("/") for r in (data.get("config/ports") or "").split("|")]
+    port_rows = [r for r in port_rows if r and r[0].strip().isdigit()]
+    model = GEN1_MODELS.get(len(port_rows), "GigaCore")
+    name = _unquote(legend[0]) or ip
+    descr = _unquote(legend[1])
+    switch = {"ip": ip, "name": name, "model": model,
+              "descr": " ".join(x for x in ("Luminex", model, descr) if x),
+              "serial": legend[3].strip() or None, "mac": _mac(legend[6]),
+              "ports": {}, "fdb": {}, "lldp": [], "read_by": "gigacore-gen1",
+              "profile": _unquote((data.get("config/profile_name") or "").strip()[1:-1])
+              or None}
+    legends = [_unquote(x) for x in (data.get("config/portlegend") or "").split("/")]
+    for row in port_rows:
+        index = int(row[0])
+        up = len(row) > 9 and row[9].strip() == "Up"
+        speed, duplex = _speed_duplex(row) if up else (None, None)
+        switch["ports"][index] = {
+            "name": "Port %d" % index, "ifname": str(index),
+            "alias": legends[index - 1] if 0 < index <= len(legends) else "",
+            "up": up, "speed": speed, "duplex": duplex, "in_errors": None,
+            "enabled": len(row) > 2 and row[2].strip() != "0"}
+    vlans, isl = {}, []
+    for row in (data.get("config/groups") or "").split("|"):
+        fields = row.split("/")
+        if len(fields) < 4 or not fields[0].strip().isdigit():
+            continue
+        gid = int(fields[0])
+        members = [int(x) for x in fields[3].split(",") if x.strip().isdigit()]
+        group_name = _unquote(fields[2])
+        color = fields[5].strip() if len(fields) > 5 else None
+        if gid == 0:  # the ISL trunk: every group, tagged
+            isl = [(m, group_name or "ISL") for m in members]
+            continue
+        vlans[str(gid)] = {"name": group_name or "Group %d" % gid, "color": color or None,
+                           "untagged": [], "tagged": [], "group_id": gid}
+        for m in members:
+            port = switch["ports"].get(m)
+            if port is not None:
+                port.update(group=vlans[str(gid)]["name"], untagged=[gid], tagged=[],
+                            member_type="group", member_id=gid)
+                vlans[str(gid)]["untagged"].append(m)
+    for m, trunk in isl:
+        port = switch["ports"].get(m)
+        if port is not None:
+            port.update(trunk=trunk, untagged=[], tagged=sorted(int(v) for v in vlans),
+                        member_type="trunk", member_id=1)
+            for vlan in vlans.values():
+                vlan["tagged"].append(m)
+    switch["vlans"] = vlans
+    _gen1_poe(switch, data.get("config/poe_config") or "", data.get("stat/poe_status") or "")
+    return switch
+
+
+def _gen1_poe(switch, config, status):
+    parts = config.split("|", 4)
+    switch["poe_capable"] = parts[0].strip() == "1"
+    if not switch["poe_capable"] or len(parts) < 4:
+        return
+    enabled = {}
+    for entry in parts[3].split(","):
+        fields = entry.split("/")
+        if len(fields) > 3 and fields[0].strip().isdigit():
+            enabled[int(fields[0])] = fields[3].strip() != "0"
+    sourcing = set()
+    for entry in status[1:].split("|"):
+        fields = entry.split("/")
+        if len(fields) > 5 and fields[0].strip().isdigit() and \
+                fields[5].strip() == "PoE turned ON":
+            sourcing.add(int(fields[0]))
+    for index, on in enabled.items():
+        if index in switch["ports"]:
+            switch["ports"][index]["poe"] = {
+                "enabled": on, "sourcing": index in sourcing,
+                "status": "delivering power" if index in sourcing else
+                "searching" if on else "disabled"}
+
 
 def login(ip, tries, timeout=4.0, get=None):
     """Connect with the first of `tries` ([(user, password)]) that the switch accepts:
@@ -156,8 +317,19 @@ def login(ip, tries, timeout=4.0, get=None):
 
 def read(ip, tries=(("admin", ""),), timeout=4.0, get=None):
     """Read a GigaCore: a switch record (switchcli.read_switch's form) with "read_by":
-    "gigacore", and the login it accepted as "login". Raises GigaCoreError."""
-    client, device, accepted = login(ip, list(tries), timeout, get)
+    "gigacore" (or "gigacore-gen1"), and the login it accepted as "login". A switch without
+    the second-generation API is read as a first-generation one. Raises GigaCoreError."""
+    try:
+        client, device, accepted = login(ip, list(tries), timeout, get)
+    except GigaCoreError as gen2:
+        try:
+            return read_gen1(ip, tries, timeout, get)
+        except GigaCoreError as gen1:
+            if "login refused" in str(gen1):
+                raise
+            if "login refused" in str(gen2):
+                raise gen2
+            raise GigaCoreError("%s; %s" % (gen2, str(gen1).split(": ", 1)[-1]))
     data = {path: client.get(path) for path in PATHS[1:]}
     data["device"] = device
     switch = parse(ip, data)
@@ -215,8 +387,10 @@ def parse(ip, data):
             for vid in vlans:
                 vlans[vid]["tagged"].append(index)
         if index in poe:
-            port["poe"] = {"enabled": poe[index].get("enabled"),
-                           "sourcing": poe[index].get("indication") == "sourcing"}
+            sourcing = poe[index].get("indication") == "sourcing"
+            port["poe"] = {"enabled": poe[index].get("enabled"), "sourcing": sourcing,
+                           "status": "delivering power" if sourcing else
+                           "searching" if poe[index].get("enabled") else "disabled"}
         switch["ports"][index] = port
     switch["vlans"] = vlans
     return switch
@@ -244,7 +418,23 @@ def structure(ip, tries=(("admin", ""),), timeout=4.0, get=None, say=print):
     try:
         client, device, accepted = login(ip, list(tries), timeout, get)
     except GigaCoreError as err:
-        say(str(err))
+        try:
+            client, _, accepted = login_gen1(ip, list(tries), timeout, get)
+        except GigaCoreError as gen1:
+            say(str(err))
+            say(str(gen1))
+            return
+        say("http://%s: first-generation GigaCore, logged in as admin (%s)" % (
+            ip, "with a password" if accepted[1] else "no password"))
+        for path in GEN1_PATHS + GEN1_PROBE:
+            text = client.text(path)
+            if text is None:
+                say("%s: not answered" % path)
+            else:
+                rows = [r for r in text.split("|") if r.strip()]
+                say("%s: %d characters, %d records of %s fields" % (
+                    path, len(text), len(rows),
+                    "/".join(sorted({str(len(r.split("/"))) for r in rows})) or "0"))
         return
     say("%s://%s/api: logged in as %s (%s)" % (client.scheme, ip, accepted[0],
                                                "with a password" if accepted[1]
