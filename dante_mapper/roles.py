@@ -132,13 +132,18 @@ def classify(device, gateways=()):
             r for r in _NAMES if r[0] in ("Phone / tablet", "Computer")]:
         if re.search(pattern, names):
             return role
+    # Luminex makes switches (GigaCore, Araneo; named LUM and a serial number when not
+    # renamed) and LumiNode DMX nodes: a Luminex device is a switch unless named LumiNode.
+    maker = (device.get("manufacturer") or "").lower()
+    if (maker.startswith("luminex") or "luminex" in services) and \
+            not re.search(r"lumi-?node", names):
+        return "Switch"
     for role, types in _SERVICES:
         if services & set(types):
             return role
     for role, pattern in _NAMES[4:]:
         if re.search(pattern, names):
             return role
-    maker = (device.get("manufacturer") or "").lower()
     for role, pattern in _MAKERS:
         if maker and re.search(pattern, maker):
             return role

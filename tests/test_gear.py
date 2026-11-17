@@ -603,6 +603,10 @@ Ethernet adapter Office:
             "web_title": "Luminex GigaCore 30i"}}), "Switch")
         # A LumiNode is a DMX node, not a switch.
         self.assertIsNone(roles.classify({"name": "LumiNode 12", "manufacturer": "Luminex"}))
+        # Not renamed (LUM and its serial number), or known only by its maker: a switch.
+        for name in ("LUM0000001", "Luminex device"):
+            self.assertEqual(roles.classify({"name": name, "manufacturer": "Luminex",
+                                             "services": ["_luminex._tcp"]}), "Switch", name)
 
 
 class MilanAddressTest(unittest.TestCase):
