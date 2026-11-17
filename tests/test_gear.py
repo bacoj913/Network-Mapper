@@ -52,12 +52,12 @@ class ParseTest(unittest.TestCase):
         def mgmt(ip):
             return tlv(8, b"\x05\x01" + socket.inet_aton(ip) + b"\x02\x00\x00\x00\x01\x00")
         body = (tlv(1, b"\x04" + bytes(6)) + tlv(2, b"\x05g1") + tlv(3, b"\x00\x78") +
-                tlv(5, b"switch") + mgmt("169.254.100.100") + mgmt("10.249.81.44") +
+                tlv(5, b"switch") + mgmt("169.254.100.100") + mgmt("10.21.81.44") +
                 tlv(127, b"\x00\x80\xc2\x01\x00\x01") +
                 tlv(127, b"\x00\x80\xc2\x06\x0f\xa0") + tlv(0, b""))
         info = gear.parse_lldp(body)
         self.assertEqual((info["address"], info["addresses"], info["pvid"], info["mgmt_vlan"]),
-                         ("10.249.81.44", ["169.254.100.100", "10.249.81.44"], 1, 4000))
+                         ("10.21.81.44", ["169.254.100.100", "10.21.81.44"], 1, 4000))
 
     def test_lldp_reserved_address_family(self):
         """Netgear M4250 firmware that announces its IPv4 management address with address
@@ -235,8 +235,8 @@ class MapTest(unittest.TestCase):
         """Of a switch's announced addresses, a 10.x one is its management address; a factory
         default (192.168.0.239, 169.254.100.100) only when it has no other."""
         info = {}
-        gear._addresses(info, ["192.168.0.239", "172.16.0.5", "10.249.0.53"])
-        self.assertEqual(info["address"], "10.249.0.53")
+        gear._addresses(info, ["192.168.0.239", "172.16.0.5", "10.21.0.53"])
+        self.assertEqual(info["address"], "10.21.0.53")
         gear._addresses(info, ["192.168.0.239", "172.16.0.5"])
         self.assertEqual(info["address"], "172.16.0.5")
         gear._addresses(info, ["169.254.100.100", "192.168.0.239"])
@@ -248,10 +248,10 @@ class MapTest(unittest.TestCase):
         same whichever frame came last, with no "not on this computer's subnet" warning."""
         oob = {"protocol": "LLDP", "name": "SW-A", "port": "0/23", "chassis_mac":
                "28:94:01:00:00:01", "address": "192.168.0.239", "addresses": ["192.168.0.239"]}
-        mgmt = dict(oob, address="10.249.0.53", addresses=["10.249.0.53"])
+        mgmt = dict(oob, address="10.21.0.53", addresses=["10.21.0.53"])
         record = gear.merge_neighbor(None, oob)
         record = gear.merge_neighbor(record, mgmt)
-        self.assertEqual(record["addresses"], ["192.168.0.239", "10.249.0.53"])
+        self.assertEqual(record["addresses"], ["192.168.0.239", "10.21.0.53"])
         self.assertEqual(gear.merge_neighbor(record, dict(oob, name="SW-B",
                                                           chassis_mac="aa:00:00:00:00:02")
                                              )["addresses"], ["192.168.0.239"])
@@ -260,13 +260,13 @@ class MapTest(unittest.TestCase):
             raw = demo.raw()
             raw["switches"] = []
             raw["interfaces"] = [
-                {"name": "en16", "ip": "10.249.0.130", "netmask": "255.252.0.0"},
+                {"name": "en16", "ip": "10.21.0.130", "netmask": "255.252.0.0"},
                 {"name": "en17", "ip": "169.254.1.2", "netmask": "255.255.0.0"}]
-            raw["arp"]["10.249.0.53"] = "28:94:01:00:00:40"
-            raw["names"] = {"10.249.0.53": "sw-a-dns"}
+            raw["arp"]["10.21.0.53"] = "28:94:01:00:00:40"
+            raw["names"] = {"10.21.0.53": "sw-a-dns"}
             raw["neighbors"] = neighbors
             model = topology.build(raw)
-            found = [d for d in model["devices"] if "10.249.0.53" in (d.get("ips") or []) or
+            found = [d for d in model["devices"] if "10.21.0.53" in (d.get("ips") or []) or
                      "192.168.0.239" in (d.get("ips") or [])]
             subnet = [i for i in model["issues"] if "subnet" in i["text"] and
                       "SW-A" in i["text"]]
@@ -374,25 +374,25 @@ class SwitchOnTwoCardsTest(unittest.TestCase):
         state = cli.State(engine.args_from({"find_switches": False}))
         raw = demo.raw()
         raw["switches"] = []
-        raw["interfaces"] = [{"name": "en16", "ip": "10.249.0.130", "netmask": "255.252.0.0"},
+        raw["interfaces"] = [{"name": "en16", "ip": "10.21.0.130", "netmask": "255.252.0.0"},
                              {"name": "en17", "ip": "169.254.28.98", "netmask": "255.255.0.0"}]
-        raw["arp"]["10.249.0.53"] = "28:94:01:00:00:30"
-        raw["arp_cards"] = {"10.249.0.53": "en16"}
-        raw["names"] = {"10.249.0.53": "sw-dns-name"}
+        raw["arp"]["10.21.0.53"] = "28:94:01:00:00:30"
+        raw["arp_cards"] = {"10.21.0.53": "en16"}
+        raw["names"] = {"10.21.0.53": "sw-dns-name"}
         state.raw = raw
         state.model = topology.build(raw)
-        trunk = {"protocol": "LLDP", "name": "SW-A", "port": "0/25", "address": "10.249.0.53",
-                 "addresses": ["10.249.0.53"], "chassis_mac": "28:94:01:00:00:2e"}
+        trunk = {"protocol": "LLDP", "name": "SW-A", "port": "0/25", "address": "10.21.0.53",
+                 "addresses": ["10.21.0.53"], "chassis_mac": "28:94:01:00:00:2e"}
         access = dict(trunk, port="0/1", address="192.168.0.239", addresses=["192.168.0.239"])
         state.take_neighbors(copy.deepcopy({"en16": trunk, "en17": access}))
         before = state.model
         for heard in ({"en17": access}, {"en16": trunk}, {"en16": trunk, "en17": access}):
             state.take_neighbors(copy.deepcopy(heard))
             ids = [(d["id"], d["name"]) for d in state.model["devices"]
-                   if set(d.get("ips") or []) & {"10.249.0.53", "192.168.0.239"}]
-            self.assertEqual(ids, [("host-10-249-0-53", "SW-A")])
+                   if set(d.get("ips") or []) & {"10.21.0.53", "192.168.0.239"}]
+            self.assertEqual(ids, [("host-10-21-0-53", "SW-A")])
             ips = next(d["ips"] for d in state.model["devices"] if d["name"] == "SW-A")
-            self.assertEqual(ips, ["10.249.0.53"])  # (the OOB address only when it is in use)
+            self.assertEqual(ips, ["10.21.0.53"])  # (the OOB address only when it is in use)
             self.assertFalse([e for e in eventlog.changes(before, state.model)
                               if "Online" in e["text"] or "offline" in e["text"]])
             before = state.model
@@ -407,23 +407,23 @@ class OneEntryPerSwitchTest(unittest.TestCase):
     def raw(self, read=True):
         raw = demo.raw()
         raw["switches"] = []
-        raw["interfaces"] = [{"name": "en16", "ip": "10.249.0.130", "netmask": "255.252.0.0"},
+        raw["interfaces"] = [{"name": "en16", "ip": "10.21.0.130", "netmask": "255.252.0.0"},
                              {"name": "en17", "ip": "169.254.28.98", "netmask": "255.255.0.0"}]
-        raw["arp"]["10.249.0.53"] = "28:94:01:00:00:31"  # its VLAN 4000 interface
-        raw["arp_cards"] = {"10.249.0.53": "en16"}
+        raw["arp"]["10.21.0.53"] = "28:94:01:00:00:31"  # its VLAN 4000 interface
+        raw["arp_cards"] = {"10.21.0.53": "en16"}
         raw["gear"] = {"192.168.0.239": {"ip": "192.168.0.239", "name": "SW-HOSTNAME-SW",
                                          "model": "M4250-26G4F-PoE+", "maker": "NETGEAR",
                                          "mac": "28:94:01:00:00:2e", "source": "Netgear NSDP"}}
         raw["switch_errors"] = {"192.168.0.239": "no answer at 192.168.0.239"}
-        trunk = {"protocol": "LLDP", "name": "SW-A", "port": "0/25", "address": "10.249.0.53",
-                 "addresses": ["10.249.0.53"], "chassis_mac": "28:94:01:00:00:2e"}
+        trunk = {"protocol": "LLDP", "name": "SW-A", "port": "0/25", "address": "10.21.0.53",
+                 "addresses": ["10.21.0.53"], "chassis_mac": "28:94:01:00:00:2e"}
         access = dict(trunk, port="0/1", address="192.168.0.239", addresses=["192.168.0.239"])
         raw["neighbors"] = {"en16": trunk, "en17": access}
         if read:
             ports = {i: {"name": "0/%d" % i, "up": i in (2, 25), "speed": 1000}
                      for i in range(1, 27)}
             ports[1000] = {"name": "vlan 4000", "up": True, "speed": 10}
-            raw["switches"] = [{"ip": "10.249.0.53", "name": "SW-A", "descr": "M4250",
+            raw["switches"] = [{"ip": "10.21.0.53", "name": "SW-A", "descr": "M4250",
                                 "mac": "28:94:01:00:00:2e", "ports": ports, "lldp": [],
                                 "fdb": {"28:94:01:00:00:31": 1000}, "read_by": "cli"}]
         return raw
@@ -431,7 +431,7 @@ class OneEntryPerSwitchTest(unittest.TestCase):
     @staticmethod
     def ours(d):
         """A map device that is (part of) this switch."""
-        return bool(set(d.get("ips") or []) & {"10.249.0.53", "192.168.0.239"} or
+        return bool(set(d.get("ips") or []) & {"10.21.0.53", "192.168.0.239"} or
                     any(m.startswith("28:94:01") for m in d.get("macs") or []) or
                     d["name"] in ("SW-A", "SW-HOSTNAME-SW"))
 
@@ -463,7 +463,7 @@ class OneEntryPerSwitchTest(unittest.TestCase):
     def test_heard_switch_not_read_is_one_entry(self):
         model = topology.build(self.raw(read=False))
         found = [d for d in model["devices"] if self.ours(d)]
-        self.assertEqual([(d["name"], d["ips"]) for d in found], [("SW-A", ["10.249.0.53"])])
+        self.assertEqual([(d["name"], d["ips"]) for d in found], [("SW-A", ["10.21.0.53"])])
         self.assertFalse([i for i in model["issues"] if "192.168.0.239" in i["text"]])
         self.assertEqual(found[0].get("model"), "M4250-26G4F-PoE+")
 
@@ -476,7 +476,7 @@ class OneEntryPerSwitchTest(unittest.TestCase):
             raw["switches"][0]["mac"] = None
             if link == "dns":
                 raw["neighbors"] = {}
-                raw["names"] = {"10.249.0.53": "SW-HOSTNAME-SW"}
+                raw["names"] = {"10.21.0.53": "SW-HOSTNAME-SW"}
                 raw["gear"]["192.168.0.239"]["mac"] = "28:94:01:00:00:99"
             model = topology.build(raw)
             extra = [d["name"] for d in model["devices"] if self.ours(d)]
@@ -491,7 +491,7 @@ class OneEntryPerSwitchTest(unittest.TestCase):
             raw = self.raw()
             raw["switches"][0]["mac"] = None
             raw["neighbors"] = {}
-            raw["arp"].pop("10.249.0.53")
+            raw["arp"].pop("10.21.0.53")
             if link == "hostname":
                 raw["switches"][0]["running_config"] = 'hostname "SW-HOSTNAME-SW"\n'
                 raw["gear"]["192.168.0.239"]["mac"] = "aa:bb:cc:00:00:01"
@@ -525,8 +525,8 @@ class LldpAndCdpTest(unittest.TestCase):
     """A switch sending LLDP (system name, management address, chassis MAC) and CDP / ISDP
     (hostname, OOB address, no MAC) on the same port: one record per card, one switch."""
 
-    LLDP = {"protocol": "LLDP", "name": "SW-A", "port": "0/25", "address": "10.249.0.53",
-            "addresses": ["10.249.0.53"], "chassis_mac": "28:94:01:00:00:2e"}
+    LLDP = {"protocol": "LLDP", "name": "SW-A", "port": "0/25", "address": "10.21.0.53",
+            "addresses": ["10.21.0.53"], "chassis_mac": "28:94:01:00:00:2e"}
     CDP = {"protocol": "CDP", "name": "SW-HOSTNAME-SW", "port": "0/25",
            "address": "192.168.0.239", "addresses": ["192.168.0.239"],
            "platform": "M4250-26G4F-PoE+"}
@@ -537,7 +537,7 @@ class LldpAndCdpTest(unittest.TestCase):
             record = gear.merge_neighbor(record, first)  # (frames keep alternating)
             self.assertEqual((record["protocol"], record["name"], record["addresses"],
                               record["hostname"], record["cdp_addresses"]),
-                             ("LLDP", "SW-A", ["10.249.0.53"], "SW-HOSTNAME-SW",
+                             ("LLDP", "SW-A", ["10.21.0.53"], "SW-HOSTNAME-SW",
                               ["192.168.0.239"]))
 
     def test_one_switch_on_the_map(self):
@@ -562,12 +562,12 @@ class CardRouterTest(unittest.TestCase):
 Ethernet adapter Show:
 
    Connection-specific DNS Suffix  . : lan
-   IPv4 Address. . . . . . . . . . . : 10.248.0.40(Preferred)
+   IPv4 Address. . . . . . . . . . . : 10.20.0.40(Preferred)
    Subnet Mask . . . . . . . . . . . : 255.255.0.0
    Default Gateway . . . . . . . . . : fe80::1%12
-                                       10.248.0.2
-   DHCP Server . . . . . . . . . . . : 10.248.0.2
-   DNS Servers . . . . . . . . . . . : 10.248.0.2
+                                       10.20.0.2
+   DHCP Server . . . . . . . . . . . : 10.20.0.2
+   DNS Servers . . . . . . . . . . . : 10.20.0.2
 
 Ethernet adapter Office:
 
@@ -576,8 +576,8 @@ Ethernet adapter Office:
    Lease Obtained. . . . . . . . . . : Friday, 13 November 2026 14:01:22
 """
         self.assertEqual(netif.parse_windows_ipconfig(text),
-                         {"routers": ["10.248.0.2", "192.168.1.1"],
-                          "dhcp": ["10.248.0.2", "192.168.1.5"]})
+                         {"routers": ["10.20.0.2", "192.168.1.1"],
+                          "dhcp": ["10.20.0.2", "192.168.1.5"]})
 
     def test_card_router_is_a_router(self):
         raw = demo.raw()
@@ -592,7 +592,7 @@ Ethernet adapter Office:
 
     def test_gl_inet_is_a_router(self):
         self.assertEqual(roles.classify({"manufacturer": "GL Technologies (Hong Kong)",
-                                         "ips": ["10.248.0.2"], "macs": ["94:83:c4:81:30:42"]}),
+                                         "ips": ["10.20.0.2"], "macs": ["94:83:c4:81:30:42"]}),
                          "Router")
 
     def test_luminex_gigacore_is_a_switch(self):
@@ -670,8 +670,8 @@ class DanteAddressesTest(unittest.TestCase):
         raw = demo.raw()
         dvs = next(d for d in raw["devices"].values() if d["name"] == "RECORD-PC")
         dante_ip = dvs["ips"][0]
-        dvs["ips"] = ["10.249.0.130", dante_ip]  # (the management card's first, from mDNS)
-        raw["arp"]["10.249.0.130"] = "4c:ea:41:00:00:df"
+        dvs["ips"] = ["10.21.0.130", dante_ip]  # (the management card's first, from mDNS)
+        raw["arp"]["10.21.0.130"] = "4c:ea:41:00:00:df"
         raw["heartbeat"] = sorted(set(raw.get("heartbeat") or []) | {dante_ip})
         model = topology.build(raw)
         pc = next(d for d in model["devices"] if d["name"] == "RECORD-PC")
@@ -697,18 +697,18 @@ class DanteAddressesTest(unittest.TestCase):
         """Dante Virtual Soundcard on this computer, with two cards: one Dante device on the
         card its Dante ID names, and This computer on the other, whichever card its heartbeats
         seem to come from (they come back over the computer's own loopback)."""
-        for heard, cmc in (("10.249.0.130", "a4:83:e7:00:00:99"),
-                           ("10.249.0.130", "a4:83:e7:00:02:99"),
+        for heard, cmc in (("10.21.0.130", "a4:83:e7:00:00:99"),
+                           ("10.21.0.130", "a4:83:e7:00:02:99"),
                            ("192.168.10.99", "a4:83:e7:00:02:99")):
             raw = demo.raw()
             raw["interfaces"] = [
                 {"name": "en16", "ip": "192.168.10.99", "netmask": "255.255.255.0",
                  "mac": "a4:83:e7:00:00:99"},
-                {"name": "en17", "ip": "10.249.0.130", "netmask": "255.255.255.0",
+                {"name": "en17", "ip": "10.21.0.130", "netmask": "255.255.255.0",
                  "mac": "a4:83:e7:00:02:99"}]
             dvs = next(d for d in raw["devices"].values() if d["name"] == "RECORD-PC")
             # (its host name answers at both cards, or at the other card only)
-            dvs["ips"] = ["10.249.0.130", "192.168.10.99"] if heard != "192.168.10.99" else \
+            dvs["ips"] = ["10.21.0.130", "192.168.10.99"] if heard != "192.168.10.99" else \
                 [i["ip"] for i in raw["interfaces"] if i["mac"] != cmc]
             digits = cmc.replace(":", "")
             dvs["services"]["cmc"]["txt"]["id"] = digits[:6] + "fffe" + digits[6:]

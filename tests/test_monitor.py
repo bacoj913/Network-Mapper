@@ -130,10 +130,10 @@ class PresenceTest(unittest.TestCase):
         for _ in range(3):
             self.t.presence([ip], set())
         router = next(d for d in self.model["devices"] if d["name"] == "venue-gateway.venue.lan")
-        router["ips"] = ["10.248.0.1"]
+        router["ips"] = ["10.20.0.1"]
         self.t.know(self.model)
         self.assertEqual(self.t.events[-1]["state"], "online")
-        self.assertIn("now at 10.248.0.1", self.t.events[-1]["text"])
+        self.assertIn("now at 10.20.0.1", self.t.events[-1]["text"])
         self.assertNotIn(ip, self.t.offline)
 
     def test_never_answered_is_not_judged(self):

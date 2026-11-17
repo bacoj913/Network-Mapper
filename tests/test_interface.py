@@ -96,16 +96,16 @@ class PlacementTest(unittest.TestCase):
         raw = raw_with_switch_heard()
         raw["interfaces"] = [
             {"name": "en16", "ip": "169.254.185.102", "netmask": "255.255.0.0", "mac": "aa"},
-            {"name": "en16", "ip": "10.249.81.50", "netmask": "255.252.0.0", "mac": "aa"}]
+            {"name": "en16", "ip": "10.21.81.50", "netmask": "255.252.0.0", "mac": "aa"}]
         raw["arp"]["169.254.100.100"] = "00:11:22:33:44:55"
-        raw["neighbors"]["en16"].update(address="10.249.81.44",
-                                        addresses=["169.254.100.100", "10.249.81.44"],
+        raw["neighbors"]["en16"].update(address="10.21.81.44",
+                                        addresses=["169.254.100.100", "10.21.81.44"],
                                         mgmt_vlan=4000)
         model = topology.build(raw)
         switches = [d for d in model["devices"] if "169.254.100.100" in d["ips"] or
-                    "10.249.81.44" in d["ips"]]
+                    "10.21.81.44" in d["ips"]]
         self.assertEqual([sorted(d["ips"]) for d in switches],
-                         [["10.249.81.44", "169.254.100.100"]])
+                         [["10.21.81.44", "169.254.100.100"]])
         self.assertFalse([i for i in model["issues"] if "management address" in i["text"]])
 
     def test_other_subnet_named(self):
@@ -182,11 +182,11 @@ class SourceTest(unittest.TestCase):
         from unittest import mock
         cards = [netif.Interface("en0", "169.254.7.7", "255.255.0.0", wifi=True),
                  netif.Interface("en16", "169.254.185.102", "255.255.0.0"),
-                 netif.Interface("en17", "10.248.1.50", "255.252.0.0")]
+                 netif.Interface("en17", "10.20.1.50", "255.252.0.0")]
         with mock.patch.object(netif, "interfaces", return_value=cards):
             netif._source_cache["at"] = 0
             self.assertEqual(netif.source_for("169.254.100.100"), "169.254.185.102")
-            self.assertEqual(netif.source_for("10.249.81.44"), "10.248.1.50")
+            self.assertEqual(netif.source_for("10.21.81.44"), "10.20.1.50")
             self.assertIsNone(netif.source_for("8.8.8.8"))
             # Two cards on one subnet: the card of the device's ARP entry.
             netif.remember_cards({"169.254.100.100": "en0"})

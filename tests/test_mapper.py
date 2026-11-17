@@ -486,11 +486,11 @@ class SwitchArpTest(unittest.TestCase):
     def test_read_arp(self):
         tables = {
             snmp.IP_NET_TO_MEDIA_PHYS: {
-                "12.10.249.91.79": bytes.fromhex("d0699e0102ab"),
-                "12.10.249.91.255": bytes.fromhex("ffffffffffff"),  # (broadcast: not a host)
-                "12.10.249.91.80": bytes.fromhex("000000000000")}}
+                "12.10.21.91.79": bytes.fromhex("d0699e0102ab"),
+                "12.10.21.91.255": bytes.fromhex("ffffffffffff"),  # (broadcast: not a host)
+                "12.10.21.91.80": bytes.fromhex("000000000000")}}
         self.assertEqual(snmp.read_arp(lambda oid: tables.get(oid, {})),
-                         {"10.249.91.79": "d0:69:9e:01:02:ab"})
+                         {"10.21.91.79": "d0:69:9e:01:02:ab"})
         newer = {snmp.IP_NET_TO_PHYSICAL_PHYS: {
             "5.1.4.10.0.0.7": bytes.fromhex("001dc1310004"),
             "5.2.16.254.128.0.0.0.0.0.0.0.0.0.0.0.0.0.1": bytes.fromhex("001dc1310004")}}
@@ -502,9 +502,9 @@ class SwitchArpTest(unittest.TestCase):
         mac = "d8:80:39:00:00:42"  # a device known only from a switch's MAC table
         before = next(d for d in topology.build(raw)["devices"] if mac in d["macs"])
         self.assertEqual(before["ips"], [])
-        raw["switches"][0]["arp"] = {"10.249.91.42": mac}
+        raw["switches"][0]["arp"] = {"10.21.91.42": mac}
         after = next(d for d in topology.build(raw)["devices"] if mac in d["macs"])
-        self.assertEqual(after["ips"], ["10.249.91.42"])
+        self.assertEqual(after["ips"], ["10.21.91.42"])
 
 
 class ClockLeadersTest(unittest.TestCase):
@@ -546,13 +546,13 @@ class ForeignMdnsTest(unittest.TestCase):
     def test_foreign_answer(self):
         raw = demo.raw()
         self.assertTrue(raw["interfaces"] and raw["interfaces"][0].get("netmask"))
-        for host, ip in (("Jacobs-MacBook-Pro-3.local", "10.242.45.188"),
+        for host, ip in (("Office-Mac.local", "10.99.0.5"),
                          ("Riedel-NSA-002A-AA-BB-CC.local", "169.254.20.74")):
             raw["mdns_hosts"][host] = {"host": host, "ips": [ip], "services": ["_ipp"],
-                                       "names": ["HP ENVY 5540 series @ Jacob's MacBook Pro"]
-                                       if "Jacobs" in host else [], "txt": {}}
+                                       "names": ["Printer @ Office Mac"]
+                                       if "Office" in host else [], "txt": {}}
         hosts = {d.get("host") for d in topology.build(raw)["devices"]}
-        self.assertNotIn("Jacobs-MacBook-Pro-3.local", hosts)
+        self.assertNotIn("Office-Mac.local", hosts)
         self.assertIn("Riedel-NSA-002A-AA-BB-CC.local", hosts)
 
 
@@ -583,24 +583,24 @@ class RoutedDanteTest(unittest.TestCase):
     def test_routed_device(self):
         raw = demo.raw_for("laptop")
         mac = "d8:80:39:00:00:42"  # known only from a switch's MAC table
-        raw["switches"][0]["arp"] = {"10.249.91.42": mac, "10.249.91.43": "d8:80:39:00:00:43"}
+        raw["switches"][0]["arp"] = {"10.21.91.42": mac, "10.21.91.43": "d8:80:39:00:00:43"}
         asked = []
 
         def ask(ip):
             asked.append(ip)
             return {"arc_name": "STAGE-RIO", "tx_count": 8, "rx_count": 8, "errors": []} \
-                if ip == "10.249.91.42" else None
+                if ip == "10.21.91.42" else None
         topology._routed_dante(raw, lambda ip: False, None, ask=ask)
-        self.assertEqual(sorted(asked), ["10.249.91.42", "10.249.91.43"])
+        self.assertEqual(sorted(asked), ["10.21.91.42", "10.21.91.43"])
         model = topology.build(raw)
         rio = [d for d in model["devices"] if mac in d["macs"]]
         self.assertEqual([d["name"] for d in rio], ["STAGE-RIO"])  # (once, by its name)
-        self.assertEqual(rio[0]["ips"], ["10.249.91.42"])
+        self.assertEqual(rio[0]["ips"], ["10.21.91.42"])
         self.assertTrue(rio[0]["attachments"])  # (on its switch port)
         # Addresses already known are not asked again.
         asked.clear()
         topology._routed_dante(raw, lambda ip: False, None, ask=ask)
-        self.assertEqual(asked, ["10.249.91.43"])
+        self.assertEqual(asked, ["10.21.91.43"])
 
 
 class SnmpTest(unittest.TestCase):
@@ -1465,9 +1465,9 @@ class EventLogTest(unittest.TestCase):
         # A new address (DHCP, a router moved): the same MAC is the same device.
         moved = {"name": "GL-MT3000", "ips": ["192.168.8.1"], "macs": ["94:83:C4:81:30:42"]}
         self.assertTrue(eventlog.still_present(moved, [{"name": "GL-MT3000", "ips": [
-            "10.248.0.1"], "macs": ["94:83:c4:81:30:42"]}]))
+            "10.20.0.1"], "macs": ["94:83:c4:81:30:42"]}]))
         self.assertFalse(eventlog.still_present(dict(moved, name="X"), [{"name": "Y", "ips": [
-            "10.248.0.1"], "macs": ["94:83:c4:81:30:43"]}]))
+            "10.20.0.1"], "macs": ["94:83:c4:81:30:43"]}]))
 
     def test_scanner_warnings_once(self):
         """Each of the scanner's own warnings is logged once, not its progress lines."""
@@ -1651,12 +1651,12 @@ class MacAvbAccessTest(unittest.TestCase):
             return mock.Mock(returncode=1)  # the password dialog canceled
 
         with mock.patch.object(engine.subprocess, "run", fake_run), \
-                mock.patch("getpass.getuser", return_value="jacob"):
+                mock.patch("getpass.getuser", return_value="user1"):
             self.assertIsNone(engine.setup_mac_bpf())
         script = ran[0][-1]
         self.assertEqual(ran[0][:2], ["/usr/bin/osascript", "-e"])
         self.assertIn("with administrator privileges", script)
-        for part in ("dseditgroup -o edit -a jacob -t user access_bpf",
+        for part in ("dseditgroup -o edit -a user1 -t user access_bpf",
                      engine.BPF_PLIST, "launchctl bootstrap system", "--helper",
                      "/bin/sh '/Library/Application Support/Network Mapper/ChmodBPF'"):
             self.assertIn(part, script.replace("\\\\", "").replace('\\"', '"'))
