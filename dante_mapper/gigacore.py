@@ -25,7 +25,8 @@ that change nothing; the GET config/group_port page changes a port's group and i
     config/ports         per port ("|"-separated, fields "/"-separated): number, enabled, link
     config/groups        the groups and the ISL trunk (group 0), "/"-separated: number, type
                          (ISL, Management, Normal), name, member ports, -, color, -, VLAN
-                         ID, then four flags (not yet known)
+                         ID, IGMP snooping, IGMP querier, (not known), AVB (1 or 0; snooping
+                         and querier in the order of the switch's Groups page)
     config/poe_config    whether the switch has PoE, and each port's PoE mode
     stat/poe_status      each port's PoE state ("PoE turned ON")
     config/profile_name  the active profile
@@ -263,9 +264,16 @@ def parse_gen1(ip, data):
             int(fields[7]) > 0 else gid
         if str(vid) in vlans:  # (two groups on one VLAN: kept apart by their number)
             vid = gid
+        flags = [f.strip() == "1" if f.strip() in ("0", "1") else None for f in fields[8:12]]
+        flags += [None] * (4 - len(flags))
         vlans[str(vid)] = {"name": group_name or "Group %d" % gid, "color": color or None,
                            "untagged": [], "tagged": [], "group_id": gid,
-                           "group_type": fields[1].strip() or None}
+                           "group_type": fields[1].strip() or None, "avb": flags[3]}
+        if flags[0] is not None:
+            vlans[str(vid)]["igmp"] = {
+                "snooping": flags[0], "fast_leave": False, "report_suppression": False,
+                "querier": bool(flags[1]), "querier_state": None, "querier_address": None,
+                "querier_version": None, "last_querier": None, "last_querier_version": None}
         for m in members:
             port = switch["ports"].get(m)
             if port is not None:
@@ -280,6 +288,11 @@ def parse_gen1(ip, data):
             for vlan in vlans.values():
                 vlan["tagged"].append(m)
     switch["vlans"] = vlans
+    igmp = [v["igmp"] for v in vlans.values() if v.get("igmp")]
+    if igmp:
+        switch["igmp"] = {"snooping": any(i["snooping"] for i in igmp), "proxy_querier": False,
+                          "querier": any(i["querier"] for i in igmp), "querier_version": None,
+                          "querier_address": None}
     _gen1_poe(switch, data.get("config/poe_config") or "", data.get("stat/poe_status") or "")
     return switch
 

@@ -115,7 +115,7 @@ GEN1 = {
     "config/groups": "0/ISL/ISL/13,14//#999999/0/1/0/0/0/0|"
                      "1/Management/Management///#325197/0/1/1/1/1/0|"
                      "2/Normal/Dante/1,2,3//#ff0000/0/1331/1/1/1/0|"
-                     "3/Normal/Control/4,5//#00ff00/0/1341/1/1/1/0",
+                     "3/Normal/Control/4,5//#00ff00/0/1341/1/0/1/1",
     "config/poe_config": "1|x|x|1/x/x/2,2/x/x/0",
     "stat/poe_status": "x1/a/b/c/d/PoE turned ON/f/g|2/a/b/c/d/PoE turned OFF/f/g",
     "config/profile_name": "'Show%20A'",
@@ -164,6 +164,12 @@ class Gen1Test(unittest.TestCase):
         self.assertEqual(switch["vlans"]["1331"]["untagged"], [1, 2, 3])
         self.assertEqual(switch["vlans"]["1341"]["tagged"], [13, 14])
         self.assertEqual(switch["vlans"]["1"]["name"], "Management")
+        # IGMP snooping, querier and AVB per group (fields 8, 9 and 11).
+        dante, control = switch["vlans"]["1331"], switch["vlans"]["1341"]
+        self.assertEqual((dante["igmp"]["snooping"], dante["igmp"]["querier"], dante["avb"]),
+                         (True, True, False))
+        self.assertEqual((control["igmp"]["querier"], control["avb"]), (False, True))
+        self.assertTrue(switch["igmp"]["querier"])
         self.assertEqual(ports[1]["poe"]["status"], "delivering power")
         self.assertEqual(ports[2]["poe"]["status"], "disabled")
         # Read only: no page that changes a setting.
