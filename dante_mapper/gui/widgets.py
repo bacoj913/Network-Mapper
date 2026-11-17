@@ -2,8 +2,8 @@
 and the empty state a page shows when it has no content."""
 
 from PySide6.QtCore import QEvent, QObject, QSize, Qt, QTimer, Signal
-from PySide6.QtWidgets import (QButtonGroup, QHBoxLayout, QLabel, QMenu, QToolButton,
-                               QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QApplication, QButtonGroup, QHBoxLayout, QLabel, QMenu,
+                               QToolButton, QVBoxLayout, QWidget)
 
 
 class PageBar(QWidget):
@@ -46,6 +46,9 @@ class Segmented(QWidget):
             button.setObjectName("first" if i == 0 else "last" if i == len(choices) - 1
                                  else "middle")
             button.setProperty("segment", True)
+            # The window's font, set on the button: a Mac gives tool buttons a smaller one, and
+            # the restyle on each click (_mark_neighbor) must not change it.
+            button.setFont(QApplication.font())
             self.group.addButton(button, i)
             row.addWidget(button)
             self.buttons.append(button)
@@ -58,6 +61,7 @@ class Segmented(QWidget):
         self.more.setFocusPolicy(Qt.NoFocus)
         self.more.setObjectName("last")
         self.more.setProperty("segment", True)
+        self.more.setFont(QApplication.font())
         self.more.setPopupMode(QToolButton.InstantPopup)
         self.more.setMenu(QMenu(self.more))
         self.more.menu().aboutToShow.connect(self._fill_more)

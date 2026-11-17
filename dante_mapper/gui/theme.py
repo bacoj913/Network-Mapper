@@ -290,8 +290,10 @@ QToolButton[segment="true"]#last { border-top-right-radius: 5px;
 QToolButton[segment="true"]:hover { background: %(row_hover)s; }
 QToolButton[segment="true"]:checked { background: %(accent)s; color: %(accent_text)s;
     border-color: %(accent)s; }
-QToolButton[segment="true"][beforeChecked="true"] { border-right-width: 0; }
-QToolButton[segment="true"]:checked { border-left-width: 1px; }
+QToolButton[segment="true"][beforeChecked="true"] { border-right-width: 0;
+    padding-right: 13px; }
+QToolButton[segment="true"]:checked { border-left-width: 1px; padding-left: 11px; }
+QToolButton[segment="true"]#first:checked { padding-left: 12px; }
 QToolButton[segment="true"][ring="true"]:checked { background: %(panel)s; color: %(text)s;
     border-color: %(accent)s; }
 QToolButton[segment="true"]:disabled { color: %(faint)s; background: %(window)s; }
