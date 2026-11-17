@@ -1015,9 +1015,16 @@ class AddLoginTest(unittest.TestCase):
             win.set_model(topology.build(demo.raw_for("comms")))
             dialog = window.SettingsDialog(dict(win.options, **win.prefs_now()), win,
                                            "Device Logins")
-            names = dialog._known_devices()
-            self.assertTrue({"ARCADIA", "FS-II-BASE"} <= set(names))
-            self.assertNotIn("ECLIPSE-HX", names)  # (FreeSpeak on Eclipse: no CCM)
+            kinds = dialog._login_kinds()
+            self.assertEqual((kinds["ARCADIA"], kinds["FS-II-BASE"]), ("ccm", "ccm"))
+            self.assertEqual(kinds["ECLIPSE-HX"], "standard")  # (FreeSpeak on Eclipse: no CCM)
+            switch = win.model["switches"][0]["name"]
+            self.assertEqual(kinds[switch], "snmp")
+            # Every device with an address is listed: amplifiers, stations, switches first.
+            others = [d["name"] for d in win.model["devices"] if d.get("ips")]
+            self.assertTrue(set(others) <= set(kinds))
+            names = list(kinds)
+            self.assertLess(names.index("ARCADIA"), names.index(switch))
             with mock.patch.object(QInputDialog, "getItem", return_value=("ARCADIA", True)):
                 dialog._add_login()
             self.assertEqual(dialog.login_rows()[-1]["kind"], "ccm")

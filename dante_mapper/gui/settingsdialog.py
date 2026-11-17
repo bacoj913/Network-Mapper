@@ -572,28 +572,43 @@ class SettingsDialog(QDialog):
                       if (d.get("comms") or {}).get("system") == "ccm" or
                       comms.classify(d) == "ccm")
 
-    def _known_devices(self):
-        """The devices on the map that a login can be for: amplifiers, Clear-Com stations, then
-        switches."""
+    def _login_kinds(self):
+        """{device name: the kind of login it takes}, for every device on the map that a login
+        can be for, in the order Add Login lists them: amplifiers, Clear-Com stations, switches
+        (read over SNMP, then the others), routers, then every other device with an address."""
         model = getattr(self.main_window, "model", None) or {}
-        amps = sorted(d["name"] for d in model.get("devices", [])
-                      if (d.get("unica") or "Powersoft" in (d.get("manufacturer") or "")))
-        switches = sorted(s["name"] for s in model.get("switches", []))
-        return amps + self._ccm_stations() + switches
+        devices = [d for d in model.get("devices", []) if d.get("ips") and d.get("name")]
+        out = {}
+        for d in sorted(devices, key=lambda d: d["name"].lower()):
+            if d.get("unica") or "Powersoft" in (d.get("manufacturer") or ""):
+                out[d["name"]] = "powersoft"
+        for name in self._ccm_stations():
+            out.setdefault(name, "ccm")
+        for s in sorted(model.get("switches", []), key=lambda s: s["name"].lower()):
+            out.setdefault(s["name"], "snmp" if s.get("read_by") not in ("cli", "gigacore")
+                           else "switch")
+        for role, kind in (("Switch", "switch"), ("Router", "standard")):
+            for d in sorted(devices, key=lambda d: d["name"].lower()):
+                if d.get("role") == role:
+                    out.setdefault(d["name"], kind)
+        for d in sorted(devices, key=lambda d: d["name"].lower()):
+            out.setdefault(d["name"], "standard")
+        return out
+
+    def _known_devices(self):
+        """The devices on the map that a login can be for (see _login_kinds)."""
+        return list(self._login_kinds())
 
     def _add_login(self):
-        """Ask which device the new login is for and add a row for it (SNMP for a switch,
-        Clear-Com CCM for a Clear-Com station)."""
-        names = self._known_devices()
+        """Ask which device the new login is for and add a row for it, its kind chosen from
+        the device (SNMP for a switch read over SNMP, Switch for another switch, Clear-Com CCM
+        for a station, Powersoft for an amplifier, Standard Login for anything else)."""
+        kinds = self._login_kinds()
         name, ok = QInputDialog.getItem(self, "Add Login", "Device (choose one, or enter a name "
-                                        "or IP address):", names, 0, True)
+                                        "or IP address):", list(kinds), 0, True)
         name = name.strip()
         if ok and name:
-            model = getattr(self.main_window, "model", None) or {}
-            switch = any(s["name"] == name for s in model.get("switches", []))
-            ccm = name in self._ccm_stations()
-            self._add_login_row({"device": name, "kind": "snmp" if switch else
-                                 "ccm" if ccm else "powersoft"})
+            self._add_login_row({"device": name, "kind": kinds.get(name, "standard")})
 
     def _add_login_row(self, login):
         """Add one login to the table: its device, kind (pop-up menu), user and hidden password."""

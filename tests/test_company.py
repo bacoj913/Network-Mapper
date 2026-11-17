@@ -117,12 +117,15 @@ class ManagerTest(unittest.TestCase):
         options = company.apply_options(dict(engine.DEFAULTS), company.load(json.dumps(out)))
         self.assertEqual([x["user"] for x in options["switch_cli_logins"]], ["netops", "admin"])
         # Standard logins and the kinds ticked for them: kept with the network standards.
+        # (none chosen in the profile: switches only)
+        self.assertEqual([k for k, b in window.standard_use.items() if b.isChecked()],
+                         ["switch"])
         window._add_standard_login({"user": "std", "password": "s"})
-        window.standard_use["powersoft"].setChecked(False)
+        window.standard_use["ccm"].setChecked(True)
         out = company.clean(window.data())
         device = out["standards"]["device_logins"]
         self.assertEqual(device["logins"], [{"user": "std", "password": "s"}])
-        self.assertNotIn("powersoft", device["use"])
+        self.assertEqual(device["use"], ["switch", "ccm"])
         self.assertEqual(out["standards"]["subnets"], data["standards"]["subnets"])
         window.load(out)
         self.assertFalse(window.standard_use["powersoft"].isChecked())
@@ -146,7 +149,7 @@ class ApplyTest(unittest.TestCase):
         self.assertEqual(options["switch_cli_logins"], [{"user": "netops", "password": "a"}])
         self.assertEqual(options["standard_logins"], [{"user": "admin", "password": "b"},
                                                       {"user": "netops", "password": "a"}])
-        self.assertIsNone(options["standard_for"])  # (none ticked saved: every kind)
+        self.assertEqual(options["standard_for"], ["switch"])  # (none chosen: switches only)
         cli = engine.switch_cli(options)
         self.assertEqual([x["user"] for x in cli["standard"]], ["admin", "netops"])
         profile["standards"]["device_logins"]["use"] = ["ccm"]

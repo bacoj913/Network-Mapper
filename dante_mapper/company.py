@@ -59,8 +59,9 @@ def load(text):
                 if isinstance(x, dict) and x.get("user")]
     use = ((data.get("standards") or {}).get("device_logins") or {}).get("use")
     return {"standard_logins": standard,
-            # (the kinds of device they are for: None, every kind)
-            "standard_for": [str(x) for x in use] if isinstance(use, list) else None,
+            # (the kinds of device they are for; none chosen: switches only, as before the
+            # choice existed, so that a company's logins never go to more kinds unasked)
+            "standard_for": [str(x) for x in use] if isinstance(use, list) else ["switch"],
             "name": data.get("name") or (naming or {}).get("name") or "",
             "naming": colorcode.load_profile(naming) if naming else None,
             "switches": switches,

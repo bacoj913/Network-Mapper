@@ -580,8 +580,8 @@ class ManagerWindow(QMainWindow):
             if isinstance(login, dict):
                 self._add_standard_login(login)
         use = ((data.get("standards") or {}).get("device_logins") or {}).get("use")
-        for kind, box in self.standard_use.items():  # (none saved: every kind)
-            box.setChecked(not isinstance(use, list) or kind in use)
+        for kind, box in self.standard_use.items():  # (none saved: switches only)
+            box.setChecked(kind in use if isinstance(use, list) else kind == "switch")
         self._test()
 
     def _standards(self):
