@@ -320,6 +320,9 @@ class SessionTest(unittest.TestCase):
                          ("half", False, None))
         self.assertEqual(switch["fdb"], {"00:1d:c1:00:00:01": 1, "00:1d:c1:00:00:02": 2,
                                          "00:aa:bb:cc:dd:ee": 9})
+        # The VLAN each MAC was learned on.
+        self.assertEqual(switch["fdb_vlan"], {"00:1d:c1:00:00:01": 10, "00:1d:c1:00:00:02": 10,
+                                              "00:aa:bb:cc:dd:ee": 1})
         self.assertEqual(switch["lldp"], [{
             "local_if": 9, "chassis": "00:aa:bb:cc:dd:ee", "port": "Uplink to FOH",
             "sys_name": "SW-STAGE", "addresses": ["10.21.81.44"]}])

@@ -656,6 +656,7 @@ class SnmpTest(unittest.TestCase):
         self.assertEqual(switch["ports"][2], {"name": "ge-0/0/2", "speed": 100, "up": True,
                                               "in_errors": 7})
         self.assertEqual(switch["fdb"]["00:1d:c1:31:00:01"], 2)
+        self.assertEqual(switch["fdb_vlan"]["00:1d:c1:31:00:01"], 10)  # (learned on VLAN 10)
         self.assertEqual(switch["lldp"], [{"local_if": 9, "chassis": "00:11:22:00:00:03",
                                            "port": "ge-0/0/1", "sys_name": "SW-STAGE",
                                            "addresses": ["192.168.10.3"]}])

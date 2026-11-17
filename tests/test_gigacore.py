@@ -214,13 +214,51 @@ class Gen1Test(unittest.TestCase):
         model = topology.build({"devices": {}, "switches": [sw, gc]})
         ids = {s["name"]: s["id"] for s in model["switches"]}
         behind = [d for d in model["devices"] if "00:00:00:00:40:01" in d["macs"]]
-        self.assertEqual(behind[0].get("behind_switch"), ids["GC 14R FOH"])
+        self.assertEqual([(a["switch"], a["if"], a["port"]) for a in behind[0]["attachments"]],
+                         [(ids["GC 14R FOH"], None, "Port unknown")])
         # Another of the GigaCore's own MACs (same block) is the GigaCore, not a device.
         self.assertFalse([d for d in model["devices"] if "00:00:00:00:20:0d" in d["macs"]])
         on_port = [d for d in model["devices"] if "00:00:00:00:40:02" in d["macs"]]
         self.assertEqual(on_port[0]["attachments"][0]["if"], 2)
         out = layout.build(model)
         self.assertTrue(out)
+
+    def test_vlan_from_subnet(self):
+        """A device behind the GigaCore (port not known) gets the VLAN its subnet is on, from
+        the devices on that subnet whose port is known."""
+        gc = gigacore.parse_gen1("10.0.0.8", GEN1)
+        ports = {i: {"name": "Port %d" % i, "ifname": "0/%d" % i, "up": True, "speed": 1000,
+                     "duplex": "full", "alias": "", "in_errors": None,
+                     "untagged": [1331] if i == 2 else [], "tagged": [] if i == 2 else [1331],
+                     "pvid": 1331 if i == 2 else 1} for i in range(1, 6)}
+        sw = {"ip": "10.0.0.2", "name": "SW-FOH", "descr": "", "mac": "00:00:00:00:30:01",
+              "ports": ports, "lldp": [], "read_by": "cli",
+              "vlans": {"1331": {"name": "Dante", "untagged": [2], "tagged": [5]}},
+              "fdb": {"00:00:00:00:20:01": 5, "00:00:00:00:40:01": 5,
+                      "00:00:00:00:40:02": 2}}
+        raw = {"devices": {}, "switches": [sw, gc],
+               "arp": {"10.0.0.21": "00:00:00:00:40:02", "10.0.0.22": "00:00:00:00:40:01"},
+               "interfaces": [{"name": "en0", "ip": "10.0.0.100",
+                               "netmask": "255.255.255.0"}]}
+        model = topology.build(raw)
+        on_port = next(d for d in model["devices"] if "00:00:00:00:40:02" in d["macs"])
+        behind = next(d for d in model["devices"] if "00:00:00:00:40:01" in d["macs"])
+        self.assertEqual(on_port["attachments"][0]["vlan"], 1331)
+        self.assertEqual((behind["attachments"][0]["vlan"],
+                          behind["attachments"][0].get("vlan_from")), (1331, "subnet"))
+        # Its port: VLAN 1331 is the Dante group (ports 1, 2, 3); 1 and 2 have a link.
+        self.assertEqual((behind["attachments"][0]["if"], behind["attachments"][0]["port"]),
+                         (None, "Port 1 or 2"))
+        # The VLAN the neighbor learned it on comes first, and the only port with a link in
+        # that VLAN's group (Control, 1341: ports 4 and 5, only 5 up) is its port.
+        sw["fdb_vlan"] = {"00:00:00:00:40:01": 1341}
+        gc["ports"][5]["up"] = True
+        gc["ports"][5]["speed"] = 1000
+        behind = next(d for d in topology.build(raw)["devices"]
+                      if "00:00:00:00:40:01" in d["macs"])
+        a = behind["attachments"][0]
+        self.assertEqual((a["vlan"], a["vlan_from"], a["if"], a["port"], a["speed"]),
+                         (1341, "learned", 5, "Port 5", 1000))
 
     def test_querier_check(self):
         """IGMP: a group whose querier is on has one; an unused group (only on the ISL) is not

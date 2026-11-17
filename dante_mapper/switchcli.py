@@ -537,7 +537,11 @@ def read(session, host, log=None):
         status = column(row, "Status").lower()
         index = index_of(column(row, "Interface"))
         if found and index is not None and status not in ("self", "management"):
-            switch["fdb"][found.group(1).lower().replace("-", ":")] = index
+            mac = found.group(1).lower().replace("-", ":")
+            switch["fdb"][mac] = index
+            vlan = column(row, "VLAN").strip()
+            if vlan.isdigit():  # (the VLAN it was learned on)
+                switch.setdefault("fdb_vlan", {})[mac] = int(vlan)
 
     lldp_ports = []
     for row in table(show("show lldp remote-device all")):

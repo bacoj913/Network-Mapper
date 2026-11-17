@@ -163,6 +163,11 @@ def natural_key(text):
     return re.sub(r"\d+", lambda m: m.group().zfill(12), str(text or "").lower())
 
 
+def port_key(a):
+    """An attachment's port as the map groups devices by it, or None (no port, or unknown)."""
+    return str(a["if"]) if a and a.get("if") is not None else None
+
+
 def _port_sort(key):
     """Sort key for a port: numeric ports in number order, anything else last."""
     return int(key) if str(key).isdigit() else 10 ** 9
@@ -269,7 +274,8 @@ def build(model, show_other=True, aspect=TARGET_ASPECT, moved=None, pa=False, ta
         a = next((a for a in d["attachments"] if a["switch"] in by_id and
                   a["switch"] not in {g.id for g in gear}), None)
         hub.attached = a is not None
-        first = gear_on_port.get((a["switch"], str(a["if"]))) if a else None
+        # (A port that is not known is not one port: no gear stands for it.)
+        first = gear_on_port.get((a["switch"], port_key(a))) if port_key(a) else None
         if first:  # further equipment on that port: behind the first
             links.append({"a": {"switch": first.id, "if": None, "port": None},
                           "b": {"switch": hub.id, "if": None, "port": None},
@@ -278,7 +284,8 @@ def build(model, show_other=True, aspect=TARGET_ASPECT, moved=None, pa=False, ta
             links.append({"a": {"switch": a["switch"], "if": a["if"], "port": a.get("port")},
                           "b": {"switch": hub.id, "if": None, "port": None},
                           "speed": a.get("speed"), "source": "gear"})
-            gear_on_port[(a["switch"], str(a["if"]))] = hub
+            if port_key(a):
+                gear_on_port[(a["switch"], port_key(a))] = hub
     # Separate networks (devices found through different cards of this computer, even on the
     # same subnet) are drawn apart: each has its own router, or its own Network node, at the
     # top of its own tree. A router whose card is not known serves any network without its own.
@@ -321,14 +328,11 @@ def build(model, show_other=True, aspect=TARGET_ASPECT, moved=None, pa=False, ta
             continue
         a = next((a for a in sorted(d["attachments"], key=lambda a: a.get("network") ==
                                     "secondary") if a["switch"] in by_id), None)
-        behind = gear_on_port.get((a["switch"], str(a["if"]))) if a else None
+        behind = gear_on_port.get((a["switch"], port_key(a))) if port_key(a) else None
         if behind:
             behind.devices.append((d, None))
-        elif a:
-            by_id[a["switch"]].devices.append((d, str(a["if"])))
-        elif by_id.get(d.get("behind_switch")) is not None:
-            # On a switch read without a MAC table (a GigaCore): port unknown.
-            by_id[d["behind_switch"]].devices.append((d, None))
+        elif a:  # (port unknown, on a switch read without a MAC table: under no port)
+            by_id[a["switch"]].devices.append((d, port_key(a)))
         elif by_id.get(d.get("behind")) is not None and by_id[d["behind"]].gear is not None:
             # Port unknown, but known to be behind a network device (an AVB switch on its
             # clock's path, the switch this computer receives over LLDP): place it there.
@@ -345,7 +349,7 @@ def build(model, show_other=True, aspect=TARGET_ASPECT, moved=None, pa=False, ta
             continue
         a = next((a for a in d["attachments"] if a["switch"] == switch_id), None)
         hub.devices.append((dict(d, id="%s@%s" % (device_id, switch_id), copy_of=device_id,
-                                 missing=missing), str(a["if"]) if a else None))
+                                 missing=missing), port_key(a)))
     opened = set(model.get("ports_open") or ())
     for hub in switches + list(clouds.values()):
         hub.devices.sort(key=lambda dp: (_port_sort(dp[1]) if dp[1] else 10 ** 9,
@@ -396,7 +400,7 @@ def build(model, show_other=True, aspect=TARGET_ASPECT, moved=None, pa=False, ta
                         "copy_of", d["id"]), "port_row": pt, "kind": d["kind"],
                         "name": port_row_name(pt), "ips": pt.get("ips") or [],
                         "macs": pt.get("macs") or [], "attachments": [a] if a else []},
-                        str(a["if"]) if a and a["switch"] == hub.id else None))
+                        port_key(a) if a and a["switch"] == hub.id else None))
         hub.devices = rows
 
     # The tree: each group of connected switches is rooted at its most central switch (usually

@@ -1681,13 +1681,15 @@ def build(raw):
                             not _virtual_port(sw, port):
                         spots.append((sw, port, mac))
         if not spots:  # (port unknown: on a switch without a MAC table, by its neighbor's)
-            device.pop("behind_switch", None)
             for mac in device["macs"]:
                 for sw in switches:
                     port = sw["_raw"]["fdb"].get(mac)
-                    if port is not None and toward_blind(sw, port) and \
-                            toward_blind(sw, port) is not sw:
-                        device["behind_switch"] = toward_blind(sw, port)["id"]
+                    there = toward_blind(sw, port) if port is not None else None
+                    if there is not None and there is not sw and \
+                            not any(s[0] is there for s in spots):
+                        # (with the VLAN the neighbor learned it on, where it says)
+                        spots.append((there, None, mac,
+                                      (sw["_raw"].get("fdb_vlan") or {}).get(mac)))
         seen = set()
         for spot in spots:
             sw, port = spot[0], spot[1]
@@ -1695,13 +1697,16 @@ def build(raw):
             if (sw["id"], port) in seen:
                 continue
             seen.add((sw["id"], port))
-            info = sw["ports"].get(str(port), {})
+            info = sw["ports"].get(str(port), {}) if port is not None else {}
             device["attachments"].append({
-                "switch": sw["id"], "if": port, "port": info.get("name") or str(port),
+                "switch": sw["id"], "if": port,
+                "port": info.get("name") or (str(port) if port is not None else "Port unknown"),
                 "speed": info.get("speed"), "up": info.get("up"),
                 "in_errors": info.get("in_errors"), "mac": mac,
                 "network": nets.of(ip_of_mac.get(mac)) if mac else None,
             })
+            if port is None and len(spot) > 3 and spot[3]:
+                device["attachments"][-1]["learned_vlan"] = spot[3]
             if device["kind"] in ("other", "self"):
                 continue
             if info.get("speed") and info["speed"] < GIGABIT:
@@ -1724,8 +1729,8 @@ def build(raw):
                    % (by_id_name(switches, link["a"]["switch"]),
                       by_id_name(switches, link["b"]["switch"]), link["speed"]))
     if switches:
-        unplaced = [d["name"] for d in devices if not d["attachments"] and
-                    not d.get("behind_switch") and d["kind"] not in ("other", "self")]
+        unplaced = [d["name"] for d in devices
+                    if not d["attachments"] and d["kind"] not in ("other", "self")]
         if unplaced:
             _issue(issues, "info", "Not on any switch port: %s (behind an unmanaged switch, or "
                                    "MAC unknown)" % few(unplaced))
@@ -1877,6 +1882,7 @@ def build(raw):
         del sw["_raw"]
         sw["gptp_grandmaster"] = any(g["is_switch"] and g["mac"] == sw["mac"] for g in gptp)
     subnets = _card_subnets(raw, devices)
+    _vlan_by_subnet(devices, switches)
     model = {
         "subnets": subnets,
         "generated": raw.get("finished", time.time()),
@@ -1950,6 +1956,47 @@ def _card_subnets(raw, devices):
         d["via"] = via
         d["subnet"] = subnet_of.get(via)
     return [{"subnet": str(net), "card": card} for net, card in nets]
+
+
+def _vlan_by_subnet(devices, switches):
+    """A device on a switch whose port is not known (a switch read without a MAC table, a
+    GigaCore): its VLAN, the one its neighbor learned its MAC on, else the one its subnet is on
+    (from the devices on that subnet whose port is known, the most of them), when the switch
+    carries it; then its port: that VLAN's access port with a link, when only one has one
+    (else those ports, "Port 1 or 3")."""
+    on_subnet = {}
+    for d in devices:
+        for a in d["attachments"]:
+            if a.get("if") is not None and a.get("vlan") and d.get("subnet"):
+                counts = on_subnet.setdefault((d["subnet"], a.get("network")), {})
+                counts[a["vlan"]] = counts.get(a["vlan"], 0) + 1
+    by_id = {sw["id"]: sw for sw in switches}
+    for d in devices:
+        for a in d["attachments"]:
+            sw = by_id.get(a["switch"])
+            if a.get("if") is not None or a.get("vlan") or sw is None:
+                continue
+            vlans = {str(v) for v in sw.get("vlans") or {}}
+            vlan, how = a.get("learned_vlan"), "learned"
+            if str(vlan) not in vlans:
+                counts = on_subnet.get((d.get("subnet"), a.get("network"))) or {}
+                vlan = max(sorted(counts), key=lambda v: counts[v]) if counts else None
+                how = "subnet"
+            if vlan is None or str(vlan) not in vlans:
+                continue
+            a.update(vlan=vlan, tagged=[], mode="access", vlan_from=how)
+            up = [(int(i), p) for i, p in sw["ports"].items()
+                  if p.get("up") and p.get("member_type") != "trunk" and
+                  (p.get("untagged") or []) == [vlan]]
+            if len(up) == 1:  # (the only port with a link in that VLAN: it is on that one)
+                index, port = up[0]
+                a.update({"if": index, "port": port.get("name") or str(index),
+                          "speed": port.get("speed"), "up": True,
+                          "in_errors": port.get("in_errors"), "port_from": "group"})
+            elif up:
+                nums = [(p.get("name") or str(i)).replace("Port ", "") for i, p in sorted(up)]
+                a["port"] = "Port %s or %s" % (", ".join(nums[:-1]), nums[-1])
+                a["port_candidates"] = [i for i, _ in sorted(up)]
 
 
 def _clock_mac(clock_id):

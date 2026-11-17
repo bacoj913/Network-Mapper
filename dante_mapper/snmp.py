@@ -486,11 +486,16 @@ def read_switch(client, log=None):
 
     # The MAC table names bridge ports; translate them to ifIndex so they match the ports.
     bridge_to_if = {int(k): v for k, v in safe_walk(BASE_PORT_IFINDEX).items() if k.isdigit()}
-    fdb = safe_walk(DOT1Q_FDB_PORT) or safe_walk(DOT1D_FDB_PORT)
+    fdb = safe_walk(DOT1Q_FDB_PORT)
+    by_vlan = bool(fdb)  # (Q-BRIDGE: indexed by the VLAN each MAC was learned on, then the MAC)
+    fdb = fdb or safe_walk(DOT1D_FDB_PORT)
     for suffix, bridge_port in fdb.items():
         mac = _mac_from_suffix(suffix)
         if mac and bridge_port:
             switch["fdb"][mac] = bridge_to_if.get(bridge_port, bridge_port)
+            parts = suffix.split(".")
+            if by_vlan and len(parts) == 7 and parts[0].isdigit():
+                switch.setdefault("fdb_vlan", {})[mac] = int(parts[0])
 
     # LLDP local port numbers are often the ifIndex; when they are not, match by port name.
     loc_ports = safe_walk(LLDP_LOC_PORT_ID)
