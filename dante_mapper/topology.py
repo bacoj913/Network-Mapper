@@ -1462,6 +1462,17 @@ def build(raw):
     leaders = clock.get("leaders", [])
     for leader in leaders:
         device = by_mac.get(leader.get("mac")) or by_ip.get(leader.get("ip"))
+        mac = normalize_mac(leader.get("mac") or "")
+        if device is None and mac and not same_switch_mac(mac, read_macs):
+            # A clock leader heard and known from nothing else (on a cable through no switch
+            # read, a VLAN with no other answer): on the map all the same.
+            ip = leader.get("ip")
+            label = hosts.vendor(mac)
+            device = _blank("mac-" + mac.replace(":", ""), unnamed(label, ip, mac), "other",
+                            macs=[mac], ips=[ip] if ip else [], manufacturer=label)
+            device["found_by"] = "PTP clock"
+            devices.append(device)
+            index(device)
         if device:
             leader["device"] = device["id"]
             # A clock that names another clock as its grandmaster passes on that clock's time:

@@ -982,6 +982,18 @@ class TopologyTest(unittest.TestCase):
         model = topology.build(raw)
         self.assertTrue(any("2 clock leaders" in i["text"] for i in model["issues"]))
 
+    def test_unknown_leader_on_the_map(self):
+        """A clock leader known from nothing else (heard on a card, in no MAC table) is put on
+        the map, so the clock check names a device that can be found."""
+        raw = demo.raw()
+        raw["clock"]["leaders"].append({"version": 2, "domain": 0, "mac": "00:19:7c:14:77:17",
+                                        "ip": "169.254.77.17"})
+        model = topology.build(raw)
+        found = [d for d in model["devices"] if "00:19:7c:14:77:17" in d["macs"]]
+        self.assertEqual(len(found), 1)
+        self.assertEqual((found[0]["ips"], found[0]["found_by"], found[0]["clock"]["role"]),
+                         (["169.254.77.17"], "PTP clock", "leader"))
+
     def test_without_switches_everything_is_unplaced(self):
         """With no switches, no device is placed and there are no links."""
         raw = demo.raw()
