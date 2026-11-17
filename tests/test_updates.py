@@ -58,6 +58,21 @@ class NewerTest(unittest.TestCase):
                                         built={"commit": "bbb", "date": built["date"]}))
         self.assertIsNone(updates.newer(found, "1.2.0", beta=True, built={}))  # (from source)
 
+    def test_release_tag(self):
+        """This version's notes are found under its tag with or without a "v"."""
+        tags = {"v0.1.2": {"tag_name": "v0.1.2", "body": "Notes"}}
+
+        def get(url):
+            name = url.rsplit("/", 1)[1]
+            if name not in tags:
+                raise updates.UpdateError("404")
+            return tags[name]
+        self.assertEqual(updates.release("0.1.2", get)["tag_name"], "v0.1.2")
+        self.assertEqual(updates.release("v0.1.2", get)["tag_name"], "v0.1.2")
+        self.assertIsNone(updates.release("1.0.0", get))
+        found = updates.releases(get=lambda url: [{"tag_name": "v0.1.1"}])
+        self.assertEqual(updates.newer(found, "0.1.0", built={})["tag_name"], "v0.1.1")
+
     def test_assets(self):
         rel = RELEASES[1]
         self.assertEqual(updates.asset(rel, "windows-installer")["name"],

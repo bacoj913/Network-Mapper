@@ -2155,7 +2155,7 @@ def in_standby(device):
 
 def unresolved(device):
     """True for a device that could not be named: one known only by its address or MAC, or by
-    its manufacturer and address ("Netgear (10.249.0.53)", "Microchip Technology device").
+    its manufacturer and address ("Netgear (10.21.0.53)", "Microchip Technology device").
     Audio devices, network equipment, this computer and devices given a label are never
     unresolved."""
     if device.get("kind") != "other" or device.get("original_name"):

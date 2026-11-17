@@ -1106,7 +1106,15 @@ def main(argv=None):
             "Without it, use --json map.json to scan and save the map." % err)
         return 2
     return window.run(options_from(args), selftest=args.selftest, quit_after=args.quit_after,
-                      files=args.files)
+                      files=profile_files(args.files))
+
+
+def profile_files(paths):
+    """The company profiles among the files the app was opened with: existing files ending in
+    .nmprofile or .json. Anything else is left alone (a debugger, VS Code's for one, can leave
+    its own folder on the command line)."""
+    return [p for p in paths or () if os.path.isfile(p) and
+            p.lower().endswith((".nmprofile", ".json"))]
 
 
 def run_helper(state, args):

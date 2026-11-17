@@ -68,12 +68,17 @@ def releases(get=None):
 
 
 def release(tag, get=None):
-    """One release by its tag (for this version's What's New), or None."""
-    try:
-        found = (get or _get)(TAG % tag)
-    except UpdateError:
-        return None
-    return found if isinstance(found, dict) and found.get("tag_name") else None
+    """One release by its tag (for this version's What's New), or None. A version is looked
+    for as it is and with a "v" ("0.1.2", "v0.1.2": the releases are tagged v0.1.2)."""
+    tag = str(tag)
+    for name in ([tag, "v" + tag] if not tag.startswith("v") else [tag, tag[1:]]):
+        try:
+            found = (get or _get)(TAG % name)
+        except UpdateError:
+            continue
+        if isinstance(found, dict) and found.get("tag_name"):
+            return found
+    return None
 
 
 def newer(found, current=__version__, beta=False, built=None):

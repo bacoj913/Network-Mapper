@@ -61,6 +61,23 @@ class WindowsInstallerTest(unittest.TestCase):
             self.assertIn(part, text)
 
 
+class ProfileFilesTest(unittest.TestCase):
+    def test_only_profiles(self):
+        """Only existing .nmprofile / .json files are imported: not a folder (the debugger's,
+        left on the command line), nor a file of another kind or one that does not exist."""
+        from dante_mapper import cli
+        with tempfile.TemporaryDirectory() as tmp:
+            profile = os.path.join(tmp, "venue.nmprofile")
+            other = os.path.join(tmp, "notes.txt")
+            for path in (profile, other):
+                with open(path, "w") as f:
+                    f.write("{}")
+            folder = os.path.join(tmp, "debugpy")
+            os.mkdir(folder)
+            self.assertEqual(cli.profile_files([folder, other, profile, tmp + "/x.nmprofile"]),
+                             [profile])
+
+
 @unittest.skipUnless(HAVE_QT, "PySide6 not installed")
 class OpenProfileTest(unittest.TestCase):
     def test_import_file(self):

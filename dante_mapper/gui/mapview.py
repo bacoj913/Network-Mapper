@@ -1100,7 +1100,8 @@ class MapView(QGraphicsView):
     deviceClicked = Signal(str)
     portsToggled = Signal(str)  # the triangle on a device with several ports: its id
     groupToggled = Signal(str)  # a header row (devices on one port or MAC): its group key
-    deviceAdded = Signal(str)  # Command- or Shift-click: added to or removed from the selection
+    deviceAdded = Signal(str)  # Command-click: added to or removed from the selection
+    deviceRange = Signal(str)  # Shift-click: every device from the last one clicked to this one
     deviceMenu = Signal(str, QPoint)  # right-click on a device: its id and the position (on screen)
     hubMenu = Signal(str, QPoint)  # ... on a switch
     backgroundMenu = Signal(QPoint)  # ... on the map's background
@@ -1424,7 +1425,9 @@ class MapView(QGraphicsView):
                 elif item.device.get("ports") and not item.device.get("port_row") and \
                         scene_pos.x() < item.rect.x() + 16 + TRIANGLE_W:
                     self.portsToggled.emit(_device_id(item))
-                elif event.modifiers() & (Qt.ControlModifier | Qt.ShiftModifier):
+                elif event.modifiers() & Qt.ShiftModifier:
+                    self.deviceRange.emit(_device_id(item))
+                elif event.modifiers() & Qt.ControlModifier:
                     self.deviceAdded.emit(_device_id(item))  # (Command is Control in Qt)
                 else:
                     self.deviceClicked.emit(_device_id(item))

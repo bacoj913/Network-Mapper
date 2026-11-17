@@ -509,6 +509,7 @@ class MainWindow(QMainWindow):
         self.view = mapview.MapView()
         self.view.deviceClicked.connect(lambda i: self.select("device", i))
         self.view.deviceAdded.connect(self.add_to_selection)
+        self.view.deviceRange.connect(self.select_range)
         self.view.portsToggled.connect(self.toggle_ports)
         self.view.groupToggled.connect(self.toggle_group_rows)
         self.picked = []  # the devices selected together (Command-click), or empty
@@ -2492,6 +2493,7 @@ class MainWindow(QMainWindow):
             self._apply_overlays()
         if not self._keep_picked or kind != "device" or item_id not in self.picked:
             self.picked = []
+            self._anchor = item_id if kind == "device" else None
         self.selected = (kind, item_id) if kind else None
         if kind in ("device", "hub") and switches.config_has(self.model, item_id):
             self.switches_page.show_switch(item_id)  # the Config page follows the selection
@@ -3391,13 +3393,16 @@ class MainWindow(QMainWindow):
                 self, "Check for Updates", "Could not check for updates: %s" % text))
         checker.check(beta)
 
-    def whats_new(self):
-        """Help → What's New: this version's release notes (from GitHub)."""
+    def whats_new(self, quiet=False):
+        """Help → What's New: this version's release notes (from GitHub). `quiet`: shown at
+        the first start of a new version: nothing is said when there are no notes."""
         from . import updatewindow
         fetcher = updatewindow.NotesFetcher(self)
         self._notes_fetcher = fetcher  # (kept until it answers)
 
         def show(rel):
+            if not rel and quiet:
+                return
             if not rel:
                 QMessageBox.information(self, "What's New", "The notes for version %s could "
                                         "not be read. They are on the Releases page." %
@@ -3433,8 +3438,8 @@ class MainWindow(QMainWindow):
             welcome = tour.Welcome(self)
             if welcome.exec() == QDialog.Accepted:
                 self.take_tour()
-        elif str(last or "") != __version__:
-            self.whats_new()
+        elif last is not None and str(last) != __version__:
+            self.whats_new(quiet=True)  # (not on the first start that keeps the version)
         if self.prefs_now().get("check_updates", True):
             QTimer.singleShot(3000, lambda: self.check_for_updates(manual=False))
         self._update_timer = QTimer(self)
@@ -3494,10 +3499,34 @@ class MainWindow(QMainWindow):
             ids.remove(device_id)
         else:
             ids.append(device_id)
+        self._anchor = device_id
         if len(ids) <= 1:
             self.select("device", ids[0]) if ids else self.select(None, None)
             return
         self._show_picked(ids)
+
+    def select_range(self, device_id):
+        """Shift-click on the map: every device from the last one clicked (the anchor) to
+        this one, in map order (switch by switch, row by row). Another Shift-click moves the
+        end of the range; a plain or Command-click sets a new anchor."""
+        order = list(self.view.map.rows)  # (laid out switch by switch, row by row)
+        anchor = getattr(self, "_anchor", None)
+        if anchor not in order:
+            anchor = self.selected[1] if self.selected and self.selected[0] == "device" \
+                else None
+        if anchor not in order or device_id not in order:
+            self.select("device", device_id)
+            return
+        a, b = order.index(anchor), order.index(device_id)
+        ids = order[min(a, b):max(a, b) + 1]
+        if b < a:
+            ids.reverse()  # (the anchor first)
+        if len(ids) == 1:
+            self.select("device", device_id)
+            self._anchor = anchor
+            return
+        self._show_picked(ids)
+        self._anchor = anchor
 
     def _show_picked(self, ids):
         """Several devices selected: marked on the map, listed in the Details panel."""

@@ -984,6 +984,15 @@ class PickedDevicesTest(unittest.TestCase):
                              any(d["id"] == one["id"] for d in win.model["devices"]))
             win.select("device", one["id"])  # a plain click: one device again
             self.assertEqual(win.picked, [])
+            # Shift-click: the range from the last device clicked, in map order.
+            order = list(win.view.map.rows)
+            win.select("device", order[1])
+            win.select_range(order[4])
+            self.assertEqual(win.picked, order[1:5])
+            win.select_range(order[2])  # (the end moves; the start stays)
+            self.assertEqual(win.picked, order[1:3])
+            win.select_range(order[0])  # (before the start)
+            self.assertEqual(sorted(win.picked), sorted(order[0:2]))
             win.close()
 
 

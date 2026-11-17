@@ -77,7 +77,7 @@ System Description: M4250-26G4F-PoE+
 Port Description: Uplink to FOH
 Management Address:
     Type: IPv4
-    Address: 10.249.81.44
+    Address: 10.21.81.44
 Time To Live: 108 seconds
 """
 
@@ -298,7 +298,7 @@ class SessionTest(unittest.TestCase):
                                          "00:aa:bb:cc:dd:ee": 9})
         self.assertEqual(switch["lldp"], [{
             "local_if": 9, "chassis": "00:aa:bb:cc:dd:ee", "port": "Uplink to FOH",
-            "sys_name": "SW-STAGE", "addresses": ["10.249.81.44"]}])
+            "sys_name": "SW-STAGE", "addresses": ["10.21.81.44"]}])
         self.assertEqual((ports[1]["pvid"], ports[1]["untagged"], ports[1]["tagged"]),
                          (10, [10], []))
         self.assertEqual((ports[9]["untagged"], ports[9]["tagged"]), ([1], [10, 20, 4000]))

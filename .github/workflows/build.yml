@@ -151,6 +151,15 @@ jobs:
       - name: Build
         shell: bash
         run: |
+          # A release: the version typed in "Run workflow" (v0.1.2 -> 0.1.2) is the app's own,
+          # so that it compares with the releases' tags (updates.py) and shows in About.
+          RELEASE="${{ inputs.release }}"
+          if [ -n "$RELEASE" ] && [ -z "${{ matrix.target.suffix }}" ]; then
+            VERSION="${RELEASE#v}"
+            sed -i.bak "s/^__version__ = .*/__version__ = \"$VERSION\"/" dante_mapper/__init__.py
+            rm -f dante_mapper/__init__.py.bak
+            grep "^__version__" dante_mapper/__init__.py
+          fi
           # This build's commit and date, for the update check (updates.py: betas).
           printf 'COMMIT = "%s"\nDATE = "%s"\n' "$(git rev-parse HEAD)" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
             > dante_mapper/build_info.py
