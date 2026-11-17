@@ -1075,6 +1075,9 @@ def main(argv=None):
     # Used by the release build: open the window, then close automatically after this many
     # seconds (a check that a built application starts).
     parser.add_argument("--quit-after", type=float, metavar="SECONDS", help=argparse.SUPPRESS)
+    parser.add_argument("files", nargs="*", metavar="PROFILE",
+                        help="company profiles (.nmprofile) to import when the window opens "
+                        "(a profile double-clicked in Explorer or the file manager)")
     parser.add_argument("--check-deps", metavar="FILE", nargs="?", const="-",
                         help="check that every package the application needs loads, report it "
                         "(to FILE, else the console) and exit (1 if one is missing)")
@@ -1102,7 +1105,8 @@ def main(argv=None):
         out("The application requires PySide6 (pip install PySide6-Essentials): %s\n"
             "Without it, use --json map.json to scan and save the map." % err)
         return 2
-    return window.run(options_from(args), selftest=args.selftest, quit_after=args.quit_after)
+    return window.run(options_from(args), selftest=args.selftest, quit_after=args.quit_after,
+                      files=args.files)
 
 
 def run_helper(state, args):

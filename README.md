@@ -53,8 +53,24 @@ Download the application from the [Releases](../../releases) page, or from the l
 
 The installers put Network Mapper with the other applications (Applications on a Mac, Program
 Files on Windows, `/opt/network-mapper` on Linux), add it to the Start menu or applications
-menu, and can be removed like any other application: Windows → Settings → Apps; Linux →
-`sudo apt remove network-mapper`; Mac → drag it from Applications to the Trash.
+menu, open company profiles (`.nmprofile`) with it, and can be removed like any other
+application: Windows → Settings → Apps; Linux → `sudo apt remove network-mapper`; Mac → drag
+it from Applications to the Trash. A running Network Mapper is closed before it is updated or
+removed. The Windows installer also lets the app's discovery through Windows Firewall and
+offers to download Npcap (for Milan / AVB); the Mac installer sets up Milan / AVB access.
+
+### Updates
+
+The app checks for a newer release at start-up and once a day (Settings → General →
+**Check for updates automatically**; **Include beta releases** adds the betas). A newer
+release opens a window with its What's New and **Download and Install**. The download is
+checked against its checksum before it is installed, and the app reopens afterwards (on a
+Mac, Installer opens; on Linux with the `.deb`, the software installer opens). **Help → Check
+for Updates…** checks now, and **Help → What's New** shows this version's notes. The first
+start of a new version shows its What's New.
+
+On the very first start, the app offers a short tour of the window; **Help → Take the Tour**
+shows it again.
 
 To identify your Mac, choose Apple menu → **About This Mac**. "Chip: Apple M…" indicates Apple
 Silicon.
@@ -66,7 +82,8 @@ Silicon.
    malicious software, because the application is not signed with a paid Apple developer
    certificate. Click **Done**, then go to **System Settings → Privacy & Security**, scroll
    down, and click **Open Anyway** next to "Network Mapper". This step is required only once.
-3. On first launch, the application offers to set up **Milan / AVB access** (see below).
+3. On first launch, the application offers to set up **Milan / AVB access** (see below). The
+   `.pkg` installer has already set it up.
 4. If macOS asks whether to allow Network Mapper to find devices on your local network, click
    **Allow**.
 
@@ -92,11 +109,14 @@ and stops when the application quits.
 
 ### On Windows
 
-1. For AVB and Milan devices, first install [Npcap](https://npcap.com/#download). It is free,
-   and the default options are correct. Without Npcap, all other functions still work.
+1. For AVB and Milan devices, Npcap is needed. The installer offers to download it from
+   npcap.com and starts its own setup (its license does not allow including it); with the
+   one-file app, install [Npcap](https://npcap.com/#download) yourself. It is free, and the
+   default options are correct. Without Npcap, all other functions still work.
 2. Run `NetworkMapper-Windows.exe`. Because the application is not signed, Windows SmartScreen
    reports that it "protected your PC". Click **More info → Run anyway**.
-3. If Windows Firewall prompts you, allow the application on **private networks**. It must be
+3. The installer adds a Windows Firewall rule for the app (all network types). With the
+   one-file app, if Windows Firewall prompts you, allow the application on **private networks**. It must be
    able to receive the devices' announcements. If the prompt was closed, or the scan finds
    nothing: **Windows Security → Firewall & network protection → Allow an app through
    firewall → Change settings**, and tick **Private** for Network Mapper (or remove its entry

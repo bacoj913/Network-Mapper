@@ -25,7 +25,7 @@ import sys
 import threading
 import time
 
-from PySide6.QtCore import (QEvent, QSettings, QSize, QSortFilterProxyModel, Qt,
+from PySide6.QtCore import (QEvent, QObject, QSettings, QSize, QSortFilterProxyModel, Qt,
                             QTimer, QUrl, Signal)
 from PySide6.QtGui import (QAction, QActionGroup, QBrush, QColor, QDesktopServices, QIcon,
                            QImage, QKeySequence, QPainter, QStandardItem,
@@ -988,6 +988,9 @@ class MainWindow(QMainWindow):
                           QKeySequence.HelpContents)
         self.act_keys = a("Keyboard Shortcuts", self.show_shortcuts)
         self.act_report = a("Report a Bug…", self.report_bug)
+        self.act_updates = a("Check for Updates…", lambda: self.check_for_updates())
+        self.act_whats_new = a("What's New", self.whats_new)
+        self.act_tour = a("Take the Tour", self.take_tour)
 
         # -- the menu bar --
         # On a Mac, one menu bar for every window of the app (Settings, Device Settings, …
@@ -1134,7 +1137,10 @@ class MainWindow(QMainWindow):
         # Help
         m = bar.addMenu("&Help")
         m.addAction(self.act_help)
+        m.addAction(self.act_tour)
         m.addAction(self.act_keys)
+        m.addAction(self.act_whats_new)
+        m.addAction(self.act_updates)
         m.addAction(self.act_report)
         m.addAction(self.act_log_file)
         m.addSeparator()
@@ -2112,8 +2118,12 @@ class MainWindow(QMainWindow):
         path, _ = QFileDialog.getOpenFileName(
             self, "Import Company Profile", "",
             "Company profile (*.nmprofile *.json);;All files (*)")
-        if not path:
-            return
+        if path:
+            self.import_profile_file(path)
+
+    def import_profile_file(self, path):
+        """Import the company profile at `path` (from File → Import Company Profile…, or a
+        .nmprofile file opened with the app: double-clicked, or dropped on its icon)."""
         key = ""
         try:
             with open(path, encoding="utf-8") as f:
@@ -3346,6 +3356,87 @@ class MainWindow(QMainWindow):
         return menu.exec(pos) if show else menu
 
     _keep_picked = False
+
+    # --- updates, What's New and the tour ----------------------------------------------------
+
+    def check_for_updates(self, manual=True, beta=None):
+        """Help → Check for Updates… (manual: says so when there is none), or the automatic
+        check (at start-up and once a day): a newer release offered in the update window,
+        unless the user skipped that one."""
+        from . import updatewindow
+        if beta is None:
+            beta = bool(self.prefs_now().get("beta_updates"))
+        checker = updatewindow.Checker(self)
+        self._checker = checker  # (kept until it answers)
+
+        def found(rel):
+            if not manual and rel.get("tag_name") == self.settings.value("skipped_update"):
+                return
+            dialog = updatewindow.UpdateWindow(rel, self)
+            dialog.skipped.connect(lambda tag: self.settings.setValue("skipped_update", tag))
+            dialog.setAttribute(Qt.WA_DeleteOnClose)
+            dialog.show()
+        checker.found.connect(found)
+        if manual:
+            checker.none.connect(lambda: QMessageBox.information(
+                self, "Check for Updates", "Network Mapper %s is the newest version." %
+                __version__))
+            checker.failed.connect(lambda text: QMessageBox.warning(
+                self, "Check for Updates", "Could not check for updates: %s" % text))
+        checker.check(beta)
+
+    def whats_new(self):
+        """Help → What's New: this version's release notes (from GitHub)."""
+        from . import updatewindow
+        fetcher = updatewindow.NotesFetcher(self)
+        self._notes_fetcher = fetcher  # (kept until it answers)
+
+        def show(rel):
+            if not rel:
+                QMessageBox.information(self, "What's New", "The notes for version %s could "
+                                        "not be read. They are on the Releases page." %
+                                        __version__)
+                return
+            window = updatewindow.NotesWindow(rel, self)
+            window.setAttribute(Qt.WA_DeleteOnClose)
+            window.show()
+        fetcher.done.connect(show)
+        fetcher.fetch(__version__)
+
+    def take_tour(self):
+        """Help → Take the Tour, or Take the Tour on the first start."""
+        from . import tour
+        if getattr(self, "_tour", None) is not None:
+            return
+        self._tour = tour.Tour(self)
+        self._tour.finished.connect(lambda: setattr(self, "_tour", None))
+        self._tour.start()
+
+    def first_start(self):
+        """After the window opens: on the very first start, the welcome and the offer of the
+        tour; on the first start of a new version, its What's New. Then the update check, at
+        once and once a day."""
+        from . import tour
+        if self.card_dialog is not None:  # (the network card is chosen first)
+            QTimer.singleShot(1000, self.first_start)
+            return
+        last = self.settings.value("last_version")
+        used = self.settings.contains("windowState")  # (used before this version kept it)
+        self.settings.setValue("last_version", __version__)
+        if last is None and not used:
+            welcome = tour.Welcome(self)
+            if welcome.exec() == QDialog.Accepted:
+                self.take_tour()
+        elif str(last or "") != __version__:
+            self.whats_new()
+        if self.prefs_now().get("check_updates", True):
+            QTimer.singleShot(3000, lambda: self.check_for_updates(manual=False))
+        self._update_timer = QTimer(self)
+        self._update_timer.setInterval(24 * 3600 * 1000)
+        self._update_timer.timeout.connect(
+            lambda: self.prefs_now().get("check_updates", True) and
+            self.check_for_updates(manual=False))
+        self._update_timer.start()
 
     def ports_open(self):
         """The devices whose ports are shown under them on the map (by their MACs)."""
@@ -5378,7 +5469,37 @@ def _start_engine(window, options):
                       "Not running as root: no Milan / AVB or clock leader")
 
 
-def run(options, selftest=None, quit_after=None):
+class _FileOpener(QObject):
+    """macOS: a file opened with the app in the Finder arrives as an event, not an argument."""
+
+    def __init__(self, window):
+        super().__init__(window)
+        self.window = window
+
+    def eventFilter(self, watched, event):
+        if event.type() == QEvent.FileOpen and event.file():
+            QTimer.singleShot(0, lambda path=event.file(): self.window.import_profile_file(path))
+            return True
+        return False
+
+
+def _running_marker():
+    """Windows: a named mutex that says the app is running, so that its installer and
+    uninstaller ask for it to be closed first (AppMutex in windows_installer.iss). Kept open
+    for the life of the process."""
+    if sys.platform != "win32":
+        return None
+    try:
+        import ctypes
+        return ctypes.windll.kernel32.CreateMutexW(None, False, APP_MUTEX)
+    except (AttributeError, OSError):
+        return None
+
+
+APP_MUTEX = "NetworkMapperRunning"
+
+
+def run(options, selftest=None, quit_after=None, files=()):
     """Start the app: show the main window and its scanner, and run until it closes. With
     `selftest`, run the GUI self-test instead (from the source code only: the downloadable
     apps do not include it). With `quit_after` (seconds), close automatically: the release
@@ -5404,8 +5525,14 @@ def run(options, selftest=None, quit_after=None):
             print("The self-test is not included in this build. Run it from the source code.")
             return 2
         return st.run(app, options, selftest)
+    app.running_marker = _running_marker()  # (held open while the app runs)
     window = MainWindow(options)
     window.show()
+    app.installEventFilter(_FileOpener(window))
+    for path in files or ():  # (a profile double-clicked: imported once the window is up)
+        QTimer.singleShot(0, lambda path=path: window.import_profile_file(path))
+    if not quit_after:  # (not in the release build's start check)
+        QTimer.singleShot(500, window.first_start)
     _start_engine(window, options)
     if quit_after:
         QTimer.singleShot(int(float(quit_after) * 1000), window.close)

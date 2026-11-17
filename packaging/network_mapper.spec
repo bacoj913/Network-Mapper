@@ -62,6 +62,19 @@ if sys.platform == "darwin":
             "NSBonjourServices": ["_netaudio-arc._udp", "_netaudio-cmc._udp",
                                   "_netaudio-dbc._udp", "_netaudio-chan._udp",
                                   "_services._dns-sd._udp"],
+            # Company profiles (.nmprofile) open with the app from the Finder.
+            "UTExportedTypeDeclarations": [{
+                "UTTypeIdentifier": "io.github.bacoj913.networkmapper.profile",
+                "UTTypeDescription": "Network Mapper Company Profile",
+                "UTTypeConformsTo": ["public.data"],
+                "UTTypeTagSpecification": {"public.filename-extension": ["nmprofile"]},
+            }],
+            "CFBundleDocumentTypes": [{
+                "CFBundleTypeName": "Network Mapper Company Profile",
+                "CFBundleTypeRole": "Viewer",
+                "LSHandlerRank": "Owner",
+                "LSItemContentTypes": ["io.github.bacoj913.networkmapper.profile"],
+            }],
         },
     )
 else:

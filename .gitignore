@@ -11,3 +11,4 @@ dist/
 
 # Company-confidential files (naming profile, company demo): kept here, never committed.
 private/
+dante_mapper/build_info.py

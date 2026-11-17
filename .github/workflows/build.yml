@@ -144,7 +144,12 @@ jobs:
             || { cat shots/*-report.txt; exit 1; }
           cat shots/*-report.txt
       - name: Build
-        run: pyinstaller --noconfirm packaging/network_mapper.spec
+        shell: bash
+        run: |
+          # This build's commit and date, for the update check (updates.py: betas).
+          printf 'COMMIT = "%s"\nDATE = "%s"\n' "$(git rev-parse HEAD)" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            > dante_mapper/build_info.py
+          pyinstaller --noconfirm packaging/network_mapper.spec
 
       - name: Try the app (macOS)
         if: runner.os == 'macOS'
@@ -212,8 +217,11 @@ jobs:
           set -e
           mkdir -p out dmg
           VERSION=$(python -c "from dante_mapper import __version__; print(__version__)")
-          # The installer: puts Network Mapper in Applications.
+          # The installer: puts Network Mapper in Applications, and sets up Milan / AVB access
+          # (packaging/mac_scripts.py), as Wireshark's installer does.
+          python packaging/mac_scripts.py build/pkg-scripts
           pkgbuild --component "dist/Network Mapper.app" --install-location /Applications \
+            --scripts build/pkg-scripts \
             --identifier io.github.bacoj913.networkmapper --version "$VERSION" "out/$NAME.pkg"
           pkgutil --payload-files "out/$NAME.pkg" | grep -q "Network Mapper.app/Contents/MacOS"
           # The disk image: drag the app to Applications.
@@ -234,6 +242,9 @@ jobs:
           $version = python -c "from dante_mapper import __version__; print(__version__)"
           # The installer (Inno Setup): Program Files, Start menu, desktop shortcut, uninstaller.
           choco install innosetup -y --no-progress
+          # The Npcap installer it offers to download is still at its address on npcap.com.
+          $npcap = (Select-String -Path packaging\windows_installer.iss -Pattern '#define NpcapVersion "([0-9.]+)"').Matches[0].Groups[1].Value
+          Invoke-WebRequest -Method Head -UseBasicParsing "https://npcap.com/dist/npcap-$npcap.exe" | Out-Null
           python -c "from PIL import Image; Image.open('packaging/icon.png').save('dist/icon.ico', sizes=[(256, 256), (64, 64), (48, 48), (32, 32), (16, 16)])"
           & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /Qp "/DAppVersion=$version" "/DOutputName=$env:NAME-Setup" packaging\windows_installer.iss
           if ($LASTEXITCODE -ne 0) { throw "the installer was not built" }

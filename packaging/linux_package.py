@@ -27,11 +27,23 @@ Type=Application
 Name=Network Mapper
 GenericName=Audio Network Map
 Comment=Map Dante and Milan / AVB audio networks: devices, switches, flows and clocks
-Exec={exec}
+Exec={exec} %F
 Icon=network-mapper
+MimeType=application/x-nmprofile;
 Terminal=false
 Categories=AudioVideo;Audio;Network;Utility;
 Keywords=Dante;AVB;Milan;switch;VLAN;intercom;
+"""
+
+
+# Company profiles (.nmprofile): a file type of their own, opened with the app.
+MIME = """<?xml version="1.0" encoding="UTF-8"?>
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+  <mime-type type="application/x-nmprofile">
+    <comment>Network Mapper Company Profile</comment>
+    <glob pattern="*.nmprofile"/>
+  </mime-type>
+</mime-info>
 """
 
 
@@ -75,6 +87,7 @@ def deb(out):
     _write(os.path.join(tree, "usr/share/applications/network-mapper.desktop"),
            DESKTOP.format(exec="/opt/network-mapper/NetworkMapper"))
     _icon(os.path.join(tree, "usr/share/icons/hicolor/256x256/apps/network-mapper.png"))
+    _write(os.path.join(tree, "usr/share/mime/packages/network-mapper.xml"), MIME)
     size = sum(os.path.getsize(os.path.join(d, f)) for d, _, files in os.walk(tree)
                for f in files if not os.path.islink(os.path.join(d, f))) // 1024
     _write(os.path.join(tree, "DEBIAN/control"), (
@@ -95,7 +108,9 @@ def deb(out):
            "command -v update-desktop-database >/dev/null && "
            "update-desktop-database -q /usr/share/applications || true\n"
            "command -v gtk-update-icon-cache >/dev/null && "
-           "gtk-update-icon-cache -q /usr/share/icons/hicolor || true\n", 0o755)
+           "gtk-update-icon-cache -q /usr/share/icons/hicolor || true\n"
+           "command -v update-mime-database >/dev/null && "
+           "update-mime-database /usr/share/mime || true\n", 0o755)
     for d, dirs, _ in os.walk(tree):
         for x in dirs:
             os.chmod(os.path.join(d, x), 0o755)

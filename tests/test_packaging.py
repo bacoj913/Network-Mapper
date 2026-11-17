@@ -1,0 +1,86 @@
+"""The installers' parts that are built from the source: the Mac installer's Milan / AVB setup,
+the Linux package's file type, and the app opening a company profile given to it."""
+
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "packaging"))
+
+from dante_mapper import company, engine  # noqa: E402
+
+try:
+    import PySide6
+    HAVE_QT = bool(PySide6)
+except ImportError:
+    HAVE_QT = False
+
+
+class MacScriptsTest(unittest.TestCase):
+    def test_postinstall(self):
+        """The .pkg's postinstall installs the same start-up job as the app's setup."""
+        import mac_scripts
+        with tempfile.TemporaryDirectory() as folder:
+            mac_scripts.write(folder)
+            self.assertEqual(sorted(os.listdir(folder)),
+                             ["ChmodBPF", "daemon.plist", "postinstall"])
+            with open(os.path.join(folder, "ChmodBPF")) as f:
+                self.assertEqual(f.read(), engine.CHMOD_BPF)
+            with open(os.path.join(folder, "postinstall")) as f:
+                text = f.read()
+            for part in (engine.BPF_PLIST, engine.BPF_SCRIPT, engine.BPF_GROUP,
+                         "/dev/console"):
+                self.assertIn(part, text)
+            self.assertTrue(os.access(os.path.join(folder, "postinstall"), os.X_OK))
+            subprocess.run(["sh", "-n", os.path.join(folder, "postinstall")], check=True)
+
+
+class LinuxPackageTest(unittest.TestCase):
+    def test_profile_file_type(self):
+        import linux_package
+        self.assertIn("MimeType=application/x-nmprofile;", linux_package.DESKTOP)
+        self.assertIn("%F", linux_package.DESKTOP)
+        self.assertIn('pattern="*.nmprofile"', linux_package.MIME)
+
+
+class WindowsInstallerTest(unittest.TestCase):
+    def test_parts(self):
+        path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "packaging",
+                            "windows_installer.iss")
+        with open(path, encoding="utf-8") as f:
+            text = f.read()
+        from dante_mapper.gui import window
+        self.assertIn("AppMutex=%s" % window.APP_MUTEX, text)  # (the app holds this mutex)
+        for part in ("LicenseFile=..\\LICENSE", "advfirewall firewall add rule",
+                     "advfirewall firewall delete rule", ".nmprofile", "not WizardSilent",
+                     "https://npcap.com/#download"):
+            self.assertIn(part, text)
+
+
+@unittest.skipUnless(HAVE_QT, "PySide6 not installed")
+class OpenProfileTest(unittest.TestCase):
+    def test_import_file(self):
+        """A .nmprofile given to the app (double-clicked) is imported."""
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PySide6.QtCore import QSettings
+        from PySide6.QtWidgets import QApplication
+        from dante_mapper.gui import window
+        QApplication.instance() or QApplication([])
+        QSettings.setDefaultFormat(QSettings.IniFormat)
+        with tempfile.TemporaryDirectory() as tmp:
+            QSettings.setPath(QSettings.IniFormat, QSettings.UserScope, tmp)
+            path = os.path.join(tmp, "venue.nmprofile")
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump(company.template(), f)
+            win = window.MainWindow({"demo": True})
+            win.import_profile_file(path)
+            self.assertTrue(win.company_data)
+            win.close()
+
+
+if __name__ == "__main__":
+    unittest.main()

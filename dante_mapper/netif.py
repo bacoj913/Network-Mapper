@@ -187,11 +187,15 @@ def parse_powershell(text):
     return found
 
 
-def hidden():
+def hidden(gui=False):
     """Arguments for subprocess.run that keep a command's console window from opening on Windows
-    (the app has no console, so each command would otherwise open its own window)."""
+    (the app has no console, so each command would otherwise open its own window). `gui`: a
+    program with windows of its own (an installer, the app itself), which are shown: only no
+    console for it."""
     if not sys.platform.startswith("win"):
         return {}
+    if gui:
+        return {"creationflags": 0x00000008}  # DETACHED_PROCESS
     info = subprocess.STARTUPINFO()
     info.dwFlags |= subprocess.STARTF_USESHOWWINDOW
     info.wShowWindow = 0  # SW_HIDE

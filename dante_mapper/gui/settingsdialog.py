@@ -50,6 +50,7 @@ PREFS = {
     "show_notes": True,
     "beta": False, "beta_routing": False, "beta_device": False, "beta_bridge": False,
     "join_stations": False,
+    "check_updates": True, "beta_updates": False,
     "confirm_changes": False,
     "dark": True,
     "vibrant": True, "colorblind": False, "workspace": "Default",
@@ -210,6 +211,24 @@ class SettingsDialog(QDialog):
         self.auto_rescan = _combo(AUTO_RESCAN, self.prefs["auto_rescan"])
         self.auto_rescan.setToolTip("Paused while working offline")
         form.addRow("Rescan Automatically", self.auto_rescan)
+
+        # Updates: a newer release on GitHub, offered with its What's New.
+        form.addRow(_heading("Updates"))
+        self.check_updates = QCheckBox("Check for updates automatically")
+        self.check_updates.setChecked(bool(self.prefs.get("check_updates", True)))
+        self.check_updates.setToolTip("At start-up and once a day")
+        form.addRow("Updates", self.check_updates)
+        self.beta_updates = QCheckBox("Include beta releases")
+        self.beta_updates.setChecked(bool(self.prefs.get("beta_updates", False)))
+        self.beta_updates.setToolTip("Builds published for testing, before a release")
+        form.addRow("", self.beta_updates)
+        check_now = QPushButton("Check Now")
+        check_now.clicked.connect(lambda: self._main() is not None and self._main()
+                                  .check_for_updates(beta=self.beta_updates.isChecked()))
+        row = QHBoxLayout()
+        row.addWidget(check_now)
+        row.addStretch(1)
+        form.addRow("", row)
 
         # The company profile: naming, switch logins and defaults for the whole application.
         form.addRow(_heading("Company Profile"))
@@ -994,6 +1013,8 @@ class SettingsDialog(QDialog):
             "beta_routing": self.beta_routing.isChecked(),
             "beta_device": self.beta_device.isChecked(),
             "join_stations": self.join_stations.isChecked(),
+            "check_updates": self.check_updates.isChecked(),
+            "beta_updates": self.beta_updates.isChecked(),
             "beta_bridge": self.beta_bridge.isChecked(),
             "confirm_changes": self.confirm_changes.isChecked(),
             "dark": self.dark.isChecked(), "vibrant": self.vibrant.isChecked(),

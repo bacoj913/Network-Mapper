@@ -30,7 +30,7 @@ class HiddenTest(unittest.TestCase):
                     text = f.read()
                 for m in re.finditer(r"subprocess\.(run|Popen|call|check_output)\(", text):
                     call = text[m.start():text.find(")\n", m.start()) + 1]
-                    if "hidden()" not in call and "osascript" not in call:
+                    if "hidden(" not in call and "osascript" not in call:
                         missing.append("%s: %s" % (name, call.splitlines()[0]))
         self.assertEqual(missing, [])
 
