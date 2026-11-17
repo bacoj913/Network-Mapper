@@ -47,10 +47,12 @@ def _tls():
     return context
 
 
-def _source_opener(ip):
-    """An opener whose requests leave from this computer's card on the switch's network."""
+def _source_opener(ip, bind=True):
+    """An opener for the switch: no proxy (the switch is on the local network, as the device
+    web probe reaches it), its requests leaving from this computer's card on the switch's
+    network (`bind`), else as the routing table says."""
     import http.client
-    source = netif.source_address(ip)
+    source = netif.source_address(ip) if bind else None
 
     class Http(urllib.request.HTTPHandler):
         def http_open(self, req):
@@ -61,7 +63,7 @@ def _source_opener(ip):
         def https_open(self, req):
             return self.do_open(lambda host, **kw: http.client.HTTPSConnection(
                 host, source_address=source, context=_tls(), **kw), req)
-    return urllib.request.build_opener(Http, Https)
+    return urllib.request.build_opener(urllib.request.ProxyHandler({}), Http, Https)
 
 
 class Client:
@@ -88,6 +90,14 @@ class Client:
                 return answer.status, answer.read()
         except urllib.error.HTTPError as err:
             return err.code, b""
+        except OSError as err:
+            refused = isinstance(getattr(err, "reason", err), ConnectionRefusedError)
+            if not refused or getattr(self.opener, "bound", True) is False:
+                raise  # (a timeout is not retried: a scan would wait twice as long)
+            # Refused from the chosen card: once more as the routing table says.
+            self.opener = _source_opener(self.ip, bind=False)
+            self.opener.bound = False
+            return self._urlopen(url, headers, timeout)
 
     def connect(self):
         """Find the scheme the switch answers (HTTP, else HTTPS) and read /api/device.
