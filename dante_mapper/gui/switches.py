@@ -1065,6 +1065,7 @@ BAND = 6  # the height of the bands across a port: its untagged VLAN (top), trun
 VLAN_BAND = BAND
 DIVIDER = 0.75  # the dark line between a band and the rest of the port
 KEY_ROW = 20  # the height of a row of the key under the panel
+PANEL_TOP = 2  # the panel's top edge (directly under the Front Panel heading)
 FAST = ("te", "xe", "xg", "fo", "hu", "tw", "sfp")  # fiber / uplink ports, in a block of their own
 
 
@@ -1122,7 +1123,7 @@ class Faceplate(QWidget):
             for i, (index, port, on) in enumerate(block):
                 column, row = divmod(i, 2)
                 left = x + column * (PORT_W + PORT_GAP) + (column // 4) * GROUP_GAP
-                rect = QRectF(left, 30 + row * (PORT_H + PORT_GAP), PORT_W, PORT_H)
+                rect = QRectF(left, PANEL_TOP + 12 + row * (PORT_H + PORT_GAP), PORT_W, PORT_H)
                 self.ports.append((index, port, on, rect))
             if block:
                 columns = (len(block) + 1) // 2
@@ -1143,7 +1144,8 @@ class Faceplate(QWidget):
         scale = self.scale()
         rows = len(self._key_rows(self.width() / scale if self.width() > 0 else
                                   self.panel_width))
-        self.setFixedHeight(int((30 + 2 * PORT_H + PORT_GAP + 34 + rows * KEY_ROW) * scale))
+        self.setFixedHeight(int((PANEL_TOP + 12 + 2 * PORT_H + PORT_GAP + 34 + rows * KEY_ROW)
+                                * scale))
 
     def resizeEvent(self, event):
         """A new width: scale the panel to fit it."""
@@ -1177,7 +1179,7 @@ class Faceplate(QWidget):
         scale = self.scale()
         p.scale(scale, scale)
         right = max(r.right() for *_, r in self.ports) + 14
-        body = QRectF(2, 18, right, 2 * PORT_H + PORT_GAP + 26)
+        body = QRectF(2, PANEL_TOP, right, 2 * PORT_H + PORT_GAP + 26)
         p.setPen(QPen(c["node_border"], 1))
         p.setBrush(c["node_head"])
         p.drawRoundedRect(body, 6, 6)
