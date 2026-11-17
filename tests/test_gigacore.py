@@ -115,10 +115,23 @@ GEN1 = {
     "config/groups": "0/ISL/ISL/13,14//#999999/0/1/0/0/0/0|"
                      "1/Management/Management///#325197/0/1/1/1/1/0|"
                      "2/Normal/Dante/1,2,3//#ff0000/0/1331/1/1/1/0|"
-                     "3/Normal/Control/4,5//#00ff00/0/1341/1/0/1/1",
+                     "3/Normal/Control/4,5/6/#00ff00/0/1341/1/0/1/0",
     "config/poe_config": "1|x|x|1/x/x/2,2/x/x/0",
     "stat/poe_status": "x1/a/b/c/d/PoE turned ON/f/g|2/a/b/c/d/PoE turned OFF/f/g",
     "config/profile_name": "'Show%20A'",
+    "config/group_igmp": json.dumps([
+        {"group": 1, "snooping": True, "querier": True, "querier_ip_mode": "default",
+         "querier_ip": "0.0.0.0"},
+        {"group": 2, "snooping": True, "querier": True, "querier_ip_mode": "custom",
+         "querier_ip": "10.0.0.50"},
+        {"group": 3, "snooping": True, "querier": False, "querier_ip_mode": "default",
+         "querier_ip": "0.0.0.0"}]),
+    "stat/ipmc_querier_ips": json.dumps({"default": "10.0.0.8", "primary": "10.0.0.8",
+                                         "secondary": "0.0.0.0"}),
+    "config/group_avb": "3",
+    "api/groups": json.dumps([{"group_id": 2, "ptp_clock_mode": "transparent"},
+                              {"group_id": 3, "ptp_clock_mode": "boundary"}]),
+    "stat/ports": "1/100/200/3000/4000/0/0/0/0/0|5/10/20/30/40/7/0/0/0/0",
 }
 
 
@@ -132,7 +145,7 @@ def gen1_stand_in(password="", requests=None):
         if not url.startswith("http://"):
             raise OSError("refused")
         path = url.split("/", 3)[3]
-        if path.startswith("api/"):
+        if path.startswith("api/") and path not in GEN1:  # (no api/device: not a Gen2)
             return 404, b""
         good = "Basic " + base64.b64encode(("admin:%s" % password).encode()).decode()
         if headers.get("Authorization") != good:
@@ -162,14 +175,22 @@ class Gen1Test(unittest.TestCase):
         self.assertEqual((ports[1]["group"], ports[1]["untagged"]), ("Dante", [1331]))
         self.assertEqual((ports[13]["trunk"], ports[13]["tagged"]), ("ISL", [1, 1331, 1341]))
         self.assertEqual(switch["vlans"]["1331"]["untagged"], [1, 2, 3])
-        self.assertEqual(switch["vlans"]["1341"]["tagged"], [13, 14])
+        self.assertEqual(switch["vlans"]["1341"]["tagged"], [6, 13, 14])
         self.assertEqual(switch["vlans"]["1"]["name"], "Management")
-        # IGMP snooping, querier and AVB per group (fields 8, 9 and 11).
+        # IGMP from config/group_igmp, with the querier's address; AVB; PTP clock mode.
         dante, control = switch["vlans"]["1331"], switch["vlans"]["1341"]
-        self.assertEqual((dante["igmp"]["snooping"], dante["igmp"]["querier"], dante["avb"]),
-                         (True, True, False))
-        self.assertEqual((control["igmp"]["querier"], control["avb"]), (False, True))
+        self.assertEqual((dante["igmp"]["snooping"], dante["igmp"]["querier"],
+                          dante["igmp"]["querier_address"], dante["avb"], dante["ptp_mode"]),
+                         (True, True, "10.0.0.50", False, "transparent"))
+        self.assertEqual((control["igmp"]["querier"], control["avb"], control["ptp_mode"]),
+                         (False, True, "boundary"))
+        self.assertEqual(switch["vlans"]["1"]["igmp"]["querier_address"], "10.0.0.8")
         self.assertTrue(switch["igmp"]["querier"])
+        # A group's tagged ports (field 4); the ISL settings (fields 6 and 11).
+        self.assertEqual((control["tagged"][0], ports[6]["tagged"]), (6, [1341]))
+        self.assertEqual(switch["isl"], {"multilinkx": False, "tagged_management": False})
+        # Input errors from stat/ports.
+        self.assertEqual((ports[1]["in_errors"], ports[5]["in_errors"]), (0, 7))
         self.assertEqual(ports[1]["poe"]["status"], "delivering power")
         self.assertEqual(ports[2]["poe"]["status"], "disabled")
         # Read only: no page that changes a setting.

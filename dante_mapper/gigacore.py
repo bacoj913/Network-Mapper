@@ -24,9 +24,14 @@ that change nothing; the GET config/group_port page changes a port's group and i
     config/portlegend    the port legends ("/"-separated)
     config/ports         per port ("|"-separated, fields "/"-separated): number, enabled, link
     config/groups        the groups and the ISL trunk (group 0), "/"-separated: number, type
-                         (ISL, Management, Normal), name, member ports, -, color, -, VLAN
-                         ID, IGMP snooping, IGMP querier, (not known), AVB (1 or 0; snooping
-                         and querier in the order of the switch's Groups page)
+                         (ISL, Management, Normal), name, untagged ports, tagged ports,
+                         color, MultiLinkX, VLAN ID, IGMP snooping, IGMP querier, -, tagged
+                         management VLAN (the switch's own lib/switch_data.js reads it so)
+    config/group_igmp    per group (JSON): snooping, querier, querier IP mode and address
+    stat/ipmc_querier_ips  the querier addresses of the default, primary, secondary modes
+    config/group_avb     the groups with AVB on
+    api/groups           per group (JSON): PTP clock mode (transparent, boundary, disabled)
+    stat/ports           per port: packets, octets, input and output errors, drops
     config/poe_config    whether the switch has PoE, and each port's PoE mode
     stat/poe_status      each port's PoE state ("PoE turned ON")
     config/profile_name  the active profile
@@ -53,6 +58,8 @@ PROBE = ("lldp", "lldp/neighbors", "lldp/remote", "mac", "mac/table", "mactable"
 
 
 GEN1_PATHS = ("config/switchlegend", "config/portlegend", "config/ports", "config/groups",
+              "config/group_igmp", "stat/ipmc_querier_ips", "config/group_avb", "api/groups",
+              "stat/ports",
               "config/poe_config", "stat/poe_status", "config/profile_name")
 # Gen1 pages that may hold the MAC address table and LLDP neighbors (to be confirmed).
 GEN1_PROBE = ("stat/lldp_neighbor", "stat/lldp_neighbors", "stat/dyna_mac", "stat/mac_table",
@@ -247,39 +254,44 @@ def parse_gen1(ip, data):
             "alias": legends[index - 1] if 0 < index <= len(legends) else "",
             "up": up, "speed": speed, "duplex": duplex, "in_errors": None,
             "enabled": len(row) > 2 and row[2].strip() != "0"}
-    vlans, isl = {}, []
+    vlans, isl, by_group = {}, [], {}
+
+    def ports_in(text):
+        return [int(x) for x in text.split(",") if x.strip().isdigit()]
+
     for row in (data.get("config/groups") or "").split("|"):
         fields = row.split("/")
         if len(fields) < 4 or not fields[0].strip().isdigit():
             continue
+        fields += [""] * (12 - len(fields))
         gid = int(fields[0])
-        members = [int(x) for x in fields[3].split(",") if x.strip().isdigit()]
         group_name = _unquote(fields[2])
-        color = fields[5].strip() if len(fields) > 5 else None
         if gid == 0:  # the ISL trunk: every group, tagged
-            isl = [(m, group_name or "ISL") for m in members]
+            isl = [(m, group_name or "ISL") for m in ports_in(fields[3])]
+            switch["isl"] = {"multilinkx": fields[6].strip() == "1",
+                             "tagged_management": fields[11].strip() == "1"}
             continue
-        # The group's VLAN ID (field 7); the group number when the switch gives none.
-        vid = int(fields[7]) if len(fields) > 7 and fields[7].strip().isdigit() and \
-            int(fields[7]) > 0 else gid
+        vid = int(fields[7]) if fields[7].strip().isdigit() and int(fields[7]) > 0 else gid
         if str(vid) in vlans:  # (two groups on one VLAN: kept apart by their number)
             vid = gid
-        flags = [f.strip() == "1" if f.strip() in ("0", "1") else None for f in fields[8:12]]
-        flags += [None] * (4 - len(flags))
-        vlans[str(vid)] = {"name": group_name or "Group %d" % gid, "color": color or None,
-                           "untagged": [], "tagged": [], "group_id": gid,
-                           "group_type": fields[1].strip() or None, "avb": flags[3]}
-        if flags[0] is not None:
-            vlans[str(vid)]["igmp"] = {
-                "snooping": flags[0], "fast_leave": False, "report_suppression": False,
-                "querier": bool(flags[1]), "querier_state": None, "querier_address": None,
-                "querier_version": None, "last_querier": None, "last_querier_version": None}
-        for m in members:
+        vlan = vlans[str(vid)] = {
+            "name": group_name or "Group %d" % gid, "color": fields[5].strip() or None,
+            "untagged": [], "tagged": [], "group_id": gid,
+            "group_type": fields[1].strip() or None}
+        by_group[gid] = vlan
+        if fields[8].strip() in ("0", "1"):
+            vlan["igmp"] = _igmp(fields[8].strip() == "1", fields[9].strip() == "1")
+        for m in ports_in(fields[3]):
             port = switch["ports"].get(m)
             if port is not None:
-                port.update(group=vlans[str(vid)]["name"], untagged=[vid], tagged=[],
+                port.update(group=vlan["name"], untagged=[vid], tagged=[],
                             member_type="group", member_id=gid)
-                vlans[str(vid)]["untagged"].append(m)
+                vlan["untagged"].append(m)
+        for m in ports_in(fields[4]):  # (a group's tagged ports)
+            port = switch["ports"].get(m)
+            if port is not None:
+                port.setdefault("tagged", []).append(vid)
+                vlan["tagged"].append(m)
     for m, trunk in isl:
         port = switch["ports"].get(m)
         if port is not None:
@@ -287,6 +299,7 @@ def parse_gen1(ip, data):
                         member_type="trunk", member_id=1)
             for vlan in vlans.values():
                 vlan["tagged"].append(m)
+    _gen1_group_extras(by_group, data)
     switch["vlans"] = vlans
     igmp = [v["igmp"] for v in vlans.values() if v.get("igmp")]
     if igmp:
@@ -294,7 +307,51 @@ def parse_gen1(ip, data):
                           "querier": any(i["querier"] for i in igmp), "querier_version": None,
                           "querier_address": None}
     _gen1_poe(switch, data.get("config/poe_config") or "", data.get("stat/poe_status") or "")
+    for row in (data.get("stat/ports") or "").split("|"):  # number/rx/tx/rx oct/tx oct/in err
+        fields = row.split("/")
+        if len(fields) > 5 and fields[0].strip().isdigit() and fields[5].strip().isdigit():
+            port = switch["ports"].get(int(fields[0]))
+            if port is not None:
+                port["in_errors"] = int(fields[5])
     return switch
+
+
+def _igmp(snooping, querier, address=None):
+    """A VLAN's IGMP settings, as the other switch readers give them."""
+    return {"snooping": snooping, "fast_leave": False, "report_suppression": False,
+            "querier": querier, "querier_state": None, "querier_address": address,
+            "querier_version": None, "last_querier": None, "last_querier_version": None}
+
+
+def _json(text):
+    try:
+        return json.loads(text) if text else None
+    except ValueError:
+        return None
+
+
+def _gen1_group_extras(by_group, data):
+    """IGMP (config/group_igmp, authoritative), the querier addresses, AVB and PTP clock mode
+    onto the groups ({group number: VLAN record})."""
+    addresses = _json(data.get("stat/ipmc_querier_ips")) or {}
+    for g in _json(data.get("config/group_igmp")) or []:
+        vlan = by_group.get(g.get("group")) if isinstance(g, dict) else None
+        if vlan is None:
+            continue
+        mode = g.get("querier_ip_mode") or "default"
+        address = g.get("querier_ip") if mode == "custom" else addresses.get(mode)
+        querier = bool(g.get("querier"))
+        vlan["igmp"] = _igmp(bool(g.get("snooping")), querier,
+                             address if querier and address not in ("", "0.0.0.0") else None)
+    avb = data.get("config/group_avb")
+    if avb is not None:
+        on = {int(x) for x in re.findall(r"\d+", avb)}
+        for gid, vlan in by_group.items():
+            vlan["avb"] = gid in on
+    for g in _json(data.get("api/groups")) or []:
+        vlan = by_group.get(g.get("group_id")) if isinstance(g, dict) else None
+        if vlan is not None and g.get("ptp_clock_mode"):
+            vlan["ptp_mode"] = g["ptp_clock_mode"]
 
 
 def _gen1_poe(switch, config, status):
