@@ -154,12 +154,32 @@ def _read_switch(client, log, cable_test="off", write_community="private"):
     return switch
 
 
+def _read_standby(ip, device_logins, user, password, standard=()):
+    """A Powersoft amplifier's power state, with the logins to try in order (logins.candidates:
+    the standard logins when amplifiers are ticked, the factory login, then the user's); the
+    next only when one is refused. The login it accepts is remembered."""
+    mine = [{"user": user, "password": password}] if user else []
+    tries = logins.candidates(device_logins, "powersoft", ip, logins.FACTORY_POWERSOFT_LOGIN,
+                              standard, mine)
+    for i, login in enumerate(tries):
+        try:
+            standby = unica.read_standby(ip, *login)
+        except PermissionError as err:
+            if "login refused" not in str(err) or i == len(tries) - 1:
+                raise
+            continue
+        logins.worked("powersoft", ip, login)
+        return standby
+
+
 def read_cli(host, device_logins, switch_cli, log):
     """Read a switch over its command line (switchcli.py) with the logins to try for it.
     Returns the switch record; raises switchcli.CliError."""
     from . import switchcli
-    tries = logins.cli_candidates(device_logins, host, switch_cli.get("logins"))
+    tries = logins.cli_candidates(device_logins, host, switch_cli.get("logins"),
+                                  switch_cli.get("standard"))
     switch, user = switchcli.read_switch(host, tries, bool(switch_cli.get("telnet")), log)
+    logins.worked("switch", host, next((t for t in tries if t[0] == user), None))
     switch["cli_user"] = user
     log("  Switch %s (%s): read over its command line as %s" % (switch["name"], host, user))
     return switch
@@ -288,7 +308,7 @@ def scan(interface_ip=None, switches=(), duration=4.0, unica_user="powersoft",
          unica_password="powersoft", read_unica_state=True, find_avb=True, sweep=True,
          log=print, secondary=None, cable_test="off", write_community="private",
          device_logins=(), find_switches=True, read_community="public", link_delay=False,
-         snmp_v3=None, prune=False, switch_cli=None, progress=None):
+         snmp_v3=None, prune=False, switch_cli=None, progress=None, powersoft_standard=()):
     """Discover everything and return the raw results for build(). `progress(raw)`: called
     with the results so far as devices answer (at most twice a second), so that each device
     is shown as soon as it is found, as Dante Controller does. `device_logins`: logins for
@@ -454,9 +474,9 @@ def scan(interface_ip=None, switches=(), duration=4.0, unica_user="powersoft",
             raw["unica"].update({ip: v for ip, v in f.result().items() if not away(ip)})
         log("  Unica amplifiers: %d" % len(raw["unica"]))
         if read_unica_state:
-            f_state = {ip: pool.submit(unica.read_standby, ip, *logins.credentials(
-                device_logins, "powersoft", ip, unica_user, unica_password))
-                for ip in raw["unica"]}
+            f_state = {ip: pool.submit(_read_standby, ip, device_logins, unica_user,
+                                       unica_password, powersoft_standard)
+                       for ip in raw["unica"]}
             for ip, future in f_state.items():
                 try:
                     raw["unica"][ip]["standby"] = future.result()

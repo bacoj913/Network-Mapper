@@ -86,6 +86,8 @@ def args_from(options):
         duration=float(o["duration"]), unica_user=o["unica_user"],
         unica_password=o["unica_password"], no_unica_state=not o["unica_state"],
         ccm_user=o.get("ccm_user") or "", ccm_password=o.get("ccm_password") or "",
+        standard_logins=list(o.get("standard_logins") or []),
+        standard_for=o.get("standard_for"),
         no_avb=not o["avb"], no_sweep=not o["sweep"], demo=o["demo"] or False,
         load=o["load"] or None, logins=list(o.get("logins") or []),
         no_find_switches=not o.get("find_switches", True),
@@ -104,9 +106,13 @@ def switch_cli(options):
     {"telnet": bool, "logins": [{"user", "password"}]}."""
     if not options.get("switch_cli", True):
         return None
-    defaults = [options.get("switch_login") or {}] + list(options.get("switch_cli_logins") or [])
+    from . import logins
+    mine = [options.get("switch_login") or {}] + list(options.get("switch_cli_logins") or [])
     return {"telnet": bool(options.get("switch_telnet")),
-            "logins": [d for d in defaults if isinstance(d, dict) and d.get("user")]}
+            "logins": [d for d in mine if isinstance(d, dict) and d.get("user")],
+            # (the standard logins, when switches are ticked for them: tried first)
+            "standard": logins.standard_for("switch", options.get("standard_logins"),
+                                            options.get("standard_for"))}
 
 
 class LocalEngine:

@@ -40,7 +40,7 @@ VLAN_COLUMNS = ("VLAN", "Label", "Color", "Usage")
 # The parts of a company profile that the Manager's pages show; any other part (the network
 # standards) is kept as it was loaded.
 KNOWN_PARTS = ("company_profile", "name", "naming", "switches", "logins", "powersoft", "ccm",
-               "vlans", "color_code")
+               "vlans", "color_code", "standards")
 COLORS = [""] + [c for c in colorcode.PALETTE]
 
 
@@ -276,6 +276,21 @@ class ManagerWindow(QMainWindow):
                               "last."))
 
     def _logins(self, form):
+        # Standard logins: one user and password shared by many kinds of device.
+        form.addRow(_heading("Standard Logins"))
+        self.standard_logins = _table(("User", "Password"), 110)
+        form.addRow(self.standard_logins)
+        form.addRow("", _buttons(("Add Login", lambda: self._add_standard_login({})),
+                                 ("Remove", lambda: self._remove(self.standard_logins))))
+        self.standard_use = {}
+        for kind, label in logins_module.STANDARD_TYPES:
+            box = QCheckBox(label)
+            box.setChecked(True)
+            self.standard_use[kind] = box
+            form.addRow("Use For" if kind == logins_module.STANDARD_TYPES[0][0] else "", box)
+        form.addRow("", _note("Tried first on the devices ticked, then the factory login, then "
+                              "the user's own logins. Devices not ticked never get them."))
+        form.addRow(_heading("Logins by Kind"))
         form.addRow("", _note("Each login is sent only to its device."))
         self.ps_user = QLineEdit()
         self.ps_user.setPlaceholderText("Not set")
@@ -353,6 +368,14 @@ class ManagerWindow(QMainWindow):
             switches_page.paint_vlan(item, item.text().strip())
             self.vlans.blockSignals(False)
         self._test()
+
+    def _add_standard_login(self, login):
+        row = self.standard_logins.rowCount()
+        self.standard_logins.insertRow(row)
+        self.standard_logins.setItem(row, 0, QTableWidgetItem(login.get("user") or ""))
+        password = _password(login.get("password"))
+        password.setFrame(False)
+        self.standard_logins.setCellWidget(row, 1, password)
 
     def _add_cli_login(self, login):
         row = self.cli_logins.rowCount()
@@ -495,6 +518,7 @@ class ManagerWindow(QMainWindow):
                         "password": self.ccm_password.text()},
                 "vlans": self._vlans(),
                 "color_code": code_changes(self.color.values()),
+                "standards": self._standards(),
                 # Parts the Manager has no fields for (the network standards), as loaded.
                 **{k: v for k, v in self.kept.items() if k not in KNOWN_PARTS}}
 
@@ -550,7 +574,33 @@ class ManagerWindow(QMainWindow):
         self.logins.setRowCount(0)
         for login in data.get("logins") or []:
             self._add_login(login)
+        self.standard_logins.setRowCount(0)
+        standard = ((data.get("standards") or {}).get("device_logins") or {}).get("logins")
+        for login in standard if isinstance(standard, list) else []:
+            if isinstance(login, dict):
+                self._add_standard_login(login)
+        use = ((data.get("standards") or {}).get("device_logins") or {}).get("use")
+        for kind, box in self.standard_use.items():  # (none saved: every kind)
+            box.setChecked(not isinstance(use, list) or kind in use)
         self._test()
+
+    def _standards(self):
+        """The network standards as loaded, with the standard logins from the table
+        (standards.device_logins.logins)."""
+        standards = dict(self.kept.get("standards") or {})
+        device = dict(standards.get("device_logins") or {})
+        device["logins"] = [{"user": _text(self.standard_logins, r, 0),
+                             "password": self.standard_logins.cellWidget(r, 1).text()}
+                            for r in range(self.standard_logins.rowCount())
+                            if _text(self.standard_logins, r, 0)]
+        device["use"] = [k for k, box in self.standard_use.items() if box.isChecked()]
+        if not device["logins"]:
+            device.pop("use")
+        if device["logins"] or len(device) > 1:
+            standards["device_logins"] = device
+        else:
+            standards.pop("device_logins", None)
+        return standards
 
     def _pa_from_settings(self):
         """Use This Computer's Settings: the PA View settings of this computer."""

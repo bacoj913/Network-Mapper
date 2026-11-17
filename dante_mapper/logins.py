@@ -9,11 +9,14 @@ application logs in to, and logins for particular devices.
     switch      a managed switch's command line (SSH or Telnet): user and password, to read
                 a switch that does not answer SNMP
     ccm         a Clear-Com station's CCM page (Arcadia, FreeSpeak Edge): user and password
+    standard    one login for everything on a device that asks for a user and password (its
+                command line, its CCM page)
 
-A login is {"device": the name or IP that the user entered, "ip": the address where it was
-found (filled in from the map), "kind", "user", "password", "priv_password"}; for an SNMPv2c
-switch, "user" is the read community and "password" the write community. The scanner matches
-logins by IP.
+Standard logins (Company Profile Manager → Logins → Standard Logins) are one user and
+password shared by many devices. They are used only for the kinds of device ticked under them
+(STANDARD_TYPES); for those, the order is: the standard logins, the factory login, then the
+logins the user entered (the device's own, then the default for its kind). Other devices: the
+factory login, then the user's. The login a device accepted is tried first the next time.
 """
 
 from . import usm
@@ -24,8 +27,31 @@ KINDS = {
     "snmpv3": ("Switch (SNMPv3)", "User", "Password"),
     "switch": ("Switch (SSH / Telnet)", "User", "Password"),
     "ccm": ("Clear-Com CCM", "User", "Password"),
+    "standard": ("Standard Login (all devices)", "User", "Password"),
 }
 FACTORY_SWITCH_LOGIN = ("admin", "")  # a Netgear managed switch as it leaves the factory
+FACTORY_CCM_LOGIN = ("admin", "admin")  # a Clear-Com station as it leaves the factory
+FACTORY_POWERSOFT_LOGIN = ("powersoft", "powersoft")
+# The kinds of device the standard logins can be used for (Company Profile Manager → Logins).
+STANDARD_TYPES = (("switch", "Switches"), ("router", "Routers"),
+                  ("ccm", "Clear-Com stations"), ("powersoft", "Powersoft amplifiers"),
+                  ("other", "Other devices that ask for a login"))
+_WORKED = {}  # (kind, ip) -> (user, password): the login the device accepted last
+
+
+def standard_for(kind, standard, use=None):
+    """The standard logins to try on a device of `kind` ("switch", "ccm", "powersoft", …):
+    all of them when its kind is ticked (`use`: the ticked kinds; None: every kind), else
+    none."""
+    kinds = {k for k, _ in STANDARD_TYPES} if use is None else set(use)
+    return [x for x in standard or [] if isinstance(x, dict) and x.get("user")] \
+        if kind in kinds else []
+
+
+def worked(kind, ip, login):
+    """Remember the login a device accepted: tried first the next time."""
+    if ip and login:
+        _WORKED[(kind, ip)] = tuple(login)
 
 
 def find(logins, kind, ip):
@@ -37,8 +63,10 @@ def find(logins, kind, ip):
 
 
 def credentials(logins, kind, ip, user, password):
-    """(user, password) for a device: those of its own login, else the given defaults. A field
-    left empty in its login takes the default."""
+    """(user, password) for a device: the login it accepted last, else those of its own login,
+    else the given defaults. A field left empty in its login takes the default."""
+    if (kind, ip) in _WORKED:
+        return _WORKED[(kind, ip)]
     login = find(logins, kind, ip)
     if not login:
         return user, password
@@ -100,17 +128,26 @@ def snmp_candidates(logins, ip, read_community="public", v3=None):
     return list(dict.fromkeys(c for c in out if c))
 
 
-def cli_candidates(logins, ip, defaults=()):
-    """The logins to try on a switch's command line, in order: its own login, then
-    `defaults` ([{"user", "password"}]: Settings, then the company profile), then the factory
-    login (admin, no password). As [(user, password)], each once."""
-    out = []
-    login = find(logins, "switch", ip)
-    for entry in ([login] if login else []) + list(defaults or []):
+def candidates(logins, kind, ip, factory, standard=(), defaults=()):
+    """The logins to try on a device, in order, as [(user, password)], each once: the login it
+    accepted last; then the standard logins (`standard`: those for its kind, see
+    standard_for), the factory login, then the user's: the device's own login of this kind,
+    its own standard login, then `defaults` (the user's default for this kind)."""
+    out = [_WORKED[(kind, ip)]] if (kind, ip) in _WORKED else []
+    out += [(x["user"], x.get("password") or "") for x in standard or [] if x.get("user")]
+    if factory:
+        out.append(tuple(factory))
+    for entry in [find(logins, kind, ip), find(logins, "standard", ip)] + list(defaults or []):
         if entry and entry.get("user"):
             out.append((entry["user"], entry.get("password") or ""))
-    out.append(FACTORY_SWITCH_LOGIN)
     return list(dict.fromkeys(out))
+
+
+def cli_candidates(logins, ip, defaults=(), standard=()):
+    """The logins to try on a switch's command line (see candidates): the standard logins
+    (when switches are ticked), the factory login (admin, no password), then the switch's own
+    and `defaults` (Settings, the company profile's switch logins)."""
+    return candidates(logins, "switch", ip, FACTORY_SWITCH_LOGIN, standard, defaults)
 
 
 def switch_credential(switch, logins, read_community="public", v3=None):

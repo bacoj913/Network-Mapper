@@ -118,6 +118,12 @@ def tabs_for(data):
         switches.update({"Powersoft " + k: v for k, v in data["powersoft"].items()})
     if data.get("ccm"):
         switches.update({"Clear-Com CCM " + k: v for k, v in data["ccm"].items()})
+    for key in list(switches):  # (passwords are never shown)
+        if "password" in str(key).lower() and switches[key]:
+            switches[key] = HIDDEN
+    if isinstance(switches.get("cli_logins"), list):
+        switches["cli_logins"] = [dict(x, password=HIDDEN if x.get("password") else "")
+                                  if isinstance(x, dict) else x for x in switches["cli_logins"]]
     if switches:
         out.append(("Switches", "switches", switches))
     if data.get("logins"):
@@ -131,8 +137,13 @@ def tabs_for(data):
         {"vlan": int(k), "label": v} for k, v in (data.get("vlans") or {}).items()]
     if vlans:
         out.append(("VLANs", "vlans", vlans))
+    standard = ((data.get("standards") or {}).get("device_logins") or {}).get("logins")
+    if isinstance(standard, list) and standard:
+        out.append(("Standard Logins", "standard_logins", [
+            {"User": x.get("user"), "Password": HIDDEN if x.get("password") else ""}
+            for x in standard if isinstance(x, dict)]))
     for key, value in (data.get("standards") or {}).items():
-        if key != "vlans" and value:
+        if key not in ("vlans", "device_logins") and value:
             out.append((_title(key), key, value))
     return out
 

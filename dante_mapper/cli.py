@@ -635,6 +635,11 @@ class State:
         finally:
             self.reading_comms = False
 
+    def _standard(self, kind):
+        """The standard logins for a kind of device, when it is ticked for them."""
+        return logins.standard_for(kind, getattr(self.args, "standard_logins", None),
+                                   getattr(self.args, "standard_for", None))
+
     def _ccm_login(self):
         """The CCM login for stations without their own: (user, password), or None."""
         user = getattr(self.args, "ccm_user", "") or ""
@@ -652,7 +657,8 @@ class State:
         servers = comms.rrcs_servers(getattr(self.args, "rrcs", ""))
         found = comms.read_all(model, raw, servers, getattr(self.args, "greengo_port", 8000),
                                read=read, logins=getattr(self.args, "logins", None),
-                               ccm_login=self._ccm_login())
+                               ccm_login=self._ccm_login(),
+                               standard=self._standard("ccm"))
         if raw is not self.raw or self.scanning:
             return found  # a new scan started meanwhile: its own reading follows
         raw["comms"] = found
@@ -688,7 +694,8 @@ class State:
             return []
         read = read or (lambda ip, system: comms.read_one(
             ip, system, raw, getattr(self.args, "greengo_port", 8000), timeout=2.0,
-            logins=getattr(self.args, "logins", None), ccm_login=self._ccm_login()))
+            logins=getattr(self.args, "logins", None), ccm_login=self._ccm_login(),
+            standard=self._standard("ccm")))
         names = {ip: d["name"] for d in (self.model or {}).get("devices", [])
                  for ip in d.get("ips") or []}
         ids = {ip: d["id"] for d in (self.model or {}).get("devices", [])
@@ -768,7 +775,7 @@ class State:
                     snmp_v3=getattr(self.args, "snmp_v3", None) or {},
                     prune=bool(getattr(self.args, "prune_missing", False)),
                     switch_cli=getattr(self.args, "switch_cli", None),
-                    progress=self._partial)
+                    progress=self._partial, powersoft_standard=self._standard("powersoft"))
             if getattr(self.args, "no_comms", False):  # (a demo's intercom readings too)
                 raw.pop("comms", None)
                 raw.pop("sap", None)

@@ -113,15 +113,28 @@ def rrcs_servers(text_or_list):
 
 
 def read_one(ip, system, raw, greengo_port=greengo.PORT, timeout=3.0, logins=None,
-             ccm_login=None):
+             ccm_login=None, standard=()):
     """Read one intercom device: its result (with "system"), or {"system", "error"}.
     `logins`: Settings → Device Logins (a CCM station's own user and password); `ccm_login`:
     (user, password) for every CCM station without its own (else the factory login)."""
     try:
         if system == "ccm":
-            default = ccm_login if ccm_login and ccm_login[0] else ccm.DEFAULT_LOGIN
-            return ccm.read(ip, timeout=timeout, credentials=logins_.credentials(
-                logins, "ccm", ip, *default))
+            # The standard logins (when Clear-Com stations are ticked), the factory login,
+            # then the user's (the station's own, then the CCM default from Settings); the
+            # next only when one is refused.
+            mine = [{"user": ccm_login[0], "password": ccm_login[1]}] \
+                if ccm_login and ccm_login[0] else []
+            tries = logins_.candidates(logins, "ccm", ip, logins_.FACTORY_CCM_LOGIN,
+                                       standard, mine)
+            for i, credentials in enumerate(tries):
+                try:
+                    result = ccm.read(ip, timeout=timeout, credentials=credentials)
+                except ccm.CcmError as err:
+                    if "login refused" not in str(err) or i == len(tries) - 1:
+                        raise
+                    continue
+                logins_.worked("ccm", ip, credentials)
+                return result
         if system == "aes70":
             port = _oca_port(raw, ip)
             if not port:
@@ -155,11 +168,11 @@ def _oca_port(raw, ip):
 
 
 def read_all(model, raw, servers=(), greengo_port=greengo.PORT, timeout=3.0, read=None,
-             workers=8, logins=None, ccm_login=None):
+             workers=8, logins=None, ccm_login=None, standard=()):
     """Read every intercom device on the map, and the RRCS gateways set in Settings:
     {ip: result}. `read(ip, system)`: for tests."""
     read = read or (lambda ip, system: read_one(ip, system, raw, greengo_port, timeout,
-                                                logins, ccm_login))
+                                                logins, ccm_login, standard))
     jobs = {ip: system for ip, system, _ in candidates(model, raw)}
     for host, port in servers:
         jobs[host if port == rrcs.PORT else "%s:%d" % (host, port)] = "rrcs"

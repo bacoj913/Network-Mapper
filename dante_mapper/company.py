@@ -22,7 +22,7 @@ import json
 from . import colorcode
 
 FORMAT = 1
-LOGIN_KINDS = ("powersoft", "snmp", "snmpv3", "ccm")
+LOGIN_KINDS = ("powersoft", "snmp", "snmpv3", "ccm", "standard")
 SNMP_V3_KEYS = ("user", "auth", "auth_password", "priv", "priv_password")
 
 
@@ -57,7 +57,10 @@ def load(text):
     standard = [{"user": str(x["user"]), "password": str(x.get("password") or "")}
                 for x in (standard if isinstance(standard, list) else [])
                 if isinstance(x, dict) and x.get("user")]
+    use = ((data.get("standards") or {}).get("device_logins") or {}).get("use")
     return {"standard_logins": standard,
+            # (the kinds of device they are for: None, every kind)
+            "standard_for": [str(x) for x in use] if isinstance(use, list) else None,
             "name": data.get("name") or (naming or {}).get("name") or "",
             "naming": colorcode.load_profile(naming) if naming else None,
             "switches": switches,
@@ -164,7 +167,11 @@ def apply_options(options, profile):
     cc = profile.get("ccm") or {}  # the CCM login for every station (yours comes first)
     if cc.get("user") and not out.get("ccm_user"):
         out["ccm_user"], out["ccm_password"] = cc["user"], cc.get("password") or ""
-    cli = list(sw.get("cli_logins") or []) + list(profile.get("standard_logins") or [])
+    # The standard logins, for the kinds of device ticked (logins.standard_for).
+    out["standard_logins"] = [{"user": x["user"], "password": x.get("password") or ""}
+                              for x in profile.get("standard_logins") or [] if x.get("user")]
+    out["standard_for"] = profile.get("standard_for")
+    cli = list(sw.get("cli_logins") or [])
     out["switch_cli_logins"] = list({
         (x["user"], x.get("password") or ""): {"user": x["user"],
                                                "password": x.get("password") or ""}
@@ -199,6 +206,9 @@ def summary(profile):
         parts.append("Powersoft login")
     if (profile.get("ccm") or {}).get("user"):
         parts.append("Clear-Com CCM login")
+    if profile.get("standard_logins"):
+        count = len(profile["standard_logins"])
+        parts.append("standard login%s" % ("" if count == 1 else "s"))
     if profile.get("vlans"):
         parts.append("VLAN labels")
     if profile.get("color_code"):

@@ -356,10 +356,28 @@ class FallbackTest(unittest.TestCase):
         from dante_mapper import logins
         own = [{"device": "10.0.0.2", "ip": "10.0.0.2", "kind": "switch", "user": "foh",
                 "password": "1"}]
+        logins._WORKED.clear()
+        # The factory login, then the switch's own, then the defaults.
         self.assertEqual(logins.cli_candidates(own, "10.0.0.2", [
             {"user": "ops", "password": "2"}, {"user": "foh", "password": "1"}]),
-            [("foh", "1"), ("ops", "2"), ("admin", "")])
+            [("admin", ""), ("foh", "1"), ("ops", "2")])
         self.assertEqual(logins.cli_candidates([], "10.0.0.9"), [("admin", "")])
+        # Standard logins (switches ticked) first; the login a switch accepted, before all.
+        self.assertEqual(logins.cli_candidates(own, "10.0.0.2", [],
+                                               [{"user": "std", "password": "s"}]),
+                         [("std", "s"), ("admin", ""), ("foh", "1")])
+        logins.worked("switch", "10.0.0.2", ("foh", "1"))
+        self.assertEqual(logins.cli_candidates(own, "10.0.0.2", [],
+                                               [{"user": "std", "password": "s"}])[0],
+                         ("foh", "1"))
+        logins._WORKED.clear()
+
+    def test_standard_for(self):
+        from dante_mapper import logins
+        std = [{"user": "std", "password": "s"}]
+        self.assertEqual(logins.standard_for("ccm", std), std)  # (none ticked saved: all)
+        self.assertEqual(logins.standard_for("ccm", std, ["switch"]), [])
+        self.assertEqual(logins.standard_for("switch", std, ["switch"]), std)
 
     def test_scan_fallback(self):
         raw = {"switches": [], "switch_errors": {}}
@@ -393,7 +411,8 @@ class FallbackTest(unittest.TestCase):
         args = engine.args_from({"switch_login": {"user": "ops", "password": "x"},
                                  "switch_cli_logins": [{"user": "admin", "password": "y"}]})
         self.assertEqual(args.switch_cli, {"telnet": False, "logins": [
-            {"user": "ops", "password": "x"}, {"user": "admin", "password": "y"}]})
+            {"user": "ops", "password": "x"}, {"user": "admin", "password": "y"}],
+            "standard": []})
         self.assertIsNone(engine.args_from({"switch_cli": False}).switch_cli)
 
 

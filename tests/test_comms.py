@@ -393,23 +393,31 @@ class CcmTest(unittest.TestCase):
         self.assertEqual((out.get("error"), out["label"]), (None, "ARCADIA-1"))
 
     def test_default_ccm_login(self):
-        """A CCM login for every station: used for a station without its own login; a station's
-        own login comes first; none set: the factory login. A company profile's fills in
-        when Settings has none."""
-        from dante_mapper import company
+        """A CCM login for every station: tried after the factory login on a station without
+        its own login; a station's own login before it; none set: the factory login only. A
+        company profile's fills in when Settings has none."""
+        from dante_mapper import company, logins
+        logins._WORKED.clear()
         used = []
         saved = ccm.read
-        ccm.read = lambda ip, timeout=3.0, credentials=None, **kw: used.append(credentials) \
-            or {"system": "ccm"}
+
+        def read(ip, timeout=3.0, credentials=None, **kw):
+            used.append(credentials)
+            if credentials == ccm.DEFAULT_LOGIN and ip != "10.0.0.3":
+                raise ccm.CcmError("login refused: the station did not accept the login", 401)
+            return {"system": "ccm"}
+        ccm.read = read
         try:
-            comms.read_one("10.0.0.9", "ccm", {}, ccm_login=("ops", "pw"))
-            comms.read_one("10.0.0.9", "ccm", {}, ccm_login=("ops", "pw"), logins=[
-                {"device": "S", "ip": "10.0.0.9", "kind": "ccm", "user": "own",
+            comms.read_one("10.0.0.1", "ccm", {}, ccm_login=("ops", "pw"))
+            comms.read_one("10.0.0.2", "ccm", {}, ccm_login=("ops", "pw"), logins=[
+                {"device": "S", "ip": "10.0.0.2", "kind": "ccm", "user": "own",
                  "password": "x"}])
-            comms.read_one("10.0.0.9", "ccm", {})
+            comms.read_one("10.0.0.3", "ccm", {})
         finally:
             ccm.read = saved
-        self.assertEqual(used, [("ops", "pw"), ("own", "x"), ccm.DEFAULT_LOGIN])
+            logins._WORKED.clear()
+        self.assertEqual(used, [ccm.DEFAULT_LOGIN, ("ops", "pw"),
+                                ccm.DEFAULT_LOGIN, ("own", "x"), ccm.DEFAULT_LOGIN])
         profile = company.load('{"company_profile": 1, "ccm": {"user": "co", '
                                '"password": "cp"}}')
         self.assertEqual(company.apply_options({}, profile)["ccm_user"], "co")
@@ -886,6 +894,50 @@ class ClassifyTest(unittest.TestCase):
         self.assertEqual(one["comms"]["label"], "ARCADIA")  # (the station's reading)
         self.assertEqual(len(topology.join_devices(model, auto=False)["devices"]),
                          len(model["devices"]))
+
+    def test_login_order(self):
+        """A station's logins: the standard logins (stations ticked), the factory login, then
+        the user's; the next only when one is refused; the one accepted is remembered."""
+        from unittest import mock
+        from dante_mapper import logins
+        logins._WORKED.clear()
+        tried = []
+
+        def read(ip, timeout=3.0, credentials=None):
+            tried.append(credentials)
+            if credentials != ("mine", "m"):
+                raise ccm.CcmError("login refused: the station did not accept the login", 401)
+            return {"system": "ccm"}
+        with mock.patch.object(ccm, "read", read):
+            out = comms.read_one("10.0.0.9", "ccm", {}, ccm_login=("mine", "m"),
+                                 standard=[{"user": "std", "password": "s"}])
+            self.assertEqual(out, {"system": "ccm"})
+            self.assertEqual(tried, [("std", "s"), ("admin", "admin"), ("mine", "m")])
+            tried.clear()
+            comms.read_one("10.0.0.9", "ccm", {}, ccm_login=("mine", "m"))
+            self.assertEqual(tried, [("mine", "m")])  # (the login accepted last, first)
+        logins._WORKED.clear()
+
+    def test_powersoft_login_order(self):
+        from unittest import mock
+        from dante_mapper import logins, unica
+        logins._WORKED.clear()
+        tried = []
+
+        def read_standby(ip, user, password, timeout=3.0):
+            tried.append((user, password))
+            if user != "std":
+                raise PermissionError("%s: login refused" % ip)
+            return True
+        with mock.patch.object(unica, "read_standby", read_standby):
+            self.assertTrue(topology._read_standby("10.0.0.7", [], "powersoft", "powersoft",
+                                                   [{"user": "std", "password": "s"}]))
+            self.assertEqual(tried, [("std", "s")])
+            tried.clear()
+            with self.assertRaises(PermissionError):  # (no standard login: factory only)
+                topology._read_standby("10.0.0.8", [], "powersoft", "powersoft")
+            self.assertEqual(tried, [("powersoft", "powersoft")])
+        logins._WORKED.clear()
 
     def test_web_page(self):
         """An Arcadia's web page opens where its login holds (its root page loops back to the
