@@ -2553,14 +2553,24 @@ def _check_switch_config(switches, links, uplinks, devices, issues):
                    for vid, names in sorted(by_vlan.items(), key=lambda kv: -len(kv[1])))))
 
     # IGMP snooping requires one querier per VLAN, or multicast streams stop after a few minutes.
+    # A VLAN counts on a switch with ports in it other than its links to other switches and a
+    # GigaCore's ISL ports (which carry every group: its unused groups are only there).
     snooped = {}
     for sw in switches:
+        links_here = {str(i) for i in uplinks.get(sw["id"], {})} | \
+            {str(i) for i, p in sw["ports"].items() if p.get("member_type") == "trunk"}
         for vid, vlan in sw["vlans"].items():
             igmp = vlan.get("igmp")
+            members = {str(i) for i in (vlan.get("untagged") or []) + (vlan.get("tagged") or [])}
+            if not members - links_here:
+                continue
             if igmp and igmp["snooping"]:
                 entry = snooped.setdefault(vid, {"switches": [], "queriers": set()})
                 entry["switches"].append(sw)
-                if igmp.get("querier_state") == "querier":
+                # Elected (SNMP), or turned on where the switch gives no state (command line,
+                # GigaCore): a querier.
+                if igmp.get("querier_state") == "querier" or \
+                        (igmp.get("querier_state") is None and igmp.get("querier")):
                     entry["queriers"].add(igmp.get("querier_address") or sw["name"])
                 if igmp.get("last_querier"):
                     entry["queriers"].add(igmp["last_querier"])
