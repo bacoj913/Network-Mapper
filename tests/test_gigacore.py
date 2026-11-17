@@ -260,6 +260,22 @@ class Gen1Test(unittest.TestCase):
         self.assertEqual((a["vlan"], a["vlan_from"], a["if"], a["port"], a["speed"]),
                          (1341, "learned", 5, "Port 5", 1000))
 
+    def test_named_by_lldp(self):
+        """A device the map knows only from a switch's MAC table (on a VLAN this computer has
+        no address on) takes the name and address its LLDP entry gives: a Bolero antenna."""
+        from dante_mapper import comms
+        ports = {i: {"name": "Port %d" % i, "ifname": "0/%d" % i, "up": True, "speed": 1000,
+                     "duplex": "full", "alias": "", "in_errors": None} for i in range(1, 6)}
+        sw = {"ip": "10.0.0.2", "name": "SW-FOH", "descr": "", "mac": "00:00:00:00:30:01",
+              "ports": ports, "read_by": "cli", "fdb": {"00:19:7c:00:9d:98": 3},
+              "lldp": [{"local_if": 3, "chassis": "00:19:7c:00:9d:98", "port": "eth0",
+                        "sys_name": "BOLERO-ANT-1", "addresses": ["192.168.50.11"]}]}
+        model = topology.build({"devices": {}, "switches": [sw]})
+        antenna = next(d for d in model["devices"] if "00:19:7c:00:9d:98" in d["macs"])
+        self.assertEqual((antenna["name"], antenna["ips"], antenna["attachments"][0]["if"]),
+                         ("BOLERO-ANT-1", ["192.168.50.11"], 3))
+        self.assertIn("bolero", [s for _, s, _ in comms.candidates(model, {})])
+
     def test_querier_check(self):
         """IGMP: a group whose querier is on has one; an unused group (only on the ISL) is not
         checked; a group in use with no querier is an error."""

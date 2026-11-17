@@ -1646,6 +1646,15 @@ def build(raw):
         """The switch without a MAC table that `sw`'s `port` leads to, or None."""
         return blind.get(uplinks[sw["id"]].get(port))
 
+    # What the switches' LLDP tables say of neighbors the map does not know yet (a device on
+    # a VLAN this computer has no address on: its name and management address, by its MAC).
+    lldp_of = {}
+    for sw in switches:
+        for n in sw["_raw"]["lldp"]:
+            mac = normalize_mac(n.get("chassis") or "")
+            if mac and mac not in by_mac and not find_switch(n):
+                lldp_of.setdefault(mac, n)
+
     # MACs that the switches learned on edge ports and that nothing else accounts for.
     known_macs = set(by_mac) | {sw["mac"] for sw in switches if sw["mac"]}
     for sw in switches:
@@ -1657,11 +1666,16 @@ def build(raw):
                     same_switch_mac(mac, read_macs):  # (another of a switch's own MACs)
                 continue  # (a switch's own VLAN interface: the switch itself)
             known_macs.add(mac)
-            ip = ip_of_mac.get(mac)
+            heard = lldp_of.get(mac) or {}
+            ip = ip_of_mac.get(mac) or next(iter(heard.get("addresses") or []), None)
             label = hosts.vendor(mac)
             device = _blank("mac-" + mac.replace(":", ""),
-                            dns.get(ip) or unnamed(label, ip, mac), "other",
+                            (heard.get("sys_name") or "").strip() or dns.get(ip) or
+                            unnamed(label, ip, mac), "other",
                             macs=[mac], ips=[ip] if ip else [], manufacturer=label)
+            if heard:
+                device["found_by"] = "LLDP (%s)" % sw["name"]
+                device["lldp_port"] = heard.get("port") or None
             devices.append(device)
             index(device)
 
