@@ -210,6 +210,21 @@ MODELS = ((r"arcadia|^cc-arc", "Arcadia Central Station"),
           (r"lq|^cc-lq", "LQ Series"))
 
 
+# The stations whose web page asks for a login (Arcadia, FreeSpeak Edge): their root page has
+# no login token in it, so a browser sent there after logging in is sent straight back to the
+# login (redirectReason=1). Their web page is opened at LOGIN_ORIGIN instead.
+LOGIN_PAGES = ("Arcadia", "FreeSpeak Edge")
+
+
+def web_page(ip, model=None):
+    """The address of a station's web page: a station that asks for a login at LOGIN_ORIGIN
+    (see LOGIN_PAGES), others at their root; HTTPS when the station refused HTTP."""
+    scheme = _SCHEMES.get(ip, "http")
+    named = station_model(model) or str(model or "")
+    path = LOGIN_ORIGIN if any(m in named for m in LOGIN_PAGES) else "/"
+    return "%s://%s%s" % (scheme, ip, path)
+
+
 def station_model(text):
     """A station's model from its reported type or its host name ("NEP-ARCADIA",
     "CC-ARC-0000A1B2.local" -> "Arcadia Central Station"), or None."""

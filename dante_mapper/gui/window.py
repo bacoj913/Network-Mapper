@@ -3256,9 +3256,15 @@ class MainWindow(QMainWindow):
         QApplication.clipboard().setText(text)
 
     @staticmethod
-    def _open_web(ip):
-        """Open the device's web page (http://ip/) in the browser."""
-        QDesktopServices.openUrl(QUrl("http://%s/" % ip))
+    def _open_web(ip, device=None):
+        """Open the device's web page in the browser: http://ip/, or for a Clear-Com station
+        that asks for a login, the page where its login holds (ccm.web_page)."""
+        url = "http://%s/" % ip
+        if device and (device.get("comms") or {}).get("system") == "ccm":
+            from .. import ccm
+            url = ccm.web_page(ip, (device.get("comms") or {}).get("model") or
+                               device.get("model") or device.get("host"))
+        QDesktopServices.openUrl(QUrl(url))
 
     def _device_menu(self, device_id, pos, show=True):
         """A device's context menu at `pos`. Returns the chosen action, or the menu itself if
@@ -3329,7 +3335,7 @@ class MainWindow(QMainWindow):
         if ips:
             menu.addSeparator()
             for ip in ips:
-                menu.addAction("Open Web Page (%s)" % ip, lambda ip=ip: self._open_web(ip))
+                menu.addAction("Open Web Page (%s)" % ip, lambda ip=ip: self._open_web(ip, d))
         # Where else to see it.
         menu.addSeparator()
         on_map = menu.addAction("Show on Map", lambda: self.show_on_map(device_id))

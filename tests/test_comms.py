@@ -887,6 +887,22 @@ class ClassifyTest(unittest.TestCase):
         self.assertEqual(len(topology.join_devices(model, auto=False)["devices"]),
                          len(model["devices"]))
 
+    def test_web_page(self):
+        """An Arcadia's web page opens where its login holds (its root page loops back to the
+        login); other stations at their root; HTTPS when the station refused HTTP."""
+        self.assertEqual(ccm.web_page("10.0.0.9", "Arcadia Central Station"),
+                         "http://10.0.0.9/view/configure/channels")
+        self.assertEqual(ccm.web_page("10.0.0.9", "CC-ARC-0000A1B2.local"),
+                         "http://10.0.0.9/view/configure/channels")
+        self.assertEqual(ccm.web_page("10.0.0.8", "FreeSpeak II Base Station"),
+                         "http://10.0.0.8/")
+        ccm._SCHEMES["10.0.0.7"] = "https"
+        try:
+            self.assertEqual(ccm.web_page("10.0.0.7", "FreeSpeak Edge Base"),
+                             "https://10.0.0.7/view/configure/channels")
+        finally:
+            ccm._SCHEMES.pop("10.0.0.7")
+
     def test_nulling_text(self):
         """A 2-wire port's nulling, in the words shown in the Ports section."""
         for answer, text in (({"nulling": True}, "Nulled"), ({"nulling": False}, "Not nulled"),
