@@ -81,6 +81,29 @@ Management Address:
 Time To Live: 108 seconds
 """
 
+_POE_ROW = "%-7s %-7s %-6s %-6s %-7s %-7s %-8s %-8s %-16s %-8s"
+POE_PORTS = "\n".join([
+    _POE_ROW % ("", "", "High", "Max", "", "Output", "Output", "", "", ""),
+    _POE_ROW % ("Intf", "Admin", "Power", "Power", "Class", "Power", "Current", "Output",
+                "Status", "Fault"),
+    _POE_ROW % ("", "Mode", "", "(W)", "", "(W)", "(mA)", "Volt(V)", "", "Status"),
+    _POE_ROW % tuple("-" * n for n in (7, 7, 6, 6, 7, 7, 8, 8, 16, 8)),
+    _POE_ROW % ("0/1", "Enable", "Enable", "30.0", "Class4", "6.4", "120", "53.4",
+                "Delivering Power", "No Error"),
+    _POE_ROW % ("0/2", "Enable", "Enable", "30.0", "Unknown", "0.0", "0", "0.0",
+                "Searching", "No Error"),
+    _POE_ROW % ("0/3", "Disable", "Enable", "30.0", "Unknown", "0.0", "0", "0.0",
+                "Disabled", "No Error"), ""])
+
+POE = """
+Firmware Version............................... 1.0.0.20
+PSE Main Operational Status.................... ON
+Total Power (Main AC).......................... 480
+Power Source................................... Main AC
+Threshold Power................................ 456
+Total Power Consumed........................... 6
+"""
+
 CONFIG = """!Current Configuration:
 !
 !System Description "M4250-10G2F-PoE+ 8x1G PoE+ 2x1G SFP"
@@ -122,6 +145,7 @@ COMMANDS = {
     "show lldp remote-device all": LLDP,
     "show lldp remote-device detail 0/9": LLDP_DETAIL,
     "show running-config": CONFIG,
+    "show poe port info all": POE_PORTS, "show poe": POE,
 }
 
 
@@ -306,6 +330,13 @@ class SessionTest(unittest.TestCase):
         self.assertEqual(switch["vlans"]["10"]["untagged"], [1, 2])
         self.assertEqual(switch["vlans"]["10"]["name"], "Dante Primary")
         self.assertTrue(switch["vlans"]["10"]["igmp"]["querier"])
+        self.assertEqual(ports[1]["poe"], {"enabled": True, "status": "delivering power",
+                                           "power_w": 6.4})
+        self.assertEqual(ports[2]["poe"]["status"], "searching")
+        self.assertEqual((ports[3]["poe"]["enabled"], ports[3]["poe"]["status"]),
+                         (False, "disabled"))
+        self.assertNotIn("poe", ports[9])
+        self.assertEqual(switch["poe"], {"power_w": 480, "used_w": 6})
         self.assertIn("vlan name 10", switch["running_config"])
         self.assertNotIn("--More--", switch["running_config"])
         # Only show commands (and enable, paging, logout) were sent.

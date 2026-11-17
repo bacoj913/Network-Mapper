@@ -8,6 +8,8 @@ It logs in, enters privileged mode (`enable`), and reads:
     show interfaces status all            each port: link, speed, duplex
     show mac-addr-table all               which MAC address is on which port
     show lldp remote-device all (+detail) the neighbors on each port and their addresses
+    show poe port info all, show poe      PoE on each port (on, searching, fault, watts), and
+                                          the switch's PoE budget and use
     show running-config                   VLANs: names, tagged and untagged ports, each port's
                                           native VLAN; IGMP snooping and the querier per VLAN;
                                           QoS trust and inbound service policy per port
@@ -307,9 +309,9 @@ def dotted(text):
     return out
 
 
-def table(text):
+def table(text, head_lines=2):
     """The rows of a column table, as {header: value}: columns are found from the dashed line
-    under the headers (headers may take two lines)."""
+    under the headers (headers may take `head_lines` lines)."""
     lines = text.replace("\t", "    ").splitlines()
     for n, line in enumerate(lines):
         if re.fullmatch(r"\s*-{2,}(\s+-{2,})*\s*", line) and n > 0:
@@ -318,7 +320,7 @@ def table(text):
     else:
         return []
     heads = [""] * len(spans)
-    for head in lines[max(0, n - 2):n]:
+    for head in lines[max(0, n - head_lines):n]:
         for c, (a, b) in enumerate(spans):
             end = spans[c + 1][0] if c + 1 < len(spans) else len(head)
             heads[c] = (heads[c] + " " + head[a:end].strip()).strip()
@@ -556,6 +558,8 @@ def read(session, host, log=None):
         entry["sys_name"] = entry["sys_name"] or detail.get("sys_name", "")
         entry["port"] = detail.get("descr") or entry["port"]
 
+    poe(switch, show("show poe port info all"), show("show poe"), index_of)
+
     config = show("show running-config")
     switch["running_config"] = config
     _apply_config(switch, config)
@@ -568,6 +572,41 @@ def read(session, host, log=None):
                       version.get("Machine Type", ""),
                       "firmware": version.get("Software Version", "")}
     return switch
+
+
+POE_STATUS = (("deliver", "delivering power"), ("search", "searching"), ("disable", "disabled"),
+              ("fault", "fault"), ("test", "test"))
+
+
+def _watts(text):
+    found = re.search(r"\d+(?:\.\d+)?", text or "")
+    return float(found.group(0)) if found else None
+
+
+def poe(switch, ports_text, budget_text, index_of=port_number):
+    """PoE as snmp.read_switch has it, from `show poe port info all` (each port's
+    {"enabled", "status", "power_w"}) and `show poe` (the switch's {"power_w", "used_w"}). A
+    switch without PoE answers neither."""
+    for row in table(ports_text, 3):
+        index = index_of(column(row, "Intf", "Interface", "Port"))
+        if index is None or index not in switch["ports"]:
+            continue
+        status = next((v for k, v in row.items() if k.lower() == "status"),
+                      column(row, "Status")).lower()  # (not Fault Status)
+        admin = column(row, "Admin").lower()
+        entry = {"enabled": admin.startswith("enable") if admin else None,
+                 "status": next((name for word, name in POE_STATUS if word in status),
+                                status or None)}
+        used = _watts(column(row, "Output Power"))
+        if used is not None:
+            entry["power_w"] = used
+        switch["ports"][index]["poe"] = entry
+    info = dotted(budget_text)
+    total = next((v for k, v in info.items() if "total power" in k.lower() and
+                  "consum" not in k.lower()), None)
+    used = next((v for k, v in info.items() if "consum" in k.lower()), None)
+    if _watts(total):
+        switch["poe"] = {"power_w": int(_watts(total)), "used_w": int(_watts(used) or 0)}
 
 
 def _apply_config(switch, config):
