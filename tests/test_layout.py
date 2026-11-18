@@ -1229,12 +1229,12 @@ class RefillWidthsTest(unittest.TestCase):
 
 @unittest.skipUnless(HAVE_QT, "PySide6 not installed")
 class IntercomRolesTest(unittest.TestCase):
-    """Details for an intercom device: who has each role and its keys; the links open the
-    Roles and Role Settings sections in Config."""
+    """Details for an intercom device: who has each role and its keys; the link opens the
+    Roles section in Config, drawn as a list of roles and the selected one's keys."""
 
     def test_roles_in_details(self):
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-        from PySide6.QtCore import QSettings, Qt
+        from PySide6.QtCore import QSettings
         from PySide6.QtWidgets import QApplication
         from dante_mapper.gui import window
         QApplication.instance() or QApplication([])
@@ -1252,14 +1252,32 @@ class IntercomRolesTest(unittest.TestCase):
             odin = next(d for d in win.model["devices"] if d["name"] == "OMNEO-ODIN")
             self.assertIn("<h4>Role</h4>Main station", win._device_html(odin))
             win.show()
-            win._link_clicked("config:Role Settings:%s" % arcadia["id"])
+            self.assertNotIn("Role Settings", win._device_html(arcadia))
+            win._link_clicked("config:Roles:%s" % arcadia["id"])
             QApplication.processEvents()
             page = win.switches_page
             self.assertIs(win.tabs.currentWidget(), page)
             self.assertEqual((page.picker.currentData(), page.other_section),
-                             (arcadia["id"], "Role Settings"))
-            self.assertEqual(page.device_model.headerData(1, Qt.Horizontal), "Setting")
-            self.assertFalse(page.device_table.isSortingEnabled())  # (its own order)
+                             (arcadia["id"], "Roles"))
+            # Roles: the list of roles and the selected one's keys, not a table.
+            self.assertFalse(page.device_table.isVisible())
+            self.assertIsNotNone(page.view)
+            self.assertTrue(page.view.current())  # (the first role, selected)
+
+            def choose(name):
+                item = next(page.view.tree.topLevelItem(i)
+                            for i in range(page.view.tree.topLevelItemCount())
+                            if page.view.tree.topLevelItem(i).text(0) == name)
+                page.view.tree.setCurrentItem(item)
+            from dante_mapper.gui import ccmview
+            choose("FOH Engineer")
+            grid = next(g for g in page.view.findChildren(ccmview.KeyGrid)
+                        if g.isVisibleTo(page.view))
+            self.assertEqual(grid.group.button(0).text(), "Production")
+            # The role chosen is kept when the page is filled again.
+            choose("Video Director")
+            page._other_section(page.other_names.index("Roles"))
+            self.assertEqual(page.view.current(), "Video Director")
             win.close()
 
 

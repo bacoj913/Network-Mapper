@@ -4301,7 +4301,7 @@ class MainWindow(QMainWindow):
 
     def _roles_html(self, d):
         """An intercom device's roles for the Details panel: each role, the beltpacks and
-        stations that have it, and its keys; with links to Roles and Role Settings in Config.
+        stations that have it, and its keys; with a link to Roles in Config.
         An AES70 device's own role. "" for other devices."""
         info = d.get("comms") or {}
         if info.get("system") == "aes70" and info.get("role"):
@@ -4321,9 +4321,7 @@ class MainWindow(QMainWindow):
                 esc(", ".join(holders)) if holders else
                 "<span style='color:%s'>Not assigned</span>" % S["other"],
                 "<br><span style='color:%s'>%s</span>" % (S["other"], keys) if keys else "")
-        return html + ("</table><p><a href='config:Roles:%s'>Show Roles</a> · "
-                       "<a href='config:Role Settings:%s'>Show Role Settings</a></p>") % (
-            esc(d["id"]), esc(d["id"]))
+        return html + "</table><p><a href='config:Roles:%s'>Show Roles</a></p>" % esc(d["id"])
 
     def _device_html(self, d):
         """The Details panel for device `d`, as HTML: badges (clock, protocols, power), its

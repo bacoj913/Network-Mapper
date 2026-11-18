@@ -132,7 +132,8 @@ class CcmTest(unittest.TestCase):
             path = os.path.join(tmp, "out.json")
             ccm.dump("10.0.0.9", "admin", "s3cret", path, say=said.append, get=get,
                      log_in=lambda *a: "TOKEN-123")
-            text = open(path).read()
+            with open(path) as f:
+                text = f.read()
         saved = json.loads(text)
         role = saved["/api/2/rolesets"][0]["settings"]
         self.assertEqual(role["userPassword"], "(removed)")
@@ -1229,10 +1230,10 @@ class ConfigSectionsTest(unittest.TestCase):
         sections = {d["name"]: switches.config_section_names(d, model)
                     for d, _ in switches.config_devices(model)}
         self.assertEqual(sections["FS-II-BASE"], ["Beltpacks", "Transceivers", "Channels",
-                                                  "Roles", "Role Settings", "Ports", "Dante",
+                                                  "Roles", "Ports", "Dante",
                                                   "Dante Channels", "Dante Network"])
         self.assertEqual(sections["ARCADIA"], ["Beltpacks", "Stations", "Transceivers",
-                                               "Channels", "Roles", "Role Settings", "Ports"])
+                                               "Channels", "Roles", "Ports"])
         self.assertEqual(sections["ARTIST-1024"], ["Gateway", "Ports", "Conferences"])
         self.assertEqual(sections["BOLERO-ANT-1"], ["Antenna", "Streams"])
         self.assertEqual(sections["GGO-MCX-FOH"], ["Channels", "Levels"])
@@ -1279,16 +1280,56 @@ class ConfigSectionsTest(unittest.TestCase):
         self.assertEqual(roles["Director"][2], "BP-01")
         self.assertEqual(roles["Director"][3], "Key 1: Production; Key 2: Camera; Key 3: Audio, "
                          "Lighting; Key 5: No channel (reply key)")
-        settings = texts(section("FS-II-BASE", "Role Settings"))
-        self.assertEqual(settings[0], ["Director", "Key 1",
-                                       "Production (Activation: Talk and Listen, Latching: On)"])
-        self.assertEqual(settings[1][0], "")  # (the role's name on its first row only)
-        self.assertIn(["", "Headset Type", "Dual Ear"], settings)
+        self.assertTrue(section("FS-II-BASE", "Roles")["view"])  # (drawn as ccmview's)
         stations = {r[0]: r for r in texts(section("ARCADIA", "Stations"))}
         self.assertEqual(stations["HRM-FOH"][1:3], ["FOH Engineer", "Online"])
         arcadia = {r[0]: r for r in texts(section("ARCADIA", "Roles"))}
         self.assertEqual(arcadia["Stage Left"][2], "HBP-01")
         self.assertEqual(arcadia["Spare"][2], "")
+
+    def test_role_view(self):
+        """A beltpack role's keys are A to D and Reply, unassigned ones included; an LQ
+        client's keys, numbered from 0 by the station, are numbered from 1; options in
+        words."""
+        from dante_mapper.gui import ccmview
+        info = demo.freespeak_reading()
+        director = next(r for r in info["roles"] if r["label"] == "Director")
+        view = ccmview.role_view(director, info)
+        self.assertEqual([(k["label"], k["name"]) for k in view["keys"]],
+                         [("A", "Production"), ("B", "Camera"), ("C", "Audio, Lighting"),
+                          ("D", "Unassigned"), ("Reply", "Reply")])
+        self.assertEqual(view["keys"][0]["options"], [("Activation", "Talk and Listen"),
+                                                      ("Latching", "On")])
+        self.assertTrue(view["in_use"])
+        self.assertIn(("Headset Type", "Dual Ear"), view["settings"])
+        lq_role = {"label": "VC Default", "type": "LQ-AIC", "settings": [], "keys": [
+            {"key": i, "channels": [i + 1], "channel_names": ["Ch %d" % (i + 1)],
+             "reply": False, "options": [["Is Auto Listen", "On"], ["Min Volume", "100"],
+                                         ["Max Volume", "15000"], ["Priority", "-1"]]}
+            for i in range(8)]}
+        view = ccmview.role_view(lq_role, {"roles": [lq_role]})
+        self.assertEqual([k["label"] for k in view["keys"]],
+                         ["1", "2", "3", "4", "5", "6", "7", "8"])
+        self.assertEqual(view["keys"][0]["options"], [("Auto Listen", "On"),
+                                                      ("Priority", "Not set"),
+                                                      ("Listen Level", "1% to 100%")])
+        self.assertFalse(view["in_use"])
+        self.assertIn("not in use", view["subtitle"])
+
+    def test_channel_and_port_views(self):
+        """Each channel with the roles that have a key on it and the ports on it; ports by
+        type, an offline one marked."""
+        from dante_mapper.gui import ccmview
+        info = demo.freespeak_reading()
+        channels = {c["title"]: c for c in ccmview.channel_views(info)}
+        production = channels["Production"]
+        self.assertIn("Director", [r for r, _ in production["roles"]])
+        self.assertIn("Key A", dict(production["roles"])["Director"])
+        self.assertEqual(production["ports"], ["2W A"])
+        info["ports"][1]["online"] = False
+        groups = dict(ccmview.port_views(info))
+        port = next(p for p in groups["2W"] if p["title"] == info["ports"][1]["label"])
+        self.assertEqual((port["note"], port["mark"]), ("Offline", "bad"))
 
     def test_station_changes(self):
         old = demo.arcadia_reading()

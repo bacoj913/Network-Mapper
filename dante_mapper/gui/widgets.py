@@ -3,7 +3,8 @@ and the empty state a page shows when it has no content."""
 
 from PySide6.QtCore import QEvent, QObject, QSize, Qt, QTimer, Signal
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QButtonGroup, QHBoxLayout,
-                               QLabel, QMenu, QTableView, QToolButton, QVBoxLayout, QWidget)
+                               QLabel, QMenu, QSizePolicy, QTableView, QToolButton,
+                               QVBoxLayout, QWidget)
 
 
 class PageBar(QWidget):
@@ -59,6 +60,9 @@ class Segmented(QWidget):
     def __init__(self, choices, current=0):
         """A button per (text, tooltip) in choices, with the one at `current` selected."""
         super().__init__()
+        # Never wider than its buttons: a layout that gave it more width spread the spare
+        # width between them as gaps.
+        self.setSizePolicy(QSizePolicy.Maximum, QSizePolicy.Fixed)
         row = QHBoxLayout(self)
         # (Room for the selected button's outline, which the Mac's style draws a pixel or two
         # past the button: at the last button it was cut off.)
@@ -98,6 +102,7 @@ class Segmented(QWidget):
         self.more.menu().aboutToShow.connect(self._fill_more)
         self.more.hide()
         row.addWidget(self.more)
+        row.addStretch(1)  # (spare width at the end, not between the buttons)
         self.overflow = False
         self.group.idToggled.connect(lambda *_: self._mark_more())
         # The chosen button's left edge is the line its neighbor draws (the buttons share

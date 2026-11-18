@@ -26,7 +26,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QAbstractScrollArea, QComboBox
                                QWidget)
 
 from .. import ccm as ccm_, colorcode, comms, layout as L, topology
-from . import tablefit, theme
+from . import ccmview, tablefit, theme
 from .widgets import EmptyState, Segmented, empty_model
 
 PORT_COLUMNS = ["Port", "Connected To", "Link", "Mode", "Native", "Tagged", "LAG", "PoE",
@@ -415,6 +415,8 @@ class SwitchesPage(QWidget):
         self.panel_device = None
         self.shown_device = None
         self.other = []
+        self.view = None  # a section's own view (ccmview.ListDetail)
+        self.view_selected = {}  # (device id, section) -> the role, channel or port selected
         self.show_section(0)
         self._show_device(None)
         self.choose.hide()
@@ -572,6 +574,7 @@ class SwitchesPage(QWidget):
             if self.other_sections is not None:
                 self.other_sections.hide()
             self._drop_panel()
+            self._drop_view()
             return
         self.other = device_sections(d, self.model)
         dante = bool(d.get("dante") and self.settings_panel is not None)
@@ -599,6 +602,13 @@ class SwitchesPage(QWidget):
         if self.other_section not in names:
             self.other_section = names[0] if names else None
         self._other_section(names.index(self.other_section) if names else 0)
+
+    def _drop_view(self):
+        """Remove a section's own view (another section or device is shown)."""
+        if getattr(self, "view", None) is not None:
+            self.view.hide()
+            self.view.deleteLater()
+        self.view = None
 
     def _drop_panel(self):
         """Remove the Dante settings panel (another device is shown, or none)."""
@@ -632,6 +642,7 @@ class SwitchesPage(QWidget):
         if self.other_sections is not None:
             self.other_sections.buttons[index].setChecked(True)
         if index >= len(self.other):  # a Dante settings page
+            self._drop_view()
             self.device_note.hide()
             self.device_table.hide()
             d = self.shown_device
@@ -646,6 +657,17 @@ class SwitchesPage(QWidget):
         if self.panel is not None:
             self.panel.hide()
         section = self.other[index]
+        self._drop_view()
+        if section.get("view"):  # (Clear-Com: a list and the selected one, not a table)
+            self.device_table.hide()
+            self.device_note.setText(section["note"])
+            self.device_note.setVisible(bool(section["note"]))
+            key = ((self.shown_device or {}).get("id"), section["name"])
+            self.view = section["view"](self.view_selected.get(key))
+            self.view.selectedChanged.connect(
+                lambda name, key=key: self.view_selected.__setitem__(key, name))
+            self.device_page.layout().insertWidget(2, self.view)
+            return
         empty_model(self.device_model)
         self.device_model.setHorizontalHeaderLabels(section["columns"])
         for row in section["rows"]:
@@ -1370,28 +1392,13 @@ def _percent(value, low):
     return ("%d%%" % value, "warn" if value < low else None)
 
 
-def _role_settings(roles):
-    """The Role Settings rows: for each role, its keys then its other settings; the role's
-    name on its first row only."""
-    rows = []
-    for r in roles:
-        mine = [["Key %s" % ("" if k.get("key") is None else k["key"]),
-                 comms.key_text(k).partition(": ")[2]] for k in r.get("keys") or []]
-        mine += [[name, value] for name, value in r.get("settings") or []]
-        rows += [[r.get("label") or "" if n == 0 else ""] + row for n, row in enumerate(mine)]
-    return rows
-
-
 # The sections a Clear-Com CCM station is expected to have, by model (ccm.MODELS).
 CCM_SECTIONS = (
-    ("Arcadia", ("Beltpacks", "Stations", "Transceivers", "Channels", "Roles",
-                 "Role Settings", "Ports")),
-    ("FreeSpeak Edge", ("Beltpacks", "Transceivers", "Channels", "Roles", "Role Settings",
-                        "Ports")),
-    ("FreeSpeak II", ("Beltpacks", "Transceivers", "Channels", "Roles", "Role Settings",
-                      "Ports")),
-    ("HelixNet", ("Beltpacks", "Stations", "Channels", "Roles", "Role Settings", "Ports")),
-    ("LQ", ("Channels", "Roles", "Role Settings", "Ports")),
+    ("Arcadia", ("Beltpacks", "Stations", "Transceivers", "Channels", "Roles", "Ports")),
+    ("FreeSpeak Edge", ("Beltpacks", "Transceivers", "Channels", "Roles", "Ports")),
+    ("FreeSpeak II", ("Beltpacks", "Transceivers", "Channels", "Roles", "Ports")),
+    ("HelixNet", ("Beltpacks", "Stations", "Channels", "Roles", "Ports")),
+    ("LQ", ("Assignments", "Roles", "Ports")),
 )
 
 
@@ -1407,10 +1414,12 @@ def device_sections(d, model=None):
     system = info.get("system")
     sections = []
 
-    def section(name, tip, columns, rows, note=""):
+    def section(name, tip, columns, rows, note="", view=None):
+        """`view(selected)`: a widget shown in place of the table (ccmview.py), with the
+        rows kept for search and tests."""
         sections.append({"name": name, "tip": tip, "columns": columns,
                          "rows": [[c if isinstance(c, tuple) else (str(c), None) for c in r]
-                                  for r in rows], "note": note})
+                                  for r in rows], "note": note, "view": view})
 
     error = info.get("error")
     note = info.get("note") or ("Not read: %s" % error if error else "")
@@ -1438,32 +1447,32 @@ def device_sections(d, model=None):
                 [[t.get("label") or "", _online(t.get("online")), t.get("beltpacks", ""),
                   t.get("type") or "", t.get("firmware") or ""]
                  for t in info.get("transceivers") or []])
-        section("Channels", "Partylines and groups, their members, and who is talking",
+        lq = "LQ" in str(info.get("model") or ccm_.station_model(d.get("host")) or "")
+        section("Assignments" if lq else "Channels",
+                "Each channel, the roles with a key on it and the ports assigned to it",
                 ["Channel", "Type", "Members", "Talking", "Call"],
                 [[c.get("label") or "", (c.get("type") or "").title(),
                   ", ".join(c.get("members") or []), ", ".join(c.get("talking") or []),
                   ("Calling", "warn") if c.get("calling") else ""]
-                 for c in info.get("channels") or []])
+                 for c in info.get("channels") or []],
+                view=lambda selected: ccmview.channels_widget(info, selected))
         roles = info.get("roles") or []
-        section("Roles", "Each role, the beltpacks and stations that have it, and its keys",
+        section("Roles", "Each role's keys and settings, and who has it",
                 ["Role", "Type", "Assigned To", "Keys"],
                 [[r.get("label") or "", r.get("type") or "",
                   ", ".join(comms.role_holders(info, r.get("label"))),
                   "; ".join(comms.key_text(k, options=False) for k in r.get("keys") or [])]
-                 for r in roles])
-        section("Role Settings", "Each role's keys and settings, as set in CCM",
-                ["Role", "Setting", "Value"],
-                _role_settings(roles),
-                "" if any(r.get("keys") or r.get("settings") for r in roles) else
-                "No role settings read.")
-        section("Ports", "The station's 2-wire, 4-wire, station and program ports",
+                 for r in roles],
+                view=lambda selected: ccmview.roles_widget(info, selected))
+        section("Ports", "The station's 2-wire, 4-wire, station and program ports, and GPIO",
                 ["Port", "Type", "State", "Nulling", "Channels"],
                 [[p.get("label") or "", p.get("type") or "", _online(p.get("online")),
                   p.get("nulling") or "", ", ".join(p.get("channels") or [])]
                  for p in info.get("ports") or []] +
                 [[g.get("label") or "", g.get("kind") or "",
                   "" if g.get("on") is None else "On" if g["on"] else "Off", "", ""]
-                 for g in info.get("gpio") or []])
+                 for g in info.get("gpio") or []],
+                view=lambda selected: ccmview.ports_widget(info, selected))
     elif system == "rrcs":
         connected = info.get("connected")
         section("Gateway", "The RRCS gateway and the Artist net it reaches", ["Setting", "Value"],
