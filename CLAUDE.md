@@ -25,11 +25,23 @@
 
 ## Checks before every commit
 
+Test only what changed: lint, the tests for the code changed, and a demo self-test when the
+window changed.
+
 ```
-python -m pycodestyle dante_mapper tests
+python -m pycodestyle --max-line-length=100 dante_mapper tests
 python -m pyflakes dante_mapper tests
-python -m unittest discover -s tests
+python -m unittest tests.test_<the changed module>
 QT_QPA_PLATFORM=offscreen python -m dante_mapper --demo --selftest /tmp/st.png   # "problems": []
 ```
+
+## Working with the user
+
+- The plan is in `private/plan.md` (git-ignored): read it first; keep it current.
+- List problems before fixing them; ask before deciding a design; show previews of new
+  windows and pages first.
+- Answer every message. Do not delete a task unless it is done.
+- Never put real names, addresses, MACs or logins in the repository, tests or commit
+  messages: made-up values only. Never print passwords or tokens.
 
 Commit and push to the work branch and to `main`. Do not merge into `original-map-style`.
