@@ -472,6 +472,11 @@ def scan(interface_ip=None, switches=(), duration=4.0, unica_user="powersoft",
                    or not d["ips"]}
         mdns_hosts = {k: h for k, h in mdns_hosts.items()
                       if not h["ips"] or not all(away(ip) for ip in h["ips"])}
+        # This computer's own records (its shared printer, AirPlay), relayed back by a
+        # device that repeats what it hears: this computer is on the map already.
+        local = mdns.local_names()
+        mdns_hosts = {k: h for k, h in mdns_hosts.items()
+                      if not mdns.is_own(h["host"], h["names"], local)}
 
         # Dante devices detected by heartbeat but not by mDNS: query them directly.
         heard = {ip for ip in f_beat.result() if not away(ip)}

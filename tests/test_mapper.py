@@ -86,6 +86,36 @@ class MdnsTest(unittest.TestCase):
         self.assertEqual(device["name"], "STAGEBOX")
         self.assertEqual(device["tx_channels"], ["01", "02"])
 
+    def test_relayed_records_are_not_the_relay(self):
+        """A device that repeats other hosts' records (an AES67 card) is not their address:
+        a host without an A record gets the sender's address only when the sender sent its
+        records alone."""
+        def srv(instance, service, target):
+            return [{"type": mdns.TYPE_PTR, "name": service, "data": instance},
+                    {"type": mdns.TYPE_SRV, "name": instance,
+                     "data": {"port": 631, "target": target}}]
+        cache = mdns.RecordCache()
+        relay = "10.0.0.50"
+        cache.add(srv("Printer @ Office Laptop._ipp._tcp.local", "_ipp._tcp.local",
+                      "office-laptop.local") +
+                  srv("Panel-1._http._tcp.local", "_http._tcp.local", "panel-1.local") +
+                  [{"type": mdns.TYPE_A, "name": "panel-1.local", "data": "10.0.0.60"}], relay)
+        cache.add(srv("Lone._http._tcp.local", "_http._tcp.local", "lone.local"), "10.0.0.70")
+        found = cache.hosts()
+        self.assertEqual(found["office-laptop.local"]["ips"], [])  # (relayed: no address)
+        self.assertEqual(found["panel-1.local"]["ips"], ["10.0.0.60"])
+        self.assertEqual(found["lone.local"]["ips"], ["10.0.0.70"])  # (its own records)
+
+    def test_own_records_are_this_computer(self):
+        """This computer's records, with the number macOS adds to a taken name, are this
+        computer's; another computer's are not."""
+        local = {"Office-Laptop", "Office Laptop"}
+        self.assertTrue(mdns.is_own("Office-Laptop-4.local", [], local))
+        self.assertTrue(mdns.is_own("x.local", ["HP Printer @ Office Laptop (2)"], local))
+        self.assertTrue(mdns.is_own("x.local", ["72CB@Office Laptop (2)"], local))
+        self.assertFalse(mdns.is_own("Stage-Laptop.local", ["Printer @ Stage Laptop"], local))
+        self.assertFalse(mdns.is_own("Office-Laptop.local", [], set()))
+
     def test_compression_loop_is_an_error(self):
         """A compression pointer that points at itself is an error, not an endless loop."""
         packet = struct.pack(">HHHHHH", 0, 0, 0, 1, 0, 0) + b"\xc0\x0c"

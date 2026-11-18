@@ -12,9 +12,11 @@ section 6.7): every responder answers directly to that port. There is no need to
 5353, which another mDNS daemon usually holds.
 """
 
+import re
 import select
 import socket
 import struct
+import sys
 import time
 
 from . import netif
@@ -159,6 +161,7 @@ class RecordCache:
         self.txt = {}  # instance -> props
         self.addr = {}  # host name -> set of IPv4 addresses
         self.sources = {}  # host name -> set of IPs the replies came from
+        self.sent = {}  # IP -> the host names whose SRV records it sent
 
     def add(self, records, source_ip=None):
         """Store parsed records. `source_ip` is their sender, kept per SRV target as a fallback
@@ -173,10 +176,22 @@ class RecordCache:
                 self.srv[name] = r["data"]
                 if source_ip:
                     self.sources.setdefault(r["data"]["target"].lower(), set()).add(source_ip)
+                    self.sent.setdefault(source_ip, set()).add(r["data"]["target"].lower())
             elif r["type"] == TYPE_TXT:
                 self.txt[name] = r["data"]
             elif r["type"] == TYPE_A:
                 self.addr.setdefault(name, set()).add(r["data"])
+
+    def fallback(self, host):
+        """The senders of `host`'s SRV records, as its address when no A record came. Not a
+        sender that relays records for other hosts too (an AES67 card that repeats every
+        record it hears) or that is another host's address."""
+        bare = host.lower().rstrip(".")
+        owned = {ip for name, ips in self.addr.items() if name.rstrip(".") != bare
+                 for ip in ips}
+        senders = set(self.sources.get(bare, ())) | set(self.sources.get(bare + ".", ()))
+        return sorted(ip for ip in senders
+                      if len(self.sent.get(ip, ())) == 1 and ip not in owned)
 
     def missing(self):
         """Instance names lacking SRV/TXT, and host names lacking an address."""
@@ -227,7 +242,7 @@ class RecordCache:
         for device in devices.values():
             device["tx_channels"].sort()
             if not device["ips"]:
-                device["ips"] = sorted(self.sources.get(device["host"].lower(), ()))
+                device["ips"] = self.fallback(device["host"])
         return devices
 
     def service_types(self):
@@ -248,7 +263,7 @@ class RecordCache:
                 host = srv["target"].lower().rstrip(".")
                 entry = hosts.setdefault(host, {
                     "host": srv["target"].rstrip("."),
-                    "ips": sorted(self.addr.get(host, ()) or self.sources.get(host, ())),
+                    "ips": sorted(self.addr.get(host, ())) or self.fallback(host),
                     "services": set(), "names": set(), "txt": {}, "ports": {}})
                 if entry["host"].islower() and not srv["target"].islower():
                     # (the device's own capitals: a cache may answer in lower case)
@@ -278,6 +293,38 @@ class RecordCache:
                 parts = key.split(".")[:4]
                 names[".".join(reversed(parts))] = sorted(found)[0].rstrip(".")
         return names
+
+
+def local_names():
+    """This computer's names: its host name and, on a Mac, its computer and local host
+    names (System Settings → General → Sharing)."""
+    names = {socket.gethostname()}
+    if sys.platform == "darwin":
+        import subprocess
+        for key in ("ComputerName", "LocalHostName"):
+            try:
+                names.add(subprocess.run(["scutil", "--get", key], capture_output=True,
+                                         text=True, timeout=3).stdout.strip())
+            except (OSError, subprocess.SubprocessError):
+                pass
+    return {n for n in names if n}
+
+
+def is_own(host, names, local):
+    """Whether an mDNS host is this computer: its host name or its computer name ("Office
+    Laptop" in "Printer @ Office Laptop"), with or without the number macOS adds
+    when the name is taken ("-4", " (2)"). `local`: this computer's names."""
+    def base(text):
+        text = (text or "").lower().replace("\u2019", "'").strip().rstrip(".")
+        text = re.sub(r"\.local$", "", text)
+        return re.sub(r"(-\d+| \(\d+\))$", "", text)
+    own = {base(n) for n in local if n}
+    if not own:
+        return False
+    if base(host) in own:
+        return True
+    return any(base(n.rpartition(" @ ")[2] if " @ " in n else n.rpartition("@")[2]) in own
+               for n in names or ())
 
 
 def reverse_name(ip):
