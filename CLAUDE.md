@@ -1,5 +1,9 @@
 # Notes for Claude
 
+## Design
+
+- Follow `docs/design-language.md` for every window, page and control.
+
 ## Writing (interface text, docs, comments, commit messages)
 
 - Use simple, technical wording: short sentences, the plain name for each thing, no filler
