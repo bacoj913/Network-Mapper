@@ -428,6 +428,11 @@ def build(model, show_other=True, aspect=TARGET_ASPECT, moved=None, pa=False, ta
     leader_hubs = {a["switch"] for d in devices
                    if (d.get("clock") or {}).get("role") == "leader"
                    for a in d["attachments"][:1]}
+    # Of these, the switches with a Dante clock leader (the audio network's clock), ahead of
+    # one with another clock leader (an intercom's AES67 clock on its own VLAN).
+    dante_leader_hubs = {a["switch"] for d in devices
+                         if (d.get("clock") or {}).get("role") == "leader" and d.get("dante")
+                         for a in d["attachments"][:1]}
     roots, seen = [], set()
     beside = {}  # the clock leader's switch -> the default gateway, drawn in line with it
     for hub in sorted(switches, key=lambda h: natural_key(h.data["name"])):
@@ -454,8 +459,11 @@ def build(model, show_other=True, aspect=TARGET_ASPECT, moved=None, pa=False, ta
             audio = [i for i in group if by_id[i].gear is None and
                      (i in leader_hubs or _is_foh(by_id[i]))]
             if audio:
-                center = min(audio, key=lambda i: (i not in leader_hubs,
-                                                   natural_key(by_id[i].data["name"])))
+                # (Several clock leaders: a Dante one first, then the most central switch.)
+                center = min(audio, key=lambda i: (
+                    i not in leader_hubs, i not in dante_leader_hubs,
+                    max(d for j, d in distances(i).items() if j != internet),
+                    natural_key(by_id[i].data["name"])))
         # A router plugged into this switch (the default gateway first): beside it when the
         # switch is the clock leader's (in line with it), else at the top. (A router further
         # down stays where it is: re-rooting every switch from its branch would stretch the

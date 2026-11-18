@@ -170,6 +170,24 @@ class LayoutTest(unittest.TestCase):
         hubs = {h.data["name"]: h for h in lay.hubs}
         self.assertIn(hubs["venue-gateway.venue.lan"], hubs["SW-FOH"].right)
 
+    def test_second_clock_leader_does_not_move_the_root(self):
+        """A second clock leader that is not a Dante device (an intercom's AES67 clock), on
+        a switch whose name sorts first, does not take the top: the Dante clock leader's
+        switch stays there, with the default gateway beside it."""
+        model = topology.build(demo.raw())
+        ids = {s["name"]: s["id"] for s in model["switches"]}
+        other = next(d for d in model["devices"] if d["attachments"] and
+                     d["attachments"][0]["switch"] == ids["SW-STAGE"])
+        other.update(dante=False, clock={"role": "leader", "version": "PTPv2",
+                                         "domain": "_DFLT"})
+        for s in model["switches"]:
+            if s["id"] == ids["SW-STAGE"]:
+                s["name"] = "A-STAGE"  # (ahead of SW-FOH by name)
+        lay = layout.build(model)
+        hubs = {h.data["name"]: h for h in lay.hubs}
+        self.assertIsNone(hubs["SW-FOH"].parent)
+        self.assertIn(hubs["venue-gateway.venue.lan"], hubs["SW-FOH"].right)
+
     def test_device_placed_by_hand_under_gear(self):
         """A device placed under some gear by hand is drawn there."""
         model = topology.build(demo.raw())
