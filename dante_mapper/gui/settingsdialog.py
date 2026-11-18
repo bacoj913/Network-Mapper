@@ -49,7 +49,7 @@ PREFS = {
     "keep_log": False, "log_limit": 1000,
     "show_notes": True,
     "beta": False, "beta_routing": False, "beta_device": False, "beta_bridge": False,
-    "join_stations": False, "earlier_names": False,
+    "join_stations": True, "earlier_names": False,
     "check_updates": True, "beta_updates": False,
     "confirm_changes": False,
     "dark": True,
@@ -826,7 +826,7 @@ class SettingsDialog(QDialog):
             "Show a Clear-Com station and its Dante port (another address, that does not "
             "answer CCM) as one device, when the map has one of each; also a Clear-Com port "
             "known only by a MAC next to the station's (an Arcadia's AES67 port)")
-        self.join_stations.setChecked(bool(self.prefs.get("join_stations", False)))
+        self.join_stations.setChecked(bool(self.prefs.get("join_stations", True)))
         form.addRow("", self.join_stations)
         form.addRow("", _note("Or right-click a device → Same Device As… to join any two."))
         # The bridge.
@@ -982,7 +982,7 @@ class SettingsDialog(QDialog):
             self.comms.setChecked(d["comms"])
             self.rrcs.setText(d["rrcs_servers"])
             self.greengo_port.setValue(d["greengo_port"])
-            self.join_stations.setChecked(d.get("join_stations", False))
+            self.join_stations.setChecked(d.get("join_stations", True))
         self._beta_toggled()
 
     def options(self):
