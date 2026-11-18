@@ -1359,6 +1359,15 @@ def build(raw):
                 device["role"] = "Intercom"
                 if device["name"].startswith("Riedel ("):  # (not named by anything else)
                     device["name"] = "Artist controller (%s)" % ip
+    # A frame's two controllers: Primary (the lower address) and Redundant.
+    controllers = sorted((d for d in devices if d.get("model") == "Artist controller"),
+                         key=lambda d: [int(p) if p.isdigit() else 0 for p in
+                                        str((d.get("ips") or [""])[0]).split(".")])
+    if len(controllers) == 2:
+        for d, which in zip(controllers, ("Primary", "Redundant")):
+            d["controller"] = which
+            if d["name"].startswith("Artist controller ("):
+                d["name"] = "Artist controller (%s)" % which
     me = next((d for d in devices if d["kind"] == "self"), None)
     card_macs = {i.get("name"): (i.get("mac") or "").lower()
                  for i in raw.get("interfaces") or [] if i.get("name")}
@@ -2309,6 +2318,7 @@ def join_devices(model, pairs=(), auto=False):
 
     def port_entry(device):
         what = "Management" if managed(device) else "Dante" if device.get("dante") else \
+            "%s controller" % device["controller"] if device.get("controller") else \
             "Controller" if device.get("model") == "Artist controller" else \
             "AES67" if (device.get("comms") or {}).get("note") != comms_.DANTE_INTERFACE and \
             _mac_number(device) is not None else "Port"

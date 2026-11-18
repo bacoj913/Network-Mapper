@@ -742,14 +742,18 @@ class State:
             if new.get("error"):
                 continue  # offline or busy: the presence check reports a device that left
             name = names.get(ip.partition(":")[0], ip)
+            device = ids.get(ip.partition(":")[0])
+            if old["system"] == "artist":  # (the agent's computer: the reading is Artist's)
+                name = "Artist"
+                device = next((e["device"] for e in (self.model or {}).get("comms") or []
+                               if e["ip"] == ip and e["system"] == "artist"), None)
             notes = comms.changes(name, old, new)
             if _comms_view(old) != _comms_view(new):
                 raw["comms"][ip] = new
                 changed.append(name)
             with self.monitor.lock:
                 for severity, text in notes:
-                    self.monitor.tracker._add(severity, name, text,
-                                              device=ids.get(ip.partition(":")[0]))
+                    self.monitor.tracker._add(severity, name, text, device=device)
         if changed and raw is self.raw and not self.scanning:
             self._publish("Updated: %s" % ", ".join(changed))
         return changed

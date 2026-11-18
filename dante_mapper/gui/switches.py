@@ -1525,6 +1525,26 @@ def device_sections(d, model=None):
                 ["Trunk Line", "From", "To", "State"],
                 [[t.get("name") or "", str(t.get("from") or ""), str(t.get("to") or ""),
                   str(t.get("state") or "")] for t in info.get("trunklines") or []])
+    elif system == "artist":
+        marks = {"Critical": "bad", "Down": "bad", "Major": "warn", "Minor": "warn"}
+        alarms = info.get("alarms") or []
+        section("Alarms", "Artist's active alarms, from the Artist SNMP Agent",
+                ["Severity", "Alarm", "Type", "Where", "Raised", "Updated"],
+                [[(a.get("severity") or "", marks.get(a.get("severity"))),
+                  a.get("description") or "", a.get("type") or "", a.get("where") or "",
+                  a.get("created") or "", a.get("updated") or ""] for a in alarms],
+                note or ("" if alarms else "No active alarms."))
+        connected = info.get("connected")
+        section("System", "The Artist SNMP Agent and what it reports about the frame",
+                ["Setting", "Value"],
+                [[k, v] for k, v in (
+                    ("SNMP Agent", info.get("agent") or ""),
+                    ("Agent Version", info.get("version") or ""),
+                    ("Connection", (info.get("connection") or "",
+                                    "bad" if connected is False else None)),
+                    ("Nodes", "" if info.get("nodes") is None else str(info["nodes"])),
+                    ("Client Cards", "" if info.get("client_cards") is None else
+                     str(info["client_cards"]))) if v not in ("", ("", None))])
     elif system == "smartpanel":
         ptp = info.get("ptp") or {}
 

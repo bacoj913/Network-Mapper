@@ -9,6 +9,8 @@ application logs in to, and logins for particular devices.
     switch      a managed switch's command line (SSH or Telnet): user and password, to read
                 a switch that does not answer SNMP
     ccm         a Clear-Com station's CCM page (Arcadia, FreeSpeak Edge): user and password
+    artist      a Riedel Artist SNMP Agent: its address (Device) and read community (User),
+                to read Artist's alarms and card counts
     standard    one login for everything on a device that asks for a user and password (its
                 command line, its CCM page)
 
@@ -27,6 +29,7 @@ KINDS = {
     "snmpv3": ("Switch (SNMPv3)", "User", "Password"),
     "switch": ("Switch (SSH / Telnet)", "User", "Password"),
     "ccm": ("Clear-Com CCM", "User", "Password"),
+    "artist": ("Artist SNMP Agent", "Read community", ""),
     "standard": ("Standard Login (all devices)", "User", "Password"),
 }
 FACTORY_SWITCH_LOGIN = ("admin", "")  # a Netgear managed switch as it leaves the factory

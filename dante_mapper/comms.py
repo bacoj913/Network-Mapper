@@ -9,6 +9,9 @@
       Eclipse frame (E-IPA)
     Riedel Artist (and Bolero in   RRCS (rrcs.py), on the gateway   ports, conferences
       integrated mode)               addresses set in Settings
+    Riedel Artist, through its     SNMP (artistagent.py), on the   alarms, node and client
+      Artist SNMP Agent              agent set in Settings →         card counts, connection
+                                     Device Logins
     Riedel SmartPanel              WebSocket (smartpanel.py), on    panel type, firmware,
                                      every Riedel device not set     health, alarms, Artist
                                      as an RRCS gateway              connection, interfaces,
@@ -31,7 +34,7 @@ import socket
 import struct
 import time
 
-from . import aes70, ccm, greengo, logins as logins_, rrcs, smartpanel
+from . import aes70, artistagent, ccm, greengo, logins as logins_, rrcs, smartpanel
 
 LOW_BATTERY = 20  # percent: a beltpack below it is reported
 WEAK_LINK = 30  # link quality (percent) below which a beltpack's radio link is reported
@@ -40,7 +43,7 @@ SAP_SECONDS = 32  # SAP announcements repeat every 30 s
 NAMES = {"ccm": "Clear-Com CCM", "eipa": "Clear-Com FreeSpeak II (Eclipse)",
          "rrcs": "Riedel Artist (RRCS)", "bolero": "Riedel Bolero", "aes70": "OMNEO (AES70)",
          "greengo": "Green-GO", "pliant": "Pliant CrewCom",
-         "smartpanel": "Riedel SmartPanel"}
+         "smartpanel": "Riedel SmartPanel", "artist": "Riedel Artist (SNMP Agent)"}
 # What cannot be read, and why: shown in the Config tab.
 UNREADABLE = {
     "eipa": "FreeSpeak II on an Eclipse frame is configured in EHX only: it has no network "
@@ -116,6 +119,16 @@ def rrcs_servers(text_or_list):
     return out
 
 
+def artist_agents(logins):
+    """The Artist SNMP Agents set in Settings → Device Logins: [(address, community)]."""
+    out = []
+    for login in logins or []:
+        address = str(login.get("ip") or login.get("device") or "").strip()
+        if login.get("kind") == "artist" and address:
+            out.append((address, login.get("user") or "public"))
+    return out
+
+
 def read_one(ip, system, raw, greengo_port=greengo.PORT, timeout=3.0, logins=None,
              ccm_login=None, standard=()):
     """Read one intercom device: its result (with "system"), or {"system", "error"}.
@@ -151,6 +164,10 @@ def read_one(ip, system, raw, greengo_port=greengo.PORT, timeout=3.0, logins=Non
             return rrcs.read(host, int(port) if port else rrcs.PORT, timeout=timeout)
         if system == "bolero":
             return {"system": "bolero", "web": "http://%s/" % ip}
+        if system == "artist":
+            host, _, port = ip.partition(":")
+            community = dict(artist_agents(logins)).get(ip, "public")
+            return artistagent.read(host, community, int(port) if port else 161, timeout)
         if system == "smartpanel":  # (a Riedel device with no WebSocket: not a panel)
             try:
                 return smartpanel.read(ip, timeout=timeout)
@@ -158,7 +175,7 @@ def read_one(ip, system, raw, greengo_port=greengo.PORT, timeout=3.0, logins=Non
                 return None
         return {"system": system}  # identified only (UNREADABLE says why)
     except (ccm.CcmError, aes70.Aes70Error, greengo.GreenGoError, rrcs.RrcsError,
-            OSError) as err:
+            artistagent.ArtistAgentError, OSError) as err:
         return {"system": system, "error": str(err)}
 
 
@@ -185,6 +202,8 @@ def read_all(model, raw, servers=(), greengo_port=greengo.PORT, timeout=3.0, rea
     gateways = {h if p == rrcs.PORT else "%s:%d" % (h, p) for h, p in servers}
     jobs = {ip: s if s != "rrcs" or ip in gateways else "smartpanel"
             for ip, s in jobs.items()}
+    for address, _ in artist_agents(logins):  # (the agent's computer is read as the agent)
+        jobs[address] = "artist"
     if not jobs:
         return {}
     with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
@@ -264,6 +283,8 @@ def attach(model, raw, issue):
         ip = (d.get("ips") or [None])[0]
         system = classify(d, hosts.get(ip)) if ip else None
         result = results.get(ip) if ip else None
+        if result and result.get("system") == "artist":
+            result = None  # (shown on the Artist frame, below: not on the agent's computer)
         if result:
             system = result.get("system") or system
         if not system:
@@ -310,7 +331,10 @@ def attach(model, raw, issue):
         d["comms"] = info
         entries.append({"device": d["id"], "ip": ip, "name": d["name"], "system": system,
                         "title": NAMES.get(system, system)})
+    _attach_artist(model, results, entries)
     for key, result in results.items():  # RRCS gateways not otherwise on the map
+        if result.get("system") == "artist":
+            continue
         host = key.partition(":")[0]
         if host in by_ip and by_ip[host].get("comms"):
             continue
@@ -325,9 +349,34 @@ def attach(model, raw, issue):
     model["comms"] = sorted(entries, key=lambda e: (e["title"], e["name"].lower()))
     for e in model["comms"]:
         data = e.get("data") or by_ip.get(e["ip"].partition(":")[0], {}).get("comms") or {}
-        for severity, text in problems(e["name"], data):
+        name = "Artist" if e["system"] == "artist" else e["name"]
+        for severity, text in problems(name, data):
             issue(severity, text, **({"device": e["device"]} if e["device"] else {}))
     _bolero_clock(model, issue)
+
+
+def _attach_artist(model, results, entries):
+    """The Artist SNMP Agent's reading, on the Artist frame: its first controller (joined to
+    the frame later), else a device already named an Artist frame, else listed on its own."""
+    agents = [(key, r) for key, r in results.items() if r.get("system") == "artist"]
+    if not agents:
+        return
+    devices = model["devices"]
+    controllers = [d for d in devices if d.get("model") == "Artist controller"]
+    frames = [d for d in devices if d.get("model") == "Artist frame"]
+    target = (sorted(controllers, key=lambda d: d.get("controller") != "Primary") or
+              frames or [None])[0]
+    for n, (key, result) in enumerate(agents):
+        mine = (target or {}).get("comms") or {}
+        if n == 0 and target is not None and (not mine or mine.get("note") or
+                                              mine.get("error") or not mine.get("system")):
+            target["comms"] = dict(result)
+            entries[:] = [e for e in entries if e["device"] != target["id"]]
+            entries.append({"device": target["id"], "ip": key, "name": target["name"],
+                            "system": "artist", "title": NAMES["artist"], "data": result})
+        else:
+            entries.append({"device": None, "ip": key, "name": "Artist SNMP Agent %s" % key,
+                            "system": "artist", "title": NAMES["artist"], "data": result})
 
 
 # A reader's error in plain words: the cause, not the request it happened in.
@@ -388,6 +437,8 @@ def problems(name, data):
     elif system == "rrcs":
         if data.get("connected") is False:
             out.append(("error", "%s: the RRCS gateway is not connected to Artist" % name))
+    elif system == "artist":
+        out += artistagent.problems(name, data)
     elif system == "smartpanel":
         if smartpanel.connected(data.get("artist_connection")) is False:
             out.append(("error", "%s: not connected to Artist (%s)" % (
@@ -439,6 +490,8 @@ def _bolero_clock(model, issue):
 def changes(name, old, new):
     """[(severity, text)] for the Log: what changed between two readings of one device."""
     out = []
+    if (old or {}).get("system") == "artist" and (new or {}).get("system") == "artist":
+        return artistagent.changes(name, old, new)
     if (old or {}).get("system") != "ccm" or (new or {}).get("system") != "ccm":
         if (old or {}).get("connected") is True and (new or {}).get("connected") is False:
             out.append(("error", "%s: RRCS gateway lost Artist" % name))
@@ -481,5 +534,5 @@ def changes(name, old, new):
 
 def live(result):
     """Whether a device is read again between scans (its live state changes): CCM stations,
-    RRCS gateways and Green-GO devices that answered."""
-    return result.get("system") in ("ccm", "rrcs", "greengo") and not result.get("error")
+    RRCS gateways, Artist SNMP Agents and Green-GO devices that answered."""
+    return result.get("system") in ("ccm", "rrcs", "greengo", "artist") and not result.get("error")
