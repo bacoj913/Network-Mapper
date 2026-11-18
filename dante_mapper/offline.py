@@ -34,6 +34,8 @@ def as_design(model, now=None):
     design.pop("partial", None)
     design["offline"] = True
     design["design_from"] = model.get("generated")
+    from . import resolve
+    design["base"] = resolve.snapshot(model)  # (the network then: the three-way merge's base)
     design["generated"] = now if now is not None else time.time()
     return design
 

@@ -39,10 +39,10 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QButtonGroup, QC
 
 from .. import (__version__, bugreport, colorcode, comms, company, engine, eventlog, exports,
                 layout as L, logins, netif, nettools, offline, pinger, profilelock, report, roles,
-                routes, topology, wan)
+                resolve, routes, topology, wan)
 from . import (bridgewindow, clockpage, connections, errorswindow, icons, logpage, mapview,
-               keydialog, offlinedialogs, routing, settingsdialog, sidebar, switches, theme,
-               tablefit, toolswindow)
+               keydialog, offlinedialogs, resolvewindow, routing, settingsdialog, sidebar,
+               switches, theme, tablefit, toolswindow)
 from .switches import OWN_COLOR_ROLE, paint_vlan
 from .settingsdialog import SettingsDialog
 from .widgets import Blinker, SelectableText, empty_model, issue_lines, table_text
@@ -330,6 +330,15 @@ class _ToolRow(QWidget):
             self._fit(event.size().width())
         super().resizeEvent(event)
 
+    def refit(self):
+        """Measure the items again (a new stylesheet changes their widths)."""
+        if self.sides:
+            QTimer.singleShot(0, lambda: self._fit(self.width()))
+
+    def showEvent(self, event):
+        self.refit()
+        super().showEvent(event)
+
     def _fit(self, width):
         left, pages, right = self.sides
         room = max(0, (width - pages.sizeHint().width() - 36) // 2)
@@ -365,8 +374,9 @@ def _natural(widget):
         if item.widget() is not None:
             if item.widget().isHidden():
                 continue
-            width += item.widget().minimumSizeHint().width() if \
-                isinstance(item.widget(), QLineEdit) else item.widget().sizeHint().width()
+            w = item.widget()
+            hint = w.minimumSizeHint() if isinstance(w, QLineEdit) else w.sizeHint()
+            width += max(hint.width(), w.minimumWidth())  # (a fixed-size button: its size)
             count += 1
         elif item.spacerItem() is not None:
             width += item.spacerItem().sizeHint().width()
@@ -482,6 +492,10 @@ class MainWindow(QMainWindow):
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.poll)
         self.timer.start(300)  # (a device going offline is shown within about a second)
+        self.offline_counts = None  # offline: (conflicts, changes) with the network
+        self.offline_timer = QTimer(self)  # offline: compared with the network every 10 s
+        self.offline_timer.timeout.connect(self._check_offline)
+        self.offline_timer.start(10000)
         self.auto_timer = QTimer(self)  # Settings → General → Rescan automatically
         self.auto_timer.timeout.connect(self._auto_rescan)
         self.apply_prefs(self.prefs, initial=True)
@@ -694,6 +708,11 @@ class MainWindow(QMainWindow):
         self.conn_dot = QLabel()
         # (its tooltip states what the light currently means: see _show_connection)
         self.conn_label = QLabel()
+        self.conn_label.setTextFormat(Qt.RichText)
+        # Offline: clicking the comparison with the network goes online (and opens the Offline
+        # and Online window).
+        self.conn_label.mousePressEvent = lambda e: self.set_offline(False) \
+            if self.offline_mode and self.offline_counts else None
         self.iface_box = QComboBox()
         self.iface_box.setToolTip("Network card to scan")
         self.iface_box.setSizeAdjustPolicy(QComboBox.AdjustToContents)
@@ -1183,8 +1202,8 @@ class MainWindow(QMainWindow):
         row.setContentsMargins(0, 0, 0, 0)
         row.setSpacing(4)
         self.tool_buttons = []
-        for act in (self.act_sidebar, None, self.act_settings, self.act_rescan, None,
-                    "views", None, self.act_audio, self.act_flash):
+        for act in (self.act_sidebar, None, self.act_settings, self.act_rescan, self.act_offline,
+                    None, "views", None, self.act_audio, self.act_flash):
             if act is None:
                 row.addSpacing(10)
                 continue
@@ -1293,6 +1312,7 @@ class MainWindow(QMainWindow):
         bar.hidden_items = []
         bar.sides = (self.tool_left, self.pages, self.tool_right)
         tb.addWidget(bar)
+        self.tool_row = bar
         self.addToolBar(Qt.TopToolBarArea, tb)
         self.toolbar = tb
         self.setUnifiedTitleAndToolBarOnMac(True)
@@ -1311,8 +1331,11 @@ class MainWindow(QMainWindow):
         self.view.setBackgroundBrush(self.colors["map_bg"])
         c = {k: v.name() for k, v in self.colors.items()}
         app.setStyleSheet(theme.stylesheet(c))  # one look for every standard widget
+        if hasattr(self, "tool_row"):
+            self.tool_row.refit()
         text = c["text"]
         self.act_rescan.setIcon(icons.icon("refresh", text))
+        self.act_offline.setIcon(icons.icon("online", text))
         self.act_settings.setIcon(icons.icon("settings", text))
         self.act_flash.setIcon(icons.icon("flash", text))
         self.act_audio.setIcon(icons.icon("audio", text))
@@ -1801,8 +1824,20 @@ class MainWindow(QMainWindow):
     def connection(self):
         """(state, text) for the bottom left: "ok", "busy", "error" or "offline"."""
         if self.offline_mode:
-            return "offline", "Working offline" + (
-                "  ·  %s" % os.path.basename(self.saved_path) if self.saved_path else "")
+            text = "Offline" + (": %s" % os.path.basename(self.saved_path)
+                                if self.saved_path else "")
+            counts = getattr(self, "offline_counts", None)
+            if counts:
+                conflicts, changes = counts
+                parts = []
+                if conflicts:
+                    parts.append('<span style="color:#db6d28">%d conflict%s</span>' % (
+                        conflicts, "" if conflicts == 1 else "s"))
+                plural = "" if changes == 1 else "s"
+                parts.append("%d change%s with the network" % (changes, plural)
+                             if changes else "Matches the network")
+                text += "  ·  " + "  ·  ".join(parts)
+            return "offline", text
         if self.engine_error:
             return "error", "Scanner not responding"
         if self.options.get("demo"):
@@ -2715,6 +2750,13 @@ class MainWindow(QMainWindow):
             self.design_dirty = False
             if self.model is None:
                 self.set_model(offline.empty_design())
+            elif self.raw_model is not None:
+                # The design: a copy (changing it never changes the scanner's map), with the
+                # network now as its base (what it is compared against when back online).
+                self.raw_model = copy.deepcopy(self.raw_model)
+                if "base" not in self.raw_model:
+                    self.raw_model["base"] = resolve.snapshot(self.raw_model)
+                self.set_model(self.raw_model)
             self.scan_label.setText("Working offline: changes apply to this map, not to the "
                                     "network")
             self.log_page.add([eventlog.entry("info", "Offline", "Working offline")])
@@ -2724,6 +2766,7 @@ class MainWindow(QMainWindow):
             self.pending_design = copy.deepcopy(self.raw_model) if changed else None
             self.pending_name = os.path.basename(self.saved_path) if self.saved_path else \
                 "The design"
+            self.pending_path = self.saved_path
             self.offline_mode = False
             self.source = None
             self._sync_offline()
@@ -2737,6 +2780,23 @@ class MainWindow(QMainWindow):
         self.busy.hide()
         self._sync_offline()
 
+    def _check_offline(self):
+        """Offline, every 10 s: the design compared with the scanner's latest map of the
+        network (the status bar shows the conflicts and changes; clicking it goes online)."""
+        if not self.offline_mode or not self.engine or self.raw_model is None:
+            if self.offline_counts is not None:
+                self.offline_counts = None
+                self._show_connection()
+            return
+        try:
+            live = (self.engine.status() or {}).get("model")
+        except Exception:  # (the scanner not answering: no comparison)
+            live = None
+        counts = resolve.counts(resolve.compare(self.raw_model, live)) if live else None
+        if counts != self.offline_counts:
+            self.offline_counts = counts
+            self._show_connection()
+
     def _sync_offline(self):
         """Make Work Offline's checkmark, Rescan's tooltip and the status bar match offline
         mode."""
@@ -2746,6 +2806,9 @@ class MainWindow(QMainWindow):
         # Offline, Rescan goes back online (and scans).
         self.act_rescan.setToolTip("Go Online and Rescan" if self.offline_mode else
                                    self._key_tip(self.act_rescan))
+        self.act_offline.setToolTip(
+            "Go Online: scan, then compare the design with the network" if self.offline_mode
+            else "Go Offline: change the map as a design, not the network")
         if all(hasattr(self, a) for a in ("engine_error", "interfaces", "scanning")):
             self._show_connection()
 
@@ -2795,20 +2858,58 @@ class MainWindow(QMainWindow):
         design, self.pending_design = self.pending_design, None
         if design is None or not self.model:
             return
-        result = offline.compare(design, self.model)
-        dialog = offlinedialogs.CompareDialog(result, getattr(self, "pending_name", "The design"),
-                                              self, self.beta_on("routing"))
-        dialog.exec()
-        if dialog.choice == "apply":
-            self.log_page.add([eventlog.entry("info", "Offline", "Sending the design's routing: "
-                                              "%d changes" % len(result["routing"]))])
-            self.route_batch(result["routing"])
-        elif dialog.choice == "back":
+        live = self.raw_model or self.model
+        scanned = time.strftime("%H:%M", time.localtime(live.get("generated") or time.time()))
+        window = resolvewindow.ResolveWindow(
+            design, live, getattr(self, "pending_name", "The design"), scanned, self)
+        if window.exec() != QDialog.Accepted or window.todo is None:
+            # Stay Offline: back to the design, as it was.
             self.raw_model = None
             self._go_offline_quietly()
             self.design_dirty = True
+            self.saved_path = getattr(self, "pending_path", None) or self.saved_path
             self.set_model(design)
+            self._save_event_log()
+            return
+        todo = window.todo
+        lines = resolve.pull(design, live, todo)
+        entries = [eventlog.entry("info", "Offline", line) for line in lines]
+        if todo["push_routes"] or todo["push_settings"]:
+            entries.append(eventlog.entry("info", "Offline", "Pushing to the network: %d "
+                                          "routing changes, %d device settings" % (
+                                              len(todo["push_routes"]),
+                                              len(todo["push_settings"]))))
+        self.log_page.add(entries)
+        path = getattr(self, "pending_path", None)
+        if lines and path:  # (the design, with what was pulled into it)
+            try:
+                design["base"] = resolve.snapshot(live)
+                with open(path, "w") as f:
+                    json.dump(design, f, indent=1)
+            except OSError as err:
+                QMessageBox.warning(self, APP_NAME, "Could not save %s:\n%s" % (path, err))
+        if todo["push_routes"]:
+            self.route_batch(todo["push_routes"])
+        if todo["push_settings"]:
+            self._push_settings(todo["push_settings"])
         self._save_event_log()
+
+    def _push_settings(self, todo):
+        """Send device settings chosen in the Offline and Online window (Push), one after
+        another on a thread, each reported in the Log."""
+        if not self._may_change("%d device setting%s" % (len(todo), "" if len(todo) == 1
+                                                         else "s"), "device"):
+            return
+        from .. import dantesettings
+
+        def work():
+            for ip, name, label, method, args in todo:
+                try:
+                    getattr(dantesettings.DeviceSettings(ip), method)(*args)
+                    self.routeDone.emit(True, "%s %s: set" % (name, label))
+                except Exception as err:  # one failure must not stop the rest
+                    self.routeDone.emit(False, "%s %s: %s" % (name, label, err))
+        threading.Thread(target=work, daemon=True).start()
 
     # --- saving and loading the routing -------------------------------------------------
 

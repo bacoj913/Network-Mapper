@@ -102,6 +102,11 @@ def set_mode(dark, colorblind=None, vibrant=None):
     STATUS.update(fitted(dark, MODE["colorblind"]))
 
 
+def is_dark():
+    """Whether the dark theme is on (set_mode)."""
+    return bool(MODE.get("dark", True))
+
+
 def bar_colors(kind, c):
     """The header bar color of a router, switch or access point, and its text color.
     Vibrant (the default): the kind's color at full strength, with the most readable text on
@@ -216,7 +221,7 @@ QLineEdit, QSpinBox, QDoubleSpinBox, QPlainTextEdit, QTextEdit {
 QLineEdit:focus, QSpinBox:focus, QDoubleSpinBox:focus, QPlainTextEdit:focus,
 QTextEdit:focus { border-color: %(accent)s; }
 QComboBox { background: %(panel)s; border: 1px solid %(border)s; border-radius: 6px;
-            padding: 3px 8px; min-height: 18px; }
+            padding: 3px 24px 3px 8px; min-height: 18px; }
 QComboBox:hover { background: %(row_hover)s; }
 QComboBox:focus { border-color: %(accent)s; }
 QComboBox::drop-down { border: none; width: 20px; }

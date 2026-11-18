@@ -13,11 +13,11 @@ import time
 from PySide6.QtCore import QCoreApplication, QPoint, QPointF, QSettings, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtGui import QColor, QFontDatabase, QMouseEvent
-from PySide6.QtWidgets import QLabel
+from PySide6.QtWidgets import QDialog, QLabel
 
-from .. import demo, engine, eventlog, layout, routes, topology
+from .. import demo, engine, eventlog, layout, resolve, routes, topology
 from .widgets import Blinker
-from . import (logpage, mapview, offlinedialogs, routing, settingsdialog, theme,
+from . import (logpage, mapview, offlinedialogs, resolvewindow, routing, settingsdialog, theme,
                window as W)
 
 
@@ -1233,7 +1233,6 @@ def _try_device_columns(app, win, report, png):
 def _try_offline(app, win, report, png):
     """Offline mode: go offline, add a virtual device through its dialog, route it, take a
     device out; back online, the scan is compared with the design."""
-    from .. import offline
     problems = []
     win.act_offline.setChecked(True)
     app.processEvents()
@@ -1264,21 +1263,29 @@ def _try_offline(app, win, report, png):
     win.select("device", added["id"], True)
     app.processEvents()
     win.grab().save(png.replace(".png", "-offline.png"))
-    # Back online: the compare dialog (answered here, not shown).
+    # Back online: the Offline and Online window (answered here, not shown).
     seen = []
-    shown = offlinedialogs.CompareDialog.exec
-    offlinedialogs.CompareDialog.exec = lambda self: seen.append(offline.summary(self.result))
+    shown = resolvewindow.ResolveWindow.exec
+
+    def answer(window):
+        for r in window.pages["Devices"]:
+            d = r["pair"]["offline"] or r["pair"]["online"]
+            if r["kind"] != "matched":
+                seen.append("%s: %s" % (r["kind"], d["name"]))
+        window.todo = resolve.plan(window.pages, window.live)
+        return QDialog.Accepted
+    resolvewindow.ResolveWindow.exec = answer
     generation = win.generation
     try:
         win.act_offline.setChecked(False)
         _wait(app, lambda: seen or (win.generation != generation and not win.scanning), 30)
         _wait(app, lambda: bool(seen), 3)
     finally:
-        offlinedialogs.CompareDialog.exec = shown
+        resolvewindow.ResolveWindow.exec = shown
     report["offline_compare"] = seen
-    want = ["Not on the network: CL5-1", "On the network, not in the design: ULXD-RX"]
-    if win.offline_mode or not seen or not all(w in seen[0] for w in want):
-        problems.append("back online: compare said %s" % seen)
+    want = ["offline only: CL5-1", "online only: ULXD-RX"]
+    if win.offline_mode or not all(w in seen for w in want):
+        problems.append("back online: the Offline and Online window showed %s" % seen)
     return problems
 
 
