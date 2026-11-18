@@ -21,7 +21,7 @@ from PySide6.QtCore import (QEvent, QPoint, QRectF, QSize, QSortFilterProxyModel
 from PySide6.QtGui import (QColor, QFont, QFontMetrics, QPainter, QPainterPath, QPen,
                            QStandardItem, QStandardItemModel)
 from PySide6.QtWidgets import (QAbstractItemView, QAbstractScrollArea, QComboBox, QFrame,
-                               QHBoxLayout, QLabel, QMessageBox, QScrollArea, QSizePolicy,
+                               QHBoxLayout, QLabel, QScrollArea, QSizePolicy,
                                QStyle, QStyleOptionComboBox, QStylePainter, QVBoxLayout,
                                QWidget)
 
@@ -85,7 +85,7 @@ PORT_TIPS = {
     "Flow Control": "Pause frames",
     "EEE": "Energy Efficient Ethernet; amber: on (it disturbs PTP)",
     "QoS Trust": "Priority the port trusts; amber: a Dante port not on DSCP",
-    "Errors": "Bad packets in; red if any",
+    "Errors": "Bad packets in; red if any. Double-click a port: errors by type",
     "Drops": "Packets dropped going out; amber if any",
 }
 VLAN_TIPS = {
@@ -98,8 +98,8 @@ STAT_TIPS = {
     "Multicast In / Out": "Received / sent",
     "Broadcast In / Out": "Received / sent",
     "Broadcast": "Share of packets in; amber over 1%",
-    "Discards": "Packets dropped in or out; amber if any. Double-click: what they are",
-    "Errors": "Bad packets in or out; red if any. Double-click: what they are",
+    "Discards": "Packets dropped in or out; amber if any. Double-click a port: by type",
+    "Errors": "Bad packets in or out; red if any. Double-click a port: errors by type",
 }
 HEALTH_TIPS = {
     "Reading": "°C, RPM, V, A, W; light in dBm",
@@ -331,6 +331,7 @@ class SwitchesPage(QWidget):
         self.parts = {}
         self.faceplate = Faceplate()  # the ports as they appear on the front of the switch
         self.faceplate.portClicked.connect(self.select_port)
+        self.faceplate.portActivated.connect(self.show_port_details)
         self.stats_note = QLabel()
         self.stats_note.setObjectName("emptyDetail")
         self.stats_note.setWordWrap(True)
@@ -1008,28 +1009,35 @@ class SwitchesPage(QWidget):
             self.deviceMenu.emit(device, self.ports_table.viewport().mapToGlobal(pos))
 
     def show_port_errors(self, port):
-        """A port's error and discard counters, each with what it usually means."""
+        """A port's error and discard counters, each with what it usually means: its Port
+        Details window."""
+        self.show_port_details(port)
+
+    def show_port_details(self, port):
+        """The Port Details window for a port of the switch shown (portdetails.py): its link,
+        VLANs, PoE, what is connected, traffic and errors by type."""
+        from .portdetails import PortDetailsWindow
         sw = self.current()
         info = (sw or {}).get("ports", {}).get(str(port))
-        if info is not None:
-            QMessageBox.information(self, "Port Errors", port_errors_html(sw, info))
+        if info is None:
+            return
+        connected = self._connected(sw).get(str(port), [])
+        window = PortDetailsWindow(sw, str(port), info, connected, PORT_COUNTERS,
+                                   self.deviceActivated.emit, self)
+        window.setAttribute(Qt.WA_DeleteOnClose)
+        window.show()
+        self.port_window = window  # (kept while open)
 
     def _stats_double_clicked(self, index):
-        """Double-click in Statistics: on Discards or Errors, what they are; elsewhere, the
-        device on the port."""
-        heading = self.stats_table.model().headerData(index.column(), Qt.Horizontal)
-        port = index.sibling(index.row(), 0).data(PORT_ROLE)
-        sw = self.current()
-        if heading in ("Discards", "Errors") and sw and port is not None:
-            self.show_port_errors(port)
-        else:
-            self._port_double_clicked(index)
+        """Double-click a port in Statistics: its Port Details."""
+        self._port_double_clicked(index)
 
     def _port_double_clicked(self, index):
-        """Double-click on a port with a device on it: open that device."""
-        device = index.data(Qt.UserRole)
-        if device:
-            self.deviceActivated.emit(device)
+        """Double-click a port: its Port Details (a device on it opens from there, or with
+        a right-click)."""
+        port = index.sibling(index.row(), 0).data(PORT_ROLE)
+        if port is not None and self.current():
+            self.show_port_details(port)
 
 
 def _fit(table, width):
@@ -1091,6 +1099,7 @@ class Faceplate(QWidget):
     its details; click it to select it in the table."""
 
     portClicked = Signal(str)  # ifIndex
+    portActivated = Signal(str)  # ifIndex, double-clicked
 
     def __init__(self):
         """An empty panel; show_switch() fills it."""
@@ -1337,6 +1346,12 @@ class Faceplate(QWidget):
         if entry:
             self.select(entry[0])
             self.portClicked.emit(entry[0])
+
+    def mouseDoubleClickEvent(self, event):
+        """Double-click on a port: its Port Details."""
+        entry = self._port_at(event.position())
+        if entry:
+            self.portActivated.emit(entry[0])
 
 
 # --- other devices: intercom systems and Dante devices ------------------------------------

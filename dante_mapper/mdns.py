@@ -304,7 +304,7 @@ def local_names():
         for key in ("ComputerName", "LocalHostName"):
             try:
                 names.add(subprocess.run(["scutil", "--get", key], capture_output=True,
-                                         text=True, timeout=3).stdout.strip())
+                                         text=True, timeout=3, **netif.hidden()).stdout.strip())
             except (OSError, subprocess.SubprocessError):
                 pass
     return {n for n in names if n}

@@ -815,14 +815,22 @@ class ConfigPickTest(unittest.TestCase):
 
 @unittest.skipUnless(HAVE_QT, "PySide6 not installed")
 class PortErrorsTest(unittest.TestCase):
-    """A port's errors: double-click in Statistics, or on the problem in the sidebar, shows
-    each counter and what it usually means."""
+    """A port's details and errors: double-click it in the Ports table, in Statistics, on the
+    front panel, or its problem in the sidebar: the Port Details window, with each error
+    counter and what it usually means."""
+
+    @staticmethod
+    def window_text(page):
+        from PySide6.QtWidgets import QLabel
+        window = getattr(page, "port_window", None)
+        if window is None:
+            return ""
+        return "\n".join(w.text() for w in window.findChildren(QLabel))
 
     def test_port_errors(self):
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-        from unittest import mock
-        from PySide6.QtCore import QSettings, Qt
-        from PySide6.QtWidgets import QApplication, QMessageBox
+        from PySide6.QtCore import QPointF, QSettings, Qt
+        from PySide6.QtWidgets import QApplication
         from dante_mapper.gui import sidebar, window
         app = QApplication.instance() or QApplication([])
         QSettings.setDefaultFormat(QSettings.IniFormat)
@@ -834,30 +842,74 @@ class PortErrorsTest(unittest.TestCase):
             win = window.MainWindow({"demo": True})
             win.show()
             win.set_model(topology.build(raw))
-            shown = []
-            with mock.patch.object(QMessageBox, "information",
-                                   lambda parent, title, text: shown.append(text)):
-                item = next(
-                    win.sidebar.sections["problems"].child(i)
-                    for i in range(win.sidebar.sections["problems"].childCount())
-                    if "1342 input errors" in win.sidebar.sections["problems"].child(i).text(0))
-                win.sidebar._double_clicked(item)
-                for _ in range(10):
-                    app.processEvents()
-                self.assertIs(win.tabs.currentWidget(), win.switches_page)
-                self.assertTrue(shown and "FCS (CRC) Errors" in shown[-1] and "1300" in
-                                shown[-1] and "faulty cable" in shown[-1])
-                page = win.switches_page
-                table = page.stats_table
-                column = next(c for c in range(table.model().columnCount())
-                              if table.model().headerData(c, Qt.Horizontal) == "Errors")
-                row = next(r for r in range(table.model().rowCount())
-                           if str(table.model().index(r, 0).data(sidebar.Qt.UserRole + 2))
-                           == "6")
-                shown.clear()
-                page._stats_double_clicked(table.model().index(row, column))
-                self.assertTrue(shown and "Input Errors" in shown[-1])
+            item = next(
+                win.sidebar.sections["problems"].child(i)
+                for i in range(win.sidebar.sections["problems"].childCount())
+                if "1342 input errors" in win.sidebar.sections["problems"].child(i).text(0))
+            win.sidebar._double_clicked(item)
+            for _ in range(10):
+                app.processEvents()
+            page = win.switches_page
+            self.assertIs(win.tabs.currentWidget(), page)
+            text = self.window_text(page)
+            self.assertIn("FCS (CRC) Errors", text)
+            self.assertIn("1,300", text)
+            self.assertIn("faulty cable", text)
+            self.assertIn("Port 6", page.port_window.windowTitle())
+
+            def row_of(table, port):
+                return next(r for r in range(table.model().rowCount())
+                            if str(table.model().index(r, 0).data(sidebar.Qt.UserRole + 2))
+                            == port)
+            for table in (page.stats_table, page.ports_table):
+                page.port_window.close()
+                page.port_window = None
+                handler = page._stats_double_clicked if table is page.stats_table else \
+                    page._port_double_clicked
+                handler(table.model().index(row_of(table, "6"), 1))
+                self.assertIn("Input Errors", self.window_text(page))
+            # The front panel: a double-click on a port.
+            page.port_window.close()
+            page.port_window = None
+            entry = next(e for e in page.faceplate.ports if e[0] == "6")
+            spot = QPointF(entry[3].center()) * page.faceplate.scale()
+            seen = []
+            page.faceplate.portActivated.connect(seen.append)
+            from PySide6.QtGui import QMouseEvent
+            from PySide6.QtCore import QEvent
+            page.faceplate.mouseDoubleClickEvent(QMouseEvent(
+                QEvent.MouseButtonDblClick, spot, spot, Qt.LeftButton, Qt.LeftButton,
+                Qt.NoModifier))
+            self.assertEqual(seen, ["6"])
+            self.assertIn("Input Errors", self.window_text(page))
             win.close()
+
+
+class PortDetailsTest(unittest.TestCase):
+    """The Port Details window's content (no window needed)."""
+
+    def test_sections(self):
+        from dante_mapper.gui import portdetails
+        sw = {"name": "SW-1", "vlans": {"10": {"name": "Dante"}}, "ports": {}}
+        port = {"name": "Port 3", "up": True, "speed": 100, "duplex": "half",
+                "mode": "trunk", "untagged": [10], "pvid": 10, "tagged": [20, 30],
+                "poe": {"enabled": True, "status": "delivering power", "power_w": 6.5},
+                "qos_trust": "DSCP", "in_errors": 12,
+                "stats": {"in_ucast": 1000, "out_ucast": 2000, "fcs_errors": 0}}
+        counters = (("in_errors", "port", "Input Errors", "Any error."),
+                    ("fcs_errors", "stats", "FCS (CRC) Errors", "A bad cable."),
+                    ("late_collisions", "stats", "Late Collisions", "Duplex."))
+        got = dict(portdetails.sections(sw, "3", port, [("AMP-1", "dev-amp-1")], counters))
+        self.assertIn(("Speed", "100 Mb/s half duplex", "warn"), got["Link"])
+        self.assertIn(("Native VLAN", "10  Dante", None), got["VLANs"])
+        self.assertIn(("Tagged VLANs", "20\n30", None), got["VLANs"])
+        self.assertIn(("PoE Power", "6.5 W", None), got["PoE and QoS"])
+        self.assertEqual(got["Connected To"], [("", "AMP-1", None)])
+        self.assertIn(("Unicast", "1,000 / 2,000", None), got["Traffic (In / Out)"])
+        # Errors: each counter the switch reports, red when not zero; one it does not
+        # report is left out.
+        self.assertEqual(got["Errors"], [("Input Errors", "12", "bad", "Any error."),
+                                         ("FCS (CRC) Errors", "0", None, "A bad cable.")])
 
 
 @unittest.skipUnless(HAVE_QT, "PySide6 not installed")
