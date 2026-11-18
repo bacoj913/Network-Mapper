@@ -120,7 +120,8 @@ class CcmTest(unittest.TestCase):
         import json
         import tempfile
         answers = {"/api/2/rolesets": [{"id": 1, "label": "FSBP 1", "settings": {
-            "pin": "1234", "userPassword": "hunter2", "authToken": "abc"}}]}
+            "pin": "1234", "adminPin": "9876", "pinout": "panel", "userPassword": "hunter2",
+            "authToken": "abc"}}]}
 
         def get(ip, path, timeout, token=None):
             self.assertEqual(token, "TOKEN-123")
@@ -139,8 +140,9 @@ class CcmTest(unittest.TestCase):
         self.assertEqual(role["userPassword"], "(removed)")
         self.assertEqual(role["authToken"], "(removed)")
         self.assertEqual(saved["/api/1/roles"], {"error": "404"})
-        self.assertEqual(role["pin"], "(removed)")
-        for secret in ("hunter2", "s3cret", "TOKEN-123", "abc", "1234"):
+        self.assertEqual((role["pin"], role["adminPin"], role["pinout"]),
+                         ("(removed)", "(removed)", "panel"))
+        for secret in ("hunter2", "s3cret", "TOKEN-123", "abc", "1234", "9876"):
             self.assertNotIn(secret, text + "".join(said))
 
     def test_login(self):
@@ -474,8 +476,9 @@ class CcmTest(unittest.TestCase):
         channel = out["channels"][0]
         self.assertEqual((channel["label"], channel["members"], channel["talking"],
                           channel["calling"]), ("Production", ["BP-01", "2W A"], ["BP-01"], True))
-        self.assertEqual(out["ports"], [{"label": "2W A", "type": "2W", "online": True,
-                                         "channels": ["Production"]}])
+        self.assertEqual(out["ports"], [{"label": "2W A", "desc": None, "type": "2W",
+                                         "online": True, "channels": ["Production"],
+                                         "settings": []}])
         self.assertEqual(out["roles"][0]["keys"], [{
             "key": 0, "channels": [3], "reply": False, "channel_names": ["Production"],
             "options": [["Activation State", "talkListen"], ["Is Latching", "On"]]}])
@@ -1338,6 +1341,42 @@ class ConfigSectionsTest(unittest.TestCase):
         groups = dict(ccmview.port_views(info))
         port = next(p for p in groups["2W"] if p["title"] == info["ports"][1]["label"])
         self.assertEqual((port["note"], port["mark"]), ("Offline", "bad"))
+
+    def test_headset_keys_and_port_settings(self):
+        """An LQ client role's headset keys as its Roles page names them; a port's settings in
+        words; Arcadia key options in words."""
+        role = ccm.parse_role({"id": 1, "label": "Client", "type": "LQ-AIC", "settings": {
+            "keysets": [{"keysetIndex": 0, "connections": [{"res": "/api/1/connections/1"}],
+                         "isAutoListen": True, "priority": -1, "keys": [
+                             {"keyIndex": 0, "type": "Talk", "isLatchable": True},
+                             {"keyIndex": 1, "type": "Call", "isLatchable": False},
+                             {"keyIndex": 2, "type": "None", "isLatchable": False},
+                             {"keyIndex": 3, "type": "Listen", "isLatchable": True}]}]}})
+        options = role["keys"][0]["options"]
+        self.assertEqual(options[-4:], [["Primary Left Key", "Call"],
+                                        ["Primary Right Key", "Talk (latching)"],
+                                        ["Secondary Left Key", "Listen (latching)"],
+                                        ["Secondary Right Key", "Not set"]])
+        two_wire = ccm.parse_port({"label": "2W Port A", "port_desc": "A", "port_settings": {
+            "termination": False, "inputGain": 0, "outputGain": -3, "silenceSupp": False,
+            "vox": {"state": "fixed", "threshold": -40, "delay": 500},
+            "networkQuality": {"bitrate": 64, "packetSize": 10}},
+            "audioInterfaceType_shortName": "2W", "liveStatus": {"online": True}})
+        self.assertEqual((two_wire["label"], two_wire["desc"]), ("2W Port A", "A"))
+        self.assertEqual(dict(two_wire["settings"]), {
+            "Input Gain": "0 dB", "Output Gain": "-3 dB", "Termination": "Off",
+            "VOX": "Fixed, -40 dB, 500 ms", "Silence Suppression": "Off",
+            "Network Quality": "64 kb/s, 10 ms packets"})
+        four = ccm.parse_port({"label": "4W Port E", "port_settings": {
+            "pinout": "matrix", "vox": {"state": "disabled"}}, "port_config_type": "4W"})
+        self.assertEqual(dict(four["settings"]), {"VOX": "Off", "Pinout": "Matrix"})
+        from dante_mapper.gui import ccmview
+        words = ccmview.key_options({"options": [
+            ["Activation State", "talkforcelisten"], ["Talk Btn Mode", "latching"],
+            ["Interlock Group", "0"], ["Minimum Volume", "0"], ["Maximum Volume", "29"]]})
+        self.assertEqual(words, [("Activation", "Talk, force listen"),
+                                 ("Talk Button", "Latching"), ("Interlock Group", "None"),
+                                 ("Volume Range", "0 to 29")])
 
     def test_station_changes(self):
         old = demo.arcadia_reading()

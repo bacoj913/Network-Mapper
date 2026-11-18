@@ -28,13 +28,26 @@ def is_beltpack(role):
     return "BP" in kind or "BELTPACK" in kind
 
 
+# Key option names and values in words (CCM's own words on the left).
+OPTION_NAMES = {"Talk Btn Mode": "Talk Button", "Activation State": "Activation",
+                "In Use Tally": "In-Use Tally", "Secondary Talk Action": "Secondary Talk"}
+VALUE_WORDS = {"talkforcelisten": "Talk, force listen", "talklisten": "Talk and listen",
+               "listen": "Listen", "talk": "Talk", "latching": "Latching",
+               "nonlatching": "Non-latching", "disabled": "Off", "unassigned": "Not set",
+               "toggle": "Toggle"}
+
+
 def _option(name, value):
     """A key option as shown: "Is Auto Listen" -> "Auto Listen"; a priority of -1 (or none)
-    -> "Not set"."""
+    -> "Not set"; "Talk Btn Mode: latching" -> "Talk Button: Latching"."""
     if name.startswith("Is "):
         name = name[3:]
+    name = OPTION_NAMES.get(name, name)
     if name == "Priority" and str(value) in ("-1", "", "None"):
         value = "Not set"
+    if name == "Interlock Group" and str(value) == "0":
+        value = "None"
+    value = VALUE_WORDS.get(str(value).lower(), value)
     return name, value
 
 
@@ -46,6 +59,11 @@ def key_options(key):
     low, high = opts.pop("Min Volume", None), opts.pop("Max Volume", None)
     for name, value in key.get("options") or []:
         if name in ("Min Volume", "Max Volume"):
+            continue
+        if name in ("Minimum Volume", "Maximum Volume"):  # (Arcadia: one row for both)
+            if name == "Minimum Volume":
+                out.append(("Volume Range", "%s to %s" % (
+                    value, opts.get("Maximum Volume", "?"))))
             continue
         out.append(_option(name, value))
     if low is not None and high is not None:
@@ -149,10 +167,13 @@ def port_views(info):
         if p.get("nulling"):
             rows.append(("Nulling", p["nulling"],
                          "bad" if p["nulling"] in ("Failed", "Not nulled") else None))
+        settings = [(n, v, None) for n, v in p.get("settings") or []]
+        rows += settings
         groups.setdefault(kind, []).append({
             "title": p.get("label") or "", "subtitle": _port_type(kind),
             "note": "Offline" if online is False else ", ".join(p.get("channels") or []),
-            "mark": "bad" if online is False else None, "rows": rows})
+            "mark": "bad" if online is False else None, "rows": rows,
+            "summary": "  ·  ".join(_short(n, v) for n, v, _ in settings)})
     for g in info.get("gpio") or []:
         on = g.get("on")
         groups.setdefault("GPIO", []).append({
@@ -161,6 +182,13 @@ def port_views(info):
             "rows": [("Kind", g.get("kind") or "", None),
                      ("State", "" if on is None else "On" if on else "Off", None)]})
     return list(groups.items())
+
+
+def _short(name, value):
+    """A port setting in the Ports table: "In 0 dB", "VOX Fixed, -40 dB, 500 ms"."""
+    short = {"Input Gain": "In", "Output Gain": "Out", "Silence Suppression": "Silence supp.",
+             "Network Quality": "Net"}.get(name, name)
+    return "%s %s" % (short, value)
 
 
 def _port_type(kind):
@@ -464,7 +492,7 @@ def channel_detail(view):
     return w
 
 
-PORT_COLUMNS = ["Port", "State", "Channel", "Nulling"]
+PORT_COLUMNS = ["Port", "State", "Channel", "Nulling", "Settings"]
 
 
 def ports_table(info, columns=PORT_COLUMNS):
@@ -481,7 +509,8 @@ def ports_table(info, columns=PORT_COLUMNS):
             rows = {name: (value, mark) for name, value, mark in view["rows"]}
             cells = [view["title"], rows.get("State", ("", None))[0],
                      rows.get("Channels", ("", None))[0] if kind != "GPIO" else "",
-                     rows.get("Nulling", ("", None))[0]][:len(columns)]
+                     rows.get("Nulling", ("", None))[0],
+                     view.get("summary") or ""][:len(columns)]
             item = QTreeWidgetItem(cells)
             for i, name in enumerate(("", "State", "Channels", "Nulling")[:len(columns)]):
                 mark = rows.get(name, ("", None))[1]
@@ -543,5 +572,5 @@ def channels_widget(info, selected=None):
 def ports_widget(info, selected=None):
     """The Ports page: every port by type, then GPIO, in a panel as wide as the station's."""
     table = ports_table(info)
-    table.setFixedWidth(560)
+    table.setFixedWidth(1000)
     return _Page(table)

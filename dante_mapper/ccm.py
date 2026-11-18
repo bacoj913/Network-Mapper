@@ -429,8 +429,28 @@ def _role_keys(role):
         keys.append({"key": k.get("keysetIndex"), "channels": ids,
                      "reply": bool(k.get("isReplyKey")),
                      "options": _settings(k, skip=("keysetIndex", "isReplyKey",
-                                                   "connections", "entities"))})
+                                                   "connections", "entities")) +
+                     headset_keys(k.get("keys"))})
     return keys
+
+
+# An LQ client's headset keys, by keyIndex, as its Roles page names them.
+HEADSET_KEYS = {1: "Primary Left Key", 0: "Primary Right Key", 3: "Secondary Left Key",
+                2: "Secondary Right Key"}
+
+
+def headset_keys(keys):
+    """An LQ keyset's headset keys ([{"keyIndex", "type", "isLatchable"}]) as [[name, value]]:
+    "Primary Left Key": "Call", "Not set" for None; " (latching)" when it latches."""
+    out = []
+    for k in sorted((k for k in keys or [] if isinstance(k, dict)),
+                    key=lambda k: [1, 0, 3, 2].index(k.get("keyIndex"))
+                    if k.get("keyIndex") in (0, 1, 2, 3) else 9):
+        name = HEADSET_KEYS.get(k.get("keyIndex"), "Key %s" % k.get("keyIndex"))
+        kind = k.get("type") or "None"
+        out.append([name, "Not set" if kind == "None" else
+                    kind + (" (latching)" if k.get("isLatchable") else "")])
+    return out
 
 
 def setting_name(key):
@@ -559,10 +579,42 @@ def parse_port(p, channel_names=None):
               for c, state in (p.get("port_connections") or {}).items()
               # (FreeSpeak II base: connectionState; Arcadia: joinMode, "Talk-Listen" or so)
               if (state or {}).get("connectionState") or (state or {}).get("joinMode")]
-    return {"label": p.get("port_label") or p.get("port_desc") or str(p.get("port_id")),
+    return {"label": p.get("port_label") or p.get("label") or p.get("port_desc") or
+            str(p.get("port_id")),
+            "desc": p.get("port_desc") if p.get("port_desc") != p.get("label") else None,
             "type": p.get("audioInterfaceType_shortName") or p.get("port_config_type"),
             "online": (p.get("liveStatus") or {}).get("online"),
-            "channels": sorted(str(c) for c in joined)}
+            "channels": sorted(str(c) for c in joined),
+            "settings": port_settings(p.get("port_settings") or {})}
+
+
+def _db(value):
+    return "%g dB" % value if isinstance(value, (int, float)) else str(value)
+
+
+def port_settings(s):
+    """A port's settings in words, [[name, value]]: gains, termination, VOX, pinout, silence
+    suppression, network quality."""
+    out = []
+    if "inputGain" in s:
+        out.append(["Input Gain", _db(s["inputGain"])])
+    if "outputGain" in s:
+        out.append(["Output Gain", _db(s["outputGain"])])
+    if "termination" in s:
+        out.append(["Termination", "On" if s["termination"] else "Off"])
+    vox = s.get("vox") or {}
+    if vox.get("state"):
+        out.append(["VOX", "Off" if vox["state"] == "disabled" else "%s, %s, %s ms" % (
+            str(vox["state"]).capitalize(), _db(vox.get("threshold")), vox.get("delay"))])
+    if s.get("pinout"):
+        out.append(["Pinout", str(s["pinout"]).capitalize()])
+    if "silenceSupp" in s:
+        out.append(["Silence Suppression", "On" if s["silenceSupp"] else "Off"])
+    quality = s.get("networkQuality") or {}
+    if quality.get("bitrate"):
+        out.append(["Network Quality", "%s kb/s, %s ms packets" % (
+            quality["bitrate"], quality.get("packetSize"))])
+    return out
 
 
 def nulling_text(answer):
@@ -608,7 +660,7 @@ DUMP_PATHS = ("/api/2/devices", "/api/1/devices/1", "/api/2/rolesets", "/api/2/k
               "/api/1/roles", "/api/1/connections", "/api/1/connections/liveStatus",
               "/api/1/devices/endpoints", "/api/1/devices/1/endpoints",
               "/api/1/devices/interfaces/ports", "/api/1/devices/1/gpio")
-SECRET = re.compile(r"pass|token|secret|credential|psk|auth|cert|private|^pin$", re.I)
+SECRET = re.compile(r"pass|token|secret|credential|psk|auth|cert|private|pin$", re.I)
 
 
 def redact(value):
