@@ -293,6 +293,7 @@ class State:
             except Exception:  # the device is no longer present: the change no longer applies
                 pass
         model["generated"] = time.time()
+        keep_name_case(model, self.model)
         self.model = model
         self.monitor.tracker.know(model)
         self.say(why)
@@ -660,6 +661,21 @@ class State:
         user = getattr(self.args, "ccm_user", "") or ""
         return (user, getattr(self.args, "ccm_password", "") or "") if user else None
 
+    def check_paths(self, check=None):
+        """After a scan: the path checks (pathcheck.py: MTU, full-size packets, routing),
+        added to the map. `check(model, cards)`: for tests."""
+        from . import pathcheck
+        raw, model = self.raw, self.model
+        if not raw or not model or self.args.demo or self.args.load:
+            return {}
+        found = (check or pathcheck.check)(model, raw.get("interfaces") or [])
+        if raw is not self.raw or self.scanning:
+            return found  # a new scan started meanwhile: it checks again
+        raw["path_check"] = found
+        if any(found.values()):
+            self._publish("Path checks: %d problems" % sum(len(v) for v in found.values()))
+        return found
+
     def read_comms(self, read=None, sap=None):
         """After a scan: read the intercom systems on the map (comms.py) and publish the map
         again with their readings; with a Bolero antenna on the map, listen for its AES67
@@ -823,6 +839,8 @@ class State:
                 threading.Thread(target=self._quietly, args=(self.identify_gear,),
                                  daemon=True).start()
                 threading.Thread(target=self._quietly, args=(self.read_comms,),
+                                 daemon=True).start()
+                threading.Thread(target=self._quietly, args=(self.check_paths,),
                                  daemon=True).start()
         finally:
             self.scanning = False

@@ -1511,6 +1511,7 @@ def build(raw):
             _issue(issues, "error", "%d clock leaders in PTPv%d domain %s: %s. Check the network "
                                     "is one broadcast domain, unless split on purpose"
                    % (len(group), version, domain or "_DFLT", few(names)))
+    _path_issues(raw.get("path_check") or {}, devices, issues)
     if clock.get("error"):
         _issue(issues, "info", "Clock leader not detected: %s. Run as root / administrator to "
                "receive PTP" % clock["error"])
@@ -1981,6 +1982,26 @@ def _card_subnets(raw, devices):
         d["via"] = via
         d["subnet"] = subnet_of.get(via)
     return [{"subnet": str(net), "card": card} for net, card in nets]
+
+
+def _path_issues(found, devices, issues):
+    """The path checks after a scan (pathcheck.py): a VLAN interface's MTU, full-size packets
+    that do not reach a device, a card's network routed through another card."""
+    for m in found.get("mtu") or []:
+        text = "%s: MTU %d on %s (MTU %d). Full-size packets are dropped. Set %s's MTU to %d" % (
+            m["card"], m["mtu"], m["parent"], m["parent_mtu"], m["card"], m["parent_mtu"] - 4)
+        _issue(issues, "error", text)
+    by_name = {d["name"]: d["id"] for d in devices}
+    for f in found.get("full_size") or []:
+        _issue(issues, "warning", "Full-size packets do not reach %s from %s (%s). Check the MTU "
+                                  "of the switches and links on the way"
+               % (f["device"], f["card"], "a packet 4 bytes smaller does: a VLAN tag does not "
+                                          "fit" if f.get("tagged") else "smaller packets do"),
+               device=by_name.get(f["device"]))
+    for r in found.get("routes") or []:
+        _issue(issues, "warning", "Other programs reach %s through %s, not %s: %s's route is "
+                                  "missing (DHCP may still be running). Rescan once it has its "
+                                  "address" % (r["subnet"], r["used"], r["card"], r["card"]))
 
 
 def _vlan_by_subnet(devices, switches):
