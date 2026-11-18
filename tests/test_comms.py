@@ -1378,6 +1378,33 @@ class ConfigSectionsTest(unittest.TestCase):
                                  ("Talk Button", "Latching"), ("Interlock Group", "None"),
                                  ("Volume Range", "0 to 29")])
 
+    def test_health(self):
+        """A station's temperatures and fans: in Config's Health, and a warning near the
+        limit, an error over it or for a failed fan."""
+        live = {"temperatureSensors": [
+            {"sensorName": "CPU", "temperatureCentigrade": 86, "overTempThreshold": 90,
+             "overTempDetected": False},
+            {"sensorName": "Board", "temperatureCentigrade": 40, "overTempThreshold": 90}],
+            "fanStatus": [{"Name": "1", "RPM": 3000, "SpeedPercentageOfMax": 45,
+                           "FaultDetected": False},
+                          {"Name": "2", "RPM": 0, "FaultDetected": True}]}
+        health = ccm.device_health(live)
+        self.assertEqual([h["sensor"] for h in health], ["CPU", "Board", "Fan 1", "Fan 2"])
+        problems = comms.problems("ST", {"system": "ccm", "health": health})
+        self.assertEqual(problems, [
+            ("warning", "ST: CPU at 86 °C, near its limit (90 °C)"),
+            ("error", "ST: Fan 2 failed")])
+        from dante_mapper.gui import switches
+        d = {"id": "s", "name": "ST", "kind": "intercom", "ips": ["10.0.0.9"],
+             "comms": {"system": "ccm", "model": "Arcadia Central Station",
+                       "health": health}}
+        section = next(x for x in switches.device_sections(d, {"devices": [d]})
+                       if x["name"] == "Health")
+        rows = {r[0][0]: r for r in section["rows"]}
+        self.assertEqual(rows["CPU"][3], ("Near limit", "warn"))
+        self.assertEqual(rows["Fan 1"][1][0], "3000 RPM (45%)")
+        self.assertEqual(rows["Fan 2"][3], ("Fault", "bad"))
+
     def test_station_changes(self):
         old = demo.arcadia_reading()
         new = demo.arcadia_reading()

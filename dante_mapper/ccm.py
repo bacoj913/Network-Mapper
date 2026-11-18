@@ -307,6 +307,7 @@ def read(ip, device_id=1, timeout=3.0, get=None, credentials=None, log_in=None):
                                    "Logins (Clear-Com CCM)", again.status) from again
                 raise
         device = device if isinstance(device, dict) else {}
+        health = device_health(device.get("device_liveStatus") or {})
         status = {"label": device.get("device_label") or device.get("label"),
                   "version": device.get("versionSW") or device.get("device_versionSW"),
                   "state": (device.get("device_liveStatus") or {}).get("state"),
@@ -318,7 +319,8 @@ def read(ip, device_id=1, timeout=3.0, get=None, credentials=None, log_in=None):
            "model": station_model(status.get("type") or status.get("deviceType_name")),
            "state": status.get("state"), "uptime": status.get("uptime"), "beltpacks": [],
            "transceivers": [], "stations": [], "roles": [], "channels": [], "ports": [],
-           "gpio": [], "errors": []}
+           "gpio": [], "errors": [],
+           "health": health if signed_in else device_health(status)}
 
     def part(path, default):
         try:
@@ -399,6 +401,24 @@ def read(ip, device_id=1, timeout=3.0, get=None, credentials=None, log_in=None):
     for t in out["transceivers"]:
         t["beltpacks"] = sum(1 for b in out["beltpacks"]
                              if b["online"] and b.get("antenna") == t.get("index"))
+    return out
+
+
+def device_health(live):
+    """A station's temperatures and fans from its live status: [{"sensor", "kind"
+    ("temperature" or "fan"), "value", "limit", "fault"}]."""
+    out = []
+    for t in live.get("temperatureSensors") or []:
+        if isinstance(t, dict):
+            out.append({"sensor": t.get("sensorName") or "Temperature", "kind": "temperature",
+                        "value": t.get("temperatureCentigrade"),
+                        "limit": t.get("overTempThreshold"),
+                        "fault": bool(t.get("overTempDetected"))})
+    for f in live.get("fanStatus") or []:
+        if isinstance(f, dict):
+            out.append({"sensor": "Fan %s" % (f.get("Name") or ""), "kind": "fan",
+                        "value": f.get("RPM"), "percent": f.get("SpeedPercentageOfMax"),
+                        "limit": None, "fault": bool(f.get("FaultDetected"))})
     return out
 
 

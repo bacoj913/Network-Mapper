@@ -1464,6 +1464,20 @@ def device_sections(d, model=None):
                   "; ".join(comms.key_text(k, options=False) for k in r.get("keys") or [])]
                  for r in roles],
                 view=lambda selected: ccmview.roles_widget(info, selected))
+        health = info.get("health") or []
+        if health:
+            section("Health", "Temperatures and fans, as the station reports them",
+                    ["Sensor", "Reading", "Limit", "State"],
+                    [[h["sensor"],
+                      ("%s °C" % h["value"] if h["kind"] == "temperature" else
+                       "%s RPM%s" % (h["value"], " (%s%%)" % h["percent"]
+                                     if h.get("percent") is not None else "")),
+                      "%s °C" % h["limit"] if h.get("limit") else "",
+                      ("Fault", "bad") if h.get("fault") else
+                      ("Near limit", "warn") if h["kind"] == "temperature" and
+                      h.get("limit") and h.get("value") is not None and
+                      h["value"] >= h["limit"] - comms.TEMP_MARGIN else "OK"]
+                     for h in health])
         section("Ports", "The station's 2-wire, 4-wire, station and program ports, and GPIO",
                 ["Port", "Type", "State", "Nulling", "Channels"],
                 [[p.get("label") or "", p.get("type") or "", _online(p.get("online")),
