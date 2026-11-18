@@ -878,3 +878,23 @@ class ArtistControllerTest(unittest.TestCase):
         d = next(d for d in topology.build(raw)["devices"] if mac in d["macs"])
         self.assertEqual((d["name"], d["model"], d["role"]),
                          ("Artist controller (%s)" % ip, "Artist controller", "Intercom"))
+
+    def test_artist_tried_again_after_no_answer(self):
+        import contextlib
+        import socket as socket_
+        from dante_mapper import gear
+        answers = [socket_.timeout(), contextlib.nullcontext()]
+
+        def connect(ip, port):
+            a = answers.pop(0)
+            if isinstance(a, Exception):
+                raise a
+            return a
+        old = gear._connect
+        gear._connect = connect
+        try:
+            self.assertTrue(gear._artist("10.9.0.1"))
+            answers[:] = [ConnectionRefusedError(), contextlib.nullcontext()]
+            self.assertFalse(gear._artist("10.9.0.1"))  # (refused: not tried again)
+        finally:
+            gear._connect = old

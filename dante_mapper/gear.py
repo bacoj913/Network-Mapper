@@ -450,13 +450,18 @@ ARTIST_PORT = 8192
 RIEDEL_OUI = "00:19:7c"
 
 
-def _artist(ip):
-    """Whether `ip` takes a connection on the Artist controller port."""
-    try:
-        with _connect(ip, ARTIST_PORT):
-            return True
-    except OSError:
-        return False
+def _artist(ip, tries=3):
+    """Whether `ip` takes a connection on the Artist controller port. A controller on a slow or
+    busy link can miss one try: tried again when there is no answer (not when refused)."""
+    for _ in range(tries):
+        try:
+            with _connect(ip, ARTIST_PORT):
+                return True
+        except socket.timeout:
+            continue
+        except OSError:
+            return False
+    return False
 
 
 def identify(ip, tries=(), get=None, artist=False):

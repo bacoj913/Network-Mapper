@@ -2197,6 +2197,23 @@ def join_devices(model, pairs=(), auto=False):
                         macs & {m.lower() for m in d.get("macs") or []} and \
                         not any(d in j for j in joins):
                     joins.append((st, d))
+        # A station's own Dante card on the station's switch port (an Arcadia's internal
+        # switch: both behind one port), when that port has one station.
+
+        def port_of(device):
+            a = primary_attachment(device) if device.get("attachments") else {}
+            return (a.get("switch"), str(a.get("if"))) if a.get("switch") else None
+        on_port = {}
+        for st in stations:
+            if port_of(st):
+                on_port.setdefault(port_of(st), []).append(st)
+        for d in devices:
+            if not d.get("dante") or any(d in j for j in joins) or \
+                    (d.get("comms") or {}).get("system") != "ccm":
+                continue
+            here = on_port.get(port_of(d)) if port_of(d) else None
+            if here and len(here) == 1 and here[0] is not d:
+                joins.append((here[0], d))
         # Artist frames: a frame's Dante cards, named by Riedel "...Node-<n>-Bay-<m>...",
         # are one device per node number (the first bay's card kept); its controllers (one,
         # or two with a redundant one) are joined to it when the map has one frame (with

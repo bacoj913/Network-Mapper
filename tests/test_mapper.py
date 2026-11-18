@@ -2023,6 +2023,23 @@ class StationInterfacesTest(unittest.TestCase):
         joined = topology.join_devices(model, auto=True)
         self.assertNotIn(port["id"], {d["id"] for d in joined["devices"]})
 
+    def test_dante_card_on_the_station_port(self):
+        """A station's Clear-Com Dante card behind the same switch port (an Arcadia) is joined
+        to it, though the map has another station elsewhere."""
+        model = {"devices": [
+            {"id": "st", "name": "Station", "kind": "other", "macs": ["02:00:00:00:00:10"],
+             "comms": {"system": "ccm"}, "attachments": [{"switch": "s1", "if": 7}]},
+            {"id": "dn", "name": "CCArcadi-000001", "kind": "dante", "dante": {"x": 1},
+             "macs": ["02:00:00:00:01:01"], "comms": {"system": "ccm", "error": "timed out"},
+             "attachments": [{"switch": "s1", "if": 7}]},
+            {"id": "lq", "name": "Other Station", "kind": "other",
+             "macs": ["02:00:00:00:02:01"], "comms": {"system": "ccm"},
+             "attachments": [{"switch": "s1", "if": 9}]}]}
+        joined = topology.join_devices(model, auto=True)
+        self.assertEqual(sorted(d["id"] for d in joined["devices"]), ["dn", "lq"])
+        self.assertEqual(next(d for d in joined["devices"] if d["id"] == "dn")["name"],
+                         "Station")
+
     def test_failed_read_on_a_station_port_is_a_note(self):
         model = {"devices": [
             {"id": "a", "name": "Station", "kind": "other", "ips": ["10.9.0.10"],
