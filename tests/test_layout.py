@@ -386,6 +386,19 @@ class CardPromptTest(unittest.TestCase):
         late.set_cards(self.cards())
         self.assertEqual(late.value(), "en7")
 
+    def test_enter_scans(self):
+        """Enter presses Scan, also while the card menu has the focus."""
+        from PySide6.QtCore import QEvent, Qt
+        from PySide6.QtGui import QKeyEvent
+        from PySide6.QtWidgets import QApplication, QDialog
+        from dante_mapper.gui.carddialog import CardDialog
+        dialog = CardDialog(None, self.cards(), "en7")
+        dialog.show()
+        dialog.card.setFocus()
+        QApplication.sendEvent(dialog.card, QKeyEvent(QEvent.KeyPress, Qt.Key_Return,
+                                                      Qt.NoModifier))
+        self.assertEqual((dialog.result(), dialog.value()), (QDialog.Accepted, "en7"))
+
     def test_no_scan_until_chosen(self):
         from PySide6.QtCore import QSettings
         from dante_mapper.gui import window

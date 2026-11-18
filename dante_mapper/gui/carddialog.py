@@ -1,5 +1,6 @@
 """The network card prompt shown when the app opens: nothing is scanned until a card is chosen."""
 
+from PySide6.QtCore import QEvent, Qt
 from PySide6.QtWidgets import (QComboBox, QDialog, QFormLayout, QHBoxLayout, QLabel,
                                QPushButton, QVBoxLayout)
 
@@ -27,6 +28,8 @@ class CardDialog(QDialog):
         self.card.setMinimumWidth(320)
         # A choice made here is kept when the cards are listed again.
         self.card.activated.connect(lambda _: setattr(self, "chosen", self.value()))
+        # Enter scans, also while the menu has the focus (on a Mac it takes the key itself).
+        self.card.installEventFilter(self)
         form.addRow("Network Card", self.card)
         box.addLayout(form)
         self.note = QLabel("The app does not scan until a card is chosen.")
@@ -58,6 +61,22 @@ class CardDialog(QDialog):
         if index < 0:  # chosen by its address rather than its name
             index = next((n + 2 for n, c in enumerate(cards) if c.ip == current), 0)
         self.card.setCurrentIndex(index)
+
+    def eventFilter(self, watched, event):
+        if watched is self.card and event.type() == QEvent.KeyPress and \
+                event.key() in (Qt.Key_Return, Qt.Key_Enter) and \
+                not self.card.view().isVisible():
+            self.chosen = self.value()
+            self.accept()
+            return True
+        return super().eventFilter(watched, event)
+
+    def keyPressEvent(self, event):
+        """Enter: Scan; Esc: Not Now."""
+        if event.key() in (Qt.Key_Return, Qt.Key_Enter):
+            self.accept()
+            return
+        super().keyPressEvent(event)
 
     def value(self):
         """The chosen card: "" (every card), topology.WIRED or a card's name."""
