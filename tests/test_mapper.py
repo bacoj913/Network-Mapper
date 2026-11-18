@@ -1768,6 +1768,19 @@ class OfflineTest(unittest.TestCase):
         self.assertEqual(self.offline.summary(self.offline.compare(self.live, self.live)),
                          ["The network matches the design."])
 
+    def test_live_network_as_design(self):
+        """Save as Offline Design: the live map, whole, marked as a design taken from the
+        network at its scan time; the live map is not changed. Back online, it matches."""
+        design = self.offline.as_design(self.live, now=2000.0)
+        self.assertTrue(design["offline"])
+        self.assertEqual((design["design_from"], design["generated"]),
+                         (self.live.get("generated"), 2000.0))
+        self.assertNotIn("offline", self.live)
+        self.assertEqual([d["name"] for d in design["devices"]],
+                         [d["name"] for d in self.live["devices"]])
+        self.assertEqual(len(design["switches"]), len(self.live["switches"]))
+        self.assertEqual(self.offline.compare(design, self.live)["routing"], [])
+
     def test_empty_design(self):
         """An empty design takes devices and lays out without problems."""
         design = self.offline.empty_design()

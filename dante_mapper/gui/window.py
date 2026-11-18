@@ -966,6 +966,9 @@ class MainWindow(QMainWindow):
         self.act_save.setText("Save Map")
         self.act_save_as = a("Save Map As…", lambda: self.save_map(ask=True),
                              QKeySequence.SaveAs)
+        self.act_save_design = a("Save as Offline Design…", self.save_design)
+        self.act_save_design.setToolTip("Save the network as it is now as an offline design: "
+                                        "open it later to change it with no network")
         self.act_find_next = a("Find Next", lambda: self._find_again(1), QKeySequence.FindNext)
         self.act_find_prev = a("Find Previous", lambda: self._find_again(-1),
                                QKeySequence.FindPrevious)
@@ -1012,6 +1015,7 @@ class MainWindow(QMainWindow):
         m.addAction(self.act_close)
         m.addAction(self.act_save)
         m.addAction(self.act_save_as)
+        m.addAction(self.act_save_design)
         m.addSeparator()
         m.addAction(self.act_save_routing)
         m.addAction(self.act_load_routing)
@@ -4887,6 +4891,25 @@ class MainWindow(QMainWindow):
                 json.dump(self.model, f, indent=1)
             self.saved_path = path
             self._add_recent(path)
+
+    def save_design(self, path=None):
+        """File → Save as Offline Design: the network as it is now, saved as a design (opened
+        later, it is edited offline). Returns the path saved to, or None."""
+        if not self.model:
+            return None
+        if path is None:
+            name = "network-design-%s.json" % time.strftime(
+                "%Y-%m-%d-%H%M", time.localtime(self.model.get("generated") or time.time()))
+            path, _ = QFileDialog.getSaveFileName(self, "Save as Offline Design", name,
+                                                  "Network maps (*.json)")
+        if not path:
+            return None
+        with open(path, "w") as f:
+            json.dump(offline.as_design(self.model), f, indent=1)
+        self._add_recent(path)
+        self.log_page.add([eventlog.entry("info", "Offline", "Saved as an offline design: %s"
+                                          % os.path.basename(path))])
+        return path
 
     # --- workspaces (the Workspace menu) -----------------------------------------------------
 

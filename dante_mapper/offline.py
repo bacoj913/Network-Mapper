@@ -25,6 +25,19 @@ def empty_design():
     return model
 
 
+def as_design(model, now=None):
+    """The live network as an offline design: everything on the map (devices, their routing,
+    the switches' settings, the intercom readings), marked as a design taken from the network
+    at its scan time, to open and edit with no network."""
+    import copy
+    design = copy.deepcopy(model)
+    design.pop("partial", None)
+    design["offline"] = True
+    design["design_from"] = model.get("generated")
+    design["generated"] = now if now is not None else time.time()
+    return design
+
+
 def _virtual_mac(name):
     """A locally administered MAC (02:…) derived from the name, so that labels and groups (which
     are stored by MAC) also work for a virtual device."""
