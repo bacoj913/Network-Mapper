@@ -2158,6 +2158,36 @@ def _mac_number(device):
     return _mac_value(macs[0]) if len(macs) == 1 else None
 
 
+RTS_OUIS = ("00:1c:44", "00:0b:7c")  # (Bosch, Telex: RTS ODIN, OMS, keypanels)
+
+
+def _mac_int(mac):
+    try:
+        return int(str(mac).lower().replace(":", "").replace("-", ""), 16)
+    except ValueError:
+        return None
+
+
+def _rts_part(device, dante):
+    """Whether a device known only by its MAC is another port of the RTS Dante device on its
+    switch port: an RTS (Bosch, Telex) MAC, or the Dante MAC with the locally administered
+    bit set (02:1c:44:...) and close to it."""
+    macs = [str(m).lower() for m in device.get("macs") or []]
+    if len(macs) != 1 or device.get("ips") or device.get("host") or device.get("dante") or \
+            device.get("comms"):
+        return False
+    mac = macs[0]
+    if mac.startswith(RTS_OUIS):
+        return True
+    first = _mac_int(mac)
+    if first is None or not (first >> 40) & 0x02:
+        return False
+    plain = first & ~(0x02 << 40)
+    theirs = [_mac_int(m) for m in (str(x).lower() for x in dante.get("macs") or [])
+              if m.startswith(RTS_OUIS)]
+    return any(m is not None and abs(m - plain) <= SAME_UNIT_MACS * 2 for m in theirs)
+
+
 def join_devices(model, pairs=(), auto=False):
     """The map with devices that are one device shown as one: two network ports of one unit
     (an intercom station's management port and its Dante port). `pairs`: [(MAC, MAC)] the user
@@ -2213,6 +2243,18 @@ def join_devices(model, pairs=(), auto=False):
                 continue
             here = on_port.get(port_of(d)) if port_of(d) else None
             if here and len(here) == 1 and here[0] is not d:
+                joins.append((here[0], d))
+        # An RTS unit's other ports (ODIN, OMS, keypanels): MAC-only devices on the same
+        # switch port as one RTS Dante device.
+        rts = {}
+        for d in devices:
+            if d.get("dante") and port_of(d) and any(
+                    str(m).lower().startswith(RTS_OUIS) for m in d.get("macs") or []):
+                rts.setdefault(port_of(d), []).append(d)
+        for d in devices:
+            here = rts.get(port_of(d)) if port_of(d) else None
+            if here and len(here) == 1 and not any(d in j for j in joins) and \
+                    _rts_part(d, here[0]):
                 joins.append((here[0], d))
         # Artist frames: a frame's Dante cards, named by Riedel "...Node-<n>-Bay-<m>...",
         # are one device per node number (the first bay's card kept); its controllers (one,

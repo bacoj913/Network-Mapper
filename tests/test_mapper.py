@@ -2040,6 +2040,21 @@ class StationInterfacesTest(unittest.TestCase):
         self.assertEqual(next(d for d in joined["devices"] if d["id"] == "dn")["name"],
                          "Station")
 
+    def test_rts_unit_ports(self):
+        """An RTS unit's MAC-only ports on its switch port (an RTS MAC, and its Dante MAC with
+        the local bit set) are joined to its Dante device; another maker's MAC is not."""
+        def dev(i, mac, **kw):
+            return dict({"id": i, "name": mac, "kind": "other", "macs": [mac],
+                         "attachments": [{"switch": "s1", "if": 8}]}, **kw)
+        model = {"devices": [
+            dev("odin", "00:1c:44:00:00:16", name="ODIN", kind="dante", dante={"x": 1},
+                ips=["10.9.0.20"]),
+            dev("local", "02:1c:44:00:00:12"),
+            dev("telex", "00:0b:7c:00:00:01"),
+            dev("other", "02:00:00:00:00:99")]}
+        joined = topology.join_devices(model, auto=True)
+        self.assertEqual(sorted(d["id"] for d in joined["devices"]), ["odin", "other"])
+
     def test_failed_read_on_a_station_port_is_a_note(self):
         model = {"devices": [
             {"id": "a", "name": "Station", "kind": "other", "ips": ["10.9.0.10"],
