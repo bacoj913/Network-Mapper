@@ -52,6 +52,10 @@ UNREADABLE = {
 
 DANTE_INTERFACE = ("This is the station's Dante interface: its CCM page is on the station's "
                    "management port, at another address, and is read there.")
+OTHER_INTERFACE = ("This is %s's %s port: its CCM page is on the station's management port, "
+                   "at another address, and is read there.")
+PORT_NAMES = {"aes67": "AES67", "danteprim": "Dante primary", "dantesec": "Dante secondary",
+              "dante": "Dante", "ivc": "IVC"}
 
 
 def _text(device):
@@ -246,6 +250,15 @@ def attach(model, raw, issue):
         for ip in h.get("ips") or []:
             hosts[ip] = h
     by_ip = {ip: d for d in model["devices"] for ip in d.get("ips") or []}
+    # The ports read stations report as their own, other than their management port (an
+    # Arcadia's AES67 and Dante ports): {MAC: (station's address, port name)}.
+    own_ports = {}
+    for key, r in results.items():
+        if r.get("system") == "ccm" and not r.get("error"):
+            for i in r.get("interfaces") or []:
+                if i.get("mac") and i.get("name") != "admin" and \
+                        i.get("ip") != key.partition(":")[0]:
+                    own_ports[i["mac"].lower()] = (key.partition(":")[0], i.get("name"))
     entries = []
     for d in model["devices"]:
         ip = (d.get("ips") or [None])[0]
@@ -285,6 +298,15 @@ def attach(model, raw, issue):
             # is on the station's management port, at another address. Not a problem.
             info.pop("error")
             info["note"] = DANTE_INTERFACE
+        elif system == "ccm" and info.get("error") and any(
+                m.lower() in own_ports for m in d.get("macs") or []):
+            # Another port of a station read at its management address: not a problem.
+            station, port = next(own_ports[m.lower()] for m in d["macs"]
+                                 if m.lower() in own_ports)
+            info.pop("error")
+            owner = by_ip.get(station)
+            info["note"] = DANTE_INTERFACE if "dante" in str(port) else OTHER_INTERFACE % (
+                owner["name"] if owner else station, PORT_NAMES.get(port, port))
         d["comms"] = info
         entries.append({"device": d["id"], "ip": ip, "name": d["name"], "system": system,
                         "title": NAMES.get(system, system)})

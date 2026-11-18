@@ -941,7 +941,7 @@ def _try_bug_report(app, win, report):
 
 def _try_remembered_name(app, win, report):
     """A device found later without a name (only in a switch's MAC table) keeps the name it
-    had in an earlier scan."""
+    had in an earlier scan (Settings → Errors & Log → Unnamed Devices on); off, it does not."""
     problems = []
     named = next((d for d in win.raw_model["devices"] if d["kind"] == "other" and d["macs"]
                   and not topology.unresolved(d)), None)
@@ -953,7 +953,13 @@ def _try_remembered_name(app, win, report):
         if d["id"] == named["id"]:
             d.update(name="%s device" % (d.get("manufacturer") or "Microchip Technology"),
                      manufacturer=d.get("manufacturer") or "Microchip Technology", ips=[])
+    off = next(d for d in win._remembered(later)["devices"] if d["id"] == named["id"])
+    if off.get("remembered_name"):
+        problems.append("remembered name: used with Unnamed Devices off")
+    was = win.prefs.get("earlier_names")
+    win.prefs["earlier_names"] = True
     again = next(d for d in win._remembered(later)["devices"] if d["id"] == named["id"])
+    win.prefs["earlier_names"] = was
     report["remembered_name"] = [named["name"], again["name"]]
     if again["name"] != named["name"] or not again.get("remembered_name"):
         problems.append("remembered name: %s came back as %s" % (named["name"], again["name"]))

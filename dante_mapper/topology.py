@@ -2178,7 +2178,9 @@ def join_devices(model, pairs=(), auto=False):
         from . import comms
         dante_ports = [d for d in devices
                        if (d.get("comms") or {}).get("note") == comms.DANTE_INTERFACE]
+        # (Read at this address: not a station's other port, nor a read that failed.)
         stations = [d for d in devices if (d.get("comms") or {}).get("system") == "ccm"
+                    and not d["comms"].get("error") and not d["comms"].get("note")
                     and not d.get("dante") and d not in dante_ports]
         if len(dante_ports) == 1 and len(stations) == 1 and not any(
                 set(j) & {dante_ports[0]["id"], stations[0]["id"]}
@@ -2190,7 +2192,8 @@ def join_devices(model, pairs=(), auto=False):
             macs = {i["mac"] for i in (st.get("comms") or {}).get("interfaces") or []
                     if i.get("mac")}
             for d in devices:
-                if d is not st and not d.get("comms") and \
+                c = d.get("comms") or {}
+                if d is not st and (not c or c.get("note") or c.get("error")) and \
                         macs & {m.lower() for m in d.get("macs") or []} and \
                         not any(d in j for j in joins):
                     joins.append((st, d))

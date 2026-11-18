@@ -12,7 +12,7 @@ import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from dante_mapper import arc, demo, eventlog, mdns, ptp, routes, snmp, topology, unica  # noqa: E402
+from dante_mapper import arc, comms, demo, eventlog, mdns, ptp, routes, snmp, topology, unica  # noqa: E402
 
 
 # --- mDNS ------------------------------------------------------------------------------
@@ -2005,6 +2005,41 @@ class StationInterfacesTest(unittest.TestCase):
         self.assertNotIn(port["id"], ids)
         kept = next(d for d in joined["devices"] if port["macs"][0] in d["macs"])
         self.assertEqual(kept["name"], "ARCADIA")
+
+    def test_join_with_failed_read_and_two_stations(self):
+        """The AES67 port answered no CCM (a failed read) and the map has another station:
+        it is still joined by its MAC, and its failed read is a note, not an issue."""
+        model = topology.build(demo.raw_for("comms"))
+        station = next(d for d in model["devices"] if d["name"] == "ARCADIA")
+        port = next(d for d in model["devices"] if d["kind"] == "other" and d.get("macs")
+                    and not d.get("comms"))
+        port["host"] = "Station-AES67.local"
+        port["comms"] = {"system": "ccm", "error": "timed out"}
+        other = next(d for d in model["devices"] if d is not station and d is not port
+                     and not d.get("dante"))
+        other["comms"] = {"system": "ccm"}  # (a second station, read)
+        station["comms"] = dict(station["comms"], interfaces=[
+            {"name": "aes67", "mac": port["macs"][0], "ip": None}])
+        joined = topology.join_devices(model, auto=True)
+        self.assertNotIn(port["id"], {d["id"] for d in joined["devices"]})
+
+    def test_failed_read_on_a_station_port_is_a_note(self):
+        model = {"devices": [
+            {"id": "a", "name": "Station", "kind": "other", "ips": ["10.9.0.10"],
+             "macs": ["02:00:00:00:00:10"]},
+            {"id": "b", "name": "Station-AES67", "kind": "other", "ips": ["10.9.1.10"],
+             "macs": ["02:00:00:00:00:11"]}]}
+        raw = {"comms": {
+            "10.9.0.10": {"system": "ccm", "interfaces": [
+                {"name": "admin", "mac": "02:00:00:00:00:10", "ip": "10.9.0.10"},
+                {"name": "aes67", "mac": "02:00:00:00:00:11", "ip": "10.9.1.10"}]},
+            "10.9.1.10": {"system": "ccm", "error": "timed out"}}}
+        issues = []
+        comms.attach(model, raw, lambda *a, **k: issues.append(a))
+        port = model["devices"][1]["comms"]
+        self.assertNotIn("error", port)
+        self.assertIn("Station's AES67 port", port["note"])
+        self.assertFalse([i for i in issues if "not read" in i[1]])
 
 
 class ArtistNodesTest(unittest.TestCase):

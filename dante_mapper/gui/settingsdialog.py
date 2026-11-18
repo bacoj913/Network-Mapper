@@ -49,7 +49,7 @@ PREFS = {
     "keep_log": False, "log_limit": 1000,
     "show_notes": True,
     "beta": False, "beta_routing": False, "beta_device": False, "beta_bridge": False,
-    "join_stations": False,
+    "join_stations": False, "earlier_names": False,
     "check_updates": True, "beta_updates": False,
     "confirm_changes": False,
     "dark": True,
@@ -717,7 +717,13 @@ class SettingsDialog(QDialog):
         self.keep_log = QCheckBox("Keep Log and Errors after quitting")
         self.keep_log.setToolTip("Off: each session starts with an empty Log")
         self.keep_log.setChecked(bool(self.prefs["keep_log"]))
+        self.earlier_names = QCheckBox("Name unnamed devices as in earlier scans")
+        self.earlier_names.setToolTip(
+            "A device that does not answer for its name (known only by its MAC) gets the name "
+            "it had in an earlier scan. Off: each scan shows only the names it finds")
+        self.earlier_names.setChecked(bool(self.prefs["earlier_names"]))
         form.addRow("Offline Devices", self.track_offline)
+        form.addRow("Unnamed Devices", self.earlier_names)
         form.addRow("Errors List", self.show_notes)
         form.addRow("Log Length", self.log_limit)
         form.addRow("Between Sessions", self.keep_log)
@@ -958,6 +964,7 @@ class SettingsDialog(QDialog):
             self.track_offline.setChecked(d["track_offline"])
             self.keep_log.setChecked(d["keep_log"])
             self.show_notes.setChecked(d["show_notes"])
+            self.earlier_names.setChecked(d["earlier_names"])
             self.log_limit.setValue(d["log_limit"])
         elif page == "Workspace":
             set_combo(self.workspace, "Default")
@@ -1028,6 +1035,7 @@ class SettingsDialog(QDialog):
             "beta_routing": self.beta_routing.isChecked(),
             "beta_device": self.beta_device.isChecked(),
             "join_stations": self.join_stations.isChecked(),
+            "earlier_names": self.earlier_names.isChecked(),
             "check_updates": self.check_updates.isChecked(),
             "beta_updates": self.beta_updates.isChecked(),
             "beta_bridge": self.beta_bridge.isChecked(),

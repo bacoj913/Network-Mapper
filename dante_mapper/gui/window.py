@@ -3297,7 +3297,8 @@ class MainWindow(QMainWindow):
     def _remembered(self, model):
         """The model with each device found without a name ("Microchip Technology device":
         known only from a switch's MAC table, or not answering for its name) named as in an
-        earlier scan, by its MAC (remembered_name: True). The names found are remembered."""
+        earlier scan, by its MAC (remembered_name: True), when Settings → Errors & Log →
+        Unnamed Devices is on. The names found are always remembered."""
         try:
             known = json.loads(self.settings.value("known_names") or "{}")
         except (TypeError, ValueError):
@@ -3309,7 +3310,8 @@ class MainWindow(QMainWindow):
             if d.get("kind") == "self" or not macs:
                 devices.append(d)
             elif topology.unresolved(d):
-                name = next((known[m] for m in macs if m in known), None)
+                name = next((known[m] for m in macs if m in known), None) \
+                    if self.prefs.get("earlier_names") else None
                 devices.append(dict(d, name=name, remembered_name=True) if name else d)
             else:
                 for mac in macs:
@@ -4657,7 +4659,7 @@ class MainWindow(QMainWindow):
                     "track_offline", "keep_log", "log_limit", "show_notes", "beta",
                     "beta_routing", "beta_device",
                     "beta_bridge", "confirm_changes", "round_corners", "vlan_labels",
-                    "port_tags"):
+                    "port_tags", "join_stations", "earlier_names"):
             self.settings.setValue("pref_" + key, p[key])
         app = QApplication.instance()
         L.set_card_width(p["card_width"])
@@ -4682,6 +4684,9 @@ class MainWindow(QMainWindow):
         self.act_cable.setVisible(bool(p["beta"]))
         if self.model and old.get("beta") != p["beta"]:
             self._apply_overlays()  # cable lengths appear and disappear with Beta
+        if self.raw_model and any(old.get(k) != p.get(k) for k in (
+                "beta", "join_stations", "earlier_names")):
+            self.set_model(self.raw_model)  # (stations joined, names from earlier scans)
         if self.bridge_window is not None:
             if not self.beta_on("bridge"):
                 self.bridge_window.close()
