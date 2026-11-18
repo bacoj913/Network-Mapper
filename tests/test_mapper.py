@@ -1986,3 +1986,22 @@ class ArtistFrameTest(unittest.TestCase):
         second["manufacturer"] = "Riedel"
         apart = topology.join_devices(model, auto=True)
         self.assertTrue({c["id"] for c in others[:2]} <= {d["id"] for d in apart["devices"]})
+
+
+class StationInterfacesTest(unittest.TestCase):
+    """A device with a MAC a Clear-Com station reports for one of its own interfaces (an
+    Arcadia's AES67 port, named by its own mDNS name) is joined to the station."""
+
+    def test_join_by_interface(self):
+        model = topology.build(demo.raw_for("comms"))
+        station = next(d for d in model["devices"] if d["name"] == "ARCADIA")
+        port = next(d for d in model["devices"] if d["kind"] == "other" and d.get("macs")
+                    and not d.get("comms"))
+        port["host"] = "Station-AES67.local"  # (named: the MAC-block rule skips it)
+        station["comms"] = dict(station["comms"], interfaces=[
+            {"name": "aes67", "mac": port["macs"][0], "ip": None}])
+        joined = topology.join_devices(model, auto=True)
+        ids = {d["id"] for d in joined["devices"]}
+        self.assertNotIn(port["id"], ids)
+        kept = next(d for d in joined["devices"] if port["macs"][0] in d["macs"])
+        self.assertEqual(kept["name"], "ARCADIA")

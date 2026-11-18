@@ -2184,6 +2184,16 @@ def join_devices(model, pairs=(), auto=False):
                 set(j) & {dante_ports[0]["id"], stations[0]["id"]}
                 for j in [(x["id"], y["id"]) for x, y in joins]):
             joins.append((dante_ports[0], stations[0]))
+        # A station's other ports by the MACs it reports for its own interfaces (an
+        # Arcadia's AES67 port, named by its own mDNS name).
+        for st in stations + dante_ports:
+            macs = {i["mac"] for i in (st.get("comms") or {}).get("interfaces") or []
+                    if i.get("mac")}
+            for d in devices:
+                if d is not st and not d.get("comms") and \
+                        macs & {m.lower() for m in d.get("macs") or []} and \
+                        not any(d in j for j in joins):
+                    joins.append((st, d))
         # An Artist frame: its controllers (one, or two with a redundant one) and its Dante
         # card, when the map has exactly one Riedel Dante device (else which frame each
         # controller is in is not known).

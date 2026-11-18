@@ -308,6 +308,7 @@ def read(ip, device_id=1, timeout=3.0, get=None, credentials=None, log_in=None):
                 raise
         device = device if isinstance(device, dict) else {}
         health = device_health(device.get("device_liveStatus") or {})
+        cards = station_interfaces(device)
         status = {"label": device.get("device_label") or device.get("label"),
                   "version": device.get("versionSW") or device.get("device_versionSW"),
                   "state": (device.get("device_liveStatus") or {}).get("state"),
@@ -320,7 +321,8 @@ def read(ip, device_id=1, timeout=3.0, get=None, credentials=None, log_in=None):
            "state": status.get("state"), "uptime": status.get("uptime"), "beltpacks": [],
            "transceivers": [], "stations": [], "roles": [], "channels": [], "ports": [],
            "gpio": [], "errors": [],
-           "health": health if signed_in else device_health(status)}
+           "health": health if signed_in else device_health(status),
+           "interfaces": cards if signed_in else []}
 
     def part(path, default):
         try:
@@ -401,6 +403,26 @@ def read(ip, device_id=1, timeout=3.0, get=None, credentials=None, log_in=None):
     for t in out["transceivers"]:
         t["beltpacks"] = sum(1 for b in out["beltpacks"]
                              if b["online"] and b.get("antenna") == t.get("index"))
+    return out
+
+
+def station_interfaces(device):
+    """A station's own network interfaces as it reports them: [{"name" (admin, aes67,
+    danteprim, ...), "mac", "ip"}], the live addresses first. Its other ports on the map (an
+    Arcadia's AES67 port) are joined to it by these MACs."""
+    out, seen = [], set()
+    live = (device.get("device_liveStatus") or {}).get("network") or []
+    configured = (device.get("device_settings") or {}).get("network") or []
+    for n in list(live) + (configured if isinstance(configured, list) else []):
+        if not isinstance(n, dict):
+            continue
+        mac = str(n.get("mac") or "").lower()
+        if not mac or mac == "00:00:00:00:00:00" or (n.get("interface"), mac) in seen:
+            continue
+        seen.add((n.get("interface"), mac))
+        ip = n.get("ip") or n.get("staticIP")
+        out.append({"name": n.get("interface"), "mac": mac,
+                    "ip": ip if ip and ip != "255.255.255.255" else None})
     return out
 
 
