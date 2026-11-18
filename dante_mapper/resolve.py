@@ -12,15 +12,16 @@ the network now (online) and the base.
 A design with no base (an older file, a new design) has every difference as a conflict.
 
 Push: offline → online (sent to the network). Pull: online → offline (written into the design).
-Only routing and Dante device settings can be pushed; switch and intercom settings can be
-pulled (their control is not in the app yet).
+Routing, Dante device settings and Clear-Com intercom settings (roles, keys, port channels:
+intercomedit.py) can be pushed; switch settings can only be pulled (their control is not in the
+app yet).
 
 Pages: Devices (each offline device and the online device it is, by name, else MAC, else the
 user's choice), Routing, Device Settings, Switch Settings, Intercom Settings."""
 
 import copy
 
-from . import routes, topology
+from . import intercomedit, routes, topology
 
 PAGES = ("Devices", "Routing", "Device Settings", "Switch Settings", "Intercom Settings")
 
@@ -126,8 +127,11 @@ def switch_settings(sw):
 
 
 def intercom_settings(d):
-    """{label: (text, value)}: an intercom device's settings (pulled only)."""
+    """{label: (text, value)}: an intercom device's settings (Clear-Com's as intercomedit
+    names them)."""
     c = d.get("comms") or {}
+    if c.get("system") == "ccm":
+        return {label: (text, text) for label, (_, text, _) in intercomedit.values(c).items()}
     out = {}
     for bp in c.get("beltpacks") or []:
         if isinstance(bp, dict) and bp.get("label"):
@@ -290,8 +294,10 @@ def compare(design, live, chosen=None):
             for label in sorted(set(ia) | set(ib)):
                 pages["Intercom Settings"].append(_row(
                     "Intercom Settings", group, label, (ia.get(label) or (None,))[0],
-                    (ib.get(label) or (None,))[0], old.get(label), has_base, can_push=False,
-                    offline_device=off, online_device=on))
+                    (ib.get(label) or (None,))[0], old.get(label), has_base,
+                    can_push=bool(ia.get(label)) and intercomedit.writable(
+                        on.get("comms"), label)[0],
+                    offline_device=off, online_device=on, ip=(on.get("ips") or [None])[0]))
     # Switches, by MAC (else address, else name).
     sa = {_switch_key(s): s for s in (design or {}).get("switches") or []}
     sb = {_switch_key(s): s for s in (live or {}).get("switches") or []}
@@ -374,9 +380,11 @@ def state(rows):
 # --- applying -----------------------------------------------------------------------------------
 def plan(pages, live):
     """What the choices do: {"push_routes": [(rx id, rx channel, tx id, tx channel, on)],
-    "push_settings": [(ip, device name, label, method, args)], "pull": [row], "devices":
-    [devices row]} (each pull and device row applied by pull())."""
-    out = {"push_routes": [], "push_settings": [], "pull": [], "devices": []}
+    "push_settings": [(ip, device name, label, method, args)], "push_intercom": [(ip, device
+    name, label, value, the device's reading)], "pull": [row], "devices": [devices row]} (each
+    pull and device row applied by pull())."""
+    out = {"push_routes": [], "push_settings": [], "push_intercom": [], "pull": [],
+           "devices": []}
     by_name = {routes.dante_name(d).lower(): d for d in (live or {}).get("devices") or []}
     for page, rows in pages.items():
         for r in rows:
@@ -399,6 +407,9 @@ def plan(pages, live):
                                                    True))
                 else:
                     out["push_routes"].append((rx["id"], r["label"], None, None, False))
+            elif page == "Intercom Settings" and r.get("can_push") and r.get("ip"):
+                out["push_intercom"].append((r["ip"], r["group"], r["label"], r["offline"],
+                                             r["online_device"].get("comms") or {}))
             elif page == "Device Settings" and r.get("can_push") and r.get("push"):
                 method, args = r["push"]
                 out["push_settings"].append((r["ip"], r["group"], r["label"], method, args))

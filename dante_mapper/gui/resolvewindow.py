@@ -10,7 +10,10 @@ three-way merge (resolve.py), page by page, with Push or Pull chosen for each di
     Intercom Settings  conflict; violet: a choice that differs from Merge)
 
 Stay Offline closes it (Esc too); Go Online… confirms what will be pushed and pulled, then
-accepts. Its size and position are kept between uses."""
+accepts. Its size and position are kept between uses.
+
+With `edits` it reviews intercom changes made in the Config tab instead: Changed and Online,
+Send | Keep for each change, Keep Editing and Send…"""
 
 from PySide6.QtCore import QSettings, Qt
 from PySide6.QtGui import QBrush, QColor, QFont, QPainter, QPen
@@ -30,6 +33,13 @@ UNCHANGED = {"Devices": "Show matched devices", "Routing": "Show unchanged route
              "Switch Settings": "Show unchanged settings",
              "Intercom Settings": "Show unchanged settings"}
 FIRST = {"Routing": "Channel"}
+# The window's words: going online, or reviewing the Config tab's intercom changes.
+WORDS = {False: {"title": "Offline and Online: %s%s", "offline": "Offline", "push": "Push",
+                 "pull": "Pull", "push_all": "Push All", "pull_all": "Pull All",
+                 "stay": "Stay Offline", "go": "Go Online…"},
+         True: {"title": "Intercom Changes%s%s", "offline": "Changed", "push": "Send",
+                "pull": "Keep", "push_all": "Send All", "pull_all": "Keep All",
+                "stay": "Keep Editing", "go": "Send…"}}
 
 
 def _brush(color, alpha):
@@ -68,7 +78,7 @@ def _choice_buttons(names, chosen, on_choose, conflict=False, override=False, en
                c["faint"].name()))
         if enabled is not None and not enabled.get(key, True):
             b.setEnabled(False)
-            b.setToolTip("Switch and intercom settings cannot be pushed yet")
+            b.setToolTip("This setting cannot be changed from here")
         elif conflict and not chosen:
             b.setToolTip("Changed on both sides: choose Push or Pull")
         elif override and key == chosen:
@@ -131,14 +141,18 @@ class ResolveWindow(QDialog):
     """The Offline and Online window. After exec(): `todo` (resolve.plan) when accepted, and
     `pages`, `chosen` (the device matches)."""
 
-    def __init__(self, design, live, name="The design", scanned="", parent=None):
+    def __init__(self, design, live, name="The design", scanned="", parent=None, edits=False):
         super().__init__(parent)
         self.design, self.live = design, live
+        self.edits = edits
+        self.name = name
+        self.words = w = WORDS[bool(edits)]
         self.chosen = {}
         self.todo = None
         self.show_unchanged = False
-        self.setWindowTitle("Offline and Online: %s%s" % (
-            name, ", scanned %s" % scanned if scanned else ""))
+        self.setWindowTitle(w["title"] % (
+            (": " + name if edits and name else name if not edits else ""),
+            ", scanned %s" % scanned if scanned else ""))
         self.setMinimumSize(860, 420)
         self.setSizeGripEnabled(True)
         self.setWindowFlags(self.windowFlags() | Qt.WindowMaximizeButtonHint |
@@ -155,8 +169,8 @@ class ResolveWindow(QDialog):
         al.setContentsMargins(0, 0, 0, 0)
         al.setSpacing(0)
         self.all_group = QButtonGroup(self)
-        for i, (key, text) in enumerate((("merge", "Merge All"), ("push", "Push All"),
-                                         ("pull", "Pull All"))):
+        for i, (key, text) in enumerate((("merge", "Merge All"), ("push", w["push_all"]),
+                                         ("pull", w["pull_all"]))):
             b = QToolButton()
             b.setText(text)
             b.setCheckable(True)
@@ -166,6 +180,11 @@ class ResolveWindow(QDialog):
             b.clicked.connect(lambda _=False, k=key: self._all(k))
             self.all_group.addButton(b, i)
             al.addWidget(b)
+            if edits and key == "merge":
+                b.hide()  # (every change is the user's: nothing to merge)
+                b.setObjectName("first")
+        if edits:
+            self.all_group.button(1).setObjectName("first")
         keep = self.all_box.sizePolicy()
         keep.setRetainSizeWhenHidden(True)  # (every page's title line the same height)
         self.all_box.setSizePolicy(keep)
@@ -194,11 +213,12 @@ class ResolveWindow(QDialog):
         self.unchanged.toggled.connect(self._toggle_unchanged)
         bottom.addWidget(self.unchanged)
         bottom.addStretch(1)
-        stay = QPushButton("Stay Offline")
-        stay.setToolTip("Close, and keep working on the design offline (Esc)")
+        stay = QPushButton(w["stay"])
+        stay.setToolTip("Close, and keep editing (Esc)" if edits else
+                        "Close, and keep working on the design offline (Esc)")
         stay.clicked.connect(self.reject)
         bottom.addWidget(stay)
-        self.go = QPushButton("Go Online…")
+        self.go = QPushButton(w["go"])
         self.go.setDefault(True)
         self.go.clicked.connect(self._go_online)
         bottom.addWidget(self.go)
@@ -247,6 +267,8 @@ class ResolveWindow(QDialog):
         self.list.blockSignals(True)
         self.list.clear()
         for page in resolve.PAGES:
+            if self.edits and page != "Intercom Settings":
+                continue
             rows = [r for r in self.pages[page] if r["change"]]
             if not rows and not self.show_unchanged and page != current:
                 continue
@@ -254,8 +276,12 @@ class ResolveWindow(QDialog):
             text = "%d" % len(rows)
             if conflicts:
                 text = "%d conflict%s · %s" % (conflicts, "" if conflicts == 1 else "s", text)
-            item = QListWidgetItem("%s  (%s)" % (page, text))
+            item = QListWidgetItem("%s  (%s)" % (self.name if self.edits else page, text))
             item.setData(Qt.UserRole, page)
+            self.list.addItem(item)
+        if not self.list.count() and self.edits:
+            item = QListWidgetItem("%s  (0)" % self.name)
+            item.setData(Qt.UserRole, "Intercom Settings")
             self.list.addItem(item)
         if not self.list.count():  # (nothing changed: the Devices page, to check the matches)
             item = QListWidgetItem("Devices  (0)")
@@ -273,10 +299,11 @@ class ResolveWindow(QDialog):
             parts.append('<span style="color:%s">%d conflict%s</span>'
                          % (ORANGE, conflicts, "" if conflicts == 1 else "s"))
         parts.append("%d change%s" % (changes, "" if changes == 1 else "s") if changes
-                     else "Matches the network")
+                     else "No changes" if self.edits else "Matches the network")
         self.status.setText(" · ".join(parts))
         self.go.setEnabled(not conflicts)
         self.go.setToolTip("Choose Push or Pull for each conflict first" if conflicts else
+                           "Review what will be sent, then send it" if self.edits else
                            "Review what will be pushed and pulled, then go online")
 
     def _page(self):
@@ -285,7 +312,7 @@ class ResolveWindow(QDialog):
 
     def _show_page(self, _row=None):
         page = self._page()
-        self.title.setText("<b>%s</b>" % page)
+        self.title.setText("<b>%s</b>" % (self.name if self.edits else page))
         self.all_box.setVisible(page != "Devices")
         self.unchanged.setText(UNCHANGED.get(page, "Show unchanged settings"))
         while self.stack.count():
@@ -409,7 +436,7 @@ class ResolveWindow(QDialog):
         split.setHandleWidth(1)
         split.setStyleSheet("QSplitter::handle { background: %s; }"
                             % theme.colors(theme.is_dark())["border"].name())
-        left = self._pane(lines, "Offline", first, "offline")
+        left = self._pane(lines, self.words["offline"], first, "offline")
         right = self._pane(lines, "Online", first, "online")
         split.addWidget(left)
         split.addWidget(right)
@@ -492,7 +519,7 @@ class ResolveWindow(QDialog):
             override = bool(row["choice"]) and row["change"] != "both" and \
                 row["choice"] != resolve.default(row["change"])
             t.setCellWidget(r, 0, _choice_buttons(
-                (("push", "Push"), ("pull", "Pull")), row["choice"],
+                (("push", self.words["push"]), ("pull", self.words["pull"])), row["choice"],
                 lambda k, x=row: self._choose(x, k), conflict=row["change"] == "both",
                 override=override, enabled={"push": bool(row.get("can_push"))}))
         self._alternate(t)
@@ -527,12 +554,31 @@ class ResolveWindow(QDialog):
                 self._name(tx), tx_ch) if on else "nothing"))
         for _ip, name, label, _method, args in todo["push_settings"]:
             lines.append("Push  %s %s: %s" % (name, label, args[-1] if args else ""))
+        for _ip, name, label, value, _reading in todo["push_intercom"]:
+            lines.append("%s  %s %s: %s" % (self.words["push"], name, label, value))
+        if self.edits:
+            count = len(todo["push_intercom"])
+            box = QMessageBox(self)
+            box.setWindowTitle("Send Changes")
+            box.setText("%d change%s to send." % (count, "" if count == 1 else "s") if count
+                        else "Nothing to send.")
+            box.setInformativeText("Each change is recorded in the Log." if count else "")
+            box.setDetailedText("\n".join(lines) or "Nothing to change.")
+            ok = box.addButton("Send" if count else "Close", QMessageBox.AcceptRole)
+            box.addButton("Back", QMessageBox.RejectRole)
+            box.setDefaultButton(ok)
+            box.exec()
+            if box.clickedButton() is ok:
+                self.todo = todo
+                self.accept()
+            return
         for r in todo["pull"]:
             lines.append("Pull  %s %s: %s" % (r["group"], r["label"], r["online"] or "none"))
         for r in todo["devices"]:
             d = r["pair"]["offline"] or r["pair"]["online"]
             lines.append("%s  %s" % ("Remove" if r["choice"] == "remove" else "Add", d["name"]))
-        pushes = len(todo["push_routes"]) + len(todo["push_settings"])
+        pushes = len(todo["push_routes"]) + len(todo["push_settings"]) + \
+            len(todo["push_intercom"])
         pulls = len(todo["pull"]) + len(todo["devices"])
         if pushes and pulls:
             action = "Push and Pull"

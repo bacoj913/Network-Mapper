@@ -12,7 +12,7 @@ from PySide6.QtWidgets import (QButtonGroup, QGridLayout, QHBoxLayout, QHeaderVi
                                QToolButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout,
                                QWidget)
 
-from .. import comms
+from .. import comms, intercomedit
 from . import theme
 
 BELTPACK_KEYS = "ABCD"
@@ -88,17 +88,22 @@ def role_view(role, info):
         for i, letter in enumerate(BELTPACK_KEYS):
             k = by_index.get(first + i)
             out.append({"label": letter, "name": _channels(k) if k else "Unassigned",
-                        "options": key_options(k) if k else []})
+                        "options": key_options(k) if k else [],
+                        "edit": "%s Key %s" % (role.get("label") or role.get("id"), letter)
+                        if k else None})
         reply = next((k for k in keys if k.get("reply")), None)
         out.append({"label": "Reply", "name": "Reply",
                     "options": key_options(reply) if reply else []})
     else:
         first = 1 if any(k.get("key") == 0 for k in keys) else 0
-        for k in keys:
+        for i, k in enumerate(keys):
             label = "Reply" if k.get("reply") else \
                 str((k.get("key") or 0) + first) if k.get("key") is not None else "?"
             out.append({"label": label, "name": "Reply" if k.get("reply") else _channels(k),
-                        "options": key_options(k)})
+                        "options": key_options(k),
+                        "edit": None if k.get("reply") else "%s Key %s" % (
+                            role.get("label") or role.get("id"),
+                            intercomedit.key_name(role, k, i))})
     kind = role.get("type") or ""
     count = sum(1 for k in out if k["label"] != "Reply")
     return {"title": role.get("label") or "", "in_use": bool(holders),
@@ -224,12 +229,16 @@ def form(rows):
         mark = row[2] if len(row) > 2 else None
         key = QLabel(name)
         key.setMinimumWidth(130)
+        key.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        if isinstance(value, QWidget):  # (a value being changed: intercom editing)
+            grid.addWidget(key, r, 0, Qt.AlignVCenter)
+            grid.addWidget(value, r, 1, Qt.AlignVCenter)
+            continue
         val = QLabel(str(value))
         val.setWordWrap(True)
         if mark in marks:
             val.setStyleSheet("color: %s;" % marks[mark])
-        for label in (key, val):
-            label.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        val.setTextInteractionFlags(Qt.TextSelectableByMouse)
         grid.addWidget(key, r, 0, Qt.AlignTop)
         grid.addWidget(val, r, 1, Qt.AlignTop)
     grid.setColumnStretch(1, 1)
@@ -379,6 +388,10 @@ class ListDetail(QWidget):
                                                  c["text"]))
                 if mark in marks:
                     item.setForeground(self.tree.columnCount() - 1, QColor(marks[mark]))
+                elif mark == "changed":  # (a change not yet sent: intercom editing)
+                    item.setText(0, name + "  ●")
+                    item.setForeground(0, QColor(c["accent"]))
+                    item.setToolTip(0, "%s: changed, not yet sent" % name)
                 self.tree.addTopLevelItem(item)
                 self.details[name] = detail
                 count += 1
@@ -419,7 +432,7 @@ class ListDetail(QWidget):
         self.shown.show()
 
 
-def role_detail(view, current_key=0):
+def role_detail(view, current_key=0, editor=None):
     """The Roles page's right side for one role: its name, and at the right whether it is in
     use; its keys in a row; the selected key's settings; the role's other settings."""
     c = {k: v.name() for k, v in _colors().items()}
@@ -452,7 +465,9 @@ def role_detail(view, current_key=0):
             bv.setContentsMargins(0, 0, 0, 0)
             bv.setSpacing(2)
             bv.addWidget(heading("Key %s" % key["label"]))
-            bv.addWidget(form([("Key Assignment", key["name"])] + list(key["options"])))
+            value = (editor(key["edit"], key["name"]) if editor and key.get("edit") else None) \
+                or key["name"]
+            bv.addWidget(form([("Key Assignment", value)] + list(key["options"])))
             holder.addWidget(box)
             box.show()
             detail["w"] = box
@@ -495,7 +510,7 @@ def channel_detail(view):
 PORT_COLUMNS = ["Port", "State", "Channel", "Nulling", "Settings"]
 
 
-def ports_table(info, columns=PORT_COLUMNS):
+def ports_table(info, columns=PORT_COLUMNS, editor=None):
     """Every port in a table grouped by type (2-wire, 4-wire, ...), as the station's Ports
     panel has it: its state, the channels assigned and, for a 2-wire port, its nulling; then
     GPIO."""
@@ -517,6 +532,10 @@ def ports_table(info, columns=PORT_COLUMNS):
                 if mark in marks:
                     item.setForeground(i, QColor(marks[mark]))
             tree.addTopLevelItem(item)
+            widget = editor("%s Channels" % view["title"], cells[2]) \
+                if editor and kind != "GPIO" and len(cells) > 2 else None
+            if widget is not None:
+                tree.setItemWidget(item, 2, widget)
             count += 1
     _fit_height(tree, count)
     return tree
@@ -539,14 +558,16 @@ class _Page(QWidget):
         return None
 
 
-def roles_widget(info, selected=None):
+def roles_widget(info, selected=None, editor=None, changed=()):
     """The Roles page: roles by type ("FSII-BP · 4 keys"), the selected one's keys and
     settings."""
     groups = {}
     for r in info.get("roles") or []:
         view = role_view(r, info)
+        # (● after a role with a change not yet sent)
+        mark = "changed" if any(k.get("edit") in changed for k in view["keys"]) else None
         groups.setdefault(view["kind"], []).append(
-            ([view["title"]], None, lambda view=view: role_detail(view)))
+            ([view["title"]], mark, lambda view=view: role_detail(view, editor=editor)))
     return ListDetail(sorted(groups.items(), key=lambda g: str(g[0])), selected,
                       "No roles read.")
 
@@ -569,8 +590,8 @@ def channels_widget(info, selected=None):
                       columns=["Channel", "Online", "Talkers"], width=300, side=side)
 
 
-def ports_widget(info, selected=None):
+def ports_widget(info, selected=None, editor=None):
     """The Ports page: every port by type, then GPIO, in a panel as wide as the station's."""
-    table = ports_table(info)
+    table = ports_table(info, editor=editor)
     table.setFixedWidth(1000)
     return _Page(table)

@@ -38,6 +38,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QButtonGroup, QC
                                QTextBrowser, QToolBar, QToolButton, QVBoxLayout, QWidget)
 
 from .. import (__version__, bugreport, colorcode, comms, company, engine, eventlog, exports,
+                intercomedit,
                 layout as L, logins, netif, nettools, offline, pinger, profilelock, report, roles,
                 resolve, routes, topology, wan)
 from . import (bridgewindow, clockpage, connections, errorswindow, icons, logpage, mapview,
@@ -601,6 +602,7 @@ class MainWindow(QMainWindow):
         self.switches_page = switches.SwitchesPage(self._table)
         self.switches_page.deviceMenu.connect(self._device_menu)
         self.switches_page.picked.connect(self._config_picked)
+        self.switches_page.reviewChanges.connect(self._review_intercom_changes)
         self.switches_page.settings_panel = self._config_settings_panel  # (Dante devices)
         self.switches_page.deviceActivated.connect(
             lambda i: (self.tabs.setCurrentWidget(self.view), self.select("device", i, True)))
@@ -2899,7 +2901,68 @@ class MainWindow(QMainWindow):
             self.route_batch(todo["push_routes"])
         if todo["push_settings"]:
             self._push_settings(todo["push_settings"])
+        if todo["push_intercom"]:
+            self.push_intercom(todo["push_intercom"])
         self._save_event_log()
+
+    def _review_intercom_changes(self, device_id):
+        """Config → Review Changes…: the changes beside the station's values, in the Offline
+        and Online window (Changed / Online, Send | Keep); Send… sends those chosen."""
+        page = self.switches_page
+        edits = page.intercom_edits.get(device_id) or {}
+        live = self.model
+        d = next((x for x in (live or {}).get("devices") or [] if x["id"] == device_id), None)
+        if not edits or d is None:
+            return
+        design = copy.deepcopy(live)
+        changed = next(x for x in design["devices"] if x["id"] == device_id)
+        changed["comms"] = intercomedit.apply(d["comms"], edits)
+        design["base"] = resolve.snapshot(live)
+        window = resolvewindow.ResolveWindow(design, live, d["name"], parent=self, edits=True)
+        if window.exec() != QDialog.Accepted or window.todo is None:
+            return  # Keep Editing: the changes stay
+        todo = [t for t in window.todo["push_intercom"] if t[1] == routes.dante_name(d)]
+        values = intercomedit.values(d["comms"])
+        before = {label: values[label][1] for _, _, label, _, _ in todo if label in values}
+        if not todo:
+            page.sent_changes(device_id, None)
+            return
+        if self.push_intercom(todo):
+            page.sent_changes(device_id, before)
+
+    def push_intercom(self, todo, done=None):
+        """Send intercom changes (Config → Review Changes… → Send…, or Push when going online),
+        one after another on a thread, each reported in the Log; then read the stations again.
+        `done(sent)`: called on the thread with [(ip, label, value)] of the changes sent."""
+        if not self._may_change("%d intercom change%s" % (len(todo), "" if len(todo) == 1
+                                                          else "s"), "intercom"):
+            return False
+        o = self.options or {}
+        ccm_login = (o.get("ccm_user"), o.get("ccm_password")) if o.get("ccm_user") else None
+        standard = logins.standard_for("ccm", o.get("standard_logins"),
+                                       o.get("standard_for"))
+
+        def work():
+            sent = []
+            for ip, name, label, value, reading in todo:
+                try:
+                    comms.send_change(ip, reading, label, value, o.get("logins"), ccm_login,
+                                      standard)
+                    sent.append((ip, label, value))
+                    self.routeDone.emit(True, "%s %s: %s" % (name, label, value))
+                except Exception as err:  # one failure must not stop the rest
+                    self.routeDone.emit(False, "%s %s: not sent: %s" % (
+                        name, label, comms.error_text(err)))
+            if done is not None:
+                done(sent)
+            state = getattr(self.engine, "state", None)  # (in this process: read again now)
+            if sent and state is not None:
+                try:
+                    state.reread_comms()
+                except Exception:  # (read again at the next live check)
+                    pass
+        threading.Thread(target=work, daemon=True).start()
+        return True
 
     def _push_settings(self, todo):
         """Send device settings chosen in the Offline and Online window (Push), one after
@@ -4657,7 +4720,7 @@ class MainWindow(QMainWindow):
         for key in ("startup", "start_default", "auto_rescan", "card_width", "text_size",
                     "blink", "tooltip_delay",
                     "track_offline", "keep_log", "log_limit", "show_notes", "beta",
-                    "beta_routing", "beta_device",
+                    "beta_routing", "beta_device", "beta_intercom",
                     "beta_bridge", "confirm_changes", "round_corners", "vlan_labels",
                     "port_tags", "join_stations", "earlier_names"):
             self.settings.setValue("pref_" + key, p[key])
@@ -4972,9 +5035,11 @@ class MainWindow(QMainWindow):
         settings)."""
         allowed = self.changes_allowed() if feature == "routing" else self.beta_on(feature)
         if not allowed:
-            box_name = "Change routing on the network" if feature == "routing" else \
-                "Change device settings"
-            kind = "routing changes" if feature == "routing" else "device settings changes"
+            box_name = {"routing": "Change routing on the network",
+                        "intercom": "Change intercom settings"}.get(feature,
+                                                                    "Change device settings")
+            kind = {"routing": "routing changes", "intercom": "intercom changes"}.get(
+                feature, "device settings changes")
             self.mode_label.setText("%s: %s are off (Settings → Beta)" % (what, kind))
             self.log_page.add([eventlog.entry(
                 "warning", "Settings", "Not sent: %s. %s are off: turn on Settings → Beta → %s"

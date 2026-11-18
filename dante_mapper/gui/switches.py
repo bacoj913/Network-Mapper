@@ -20,12 +20,13 @@ from PySide6.QtCore import (QEvent, QPoint, QRectF, QSize, QSortFilterProxyModel
                             Signal)
 from PySide6.QtGui import (QColor, QFont, QFontMetrics, QPainter, QPainterPath, QPen,
                            QStandardItem, QStandardItemModel)
-from PySide6.QtWidgets import (QAbstractItemView, QAbstractScrollArea, QComboBox, QFrame,
-                               QHBoxLayout, QLabel, QScrollArea, QSizePolicy,
+from PySide6.QtWidgets import (QAbstractItemView, QAbstractScrollArea, QCheckBox, QComboBox,
+                               QCompleter, QFrame, QHBoxLayout, QLabel, QPushButton,
+                               QScrollArea, QSizePolicy,
                                QStyle, QStyleOptionComboBox, QStylePainter, QVBoxLayout,
                                QWidget)
 
-from .. import ccm as ccm_, colorcode, comms, layout as L, topology
+from .. import ccm as ccm_, colorcode, comms, intercomedit, layout as L, topology
 from . import ccmview, tablefit, theme
 from .widgets import EmptyState, Segmented, empty_model
 
@@ -235,6 +236,7 @@ class SwitchesPage(QWidget):
     deviceActivated = Signal(str)  # double-click on a port with a device on it
     deviceMenu = Signal(str, QPoint)  # right-click on a port with a device on it
     picked = Signal(str)  # a switch or device chosen in the Device pop-up menu
+    reviewChanges = Signal(str)  # Review Changes… for an intercom device (its id)
 
     def __init__(self, table_factory):
         """Build the page; table_factory(model) makes each table, styled like the app's others."""
@@ -396,9 +398,45 @@ class SwitchesPage(QWidget):
         proxy.setSourceModel(self.device_model)
         self.device_table = table_factory(proxy)
         self.device_table.setSelectionMode(QAbstractItemView.NoSelection)
+        # Intercom changes (#67): the changes not yet sent, Allow changes, Discard, Undo Last
+        # Send and Review Changes…, at the right of the device's line.
+        self.intercom_edits = {}  # device id -> {label: value} not yet sent
+        self.last_sent = {}  # device id -> {label: the value before the last send}
+        self.allow_changes = False
+        self.edit_bar = QWidget()
+        bar = QHBoxLayout(self.edit_bar)
+        bar.setContentsMargins(0, 0, 0, 0)
+        bar.setSpacing(8)
+        bar.addStretch(1)
+        self.edit_status = QLabel()
+        bar.addWidget(self.edit_status)
+        bar.addSpacing(4)
+        self.allow_box = QCheckBox("Allow changes")
+        self.allow_box.setToolTip("Values that can be changed become editable. Nothing is sent "
+                                  "until Review Changes… → Send… (Settings → Beta → Change "
+                                  "intercom settings).")
+        self.allow_box.toggled.connect(self._allow_toggled)
+        bar.addWidget(self.allow_box)
+        bar.addSpacing(4)
+        self.undo_button = QPushButton("Undo Last Send")
+        self.undo_button.setToolTip("Review sending the values from before the last send")
+        self.undo_button.clicked.connect(self._undo_last_send)
+        bar.addWidget(self.undo_button)
+        self.discard_button = QPushButton("Discard")
+        self.discard_button.setToolTip("Drop the changes not yet sent")
+        self.discard_button.clicked.connect(self._discard_changes)
+        bar.addWidget(self.discard_button)
+        self.review_button = QPushButton("Review Changes…")
+        self.review_button.setDefault(True)
+        self.review_button.setToolTip("The changes beside the station's values, then Send…")
+        self.review_button.clicked.connect(
+            lambda: self.shown_device and self.reviewChanges.emit(self.shown_device["id"]))
+        bar.addWidget(self.review_button)
+        self.edit_bar.hide()
         self.device_page = QWidget()
         lay = QVBoxLayout(self.device_page)
         lay.setContentsMargins(0, 0, 0, 0)
+        lay.addWidget(self.edit_bar)
         lay.addWidget(self.device_note)
         lay.addWidget(self.device_table)
         lay.addStretch(1)
@@ -576,7 +614,13 @@ class SwitchesPage(QWidget):
             self._drop_panel()
             self._drop_view()
             return
-        self.other = device_sections(d, self.model)
+        editing = self._editing(d)
+        self.edit_bar.setVisible(editing)
+        edits = self.intercom_edits.get(d["id"]) or {}
+        shown = dict(d, comms=intercomedit.apply(d["comms"], edits)) if edits else d
+        self._update_edit_bar(d)
+        self.other = device_sections(shown, self.model, self._editor if editing else None,
+                                     set(edits))
         dante = bool(d.get("dante") and self.settings_panel is not None)
         if not dante or (self.panel is not None and self.panel_device != d["id"]):
             self._drop_panel()
@@ -602,6 +646,132 @@ class SwitchesPage(QWidget):
         if self.other_section not in names:
             self.other_section = names[0] if names else None
         self._other_section(names.index(self.other_section) if names else 0)
+
+    # --- intercom changes (#67) -------------------------------------------------------------
+
+    def _editing(self, d):
+        """Whether a device's values can be changed here: a Clear-Com station that was read."""
+        c = (d or {}).get("comms") or {}
+        return c.get("system") == "ccm" and not c.get("error") and not c.get("note")
+
+    def _update_edit_bar(self, d):
+        edits = self.intercom_edits.get((d or {}).get("id")) or {}
+        n = len(edits)
+        self.edit_status.setText("%d change%s" % (n, "" if n == 1 else "s") if n else "")
+        self.allow_box.blockSignals(True)
+        self.allow_box.setChecked(self.allow_changes)
+        self.allow_box.blockSignals(False)
+        self.discard_button.setVisible(bool(n))
+        self.review_button.setEnabled(bool(n))
+        self.undo_button.setVisible(bool(self.last_sent.get((d or {}).get("id"))) and not n)
+
+    def _editor(self, label, text):
+        """The value of `label` on the device shown: with Allow changes, a typeable list of its
+        choices (only those can be entered); a changed value in the accent color with the
+        value it replaces after it. None: shown as it is."""
+        d = self.shown_device
+        if d is None:
+            return None
+        reading = d.get("comms") or {}
+        edits = self.intercom_edits.get(d["id"]) or {}
+        ok, note = intercomedit.writable(reading, label)
+        before = (intercomedit.values(reading).get(label) or (None, ""))[1]
+        changed = label in edits
+        c = theme.colors(theme.is_dark())
+        if not changed and not (self.allow_changes and ok):
+            return None
+        box = QWidget()
+        row = QHBoxLayout(box)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(8)
+        if self.allow_changes and ok:
+            options = intercomedit.choices(reading, label)
+            combo = QComboBox()
+            combo.setEditable(True)
+            combo.setInsertPolicy(QComboBox.NoInsert)
+            combo.addItems(options)
+            completer = QCompleter(options, combo)
+            completer.setFilterMode(Qt.MatchContains)
+            completer.setCaseSensitivity(Qt.CaseInsensitive)
+            combo.setCompleter(completer)
+            combo.setEditText(text)
+            combo.setMinimumWidth(180)
+            if changed:  # (its text in the accent color)
+                combo.setStyleSheet("QComboBox, QComboBox QLineEdit { color: %s; }"
+                                    % c["accent"].name())
+
+            def chosen(_=None, combo=combo):
+                value = combo.currentText().strip()
+                match = next((o for o in options if o.lower() == value.lower()), None)
+                if match is None:  # (only a choice that exists)
+                    combo.setEditText(text)
+                    return
+                self._set_change(label, match, before)
+            combo.activated.connect(chosen)
+            combo.lineEdit().editingFinished.connect(chosen)
+            row.addWidget(combo)
+        else:
+            value = QLabel(text)
+            value.setStyleSheet("color: %s;" % c["accent"].name())
+            if note:
+                value.setToolTip(note)
+            row.addWidget(value)
+        if changed:
+            was = QLabel("was %s" % before)
+            was.setStyleSheet("color: %s;" % c["muted"].name())
+            row.addWidget(was)
+        row.addStretch(1)
+        return box
+
+    def _set_change(self, label, value, before):
+        """Keep a change (none when it is the station's value again); show it."""
+        d = self.shown_device
+        if d is None:
+            return
+        edits = self.intercom_edits.setdefault(d["id"], {})
+        if edits.get(label) == value or (label not in edits and value == before):
+            return
+        if value == before:
+            edits.pop(label, None)
+        else:
+            edits[label] = value
+        if not edits:
+            self.intercom_edits.pop(d["id"], None)
+        QTimer.singleShot(0, lambda: self._show_device(self.shown_device))
+
+    def _allow_toggled(self, on):
+        self.allow_changes = on
+        self._show_device(self.shown_device)
+
+    def _discard_changes(self):
+        if self.shown_device is not None:
+            self.intercom_edits.pop(self.shown_device["id"], None)
+            self._show_device(self.shown_device)
+
+    def _undo_last_send(self):
+        """The values from before the last send, as changes to review and send."""
+        d = self.shown_device
+        if d is None or not self.last_sent.get(d["id"]):
+            return
+        reading = d.get("comms") or {}
+        now = intercomedit.values(reading)
+        self.intercom_edits[d["id"]] = {
+            label: value for label, value in self.last_sent.pop(d["id"]).items()
+            if label in now and now[label][1] != value}
+        if not self.intercom_edits[d["id"]]:
+            self.intercom_edits.pop(d["id"])
+        self._show_device(d)
+        if self.intercom_edits.get(d["id"]):
+            self.reviewChanges.emit(d["id"])
+
+    def sent_changes(self, device_id, before):
+        """After Send…: the changes are no longer pending; Undo Last Send can restore
+        `before` ({label: value before})."""
+        self.intercom_edits.pop(device_id, None)
+        if before:
+            self.last_sent[device_id] = before
+        if self.shown_device is not None and self.shown_device["id"] == device_id:
+            self._show_device(self.shown_device)
 
     def _drop_view(self):
         """Remove a section's own view (another section or device is shown)."""
@@ -649,7 +819,7 @@ class SwitchesPage(QWidget):
             if self.panel is None and d is not None and self.isVisible():
                 self.panel = self.settings_panel(d)
                 self.panel_device = d["id"]
-                self.device_page.layout().insertWidget(2, self.panel, 1)
+                self.device_page.layout().insertWidget(3, self.panel, 1)
             if self.panel is not None:
                 self.panel.show()
                 self.panel.show_page(index - len(self.other))
@@ -666,7 +836,7 @@ class SwitchesPage(QWidget):
             self.view = section["view"](self.view_selected.get(key))
             self.view.selectedChanged.connect(
                 lambda name, key=key: self.view_selected.__setitem__(key, name))
-            self.device_page.layout().insertWidget(2, self.view)
+            self.device_page.layout().insertWidget(3, self.view)
             return
         empty_model(self.device_model)
         self.device_model.setHorizontalHeaderLabels(section["columns"])
@@ -675,6 +845,19 @@ class SwitchesPage(QWidget):
         self.device_note.setText(section["note"])
         self.device_note.setVisible(bool(section["note"]))
         self.device_table.setVisible(bool(section["rows"]))
+        if section["name"] in ("Beltpacks", "Stations") and \
+                self._editing(self.shown_device) and "Role" in section["columns"]:
+            col = section["columns"].index("Role")
+            proxy = self.device_table.model()
+            for r, row in enumerate(section["rows"]):
+                widget = self._editor("%s Role" % row[0][0], row[col][0])
+                if widget is not None:
+                    source = self.device_model.index(r, col)
+                    hint = widget.sizeHint()  # (room for its list: the fitter keeps it)
+                    self.device_model.itemFromIndex(source).setSizeHint(
+                        QSize(hint.width() + 8, hint.height() + 2))
+                    self.device_table.setIndexWidget(proxy.mapFromSource(source), widget)
+                    self.fitted_section = None  # (fitted again: room for the lists)
         # The device's own order (a list of settings has no other), until a heading is clicked.
         self.device_table.model().sort(-1)
         self.device_table.horizontalHeader().setSortIndicator(-1, Qt.AscendingOrder)
@@ -1406,7 +1589,7 @@ def _rate(hz):
     return ("%g kHz" % (hz / 1000)) if hz else ""
 
 
-def device_sections(d, model=None):
+def device_sections(d, model=None, editor=None, changed=()):
     """The Config tab's table sections for an intercom device (d["comms"], see comms.py):
     [{"name", "tip", "columns", "rows", "note"}], each row a list of (text, mark) cells, mark
     None, "warn" or "bad". (A Dante device's settings follow them: DANTE_PAGES.)"""
@@ -1463,7 +1646,7 @@ def device_sections(d, model=None):
                   ", ".join(comms.role_holders(info, r.get("label"))),
                   "; ".join(comms.key_text(k, options=False) for k in r.get("keys") or [])]
                  for r in roles],
-                view=lambda selected: ccmview.roles_widget(info, selected))
+                view=lambda selected: ccmview.roles_widget(info, selected, editor, changed))
         health = info.get("health") or []
         if health:
             section("Health", "Temperatures and fans, as the station reports them",
@@ -1486,7 +1669,7 @@ def device_sections(d, model=None):
                 [[g.get("label") or "", g.get("kind") or "",
                   "" if g.get("on") is None else "On" if g["on"] else "Off", "", ""]
                  for g in info.get("gpio") or []],
-                view=lambda selected: ccmview.ports_widget(info, selected))
+                view=lambda selected: ccmview.ports_widget(info, selected, editor))
     elif system == "rrcs":
         connected = info.get("connected")
         section("Gateway", "The RRCS gateway and the Artist net it reaches", ["Setting", "Value"],

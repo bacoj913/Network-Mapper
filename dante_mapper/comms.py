@@ -179,6 +179,32 @@ def read_one(ip, system, raw, greengo_port=greengo.PORT, timeout=3.0, logins=Non
         return {"system": system, "error": str(err)}
 
 
+def send_change(ip, reading, label, value, logins=None, ccm_login=None, standard=(),
+                timeout=3.0, log_in=None):
+    """Send one intercom change (intercomedit.py) to a Clear-Com station, logged in as its
+    reading was (else with the logins its reading would try). Raises ccm.CcmError."""
+    from . import intercomedit
+    log_in = log_in or ccm.login
+    try:
+        return intercomedit.send(ip, reading, label, value, ccm.token_for(ip), timeout)
+    except ccm.CcmError as err:
+        if err.status not in (401, 403):
+            raise
+    mine = [{"user": ccm_login[0], "password": ccm_login[1]}] if ccm_login and ccm_login[0] \
+        else []
+    tries = logins_.candidates(logins, "ccm", ip, logins_.FACTORY_CCM_LOGIN, standard, mine)
+    for user, password in tries:
+        try:
+            token = log_in(ip, user, password, timeout)
+        except ccm.CcmError:
+            continue
+        ccm._TOKENS[ip] = token
+        logins_.worked("ccm", ip, (user, password))
+        return intercomedit.send(ip, reading, label, value, token, timeout)
+    raise ccm.CcmError("login refused: set the station's user and password in Settings → "
+                       "Device Logins (Clear-Com CCM)", 401)
+
+
 def _oca_port(raw, ip):
     for h in (raw.get("mdns_hosts") or {}).values():
         if ip in (h.get("ips") or []):

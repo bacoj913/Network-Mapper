@@ -48,7 +48,8 @@ PREFS = {
     "network_view": "primary", "card_width": "standard", "track_offline": True,
     "keep_log": False, "log_limit": 1000,
     "show_notes": True,
-    "beta": False, "beta_routing": False, "beta_device": False, "beta_bridge": False,
+    "beta": False, "beta_routing": False, "beta_device": False, "beta_intercom": False,
+    "beta_bridge": False,
     "join_stations": True, "earlier_names": False,
     "check_updates": True, "beta_updates": False,
     "confirm_changes": False,
@@ -780,6 +781,12 @@ class SettingsDialog(QDialog):
         form.addRow(_heading("Device Settings"))
         form.addRow("", self.beta_device)
         form.addRow("", _note("Right-click a Dante device → Device Settings…"))
+        self.beta_intercom = QCheckBox("Change intercom settings")
+        self.beta_intercom.setToolTip("Clear-Com roles, keys and port channels: Config → Allow "
+                                      "changes → Review Changes…, or Push when going online")
+        self.beta_intercom.setChecked(bool(self.prefs.get("beta_intercom")))
+        self.beta_intercom.toggled.connect(self._beta_toggled)
+        form.addRow("", self.beta_intercom)
         self.confirm_changes = QCheckBox("Ask before each change")
         self.confirm_changes.setChecked(bool(self.prefs["confirm_changes"]))
         form.addRow("", self.confirm_changes)
@@ -842,8 +849,8 @@ class SettingsDialog(QDialog):
     def _beta_toggled(self, *_args):
         """Enable each Beta feature only while Beta is on, and its options only while it is on."""
         on = self.beta.isChecked()
-        for box in (self.beta_routing, self.beta_device, self.cable, self.beta_bridge,
-                    self.comms):
+        for box in (self.beta_routing, self.beta_device, self.beta_intercom, self.cable,
+                    self.beta_bridge, self.comms):
             box.setEnabled(on)
         for box in (self.rrcs, self.greengo_port, self.join_stations):
             box.setEnabled(on and self.comms.isChecked())
@@ -974,6 +981,7 @@ class SettingsDialog(QDialog):
             self.beta.setChecked(d["beta"])
             self.beta_routing.setChecked(d["beta_routing"])
             self.beta_device.setChecked(d["beta_device"])
+            self.beta_intercom.setChecked(d["beta_intercom"])
             self.beta_bridge.setChecked(d["beta_bridge"])
             self.confirm_changes.setChecked(d["confirm_changes"])
             self.cable.setChecked(False)
@@ -1034,6 +1042,7 @@ class SettingsDialog(QDialog):
             "beta": self.beta.isChecked(),
             "beta_routing": self.beta_routing.isChecked(),
             "beta_device": self.beta_device.isChecked(),
+            "beta_intercom": self.beta_intercom.isChecked(),
             "join_stations": self.join_stations.isChecked(),
             "earlier_names": self.earlier_names.isChecked(),
             "check_updates": self.check_updates.isChecked(),

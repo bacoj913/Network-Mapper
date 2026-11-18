@@ -504,13 +504,15 @@ def arcadia_reading():
                 {"id": 2, "label": "Video", "type": "partyline",
                  "members": ["HRM-VIDEO", "HBP-02"], "talking": ["HRM-VIDEO"], "calling": False}]
     stations = [{"kind": "station", "id": 10 + n, "label": label, "type": kind,
-                 "online": online, "firmware": "4.4.0", "role": role}
+                 "online": online, "firmware": "4.4.0", "role": role,
+                 "res": "/api/1/devices/1/endpoints/%d" % (10 + n), "gid": "e%d" % (10 + n)}
                 for n, (label, kind, role, online) in enumerate([
                     ("HRM-FOH", "HRM-4X", "FOH Engineer", True),
                     ("HRM-VIDEO", "HRM-4X", "Video Director", True),
                     ("HKB-MON", "HKB-2X", "Monitor Engineer", True),
                     ("HKB-DOCK", "HKB-2X", "Loading Dock", False)])]
     packs = [{"kind": "beltpack", "id": 20 + n, "label": label, "type": "HBP-2X",
+              "res": "/api/1/devices/1/endpoints/%d" % (20 + n), "gid": "e%d" % (20 + n),
               "online": True, "firmware": "4.4.0", "role": role, "antenna": None,
               "slot": None, "battery": None, "battery_type": None, "time_left": None,
               "rssi": None, "link": None, "frame_errors": None, "talking": [],
@@ -525,19 +527,29 @@ def arcadia_reading():
             ("FOH Engineer", "HRM-4X"), ("Video Director", "HRM-4X"),
             ("Monitor Engineer", "HKB-2X"), ("Loading Dock", "HKB-2X"),
             ("Stage Left", "HBP-2X"), ("Camera Op", "HBP-2X"), ("Spare", "HBP-2X")], 1):
-        roles.append({"id": n, "label": label, "type": kind, "keys": [
-            {"key": k, "channels": [1 if c == "Production" else 2], "channel_names": [c],
-             "reply": False, "options": [["Activation", "Talk and Listen"],
-                                         ["Latching", "On"]]}
-            for k, c in enumerate(keys[label], 1)], "settings": [
-                ["Speaker Level", "-10 dB"] if kind != "HBP-2X" else ["Volume", "-6 dB"],
-                ["Mic Type", "Gooseneck" if kind == "HRM-4X" else "Headset"],
-                ["Call Alert", "On"], ["Sidetone", "Off" if kind == "HKB-2X" else "On"]]})
+        roles.append({"id": n, "gid": "r%d" % n, "label": label, "type": kind,
+                      "keysets": [{"id": 100 + n, "type": kind, "slots": [
+                          {"keysetIndex": k, "entities": [{
+                              "res": "/api/1/connections/%d" % (1 if c == "Production" else 2),
+                              "type": 0}]} for k, c in enumerate(keys[label], 1)]}],
+                      "keys": [
+                          {"key": k, "channels": [1 if c == "Production" else 2],
+                           "channel_names": [c], "reply": False, "keyset": 100 + n,
+                           "options": [["Activation", "Talk and Listen"], ["Latching", "On"]]}
+                          for k, c in enumerate(keys[label], 1)],
+                      "settings": [
+                          ["Speaker Level", "-10 dB"] if kind != "HBP-2X" else
+                          ["Volume", "-6 dB"],
+                          ["Mic Type", "Gooseneck" if kind == "HRM-4X" else "Headset"],
+                          ["Call Alert", "On"],
+                          ["Sidetone", "Off" if kind == "HKB-2X" else "On"]]})
     return {"system": "ccm", "label": "ARCADIA", "firmware": "4.4.0.12", "state": "ok",
             "uptime": 402211, "beltpacks": packs, "transceivers": [], "stations": stations,
             "roles": roles, "channels": channels,
-            "ports": [{"label": "2W A", "type": "2W", "online": True, "channels": ["Production"]},
-                      {"label": "4W 1", "type": "4W", "online": True, "channels": ["Video"]}],
+            "ports": [{"label": "2W A", "type": "2W", "online": True, "channels": ["Production"],
+                       "res": "/api/1/devices/1/interfaces/0/ports/1", "channel_ids": [1]},
+                      {"label": "4W 1", "type": "4W", "online": True, "channels": ["Video"],
+                       "res": "/api/1/devices/1/interfaces/1/ports/1", "channel_ids": [2]}],
             "gpio": [], "errors": []}
 
 
