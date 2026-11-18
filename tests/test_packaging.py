@@ -42,9 +42,11 @@ class MacScriptsTest(unittest.TestCase):
 class LinuxPackageTest(unittest.TestCase):
     def test_profile_file_type(self):
         import linux_package
-        self.assertIn("MimeType=application/x-nmprofile;", linux_package.DESKTOP)
+        self.assertIn("MimeType=application/x-nmprofile;application/x-nmmap;"
+                      "application/x-nmdesign;", linux_package.DESKTOP)
         self.assertIn("%F", linux_package.DESKTOP)
-        self.assertIn('pattern="*.nmprofile"', linux_package.MIME)
+        for pattern in ("*.nmprofile", "*.nmmap", "*.nmdesign"):
+            self.assertIn('pattern="%s"' % pattern, linux_package.MIME)
 
 
 class WindowsInstallerTest(unittest.TestCase):
@@ -56,26 +58,29 @@ class WindowsInstallerTest(unittest.TestCase):
         from dante_mapper.gui import window
         self.assertIn("AppMutex=%s" % window.APP_MUTEX, text)  # (the app holds this mutex)
         for part in ("LicenseFile=..\\LICENSE", "advfirewall firewall add rule",
-                     "advfirewall firewall delete rule", ".nmprofile", "not WizardSilent",
+                     "advfirewall firewall delete rule", ".nmprofile", ".nmmap", ".nmdesign",
+                     "not WizardSilent",
                      "https://npcap.com/#download"):
             self.assertIn(part, text)
 
 
 class ProfileFilesTest(unittest.TestCase):
     def test_only_profiles(self):
-        """Only existing .nmprofile / .json files are imported: not a folder (the debugger's,
-        left on the command line), nor a file of another kind or one that does not exist."""
+        """Only existing profiles, maps, designs and .json files are opened: not a folder (the
+        debugger's, left on the command line), nor a file of another kind or one that does
+        not exist."""
         from dante_mapper import cli
         with tempfile.TemporaryDirectory() as tmp:
             profile = os.path.join(tmp, "venue.nmprofile")
+            design = os.path.join(tmp, "venue.nmdesign")
             other = os.path.join(tmp, "notes.txt")
-            for path in (profile, other):
+            for path in (profile, design, other):
                 with open(path, "w") as f:
                     f.write("{}")
             folder = os.path.join(tmp, "debugpy")
             os.mkdir(folder)
-            self.assertEqual(cli.profile_files([folder, other, profile, tmp + "/x.nmprofile"]),
-                             [profile])
+            self.assertEqual(cli.opened_files([folder, other, profile, design,
+                                               tmp + "/x.nmprofile"]), [profile, design])
 
 
 @unittest.skipUnless(HAVE_QT, "PySide6 not installed")
@@ -111,6 +116,51 @@ class OpenProfileTest(unittest.TestCase):
                 imported.assert_called_once_with(path)
             self.assertEqual(QFileOpenEvent(path).type(), QEvent.FileOpen)
             win.close()
+
+
+class FileKindTest(unittest.TestCase):
+    def test_kinds(self):
+        """A map, a design and a scan are opened; a station dump or a profile is not a map."""
+        from dante_mapper import demo, offline, topology
+        model = topology.build(demo.raw_for("comms"))
+        self.assertEqual(offline.file_kind(model), "map")
+        self.assertEqual(offline.file_kind(offline.as_design(model)), "design")
+        self.assertEqual(offline.file_kind(demo.raw_for("comms")), "scan")
+        self.assertIsNone(offline.file_kind({"/api/1/roles": []}))
+        self.assertIsNone(offline.file_kind(company.template()))
+
+
+@unittest.skipUnless(HAVE_QT, "PySide6 not installed")
+class OpenFileTest(unittest.TestCase):
+    def test_open(self):
+        """A design (.nmdesign) or an older .json map opens; a station dump is refused with
+        what it is, the map shown before kept; a .json profile is imported."""
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from unittest import mock
+        from PySide6.QtWidgets import QApplication, QMessageBox
+        from dante_mapper import demo, offline, topology
+        from dante_mapper.gui import window
+        QApplication.instance() or QApplication([])
+        model = topology.build(demo.raw_for("comms"))
+        win = window.MainWindow({"demo": True})
+        with tempfile.TemporaryDirectory() as tmp:
+            files = {"venue.nmdesign": offline.as_design(model), "old.json": model,
+                     "dump.json": {"/api/1/roles": []}, "venue.json": company.template()}
+            for name, data in files.items():
+                with open(os.path.join(tmp, name), "w") as f:
+                    json.dump(data, f)
+            win.open_path(os.path.join(tmp, "venue.nmdesign"))
+            self.assertEqual(len(win.model["devices"]), len(model["devices"]))
+            win.open_path(os.path.join(tmp, "old.json"))
+            self.assertEqual(win.saved_path, os.path.join(tmp, "old.json"))
+            with mock.patch.object(QMessageBox, "warning") as warned:
+                win.show_file(os.path.join(tmp, "dump.json"))
+            self.assertIn("station dump", warned.call_args[0][2])
+            self.assertEqual(win.saved_path, os.path.join(tmp, "old.json"))
+            with mock.patch.object(win, "import_profile_file") as imported:
+                win.open_path(os.path.join(tmp, "venue.json"))
+            imported.assert_called_once()
+        win.close()
 
 
 if __name__ == "__main__":

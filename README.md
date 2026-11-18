@@ -53,9 +53,9 @@ Download the application from the [Releases](../../releases) page, or from the l
 
 The installers put Network Mapper with the other applications (Applications on a Mac, Program
 Files on Windows, `/opt/network-mapper` on Linux), add it to the Start menu or applications
-menu, open company profiles (`.nmprofile`) with it, and can be removed like any other
-application: Windows → Settings → Apps; Linux → `sudo apt remove network-mapper`; Mac → drag
-it from Applications to the Trash. A running Network Mapper is closed before it is updated or
+menu, open company profiles (`.nmprofile`), maps (`.nmmap`) and offline designs (`.nmdesign`)
+with it, and can be removed like any other application: Windows → Settings → Apps; Linux →
+`sudo apt remove network-mapper`; Mac → drag it from Applications to the Trash. A running Network Mapper is closed before it is updated or
 removed. The Windows installer also lets the app's discovery through Windows Firewall and
 offers to download Npcap (for Milan / AVB); the Mac installer sets up Milan / AVB access.
 
@@ -1433,7 +1433,7 @@ python3 -m dante_mapper [options]
 | Option | Description |
 |---|---|
 | `--demo` | Open a made-up network: the show network; `pa`, a PA system; `laptop`, a laptop on two cards (Dante and management VLANs) with Dante Virtual Soundcard, a travel router and a Netgear M4250 |
-| `--load map.json` | Open a saved map |
+| `--load map.nmmap` | Open a saved map or offline design (`.nmmap`, `.nmdesign`, or an older `.json`) |
 | `--json map.json` | Scan once, save the map, and exit (no window; Qt is not required) |
 | `--interface en7` | Scan only this network card (name or IP address). Default: every card |
 | `--secondary en8` | The card on the secondary (redundant) network, if it is not found automatically |

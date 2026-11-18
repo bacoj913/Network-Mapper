@@ -10,6 +10,9 @@ sys.path.insert(0, ROOT)
 from dante_mapper import __version__  # noqa: E402
 
 ICON = os.path.join(SPECPATH, "icon.png")  # converted to .icns / .ico by Pillow
+# The app's own files: (kind, name, extension).
+FILE_TYPES = (("profile", "Company Profile", "nmprofile"), ("map", "Map", "nmmap"),
+              ("design", "Offline Design", "nmdesign"))
 
 from PyInstaller.utils.hooks import collect_submodules  # noqa: E402
 
@@ -62,19 +65,20 @@ if sys.platform == "darwin":
             "NSBonjourServices": ["_netaudio-arc._udp", "_netaudio-cmc._udp",
                                   "_netaudio-dbc._udp", "_netaudio-chan._udp",
                                   "_services._dns-sd._udp"],
-            # Company profiles (.nmprofile) open with the app from the Finder.
+            # Company profiles (.nmprofile), maps (.nmmap) and offline designs (.nmdesign)
+            # open with the app from the Finder.
             "UTExportedTypeDeclarations": [{
-                "UTTypeIdentifier": "io.github.bacoj913.networkmapper.profile",
-                "UTTypeDescription": "Network Mapper Company Profile",
+                "UTTypeIdentifier": "io.github.bacoj913.networkmapper." + kind,
+                "UTTypeDescription": "Network Mapper " + name,
                 "UTTypeConformsTo": ["public.data"],
-                "UTTypeTagSpecification": {"public.filename-extension": ["nmprofile"]},
-            }],
+                "UTTypeTagSpecification": {"public.filename-extension": [extension]},
+            } for kind, name, extension in FILE_TYPES],
             "CFBundleDocumentTypes": [{
-                "CFBundleTypeName": "Network Mapper Company Profile",
-                "CFBundleTypeRole": "Viewer",
+                "CFBundleTypeName": "Network Mapper " + name,
+                "CFBundleTypeRole": "Editor" if kind != "profile" else "Viewer",
                 "LSHandlerRank": "Owner",
-                "LSItemContentTypes": ["io.github.bacoj913.networkmapper.profile"],
-            }],
+                "LSItemContentTypes": ["io.github.bacoj913.networkmapper." + kind],
+            } for kind, name, extension in FILE_TYPES],
         },
     )
 else:

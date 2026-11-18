@@ -5070,17 +5070,42 @@ class MainWindow(QMainWindow):
         """File → Open Map (or Open Offline Design: `design`): choose a saved map and show
         it, offline."""
         title = "Open Offline Design" if design else "Open Map"
-        path, _ = QFileDialog.getOpenFileName(self, title, "", "Network maps (*.json)")
+        kinds = ("Offline designs (*.nmdesign *.nmmap *.json)" if design else
+                 "Network maps and designs (*.nmmap *.nmdesign *.json)")
+        path, _ = QFileDialog.getOpenFileName(self, title, "", kinds)
         if path:
             self.show_file(path)
 
+    def open_path(self, path):
+        """A file opened with the app (double-clicked, Open With, dropped on its icon): a map
+        or design is shown, a company profile imported; an older .json file by what it holds."""
+        lower = path.lower()
+        if lower.endswith(".nmprofile"):
+            self.import_profile_file(path)
+            return
+        if lower.endswith(".json"):
+            try:
+                with open(path, encoding="utf-8") as f:
+                    kind = offline.file_kind(json.load(f))
+            except (OSError, ValueError):
+                kind = None
+            if kind is None:  # (a company profile saved as .json)
+                self.import_profile_file(path)
+                return
+        self.show_file(path)
+
     def show_file(self, path):
         """Show the map saved at `path` (offline: changes apply to the map), and add it to
-        Open Recent."""
+        Open Recent. A file that is not a map, design or scan is refused, with what it is."""
         try:
-            with open(path) as f:
+            with open(path, encoding="utf-8") as f:
                 model = json.load(f)
-            if "devices" not in model or "issues" not in model:
+            kind = offline.file_kind(model)
+            if kind is None:
+                QMessageBox.warning(self, APP_NAME, "%s is not a network map or offline "
+                                    "design.%s" % (os.path.basename(path), _other_file(model)))
+                return
+            if kind == "scan":
                 model = topology.build(model)
         except (OSError, ValueError, KeyError) as err:
             QMessageBox.warning(self, APP_NAME, "Could not open %s:\n%s" % (path, err))
@@ -5102,10 +5127,17 @@ class MainWindow(QMainWindow):
             return
         path = self.saved_path if not ask else None
         if not path:
-            name = self.saved_path or "network-map-%s.json" % time.strftime(
-                "%Y-%m-%d-%H%M", time.localtime(self.model.get("generated") or time.time()))
-            path, _ = QFileDialog.getSaveFileName(self, "Save Map As" if ask else "Save Map",
-                                                  name, "Network maps (*.json)")
+            extension = offline.DESIGN_EXTENSION if self.model.get("offline") else \
+                offline.MAP_EXTENSION
+            name = os.path.splitext(self.saved_path)[0] + extension if self.saved_path else \
+                "network-%s-%s%s" % ("design" if self.model.get("offline") else "map",
+                                     time.strftime("%Y-%m-%d-%H%M", time.localtime(
+                                         self.model.get("generated") or time.time())),
+                                     extension)
+            path, _ = QFileDialog.getSaveFileName(
+                self, "Save Map As" if ask else "Save Map", name,
+                "Offline designs (*.nmdesign)" if self.model.get("offline") else
+                "Network maps (*.nmmap)")
         if path:
             with open(path, "w") as f:
                 json.dump(self.model, f, indent=1)
@@ -5118,10 +5150,11 @@ class MainWindow(QMainWindow):
         if not self.model:
             return None
         if path is None:
-            name = "network-design-%s.json" % time.strftime(
-                "%Y-%m-%d-%H%M", time.localtime(self.model.get("generated") or time.time()))
+            name = "network-design-%s%s" % (time.strftime(
+                "%Y-%m-%d-%H%M", time.localtime(self.model.get("generated") or time.time())),
+                offline.DESIGN_EXTENSION)
             path, _ = QFileDialog.getSaveFileName(self, "Save as Offline Design", name,
-                                                  "Network maps (*.json)")
+                                                  "Offline designs (*.nmdesign)")
         if not path:
             return None
         with open(path, "w") as f:
@@ -5746,6 +5779,16 @@ def _start_engine(window, options):
                       "Not running as root: no Milan / AVB or clock leader")
 
 
+def _other_file(data):
+    """What a file that is not a map holds, as a sentence (or "")."""
+    if isinstance(data, dict) and any(str(k).startswith("/api/") for k in data):
+        return (" It is a Clear-Com station dump (python -m dante_mapper.ccm --dump): its "
+                "station's answers, not a map.")
+    if isinstance(data, dict) and ("naming" in data or "logins" in data or "vlans" in data):
+        return " It is a company profile: use File → Import Company Profile…"
+    return ""
+
+
 class _FileOpener(QObject):
     """macOS: a file opened with the app in the Finder arrives as an event, not an argument."""
 
@@ -5757,9 +5800,9 @@ class _FileOpener(QObject):
         if event.type() == QEvent.FileOpen and event.file():
             from .. import cli
             # (macOS also passes what is on the command line this way, a debugger's own
-            # folder for one: only company profiles are imported.)
-            for path in cli.profile_files([event.file()]):
-                QTimer.singleShot(0, lambda path=path: self.window.import_profile_file(path))
+            # folder for one: only profiles, maps and designs are opened.)
+            for path in cli.opened_files([event.file()]):
+                QTimer.singleShot(0, lambda path=path: self.window.open_path(path))
             return True
         return False
 
@@ -5812,8 +5855,8 @@ def run(options, selftest=None, quit_after=None, files=()):
     window = MainWindow(options)
     window.show()
     app.installEventFilter(_FileOpener(window))
-    for path in files or ():  # (a profile double-clicked: imported once the window is up)
-        QTimer.singleShot(0, lambda path=path: window.import_profile_file(path))
+    for path in files or ():  # (a file double-clicked: opened once the window is up)
+        QTimer.singleShot(0, lambda path=path: window.open_path(path))
     if not quit_after:  # (not in the release build's start check)
         QTimer.singleShot(500, window.first_start)
     _start_engine(window, options)

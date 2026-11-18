@@ -45,7 +45,7 @@ LicenseFile=..\LICENSE
 AppMutex=NetworkMapperRunning
 CloseApplications=yes
 RestartApplications=no
-; .nmprofile files open with the app.
+; .nmprofile, .nmmap and .nmdesign files open with the app.
 ChangesAssociations=yes
 VersionInfoVersion={#AppVersion}
 VersionInfoProductName=Network Mapper
@@ -62,6 +62,14 @@ Root: HKA; Subkey: "Software\Classes\.nmprofile"; ValueType: string; ValueData: 
 Root: HKA; Subkey: "Software\Classes\NetworkMapper.Profile"; ValueType: string; ValueData: "Network Mapper Company Profile"; Flags: uninsdeletekey
 Root: HKA; Subkey: "Software\Classes\NetworkMapper.Profile\DefaultIcon"; ValueType: string; ValueData: "{app}\NetworkMapper.exe,0"
 Root: HKA; Subkey: "Software\Classes\NetworkMapper.Profile\shell\open\command"; ValueType: string; ValueData: """{app}\NetworkMapper.exe"" ""%1"""
+Root: HKA; Subkey: "Software\Classes\.nmmap"; ValueType: string; ValueData: "NetworkMapper.Map"; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\NetworkMapper.Map"; ValueType: string; ValueData: "Network Mapper Map"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\NetworkMapper.Map\DefaultIcon"; ValueType: string; ValueData: "{app}\NetworkMapper.exe,0"
+Root: HKA; Subkey: "Software\Classes\NetworkMapper.Map\shell\open\command"; ValueType: string; ValueData: """{app}\NetworkMapper.exe"" ""%1"""
+Root: HKA; Subkey: "Software\Classes\.nmdesign"; ValueType: string; ValueData: "NetworkMapper.Design"; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\NetworkMapper.Design"; ValueType: string; ValueData: "Network Mapper Offline Design"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\NetworkMapper.Design\DefaultIcon"; ValueType: string; ValueData: "{app}\NetworkMapper.exe,0"
+Root: HKA; Subkey: "Software\Classes\NetworkMapper.Design\shell\open\command"; ValueType: string; ValueData: """{app}\NetworkMapper.exe"" ""%1"""
 
 [Icons]
 Name: "{group}\Network Mapper"; Filename: "{app}\NetworkMapper.exe"

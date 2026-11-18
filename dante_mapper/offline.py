@@ -1,7 +1,8 @@
 """Offline mode: design a system, or change one, with no network (Dante Controller's and Milan
 Manager's offline mode).
 
-A design is an ordinary map (as topology.build produces it, saved as JSON): its routing is
+A design is an ordinary map (as topology.build produces it, saved as JSON in a .nmdesign file;
+a saved map is a .nmmap file; older ones are .json): its routing is
 edited in the same way as the live network's (routes.apply), and devices not yet on the network
 are added as virtual devices. Back online, compare() sets the design against the scanned
 network: which devices are missing, extra or a different model, and which changes would make
@@ -15,6 +16,21 @@ import time
 from . import catalog, routes, topology
 
 PROTOCOLS = ("Dante", "Milan", "AVB")
+MAP_EXTENSION = ".nmmap"  # a saved map (File → Save Map)
+DESIGN_EXTENSION = ".nmdesign"  # an offline design (File → Save as Offline Design)
+
+
+def file_kind(data):
+    """What a file's JSON is: "design" (an offline design), "map" (a saved map), "scan" (a
+    scan's raw results, built into a map when opened), or None (something else: a company
+    profile, a station dump)."""
+    if not isinstance(data, dict):
+        return None
+    if isinstance(data.get("devices"), list) and "issues" in data:
+        return "design" if data.get("offline") else "map"
+    if isinstance(data.get("devices"), dict) and "interfaces" in data:
+        return "scan"
+    return None
 
 
 def empty_design():

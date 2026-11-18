@@ -29,19 +29,28 @@ GenericName=Audio Network Map
 Comment=Map Dante and Milan / AVB audio networks: devices, switches, flows and clocks
 Exec={exec} %F
 Icon=network-mapper
-MimeType=application/x-nmprofile;
+MimeType=application/x-nmprofile;application/x-nmmap;application/x-nmdesign;
 Terminal=false
 Categories=AudioVideo;Audio;Network;Utility;
 Keywords=Dante;AVB;Milan;switch;VLAN;intercom;
 """
 
 
-# Company profiles (.nmprofile): a file type of their own, opened with the app.
+# Company profiles (.nmprofile), maps (.nmmap) and offline designs (.nmdesign): file types of
+# their own, opened with the app.
 MIME = """<?xml version="1.0" encoding="UTF-8"?>
 <mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
   <mime-type type="application/x-nmprofile">
     <comment>Network Mapper Company Profile</comment>
     <glob pattern="*.nmprofile"/>
+  </mime-type>
+  <mime-type type="application/x-nmmap">
+    <comment>Network Mapper Map</comment>
+    <glob pattern="*.nmmap"/>
+  </mime-type>
+  <mime-type type="application/x-nmdesign">
+    <comment>Network Mapper Offline Design</comment>
+    <glob pattern="*.nmdesign"/>
   </mime-type>
 </mime-info>
 """
