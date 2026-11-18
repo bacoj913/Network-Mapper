@@ -79,6 +79,18 @@ class TrackerTest(unittest.TestCase):
         self.assertEqual(self.texts()[-1][1], "Clock leader heard again: STAGEBOX-1 "
                                               "(PTPv1 _DFLT)")
 
+    def test_clock_on_two_networks(self):
+        """A leader in the same domain on each of two networks (a Dante VLAN and an
+        intercom's AES67 VLAN, both heard) is not a change, however their messages
+        interleave; a new leader on one network is."""
+        for t in range(4):
+            self.t.clock("PTPv2 domain 0", "00:1d:c1:00:00:01", t, "192.168.10.0/24")
+            self.t.clock("PTPv2 domain 0", "00:1d:c1:00:00:02", t, "10.0.0.0/16")
+        self.assertEqual(self.t.events, [])
+        self.t.clock("PTPv2 domain 0", "00:1d:c1:00:00:03", 5, "10.0.0.0/16")
+        self.assertEqual(len(self.t.events), 1)
+        self.assertIn("(PTPv2 domain 0 on 10.0.0.0/16)", self.t.events[0]["text"])
+
 
 class PresenceTest(unittest.TestCase):
     """The presence check: every device and switch pinged; one that was answering and stops

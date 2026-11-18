@@ -62,6 +62,13 @@ class PathCheckTest(unittest.TestCase):
         self.assertEqual(pathcheck.route_problems(cards, route),
                          [{"card": "vlan1", "subnet": "192.168.40.0/22", "used": "en0"}])
         self.assertEqual(asked, ["192.168.40.1"])
+        # Two cards on one subnet (two ports): the card used is on it too, so it is noted as
+        # shared, not as a missing route.
+        two = [{"name": "vlan5", "ip": "10.0.3.130", "netmask": "255.252.0.0"},
+               {"name": "en17", "ip": "10.0.3.131", "netmask": "255.252.0.0"}]
+        self.assertEqual(pathcheck.route_problems(two, lambda ip: "vlan5"),
+                         [{"card": "en17", "subnet": "10.0.0.0/14", "used": "vlan5",
+                           "shared": True}])
 
     def test_full_size(self):
         """A device that answers small pings but not full-size ones is reported, with

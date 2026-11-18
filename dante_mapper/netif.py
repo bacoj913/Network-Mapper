@@ -351,6 +351,20 @@ def source_for(target):
     return on[0].ip if on else None
 
 
+def network_of(ip):
+    """The network `ip` is on, as text ("192.168.10.0/24"): the subnet of this computer's
+    card that it is on, else its /24. None for an address that is not an IPv4 address."""
+    try:
+        addr = ipaddress.ip_address(ip)
+    except ValueError:
+        return None
+    source_for(ip)  # (the cards, read at most every 10 s)
+    card = next((i for i in _source_cache["cards"] if addr in i.network), None)
+    if card is not None:
+        return str(card.network)
+    return str(ipaddress.ip_network("%s/24" % ip, strict=False))
+
+
 def link_local_sources(target):
     """For a link-local `target` (169.254), every card with a link-local address, as
     [(this computer's address on it, card name)], the card it answered on last first: each

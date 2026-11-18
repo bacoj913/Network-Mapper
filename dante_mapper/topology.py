@@ -1991,6 +1991,13 @@ def _path_issues(found, devices, issues):
                                           "fit" if f.get("tagged") else "smaller packets do"),
                device=by_name.get(f["device"]))
     for r in found.get("routes") or []:
+        if r.get("shared"):  # (two cards with an address on one subnet)
+            _issue(issues, "info", "%s and %s both have an address on %s: other programs send "
+                                   "to it through %s only. Devices reached only through %s "
+                                   "(another port or VLAN) are reached by this app, not by "
+                                   "other programs" % (r["used"], r["card"], r["subnet"],
+                                                       r["used"], r["card"]))
+            continue
         _issue(issues, "warning", "Other programs reach %s through %s, not %s: %s's route is "
                                   "missing (DHCP may still be running). Rescan once it has its "
                                   "address" % (r["subnet"], r["used"], r["card"], r["card"]))

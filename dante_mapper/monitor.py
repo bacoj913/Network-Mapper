@@ -256,8 +256,12 @@ class Tracker:
         elif seen[1] == 1 and ip not in self.names and self.names:
             self._add("info", ip, "New Dante device at %s (adding it to the map)" % ip)
 
-    def clock(self, key, leader, now):
-        """A Sync / Announce from `leader` (its MAC) in clock domain `key`."""
+    def clock(self, key, leader, now, network=None):
+        """A Sync / Announce from `leader` (its MAC) in clock domain `key`, sent on `network`
+        (its subnet). Each network is a clock domain of its own: a leader on each of two VLANs
+        (a Dante network and an intercom's AES67 network) is not a change."""
+        if network:
+            key = "%s on %s" % (key, network)
         before = self.leaders.get(key)
         self.leaders[key] = (leader, now)
         if key in self.lost_leader:
@@ -694,7 +698,8 @@ class Monitor:
                     else:
                         continue
                     with self.lock:
-                        self.tracker.clock(key, msg["source"], time.monotonic())
+                        self.tracker.clock(key, msg["source"], time.monotonic(),
+                                           netif.network_of(ip))
         finally:
             for sock in socks:
                 sock.close()

@@ -122,6 +122,13 @@ def route_card(ip):
         return None
 
 
+def _on(card, net):
+    try:
+        return ipaddress.ip_address(card.get("ip") or "") in net
+    except ValueError:
+        return False
+
+
 def route_problems(cards, route=route_card):
     """The cards whose own network the routing table sends through another card:
     [{"card", "subnet", "used"}]. Link-local networks (one route for every card) and Wi-Fi
@@ -137,7 +144,11 @@ def route_problems(cards, route=route_card):
         probe = next((str(h) for h in net.hosts() if str(h) != card["ip"]), None)
         used = route(probe) if probe else None
         if used and used != card.get("name"):
-            out.append({"card": card.get("name"), "subnet": str(net), "used": used})
+            # The card used also on this subnet: two cards on one network (two ports, or
+            # two VLANs with the same subnet), not a route still missing.
+            shared = any(c.get("name") == used and _on(c, net) for c in cards)
+            out.append({"card": card.get("name"), "subnet": str(net), "used": used,
+                        **({"shared": True} if shared else {})})
     return out
 
 
