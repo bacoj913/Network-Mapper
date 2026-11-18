@@ -2194,16 +2194,32 @@ def join_devices(model, pairs=(), auto=False):
                         macs & {m.lower() for m in d.get("macs") or []} and \
                         not any(d in j for j in joins):
                     joins.append((st, d))
-        # An Artist frame: its controllers (one, or two with a redundant one) and its Dante
-        # card, when the map has exactly one Riedel Dante device (else which frame each
-        # controller is in is not known).
+        # Artist frames: a frame's Dante cards, named by Riedel "...Node-<n>-Bay-<m>...",
+        # are one device per node number (the first bay's card kept); its controllers (one,
+        # or two with a redundant one) are joined to it when the map has one frame (with
+        # several, which frame each controller is in is not known). Cards renamed (no node
+        # number): the frame is joined only when the map has one Riedel Dante device.
         controllers = [d for d in devices if d.get("model") == "Artist controller"]
         riedel_dante = [d for d in devices if d.get("dante") and "riedel" in str(
             d.get("manufacturer") or "").lower()]
-        if len(riedel_dante) == 1 and 0 < len(controllers) <= 2:
+        frames = {}
+        for d in riedel_dante:
+            found = re.search(r"node[-_ ]?(\d+)[-_ ]?bay[-_ ]?(\d+)",
+                              str(d.get("original_name") or d["name"]), re.I)
+            if found:
+                frames.setdefault(int(found.group(1)), []).append((int(found.group(2)), d))
+        for cards in frames.values():
+            cards.sort(key=lambda c: c[0])
+            if len(cards) > 1:
+                cards[0][1].update(model="Artist frame", role="Intercom")
+            for _, card in cards[1:]:
+                joins.append((cards[0][1], card))
+        anchor = next(iter(frames.values()))[0][1] if len(frames) == 1 else \
+            riedel_dante[0] if not frames and len(riedel_dante) == 1 else None
+        if anchor is not None and 0 < len(controllers) <= 2:
             for c in controllers:
                 if not any(c in j for j in joins):
-                    joins.append((riedel_dante[0], c))
+                    joins.append((anchor, c))
         # A station's other ports (an Arcadia's AES67 port): a Clear-Com device known only by
         # its MAC, whose MAC is next to one of a station's (a unit's MACs are in one block).
         for d in devices:

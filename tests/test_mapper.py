@@ -2005,3 +2005,37 @@ class StationInterfacesTest(unittest.TestCase):
         self.assertNotIn(port["id"], ids)
         kept = next(d for d in joined["devices"] if port["macs"][0] in d["macs"])
         self.assertEqual(kept["name"], "ARCADIA")
+
+
+class ArtistNodesTest(unittest.TestCase):
+    """An Artist frame's Dante cards (named "...Node-<n>-Bay-<m>") are one device per node
+    number; the controllers join when there is one frame, and stay apart with two."""
+
+    def frame_model(self, names):
+        model = topology.build(demo.raw())
+        cards = [d for d in model["devices"] if d.get("dante")][:len(names)]
+        for d, name in zip(cards, names):
+            d.update(manufacturer="Riedel", name=name)
+        others = [d for d in model["devices"] if d["kind"] == "other" and not d.get("dante")]
+        for c in others[:2]:
+            c["model"] = "Artist controller"
+        return model, cards, others[:2]
+
+    def test_one_frame_two_cards(self):
+        model, cards, controllers = self.frame_model(["Artist-Node-1-Bay-6",
+                                                      "Artist-Node-1-Bay-4"])
+        joined = topology.join_devices(model, auto=True)
+        ids = {d["id"] for d in joined["devices"]}
+        self.assertIn(cards[1]["id"], ids)  # (bay 4: the one kept)
+        self.assertNotIn(cards[0]["id"], ids)
+        self.assertFalse({c["id"] for c in controllers} & ids)
+        frame = next(d for d in joined["devices"] if d["id"] == cards[1]["id"])
+        self.assertEqual(frame["model"], "Artist frame")
+
+    def test_two_frames(self):
+        model, cards, controllers = self.frame_model(["Artist-Node-1-Bay-4",
+                                                      "Artist-Node-2-Bay-4"])
+        joined = topology.join_devices(model, auto=True)
+        ids = {d["id"] for d in joined["devices"]}
+        self.assertTrue({cards[0]["id"], cards[1]["id"]} <= ids)  # (two frames)
+        self.assertTrue({c["id"] for c in controllers} <= ids)  # (which frame: not known)
