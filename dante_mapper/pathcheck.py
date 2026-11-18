@@ -80,11 +80,14 @@ def links():
     return {}  # (Windows: VLAN interfaces are the driver's, not shown this way)
 
 
-def mtu_problems(found):
+def mtu_problems(found, in_use=None):
     """The VLAN interfaces whose MTU leaves no room for the tag in their parent's frames:
-    [{"card", "mtu", "vlan", "parent", "parent_mtu"}]."""
+    [{"card", "mtu", "vlan", "parent", "parent_mtu"}]. `in_use`: the names of the cards the
+    scan uses (a VLAN interface with no address, not in use, is left out)."""
     out = []
     for name, link in sorted(found.items()):
+        if in_use is not None and name not in in_use:
+            continue
         parent = found.get(link.get("parent") or "")
         if parent and link.get("mtu") and link["mtu"] > parent["mtu"] - 4:
             out.append({"card": name, "mtu": link["mtu"], "vlan": link.get("vlan"),
@@ -213,6 +216,7 @@ def full_size(model, cards, ping_one=ping):
 
 def check(model, cards, found_links=None, route=route_card, ping_one=ping):
     """Every path check: {"mtu": [...], "routes": [...], "full_size": [...]}."""
-    return {"mtu": mtu_problems(links() if found_links is None else found_links),
+    in_use = {c.get("name") for c in cards}
+    return {"mtu": mtu_problems(links() if found_links is None else found_links, in_use),
             "routes": route_problems(cards, route),
             "full_size": full_size(model, cards, ping_one)}

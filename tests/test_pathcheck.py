@@ -39,6 +39,8 @@ class PathCheckTest(unittest.TestCase):
         self.assertEqual(pathcheck.mtu_problems(links), [
             {"card": "vlan1", "mtu": 1500, "vlan": 1331, "parent": "en17",
              "parent_mtu": 1500}])
+        # A VLAN interface the scan does not use (no address) is left out.
+        self.assertEqual(pathcheck.mtu_problems(links, in_use={"en17"}), [])
         self.assertEqual(pathcheck.parse_linux_vlans(
             "VLAN Dev name | VLAN ID\nName-Type: VLAN_NAME_TYPE_RAW_PLUS_VID_NO_PAD\n"
             "eth0.1331      | 1331  | eth0\n"), {"eth0.1331": (1331, "eth0")})
