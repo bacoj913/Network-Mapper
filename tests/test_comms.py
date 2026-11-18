@@ -114,6 +114,34 @@ class CcmTest(unittest.TestCase):
     def tearDown(self):
         ccm._TOKENS.clear()
 
+    def test_dump(self):
+        """--dump saves what the station answers, with passwords and tokens removed; the
+        password and the token are never printed or saved."""
+        import json
+        import tempfile
+        answers = {"/api/2/rolesets": [{"id": 1, "label": "FSBP 1", "settings": {
+            "pin": "1234", "userPassword": "hunter2", "authToken": "abc"}}]}
+
+        def get(ip, path, timeout, token=None):
+            self.assertEqual(token, "TOKEN-123")
+            if path not in answers:
+                raise ccm.CcmError("Not Found", 404)
+            return answers[path]
+        said = []
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "out.json")
+            ccm.dump("10.0.0.9", "admin", "s3cret", path, say=said.append, get=get,
+                     log_in=lambda *a: "TOKEN-123")
+            text = open(path).read()
+        saved = json.loads(text)
+        role = saved["/api/2/rolesets"][0]["settings"]
+        self.assertEqual(role["userPassword"], "(removed)")
+        self.assertEqual(role["authToken"], "(removed)")
+        self.assertEqual(saved["/api/1/roles"], {"error": "404"})
+        self.assertEqual(role["pin"], "(removed)")
+        for secret in ("hunter2", "s3cret", "TOKEN-123", "abc", "1234"):
+            self.assertNotIn(secret, text + "".join(said))
+
     def test_login(self):
         """A station that asks for a login: logged in to, then read where Arcadia keeps it."""
         get, log_in, seen = arcadia()

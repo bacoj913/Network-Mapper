@@ -603,10 +603,58 @@ def check(ip, user, password, timeout=5.0, say=print):
         say("2. Device list with the token: %s" % (err.status or err))
 
 
+# The lists --dump saves: everything read() asks for, on every kind of station.
+DUMP_PATHS = ("/api/2/devices", "/api/1/devices/1", "/api/2/rolesets", "/api/2/keysets",
+              "/api/1/roles", "/api/1/connections", "/api/1/connections/liveStatus",
+              "/api/1/devices/endpoints", "/api/1/devices/1/endpoints",
+              "/api/1/devices/interfaces/ports", "/api/1/devices/1/gpio")
+SECRET = re.compile(r"pass|token|secret|credential|psk|auth|cert|private|^pin$", re.I)
+
+
+def redact(value):
+    """`value` with every field whose name looks like a password, token or secret replaced
+    by "(removed)"."""
+    if isinstance(value, dict):
+        return {k: "(removed)" if SECRET.search(str(k)) else redact(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [redact(v) for v in value]
+    return value
+
+
+def dump(ip, user, password, path, timeout=5.0, say=print, get=None, log_in=None):
+    """Save what a station answers to each of DUMP_PATHS, passwords and tokens removed, to
+    `path` as JSON (python -m dante_mapper.ccm ADDRESS --dump): to see where a station keeps
+    a setting the app does not show yet. Never prints or saves the password or the token."""
+    import json
+    get = get or _get
+    try:
+        token = (log_in or login)(ip, user, password, timeout)
+    except CcmError as err:
+        say("Login: %s" % err)
+        return None
+    out = {}
+    for item in DUMP_PATHS:
+        try:
+            out[item] = redact(get(ip, item, timeout, token))
+        except CcmError as err:
+            out[item] = {"error": str(err.status or err)}
+    with open(path, "w") as f:
+        json.dump(out, f, indent=1, default=str)
+    say("Saved %s (%d lists; passwords and tokens removed)" % (path, len(out)))
+    return path
+
+
 if __name__ == "__main__":
     import getpass
     import sys
-    if len(sys.argv) != 2:
-        print("Check a Clear-Com station's login: python -m dante_mapper.ccm ADDRESS")
+    args = [a for a in sys.argv[1:] if a != "--dump"]
+    if len(args) != 1:
+        print("Check a Clear-Com station's login: python -m dante_mapper.ccm ADDRESS\n"
+              "Save what it answers (passwords removed): python -m dante_mapper.ccm ADDRESS "
+              "--dump")
         sys.exit(2)
-    check(sys.argv[1], input("User: ").strip(), getpass.getpass("Password (not shown): "))
+    user, password = input("User: ").strip(), getpass.getpass("Password (not shown): ")
+    if "--dump" in sys.argv:
+        dump(args[0], user, password, "ccm-%s.json" % args[0].replace(":", "-"))
+    else:
+        check(args[0], user, password)
