@@ -1502,27 +1502,6 @@ def build(raw):
         if device and not device["clock"]:
             device["clock"] = {"role": "follower", "version": info["version"],
                                "domain": info["domain"]}
-    # Two leaders in one domain is a problem; a boundary clock leads its own segment, so it
-    # does not count. Nor does a clock that passes on another's time: it names that clock as
-    # its grandmaster, so senders that name the same grandmaster are one clock.
-    domains = {}
-    for leader in leaders:
-        if not leader.get("boundary"):
-            domains.setdefault((leader["version"], leader["domain"]), []).append(leader)
-    for (version, domain), group in domains.items():
-        clocks = {}
-        for leader in group:
-            gm = leader.get("grandmaster_identity") or leader.get("grandmaster") or \
-                leader.get("mac")
-            if gm not in clocks or leader.get("mac") == leader.get("grandmaster"):
-                clocks[gm] = leader  # (the grandmaster itself, where it is heard)
-        group = list(clocks.values())
-        if len(group) > 1:
-            names = [by_id_name(devices, leader.get("device")) or leader.get("mac") or "?"
-                     for leader in group]
-            _issue(issues, "error", "%d clock leaders in PTPv%d domain %s: %s. Check the network "
-                                    "is one broadcast domain, unless split on purpose"
-                   % (len(group), version, domain or "_DFLT", few(names)))
     _path_issues(raw.get("path_check") or {}, devices, issues)
     if clock.get("error"):
         _issue(issues, "info", "Clock leader not detected: %s. Run as root / administrator to "
@@ -1921,6 +1900,7 @@ def build(raw):
         sw["gptp_grandmaster"] = any(g["is_switch"] and g["mac"] == sw["mac"] for g in gptp)
     subnets = _card_subnets(raw, devices)
     _vlan_by_subnet(devices, switches)
+    _clock_leader_issues(leaders, devices, issues)  # (once each device's VLAN is known)
     model = {
         "subnets": subnets,
         "generated": raw.get("finished", time.time()),
@@ -2014,6 +1994,40 @@ def _path_issues(found, devices, issues):
         _issue(issues, "warning", "Other programs reach %s through %s, not %s: %s's route is "
                                   "missing (DHCP may still be running). Rescan once it has its "
                                   "address" % (r["subnet"], r["used"], r["card"], r["card"]))
+
+
+def _clock_leader_issues(leaders, devices, issues):
+    """Two clock leaders in one PTP domain on one network is a problem. Each VLAN is a
+    network of its own (a Dante network on one, an intercom's AES67 network on another, each
+    with its own leader), so leaders on different VLANs are not compared. A boundary clock
+    leads its own segment, so it does not count. Nor does a clock that passes on another's
+    time: it names that clock as its grandmaster, so senders that name the same grandmaster
+    are one clock."""
+    def vlan_of(leader):
+        d = next((x for x in devices if x["id"] == leader.get("device")), None)
+        return next((a.get("vlan") or a.get("learned_vlan")
+                     for a in (d or {}).get("attachments") or []
+                     if a.get("vlan") or a.get("learned_vlan")), None)
+    domains = {}
+    for leader in leaders:
+        if not leader.get("boundary"):
+            key = (leader["version"], leader["domain"], vlan_of(leader))
+            domains.setdefault(key, []).append(leader)
+    for (version, domain, _vlan), group in domains.items():
+        clocks = {}
+        for leader in group:
+            gm = leader.get("grandmaster_identity") or leader.get("grandmaster") or \
+                leader.get("mac")
+            if gm not in clocks or leader.get("mac") == leader.get("grandmaster"):
+                clocks[gm] = leader  # (the grandmaster itself, where it is heard)
+        group = list(clocks.values())
+        if len(group) > 1:
+            names = [by_id_name(devices, leader.get("device")) or leader.get("mac") or "?"
+                     for leader in group]
+            _issue(issues, "error", "%d clock leaders in PTPv%d domain %s: %s. Check the network "
+                                    "is one broadcast domain, unless split on purpose"
+                   % (len(group), version, "_DFLT" if domain in (None, "") else domain,
+                      few(names)))
 
 
 def _vlan_by_subnet(devices, switches):

@@ -567,6 +567,17 @@ class ClockLeadersTest(unittest.TestCase):
     def test_two_grandmasters(self):
         self.assertEqual(len(self.leaders_issue("00:1d:c1:99:00:99")), 1)
 
+    def test_leaders_on_two_vlans(self):
+        """A leader on each of two VLANs (a Dante network and an intercom's AES67 network,
+        each its own broadcast domain) is not an error."""
+        raw = demo.raw()
+        first = raw["clock"]["leaders"][0]
+        raw["clock"]["leaders"] = [first, dict(  # (TALKBACK: on VLAN 20)
+            first, mac="00:1d:c1:60:00:60", ip="192.168.10.60",
+            grandmaster="00:1d:c1:60:00:60", grandmaster_identity=None, boundary=False)]
+        issues = [i for i in topology.build(raw)["issues"] if "clock leaders in" in i["text"]]
+        self.assertEqual(issues, [])
+
     def test_relay_is_a_follower(self):
         """A device that passes on another clock's time is not marked leader."""
         raw = demo.raw()

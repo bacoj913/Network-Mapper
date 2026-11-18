@@ -25,7 +25,8 @@ from . import theme
 
 GREEN, RED, ORANGE, VIOLET = "#2ea043", "#da3633", "#db6d28", "#a371f7"
 ROW = 22
-UNCHANGED = {"Routing": "Show unchanged routes", "Device Settings": "Show unchanged settings",
+UNCHANGED = {"Devices": "Show matched devices", "Routing": "Show unchanged routes",
+             "Device Settings": "Show unchanged settings",
              "Switch Settings": "Show unchanged settings",
              "Intercom Settings": "Show unchanged settings"}
 FIRST = {"Routing": "Channel"}
@@ -205,7 +206,6 @@ class ResolveWindow(QDialog):
         self.resize(1100, 600)
         self._restore()
         self._recompute()
-        self.list.setCurrentRow(0)
 
     # --- window size and position -------------------------------------------------------------
     def _restore(self):
@@ -241,11 +241,15 @@ class ResolveWindow(QDialog):
         self._update_status()
 
     def _fill_list(self):
-        row = max(self.list.currentRow(), 0)
+        """The pages with something to review (every page with Show unchanged on), the same
+        page kept selected, else the first."""
+        current = self.list.currentItem().data(Qt.UserRole) if self.list.currentItem() else None
         self.list.blockSignals(True)
         self.list.clear()
         for page in resolve.PAGES:
             rows = [r for r in self.pages[page] if r["change"]]
+            if not rows and not self.show_unchanged and page != current:
+                continue
             conflicts = sum(1 for r in rows if r["change"] == "both" and not r["choice"])
             text = "%d" % len(rows)
             if conflicts:
@@ -253,9 +257,14 @@ class ResolveWindow(QDialog):
             item = QListWidgetItem("%s  (%s)" % (page, text))
             item.setData(Qt.UserRole, page)
             self.list.addItem(item)
+        if not self.list.count():  # (nothing changed: the Devices page, to check the matches)
+            item = QListWidgetItem("Devices  (0)")
+            item.setData(Qt.UserRole, "Devices")
+            self.list.addItem(item)
+        pages = [self.list.item(i).data(Qt.UserRole) for i in range(self.list.count())]
         self.list.blockSignals(False)
-        self.list.setCurrentRow(row)
-        self._show_page(row)
+        self.list.setCurrentRow(pages.index(current) if current in pages else 0)
+        self._show_page()
 
     def _update_status(self):
         conflicts, changes = resolve.counts(self.pages)
@@ -278,7 +287,6 @@ class ResolveWindow(QDialog):
         page = self._page()
         self.title.setText("<b>%s</b>" % page)
         self.all_box.setVisible(page != "Devices")
-        self.unchanged.setVisible(page != "Devices")
         self.unchanged.setText(UNCHANGED.get(page, "Show unchanged settings"))
         while self.stack.count():
             w = self.stack.widget(0)
@@ -294,7 +302,7 @@ class ResolveWindow(QDialog):
 
     def _toggle_unchanged(self, on):
         self.show_unchanged = on
-        self._show_page()
+        self._fill_list()
 
     def _all(self, how):
         resolve.merge_all({self._page(): self.pages[self._page()]}, how)
@@ -309,7 +317,8 @@ class ResolveWindow(QDialog):
     # --- Devices --------------------------------------------------------------------------------
     def _devices_page(self):
         t = _Table(["Offline", "Model", "Online", "Action"])
-        rows = self.pages["Devices"]
+        rows = [r for r in self.pages["Devices"] if r["change"] or self.show_unchanged or
+                r["how"] not in ("name", None)]  # (matched by name: shown with Show matched)
         t.setRowCount(len(rows))
         online = sorted(routes.dante_name(d) for d in resolve.audio(self.live).values())
         for r, row in enumerate(rows):
@@ -525,15 +534,25 @@ class ResolveWindow(QDialog):
             lines.append("%s  %s" % ("Remove" if r["choice"] == "remove" else "Add", d["name"]))
         pushes = len(todo["push_routes"]) + len(todo["push_settings"])
         pulls = len(todo["pull"]) + len(todo["devices"])
-        text = "%d to push to the network, %d to pull into the design." % (pushes, pulls)
+        if pushes and pulls:
+            action = "Push and Pull"
+            text = "%d to push to the network, %d to pull into the design." % (pushes, pulls)
+        elif pushes:
+            action = "Push"
+            text = "%d to push to the network." % pushes
+        elif pulls:
+            action = "Pull"
+            text = "%d to pull into the design." % pulls
+        else:
+            action, text = "Go Online", "Nothing to push or pull."
         box = QMessageBox(self)
-        box.setWindowTitle("Push and Pull")
+        box.setWindowTitle("Go Online")
         box.setText(text)
         box.setInformativeText("Each change is recorded in the Log. Sample rate and encoding "
                                "changes restart a device's audio." if pushes else
-                               "Each change is recorded in the Log.")
+                               "Each change is recorded in the Log." if pulls else "")
         box.setDetailedText("\n".join(lines) or "Nothing to change.")
-        ok = box.addButton("Push and Pull", QMessageBox.AcceptRole)
+        ok = box.addButton(action, QMessageBox.AcceptRole)
         box.addButton("Back", QMessageBox.RejectRole)
         box.setDefaultButton(ok)
         box.exec()

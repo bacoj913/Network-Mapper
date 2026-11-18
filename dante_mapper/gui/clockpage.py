@@ -31,6 +31,15 @@ SORT_ROLE = Qt.UserRole + 1
 CLOCK_WORDS = re.compile(r"clock|leader|grandmaster|PTP|Hz\b|sample rate|locked", re.I)
 
 
+def _domain(device):
+    """A Dante device's clock domain: (PTP version, domain, VLAN). Each VLAN is a network
+    of its own, with its own leader."""
+    c = device["clock"]
+    vlan = next((a.get("vlan") or a.get("learned_vlan") for a in device.get("attachments") or []
+                 if a.get("vlan") or a.get("learned_vlan")), None)
+    return (c.get("version"), c.get("domain"), vlan)
+
+
 def _esc(text):
     """Text escaped for use in rich text (no stray tags)."""
     return str(text).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
@@ -125,8 +134,9 @@ class ClockPage(QWidget):
         usual = max(set(rates), key=rates.count) if rates else None
         domains = {}
         for d in dante:
-            domains.setdefault((d["clock"].get("version"), d["clock"].get("domain")), []).append(d)
-        for (version, domain), members in sorted(domains.items(), key=str):
+            domains.setdefault(_domain(d), []).append(d)
+        several = len({(v, dom) for v, dom, _vlan in domains}) < len(domains)
+        for (version, domain, vlan), members in sorted(domains.items(), key=str):
             leaders = [d for d in members if d["clock"].get("role") == "leader"]
             leader_info = next((info for info in clock.get("leaders") or []
                                 if info.get("device") in {d["id"] for d in leaders}), {})
@@ -145,8 +155,9 @@ class ClockPage(QWidget):
             if mine:
                 text = ", ".join(_rate(r) for r in mine)
                 lines.append(self._bad(text, "warning") if len(mine) > 1 else text)
-            self._card("Dante · PTP v%s · domain %s" % (version or "?", domain or "default"),
-                       lines)
+            self._card("Dante · PTP v%s · domain %s%s" % (
+                version or "?", "default" if domain in (None, "") else domain,
+                " · VLAN %s" % vlan if several and vlan else ""), lines)
 
         # Milan / AVB: a card per gPTP domain.
         for g in clock.get("gptp") or []:
@@ -176,7 +187,9 @@ class ClockPage(QWidget):
         leader_of = {}
         for d in dante:
             if d["clock"].get("role") == "leader":
-                leader_of[(d["clock"].get("version"), d["clock"].get("domain"))] = d["name"]
+                leader_of[_domain(d)] = d["name"]
+        # A clock that passes on another's time follows the grandmaster it names.
+        name_of_mac = {m.lower(): d["name"] for d in model["devices"] for m in d.get("macs") or []}
         gm_of = {}
         by_mac = {(s.get("mac") or "").lower(): s["name"] for s in model.get("switches", [])}
         for g in clock.get("gptp") or []:
@@ -195,8 +208,8 @@ class ClockPage(QWidget):
                 _Item("Milan / AVB · gPTP" if gptp else "Dante · PTP v%s" % c.get("version")),
                 _Item("★ Leader" if leader else "Follower", 0 if leader else 1),
                 _Item(str(c.get("domain") if c.get("domain") is not None else "")),
-                _Item("" if leader else (gm_of.get(d["id"], "") if gptp else leader_of.get(
-                    (c.get("version"), c.get("domain")), ""))),
+                _Item("" if leader else (gm_of.get(d["id"], "") if gptp else name_of_mac.get(
+                    (c.get("relays") or "").lower()) or leader_of.get(_domain(d), ""))),
                 _Item(_rate(d.get("sample_rate")), d.get("sample_rate") or 0),
                 _Item(media),
             ]
