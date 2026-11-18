@@ -421,12 +421,29 @@ def _ssh(ip):
     return _text(line) if line.startswith(b"SSH-") else None
 
 
-def identify(ip, tries=(), get=None):
+# A Riedel Artist frame's controllers take Director's connections on this port (TCP). A
+# connection is opened and closed, nothing sent: enough to know it is an Artist controller.
+ARTIST_PORT = 8192
+RIEDEL_OUI = "00:19:7c"
+
+
+def _artist(ip):
+    """Whether `ip` takes a connection on the Artist controller port."""
+    try:
+        with socket.create_connection((ip, ARTIST_PORT), timeout=WEB_TIMEOUT):
+            return True
+    except OSError:
+        return False
+
+
+def identify(ip, tries=(), get=None, artist=False):
     """What a device's web page and SSH greeting report: {"web_title", "web_server",
-    "ssh"} (each only if present). A page that asks for a login (HTTP Basic or Digest) is read
-    with `tries` ([(user, password)], logins.candidates' order); "web_login": "accepted" (with
-    "web_user"), "refused" or "asked" (a page's own login form, or no login to try). When no
-    login is accepted, the page is reported as before (its title included)."""
+    "ssh"} (each only if present); with `artist` (a Riedel device), "artist_controller" when
+    it takes a connection on ARTIST_PORT. A page that asks for a login (HTTP Basic or
+    Digest) is read with `tries` ([(user, password)], logins.candidates' order);
+    "web_login": "accepted" (with "web_user"), "refused" or "asked" (a page's own login form,
+    or no login to try). When no login is accepted, the page is reported as before (its
+    title included)."""
     get = get or _get
     info = {}
     for port, secure in WEB_PORTS:
@@ -464,13 +481,17 @@ def identify(ip, tries=(), get=None):
             info["ssh"] = banner
     except OSError:
         pass
+    if artist and _artist(ip):
+        info["artist_controller"] = True
     return info
 
 
-def identify_all(ips, workers=32, tries_for=None):
+def identify_all(ips, workers=32, tries_for=None, artist=()):
     """identify() for each of `ips`, a few at a time: {IP: info} for those that returned
-    anything. `tries_for(ip)`: the logins to try on a page that asks for one."""
+    anything. `tries_for(ip)`: the logins to try on a page that asks for one. `artist`: the
+    addresses also tried as an Artist controller (Riedel devices only)."""
     ips = list(ips)
     with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
-        found = pool.map(lambda ip: identify(ip, tries_for(ip) if tries_for else ()), ips)
+        found = pool.map(lambda ip: identify(ip, tries_for(ip) if tries_for else (),
+                                             artist=ip in artist), ips)
         return {ip: info for ip, info in zip(ips, found) if info}

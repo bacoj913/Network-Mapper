@@ -531,8 +531,11 @@ class State:
             mine = (self.args.switch_cli or {}).get("logins") if kind == "switch" else []
             return logins.candidates(getattr(self.args, "logins", None), kind, ip, None,
                                      self._standard(kind), mine)
-        found = (ask or (lambda ips: gear.identify_all(ips, tries_for=tries_for)))(
-            unknown[:256])
+        # Riedel devices (their MAC) are also tried as an Artist frame's controller.
+        riedel = {d["ips"][0] for d in model["devices"] if d.get("ips") and any(
+            (m or "").lower().startswith(gear.RIEDEL_OUI) for m in d.get("macs") or [])}
+        found = (ask or (lambda ips: gear.identify_all(ips, tries_for=tries_for,
+                                                       artist=riedel)))(unknown[:256])
         for ip, info in (found or {}).items():
             login = info.pop("web_login_used", None)
             if login:

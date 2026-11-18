@@ -371,7 +371,7 @@ class ScannerTest(unittest.TestCase):
                        if d["kind"] == "other" and not d.get("role") and d.get("ips"))
         seen = {}
 
-        def identify_all(ips, tries_for=None):
+        def identify_all(ips, tries_for=None, artist=()):
             seen["tries"] = tries_for(unknown)
             return {unknown: {"web_title": "Box", "web_login": "accepted",
                               "web_login_used": ("std", "s")}}
@@ -848,3 +848,33 @@ class WebLoginTest(unittest.TestCase):
         self.assertEqual((info["web_login"], info["web_title"]), ("refused", "401 Unauthorized"))
         info = self.read(self.serve("basic"), [])
         self.assertEqual((info["web_login"], info["web_title"]), ("asked", "401 Unauthorized"))
+
+
+class ArtistControllerTest(unittest.TestCase):
+    """A Riedel device that takes a connection on the Artist controller port (Director's) is
+    an Artist controller on the map; nothing is sent to it."""
+
+    def test_artist(self):
+        import socket as socket_
+        from dante_mapper import demo, gear, topology
+        server = socket_.socket()
+        server.bind(("127.0.0.1", 0))
+        server.listen(1)
+        port = server.getsockname()[1]
+        old = gear.ARTIST_PORT
+        gear.ARTIST_PORT = port
+        try:
+            self.assertTrue(gear.identify("127.0.0.1", get=lambda *a: (None, None, 404, None),
+                                          artist=True).get("artist_controller"))
+            self.assertNotIn("artist_controller", gear.identify(
+                "127.0.0.1", get=lambda *a: (None, None, 404, None)))  # (not a Riedel device)
+        finally:
+            gear.ARTIST_PORT = old
+            server.close()
+        raw = demo.raw()
+        mac, ip = "00:19:7c:00:00:10", "192.168.1.188"
+        raw["arp"][ip] = mac
+        raw["web"] = {ip: {"artist_controller": True}}
+        d = next(d for d in topology.build(raw)["devices"] if mac in d["macs"])
+        self.assertEqual((d["name"], d["model"], d["role"]),
+                         ("Artist controller (%s)" % ip, "Artist controller", "Intercom"))

@@ -1354,6 +1354,11 @@ def build(raw):
         device = by_ip.get(ip)
         if device and device["kind"] in ("other", "network"):
             device["web"] = info
+            if info.get("artist_controller"):  # (a Riedel Artist frame's controller)
+                device["model"] = "Artist controller"
+                device["role"] = "Intercom"
+                if device["name"].startswith("Riedel ("):  # (not named by anything else)
+                    device["name"] = "Artist controller (%s)" % ip
     me = next((d for d in devices if d["kind"] == "self"), None)
     card_macs = {i.get("name"): (i.get("mac") or "").lower()
                  for i in raw.get("interfaces") or [] if i.get("name")}
