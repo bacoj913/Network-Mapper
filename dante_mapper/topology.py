@@ -2184,6 +2184,16 @@ def join_devices(model, pairs=(), auto=False):
                 set(j) & {dante_ports[0]["id"], stations[0]["id"]}
                 for j in [(x["id"], y["id"]) for x, y in joins]):
             joins.append((dante_ports[0], stations[0]))
+        # An Artist frame: its controllers (one, or two with a redundant one) and its Dante
+        # card, when the map has exactly one Riedel Dante device (else which frame each
+        # controller is in is not known).
+        controllers = [d for d in devices if d.get("model") == "Artist controller"]
+        riedel_dante = [d for d in devices if d.get("dante") and "riedel" in str(
+            d.get("manufacturer") or "").lower()]
+        if len(riedel_dante) == 1 and 0 < len(controllers) <= 2:
+            for c in controllers:
+                if not any(c in j for j in joins):
+                    joins.append((riedel_dante[0], c))
         # A station's other ports (an Arcadia's AES67 port): a Clear-Com device known only by
         # its MAC, whose MAC is next to one of a station's (a unit's MACs are in one block).
         for d in devices:
@@ -2211,6 +2221,7 @@ def join_devices(model, pairs=(), auto=False):
 
     def port_entry(device):
         what = "Management" if managed(device) else "Dante" if device.get("dante") else \
+            "Controller" if device.get("model") == "Artist controller" else \
             "AES67" if (device.get("comms") or {}).get("note") != comms_.DANTE_INTERFACE and \
             _mac_number(device) is not None else "Port"
         a = primary_attachment(device) if device.get("attachments") else None
@@ -2242,6 +2253,9 @@ def join_devices(model, pairs=(), auto=False):
         if other.get("model") and other.get("role") == "Intercom" and \
                 "arcadia" in str(other.get("model")).lower():
             keep["model"] = other["model"]
+        if other.get("model") == "Artist controller":
+            keep["model"] = "Artist frame"
+            keep["role"] = "Intercom"
         keep["role"] = keep.get("role") or other.get("role")
         before = keep.get("joined")
         keep["joined"] = {"id": other["id"],

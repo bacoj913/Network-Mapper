@@ -1963,3 +1963,26 @@ class ExportsTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ArtistFrameTest(unittest.TestCase):
+    """An Artist frame's Dante card and its controllers (primary and redundant) are one
+    device on the map; with two Riedel Dante devices (two frames), they are left apart."""
+
+    def test_one_frame(self):
+        model = topology.build(demo.raw())
+        card = next(d for d in model["devices"] if d.get("dante"))
+        card["manufacturer"] = "Riedel"
+        others = [d for d in model["devices"] if d["kind"] == "other" and not d.get("dante")]
+        for c in others[:2]:
+            c["model"] = "Artist controller"
+        joined = topology.join_devices(model, auto=True)
+        frame = next(d for d in joined["devices"] if d["id"] == card["id"])
+        self.assertEqual((frame["model"], frame["role"]), ("Artist frame", "Intercom"))
+        self.assertEqual(sorted(p["what"] for p in frame["ports"]),
+                         ["Controller", "Controller", "Dante"])
+        self.assertFalse({c["id"] for c in others[:2]} & {d["id"] for d in joined["devices"]})
+        second = next(d for d in model["devices"] if d.get("dante") and d is not card)
+        second["manufacturer"] = "Riedel"
+        apart = topology.join_devices(model, auto=True)
+        self.assertTrue({c["id"] for c in others[:2]} <= {d["id"] for d in apart["devices"]})
