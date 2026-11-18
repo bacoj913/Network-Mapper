@@ -1108,6 +1108,8 @@ class MapView(QGraphicsView):
     deviceDropped = Signal(str, str)  # a device dragged onto a node: device id, node id
     hubMoved = Signal(str, float, float)  # a switch dragged by its title bar: id, dx, dy
     hubClicked = Signal(str)
+    deviceOpened = Signal(str)  # a device double-clicked: open it (in Config)
+    hubOpened = Signal(str)  # a switch's title bar double-clicked
     backgroundClicked = Signal()
 
     def __init__(self):
@@ -1379,6 +1381,20 @@ class MapView(QGraphicsView):
             if isinstance(item, HubItem):
                 return item
         return None
+
+    def mouseDoubleClickEvent(self, event):
+        """Double-click a device or a switch's title bar: open it (in Config)."""
+        scene_pos = self.mapToScene(event.position().toPoint())
+        for item in self.map.items(scene_pos):
+            if isinstance(item, RowItem):
+                if not item.device.get("group_header"):
+                    self.deviceOpened.emit(_device_id(item))
+                return
+            if isinstance(item, HubItem) and item.rect.contains(scene_pos) and \
+                    scene_pos.y() < item.rect.y() + L.HEAD_H:
+                self.hubOpened.emit(item.hub.id)
+                return
+        super().mouseDoubleClickEvent(event)
 
     def mouseReleaseEvent(self, event):
         """Finish a click or drag; then the arrow again (the drag mode puts back its open

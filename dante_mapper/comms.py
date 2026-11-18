@@ -308,13 +308,32 @@ def attach(model, raw, issue):
     _bolero_clock(model, issue)
 
 
+# A reader's error in plain words: the cause, not the request it happened in.
+ERROR_WORDS = ((r"timed? ?out", "no answer in time; it is read again on the next scan"),
+               (r"refused", "it refused the connection"),
+               (r"no route to host|host is down|unreachable",
+                "not reachable from this computer (no card on its network, or it is off)"),
+               (r"name or service not known|nodename nor servname",
+                "its name could not be looked up"))
+
+
+def error_text(error):
+    """A reading's error as shown: "/api/1/devices/1/liveStatus: timed out" -> "no answer in
+    time; ...". An error with no plain wording is shown without the request's path."""
+    text = re.sub(r"^\s*(GET |POST )?/\S*:\s*", "", str(error or ""))
+    for pattern, words in ERROR_WORDS:
+        if re.search(pattern, text, re.I):
+            return words
+    return text
+
+
 def problems(name, data):
     """[(severity, text)] about one intercom device's reading."""
     out = []
     system = data.get("system")
     if data.get("error") and system not in ("bolero",):
         out.append(("info", "%s (%s): not read: %s" % (
-            name, NAMES.get(system, system), data["error"])))
+            name, NAMES.get(system, system), error_text(data["error"]))))
         return out
     if system == "ccm":
         for b in data.get("beltpacks") or []:

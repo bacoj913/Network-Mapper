@@ -1075,6 +1075,14 @@ class ClassifyTest(unittest.TestCase):
                          [("error", "GW: the RRCS gateway is not connected to Artist")])
         self.assertEqual(comms.problems("X", {"system": "greengo", "error": "no answer"}),
                          [("info", "X (Green-GO): not read: no answer")])
+        # A timeout in plain words, without the request's path.
+        self.assertEqual(comms.problems("ARC", {"system": "ccm", "error":
+                                                "/api/1/devices/1/liveStatus: timed out"}),
+                         [("info", "ARC (Clear-Com CCM): not read: no answer in time; it is "
+                                   "read again on the next scan")])
+        self.assertEqual(comms.error_text("/api/2/devices: [Errno 64] Host is down"),
+                         "not reachable from this computer (no card on its network, or it "
+                         "is off)")
 
     def test_changes(self):
         old = demo.freespeak_reading()

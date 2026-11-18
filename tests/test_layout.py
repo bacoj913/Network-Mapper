@@ -913,6 +913,53 @@ class PortDetailsTest(unittest.TestCase):
 
 
 @unittest.skipUnless(HAVE_QT, "PySide6 not installed")
+class OpenFromMapTest(unittest.TestCase):
+    """Double-click a device on the map: its page in Config; a switch's title bar: the
+    switch's. A device's issues are listed at the bottom of its Details."""
+
+    def test_double_click(self):
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PySide6.QtCore import QSettings
+        from PySide6.QtWidgets import QApplication
+        from dante_mapper.gui import window
+        app = QApplication.instance() or QApplication([])
+        QSettings.setDefaultFormat(QSettings.IniFormat)
+        with tempfile.TemporaryDirectory() as tmp:
+            QSettings.setPath(QSettings.IniFormat, QSettings.UserScope, tmp)
+            win = window.MainWindow({"demo": True})
+            win.show()
+            win.set_model(topology.build(demo.raw()))
+            app.processEvents()
+            fill = next(d for d in win.model["devices"] if d["name"] == "AMP-FILL")
+            win.view.deviceOpened.emit(fill["id"])
+            app.processEvents()
+            self.assertIs(win.tabs.currentWidget(), win.switches_page)
+            self.assertEqual(win.switches_page.picker.currentData(), fill["id"])
+            sw = win.model["switches"][0]
+            win.view.hubOpened.emit(sw["id"])
+            app.processEvents()
+            self.assertEqual(win.switches_page.picker.currentData(), sw["id"])
+            # Issues: at the bottom of Details, in their colors, without the name in front.
+            mine = [i for i in win.model["issues"] if i.get("device") == fill["id"]]
+            self.assertTrue(mine)
+            html = win._device_html(fill)
+            self.assertIn("<h4>Issues</h4>", html)
+            self.assertGreater(html.index("<h4>Issues</h4>"), html.index("Rename"))
+            # File → Save as Offline Design… asks where (the menu's checked state is not a
+            # path), and saves; File → Open Offline Design… is in the menu.
+            from unittest import mock
+            from PySide6.QtWidgets import QFileDialog
+            path = os.path.join(tmp, "design.json")
+            with mock.patch.object(QFileDialog, "getSaveFileName",
+                                   return_value=(path, "")) as asked:
+                win.act_save_design.trigger()
+            self.assertTrue(asked.called)
+            self.assertTrue(os.path.exists(path))
+            self.assertEqual(win.act_open_design.text(), "Open Offline Design…")
+            win.close()
+
+
+@unittest.skipUnless(HAVE_QT, "PySide6 not installed")
 class PanelsKeepWidthTest(unittest.TestCase):
     """A device with many sections in Config does not make the pages wider: the sidebar and
     the Details panel keep their widths (they were squeezed on every page)."""

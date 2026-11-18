@@ -528,6 +528,8 @@ class MainWindow(QMainWindow):
         self.view.groupToggled.connect(self.toggle_group_rows)
         self.picked = []  # the devices selected together (Command-click), or empty
         self.view.hubClicked.connect(lambda i: self.select("hub", i))
+        self.view.deviceOpened.connect(self.open_in_config)
+        self.view.hubOpened.connect(self.open_in_config)
         self.view.backgroundClicked.connect(self._clicked_off)
         self.view.deviceMenu.connect(self._device_menu)
         self.view.hubMenu.connect(self._hub_menu)
@@ -721,7 +723,7 @@ class MainWindow(QMainWindow):
         more.setText("…")
         more.setToolTip(self.act_settings.toolTip())
         more.setAutoRaise(True)
-        more.clicked.connect(self.edit_settings)
+        more.clicked.connect(lambda: self.edit_settings())  # (not its checked state)
         self.statusBar().addWidget(QLabel(" Network card:"))
         self.statusBar().addWidget(self.iface_box)
         self.statusBar().addWidget(more)
@@ -835,6 +837,9 @@ class MainWindow(QMainWindow):
         # -- offline designs and routing files --
         self.act_offline = a("Work Offline", self.set_offline, "Ctrl+Shift+O", checkable=True)
         self.act_new_design = a("New Offline Design", self.new_design, "Ctrl+Shift+N")
+        self.act_open_design = a("Open Offline Design…", lambda: self.open_map(design=True))
+        self.act_open_design.setToolTip("Open a saved design and change it with no network; "
+                                        "Go Online compares it with the network")
         self.act_add_virtual = a("Add Virtual Device…", lambda: self.add_virtual(),
                                  "Ctrl+Shift+D")
         self.act_save_routing = a("Save Routing…", self.save_routing, "Ctrl+Shift+R")
@@ -985,7 +990,8 @@ class MainWindow(QMainWindow):
         self.act_save.setText("Save Map")
         self.act_save_as = a("Save Map As…", lambda: self.save_map(ask=True),
                              QKeySequence.SaveAs)
-        self.act_save_design = a("Save as Offline Design…", self.save_design)
+        # (A lambda: an action passes its checked state, which save_design took as its path.)
+        self.act_save_design = a("Save as Offline Design…", lambda: self.save_design())
         self.act_save_design.setToolTip("Save the network as it is now as an offline design: "
                                         "open it later to change it with no network")
         self.act_find_next = a("Find Next", lambda: self._find_again(1), QKeySequence.FindNext)
@@ -1027,6 +1033,7 @@ class MainWindow(QMainWindow):
         # File
         m = bar.addMenu("&File")
         m.addAction(self.act_new_design)
+        m.addAction(self.act_open_design)
         m.addAction(self.act_open)
         self.recent_menu = m.addMenu("Open Recent")  # filled as it opens
         self.recent_menu.aboutToShow.connect(self._fill_recent)
@@ -3189,6 +3196,18 @@ class MainWindow(QMainWindow):
         return bool(options.get("demo") == "comms" or
                     (self.prefs.get("beta") and options.get("comms")))
 
+    def open_in_config(self, item_id):
+        """A device or switch double-clicked on the map: its page in Config (a switch, an
+        intercom device or a Dante device); any other device is only selected."""
+        model = self.model or {}
+        if any(s["id"] == item_id for s in model.get("switches") or []):
+            self.show_switch(item_id)
+            return
+        self.select("device", item_id)
+        if any(d["id"] == item_id for d, _ in switches.config_devices(model)):
+            self.switches_page.show_switch(item_id)
+            self.tabs.setCurrentWidget(self.switches_page)
+
     def show_switch(self, switch_id, port=None):
         """The Config page, on this switch's ports and VLANs (and on one port, selected in
         the table and on the front panel view)."""
@@ -4299,6 +4318,27 @@ class MainWindow(QMainWindow):
         Details panel."""
         return "<span style='color:%s'>■</span>&nbsp;%s&nbsp;&nbsp;" % (color, esc(text))
 
+    def _issues_html(self, d):
+        """A device's issues, at the bottom of the Details panel: worst first, each in its
+        severity's color (the same text as in the Errors list, without the device's name in
+        front)."""
+        order = {"error": 0, "warning": 1, "info": 2}
+        mine = sorted((i for i in (self.model or {}).get("issues") or []
+                       if i.get("device") == d["id"]),
+                      key=lambda i: order.get(i.get("severity"), 3))
+        if not mine:
+            return ""
+        S = theme.STATUS
+        lines = []
+        for i in mine:
+            text = i["text"]
+            if text.startswith(d["name"] + ": "):
+                text = text[len(d["name"]) + 2:]
+            text = text[:1].upper() + text[1:]
+            lines.append("<span style='color:%s'>● %s</span>" % (
+                S.get(i.get("severity"), S["info"]), esc(text)))
+        return "<h4>Issues</h4><p>%s</p>" % "<br>".join(lines)
+
     def _roles_html(self, d):
         """An intercom device's roles for the Details panel: each role, the beltpacks and
         stations that have it, and its keys; with a link to Roles in Config.
@@ -4472,7 +4512,7 @@ class MainWindow(QMainWindow):
             html += "<h4>Milan / AVB Stream Inputs</h4>" + "<br>".join(
                 "%s ← %s %s · %s" % (esc(c["rx"]), esc(f["tx_name"]), esc(c["tx"]),
                                      esc(c["status"])) for c in f["channels"])
-        return html
+        return html + self._issues_html(d)
 
     def _hub_html(self, hub_id):
         """The Details panel for a switch (or the "network" node): (title, HTML) with its
@@ -4947,9 +4987,11 @@ class MainWindow(QMainWindow):
 
     # --- opening and saving maps ----------------------------------------------------------
 
-    def open_map(self):
-        """File → Open Map: choose a saved map and show it."""
-        path, _ = QFileDialog.getOpenFileName(self, "Open Map", "", "Network maps (*.json)")
+    def open_map(self, design=False):
+        """File → Open Map (or Open Offline Design: `design`): choose a saved map and show
+        it, offline."""
+        title = "Open Offline Design" if design else "Open Map"
+        path, _ = QFileDialog.getOpenFileName(self, title, "", "Network maps (*.json)")
         if path:
             self.show_file(path)
 

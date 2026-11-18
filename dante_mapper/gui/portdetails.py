@@ -104,7 +104,9 @@ def sections(sw, index, port, connected=(), counters=()):
         value = (port if where == "port" else stats).get(key)
         if value is None:
             continue
-        rows.append((name, _count(value), "bad" if value else None, meaning))
+        # (Discards are not errors: amber, as in the Ports table's Drops.)
+        mark = ("warn" if "discards" in key else "bad") if value else None
+        rows.append((name, _count(value), mark, meaning))
     if rows:
         out.append(("Errors", rows))
     return out

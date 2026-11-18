@@ -59,6 +59,10 @@ class ErrorsWindow(QDialog):
         log.clicked.connect(self.showInLog)
         copy = QPushButton("Copy All")
         copy.clicked.connect(self._copy)
+        # "Copied" while it shows that the click took: as wide as the wider of the two.
+        copy.setMinimumWidth(max(copy.sizeHint().width(),
+                                 copy.fontMetrics().horizontalAdvance("✓ Copied") + 40))
+        self.copy_button = copy
         bar = QHBoxLayout()
         bar.addWidget(self.summary)
         bar.addStretch(1)
@@ -158,3 +162,12 @@ class ErrorsWindow(QDialog):
     def _copy(self):
         """Copy All: copy every issue to the clipboard, one tab-separated line each."""
         QApplication.clipboard().setText("\n".join(self.lines))
+        # Shown done: "Copied", in the OK color, for a moment.
+        self.copy_button.setText("✓ Copied")
+        self.copy_button.setStyleSheet("color: %s; border-color: %s;" % (
+            theme.STATUS["ok"], theme.STATUS["ok"]))
+        QTimer.singleShot(1500, self._copied_done)
+
+    def _copied_done(self):
+        self.copy_button.setText("Copy All")
+        self.copy_button.setStyleSheet("")
