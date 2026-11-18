@@ -757,6 +757,7 @@ class State:
             self.say("  (map so far not shown: %s)" % err)
             return
         model["partial"] = True
+        keep_name_case(model, self.model)
         self.model = model
 
     def scan(self):
@@ -798,6 +799,12 @@ class State:
             if getattr(self.args, "no_comms", False):  # (a demo's intercom readings too)
                 raw.pop("comms", None)
                 raw.pop("sap", None)
+            elif self.raw and not self.args.demo:
+                # The last intercom readings (station names, address roles) and AES67 streams,
+                # until read_comms reads them again: the names do not change on each scan.
+                for key in ("comms", "sap"):
+                    if self.raw.get(key) and not raw.get(key):
+                        raw[key] = self.raw[key]
             self.switch_reads = [(s["ip"], self._switch_credential(s))
                                  for s in raw.get("switches", [])
                                  if s.get("ip") and s.get("read_by") != "cli"]
@@ -805,7 +812,9 @@ class State:
             self.heard_tried = set()  # switches heard over LLDP and tried over SNMP
             self.refreshed, self.round_from = {}, {}
             raw["dante_status"] = self.monitor.status_snapshot()
-            self.model = topology.build(raw)
+            model = topology.build(raw)
+            keep_name_case(model, self.model)
+            self.model = model
             self.say("Map ready: %d devices, %d switches, %d flows, %d issues" % (
                 len(self.model["devices"]), len(self.model["switches"]),
                 len(self.model["flows"]), len(self.model["issues"])))
@@ -817,6 +826,22 @@ class State:
                                  daemon=True).start()
         finally:
             self.scanning = False
+
+
+def keep_name_case(model, previous):
+    """A device named in lower case where the last map had the same name with capitals keeps
+    the capitals (an mDNS cache can answer in lower case): its name does not change from one
+    scan to the next."""
+    if not previous:
+        return
+    cased = {d["name"].lower(): d["name"] for d in previous.get("devices") or []
+             if d.get("name") and not d["name"].islower()}
+    for d in model.get("devices") or []:
+        name = d.get("name") or ""
+        if name.islower() and name in cased:
+            d["name"] = cased[name]
+            if (d.get("host") or "").islower() and d["host"].startswith(name):
+                d["host"] = cased[name] + d["host"][len(name):]
 
 
 def overlay(base, new):

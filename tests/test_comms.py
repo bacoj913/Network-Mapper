@@ -1119,6 +1119,37 @@ class StateTest(unittest.TestCase):
             self.assertEqual(bool(state.model["comms"]), on)
             self.assertEqual(any("FS-II-BASE:" in i["text"] for i in state.model["issues"]), on)
 
+    def test_rescan_keeps_comms_readings(self):
+        """A rescan keeps the last intercom readings until they are read again: the station
+        keeps the name read from it, not its Dante name, between scans."""
+        from unittest import mock
+        from dante_mapper import engine
+        state = cli.State(engine.args_from({"comms": True}))
+        state.say = lambda line: None
+        state._watch = lambda: None
+        state.raw = demo.raw_for("comms")  # (the last scan, read)
+        fresh = demo.raw_for("comms")
+        fresh.pop("comms")
+        fresh.pop("sap")
+        with mock.patch.object(topology, "scan", return_value=fresh), \
+                mock.patch.object(cli.threading, "Thread"):
+            state.scan()
+        self.assertTrue(state.model["comms"])
+        base = next(d for d in state.model["devices"] if d["name"] == "FS-II-BASE")
+        self.assertEqual(len(base["comms"]["beltpacks"]), 7)
+
+    def test_name_keeps_its_capitals(self):
+        """A scan that hears a name only in lower case (from an mDNS cache) keeps the capitals
+        the last map had; a different name is not touched."""
+        previous = {"devices": [{"name": "Riedel-NSA-002A-14-4A-13"}, {"name": "AMP-1"}]}
+        model = {"devices": [{"name": "riedel-nsa-002a-14-4a-13",
+                              "host": "riedel-nsa-002a-14-4a-13.local"},
+                             {"name": "amp-2"}]}
+        cli.keep_name_case(model, previous)
+        self.assertEqual([(d["name"], d.get("host")) for d in model["devices"]],
+                         [("Riedel-NSA-002A-14-4A-13", "Riedel-NSA-002A-14-4A-13.local"),
+                          ("amp-2", None)])
+
     def test_map_so_far(self):
         """While a scan runs, the map so far (the devices found, no switches yet) is shown,
         marked partial so that the Log does not compare it."""

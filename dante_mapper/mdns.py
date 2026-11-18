@@ -250,6 +250,9 @@ class RecordCache:
                     "host": srv["target"].rstrip("."),
                     "ips": sorted(self.addr.get(host, ()) or self.sources.get(host, ())),
                     "services": set(), "names": set(), "txt": {}, "ports": {}})
+                if entry["host"].islower() and not srv["target"].islower():
+                    # (the device's own capitals: a cache may answer in lower case)
+                    entry["host"] = srv["target"].rstrip(".")
                 entry["services"].add(short)
                 entry["ports"].setdefault(short, srv.get("port"))  # (an OCP.1 port, for one)
                 # What the device reports about itself: its friendly name (fn= on a Chromecast),
