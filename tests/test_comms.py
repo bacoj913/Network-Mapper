@@ -478,7 +478,7 @@ class CcmTest(unittest.TestCase):
                           channel["calling"]), ("Production", ["BP-01", "2W A"], ["BP-01"], True))
         self.assertEqual(out["ports"], [{"label": "2W A", "desc": None, "type": "2W",
                                          "online": True, "channels": ["Production"],
-                                         "settings": []}])
+                                         "settings": [], "res": None, "channel_ids": [3]}])
         self.assertEqual(out["roles"][0]["keys"], [{
             "key": 0, "channels": [3], "reply": False, "channel_names": ["Production"],
             "options": [["Activation State", "talkListen"], ["Is Latching", "On"]]}])
@@ -521,6 +521,75 @@ def ocp_string(text):
 def ocp_response(handle, status, params):
     pdu = struct.pack(">IIBB", 10 + len(params), handle, status, 1 if params else 0) + params
     return bytes([0x3B]) + struct.pack(">HIBH", 1, 9 + len(pdu), 3, 1) + pdu
+
+
+class CcmWriteTest(unittest.TestCase):
+    """Changes sent to a stand-in station: each request's method, path and body."""
+
+    def setUp(self):
+        import http.server
+        import json
+        sent = self.sent = []
+
+        class Station(http.server.BaseHTTPRequestHandler):
+            def _take(self):
+                body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+                sent.append((self.command, self.path, json.loads(body or b"null"),
+                             self.headers.get("Authorization")))
+                self.send_response(200)
+                self.send_header("Content-Length", "2")
+                self.end_headers()
+                self.wfile.write(b"{}")
+            do_POST = do_PUT = _take
+
+            def log_message(self, *args):
+                pass
+        self.server = http.server.HTTPServer(("127.0.0.1", 0), Station)
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.ip = "127.0.0.1:%d" % self.server.server_address[1]
+
+    def tearDown(self):
+        self.server.shutdown()
+        self.server.server_close()
+
+    def test_change_role(self):
+        ccm.change_role(self.ip, {"id": 7}, {"id": 3})  # (FreeSpeak II base)
+        ccm.change_role(self.ip, {"id": 8, "res": "/api/1/devices/1/endpoints/8", "gid": "e8"},
+                        {"id": 4, "gid": "r4"}, token="T")  # (Arcadia)
+        self.assertEqual(self.sent[0][:3], ("POST", "/api/1/devices/1/endpoints/7/changerole",
+                                            {"id": 3}))
+        self.assertEqual(self.sent[1], ("POST", "/api/1/devices/1/endpoints/8/changeassociation",
+                                        {"gid": "e8", "association": {"gid": "r4"}},
+                                        "Bearer T"))
+
+    def test_set_key(self):
+        role = ccm.parse_rolesets(
+            [{"id": 1, "gid": "r1", "label": "Director", "keysets": [{"id": 20}]}],
+            [{"id": 20, "type": "FSII-BP", "settings": {"keysets": [
+                {"keysetIndex": 0, "connections": [{"res": "/api/1/connections/3"}]},
+                {"keysetIndex": 1, "entities": []}]}}])[0]
+        ccm.set_key(self.ip, role, role["keys"][1], [5], {5: "c5"}, token="T")
+        method, path, body, _ = self.sent[0]
+        self.assertEqual((method, path), ("PUT", "/api/2/keysets"))
+        slots = body["20"]["settings"]["keysets"]
+        self.assertEqual(body["20"]["type"], "FSII-BP")
+        self.assertEqual(slots[1]["entities"], [{"res": "/api/1/connections/5", "type": 0,
+                                                 "gid": "c5"}])
+        self.assertEqual(slots[0]["connections"], [{"res": "/api/1/connections/3"}])
+        with self.assertRaises(ccm.CcmError):  # (a FreeSpeak II base's roles)
+            ccm.set_key(self.ip, ccm.parse_role({"id": 1}), {"key": 0}, [5])
+
+    def test_join_port(self):
+        port = ccm.parse_port({"port_label": "2W A", "res": "/api/1/devices/1/interfaces/0/ports/1",
+                               "port_connections": {"3": {"joinMode": "Talk-Listen"}}})
+        self.assertEqual(port["channel_ids"], [3])
+        ccm.join_port(self.ip, port, 5)
+        ccm.join_port(self.ip, port, 3, join=False)
+        self.assertEqual([x[:3] for x in self.sent], [
+            ("POST", "/api/1/devices/1/interfaces/0/ports/1/join",
+             {"target": "/api/1/connections/5"}),
+            ("POST", "/api/1/devices/1/interfaces/0/ports/1/leave",
+             {"target": "/api/1/connections/3"})])
 
 
 class Aes70Test(unittest.TestCase):

@@ -6,7 +6,8 @@ refuses HTTP), as JSON under /api/1/. A FreeSpeak II base asks no login: anyone 
 it can also change it. An Arcadia or FreeSpeak Edge (and newer firmware) asks for one: the
 login form, posted to /auth/local/login, answers with the CCM page, which holds the token
 (JWT) in <meta name="data-ccmjwt">; other firmware answers JSON {"jwt"}. The token is sent as
-"Authorization: Bearer". This module only reads.
+"Authorization: Bearer". Changes (role, key and port writes, below) are sent only when the
+user applies them in the Config tab.
 
     /api/1/devices/<id>/liveStatus          the station: label, firmware, state, uptime
     /api/1/devices/<id>/endpoints           beltpacks, transceivers and stations (remote and
@@ -89,7 +90,7 @@ def _open(ip, req, timeout):
     return urllib.request.build_opener(Http, Https).open(req, timeout=timeout)
 
 
-def _exchange(ip, path, timeout, token=None, body=None, form=False):
+def _exchange(ip, path, timeout, token=None, body=None, form=False, method=None):
     """GET a CCM path (POST `body` as JSON, or as a web form with `form`): (the answer's
     text, its headers). A station that refuses HTTP (newer firmware: HTTPS only) is asked over
     HTTPS, and remembered."""
@@ -105,7 +106,8 @@ def _exchange(ip, path, timeout, token=None, body=None, form=False):
         data = json.dumps(body).encode()
         headers["Content-Type"] = "application/json"
     scheme = _SCHEMES.get(ip, "http")
-    req = urllib.request.Request("%s://%s%s" % (scheme, ip, path), data=data, headers=headers)
+    req = urllib.request.Request("%s://%s%s" % (scheme, ip, path), data=data, headers=headers,
+                                 method=method)
     try:
         with _open(ip, req, timeout) as reply:
             headers = reply.headers
@@ -118,7 +120,7 @@ def _exchange(ip, path, timeout, token=None, body=None, form=False):
         reason = getattr(err, "reason", err)
         if scheme == "http" and isinstance(reason, ConnectionRefusedError):
             _SCHEMES[ip] = "https"
-            return _exchange(ip, path, timeout, token, body, form)
+            return _exchange(ip, path, timeout, token, body, form, method)
         raise CcmError("%s: %s" % (path, reason)) from err
 
 
@@ -354,7 +356,7 @@ def read(ip, device_id=1, timeout=3.0, get=None, credentials=None, log_in=None):
         out_entry = parse_endpoint(e, role_names, role_gids)
         out[{"beltpack": "beltpacks", "transceiver": "transceivers"}.get(
             out_entry["kind"], "stations")].append(out_entry)
-    channels = {c.get("id"): {"id": c.get("id"), "label": c.get("label"),
+    channels = {c.get("id"): {"id": c.get("id"), "gid": c.get("gid"), "label": c.get("label"),
                               "type": c.get("type"), "members": [], "talking": [],
                               "calling": False}
                 for c in _list(part("/api/1/connections", []))}
@@ -543,11 +545,15 @@ def parse_rolesets(rolesets, keysets):
             types.append(kind)
             role = parse_role(ks)
             for k in role["keys"]:
+                k["keyset"] = ks.get("id")
                 if many:
                     k["options"].insert(0, ["Device Type", kind])
                 keys.append(k)
             settings += [["%s: %s" % (kind, n) if many else n, v] for n, v in role["settings"]]
         roles.append({"id": rs.get("id"), "gid": rs.get("gid"),
+                      "keysets": [{"id": ks.get("id"), "type": ks.get("type"),
+                                   "slots": (ks.get("settings") or {}).get("keysets") or []}
+                                  for ks in found],
                       "label": rs.get("label") or rs.get("name") or "Role %s" % rs.get("id"),
                       "type": ", ".join(t for t in types if t), "keys": keys,
                       "settings": settings})
@@ -576,7 +582,8 @@ def parse_endpoint(e, role_names=None, role_gids=None):
     status = str(live.get("status") or "").lower()
     # (Arcadia: an empty live status is an endpoint that is offline.)
     offline = isinstance(e.get("liveStatus"), dict) and not e["liveStatus"]
-    entry = {"kind": kind, "id": e.get("id"), "label": e.get("label"), "type": kind_text,
+    entry = {"kind": kind, "id": e.get("id"), "res": e.get("res"), "gid": e.get("gid"),
+             "label": e.get("label"), "type": kind_text,
              "online": status == "online" if status else (False if offline else None),
              "firmware": e.get("versionSW")}
     if kind == "transceiver":
@@ -622,7 +629,10 @@ def parse_port(p, channel_names=None):
               # (FreeSpeak II base: connectionState; Arcadia: joinMode, "Talk-Listen" or so)
               if (state or {}).get("connectionState") or (state or {}).get("joinMode")]
     return {"label": p.get("port_label") or p.get("label") or p.get("port_desc") or
-            str(p.get("port_id")),
+            str(p.get("port_id")), "res": p.get("res"),
+            "channel_ids": sorted(int(c) for c, state in (p.get("port_connections") or {}).items()
+                                  if str(c).isdigit() and ((state or {}).get("connectionState")
+                                                           or (state or {}).get("joinMode"))),
             "desc": p.get("port_desc") if p.get("port_desc") != p.get("label") else None,
             "type": p.get("audioInterfaceType_shortName") or p.get("port_config_type"),
             "online": (p.get("liveStatus") or {}).get("online"),
@@ -675,6 +685,58 @@ def nulling_text(answer):
              "nulling": "Nulling", "none": "Not nulled", "idle": "Not nulled",
              "failed": "Failed", "fail": "Failed", "error": "Failed"}
     return known.get(text.lower(), text[:1].upper() + text[1:])
+
+
+# --- changes (sent from the Config tab) --------------------------------------------------
+
+def _write(ip, path, body, timeout, token, method="POST"):
+    """Send one change; a station that asks for a login answers 401 / 403 without `token`."""
+    text, _ = _exchange(ip, path, timeout, token, body, method=method)
+    return _json(path, text) if text.strip() else None
+
+
+def change_role(ip, beltpack, role, token=None, timeout=3.0, device_id=1):
+    """Give a beltpack or station (an endpoint from read()) a role. Arcadia: the endpoint's
+    roleset association; FreeSpeak II base and LQ: its role."""
+    if role.get("gid") and beltpack.get("res") and beltpack.get("gid"):
+        return _write(ip, str(beltpack["res"]).rstrip("/") + "/changeassociation",
+                      {"gid": beltpack["gid"], "association": {"gid": role["gid"]}},
+                      timeout, token)
+    return _write(ip, "/api/1/devices/%d/endpoints/%s/changerole" % (device_id, beltpack["id"]),
+                  {"id": role["id"]}, timeout, token)
+
+
+def set_key(ip, role, key, channel_ids, channel_gids=None, token=None, timeout=3.0):
+    """Set the channels of one key of a role (a role from read(), a key of its "keys"). Only a
+    station that keeps its roles as keysets (Arcadia) takes this; raises CcmError otherwise."""
+    keyset = next((k for k in role.get("keysets") or [] if k["id"] == key.get("keyset")), None)
+    if keyset is None:
+        raise CcmError("this station's keys are set in CCM only")
+    slots = []
+    for slot in keyset["slots"]:
+        slot = dict(slot)
+        if slot.get("keysetIndex") == key.get("key"):
+            slot["entities"] = [dict({"res": "/api/1/connections/%s" % c, "type": 0},
+                                     **({"gid": (channel_gids or {})[c]}
+                                        if (channel_gids or {}).get(c) else {}))
+                                for c in channel_ids]
+            slot.pop("connections", None)
+        slots.append(slot)
+    return _write(ip, "/api/2/keysets", {str(keyset["id"]): {
+        "type": keyset["type"], "settings": {"keysets": slots}}}, timeout, token, "PUT")
+
+
+def join_port(ip, port, channel_id, join=True, token=None, timeout=3.0):
+    """Join a port (2-wire, 4-wire, …: a port from read()) to a channel, or take it out."""
+    if not port.get("res"):
+        raise CcmError("this port cannot be changed from here")
+    return _write(ip, "%s/%s" % (str(port["res"]).rstrip("/"), "join" if join else "leave"),
+                  {"target": "/api/1/connections/%s" % channel_id}, timeout, token)
+
+
+def token_for(ip):
+    """The login token kept from the last reading of a station (None: it asks no login)."""
+    return _TOKENS.get(ip)
 
 
 def check(ip, user, password, timeout=5.0, say=print):
