@@ -116,6 +116,17 @@ class MdnsTest(unittest.TestCase):
         self.assertFalse(mdns.is_own("Stage-Laptop.local", ["Printer @ Stage Laptop"], local))
         self.assertFalse(mdns.is_own("Office-Laptop.local", [], set()))
 
+    def test_ptp_sender_address(self):
+        """A device known only from a switch's MAC table gets its address from the PTP
+        messages it sends (no ARP entry: this computer has only a link-local address on
+        its VLAN)."""
+        raw = demo.raw()
+        mac, ip = "02:00:00:00:aa:01", "10.0.99.5"
+        raw["switches"][0]["fdb"][mac] = 1
+        raw["clock"]["followers"][mac] = {"version": 2, "domain": 0, "ip": ip}
+        device = next(d for d in topology.build(raw)["devices"] if mac in d["macs"])
+        self.assertEqual(device["ips"], [ip])
+
     def test_compression_loop_is_an_error(self):
         """A compression pointer that points at itself is an error, not an endless loop."""
         packet = struct.pack(">HHHHHH", 0, 0, 0, 1, 0, 0) + b"\xc0\x0c"

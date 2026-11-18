@@ -1076,6 +1076,13 @@ def build(raw):
     for sw in raw.get("switches") or []:
         for ip, mac in sorted((sw.get("arp") or {}).items()):
             ip_of_mac.setdefault(mac, ip)
+    # Then the senders of PTP messages: a device on a VLAN where this computer has only a
+    # link-local address (no ARP entry for it anywhere) still sends from its own address.
+    clock_raw = raw.get("clock") or {}
+    for mac, ip in [(c.get("mac"), c.get("ip")) for c in clock_raw.get("leaders") or []] + \
+            [(m, (f or {}).get("ip")) for m, f in (clock_raw.get("followers") or {}).items()]:
+        if mac and ip:
+            ip_of_mac.setdefault(normalize_mac(mac), ip)
 
     # Milan / AVB entities ----------------------------------------------------------------
     by_entity = {}
