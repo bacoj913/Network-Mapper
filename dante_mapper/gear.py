@@ -338,11 +338,34 @@ def _title(html):
     return title[:80] or None
 
 
+def _connect(ip, port):
+    """A TCP connection to a device from this computer's card on its network (as the other
+    readers send): with two cards on one subnet (two VLANs), the routing table would send it
+    out of the wrong one. On a Mac the socket is held to the card (IP_BOUND_IF), as the
+    pings are; elsewhere it is bound to the card's address."""
+    from . import netif
+    source = netif.source_address(ip)
+    if not source:
+        return socket.create_connection((ip, port), timeout=WEB_TIMEOUT)
+    card = next((c.name for c in netif._source_cache["cards"] if c.ip == source[0]), None)
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        if card and sys.platform == "darwin":
+            sock.setsockopt(socket.IPPROTO_IP, 25, socket.if_nametoindex(card))  # IP_BOUND_IF
+        sock.bind(source)
+        sock.settimeout(WEB_TIMEOUT)
+        sock.connect((ip, port))
+    except OSError:
+        sock.close()
+        raise
+    return sock
+
+
 def _get(ip, port, secure, headers=b"", path="/"):
     """GET a page from a device's web server: (title, Server header, status, the login it
     asks for: its WWW-Authenticate header or None). HTTPS certificates are not verified (only
     a title is read, and these devices' certificates are self-signed)."""
-    raw = socket.create_connection((ip, port), timeout=WEB_TIMEOUT)
+    raw = _connect(ip, port)
     try:
         sock = raw
         if secure:
@@ -415,7 +438,7 @@ def auth_header(challenge, user, password, path="/"):
 
 def _ssh(ip):
     """A device's SSH greeting ("SSH-2.0-Cisco-1.25"), or None."""
-    with socket.create_connection((ip, SSH_PORT), timeout=WEB_TIMEOUT) as sock:
+    with _connect(ip, SSH_PORT) as sock:
         sock.settimeout(WEB_TIMEOUT)
         line = sock.recv(256).split(b"\r\n")[0].split(b"\n")[0]
     return _text(line) if line.startswith(b"SSH-") else None
@@ -430,7 +453,7 @@ RIEDEL_OUI = "00:19:7c"
 def _artist(ip):
     """Whether `ip` takes a connection on the Artist controller port."""
     try:
-        with socket.create_connection((ip, ARTIST_PORT), timeout=WEB_TIMEOUT):
+        with _connect(ip, ARTIST_PORT):
             return True
     except OSError:
         return False
