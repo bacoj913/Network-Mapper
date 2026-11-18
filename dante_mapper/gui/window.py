@@ -4318,6 +4318,12 @@ class MainWindow(QMainWindow):
         Details panel."""
         return "<span style='color:%s'>■</span>&nbsp;%s&nbsp;&nbsp;" % (color, esc(text))
 
+    def _card_text(self, card):
+        """One of this computer's cards as shown: "en1 (192.168.10.5)"."""
+        ip = next((i.ip for i in getattr(self, "interfaces", None) or [] if i.name == card),
+                  None)
+        return "%s (%s)" % (card, ip) if ip else card
+
     def _issues_html(self, d):
         """A device's issues, at the bottom of the Details panel: worst first, each in its
         severity's color (the same text as in the Errors list, without the device's name in
@@ -4426,6 +4432,9 @@ class MainWindow(QMainWindow):
             ("Model", esc(" ".join(x for x in (d.get("manufacturer"), d.get("model")) if x))),
             ("Host Name", esc(d.get("host") or "")),
             ("IP", esc(", ".join(d.get("ips") or []))),
+            # The card of this computer's that the device is reached through (its ARP entry's).
+            ("Reached From", esc(self._card_text(d.get("via"))) if d.get("via") and
+             d["kind"] != "self" else ""),
             ("DHCP Server", "Yes" if d.get("dhcp_server") else ""),
             ("MAC", esc(", ".join(d.get("macs") or []))),
             ("Switch Port", ports or ("Not found on a switch port" if self.model["switches"]

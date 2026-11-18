@@ -944,6 +944,8 @@ class OpenFromMapTest(unittest.TestCase):
             self.assertTrue(mine)
             html = win._device_html(fill)
             self.assertIn("<h4>Issues</h4>", html)
+            if fill.get("via"):  # (the card it is reached through)
+                self.assertIn("Reached From", html)
             self.assertGreater(html.index("<h4>Issues</h4>"), html.index("Rename"))
             # File → Save as Offline Design… asks where (the menu's checked state is not a
             # path), and saves; File → Open Offline Design… is in the menu.
