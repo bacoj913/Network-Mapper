@@ -44,6 +44,14 @@ SET = 0xA3
 # OIDs. The ones ending in .0 are single values; the rest are table columns to walk.
 SYS_DESCR = "1.3.6.1.2.1.1.1.0"
 SYS_NAME = "1.3.6.1.2.1.1.5.0"
+SYS_OBJECT_ID = "1.3.6.1.2.1.1.2.0"  # its maker's enterprise number: 1.3.6.1.4.1.<maker>...
+SYS_UPTIME = "1.3.6.1.2.1.1.3.0"  # hundredths of a second
+SYS_CONTACT = "1.3.6.1.2.1.1.4.0"
+SYS_LOCATION = "1.3.6.1.2.1.1.6.0"
+# Asked of every device in the same request as the switch search (no more packets): any
+# device that answers SNMP describes itself (an RTS unit's control port, a router, a UPS).
+SYSTEM = (("descr", SYS_DESCR), ("object_id", SYS_OBJECT_ID), ("uptime", SYS_UPTIME),
+          ("contact", SYS_CONTACT), ("location", SYS_LOCATION))
 IF_DESCR = "1.3.6.1.2.1.2.2.1.2"
 IF_OPER_STATUS = "1.3.6.1.2.1.2.2.1.8"
 IF_IN_ERRORS = "1.3.6.1.2.1.2.2.1.14"
@@ -352,14 +360,23 @@ class SnmpClient:
         return rows
 
 
-def probe(host, communities=("public",), timeout=0.6, port=161):
+def probe(host, communities=("public",), timeout=0.6, port=161, system=None):
     """Whether `host` is a switch (or router) that answers SNMP: (the community or SNMPv3 user
     it answered, its name, its number of bridge ports), else None. Sends one small GET per
-    community tried (an SNMPv3 user takes two: the engine discovery first)."""
+    community tried (an SNMPv3 user takes two: the engine discovery first). With `system`
+    (a dict), the same GET also asks for the device's description (SYSTEM), filled in there
+    with its name ({"name", "descr", "object_id", "uptime", "contact", "location"})."""
+    oids = [SYS_NAME, BRIDGE_NUM_PORTS] + ([oid for _, oid in SYSTEM] if system is not None
+                                           else [])
     for community in communities:
         client = SnmpClient(host, community, port=port, timeout=timeout, retries=0)
         try:
-            varbinds = client._send(GET, [SYS_NAME, BRIDGE_NUM_PORTS])
+            try:
+                varbinds = client._send(GET, oids)
+            except SnmpError as err:
+                if "SNMP error" not in str(err) or len(oids) == 2:
+                    raise
+                varbinds = client._send(GET, oids[:2])  # (an SNMPv1-like agent: as before)
         except SnmpError as err:
             if "SNMP error" in str(err):  # it answered but has no bridge table (SNMPv1-like)
                 return community, "", 0
@@ -367,26 +384,52 @@ def probe(host, communities=("public",), timeout=0.6, port=161):
         except OSError:
             continue
         values = {oid: (tag, value) for oid, tag, value in varbinds}
+        if system is not None:
+            system.update(_system(values))
         tag, ports = values.get(BRIDGE_NUM_PORTS, (None, None))
         ports = ports if tag == INTEGER and isinstance(ports, int) else 0
         return community, _text(values.get(SYS_NAME, (None, None))[1]), ports
     return None
 
 
+def _system(values):
+    """A device's own description from SYSTEM's answers: text values, the uptime in seconds,
+    its object ID ("1.3.6.1.4.1.1234.1"); only those it gave."""
+    out = {"name": _text(values.get(SYS_NAME, (None, None))[1])}
+    for key, oid in SYSTEM:
+        tag, value = values.get(oid, (None, None))
+        if value is None:
+            continue
+        if key == "uptime":
+            out[key] = int(value) // 100 if isinstance(value, int) else None
+        elif key == "object_id":
+            out[key] = value if isinstance(value, str) else None
+        elif isinstance(value, bytes):  # (a description can hold line breaks)
+            out[key] = " ".join(value.decode("utf-8", "replace").replace("\x00", "").split())
+        else:
+            out[key] = str(value)
+    return {k: v for k, v in out.items() if v not in (None, "")}
+
+
 def find_switches(hosts, communities=("public",), gateways=(), workers=64, timeout=0.6,
-                  port=161):
+                  port=161, systems=None):
     """The switches among `hosts`, found by querying each over SNMP: [(IP, community or
     SNMPv3 user)]. `communities`: what to try, or a function giving that for a host. A device
     with bridge ports is a switch; a default gateway that answers at all is also read (a
     router's ports carry the WAN). No setup is needed: switches with SNMP enabled are found
-    automatically."""
+    automatically. `systems` (a dict): filled with {host: its description (probe's
+    `system`)} for every host that answered, switch or not."""
     import concurrent.futures
     hosts = list(dict.fromkeys(list(gateways) + list(hosts)))
     found = []
+    described = {h: {} for h in hosts} if systems is not None else {}
     with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
         answers = dict(zip(hosts, pool.map(
             lambda h: probe(h, communities(h) if callable(communities) else communities,
-                            timeout, port), hosts)))
+                            timeout, port, described.get(h) if systems is not None else None),
+            hosts)))
+    if systems is not None:
+        systems.update({h: d for h, d in described.items() if answers.get(h) and d})
     for host in hosts:
         answer = answers.get(host)
         if answer and (answer[2] > 0 or host in gateways):
@@ -554,3 +597,41 @@ def read_arp(walk):
     # Not a host: no MAC, all zeros, broadcast or multicast.
     return {ip: mac for ip, mac in out.items()
             if mac and mac != "00:00:00:00:00:00" and not int(mac[:2], 16) & 1}
+
+
+def walk_text(host, community="public", base="1.3.6.1", port=161, timeout=2.0, client=None,
+              max_rows=5000):
+    """Every OID a device answers under `base`, one line each: "OID = value" (text as text,
+    other bytes as hex): python -m dante_mapper.snmp ADDRESS [COMMUNITY] --walk [BASE]."""
+    client = client or SnmpClient(host, community, port=port, timeout=timeout)
+    rows = client.walk(base, max_rows=max_rows)
+
+    def key(suffix):
+        return [int(p) for p in suffix.split(".") if p.isdigit()]
+    out = []
+    for suffix in sorted(rows, key=key):
+        value = rows[suffix]
+        text = " ".join(value.decode("utf-8", "replace").split()) if isinstance(value, bytes) \
+            and value.decode("utf-8", "replace").isprintable() else \
+            _text(value) if isinstance(value, bytes) else str(value)
+        out.append("%s.%s = %s" % (base, suffix, text))
+    return out
+
+
+if __name__ == "__main__":
+    import sys
+    args = [a for a in sys.argv[1:] if a != "--walk"]
+    if "--walk" not in sys.argv[1:] or not 1 <= len(args) <= 3:
+        print("List every value a device answers over SNMP (SNMPv2c):\n"
+              "  python -m dante_mapper.snmp ADDRESS [COMMUNITY] --walk [BASE]\n"
+              "COMMUNITY: its read community (default public); BASE: where to start (default\n"
+              "1.3.6.1, everything; 1.3.6.1.4.1 for the maker's own values).")
+        sys.exit(2)
+    try:
+        lines = walk_text(args[0], args[1] if len(args) > 1 else "public",
+                          args[2] if len(args) > 2 else "1.3.6.1")
+    except (SnmpError, OSError) as err:
+        print("%s: %s" % (args[0], err))
+        sys.exit(1)
+    print("\n".join(lines) or "No answer under that OID.")
+    print("%d values" % len(lines))

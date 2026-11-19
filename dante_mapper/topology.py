@@ -319,7 +319,8 @@ def _find_switches(raw, named, device_logins, write_community, cable_test, mdns_
         if not todo:
             break
         done.update(todo)
-        found = snmp.find_switches(todo, candidates, gateways=gateways)
+        found = snmp.find_switches(todo, candidates, gateways=gateways,
+                                   systems=raw.setdefault("snmp_system", {}))
         futures = {}
         for host, credential in found:
             _, write = logins.credentials(device_logins, "snmp", host, None, write_community)
@@ -1363,6 +1364,18 @@ def build(raw):
             device["firmware"] = device.get("firmware") or info.get("firmware")
             if info.get("source") == "Netgear NSDP":
                 device["gear_role"] = "Switch"  # (only Netgear switches answer it)
+    # What devices other than switches said of themselves over SNMP (asked in the switch
+    # search): their description, and their name where nothing else named them.
+    for ip, info in (raw.get("snmp_system") or {}).items():
+        device = by_ip.get(ip)
+        if device is None:
+            continue
+        device["snmp"] = info
+        name = str(info.get("name") or "").strip()
+        if name and name.lower() not in ("localhost", "(none)", "none") and \
+                unresolved(device):
+            device["snmp_name"] = name
+            device["name"] = name
     for ip, info in (raw.get("web") or {}).items():  # web page titles, SSH greetings
         device = by_ip.get(ip)
         if device and device["kind"] in ("other", "network"):
@@ -2288,8 +2301,8 @@ def join_devices(model, pairs=(), auto=False):
             if here and len(here) == 1 and not any(d in j for j in joins) and \
                     _rts_part(d, here[0]):
                 joins.append((here[0], d))
-        # A device named over LLDP with a Dante device's name or host name (an RTS unit's
-        # control port): another port of that unit.
+        # A device named over LLDP or by its own SNMP with a Dante device's name or host name
+        # (an RTS unit's control port): another port of that unit.
         by_name = {}
         for d in devices:
             if d.get("dante"):
@@ -2298,7 +2311,7 @@ def join_devices(model, pairs=(), auto=False):
                     if x:
                         by_name.setdefault(x.lower(), d)
         for d in devices:
-            unit = by_name.get(str(d.get("lldp_name") or "").lower())
+            unit = by_name.get(str(d.get("lldp_name") or d.get("snmp_name") or "").lower())
             if unit is not None and unit is not d and not any(d in j for j in joins):
                 joins.append((unit, d))
         # Artist frames: a frame's Dante cards, named by Riedel "...Node-<n>-Bay-<m>...",
@@ -2355,7 +2368,7 @@ def join_devices(model, pairs=(), auto=False):
     def port_entry(device):
         what = "Management" if managed(device) else "Dante" if device.get("dante") else \
             "%s controller" % device["controller"] if device.get("controller") else \
-            "Control" if device.get("lldp_name") else \
+            "Control" if device.get("lldp_name") or device.get("snmp_name") else \
             "Controller" if device.get("model") == "Artist controller" else \
             "AES67" if (device.get("comms") or {}).get("note") != comms_.DANTE_INTERFACE and \
             _mac_number(device) is not None else "Port"
@@ -2382,6 +2395,7 @@ def join_devices(model, pairs=(), auto=False):
         keep["attachments"] = list(keep.get("attachments") or []) + \
             list(other.get("attachments") or [])
         keep["host"] = keep.get("host") or other.get("host")
+        keep["snmp"] = keep.get("snmp") or other.get("snmp")  # (its control port's SNMP)
         theirs, mine = other.get("comms") or {}, keep.get("comms") or {}
         if theirs and (not mine or mine.get("note") or mine.get("error")):
             keep["comms"] = theirs  # (the station's reading, from its management address)

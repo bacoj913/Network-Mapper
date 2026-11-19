@@ -4496,6 +4496,7 @@ class MainWindow(QMainWindow):
             ("Type", esc(roles.role_text(d))),
             ("Model", esc(" ".join(x for x in (d.get("manufacturer"), d.get("model")) if x))),
             ("Model ID", esc(d.get("model_id") or "")),
+            ("Description", esc((d.get("snmp") or {}).get("descr") or "")),
             ("Host Name", esc(d.get("host") or "")),
             ("IP", esc(", ".join(d.get("ips") or []))),
             # The card of this computer's that the device is reached through (its ARP entry's).

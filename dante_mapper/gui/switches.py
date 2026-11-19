@@ -1838,6 +1838,17 @@ def device_sections(d, model=None, editor=None, changed=()):
                     ("Manufacturer", d.get("manufacturer")), ("Model", d.get("model")),
                     ("IP Address", ", ".join(d.get("ips") or [])),
                     ("Switch Port", _switch_port(d, model))) if value], note)
+    snmp_ = d.get("snmp") or {}
+    if snmp_:  # what it reports of itself over SNMP (asked in the switch search)
+        up = snmp_.get("uptime")
+        uptime = "" if up is None else "%d d %d h %02d min" % (
+            up // 86400, up // 3600 % 24, up // 60 % 60)
+        section("SNMP", "What the device reports of itself over SNMP", ["Setting", "Value"],
+                [[k, v] for k, v in (
+                    ("Name", snmp_.get("name") or ""), ("Description", snmp_.get("descr") or ""),
+                    ("Object ID", snmp_.get("object_id") or ""), ("Uptime", uptime),
+                    ("Location", snmp_.get("location") or ""),
+                    ("Contact", snmp_.get("contact") or "")) if v])
     health = (d.get("unica") or {}).get("health")
     if health:  # a Powersoft amplifier: its temperatures, fan, mains and outputs
         from .. import unica as unica_
