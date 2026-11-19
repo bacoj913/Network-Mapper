@@ -9,13 +9,14 @@ with changes applied, and how each change is sent.
     "Channel <n> Listen"           On or Off                          Green-GO (OSC script)
     "Channel <n> Level"            -40 dB to 12 dB                    Green-GO (OSC script)
     "Main Level", "Program Level"  -40 dB to 12 dB                    Green-GO (OSC script)
+    a Glensound setting            its values (glensound.py)          Glensound (GS protocol)
 
 Changes are kept as {label: value} per device until they are sent (Review Changes… → Send…,
 or Go Online… with Push)."""
 
 import copy
 
-from . import ccm, greengo, rrcs
+from . import ccm, glensound, greengo, rrcs
 
 BELTPACK_KEYS = "ABCD"
 UNASSIGNED = "Unassigned"
@@ -55,6 +56,9 @@ def values(reading):
         return _rrcs_values(reading)
     if system == "greengo":
         return _greengo_values(reading)
+    if system == "glensound":
+        return {label: ("gs", text, section)
+                for label, (section, text) in glensound.values(reading).items()}
     if system != "ccm":
         return out
     for e in (reading.get("beltpacks") or []) + (reading.get("stations") or []):
@@ -120,6 +124,12 @@ def writable(reading, label):
         return len(str(target.get("address")).split(".")) == 3, ""
     if kind in ("listen", "level"):
         return True, ""
+    if kind == "gs":
+        if reading.get("exclusive") and reading.get("access") is False:
+            return False, "Another Glensound controller has exclusive access."
+        return reading.get("password_ok") is not False, "" if reading.get(
+            "password_ok") is not False else "Password refused: set it in Settings → Device " \
+            "Logins (Glensound)."
     if kind == "role":
         return bool(target.get("id") is not None and reading.get("roles")), \
             "" if reading.get("roles") else "No roles read."
@@ -148,6 +158,8 @@ def choices(reading, label):
         return ["On", "Off"]
     if found[0] == "level":
         return ["%d dB" % v for v in greengo.LEVELS]
+    if found[0] == "gs":
+        return glensound.choices(reading, label)
     return [UNASSIGNED if found[0] == "key" else NONE] + channels
 
 
@@ -160,6 +172,11 @@ def apply(reading, edits):
         if label not in found:
             continue
         kind, _, target = found[label]
+        if kind == "gs":
+            for row in out.get("settings") or []:
+                if row[1] == label:
+                    row[2] = value
+            continue
         if kind == "xp":
             by_name = {port_name(p): p.get("address") for p in out.get("ports") or []}
             out["crosspoints"] = [x for x in out.get("crosspoints") or []
@@ -205,13 +222,16 @@ def describe(label, old, new):
 
 
 def send(ip, reading, label, value, token=None, timeout=3.0):
-    """Send one change to a Clear-Com station (`reading`: its reading before the change).
-    Raises ccm.CcmError (a 401 / 403 when it asks for a login)."""
+    """Send one change to an intercom device (`reading`: its reading before the change).
+    Raises ccm.CcmError (a 401 / 403 when it asks for a login), rrcs.RrcsError, or
+    glensound.GlensoundError."""
     found = values(reading).get(label)
     if not found:
         raise ccm.CcmError("%s: not on this station" % label)
     kind, old, target = found
     host, _, given = str(ip).partition(":")
+    if kind == "gs":
+        return glensound.send(host, reading, label, value, timeout=timeout)
     if kind == "xp":
         by_name = {port_name(p): p.get("address") for p in reading.get("ports") or []}
         now = _names(value, NONE)

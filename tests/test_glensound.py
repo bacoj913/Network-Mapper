@@ -1,0 +1,281 @@
+"""Glensound (GS protocol): packets, the reader against a stand-in Divine, settings of each
+model, sending a change, the issues and Log entries, and the Config sections."""
+
+import os
+import socket
+import struct
+import sys
+import threading
+import unittest
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+
+from dante_mapper import comms, glensound as gs, intercomedit  # noqa: E402
+from dante_mapper.gui import switches  # noqa: E402
+
+
+def info_payload(product=gs.DIVINE, name=b"Divine-Test"):
+    return gs.INFO.pack(0x1203, 0, 0, product, 0, 1, 0, 0, 0x0102030405060000,
+                        b"Divine-0a0b0c", name, b"") + bytes(8)
+
+
+def divine_report():
+    flags = 0b0000101  # LF Cut on, Dark Mode off, Mix Buttons on
+    eq = 2 << 4  # Ch 1: Normal
+    priorities = 1 | (2 << 3)  # P1 Ch 1, P2 Ch 2, P3 None
+    return struct.pack("<IIHBB4b4B12B4x", flags, eq, priorities, 1, 7, -12, 0, 4, 0,
+                       0, 5, 0, 40, 77, 2, 1, 0, 3, 2, 1, 1, 0b11111110, 0b0001, 80, 2)
+
+
+def device_report(flags=0b010101):
+    return struct.pack("<IBBBBBBHI", 48000, 2, 0, 0, 0, 0, 0, 0, flags)
+
+
+def block(kind, content):
+    return struct.pack("<BBH", kind, 0, len(content) // 4) + content
+
+
+def reply(opcode, payload=b"", flags=0):
+    return gs.HEADER.pack(gs.MAGIC, gs.HEADER.size + len(payload), opcode, flags, 0x01) + payload
+
+
+class FakeDevice:
+    """A Glensound device on 127.0.0.1 that answers unicast (as with exclusive access)."""
+
+    def __init__(self, product=gs.DIVINE, password=b"", reports=None, status=None):
+        self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self.sock.bind(("127.0.0.1", 0))
+        self.port = self.sock.getsockname()[1]
+        self.product, self.password = product, gs.password_bytes(password)
+        self.reports = reports if reports is not None else \
+            block(1, device_report()) + block(4, divine_report())
+        self.status = status if status is not None else \
+            struct.pack("<I4B", 2, 0, 0, 0, 0) + bytes(4) + bytes(8) + bytes([64, 95, 20, 0])
+        self.controls = []
+        threading.Thread(target=self.run, daemon=True).start()
+
+    def run(self):
+        while True:
+            try:
+                data, sender = self.sock.recvfrom(2048)
+            except OSError:
+                return
+            magic, _, opcode, _, _ = gs.HEADER.unpack_from(data)
+            valid = bytes(a ^ b for a, b in zip(magic, gs.MAGIC)) == self.password
+            flags = (gs.PASSWORD_VALID | gs.ACCESS_GRANTED) if valid else 0
+            if opcode == gs.GET_INFO:
+                self.sock.sendto(reply(gs.INFO_OP, info_payload(self.product)), sender)
+            elif opcode == gs.GET_CONFIG:
+                self.sock.sendto(reply(gs.CONFIG, bytes(8), flags), sender)
+            elif opcode == gs.GET_REPORT and valid:
+                self.sock.sendto(reply(gs.REPORT, self.reports), sender)
+            elif opcode == gs.GET_STATUS and valid:
+                self.sock.sendto(reply(gs.STATUS, self.status), sender)
+            elif opcode == gs.SET_CONTROL and valid:
+                self.controls.append(data[gs.HEADER.size:])
+
+    def close(self):
+        self.sock.close()
+
+
+def read(device, logins=None):
+    try:
+        return gs.read("127.0.0.1", device.port, timeout=1.0, logins=logins, multicast=False,
+                       wait=1.0)
+    finally:
+        device.close()
+
+
+class PacketTest(unittest.TestCase):
+    def test_header(self):
+        p = gs.packet(gs.GET_INFO)
+        self.assertEqual(p[:8], gs.MAGIC)
+        self.assertEqual(len(p), 16)
+        self.assertEqual(struct.unpack_from("<H", p, 8)[0], 16)
+        secret = gs.packet(gs.GET_CONFIG, password="abc")
+        self.assertEqual(bytes(a ^ b for a, b in zip(secret[:8], gs.MAGIC)),
+                         b"abc\x00\x00\x00\x00\x00")
+
+    def test_info(self):
+        i = gs.parse_info(info_payload())
+        self.assertEqual((i["model"], i["firmware"], i["name"]), ("Divine", "1.2.3",
+                                                                  "Divine-Test"))
+        legacy = gs.parse_info(info_payload(gs.DARK1616M)[:120])
+        self.assertEqual(legacy["model"], "DARK1616M")
+
+    def test_words(self):
+        self.assertEqual(gs.temperature(20), 54.0)
+        self.assertEqual(gs.temperature(0xF0), 36.0)
+        self.assertEqual(gs.trim_text(-64), "-32 dB")
+        self.assertEqual(gs.trim_text(63), "+15.75 dB")
+        self.assertEqual(gs.spark_level(104), "0 dB")
+        self.assertEqual(gs.pan_text(-3), "Left 3")
+
+
+class ReaderTest(unittest.TestCase):
+    def test_divine(self):
+        r = read(FakeDevice())
+        self.assertEqual(r["system"], "glensound")
+        self.assertEqual(r["model"], "Divine")
+        self.assertEqual(r["sample_rate"], 48000)
+        self.assertEqual(r["links"], [True, False])
+        self.assertTrue(r["locked"])
+        self.assertEqual(r["temperature"], 54.0)
+        v = {label: text for _, label, text in r["settings"]}
+        self.assertEqual(v["Volume"], "75%")
+        self.assertEqual(v["Mix"], "Ch 1")
+        self.assertEqual(v["LF Cut"], "On")
+        self.assertEqual(v["Dark Mode"], "Off")
+        self.assertEqual(v["Channel 1 Trim"], "-6 dB")
+        self.assertEqual(v["Channel 4 Delay"], "40 ms")
+        self.assertEqual(v["Channel 1 Speech Filter"], "On")
+        self.assertEqual(v["Priority 2"], "Ch 2")
+        self.assertEqual(v["Mix Ch 1 EQ"], "Normal")
+        self.assertEqual(v["Mix Ch 1"], "On")
+        self.assertEqual(v["Lineup"], "-24 dBFS")
+        self.assertEqual(v["Meter Mode"], "Colors")
+        self.assertEqual(v["Brightness"], "80%")
+        self.assertEqual(v["Speaker Group"], "2")
+        self.assertEqual(v["DAC Filter"], "Normal")
+        self.assertNotIn("password", r)
+
+    def test_password(self):
+        r = read(FakeDevice(password=b"secret"))
+        self.assertFalse(r["password_ok"])
+        self.assertEqual(r["settings"], [])
+        self.assertIn(("info", "D: password refused: set it in Settings → Device Logins "
+                               "(Glensound)"), gs.problems("D", r))
+        r = read(FakeDevice(password=b"secret"),
+                 [{"kind": "glensound", "device": "127.0.0.1", "password": "secret"}])
+        self.assertTrue(r["password_ok"])
+        gs._PASSWORDS.clear()
+
+    def test_send(self):
+        device = FakeDevice()
+        r = gs.read("127.0.0.1", device.port, timeout=1.0, multicast=False, wait=1.0)
+        gs.send("127.0.0.1", r, "Volume", "50%", port=device.port)
+        gs.send("127.0.0.1", r, "Channel 2 Trim", "+1 dB", port=device.port)
+        for _ in range(50):
+            if len(device.controls) == 2:
+                break
+            threading.Event().wait(0.02)
+        device.close()
+        self.assertEqual(device.controls, [bytes([14, 64, 0, 0]), bytes([8, 1, 4, 0])])
+        with self.assertRaises(gs.GlensoundError):
+            gs.send("127.0.0.1", r, "Volume", "loud", port=device.port)
+
+
+class ModelTest(unittest.TestCase):
+    def test_spark(self):
+        ui = struct.pack("<HH", 1 | (2 << 4), 0b01) + struct.pack("<" + "Bb" * 8, *(
+            [104, -3] + [0, 0] * 7)) + bytes([0b0010]) + bytes(3)
+        r = gs.build(gs.parse_info(info_payload(gs.SPARK)), gs.PASSWORD_VALID,
+                     {1: device_report(), 4: ui, 5: bytes([18, 0b11, 0, 0])}, None)
+        v = {label: text for _, label, text in r["settings"]}
+        self.assertEqual(v["Mic Gain"], "10 dB")
+        self.assertEqual(v["Phantom Power"], "On")
+        self.assertEqual(v["Compressor"], "On")
+        self.assertEqual(v["Cue 1 Level"], "0 dB")
+        self.assertEqual(v["Cue 1 Pan"], "Left 3")
+        self.assertEqual(v["Cue 1 Pot Mode"], "Limited")
+        self.assertEqual(v["PGM Mode"], "Momentary")
+        self.assertEqual(v["TB1 Mode"], "Toggle")
+        self.assertEqual(v["TB1 Mutes PGM"], "On")
+        self.assertEqual(gs._setting(r, "Cue 2 Pan").encode("Right 7"), bytes([9, 7, 1, 0]))
+
+    def test_dark8mai(self):
+        status = struct.pack("<I4B", 2, 0, 0, 0, 0) + bytes(8) + bytes([11, 6, 0, 0, 0, 0, 0,
+                                                                       0]) + \
+            struct.pack("<HH", 2 | (3 << 2) | (1 << 4), 0)
+        r = gs.build(gs.parse_info(info_payload(gs.DARK8MAI)), gs.PASSWORD_VALID,
+                     {1: device_report()}, gs.parse_status(gs.DARK8MAI, status))
+        v = {label: text for _, label, text in r["settings"]}
+        self.assertEqual((v["Input 1 Mode"], v["Input 1 Gain"]), ("Dynamic", "43 dB"))
+        self.assertEqual((v["Input 2 Mode"], v["Input 2 Gain"]), ("Phantom", "28 dB"))
+        self.assertEqual((v["Input 3 Mode"], v["Input 3 Gain"]), ("Line", "-9 dB"))
+        # The gains to choose from follow the mode (a mode changed first counts).
+        changed = intercomedit.apply(r, {"Input 3 Mode": "Dynamic"})
+        self.assertIn("61 dB", intercomedit.choices(changed, "Input 3 Gain"))
+        self.assertEqual(intercomedit.choices(r, "Input 3 Gain")[-1], "+9 dB")
+
+    def test_dark1616m(self):
+        mic = bytes(4 * 16)
+        mic = bytes([0, 3, 17, 17]) + mic[4:]
+        mic += struct.pack("<I", 1 | (3 << 2)) + bytes([0b1, 0, 0, 0])
+        status = struct.pack("<I4B", 2, 0, 0, 0, 0) + bytes(4) + bytes(32) + \
+            bytes([0b11, 0b10, 0, 0])
+        r = gs.build(gs.parse_info(info_payload(gs.DARK1616M)), gs.PASSWORD_VALID,
+                     {1: device_report(), 4: struct.pack("<HH", 2 | (1 << 2), 0), 5: mic},
+                     gs.parse_status(gs.DARK1616M, status))
+        v = {label: text for _, label, text in r["settings"]}
+        self.assertEqual((v["Input 1 Mode"], v["Input 1 Gain"]), ("Line", "0 dB"))
+        self.assertEqual(v["Inputs 1-2 Source"], "Digital")
+        self.assertEqual(v["Inputs 3-4 Source"], "Analog")
+        self.assertEqual(v["Inputs 1-2 Pairing"], "Stereo")
+        self.assertEqual(r["aes3_locked"], ["1-2", "3-4"])
+        self.assertEqual(r["digital"], ["3-4"])
+
+    def test_paradiso(self):
+        r = gs.build(gs.parse_info(info_payload(gs.PARADISO)), gs.PASSWORD_VALID,
+                     {1: device_report()}, None)
+        self.assertEqual(r["model"], "Paradiso")
+        self.assertEqual(r["settings"], [])
+
+
+class MapTest(unittest.TestCase):
+    def reading(self, **kw):
+        r = gs.build(gs.parse_info(info_payload()), gs.PASSWORD_VALID | gs.ACCESS_GRANTED,
+                     {1: device_report(), 4: divine_report()},
+                     gs.parse_status(gs.DIVINE, struct.pack("<I4B", 2, 0, 0, 0, 0) + bytes(12)
+                                     + bytes([64, 95, 20, 0])))
+        r.update(kw)
+        return r
+
+    def test_classify(self):
+        self.assertEqual(comms.classify({"manufacturer": "Glensound", "name": "D1"}),
+                         "glensound")
+        self.assertTrue(comms.live(self.reading()))
+
+    def test_issues_and_log(self):
+        hot = self.reading(locked=False, temperature=88.0)
+        out = comms.problems("D1", hot)
+        self.assertIn(("warning", "D1: clock not locked"), out)
+        self.assertIn(("warning", "D1: temperature 88 °C"), out)
+        new = self.reading(links=[False, False], locked=False)
+        new["settings"] = [row if row[1] != "Volume" else [row[0], row[1], "50%"]
+                           for row in new["settings"]]
+        log = comms.changes("D1", self.reading(), new)
+        self.assertIn(("warning", "D1: Primary link down"), log)
+        self.assertIn(("warning", "D1: clock lost lock"), log)
+        self.assertIn(("info", "D1: Volume 75% → 50%"), log)
+
+    def test_edits(self):
+        r = self.reading()
+        self.assertEqual(intercomedit.writable(r, "Volume"), (True, ""))
+        self.assertFalse(intercomedit.writable(dict(r, password_ok=False), "Volume")[0])
+        self.assertEqual(len(intercomedit.choices(r, "Mix")), 7)
+        changed = intercomedit.apply(r, {"Mix": "Ch 3+4"})
+        self.assertEqual(gs.values(changed)["Mix"][1], "Ch 3+4")
+        self.assertEqual(gs.values(r)["Mix"][1], "Ch 1")
+
+    def test_config_sections(self):
+        d = {"comms": self.reading(), "model": "Divine"}
+        sections = {s["name"]: s for s in switches.device_sections(d)}
+        rows = dict((row[0][0], row[1][0]) for row in sections["Glensound"]["rows"])
+        self.assertEqual(rows["Sample Rate"], "48 kHz")
+        self.assertEqual(rows["Links"], "Primary Up, Secondary Down")
+        self.assertEqual(rows["Temperature"], "54 °C")
+        self.assertEqual(sections["Speaker"]["edit"], [("Value", "%s")])
+        for name in ("Channels", "Mixes", "Panel", "Audio"):
+            self.assertIn(name, sections)
+
+    def test_model_on_map(self):
+        model = {"devices": [{"id": "a", "name": "D1", "kind": "dante", "dante": True,
+                              "manufacturer": "Glensound", "model": "", "ips": ["192.0.2.30"]}]}
+        comms.attach(model, {"comms": {"192.0.2.30": self.reading()}}, lambda *a, **k: None)
+        self.assertEqual(model["devices"][0]["model"], "Divine")
+        self.assertEqual(model["comms"][0]["title"], "Glensound")
+
+
+if __name__ == "__main__":
+    unittest.main()

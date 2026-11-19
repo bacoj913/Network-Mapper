@@ -662,8 +662,8 @@ class SwitchesPage(QWidget):
         """Whether a device's values can be changed here: a Clear-Com station, an RRCS gateway
         or a Green-GO device that was read."""
         c = (d or {}).get("comms") or {}
-        return c.get("system") in ("ccm", "rrcs", "greengo") and not c.get("error") and \
-            not c.get("note")
+        return c.get("system") in ("ccm", "rrcs", "greengo", "glensound") and \
+            not c.get("error") and not c.get("note")
 
     def _update_edit_bar(self, d):
         edits = self.intercom_edits.get((d or {}).get("id")) or {}
@@ -1751,6 +1751,41 @@ def device_sections(d, model=None, editor=None, changed=()):
                     ("Nodes", "" if info.get("nodes") is None else str(info["nodes"])),
                     ("Client Cards", "" if info.get("client_cards") is None else
                      str(info["client_cards"]))) if v not in ("", ("", None))])
+    elif system == "glensound":
+        from .. import glensound
+
+        def on(values, names, yes="On", no="Off"):
+            return ", ".join("%s %s" % (n, yes if v else no) for n, v in zip(names, values or []))
+        temp = info.get("temperature")
+        access = "Password refused" if info.get("password_ok") is False else \
+            "Exclusive (another controller)" if info.get("exclusive") and \
+            info.get("access") is False else "Shared" if info.get("access") else ""
+        section("Glensound", "Read over Glensound's GS protocol (UDP port 41161)",
+                ["Setting", "Value"],
+                [[k, v] for k, v in (
+                    ("Model", info.get("model") or ""), ("Name", info.get("name") or ""),
+                    ("Host Name", info.get("host") or ""),
+                    ("Firmware", info.get("firmware") or ""),
+                    ("Dante ID", info.get("dante_id") or ""),
+                    ("Access", (access, "warn" if access not in ("", "Shared") else None)),
+                    ("Sample Rate", glensound.rate_text(info.get("sample_rate"))),
+                    ("Clock Source", info.get("clock") or ""),
+                    ("Clock", "" if info.get("locked") is None else
+                     "Locked" if info["locked"] else ("Not locked", "bad")),
+                    ("Links", on(info.get("links"), ("Primary", "Secondary"), "Up", "Down")),
+                    ("Power Supplies", on(info.get("psu"), ("PSU 1", "PSU 2"))),
+                    ("PoE", on(info.get("poe"), ("PoE 1", "PoE 2"))),
+                    ("Temperature", "" if temp is None else
+                     ("%g °C" % temp, "warn" if temp >= glensound.HOT else None)),
+                    ("AES3 Locked", ", ".join(info.get("aes3_locked") or [])
+                     if "aes3_locked" in info else ""),
+                    ("Digital Inputs", ", ".join(info.get("digital") or [])
+                     if "digital" in info else "")) if v not in ("", ("", None))],
+                note or info.get("status_note") or "")
+        for name in dict.fromkeys(row[0] for row in info.get("settings") or []):
+            section(name, "Settings: changed here with Allow changes", ["Setting", "Value"],
+                    [[row[1], row[2]] for row in info["settings"] if row[0] == name],
+                    edit=[("Value", "%s")])
     elif system == "smartpanel":
         ptp = info.get("ptp") or {}
 

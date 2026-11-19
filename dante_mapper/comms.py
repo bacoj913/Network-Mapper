@@ -34,7 +34,8 @@ import socket
 import struct
 import time
 
-from . import aes70, artistagent, ccm, greengo, logins as logins_, rrcs, smartpanel
+from . import aes70, artistagent, ccm, glensound, greengo, logins as logins_, rrcs, \
+    smartpanel
 
 LOW_BATTERY = 20  # percent: a beltpack below it is reported
 WEAK_LINK = 30  # link quality (percent) below which a beltpack's radio link is reported
@@ -43,7 +44,8 @@ SAP_SECONDS = 32  # SAP announcements repeat every 30 s
 NAMES = {"ccm": "Clear-Com CCM", "eipa": "Clear-Com FreeSpeak II (Eclipse)",
          "rrcs": "Riedel Artist (RRCS)", "bolero": "Riedel Bolero", "aes70": "OMNEO (AES70)",
          "greengo": "Green-GO", "pliant": "Pliant CrewCom",
-         "smartpanel": "Riedel SmartPanel", "artist": "Riedel Artist (SNMP Agent)"}
+         "smartpanel": "Riedel SmartPanel", "artist": "Riedel Artist (SNMP Agent)",
+         "glensound": "Glensound"}
 # What cannot be read, and why: shown in the Config tab.
 UNREADABLE = {
     "eipa": "FreeSpeak II on an Eclipse frame is configured in EHX only: it has no network "
@@ -71,6 +73,9 @@ def classify(device, mdns_host=None):
     text = _text(device)
     names = " ".join((mdns_host or {}).get("names") or [])
     services = set(device.get("services") or []) | set((mdns_host or {}).get("services") or [])
+    if re.search(r"glensound", text + " " + names, re.I) or \
+            any("glensound" in str(x).lower() for x in services):
+        return "glensound"
     if re.search(r"bolero", text + " " + names, re.I):
         return "bolero"
     if re.search(r"green-?go|\bggo\b", text, re.I):
@@ -171,6 +176,8 @@ def read_one(ip, system, raw, greengo_port=greengo.PORT, timeout=3.0, logins=Non
         if system == "rrcs":
             host, _, port = ip.partition(":")
             return rrcs.read(host, int(port) if port else rrcs.PORT, timeout=timeout)
+        if system == "glensound":
+            return glensound.read(ip, timeout=min(timeout, 2.0), logins=logins)
         if system == "bolero":
             return {"system": "bolero", "web": "http://%s/" % ip}
         if system == "artist":
@@ -184,7 +191,7 @@ def read_one(ip, system, raw, greengo_port=greengo.PORT, timeout=3.0, logins=Non
                 return None
         return {"system": system}  # identified only (UNREADABLE says why)
     except (ccm.CcmError, aes70.Aes70Error, greengo.GreenGoError, rrcs.RrcsError,
-            artistagent.ArtistAgentError, OSError) as err:
+            artistagent.ArtistAgentError, glensound.GlensoundError, OSError) as err:
         return {"system": system, "error": str(err)}
 
 
@@ -346,6 +353,9 @@ def attach(model, raw, issue):
                 not d.get("model") or str(d["model"]).startswith("_") or
                 str(d["model"]).strip().lower() == str(d.get("manufacturer") or "").lower()):
             d["model"] = info["model"]
+        if system == "glensound" and info.get("model") and str(d.get("model") or "").strip(
+                ).lower() in ("", "glensound", (d.get("manufacturer") or "").lower()):
+            d["model"] = info["model"]
         if system == "smartpanel":  # its panel type as its model ("RSP-2318")
             if info.get("panel_type") and str(d.get("model") or "").strip().lower() in (
                     "", "riedel", (d.get("manufacturer") or "").lower()):
@@ -484,6 +494,8 @@ def problems(name, data):
             out.append(("error", "%s: the RRCS gateway is not connected to Artist" % name))
     elif system == "artist":
         out += artistagent.problems(name, data)
+    elif system == "glensound":
+        out += glensound.problems(name, data)
     elif system == "aes70":
         state = str(data.get("state") or "")
         if state and state != "Operational":
@@ -545,6 +557,8 @@ def changes(name, old, new):
     out = []
     if (old or {}).get("system") == "artist" and (new or {}).get("system") == "artist":
         return artistagent.changes(name, old, new)
+    if (old or {}).get("system") == "glensound" and (new or {}).get("system") == "glensound":
+        return glensound.changes(name, old, new)
     if (old or {}).get("system") != "ccm" or (new or {}).get("system") != "ccm":
         if (old or {}).get("connected") is True and (new or {}).get("connected") is False:
             out.append(("error", "%s: RRCS gateway lost Artist" % name))
@@ -587,5 +601,6 @@ def changes(name, old, new):
 
 def live(result):
     """Whether a device is read again between scans (its live state changes): CCM stations,
-    RRCS gateways, Artist SNMP Agents and Green-GO devices that answered."""
-    return result.get("system") in ("ccm", "rrcs", "greengo", "artist") and not result.get("error")
+    RRCS gateways, Artist SNMP Agents, Green-GO and Glensound devices that answered."""
+    return result.get("system") in ("ccm", "rrcs", "greengo", "artist", "glensound") and \
+        not result.get("error")

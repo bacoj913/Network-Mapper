@@ -11,6 +11,7 @@ application logs in to, and logins for particular devices.
     ccm         a Clear-Com station's CCM page (Arcadia, FreeSpeak Edge): user and password
     artist      a Riedel Artist SNMP Agent: its address (Device) and read community (User),
                 to read Artist's alarms and card counts
+    glensound   a Glensound device's password (8 characters; none from the factory)
     standard    one login for everything on a device that asks for a user and password (its
                 command line, its CCM page)
 
@@ -30,6 +31,7 @@ KINDS = {
     "switch": ("Switch (SSH / Telnet)", "User", "Password"),
     "ccm": ("Clear-Com CCM", "User", "Password"),
     "artist": ("Artist SNMP Agent", "Read community", ""),
+    "glensound": ("Glensound", "", "Password"),
     "standard": ("Standard Login (all devices)", "User", "Password"),
 }
 FACTORY_SWITCH_LOGIN = ("admin", "")  # a Netgear managed switch as it leaves the factory
