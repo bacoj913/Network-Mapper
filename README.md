@@ -195,8 +195,8 @@ ports 319 and 320) when running from the command line, run as root / administrat
 ### The toolbar
 
 - **On the left** are icon buttons (hover over each to see its name): **Sidebar**,
-  **Settings** and **Rescan**; the **View** pop-up menu (Network View, PA View, Comms View); then
-  **Audio Devices Only** and **Flash Front Panel**.
+  **Settings** and **Rescan**; the **View** pop-up menu (Network View, Audio View, PA View,
+  Comms View). Flash Front Panel is in Details, a device's right-click menu and Scan (Ctrl+I).
 - **In the center** are the seven pages: Network, Devices, Flows, Connections, Clock, Config
   and Log (⌘1–⌘7 (macOS) / Ctrl+1–Ctrl+7 (Windows)).
 - **On the right** is the search field (⌘F (macOS) / Ctrl+F (Windows)). On the map, it finds a
@@ -253,8 +253,8 @@ application idle until a card is chosen in the status bar.
   messages) and, on a Mac, Set Up / Remove Milan / AVB Access.
 - **Network Tools**: Ping, Traceroute, Look Up Name, Trace Path. See
   [Network Tools](#network-tools).
-- **View**: the pages; Network (Primary / Secondary / Both); zoom; Audio Devices Only, PA
-  System View and Map Overlays; the panels, the Errors window, the Dante ↔ Milan Bridge and Show Toolbar; full
+- **View**: the pages; Network (Primary / Secondary / Both); zoom; the views (Network View,
+  Audio View, PA View, Comms View) and Map Overlays; the panels, the Errors window, the Dante ↔ Milan Bridge and Show Toolbar; full
   screen. The application's appearance (theme, colors, text size) is set in **Settings →
   Appearance**.
 - **Workspace**: your saved layouts. See [Workspaces](#workspaces).
@@ -272,7 +272,7 @@ application idle until a card is chosen in the status bar.
   or press F2. Your label is stored by the device's MAC address, so it persists across rescans
   and IP address changes. The device's own name remains visible in Details and Find; clearing
   the label restores it.
-- **Audio Devices Only** (toolbar, Map menu, ⇧⌘A (macOS) / Ctrl+Shift+A (Windows)) shows only
+- **Audio View** (the View pop-up menu, Map menu, ⇧⌘A (macOS) / Ctrl+Shift+A (Windows)) shows only
   the audio devices and the network's own equipment (routers, access points, switches). It
   hides computers, printers, phones and other devices on the map, in Devices and in Find.
 - **Hide Unresolved Devices** (the tag button beside the map's zoom buttons, Map menu, ⇧⌘U
@@ -1101,7 +1101,7 @@ for handover or to keep with a show file:
 | Rename the selected device | F2 | F2 |
 | Zoom to Fit | ⌘0 | Ctrl+0 |
 | Zoom in / out | ⌘+ / ⌘− | Ctrl++ / Ctrl+− |
-| Audio Devices Only | ⇧⌘A | Ctrl+Shift+A |
+| Audio View | ⇧⌘A | Ctrl+Shift+A |
 | PA View | ⇧⌘P | Ctrl+Shift+P |
 | ISP node | ⇧⌘I | Ctrl+Shift+I |
 | Sidebar | ⌃⌘S | Ctrl+Alt+S |

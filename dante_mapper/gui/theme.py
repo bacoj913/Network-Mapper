@@ -302,6 +302,7 @@ QToolButton[segment="true"]#first:checked { padding-left: 12px; }
 QToolButton[segment="true"][ring="true"]:checked { background: %(panel)s; color: %(text)s;
     border-color: %(accent)s; }
 QToolButton[segment="true"]:disabled { color: %(faint)s; background: %(window)s; }
+QToolButton[more="true"]::menu-indicator { image: none; width: 0px; }
 QListWidget#settingsList { background: %(window)s; border: none;
     border-right: 1px solid %(border)s; padding: 6px 0; outline: none; }
 QListWidget#settingsList::item { padding: 0 12px; margin: 1px 8px; border-radius: 6px; }

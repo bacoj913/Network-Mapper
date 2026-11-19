@@ -247,6 +247,8 @@ STATE_VERSION = 2  # of the saved window layout
 # Built-in workspaces: the panels shown, and the page.
 # The views: the toolbar's View pop-up menu and the Map menu (key: title, tooltip).
 VIEWS = {"audio": ("Network View", "The ordinary map: every device on its switch port"),
+         "audio_devices": ("Audio View", "Audio devices only: computers, printers, phones and "
+                           "the like hidden (network equipment kept)"),
          "pa": ("PA View", "The map laid out as a PA seen from FOH, in the color code"),
          "comms": ("Comms View", "Intercom devices: Clear-Com / HME, RTS / Telex, Riedel, "
                    "Green-GO, Pliant")}
@@ -342,22 +344,29 @@ class _ToolRow(QWidget):
 
     def _fit(self, width):
         left, pages, right = self.sides
-        room = max(0, (width - pages.sizeHint().width() - 36) // 2)
-        # Move items into the » menu until each side fits in its half.
+        free = max(0, width - pages.sizeHint().width() - 36)  # (beside the pages)
+        # Move items into the » menu only while the two sides together do not fit beside the
+        # pages (a wide left side never hides the right side's items, room or not).
         hidden = []
         for widget, _fill in self.overflow:
             widget.show()
         self.more.hide()
         for widget, fill in self.overflow:
-            if max(_natural(left), _natural(right)) <= room:
+            if _natural(left) + _natural(right) <= free:
                 break
             widget.hide()
             hidden.append(fill)
             self.more.show()
         self.hidden_items = hidden
+        # The pages centered while each side fits in half the room; else as near as they fit.
+        half = free // 2
         want = max(_natural(left), _natural(right))
-        for side in (left, right):
-            side.setMinimumWidth(min(want, room))
+        if want <= half:
+            for side in (left, right):
+                side.setMinimumWidth(want)
+        else:
+            for side in (left, right):
+                side.setMinimumWidth(min(_natural(side), free))
 
     def fill_more(self, menu):
         menu.clear()
@@ -880,6 +889,7 @@ class MainWindow(QMainWindow):
             self.view_actions[key] = act
         self.act_comms = self.view_actions["comms"]
         self.act_comms.setShortcut("Ctrl+Shift+C")
+        self.view_actions["audio_devices"].setShortcut("Ctrl+Shift+A")
         # Use Company Profile: the imported profile on or off, kept loaded (with its key).
         self.act_use_profile = a("Use Company Profile", self._use_profile_toggled,
                                  checkable=True,
@@ -890,10 +900,12 @@ class MainWindow(QMainWindow):
         self.act_profile_manager = a("Company Profile Manager…", self.open_profile_manager)
         self.profile_manager = None
         self.load_naming_profile()
-        # Audio Devices Only hides computers, printers, phones and the like (not network
-        # equipment).
-        self.act_audio = a("Audio Devices Only", self._audio_only, "Ctrl+Shift+A", checkable=True,
+        # Audio View (audio devices only) hides computers, printers, phones and the like (not
+        # network equipment).
+        # (Audio View in the view menus: Network View with this on.)
+        self.act_audio = a("Audio View", self._audio_only, None, checkable=True,
                            checked=self.settings.value("audio_only", False, type=bool))
+        self.view_actions[self._view_key()].setChecked(True)
         # Devices that could not be named (only an address or MAC): hidden while this is on.
         self.act_unresolved = a("Hide Unresolved Devices", self._audio_only, "Ctrl+Shift+U",
                                 checkable=True,
@@ -1141,8 +1153,8 @@ class MainWindow(QMainWindow):
             m.addAction(act)
             self.net_actions[key] = act
         m.addSeparator()
-        m.addAction(self.act_audio)  # (ISP / WAN is in Settings → Map)
-        m.addAction(self.act_unresolved)
+        m.addAction(self.act_unresolved)  # (Audio View is with the views; ISP / WAN in
+        # Settings → Map)
         m.addAction(self.act_addresses)
         overlays = m.addMenu("Map Overlays")
         for act in (self.act_ports, self.act_vlans, self.act_traffic, self.act_load, self.act_ping,
@@ -1212,13 +1224,14 @@ class MainWindow(QMainWindow):
         row.setSpacing(4)
         self.tool_buttons = []
         for act in (self.act_sidebar, None, self.act_settings, self.act_rescan, self.act_offline,
-                    None, "views", None, self.act_audio, self.act_flash):
+                    None, "views"):
             if act is None:
                 row.addSpacing(10)
                 continue
             if act == "views":  # the view, as a pop-up menu
                 self.view_box = QComboBox()
-                self.view_box.setToolTip("View: the ordinary map, PA View or Comms View")
+                self.view_box.setToolTip("View: the ordinary map, audio devices only, PA View or "
+                                         "Comms View")
                 self.view_box.setFocusPolicy(Qt.NoFocus)
                 for key, (title, tip) in VIEWS.items():
                     self.view_box.addItem(title, key)
@@ -1226,7 +1239,7 @@ class MainWindow(QMainWindow):
                 # Wide enough for its longest view's name (the toolbar must not squeeze it).
                 self.view_box.setSizeAdjustPolicy(QComboBox.AdjustToContents)
                 self.view_box.setMinimumContentsLength(max(len(t) for t, _ in VIEWS.values()))
-                self.view_box.setCurrentIndex(self.view_box.findData(self.view_mode))
+                self.view_box.setCurrentIndex(self.view_box.findData(self._view_key()))
                 self.view_box.activated.connect(
                     lambda i: self.set_view(self.view_box.itemData(i)))
                 row.addWidget(self.view_box)
@@ -1296,6 +1309,7 @@ class MainWindow(QMainWindow):
         more.setToolTip("More Toolbar Items")
         more.setFocusPolicy(Qt.NoFocus)
         more.setPopupMode(QToolButton.InstantPopup)
+        more.setProperty("more", True)  # (no menu arrow beside the »: theme.stylesheet)
         more.setMenu(QMenu(more))
         more.menu().aboutToShow.connect(lambda: bar.fill_more(more.menu()))
         more.hide()
@@ -1312,8 +1326,6 @@ class MainWindow(QMainWindow):
                                       self.set_view(key))
         by_action = {b.defaultAction(): b for b in self.tool_buttons}
         overflow = [(self.search_field, lambda m: m.addAction(self.act_find))]
-        for act in (self.act_flash, self.act_audio):
-            overflow.append((by_action[act], lambda m, a=act: m.addAction(a)))
         overflow.append((self.view_box, views))
         for act in (self.act_rescan, self.act_settings):
             overflow.append((by_action[act], lambda m, a=act: m.addAction(a)))
@@ -4053,6 +4065,7 @@ class MainWindow(QMainWindow):
 
     def _audio_only(self, *_args):
         """Audio devices only: the map, the Devices table and Find show only audio devices."""
+        self._show_view()  # (Audio View or Network View in the view menus)
         self._redraw()
         if self.model:
             self._fill_devices()
@@ -4355,7 +4368,7 @@ class MainWindow(QMainWindow):
             self._find_step(1)
         else:
             self.search_count.setText("No matches" if not hidden else
-                                      "%d hidden by Audio Devices Only" % hidden)
+                                      "%d hidden by Audio View" % hidden)
             self._highlight()
 
     def _find_step(self, delta):
@@ -5295,8 +5308,21 @@ class MainWindow(QMainWindow):
         self.set_view(space.get("view") or ("pa" if space.get("pa_view") else "audio"))
         self.settings.setValue("workspace", name)
 
+    def _view_key(self):
+        """The view shown, as the view menus name it: Audio View is Network View with audio
+        devices only."""
+        if self.view_mode == "audio" and self.act_audio.isChecked():
+            return "audio_devices"
+        return self.view_mode
+
     def set_view(self, key):
-        """Show the map as Network View (the ordinary map), PA View or Comms View."""
+        """Show the map as Network View (the ordinary map), Audio View (audio devices only),
+        PA View or Comms View."""
+        if key in ("audio", "audio_devices"):  # (Network View: every device again)
+            self.act_audio.blockSignals(True)
+            self.act_audio.setChecked(key == "audio_devices")
+            self.act_audio.blockSignals(False)
+            key = "audio"
         self.view_mode = key if key in VIEWS else "audio"
         self.settings.setValue("view_mode", self.view_mode)
         self._show_view()
@@ -5310,9 +5336,9 @@ class MainWindow(QMainWindow):
         self.act_pa.blockSignals(True)
         self.act_pa.setChecked(self.view_mode == "pa")
         self.act_pa.blockSignals(False)
-        self.view_actions[self.view_mode].setChecked(True)
+        self.view_actions[self._view_key()].setChecked(True)
         if hasattr(self, "view_box"):
-            self.view_box.setCurrentIndex(self.view_box.findData(self.view_mode))
+            self.view_box.setCurrentIndex(self.view_box.findData(self._view_key()))
 
     # --- recent maps, edit commands, the window -------------------------------------------
 

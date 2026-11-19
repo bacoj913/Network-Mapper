@@ -98,6 +98,7 @@ class Segmented(QWidget):
         self.more.setProperty("segment", True)
         self.more.setFont(QApplication.font())
         self.more.setPopupMode(QToolButton.InstantPopup)
+        self.more.setProperty("more", True)  # (no menu arrow beside the »: theme.stylesheet)
         self.more.setMenu(QMenu(self.more))
         self.more.menu().aboutToShow.connect(self._fill_more)
         self.more.hide()

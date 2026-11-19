@@ -4,6 +4,10 @@ __pycache__/
 *.json
 !.vscode/*.json
 !docs/example-company-profile.json
+# Saved maps, offline designs and company profiles: real names and addresses, never committed.
+*.nmmap
+*.nmdesign
+*.nmprofile
 build/
 dist/
 .venv/

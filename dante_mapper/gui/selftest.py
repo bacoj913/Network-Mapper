@@ -1573,7 +1573,7 @@ def _try_audio_only(app, win, report):
                 in layout.HIDDEN_KINDS]
     report["audio_only"] = [len(win.view.map.rows), win.devices_model.rowCount()]
     if on_map or in_table or not win.view.map.rows:
-        problems.append("Audio Devices Only still shows %s" % (on_map + in_table)[:5])
+        problems.append("Audio View still shows %s" % (on_map + in_table)[:5])
     win.act_audio.setChecked(False)
     win._audio_only()
     return problems

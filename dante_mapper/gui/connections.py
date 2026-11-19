@@ -163,6 +163,8 @@ class ConnectionsCanvas(QWidget):
         """A curve for each flow (Streams) or each channel of each flow (Channels) between the
         cards shown."""
         self.lines = []
+        if not self.model:  # (no map yet: the window resized before the first scan)
+            return
         tx_cards = {c.device["id"]: c for c in self.talkers}
         rx_cards = {c.device["id"]: c for c in self.listeners}
         for index, flow in enumerate(self.model["flows"]):

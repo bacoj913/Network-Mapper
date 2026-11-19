@@ -1408,8 +1408,15 @@ class ViewMenuTest(unittest.TestCase):
             amp.update(name="FS-II BASE", manufacturer="Clear-Com")
             win.set_model(model)
             self.assertEqual([win.view_box.itemText(i) for i in range(win.view_box.count())],
-                             ["Network View", "PA View", "Comms View"])
+                             ["Network View", "Audio View", "PA View", "Comms View"])
             everything = len(win.view.map.rows)
+            win.set_view("audio_devices")  # (Audio View: Network View, audio devices only)
+            self.assertTrue(win.act_audio.isChecked())
+            self.assertEqual(win.view_box.currentText(), "Audio View")
+            self.assertLess(len(win.view.map.rows), everything)
+            win.set_view("audio")
+            self.assertFalse(win.act_audio.isChecked())
+            self.assertEqual(len(win.view.map.rows), everything)
             win.set_view("comms")
             # (the demo's own intercoms too: FS-II-BASE and OMNEO-ODIN)
             self.assertEqual(sorted(win.view.map.rows),
