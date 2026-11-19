@@ -189,3 +189,114 @@ def read(ip, port, timeout=2.0, connect=None):
         except (struct.error, Aes70Error, IndexError):
             continue  # one unreadable answer: the others still count
     return out
+
+
+# --- the object tree (python -m dante_mapper.aes70 ADDRESS [PORT] --tree) ------------------
+
+ROOT_BLOCK = 100  # every device's root block
+# Class names (AES70 class IDs) for the list; others are shown by ID.
+CLASSES = {"1": "Root", "1.1": "Worker", "1.1.1": "Actuator", "1.1.2": "Sensor",
+           "1.1.3": "Block", "1.1.2.1": "Basic Sensor", "1.1.2.2": "Level Sensor",
+           "1.1.2.3": "Audio Level Sensor", "1.1.2.4": "Time Interval Sensor",
+           "1.1.2.5": "Frequency Sensor", "1.1.2.6": "Temperature Sensor",
+           "1.1.2.7": "Identification Sensor", "1.1.2.8": "Voltage Sensor",
+           "1.1.2.9": "Current Sensor", "1.1.2.10": "Impedance Sensor",
+           "1.1.2.11": "Gain Sensor", "1.2": "Agent", "1.3": "Manager"}
+
+
+def parse_members(data, recursive=True):
+    """GetMembersRecursive (an OcaBlockMember each: the object's number, its class ID and
+    version, then its container's number), or GetMembers (no container): [(object number,
+    class ID "1.1.2.6", container or None)]."""
+    count = struct.unpack_from(">H", data, 0)[0]
+    pos, out = 2, []
+    for _ in range(count):
+        number, fields = struct.unpack_from(">IH", data, pos)
+        pos += 6
+        class_id = ".".join(str(x) for x in struct.unpack_from(">%dH" % fields, data, pos))
+        pos += 2 * fields + 2  # (and the class version)
+        container = None
+        if recursive:
+            container = struct.unpack_from(">I", data, pos)[0]
+            pos += 4
+        out.append((number, class_id, container))
+    return out
+
+
+def _calls(sock, commands, timeout):
+    """Send commands [(target, level, index)] and collect the answers: [(status, data)] in
+    their order (status None: not answered in time)."""
+    sock.sendall(b"".join(command(n + 1, target, level, index)
+                          for n, (target, level, index) in enumerate(commands)))
+    answers, buffer = {}, b""
+    sock.settimeout(timeout)
+    try:
+        while len(answers) < len(commands):
+            chunk = sock.recv(65536)
+            if not chunk:
+                break
+            found, buffer = parse_responses(buffer + chunk)
+            answers.update(found)
+    except socket.timeout:
+        pass
+    return [answers.get(n + 1, (None, b"")) for n in range(len(commands))]
+
+
+def tree(ip, port, timeout=5.0, connect=None):
+    """Every object in the device: [(object number, class ID, class name, container, role)],
+    from its root block (GetMembersRecursive, 3.6; else GetMembers, 3.5, block by block)
+    and each object's role (GetRole, 1.5). No values are read."""
+    connect = connect or (lambda address, wait: socket.create_connection(
+        address, wait, source_address=netif.source_address(address[0])))
+    try:
+        sock = connect((ip, int(port)), timeout)
+    except OSError as err:
+        raise Aes70Error("%s:%s: %s" % (ip, port, err)) from err
+    try:
+        (status, data), = _calls(sock, [(ROOT_BLOCK, 3, 6)], timeout)
+        if status == 0:
+            members = parse_members(data)
+        else:  # (no GetMembersRecursive: each block's members in turn)
+            members, blocks = [], [ROOT_BLOCK]
+            while blocks:
+                block = blocks.pop(0)
+                (status, data), = _calls(sock, [(block, 3, 5)], timeout)
+                if status != 0:
+                    continue
+                for number, class_id, _ in parse_members(data, recursive=False):
+                    members.append((number, class_id, block))
+                    if class_id.startswith("1.1.3"):
+                        blocks.append(number)
+        roles = _calls(sock, [(number, 1, 5) for number, _, _ in members], timeout) \
+            if members else []
+    except OSError as err:
+        raise Aes70Error("%s:%s: %s" % (ip, port, err)) from err
+    finally:
+        sock.close()
+    out = []
+    for (number, class_id, container), (status, data) in zip(members, roles):
+        name = next((CLASSES[c] for c in sorted(CLASSES, key=len, reverse=True)
+                     if class_id == c), "")
+        role = read_string(data)[0] if status == 0 and data else ""
+        out.append((number, class_id, name, container, role))
+    return out
+
+
+if __name__ == "__main__":
+    import sys
+    args = [a for a in sys.argv[1:] if a != "--tree"]
+    if "--tree" not in sys.argv[1:] or not 1 <= len(args) <= 2:
+        print("List an AES70 device's objects (class and role, no values):\n"
+              "  python -m dante_mapper.aes70 ADDRESS [PORT] --tree\n"
+              "PORT: the one it announces as _oca._tcp (default 65000).")
+        sys.exit(2)
+    try:
+        objects = tree(args[0], args[1] if len(args) > 1 else 65000)
+    except Aes70Error as err:
+        print(err)
+        sys.exit(1)
+    print("%d objects" % len(objects))
+    print("%-10s %-10s %-14s %-22s %s" % ("Object", "Container", "Class", "Class Name", "Role"))
+    for number, class_id, name, container, role in objects:
+        print("%-10d %-10s %-14s %-22s %s" % (number, "" if container is None else container,
+                                              class_id, name, role))

@@ -1540,3 +1540,47 @@ class Aes70ProblemsTest(unittest.TestCase):
                                ("info", "V-ODIN-1: power standby")])
         self.assertEqual(comms.problems("ODIN", {"system": "aes70", "state": "Operational",
                                                  "reset_cause": "Power on"}), [])
+
+
+class Aes70TreeTest(unittest.TestCase):
+    def test_members(self):
+        """GetMembersRecursive's answer: object, class ID (and version), container."""
+        def member(number, class_id, container):
+            parts = [int(x) for x in class_id.split(".")]
+            return struct.pack(">IH", number, len(parts)) + struct.pack(
+                ">%dH" % len(parts), *parts) + struct.pack(">HI", 2, container)
+        data = struct.pack(">H", 2) + member(4096, "1.1.2.6", 100) + member(4097, "1.1.3", 100)
+        self.assertEqual(aes70.parse_members(data),
+                         [(4096, "1.1.2.6", 100), (4097, "1.1.3", 100)])
+        self.assertEqual(aes70.CLASSES["1.1.2.6"], "Temperature Sensor")
+
+    def test_tree(self):
+        """The root block's members, then each one's role, from a stand-in device."""
+        member = struct.pack(">IH4HHI", 4096, 4, 1, 1, 2, 6, 2, 100)
+
+        class Device:
+            def __init__(self):
+                self.out = b""
+
+            def sendall(self, data):
+                pos = 0
+                while pos < len(data):
+                    size = struct.unpack_from(">I", data, pos + 3)[0]
+                    handle, target, level, index = struct.unpack_from(">IIHH", data, pos + 14)
+                    body = struct.pack(">H", 1) + member if (target, index) == (100, 6) \
+                        else ocp_string("PSU Temperature")
+                    self.out += ocp_response(handle, 0, body)
+                    pos += 1 + size
+
+            def recv(self, n):
+                data, self.out = self.out, b""
+                return data
+
+            def settimeout(self, seconds):
+                pass
+
+            def close(self):
+                pass
+        objects = aes70.tree("192.0.2.70", 65000, connect=lambda *a: Device())
+        self.assertEqual(objects, [(4096, "1.1.2.6", "Temperature Sensor", 100,
+                                    "PSU Temperature")])
