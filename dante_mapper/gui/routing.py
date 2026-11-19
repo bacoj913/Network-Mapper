@@ -306,6 +306,50 @@ class RoutingModel(QAbstractTableModel):
         return name if channel is None else "%s@%s" % (channel, name)
 
 
+# The grid as Dante Controller draws it: every heading and crosspoint its own box, with a dark
+# gutter between them; devices' headings lighter, with a boxed + / − to expand or collapse.
+GUTTER = 1  # px of gutter on each side of a box
+CELL = 26  # px: crosspoints are square
+
+
+def grid_colors():
+    """The grid's colors from the theme: gutter, cell, channel heading, device heading,
+    expander and tree lines."""
+    dark = theme.is_dark()
+    c = theme.colors(dark)
+    # (The gutter darker than the boxes: the map's background in the dark theme, the border
+    # color in the light one.)
+    return {"gutter": c["map_bg"] if dark else c["border"], "cell": c["window"],
+            "channel": c["panel"],
+            "device": c["node_head"], "line": c["faint"], "text": c["text"]}
+
+
+def draw_expander(painter, center, opened, color):
+    """A boxed + (collapsed) or − (expanded), 11 px, centered on `center`."""
+    painter.save()
+    painter.setRenderHint(QPainter.Antialiasing, False)
+    painter.setPen(QPen(color, 1))
+    painter.setBrush(Qt.NoBrush)
+    x, y = int(center.x()) - 5, int(center.y()) - 5
+    painter.drawRect(QRect(x, y, 10, 10))
+    painter.drawLine(x + 3, y + 5, x + 7, y + 5)
+    if not opened:
+        painter.drawLine(x + 5, y + 3, x + 5, y + 7)
+    painter.restore()
+
+
+def draw_glyph(painter, rect, opened, color):
+    """A plain + or − in a crosspoint where two devices meet (no routing between them)."""
+    painter.save()
+    painter.setRenderHint(QPainter.Antialiasing, False)
+    painter.setPen(QPen(color, 1))
+    c = rect.center()
+    painter.drawLine(c.x() - 4, c.y(), c.x() + 4, c.y())
+    if not opened:
+        painter.drawLine(c.x(), c.y() - 4, c.x(), c.y() + 4)
+    painter.restore()
+
+
 class MarkDelegate(QStyledItemDelegate):
     """A crosspoint: a tick in a status-colored disc where channels are routed; where a
     device's own row or column meets another, a smaller dot (routing between the two)."""
@@ -316,22 +360,35 @@ class MarkDelegate(QStyledItemDelegate):
         self.view = view
 
     def paint(self, painter, option, index):
-        """Draw a crosspoint: its shading on a device's row or column, then its tick or dot."""
+        """Draw a crosspoint as Dante Controller does: a box in its gutter; routed, a square
+        in its status color with a tick; where two devices meet, a smaller square when they
+        are routed, else + or − (both expanded)."""
         painter.save()
-        palette = self.view.palette()
-        if index.data(DEVICE_ROLE):
-            painter.fillRect(option.rect, palette.alternateBase())
+        g = grid_colors()
+        painter.fillRect(option.rect, g["gutter"])
+        box = option.rect.adjusted(GUTTER, GUTTER, -GUTTER, -GUTTER)
+        painter.fillRect(box, g["cell"])
+        model = index.model()
+        rows, cols = getattr(model, "rows", None), getattr(model, "cols", None)
+        both = False
+        opened = True
+        if rows and cols and index.row() < len(rows) and index.column() < len(cols):
+            (rx, rx_ch), (tx, tx_ch) = rows[index.row()], cols[index.column()]
+            both = rx_ch is None and tx_ch is None
+            if both:
+                opened = model.is_open(Qt.Vertical, rx) and model.is_open(Qt.Horizontal, tx)
         mark = index.data(MARK_ROLE)
         if mark:
             severity, summary = mark
             color = status_color(severity)
-            painter.setRenderHint(painter.RenderHint.Antialiasing)
-            c = QRectF(option.rect).center()
-            r = min(option.rect.width(), option.rect.height()) / 2 - (6 if summary else 4)
-            painter.setPen(Qt.NoPen)
-            painter.setBrush(color)
-            painter.drawEllipse(c, r, r)
-            if not summary:  # a white tick in the disc, sized to it
+            side = min(box.width(), box.height()) - (10 if summary else 2)
+            square = QRect(0, 0, side, side)
+            square.moveCenter(box.center())
+            painter.fillRect(square, color)
+            if not summary:  # a tick in the square
+                painter.setRenderHint(painter.RenderHint.Antialiasing)
+                c = QRectF(square).center()
+                r = min(square.width(), square.height()) / 2
                 tick = QPainterPath(QPointF(c.x() - r * 0.5, c.y()))
                 tick.lineTo(c.x() - r * 0.12, c.y() + r * 0.4)
                 tick.lineTo(c.x() + r * 0.55, c.y() - r * 0.4)
@@ -339,6 +396,8 @@ class MarkDelegate(QStyledItemDelegate):
                                     Qt.RoundJoin))
                 painter.setBrush(Qt.NoBrush)
                 painter.drawPath(tick)
+        elif both:
+            draw_glyph(painter, box, opened, g["line"])
         painter.restore()
 
 
@@ -349,8 +408,11 @@ class TopHeader(QHeaderView):
         """A clickable heading with narrow, fixed-width columns."""
         super().__init__(Qt.Horizontal, parent)
         self.setSectionsClickable(True)
-        self.setDefaultSectionSize(26)
-        self.setMinimumSectionSize(22)
+        # (Without the app's header padding, which would make the columns wider than the
+        # rows: crosspoints are square.)
+        self.setStyleSheet("QHeaderView::section { padding: 0px; }")
+        self.setMinimumSectionSize(CELL)
+        self.setDefaultSectionSize(CELL)
         self.setSectionResizeMode(QHeaderView.Fixed)
 
     def sizeHint(self):
@@ -362,23 +424,38 @@ class TopHeader(QHeaderView):
         painter.save()
         model = self.model()
         device = model.headerData(index, Qt.Horizontal, DEVICE_ROLE) if model else False
-        painter.fillRect(rect, self.palette().alternateBase() if device else
-                         self.palette().window())
-        painter.setPen(self.palette().mid().color())
-        painter.drawLine(rect.topRight(), rect.bottomRight())
-        text = model.headerData(index, Qt.Horizontal) if model else ""
+        g = grid_colors()
+        painter.fillRect(rect, g["gutter"])
+        box = rect.adjusted(GUTTER, GUTTER, -GUTTER, -GUTTER)
+        text = str(model.headerData(index, Qt.Horizontal) or "") if model else ""
+        room = rect.height() - 12
+        if device:  # a lighter box, its expander at the top
+            painter.fillRect(box, g["device"])
+            opened = text.startswith("▾")
+            text = text[2:]
+            draw_expander(painter, QPointF(box.center().x(), box.top() + 9), opened, g["line"])
+            if opened:  # (the tree line over its channels starts here)
+                painter.setPen(QPen(g["line"], 1))
+                painter.drawLine(box.center().x() + 6, rect.top() + 9, rect.right(),
+                                 rect.top() + 9)
+            room -= 18
+        else:  # its channel, under its device on a tree line
+            painter.fillRect(box.adjusted(0, 22, 0, 0), g["channel"])
+            painter.setPen(QPen(g["line"], 1))
+            painter.drawLine(rect.left(), rect.top() + 9, rect.right(), rect.top() + 9)
+            painter.drawLine(rect.center().x(), rect.top() + 9, rect.center().x(),
+                             rect.top() + 21)
         font = model.headerData(index, Qt.Horizontal, Qt.FontRole) if model else None
         if font:
             painter.setFont(font)
-        painter.setPen(self.palette().windowText().color())
+        painter.setPen(g["text"])
         # Rotate the text: from the section's bottom, reading upwards, centered horizontally
         # (once turned, the text's box spans the column's width either side of its center).
         painter.translate(rect.x() + rect.width() / 2, rect.bottom() - 6)
         painter.rotate(-90)
-        painter.drawText(QRect(0, -(rect.width() // 2), rect.height() - 10, rect.width()),
+        painter.drawText(QRect(0, -(rect.width() // 2), room, rect.width()),
                          Qt.AlignLeft | Qt.AlignVCenter,
-                         painter.fontMetrics().elidedText(str(text or ""), Qt.ElideRight,
-                                                          rect.height() - 12))
+                         painter.fontMetrics().elidedText(text, Qt.ElideRight, room))
         painter.restore()
 
 
@@ -394,17 +471,30 @@ class SideHeader(QHeaderView):
         model = self.model()
         device = model.headerData(index, Qt.Vertical, DEVICE_ROLE) if model else False
         painter.save()
-        painter.fillRect(rect, self.palette().alternateBase() if device else
-                         self.palette().window())
-        painter.setPen(self.palette().mid().color())
-        painter.drawLine(rect.bottomLeft(), rect.bottomRight())
+        g = grid_colors()
+        painter.fillRect(rect, g["gutter"])
+        box = rect.adjusted(GUTTER, GUTTER, -GUTTER, -GUTTER)
+        text = str(model.headerData(index, Qt.Vertical) or "") if model else ""
+        if device:  # a lighter box, its expander at the left
+            painter.fillRect(box, g["device"])
+            opened = text.startswith("▾")
+            text = text[2:]
+            draw_expander(painter, QPointF(box.left() + 10, box.center().y()), opened,
+                          g["line"])
+            inner = rect.adjusted(22, 0, -6, 0)
+        else:  # its channel, under its device on a tree line
+            painter.fillRect(box.adjusted(22, 0, 0, 0), g["channel"])
+            painter.setPen(QPen(g["line"], 1))
+            x = rect.left() + 11
+            painter.drawLine(x, rect.top(), x, rect.bottom())
+            painter.drawLine(x, rect.center().y(), x + 8, rect.center().y())
+            text = text.strip()
+            inner = rect.adjusted(30, 0, -6, 0)
         font = model.headerData(index, Qt.Vertical, Qt.FontRole) if model else None
         if font:
             painter.setFont(font)
         color = model.headerData(index, Qt.Vertical, Qt.ForegroundRole) if model else None
-        painter.setPen(color or self.palette().windowText().color())
-        text = str(model.headerData(index, Qt.Vertical) or "") if model else ""
-        inner = rect.adjusted(8, 0, -6, 0)
+        painter.setPen(color or g["text"])
         status = model.headerData(index, Qt.Vertical, STATUS_ROLE) if model else None
         if status:  # this channel's issue, on the right: "● Unresolved"
             severity, word = status
@@ -481,7 +571,7 @@ class RoutingView(QTableView):
         self.setVerticalHeader(SideHeader(self))
         side = self.verticalHeader()
         side.setSectionsClickable(True)
-        side.setDefaultSectionSize(24)
+        side.setDefaultSectionSize(CELL)
         side.setSectionResizeMode(QHeaderView.Fixed)
         side.setFixedWidth(240)
         side.setDefaultAlignment(Qt.AlignLeft | Qt.AlignVCenter)
@@ -491,7 +581,7 @@ class RoutingView(QTableView):
         side.sectionDoubleClicked.connect(lambda s: self._double_clicked(self.routing.rows, s))
         self.setSelectionMode(QAbstractItemView.NoSelection)
         self.setEditTriggers(QAbstractItemView.NoEditTriggers)
-        self.setShowGrid(True)
+        self.setShowGrid(False)  # (each crosspoint draws its own box and gutter)
         self.setCornerButtonEnabled(False)
         self.setItemDelegate(MarkDelegate(self))
         self.setMouseTracking(True)
