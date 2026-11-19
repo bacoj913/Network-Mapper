@@ -439,8 +439,15 @@ class SwitchesPage(QWidget):
         lay.addWidget(self.device_note)
         lay.addWidget(self.device_table)
         lay.addStretch(1)
-        lay.addWidget(self.edit_bar)
-        box.addWidget(self.device_page, 1)
+        # The device's sections scroll when they are taller than the window (an Arcadia's role
+        # settings); the changes row stays below them.
+        lay.setSizeConstraint(QVBoxLayout.SetMinimumSize)  # (never squeezed: it scrolls)
+        self.device_scroll = QScrollArea()
+        self.device_scroll.setWidget(self.device_page)
+        self.device_scroll.setWidgetResizable(True)
+        self.device_scroll.setFrameShape(QFrame.NoFrame)
+        box.addWidget(self.device_scroll, 1)
+        box.addWidget(self.edit_bar)
         self.device_page.installEventFilter(self)  # (refit to its width when it changes)
         # The Device row stays at the top when nothing below it is shown.
         box.addStretch(0)
@@ -608,7 +615,9 @@ class SwitchesPage(QWidget):
         the selected one: a table, or for a Dante device a page of its settings (the Device
         Settings panel, made when the page is shown: it reads the device)."""
         self.device_page.setVisible(d is not None)
+        self.device_scroll.setVisible(d is not None)
         if d is None:
+            self.edit_bar.hide()
             if self.other_sections is not None:
                 self.other_sections.hide()
             self._drop_panel()
