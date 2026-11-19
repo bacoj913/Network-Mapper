@@ -1816,7 +1816,13 @@ def device_sections(d, model=None, editor=None, changed=()):
                     ("manufacturer", "Manufacturer"), ("model", "Model"),
                     ("version", "Firmware"), ("serial", "Serial Number"), ("name", "Name"),
                     ("role", "Role"), ("state", "State"), ("revision", "Revision"),
-                    ("guid", "Model ID")) if info.get(key)], note)
+                    ("guid", "Model ID"), ("power", "Power"), ("reset_cause", "Last Restart"),
+                    ("inventory", "Inventory Code"), ("message", "Message"),
+                    ("oca_version", "AES70 Version")) if info.get(key)], note)
+        if info.get("firmware"):
+            section("Firmware", "Each firmware component's version, from the Firmware Manager",
+                    ["Component", "Version"],
+                    [[f["component"], f["version"]] for f in info["firmware"]])
     elif system:
         section("Device", comms.NAMES.get(system, ""), ["Setting", "Value"],
                 [[label, value] for label, value in (

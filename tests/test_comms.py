@@ -611,19 +611,23 @@ class Aes70Test(unittest.TestCase):
         server.bind(("127.0.0.1", 0))
         server.listen(1)
         port = server.getsockname()[1]
-        answers = {6: ocp_string("RTS") + ocp_string("ODIN") + ocp_string("2.4.1"),
-                   3: ocp_string("SN42"), 4: ocp_string("OMNEO-ODIN"), 13: struct.pack(">H", 1)}
+        answers = {(1, 6): ocp_string("RTS") + ocp_string("ODIN") + ocp_string("2.4.1"),
+                   (1, 3): ocp_string("SN42"), (1, 4): ocp_string("OMNEO-ODIN"),
+                   (1, 13): struct.pack(">H", 1), (1, 15): bytes([1]),
+                   (3, 1): struct.pack(">H", 2) + struct.pack(">IIIH", 1, 2, 345, 0) +
+                   struct.pack(">IIIH", 2, 4, 1, 1), (5, 1): bytes([1])}
+        calls = len(aes70.CALLS)
 
         def device():
             conn, _ = server.accept()
             data = b""
-            while len(data) < 7 * 27:
+            while len(data) < calls * 27:
                 data += conn.recv(4096)
             out = b""
-            for n in range(7):
-                handle, _, _, index = struct.unpack_from(">IIHH", data, n * 27 + 14)
-                status = 0 if index in answers else 4  # (not implemented)
-                out += ocp_response(handle, status, answers.get(index, b""))
+            for n in range(calls):
+                handle, target, _, index = struct.unpack_from(">IIHH", data, n * 27 + 14)
+                status = 0 if (target, index) in answers else 4  # (not implemented)
+                out += ocp_response(handle, status, answers.get((target, index), b""))
             conn.sendall(out[:30])  # (in two parts: a message can arrive cut)
             conn.sendall(out[30:])
             conn.close()
@@ -638,6 +642,9 @@ class Aes70Test(unittest.TestCase):
                                                    "name", "state")},
                          {"manufacturer": "RTS", "model": "ODIN", "version": "2.4.1",
                           "serial": "SN42", "name": "OMNEO-ODIN", "state": "Operational"})
+        self.assertEqual((info["reset_cause"], info["power"]), ("Internal error", "Working"))
+        self.assertEqual(info["firmware"], [{"component": "Boot Loader", "version": "1.2.345"},
+                                            {"component": "Component 1", "version": "2.4.1"}])
         self.assertNotIn("role", info)  # refused: left out
 
     def test_no_device(self):
@@ -1522,3 +1529,14 @@ class ModelIdTest(unittest.TestCase):
         model = {"devices": [d]}
         comms.attach(model, {"comms": {"192.0.2.70": reading}}, lambda *a, **k: None)
         self.assertEqual(d["model"], "V-ODIN")
+
+
+class Aes70ProblemsTest(unittest.TestCase):
+    def test_problems(self):
+        out = comms.problems("V-ODIN-1", {"system": "aes70", "state": "Error",
+                                          "reset_cause": "Internal error", "power": "Standby"})
+        self.assertEqual(out, [("warning", "V-ODIN-1: state Error"),
+                               ("warning", "V-ODIN-1: restarted after an internal error"),
+                               ("info", "V-ODIN-1: power standby")])
+        self.assertEqual(comms.problems("ODIN", {"system": "aes70", "state": "Operational",
+                                                 "reset_cause": "Power on"}), [])

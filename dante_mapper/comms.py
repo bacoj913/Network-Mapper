@@ -484,6 +484,14 @@ def problems(name, data):
             out.append(("error", "%s: the RRCS gateway is not connected to Artist" % name))
     elif system == "artist":
         out += artistagent.problems(name, data)
+    elif system == "aes70":
+        state = str(data.get("state") or "")
+        if state and state != "Operational":
+            out.append(("warning", "%s: state %s" % (name, state)))
+        if data.get("reset_cause") == "Internal error":
+            out.append(("warning", "%s: restarted after an internal error" % name))
+        if data.get("power") in ("Standby", "Off"):
+            out.append(("info", "%s: power %s" % (name, data["power"].lower())))
     elif system == "smartpanel":
         if smartpanel.connected(data.get("artist_connection")) is False:
             out.append(("error", "%s: not connected to Artist (%s)" % (

@@ -2,12 +2,20 @@
 Bosch, Electro-Voice and Dynacord) and of others: the device's own description, read from its
 Device Manager over OCP.1 (TCP).
 
-A device announces its OCP.1 port over mDNS as _oca._tcp. Read only: the Device Manager
-(object number 1) answers
+A device announces its OCP.1 port over mDNS as _oca._tcp. Read only, from the managers every
+AES70 device has at fixed object numbers:
 
-    3.2  GetModelGUID         3.3  GetSerialNumber      3.4  GetDeviceName
-    3.6  GetModelDescription  (manufacturer, model, version)
-    3.7  GetDeviceRole        3.13 GetState             3.20 GetDeviceRevisionID
+    Device Manager (1)
+    3.1  GetOcaVersion        3.2  GetModelGUID         3.3  GetSerialNumber
+    3.4  GetDeviceName        3.6  GetModelDescription  (manufacturer, model, version)
+    3.7  GetDeviceRole        3.9  GetUserInventoryCode 3.13 GetState
+    3.15 GetResetCause        3.17 GetMessage           3.20 GetDeviceRevisionID
+    Firmware Manager (3)
+    3.1  GetComponentVersions (major, minor, build, component, for each component)
+    Power Manager (5)
+    3.1  GetState             (none, working, standby, off)
+
+A device's own objects (an ODIN's ports, a keypanel's keys) are not in the standard: not read.
 
 OCP.1 message: 0x3B, protocol version (uint16), size from the version on (uint32), type
 (uint8: 1 = command that wants a response, 3 = response), count (uint16), then the PDUs. A
@@ -26,7 +34,13 @@ PROTOCOL_VERSION = 1  # (2015: what every OCP.1 device answers)
 TYPE_COMMAND_RRQ = 1
 TYPE_RESPONSE = 3
 DEVICE_MANAGER = 1
+FIRMWARE_MANAGER = 3
+POWER_MANAGER = 5
 STATES = {0: "Operational", 1: "Disabled", 2: "Error", 3: "Initializing", 4: "Updating"}
+RESET_CAUSES = {0: "Power on", 1: "Internal error", 2: "Upgrade", 3: "External request"}
+POWER_STATES = {0: "None", 1: "Working", 2: "Standby", 3: "Off"}
+# Firmware components (AES70's OcaComponent): 0 the boot loader, then the device's own.
+COMPONENTS = {0: "Boot Loader"}
 
 
 class Aes70Error(Exception):
@@ -93,15 +107,33 @@ def parse_model_guid(data):
     return "%s / %s" % ("-".join("%02X" % b for b in raw[1:4]), raw[4:8].hex().upper())
 
 
-CALLS = (("model", 3, 6), ("serial", 3, 3), ("name", 3, 4), ("role", 3, 7),
-         ("state", 3, 13), ("revision", 3, 20), ("guid", 3, 2))
+# (key, object number, method level, method index)
+CALLS = (("model", DEVICE_MANAGER, 3, 6), ("serial", DEVICE_MANAGER, 3, 3),
+         ("name", DEVICE_MANAGER, 3, 4), ("role", DEVICE_MANAGER, 3, 7),
+         ("state", DEVICE_MANAGER, 3, 13), ("revision", DEVICE_MANAGER, 3, 20),
+         ("guid", DEVICE_MANAGER, 3, 2), ("oca_version", DEVICE_MANAGER, 3, 1),
+         ("inventory", DEVICE_MANAGER, 3, 9), ("reset_cause", DEVICE_MANAGER, 3, 15),
+         ("message", DEVICE_MANAGER, 3, 17), ("firmware", FIRMWARE_MANAGER, 3, 1),
+         ("power", POWER_MANAGER, 3, 1))
+
+
+def parse_versions(data):
+    """GetComponentVersions: [{"component", "version"}] ("Boot Loader", "1.2.345")."""
+    count = struct.unpack_from(">H", data, 0)[0]
+    out = []
+    for n in range(count):
+        major, minor, build, component = struct.unpack_from(">IIIH", data, 2 + 14 * n)
+        out.append({"component": COMPONENTS.get(component, "Component %d" % component),
+                    "version": "%d.%d.%d" % (major, minor, build)})
+    return out
 
 
 def read(ip, port, timeout=2.0, connect=None):
     """Read an AES70 device's description: {"system": "aes70", "manufacturer", "model",
-    "version", "serial", "name", "role", "state", "revision", "guid"}; a value the device does not
-    give is left out. Raises Aes70Error if it does not answer. `connect(address, timeout)`:
-    for tests (socket.create_connection)."""
+    "version", "serial", "name", "role", "state", "revision", "guid", "oca_version",
+    "inventory", "reset_cause", "message", "firmware": [{"component", "version"}], "power"}; a
+    value the device does not give is left out. Raises Aes70Error if it does not answer.
+    `connect(address, timeout)`: for tests (socket.create_connection)."""
     # (From this computer's card on the device's network, whatever the routing table says.)
     connect = connect or (lambda address, wait: socket.create_connection(
         address, wait, source_address=netif.source_address(address[0])))
@@ -112,8 +144,8 @@ def read(ip, port, timeout=2.0, connect=None):
     answers = {}
     try:
         sock.settimeout(timeout)
-        sock.sendall(b"".join(command(n + 1, DEVICE_MANAGER, level, index)
-                              for n, (_, level, index) in enumerate(CALLS)))
+        sock.sendall(b"".join(command(n + 1, target, level, index)
+                              for n, (_, target, level, index) in enumerate(CALLS)))
         buffer = b""
         while len(answers) < len(CALLS):
             chunk = sock.recv(65536)
@@ -130,7 +162,7 @@ def read(ip, port, timeout=2.0, connect=None):
     if not answers:
         raise Aes70Error("%s:%s: no OCP.1 answer" % (ip, port))
     out = {"system": "aes70"}
-    for n, (key, _, _) in enumerate(CALLS):
+    for n, (key, _, _, _) in enumerate(CALLS):
         status, data = answers.get(n + 1, (None, b""))
         if status != 0 or not data:
             continue
@@ -144,6 +176,14 @@ def read(ip, port, timeout=2.0, connect=None):
                                          if bits & (1 << b)) or "Operational"
             elif key == "guid":
                 out["guid"] = parse_model_guid(data)
+            elif key == "oca_version":
+                out[key] = str(struct.unpack(">H", data[:2])[0])
+            elif key == "reset_cause":
+                out[key] = RESET_CAUSES.get(data[0], str(data[0]))
+            elif key == "power":
+                out[key] = POWER_STATES.get(data[0], str(data[0]))
+            elif key == "firmware":
+                out[key] = parse_versions(data)
             else:
                 out[key] = read_string(data)[0]
         except (struct.error, Aes70Error, IndexError):
