@@ -9,7 +9,8 @@ channel to connect them, and again to disconnect them (Dante subscriptions, Mila
 connections).
 """
 
-from PySide6.QtCore import (QAbstractTableModel, QModelIndex, QPointF, QRect, QRectF, QSize, Qt,
+from PySide6.QtCore import (QAbstractTableModel, QEvent, QModelIndex, QPointF, QRect, QRectF,
+                            QSize, Qt,
                             Signal)
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import (QAbstractItemView, QHeaderView, QStackedWidget,
@@ -320,7 +321,7 @@ def grid_colors():
     # (The gutter darker than the boxes: the map's background in the dark theme, the border
     # color in the light one.)
     return {"gutter": c["map_bg"] if dark else c["border"], "cell": c["window"],
-            "channel": c["panel"],
+            "hover": c["row_related"], "channel": c["panel"],
             "device": c["node_head"], "line": c["faint"], "text": c["text"]}
 
 
@@ -367,7 +368,9 @@ class MarkDelegate(QStyledItemDelegate):
         g = grid_colors()
         painter.fillRect(option.rect, g["gutter"])
         box = option.rect.adjusted(GUTTER, GUTTER, -GUTTER, -GUTTER)
-        painter.fillRect(box, g["cell"])
+        row, col = getattr(self.view, "hot", (-1, -1))
+        painter.fillRect(box, g["hover"] if index.row() == row or index.column() == col
+                         else g["cell"])
         model = index.model()
         rows, cols = getattr(model, "rows", None), getattr(model, "cols", None)
         both = False
@@ -429,8 +432,9 @@ class TopHeader(QHeaderView):
         box = rect.adjusted(GUTTER, GUTTER, -GUTTER, -GUTTER)
         text = str(model.headerData(index, Qt.Horizontal) or "") if model else ""
         room = rect.height() - 12
+        hot = getattr(self.parent(), "hot", (-1, -1))[1] == index
         if device:  # a lighter box, its expander at the top
-            painter.fillRect(box, g["device"])
+            painter.fillRect(box, g["hover"] if hot else g["device"])
             opened = text.startswith("▾")
             text = text[2:]
             draw_expander(painter, QPointF(box.center().x(), box.top() + 9), opened, g["line"])
@@ -440,7 +444,7 @@ class TopHeader(QHeaderView):
                                  rect.top() + 9)
             room -= 18
         else:  # its channel, under its device on a tree line
-            painter.fillRect(box.adjusted(0, 22, 0, 0), g["channel"])
+            painter.fillRect(box.adjusted(0, 22, 0, 0), g["hover"] if hot else g["channel"])
             painter.setPen(QPen(g["line"], 1))
             painter.drawLine(rect.left(), rect.top() + 9, rect.right(), rect.top() + 9)
             painter.drawLine(rect.center().x(), rect.top() + 9, rect.center().x(),
@@ -475,15 +479,16 @@ class SideHeader(QHeaderView):
         painter.fillRect(rect, g["gutter"])
         box = rect.adjusted(GUTTER, GUTTER, -GUTTER, -GUTTER)
         text = str(model.headerData(index, Qt.Vertical) or "") if model else ""
+        hot = getattr(self.parent(), "hot", (-1, -1))[0] == index
         if device:  # a lighter box, its expander at the left
-            painter.fillRect(box, g["device"])
+            painter.fillRect(box, g["hover"] if hot else g["device"])
             opened = text.startswith("▾")
             text = text[2:]
             draw_expander(painter, QPointF(box.left() + 10, box.center().y()), opened,
                           g["line"])
             inner = rect.adjusted(22, 0, -6, 0)
         else:  # its channel, under its device on a tree line
-            painter.fillRect(box.adjusted(22, 0, 0, 0), g["channel"])
+            painter.fillRect(box.adjusted(22, 0, 0, 0), g["hover"] if hot else g["channel"])
             painter.setPen(QPen(g["line"], 1))
             x = rect.left() + 11
             painter.drawLine(x, rect.top(), x, rect.bottom())
@@ -587,6 +592,37 @@ class RoutingView(QTableView):
         self.setMouseTracking(True)
         self.corner = CornerLabels(self)
         self.model_shown = None
+        # The row and column under the mouse, highlighted across the grid and in both
+        # headings (as Dante Controller does), from the grid or either heading.
+        self.hot = (-1, -1)
+        for widget in (self.viewport(), self.horizontalHeader().viewport(),
+                       self.verticalHeader().viewport()):
+            widget.setMouseTracking(True)
+            widget.installEventFilter(self)
+
+    def eventFilter(self, watched, event):
+        """The mouse over the grid or a heading: highlight its row and column."""
+        if event.type() == QEvent.MouseMove:
+            pos = event.position().toPoint()
+            row, col = -1, -1
+            if watched is self.viewport():
+                row, col = self.rowAt(pos.y()), self.columnAt(pos.x())
+            elif watched is self.horizontalHeader().viewport():
+                col = self.horizontalHeader().logicalIndexAt(pos.x())
+            elif watched is self.verticalHeader().viewport():
+                row = self.verticalHeader().logicalIndexAt(pos.y())
+            self._set_hot(row, col)
+        elif event.type() == QEvent.Leave:
+            self._set_hot(-1, -1)
+        return super().eventFilter(watched, event)
+
+    def _set_hot(self, row, col):
+        if (row, col) == self.hot:
+            return
+        self.hot = (row, col)
+        self.viewport().update()
+        self.horizontalHeader().viewport().update()
+        self.verticalHeader().viewport().update()
 
     def _double_clicked(self, entries, section):
         """A heading double-clicked: its device."""
