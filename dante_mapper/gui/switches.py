@@ -398,8 +398,9 @@ class SwitchesPage(QWidget):
         proxy.setSourceModel(self.device_model)
         self.device_table = table_factory(proxy)
         self.device_table.setSelectionMode(QAbstractItemView.NoSelection)
-        # Intercom changes (#67): the changes not yet sent, Allow changes, Discard, Undo Last
-        # Send and Review Changes…, at the right of the device's line.
+        # Intercom changes (#67), on a row at the bottom as in the Offline and Online window:
+        # the changes not yet sent and Allow changes at the left; Undo Last Send, Discard and
+        # Review Changes… at the right.
         self.intercom_edits = {}  # device id -> {label: value} not yet sent
         self.last_sent = {}  # device id -> {label: the value before the last send}
         self.allow_changes = False
@@ -407,17 +408,16 @@ class SwitchesPage(QWidget):
         bar = QHBoxLayout(self.edit_bar)
         bar.setContentsMargins(0, 0, 0, 0)
         bar.setSpacing(8)
-        bar.addStretch(1)
         self.edit_status = QLabel()
         bar.addWidget(self.edit_status)
-        bar.addSpacing(4)
+        bar.addSpacing(16)
         self.allow_box = QCheckBox("Allow changes")
         self.allow_box.setToolTip("Values that can be changed become editable. Nothing is sent "
                                   "until Review Changes… → Send… (Settings → Beta → Change "
                                   "intercom settings).")
         self.allow_box.toggled.connect(self._allow_toggled)
         bar.addWidget(self.allow_box)
-        bar.addSpacing(4)
+        bar.addStretch(1)
         self.undo_button = QPushButton("Undo Last Send")
         self.undo_button.setToolTip("Review sending the values from before the last send")
         self.undo_button.clicked.connect(self._undo_last_send)
@@ -436,10 +436,10 @@ class SwitchesPage(QWidget):
         self.device_page = QWidget()
         lay = QVBoxLayout(self.device_page)
         lay.setContentsMargins(0, 0, 0, 0)
-        lay.addWidget(self.edit_bar)
         lay.addWidget(self.device_note)
         lay.addWidget(self.device_table)
         lay.addStretch(1)
+        lay.addWidget(self.edit_bar)
         box.addWidget(self.device_page, 1)
         self.device_page.installEventFilter(self)  # (refit to its width when it changes)
         # The Device row stays at the top when nothing below it is shown.
@@ -659,7 +659,8 @@ class SwitchesPage(QWidget):
     def _update_edit_bar(self, d):
         edits = self.intercom_edits.get((d or {}).get("id")) or {}
         n = len(edits)
-        self.edit_status.setText("%d change%s" % (n, "" if n == 1 else "s") if n else "")
+        self.edit_status.setText("%d change%s" % (n, "" if n == 1 else "s") if n else
+                                 "No changes")
         self.allow_box.blockSignals(True)
         self.allow_box.setChecked(self.allow_changes)
         self.allow_box.blockSignals(False)
@@ -821,7 +822,7 @@ class SwitchesPage(QWidget):
             if self.panel is None and d is not None and self.isVisible():
                 self.panel = self.settings_panel(d)
                 self.panel_device = d["id"]
-                self.device_page.layout().insertWidget(3, self.panel, 1)
+                self.device_page.layout().insertWidget(2, self.panel, 1)
             if self.panel is not None:
                 self.panel.show()
                 self.panel.show_page(index - len(self.other))
@@ -838,7 +839,7 @@ class SwitchesPage(QWidget):
             self.view = section["view"](self.view_selected.get(key))
             self.view.selectedChanged.connect(
                 lambda name, key=key: self.view_selected.__setitem__(key, name))
-            self.device_page.layout().insertWidget(3, self.view)
+            self.device_page.layout().insertWidget(2, self.view)
             return
         empty_model(self.device_model)
         self.device_model.setHorizontalHeaderLabels(section["columns"])
