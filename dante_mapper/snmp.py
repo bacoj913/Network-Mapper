@@ -631,7 +631,7 @@ if __name__ == "__main__":
         lines = walk_text(args[0], args[1] if len(args) > 1 else "public",
                           args[2] if len(args) > 2 else "1.3.6.1")
     except (SnmpError, OSError) as err:
-        print("%s: %s" % (args[0], err))
+        print(err if str(err).startswith(args[0]) else "%s: %s" % (args[0], err))
         sys.exit(1)
     print("\n".join(lines) or "No answer under that OID.")
     print("%d values" % len(lines))
