@@ -1829,6 +1829,32 @@ def device_sections(d, model=None, editor=None, changed=()):
                     ("Manufacturer", d.get("manufacturer")), ("Model", d.get("model")),
                     ("IP Address", ", ".join(d.get("ips") or [])),
                     ("Switch Port", _switch_port(d, model))) if value], note)
+    health = (d.get("unica") or {}).get("health")
+    if health:  # a Powersoft amplifier: its temperatures, fan, mains and outputs
+        from .. import unica as unica_
+        hot = ("Over temperature", "bad") if health.get("high") else \
+            ("Near maximum", "warn") if health.get("moderate") else "OK"
+        rows = []
+        if health.get("psu_temp") is not None:
+            rows.append(["Power Supply", "%g °C" % health["psu_temp"],
+                         ("Thermal limiter on", "warn") if health.get("psu_limiter") else hot])
+        outputs = health.get("outputs") or []
+        for n, temp in enumerate(health.get("temps") or [], 1):
+            o = outputs[n - 1] if n <= len(outputs) else {}
+            state = ("Critical fault", "bad") if o.get("unrecoverable") else \
+                ("Protection", "bad") if o.get("protection") else \
+                ("Thermal limiter on", "warn") if o.get("thermal") else \
+                ("Load alarm", "warn") if o.get("load_alarm") else hot
+            rows.append(["Out %d" % n, "%g °C" % temp, state])
+        rows.append(["Fan", "", (unica_.FANS[health["fan"]].capitalize(), "bad")
+                     if health.get("fan") in unica_.FANS else "OK"])
+        mains = unica_.MAINS.get(health.get("mains"))
+        rows.append(["Mains", "", (mains[1].capitalize(), "bad" if mains[0] == "error"
+                                   else "warn") if mains else "OK"])
+        if health.get("hw_fault"):
+            rows.append(["Hardware", "", ("Fault: outputs muted", "bad")])
+        section("Health", "Temperatures, fan, mains and each output, as the amplifier reports "
+                "them", ["Sensor", "Reading", "State"], rows)
     # Only the sections this kind of device is expected to have (an LQ has no beltpacks: no
     # Beltpacks), even when empty now; a section with something in it always. A station of
     # unknown model: the sections it has something in. At least one, to say why there is

@@ -352,6 +352,16 @@ def raw():
         "192.168.10.34": {"model": "X8", "firmware": "1.6.2", "serial": "X8A00134",
                           "state_error": "HTTP Error 409: Conflict"},
     }
+    # Their health (unsolicited events): AMP-MAIN-R running hot, its Out 3 thermal limiting.
+    for ip, temp in (("192.168.10.31", 41.5), ("192.168.10.32", 74.0)):
+        hot = temp > 70
+        unica[ip]["health"] = {
+            "psu_temp": temp - 6, "temps": [temp - 1, temp, temp + 2, temp - 3, temp, temp,
+                                            temp - 2, temp - 1],
+            "moderate": hot, "high": False, "fan": 0, "mains": 0, "psu_limiter": False,
+            "hw_fault": False,
+            "outputs": [{"protection": False, "thermal": hot and n == 2, "unrecoverable": False,
+                         "load_alarm": False} for n in range(8)]}
     # One Dante clock: the FOH console leads, and every other device follows.
     clock = {
         "leaders": [{"version": 1, "domain": "_DFLT", "mac": "00:1d:c1:10:00:10",

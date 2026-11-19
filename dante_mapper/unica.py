@@ -5,6 +5,18 @@ a UDP broadcast to port 8004 that every Unica answers with "@?D" model FS firmwa
 ... "!", and the third-party HTTPS API on port 4843 for the standby state. Blinking is the
 API's DEVICE_MANAGEMENT special action (BLINK / BLINK_OFF), as listed in the Bitfocus Companion
 module's notes on the Unica protocol.
+
+Health (temperatures, fans, mains, protection) comes from the amplifier's unsolicited events:
+a socket.io WebSocket at wss://AMP:4843/socket.io (logged in as the API is), where it sends
+42["status-update", {"payload": {"readings": {"slows": {...}}}}] every few seconds (UNICA API
+1.0.0.8, Unsolicited events):
+
+    ali.temp_trasf_pfc_peak            the power supply's temperature (°C)
+    ampli[n].temp_ch_a_peak | _b_peak  each output channel's temperature (°C, two a module)
+    ext_state.moderate_over_temperature | high_over_temperature  near / over its limit
+    ext_state.fan | mains | power_supply | generic_hw_fault
+    ext_state.output_channels[n].protection | protection_thermal_limiting |
+        protection_unrecoverable | generic_load_alarm
 """
 
 import base64
@@ -121,16 +133,9 @@ def discover(duration=2.0, interface_ip=None, broadcast=None, card=None):
     return found
 
 
-def _post(ip, payload, user, password, timeout):
-    """POST a request to the amplifier's HTTPS API (/am, logged in with `user` and `password`).
-    Returns the JSON reply. Sent from this computer's address on the amplifier's card
-    (netif.source_for): macOS otherwise routes link-local traffic out of one card only."""
-    body = json.dumps({"clientId": "dante-mapper", "payload": payload}).encode()
-    login = base64.b64encode(("%s:%s" % (user, password)).encode()).decode()
-    # Unica amplifiers use a self-signed certificate, and their firmware may offer only older
-    # TLS versions and ciphers, which Python's defaults refuse (the Armonia button's TLS accepts
-    # them). Only for the amplifiers on this network, whose certificates are not verified in
-    # any case.
+def _context():
+    """TLS for the amplifiers: their certificates are self-signed, and their firmware may offer
+    only older TLS versions and ciphers, which Python's defaults refuse."""
     context = ssl.create_default_context()
     context.check_hostname = False
     context.verify_mode = ssl.CERT_NONE
@@ -141,6 +146,129 @@ def _post(ip, payload, user, password, timeout):
         context.set_ciphers("DEFAULT:@SECLEVEL=0")
     except (ValueError, ssl.SSLError):
         pass  # (a TLS library without them: its defaults)
+    return context
+
+
+FANS = {1: "fan control short-circuited", 2: "fan stuck", 3: "fan broken"}
+MAINS = {1: ("warning", "mains near overvoltage"), 2: ("error", "mains undervoltage"),
+         3: ("error", "mains overvoltage"), 4: ("error", "mains fuse blown"),
+         5: ("error", "mains fault"), 6: ("error", "no mains")}
+
+
+def parse_slows(slows):
+    """A slow meter's health: {"psu_temp", "temps": [°C for each output channel], "moderate",
+    "high", "fan", "mains", "psu_limiter", "hw_fault", "outputs": [{"protection", "thermal",
+    "unrecoverable", "load_alarm"}]}."""
+    ext = slows.get("ext_state") or {}
+    temps = []
+    for module in slows.get("ampli") or []:
+        for key in ("temp_ch_a_peak", "temp_ch_b_peak"):
+            if isinstance(module.get(key), (int, float)):
+                temps.append(round(float(module[key]), 1))
+    psu = (slows.get("ali") or {}).get("temp_trasf_pfc_peak")
+    return {"psu_temp": round(float(psu), 1) if isinstance(psu, (int, float)) else None,
+            "temps": temps, "moderate": bool(ext.get("moderate_over_temperature")),
+            "high": bool(ext.get("high_over_temperature")), "fan": int(ext.get("fan") or 0),
+            "mains": int(ext.get("mains") or 0),
+            "psu_limiter": int(ext.get("power_supply") or 0) == 1,
+            "hw_fault": bool(ext.get("generic_hw_fault")),
+            "outputs": [{"protection": bool(o.get("protection")),
+                         "thermal": bool(o.get("protection_thermal_limiting")),
+                         "unrecoverable": bool(o.get("protection_unrecoverable")),
+                         "load_alarm": bool(o.get("generic_load_alarm"))}
+                        for o in ext.get("output_channels") or [] if isinstance(o, dict)]}
+
+
+def read_health(ip, user="powersoft", password="powersoft", timeout=5.0, connect=None):
+    """The amplifier's health from its first slow status update (parse_slows). Raises
+    OSError (or smartpanel.SmartPanelError) if it does not answer in `timeout`.
+    `connect(host, port, timeout, path, headers)`: for tests."""
+    from . import smartpanel
+    login = base64.b64encode(("%s:%s" % (user, password)).encode()).decode()
+    headers = (("Authorization", "Basic " + login),)
+    path = "/socket.io/?EIO=4&transport=websocket"
+    if connect is None:
+        ws = smartpanel._Socket(ip, PORT, timeout, path, headers,
+                                lambda sock: _context().wrap_socket(sock))
+    else:
+        ws = connect(ip, PORT, timeout, path, headers)
+    deadline = time.monotonic() + timeout
+    try:
+        while time.monotonic() < deadline:
+            ws.settimeout(max(0.1, deadline - time.monotonic()))
+            message = ws.receive()
+            if message.startswith("0"):  # (socket.io open: join its namespace)
+                ws.send("40")
+            elif message == "2":  # (a ping: answered)
+                ws.send("3")
+            elif message.startswith("42"):
+                try:
+                    kind, body = json.loads(message[2:])
+                except ValueError:
+                    continue
+                slows = (((body or {}).get("payload") or {}).get("readings") or {}).get("slows")
+                if kind == "status-update" and isinstance(slows, dict):
+                    return parse_slows(slows)
+    finally:
+        ws.close()
+    raise TimeoutError("%s: no status update in %g s" % (ip, timeout))
+
+
+def problems(name, health):
+    """[(severity, text)] about an amplifier's health."""
+    out = []
+    if not health:
+        return out
+    hot = max([t for t in health.get("temps") or []] + [health.get("psu_temp") or 0])
+    if health.get("high"):
+        out.append(("error", "%s: over temperature, in protection (%g °C)" % (name, hot)))
+    elif health.get("moderate"):
+        out.append(("warning", "%s: near its maximum temperature (%g °C)" % (name, hot)))
+    if health.get("psu_limiter"):
+        out.append(("warning", "%s: power supply thermal limiter on" % name))
+    if health.get("fan"):
+        out.append(("error", "%s: %s" % (name, FANS.get(health["fan"], "fan fault"))))
+    if health.get("mains") in MAINS:
+        severity, text = MAINS[health["mains"]]
+        out.append((severity, "%s: %s" % (name, text)))
+    if health.get("hw_fault"):
+        out.append(("error", "%s: hardware fault, outputs muted (power cycle to recover)"
+                    % name))
+    for n, o in enumerate(health.get("outputs") or [], 1):
+        if o.get("unrecoverable"):
+            out.append(("error", "%s: Out %d critical fault (power cycle to recover)"
+                        % (name, n)))
+        elif o.get("protection"):
+            out.append(("error", "%s: Out %d in protection, off" % (name, n)))
+        elif o.get("thermal"):
+            out.append(("warning", "%s: Out %d thermal limiter on" % (name, n)))
+        if o.get("load_alarm"):
+            out.append(("warning", "%s: Out %d load alarm" % (name, n)))
+    return out
+
+
+def changes(name, old, new):
+    """[(severity, text)] for the Log: each health problem that started or cleared."""
+    before = {text for _, text in problems(name, old)}
+    now = problems(name, new)
+    out = [(severity, text) for severity, text in now if text not in before]
+    still = {text for _, text in now}
+    out += [("info", text.replace(name + ": ", name + ": cleared: ", 1)) for text in before
+            if text not in still]
+    return out
+
+
+def _post(ip, payload, user, password, timeout):
+    """POST a request to the amplifier's HTTPS API (/am, logged in with `user` and `password`).
+    Returns the JSON reply. Sent from this computer's address on the amplifier's card
+    (netif.source_for): macOS otherwise routes link-local traffic out of one card only."""
+    body = json.dumps({"clientId": "dante-mapper", "payload": payload}).encode()
+    login = base64.b64encode(("%s:%s" % (user, password)).encode()).decode()
+    # Unica amplifiers use a self-signed certificate, and their firmware may offer only older
+    # TLS versions and ciphers, which Python's defaults refuse (the Armonia button's TLS accepts
+    # them). Only for the amplifiers on this network, whose certificates are not verified in
+    # any case.
+    context = _context()
     source = netif.source_for(ip)
     connection = http.client.HTTPSConnection(
         ip, PORT, timeout=timeout, context=context,

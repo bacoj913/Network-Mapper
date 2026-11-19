@@ -76,26 +76,31 @@ def _frame(text):
 
 
 class _Socket:
-    """A WebSocket on a TCP connection: send text, receive text messages."""
+    """A WebSocket on a TCP connection: send text, receive text messages. `path`, `headers`
+    (extra request headers) and `wrap(sock)` (TLS, for wss://) let other readers use it (a
+    Powersoft amplifier's socket.io: unica.py)."""
 
-    def __init__(self, host, port=PORT, timeout=3.0):
+    def __init__(self, host, port=PORT, timeout=3.0, path=PATH, headers=(), wrap=None):
         source = netif.source_address(host)
         try:
             self.sock = socket.create_connection((host, port), timeout, source_address=source)
         except TypeError:  # (a stand-in without source_address)
             self.sock = socket.create_connection((host, port), timeout)
+        if wrap is not None:
+            self.sock = wrap(self.sock)
         self.buffer = b""
         key = base64.b64encode(os.urandom(16)).decode()
+        extra = "".join("%s: %s\r\n" % (k, v) for k, v in headers)
         self.sock.sendall(("GET %s HTTP/1.1\r\nHost: %s:%d\r\nUpgrade: websocket\r\n"
                            "Connection: Upgrade\r\nSec-WebSocket-Key: %s\r\n"
-                           "Sec-WebSocket-Version: 13\r\n\r\n" % (PATH, host, port, key))
+                           "Sec-WebSocket-Version: 13\r\n%s\r\n" % (path, host, port, key, extra))
                           .encode())
         head = self._until(b"\r\n\r\n")
         status = head.split(b"\r\n", 1)[0]
         if b" 101" not in status:
             self.sock.close()
             raise SmartPanelError("no WebSocket at %s (%s)" % (
-                PATH, status.decode(errors="replace").strip() or "no answer"))
+                path.split("?")[0], status.decode(errors="replace").strip() or "no answer"))
 
     def _read(self, n):
         while len(self.buffer) < n:

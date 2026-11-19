@@ -32,6 +32,7 @@ from . import (arc, avb, comms, demo, engine, gear, hosts, logins, monitor, neti
 IDENTIFY_SECONDS = 10
 DISCOVER_SECONDS = 5  # seconds between searches for devices that joined since the scan
 AMP_SECONDS = 3  # seconds between readings of the Powersoft amplifiers' power state
+HEALTH_EVERY = 10  # their health (temperatures, fans, protection) every 10th reading (30 s)
 COMMS_SECONDS = 5  # seconds between readings of the intercom systems (beltpacks, gateways)
 # Reading devices again without a rescan (see State.refresh): each device that reported a change
 # immediately (but not more often than REFRESH_GAP), and periodically: switches' port tables (a
@@ -602,12 +603,13 @@ class State:
         finally:
             self.reading_amps = False
 
-    def read_amps(self, read=None):
+    def read_amps(self, read=None, read_health=None):
         """Read each Powersoft amplifier's power state again (it can be changed from its front
         panel, an Armonia button or ArmoniaPlus between scans): a change is logged and the
         map published again. Returns the names of the amplifiers that changed. `read(ip, user,
-        password)`: for tests."""
+        password)`, `read_health(ip, user, password)`: for tests."""
         raw = self.raw
+        self._amp_reads = getattr(self, "_amp_reads", -1) + 1
         if not raw or self.scanning or self.args.demo or self.args.load or \
                 getattr(self.args, "no_unica_state", False):
             return []
@@ -636,6 +638,22 @@ class State:
                 with self.monitor.lock:
                     self.monitor.tracker._add("info", name, "In standby" if standby else "On",
                                               device=ids.get(ip))
+            # Its health every HEALTH_EVERY reads (about 30 s): each problem that starts or
+            # clears is logged.
+            if "health" in info and self._amp_reads % HEALTH_EVERY == 0:
+                try:
+                    health = (read_health or unica.read_health)(ip, user, password)
+                except Exception:  # (busy: read again next time)
+                    continue
+                name = names.get(ip, ip)
+                notes = unica.changes(name, info.get("health"), health)
+                if health != info.get("health"):
+                    info["health"] = health
+                    if notes:
+                        changed.append(name)
+                with self.monitor.lock:
+                    for severity, text in notes:
+                        self.monitor.tracker._add(severity, name, text, device=ids.get(ip))
         if changed and not self.scanning:
             self._publish("Updated: %s" % ", ".join(changed))
         return changed

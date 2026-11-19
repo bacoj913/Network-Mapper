@@ -526,6 +526,15 @@ def scan(interface_ip=None, switches=(), duration=4.0, unica_user="powersoft",
                     raw["unica"][ip]["standby"] = future.result()
                 except Exception as err:  # HTTP, TLS and JSON errors all mean "unknown"
                     raw["unica"][ip]["state_error"] = str(err)
+            # Their health (temperatures, fans, protection), with the login each accepted.
+            f_health = {ip: pool.submit(unica.read_health, ip, *logins.credentials(
+                device_logins, "powersoft", ip, unica_user, unica_password))
+                for ip, info in raw["unica"].items() if info.get("standby") is not None}
+            for ip, future in f_health.items():
+                try:
+                    raw["unica"][ip]["health"] = future.result()
+                except Exception as err:  # (an older firmware without its events: no health)
+                    raw["unica"][ip]["health_error"] = str(err)
 
         raw["avb"] = {"entities": [], "errors": []}
         for interface, future in f_avb:
@@ -1930,6 +1939,10 @@ def build(raw):
         "clock": {"leaders": leaders, "error": clock.get("error"), "gptp": gptp},
         "issues": issues,
     }
+    # Powersoft amplifiers' health: temperatures, fans, mains, protection (unica.py).
+    for d in devices:
+        for severity, text in unica.problems(d["name"], (d.get("unica") or {}).get("health")):
+            _issue(issues, severity, text, device=d["id"])
     # Intercom systems: their readings on their devices, and their problems (comms.py).
     comms.attach(model, raw, lambda severity, text, **refs: _issue(issues, severity, text,
                                                                    **refs))
