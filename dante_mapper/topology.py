@@ -1641,6 +1641,12 @@ def build(raw):
                         device = device or by_ip.get(addr)
                 if device:
                     direct.setdefault(device["id"], []).append((sw, n["local_if"]))
+                    # Its name from LLDP, when nothing else named it (an RTS unit's control
+                    # port, known only by its address: its unit's name or host name).
+                    name = (n.get("sys_name") or "").strip()
+                    if name and unresolved(device):
+                        device["lldp_name"] = name
+                        device["name"] = name
     # Without LLDP: a port on which this switch has learned another switch's MAC leads to it. A
     # port can lead to several (in a chain FOH -> STAGE -> MON, FOH learns both on its uplink):
     # it is cabled to the nearest, which has the others on ports facing away from this switch.
@@ -2282,6 +2288,19 @@ def join_devices(model, pairs=(), auto=False):
             if here and len(here) == 1 and not any(d in j for j in joins) and \
                     _rts_part(d, here[0]):
                 joins.append((here[0], d))
+        # A device named over LLDP with a Dante device's name or host name (an RTS unit's
+        # control port): another port of that unit.
+        by_name = {}
+        for d in devices:
+            if d.get("dante"):
+                for x in (d["name"], d.get("original_name"),
+                          str(d.get("host") or "").split(".")[0]):
+                    if x:
+                        by_name.setdefault(x.lower(), d)
+        for d in devices:
+            unit = by_name.get(str(d.get("lldp_name") or "").lower())
+            if unit is not None and unit is not d and not any(d in j for j in joins):
+                joins.append((unit, d))
         # Artist frames: a frame's Dante cards, named by Riedel "...Node-<n>-Bay-<m>...",
         # are one device per node number (the first bay's card kept); its controllers (one,
         # or two with a redundant one) are joined to it when the map has one frame (with
@@ -2336,6 +2355,7 @@ def join_devices(model, pairs=(), auto=False):
     def port_entry(device):
         what = "Management" if managed(device) else "Dante" if device.get("dante") else \
             "%s controller" % device["controller"] if device.get("controller") else \
+            "Control" if device.get("lldp_name") else \
             "Controller" if device.get("model") == "Artist controller" else \
             "AES67" if (device.get("comms") or {}).get("note") != comms_.DANTE_INTERFACE and \
             _mac_number(device) is not None else "Port"

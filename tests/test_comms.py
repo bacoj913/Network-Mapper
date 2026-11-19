@@ -1584,3 +1584,21 @@ class Aes70TreeTest(unittest.TestCase):
         objects = aes70.tree("192.0.2.70", 65000, connect=lambda *a: Device())
         self.assertEqual(objects, [(4096, "1.1.2.6", "Temperature Sensor", 100,
                                     "PSU Temperature")])
+
+
+class ControlPortTest(unittest.TestCase):
+    """An RTS unit's control port, known only by its address: named over LLDP, and joined to
+    the Dante device of that name (its other port)."""
+
+    def test_named_and_joined(self):
+        raw = demo.raw_for("comms")
+        sw = next(s for s in raw["switches"] if s["fdb"].get("00:0c:29:00:00:03"))
+        sw["lldp"].append({"chassis": "00:0c:29:00:00:03", "sys_name": "FOH-CONSOLE",
+                           "local_if": sw["fdb"]["00:0c:29:00:00:03"], "addresses": []})
+        model = topology.build(raw)
+        port = next(d for d in model["devices"] if "00:0c:29:00:00:03" in d["macs"])
+        self.assertEqual((port["name"], port["lldp_name"]), ("FOH-CONSOLE", "FOH-CONSOLE"))
+        joined = topology.join_devices(model, auto=True)
+        unit = next(d for d in joined["devices"] if "00:0c:29:00:00:03" in d["macs"])
+        self.assertTrue(unit.get("dante"))
+        self.assertIn("Control", [p["what"] for p in unit.get("ports") or []])
