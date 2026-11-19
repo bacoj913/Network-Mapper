@@ -234,7 +234,25 @@ class MapTest(unittest.TestCase):
     def test_classify(self):
         self.assertEqual(comms.classify({"manufacturer": "Glensound", "name": "D1"}),
                          "glensound")
+        self.assertEqual(comms.classify({"manufacturer": "Glensoun", "model": "Glensoun"}),
+                         "glensound")
+        self.assertEqual(comms.classify({"name": "SPK-1", "services": ["glensoun"]}),
+                         "glensound")
         self.assertTrue(comms.live(self.reading()))
+
+    def test_probe(self):
+        """A Dante device not otherwise recognized is asked GetInfo: no answer, not kept."""
+        model = {"devices": [{"id": "a", "name": "SPK-1", "kind": "dante", "dante": True,
+                              "manufacturer": "Audinate", "ips": ["192.0.2.31"]}]}
+        self.assertEqual(comms.candidates(model, {}), [("192.0.2.31", comms.PROBE_GLENSOUND,
+                                                        "a")])
+        quiet = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        quiet.bind(("127.0.0.1", 0))
+        try:
+            with self.assertRaises(gs.NotGlensound):
+                gs.read("127.0.0.1", quiet.getsockname()[1], timeout=0.2, multicast=False)
+        finally:
+            quiet.close()
 
     def test_issues_and_log(self):
         hot = self.reading(locked=False, temperature=88.0)
@@ -271,7 +289,8 @@ class MapTest(unittest.TestCase):
 
     def test_model_on_map(self):
         model = {"devices": [{"id": "a", "name": "D1", "kind": "dante", "dante": True,
-                              "manufacturer": "Glensound", "model": "", "ips": ["192.0.2.30"]}]}
+                              "manufacturer": "Glensoun", "model": "Glensoun",
+                              "ips": ["192.0.2.30"]}]}
         comms.attach(model, {"comms": {"192.0.2.30": self.reading()}}, lambda *a, **k: None)
         self.assertEqual(model["devices"][0]["model"], "Divine")
         self.assertEqual(model["comms"][0]["title"], "Glensound")

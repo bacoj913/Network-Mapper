@@ -823,6 +823,11 @@ class SwitchesPage(QWidget):
         self.other_section = names[index]
         if self.other_sections is not None:
             self.other_sections.buttons[index].setChecked(True)
+        # An intercom section is never squeezed (it scrolls); a Dante settings page fits the
+        # window as it is (its word-wrapped notes would make the page too tall).
+        self.device_page.layout().setSizeConstraint(
+            QVBoxLayout.SetDefaultConstraint if index >= len(self.other) else
+            QVBoxLayout.SetMinimumSize)
         if index >= len(self.other):  # a Dante settings page
             self._drop_view()
             self.device_note.hide()

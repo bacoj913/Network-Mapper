@@ -56,6 +56,10 @@ class GlensoundError(Exception):
     pass
 
 
+class NotGlensound(GlensoundError):
+    """No answer to GetInfo: not a Glensound device (or not reachable)."""
+
+
 # --- packets ------------------------------------------------------------------------------
 
 def password_bytes(text):
@@ -527,7 +531,10 @@ def read(ip, port=PORT, timeout=2.0, logins=None, multicast=True, wait=STATUS_WA
     group = None
     try:
         sock.bind(("", 0))
-        _, payload = _ask(sock, ip, port, GET_INFO, INFO_OP, timeout=timeout)
+        try:
+            _, payload = _ask(sock, ip, port, GET_INFO, INFO_OP, timeout=timeout)
+        except GlensoundError as err:
+            raise NotGlensound(str(err))
         info = parse_info(payload)
         flags, _ = _ask(sock, ip, port, GET_CONFIG, CONFIG, password, timeout=timeout)
         reports, status = {}, None

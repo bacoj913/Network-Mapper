@@ -73,8 +73,9 @@ def classify(device, mdns_host=None):
     text = _text(device)
     names = " ".join((mdns_host or {}).get("names") or [])
     services = set(device.get("services") or []) | set((mdns_host or {}).get("services") or [])
-    if re.search(r"glensound", text + " " + names, re.I) or \
-            any("glensound" in str(x).lower() for x in services):
+    # (a Divine reports its maker and service cut to 8 letters: "Glensoun")
+    if re.search(r"glensoun", text + " " + names, re.I) or \
+            any("glensoun" in str(x).lower() for x in services):
         return "glensound"
     if re.search(r"bolero", text + " " + names, re.I):
         return "bolero"
@@ -107,9 +108,14 @@ def candidates(model, raw):
         if not ip:
             continue
         system = classify(d, hosts.get(ip))
+        if not system and (d.get("dante") or d.get("kind") == "dante"):
+            system = PROBE_GLENSOUND  # (a Glensound device whose Dante name does not say so)
         if system:
             out.append((ip, system, d["id"]))
     return out
+
+
+PROBE_GLENSOUND = "glensound?"  # a Dante device asked whether it is a Glensound device
 
 
 def rrcs_servers(text_or_list):
@@ -176,6 +182,11 @@ def read_one(ip, system, raw, greengo_port=greengo.PORT, timeout=3.0, logins=Non
         if system == "rrcs":
             host, _, port = ip.partition(":")
             return rrcs.read(host, int(port) if port else rrcs.PORT, timeout=timeout)
+        if system == PROBE_GLENSOUND:  # (no answer to GetInfo: not a Glensound device)
+            try:
+                return glensound.read(ip, timeout=0.5, logins=logins)
+            except glensound.NotGlensound:
+                return None
         if system == "glensound":
             return glensound.read(ip, timeout=min(timeout, 2.0), logins=logins)
         if system == "bolero":
@@ -353,8 +364,9 @@ def attach(model, raw, issue):
                 not d.get("model") or str(d["model"]).startswith("_") or
                 str(d["model"]).strip().lower() == str(d.get("manufacturer") or "").lower()):
             d["model"] = info["model"]
-        if system == "glensound" and info.get("model") and str(d.get("model") or "").strip(
-                ).lower() in ("", "glensound", (d.get("manufacturer") or "").lower()):
+        if system == "glensound" and info.get("model") and (
+                str(d.get("model") or "").strip().lower().startswith(("glensoun", "_")) or
+                not d.get("model")):
             d["model"] = info["model"]
         if system == "smartpanel":  # its panel type as its model ("RSP-2318")
             if info.get("panel_type") and str(d.get("model") or "").strip().lower() in (
