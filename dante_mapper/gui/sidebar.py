@@ -25,6 +25,7 @@ ID_ROLE = Qt.UserRole + 2
 SWITCH_ROLE = Qt.UserRole + 3
 OFFLINE_ROLE = Qt.UserRole + 4  # the id of a device that went offline
 COUNTER_ROLE = Qt.UserRole + 5  # a port counter's key: "<switch id>:<ifIndex>:<counter>"
+SUPPRESSED_ROLE = Qt.UserRole + 6  # an issue suppressed for this session
 SECTIONS = ("problems", "groups", "devices", "switches")
 TITLES = {"problems": "Errors", "groups": "Groups", "devices": "Devices",
           "switches": "Switches and Routers"}
@@ -41,6 +42,7 @@ class Sidebar(QTreeWidget):
     portErrors = Signal(str, str)  # a port's errors: switch id, ifIndex
     errorsInLog = Signal()
     dismissOffline = Signal(object)  # a device that went offline (None: all of them)
+    suppress = Signal(str, object, bool)  # an issue's text, device id; suppress or stop
     deviceActivated = Signal(str)
     switchActivated = Signal(str)
     groupChosen = Signal(object)  # a group's name, or None for every device
@@ -120,6 +122,8 @@ class Sidebar(QTreeWidget):
     def _fill_problems(self, issues):
         """The Errors section: each problem in the color of its severity (or "No errors")."""
         section = self.sections["problems"]
+        hidden = [i for i in issues if i.get("suppressed")]  # (this session: Suppress)
+        issues = [i for i in issues if not i.get("suppressed")]
         count = sum(1 for i in issues if i["severity"] in ("error", "warning"))
         section.setText(0, "ERRORS  (%d)" % count)  # errors and warnings (not notes)
         if not issues:
@@ -139,6 +143,22 @@ class Sidebar(QTreeWidget):
             item.setData(0, OFFLINE_ROLE, issue.get("offline"))
             item.setData(0, COUNTER_ROLE, (issue.get("counter") or {}).get("key"))
             section.addChild(item)
+        if hidden:  # suppressed issues: muted, in a group of their own, folded
+            muted = QColor(theme.colors(theme.is_dark())["muted"])
+            group = QTreeWidgetItem(["Suppressed  (%d)" % len(hidden)])
+            group.setForeground(0, QBrush(muted))
+            group.setData(0, KIND_ROLE, "suppressed")
+            section.addChild(group)
+            for issue in hidden:
+                item = QTreeWidgetItem([issue["text"]])
+                item.setForeground(0, QBrush(muted))
+                item.setToolTip(0, issue_lines([issue]))
+                item.setData(0, KIND_ROLE, "issue")
+                item.setData(0, ID_ROLE, issue.get("device"))
+                item.setData(0, SWITCH_ROLE, issue.get("switch"))
+                item.setData(0, SUPPRESSED_ROLE, True)
+                group.addChild(item)
+            group.setExpanded(False)
 
     def _fill_groups(self, groups):
         """The Groups section: All Devices, then each group with its device count; the group
@@ -234,7 +254,7 @@ class Sidebar(QTreeWidget):
         """A click: collapse or expand a heading, or go to the problem, device, switch or
         group."""
         kind = item.data(0, KIND_ROLE)
-        if kind == "section":
+        if kind in ("section", "suppressed"):
             item.setExpanded(not item.isExpanded())
         elif kind == "issue":
             self.issueActivated.emit(item.data(0, ID_ROLE), item.data(0, SWITCH_ROLE))
@@ -297,6 +317,13 @@ class Sidebar(QTreeWidget):
             menu.addSeparator()
             if kind == "issue":
                 menu.addAction("Copy", lambda: self._copy(item.text(0)))
+                if item.data(0, SUPPRESSED_ROLE):
+                    menu.addAction("Stop Suppressing", lambda: self.suppress.emit(
+                        item.text(0), item.data(0, ID_ROLE), False))
+                elif item.text(0) != "No errors" and not item.data(0, OFFLINE_ROLE):
+                    menu.addAction("Suppress", lambda: self.suppress.emit(
+                        item.text(0), item.data(0, ID_ROLE), True)).setToolTip(
+                        "Hide this issue until the app quits")
             menu.addAction("Copy All Errors", lambda: self._copy("\n".join(
                 self.sections["problems"].child(i).text(0)
                 for i in range(self.sections["problems"].childCount()))))

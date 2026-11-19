@@ -661,6 +661,10 @@ class MainWindow(QMainWindow):
         self.sidebar.openErrors.connect(self.show_errors)
         self.sidebar.errorsInLog.connect(self.errors_in_log)
         self.sidebar.dismissOffline.connect(self.dismiss_offline)
+        # Issues suppressed from the Errors list's menu: this session only, until the app
+        # quits ({(text, device id)}).
+        self.suppressed = set()
+        self.sidebar.suppress.connect(self.suppress_issue)
         self.sidebar.portErrors.connect(self._port_errors)
         self.errors_window = None
         # Windows of their own (Settings, Device Settings, Errors, Network Tools, …): not
@@ -2090,7 +2094,8 @@ class MainWindow(QMainWindow):
         self.act_reset_moved.setEnabled(bool(moved))
         pa = self._pa_codes() if self.act_pa.isChecked() and self.model else None
         self.view.map.show_model(self._with_internet(self._grouped(
-                                     topology.network_model(self.model, view))),
+                                     topology.network_model(self._unsuppressed(self.model),
+                                                            view))),
                                  self.colors, show_other=not self.act_audio.isChecked(),
                                  show_labels=self.act_labels.isChecked(), aspect=aspect,
                                  moved=moved, pa=pa)
@@ -2098,7 +2103,8 @@ class MainWindow(QMainWindow):
         self._apply_overlays()  # traffic, load and cables onto the newly drawn map
         if self.prefs.get("card_width") == "fit" and self._fit_cards():
             self.view.map.show_model(self._with_internet(self._grouped(
-                                         topology.network_model(self.model, view))),
+                                         topology.network_model(self._unsuppressed(self.model),
+                                                                view))),
                                      self.colors, show_other=not self.act_audio.isChecked(),
                                      show_labels=self.act_labels.isChecked(), aspect=aspect,
                                      moved=moved, pa=pa)
@@ -2382,7 +2388,7 @@ class MainWindow(QMainWindow):
         # Each device's errors and warnings, for its Status cell and tooltips.
         self.blinking_rows = []
         problems = {}
-        for issue in self.model["issues"]:
+        for issue in self._unsuppressed(self.model)["issues"]:
             if issue.get("device") and issue["severity"] in ("error", "warning"):
                 problems.setdefault(issue["device"], []).append(issue)
         for d in self.model["devices"]:
@@ -2514,7 +2520,7 @@ class MainWindow(QMainWindow):
         """Fill the sidebar: problems, groups, devices by type, switches (and the Errors
         window, if it is open)."""
         if self.errors_window is not None and self.errors_window.isVisible():
-            self.errors_window.show_model(self._with_offline(self.model))
+            self.errors_window.show_model(self._unsuppressed(self._with_offline(self.model)))
         if self.bridge_window is not None and self.bridge_window.isVisible():
             self.bridge_window.set_network(self.model, self.beta_on("bridge"))
         self.sidebar.show_model(
@@ -2526,7 +2532,7 @@ class MainWindow(QMainWindow):
     def _severity(self):
         """{device id: "error" or "warning"}: each device's most severe problem on this map."""
         out = {}
-        for issue in self.model["issues"] if self.model else []:
+        for issue in self._unsuppressed(self.model)["issues"] if self.model else []:
             if issue.get("device") and issue["severity"] in ("error", "warning"):
                 if out.get(issue["device"]) != "error":
                     out[issue["device"]] = issue["severity"]
@@ -3235,11 +3241,37 @@ class MainWindow(QMainWindow):
 
     def _with_offline(self, model):
         """The map, its issues preceded by the devices that went offline (without the counts
-        cleared with the Log that have not increased since)."""
+        cleared with the Log that have not increased since); a suppressed issue marked so."""
         issues = self.offline_issues() + [i for i in model["issues"] if self._counted_again(i)]
         if not self.prefs.get("show_notes", True):  # Settings → Errors & Log
             issues = [i for i in issues if i["severity"] in ("error", "warning")]
+        issues = [dict(i, suppressed=True) if self._suppressed(i) else i for i in issues]
         return dict(model, issues=issues)
+
+    def _suppressed(self, issue):
+        return (issue.get("text"), issue.get("device")) in self.suppressed
+
+    def _unsuppressed(self, model):
+        """The map without its suppressed issues (for the map's lights and the Devices
+        table)."""
+        if not self.suppressed:
+            return model
+        return dict(model, issues=[i for i in model["issues"] if not self._suppressed(i)])
+
+    def suppress_issue(self, text, device, on):
+        """Errors → Suppress (or Stop Suppressing): one issue, for this session. A suppressed
+        issue is listed under Suppressed, not counted, and does not color its device."""
+        key = (text, device)
+        if on:
+            self.suppressed.add(key)
+        else:
+            self.suppressed.discard(key)
+        self.log_page.add([eventlog.entry("info", "Errors", "%s: %s" % (
+            "Suppressed" if on else "No longer suppressed", text))])
+        if self.model:
+            self._redraw()
+            self._fill_devices()
+            self._fill_issues()
 
     def _save_event_log(self):
         """Remember the Log (for the next session)."""
@@ -5607,7 +5639,7 @@ class MainWindow(QMainWindow):
             self.errors_window = errorswindow.ErrorsWindow(None)
             self.errors_window.activated.connect(self._issue_clicked)
             self.errors_window.showInLog.connect(self.errors_in_log)
-        self.errors_window.show_model(self._with_offline(self.model))
+        self.errors_window.show_model(self._unsuppressed(self._with_offline(self.model)))
         self.own_window(self.errors_window)
 
     def errors_in_log(self):
