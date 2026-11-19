@@ -650,9 +650,11 @@ class SwitchesPage(QWidget):
     # --- intercom changes (#67) -------------------------------------------------------------
 
     def _editing(self, d):
-        """Whether a device's values can be changed here: a Clear-Com station that was read."""
+        """Whether a device's values can be changed here: a Clear-Com station, an RRCS gateway
+        or a Green-GO device that was read."""
         c = (d or {}).get("comms") or {}
-        return c.get("system") == "ccm" and not c.get("error") and not c.get("note")
+        return c.get("system") in ("ccm", "rrcs", "greengo") and not c.get("error") and \
+            not c.get("note")
 
     def _update_edit_bar(self, d):
         edits = self.intercom_edits.get((d or {}).get("id")) or {}
@@ -845,12 +847,14 @@ class SwitchesPage(QWidget):
         self.device_note.setText(section["note"])
         self.device_note.setVisible(bool(section["note"]))
         self.device_table.setVisible(bool(section["rows"]))
-        if section["name"] in ("Beltpacks", "Stations") and \
-                self._editing(self.shown_device) and "Role" in section["columns"]:
-            col = section["columns"].index("Role")
+        editing = self._editing(self.shown_device)
+        for column, label in section.get("edit") or [] if editing else []:
+            if column not in section["columns"]:
+                continue
+            col = section["columns"].index(column)
             proxy = self.device_table.model()
             for r, row in enumerate(section["rows"]):
-                widget = self._editor("%s Role" % row[0][0], row[col][0])
+                widget = self._editor(label % row[0][0], row[col][0])
                 if widget is not None:
                     source = self.device_model.index(r, col)
                     hint = widget.sizeHint()  # (room for its list: the fitter keeps it)
@@ -1597,12 +1601,14 @@ def device_sections(d, model=None, editor=None, changed=()):
     system = info.get("system")
     sections = []
 
-    def section(name, tip, columns, rows, note="", view=None):
+    def section(name, tip, columns, rows, note="", view=None, edit=()):
         """`view(selected)`: a widget shown in place of the table (ccmview.py), with the
-        rows kept for search and tests."""
+        rows kept for search and tests. `edit`: [(column, label)], the columns whose values
+        can be changed (intercomedit.py), label made from the row's first cell ("%s Role")."""
         sections.append({"name": name, "tip": tip, "columns": columns,
                          "rows": [[c if isinstance(c, tuple) else (str(c), None) for c in r]
-                                  for r in rows], "note": note, "view": view})
+                                  for r in rows], "note": note, "view": view,
+                         "edit": list(edit)})
 
     error = info.get("error")
     note = info.get("note") or ("Not read: %s" % error if error else "")
@@ -1618,13 +1624,14 @@ def device_sections(d, model=None, editor=None, changed=()):
                   "" if b.get("rssi") is None else "%s dBm" % b["rssi"],
                   ", ".join("Key %s" % k for k in b.get("talking") or []) +
                   (" (calling)" if b.get("calling") else ""), b.get("firmware") or ""]
-                 for b in packs], note)
+                 for b in packs], note, edit=[("Role", "%s Role")])
         stations = info.get("stations") or []
         if stations:
             section("Stations", "Remote stations, speaker stations and panels, and their roles",
                     ["Station", "Role", "State", "Model", "Firmware"],
                     [[e.get("label") or "", e.get("role") or "", _online(e.get("online")),
-                      e.get("type") or "", e.get("firmware") or ""] for e in stations])
+                      e.get("type") or "", e.get("firmware") or ""] for e in stations],
+                    edit=[("Role", "%s Role")])
         section("Transceivers", "Each transceiver and the beltpacks on it",
                 ["Transceiver", "State", "Beltpacks", "Model", "Firmware"],
                 [[t.get("label") or "", _online(t.get("online")), t.get("beltpacks", ""),
@@ -1689,6 +1696,12 @@ def device_sections(d, model=None, editor=None, changed=()):
                 [[p.get("name") or "", p.get("label") or "", p.get("address") or "",
                   str(p.get("type") or ""), "" if not p.get("keys") else p["keys"],
                   _online(p.get("online"))] for p in info.get("ports") or []], note)
+        crosspoints = intercomedit.values(info)
+        section("Crosspoints", "Each output port and the input ports routed to it",
+                ["Destination", "Address", "Sources"],
+                [[label[:-len(" Sources")], port.get("address") or "", text]
+                 for label, (_, text, port) in crosspoints.items()],
+                edit=[("Sources", "%s Sources")])
         section("Conferences", "Artist conferences (partylines) and their members",
                 ["Conference", "Label", "Members"],
                 [[c.get("name") or "", c.get("label") or "", ", ".join(c.get("members") or [])]
@@ -1782,17 +1795,20 @@ def device_sections(d, model=None, editor=None, changed=()):
         section("Channels", "Channels 1 to 6, from Green-GO's OSC remote script",
                 ["Channel", "Talk", "Call", "Cue", "Listen", "Level", "Input"],
                 [[n, _yes(c.get("talk")), ("Calling", "warn") if c.get("call") else "",
-                  _yes(c.get("cue")), _yes(c.get("listen")),
-                  "" if c.get("level") is None else "%d%%" % round(c["level"] * 100),
+                  _yes(c.get("cue")),
+                  "" if c.get("listen") is None else "On" if c["listen"] else "Off",
+                  "" if c.get("level") is None else "%d dB" % round(c["level"]),
                   _yes(c.get("input"))]
-                 for n, c in sorted(channels.items(), key=lambda x: int(x[0]))], note)
+                 for n, c in sorted(channels.items(), key=lambda x: int(x[0]))], note,
+                edit=[("Listen", "Channel %s Listen"), ("Level", "Channel %s Level")])
         section("Levels", "Main, program and direct levels", ["Setting", "Value"],
-                [[label, "%d%%" % round(info[key] * 100) if isinstance(info.get(key), float)
-                  else info.get(key)] for key, label in (
+                [[label, "%d dB" % round(info[key]) if key.startswith("level") and
+                  isinstance(info.get(key), (int, float)) else info.get(key)]
+                 for key, label in (
                      ("level_main", "Main Level"), ("level_pgm", "Program Level"),
                      ("level_direct", "Direct Level"), ("audio_gain", "Input Gain"),
                      ("audio_source", "Input Source"), ("mode_isolate", "Isolate"))
-                 if info.get(key) is not None])
+                 if info.get(key) is not None], edit=[("Value", "%s")])
     elif system == "aes70":
         section("AES70", "Read over AES70 (OCA)", ["Setting", "Value"],
                 [[label, info.get(key)] for key, label in (

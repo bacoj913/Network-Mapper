@@ -184,6 +184,8 @@ def send_change(ip, reading, label, value, logins=None, ccm_login=None, standard
     """Send one intercom change (intercomedit.py) to a Clear-Com station, logged in as its
     reading was (else with the logins its reading would try). Raises ccm.CcmError."""
     from . import intercomedit
+    if (reading or {}).get("system") != "ccm":  # (RRCS and Green-GO's script ask no login)
+        return intercomedit.send(ip, reading, label, value, None, timeout)
     log_in = log_in or ccm.login
     try:
         return intercomedit.send(ip, reading, label, value, ccm.token_for(ip), timeout)

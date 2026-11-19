@@ -673,6 +673,8 @@ class FakeRrcs:
                                             "Members": ["CAM 1", "CAM 2"]}]],
                     "GetTrunklineSetup": [key, [{"LongName": "Trunk A", "SourceNet": "NET-1",
                                                  "DestinationNet": "NET-2", "State": "Up"}]],
+                    "GetAllActiveXps": [key, {"ErrorCode": 0, "XP Count": 1,
+                                              "XP#1": [1, 2, 1, 1, 2, 9]}],
                     "GetAllKeyConfigurations": [key, [{"KeyNumber": 1, "Page": 0,
                                                        "Label": "PROD", "Function": "Talk",
                                                        "Target": "Production"}]],
@@ -1314,7 +1316,8 @@ class ConfigSectionsTest(unittest.TestCase):
                                                   "Dante Channels", "Dante Network"])
         self.assertEqual(sections["ARCADIA"], ["Beltpacks", "Stations", "Transceivers",
                                                "Channels", "Roles", "Ports"])
-        self.assertEqual(sections["ARTIST-1024"], ["Gateway", "Ports", "Conferences"])
+        self.assertEqual(sections["ARTIST-1024"], ["Gateway", "Ports", "Crosspoints",
+                                                   "Conferences"])
         self.assertEqual(sections["BOLERO-ANT-1"], ["Antenna", "Streams"])
         self.assertEqual(sections["GGO-MCX-FOH"], ["Channels", "Levels"])
         self.assertEqual(sections["OMNEO-ODIN"], ["AES70", "Dante", "Dante Channels",

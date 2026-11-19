@@ -127,11 +127,13 @@ def switch_settings(sw):
 
 
 def intercom_settings(d):
-    """{label: (text, value)}: an intercom device's settings (Clear-Com's as intercomedit
-    names them)."""
+    """{label: (text, value)}: an intercom device's settings (those that can be changed as
+    intercomedit names them)."""
     c = d.get("comms") or {}
+    changeable = {label: (text, text) for label, (_, text, _) in
+                  intercomedit.values(c).items()}
     if c.get("system") == "ccm":
-        return {label: (text, text) for label, (_, text, _) in intercomedit.values(c).items()}
+        return changeable
     out = {}
     for bp in c.get("beltpacks") or []:
         if isinstance(bp, dict) and bp.get("label"):
@@ -152,6 +154,7 @@ def intercom_settings(d):
             for i, key in enumerate(port["keys"]):
                 text = key.get("label") if isinstance(key, dict) else str(key)
                 out["%s Key %d" % (port["label"], i + 1)] = (text or "", text)
+    out.update(changeable)  # (Riedel crosspoints, Green-GO listen and levels)
     return out
 
 

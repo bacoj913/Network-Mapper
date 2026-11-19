@@ -615,13 +615,13 @@ def comms():
         "192.168.10.93": artist_reading(),
         "192.168.10.97": arcadia_reading(),
         "192.168.10.94": {"system": "greengo", "channels": {
-            1: {"talk": 1, "call": 0, "cue": 0, "listen": 1, "level": 0.8, "input": 1,
+            1: {"talk": 1, "call": 0, "cue": 0, "listen": 1, "level": 0, "input": 1,
                 "input_call": 0},
-            2: {"talk": 0, "call": 1, "cue": 0, "listen": 1, "level": 0.7, "input": 0,
+            2: {"talk": 0, "call": 1, "cue": 0, "listen": 1, "level": -6, "input": 0,
                 "input_call": 0},
-            3: {"talk": 0, "call": 0, "cue": 0, "listen": 0, "level": 0.5, "input": 0,
+            3: {"talk": 0, "call": 0, "cue": 0, "listen": 0, "level": -12, "input": 0,
                 "input_call": 0}},
-            "level_main": 0.9, "level_pgm": 0.4, "audio_source": 1, "mode_isolate": 0},
+            "level_main": -3, "level_pgm": -20, "audio_source": 1, "mode_isolate": 0},
     })
     raw_["sap"] = {ip: [{"name": "BOLERO-ANT-%d TX" % n, "multicast": "239.69.91.%d" % n,
                          "port": 5004, "rate": 48000, "channels": 8,
@@ -640,8 +640,9 @@ def artist_reading():
     """A Riedel Artist frame read through its RRCS gateway (rrcs.read): panels, Bolero
     beltpacks (integrated mode), 2-wire and 4-wire ports, and its conferences."""
     def port(label, name, node, n, kind, keys=0, online=True):
-        return {"label": label, "name": name, "address": "1.%d.%d" % (node, n), "type": kind,
-                "input": True, "output": True, "keys": keys, "online": online}
+        return {"label": label, "name": name, "address": "1.%d.%d" % (node, n), "net": 1,
+                "node": node, "port": n, "type": kind, "input": True, "output": True,
+                "keys": keys, "online": online}
     return {"system": "rrcs", "version": "8.6.1", "connected": True, "state": "Working",
             "ports": [port("DIR", "Director Panel", 2, 1, "SmartPanel", 12),
                       port("PROD", "Producer Panel", 2, 2, "SmartPanel", 12),
@@ -652,6 +653,8 @@ def artist_reading():
             "conferences": [{"label": "PROD", "name": "Production",
                              "members": ["Director Panel", "Producer Panel", "Bolero BP-01"]},
                             {"label": "CAM", "name": "Camera", "members": ["Camera CCU"]}],
+            "crosspoints": [{"src": "1.2.1", "dst": "1.2.17"}, {"src": "1.2.2", "dst": "1.2.9"},
+                            {"src": "1.2.18", "dst": "1.2.1"}],
             "errors": []}
 
 

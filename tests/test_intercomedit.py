@@ -7,13 +7,14 @@ import http.server
 import importlib.util
 import json
 import os
+import socket
 import sys
 import threading
 import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from dante_mapper import ccm, comms, demo, intercomedit, resolve  # noqa: E402
+from dante_mapper import ccm, comms, demo, greengo, intercomedit, resolve, rrcs  # noqa: E402
 
 HAVE_QT = importlib.util.find_spec("PySide6") is not None
 
@@ -158,6 +159,79 @@ class PlanTest(unittest.TestCase):
                          [("192.0.2.40", "ARCADIA", "HBP-01 Role", "Camera Op")])
 
 
+class RiedelTest(unittest.TestCase):
+    """Riedel Artist through RRCS: each output port's sources (crosspoints)."""
+
+    def setUp(self):
+        self.reading = demo.artist_reading()
+
+    def test_values(self):
+        values = intercomedit.values(self.reading)
+        self.assertEqual(values["Partyline A Sources"][1], "Director Panel")
+        self.assertEqual(values["Producer Panel Sources"][1], "None")
+        self.assertIn("Camera CCU", intercomedit.choices(self.reading, "Partyline A Sources"))
+        out = intercomedit.apply(self.reading, {"Partyline A Sources": "Camera CCU"})
+        self.assertEqual(intercomedit.values(out)["Partyline A Sources"][1], "Camera CCU")
+
+    def test_send(self):
+        """The old crosspoint killed, the new one set (net, node, port each side)."""
+        calls = []
+
+        class Server:
+            def __getattr__(self, method):
+                return lambda key, *args: calls.append((method, args)) or [key, 0]
+        real = rrcs.Client
+        rrcs.Client = lambda host, port=rrcs.PORT, timeout=3.0, server=None: real(
+            host, port, timeout, Server())
+        try:
+            intercomedit.send("192.0.2.30", self.reading, "Partyline A Sources", "Camera CCU")
+        finally:
+            rrcs.Client = real
+        self.assertEqual(calls, [("KillXp", (1, 2, 1, 1, 2, 17)),
+                                 ("SetXp", (1, 2, 18, 1, 2, 17))])
+
+    def test_refused(self):
+        class Server:
+            def __getattr__(self, method):
+                return lambda key, *args: [key, 5]
+        with self.assertRaises(rrcs.RrcsError):
+            rrcs.set_xp("192.0.2.30", "1.2.1", "1.2.17", server=Server())
+
+    def test_crosspoints(self):
+        answer = [{"ErrorCode": 0, "XP Count": 2, "XP#1": [1, 2, 1, 1, 2, 17],
+                   "XP#2": [1, 2, 18, 1, 2, 1]}]
+        self.assertEqual(rrcs.parse_crosspoints(answer),
+                         [{"src": "1.2.1", "dst": "1.2.17"}, {"src": "1.2.18", "dst": "1.2.1"}])
+
+
+class GreenGoTest(unittest.TestCase):
+    """Green-GO through its OSC remote script: each channel's listen and level, and the main
+    and program levels, in dB."""
+
+    def test_values_and_send(self):
+        listener = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        listener.bind(("127.0.0.1", 0))
+        listener.settimeout(2)
+        reading = {"system": "greengo", "port": listener.getsockname()[1],
+                   "channels": {1: {"listen": 1, "level": -6}}, "level_main": -3}
+        values = intercomedit.values(reading)
+        self.assertEqual((values["Channel 1 Listen"][1], values["Channel 1 Level"][1],
+                          values["Main Level"][1]), ("On", "-6 dB", "-3 dB"))
+        self.assertIn("12 dB", intercomedit.choices(reading, "Channel 1 Level"))
+        out = intercomedit.apply(reading, {"Channel 1 Level": "-10 dB", "Main Level": "0 dB"})
+        self.assertEqual((out["channels"][1]["level"], out["level_main"]), (-10, 0))
+        try:
+            intercomedit.send("127.0.0.1", reading, "Channel 1 Listen", "Off")
+            intercomedit.send("127.0.0.1", reading, "Channel 1 Level", "-10 dB")
+            intercomedit.send("127.0.0.1", reading, "Main Level", "0 dB")
+            got = [greengo.parse(listener.recvfrom(512)[0]) for _ in range(3)]
+        finally:
+            listener.close()
+        self.assertEqual(got, [("/ggo/cmd/channel/listen", [0, 1]),
+                               ("/ggo/cmd/channel/level", [-10, 1]),
+                               ("/ggo/cmd/level/main", [0])])
+
+
 @unittest.skipUnless(HAVE_QT, "PySide6 not installed")
 class ConfigTest(unittest.TestCase):
     """Config: Allow changes makes the values editable; a change is kept until it is sent,
@@ -196,6 +270,19 @@ class ConfigTest(unittest.TestCase):
         self.assertNotIn(arcadia["id"], page.intercom_edits)
         page.sent_changes(arcadia["id"], {"HBP-01 Role": "Stage Left"})
         self.assertFalse(page.undo_button.isHidden())
+        # Green-GO: Listen and Level per channel; Riedel: each output port's sources.
+        for name, section, count in (("GGO-MCX-FOH", "Channels", 6),
+                                     ("ARTIST-1024", "Crosspoints", 6)):
+            d = next(x for x in model["devices"] if x["name"] == name)
+            page.show_switch(d["id"])
+            page._other_section(page.other_names.index(section))
+            QApplication.processEvents()
+            table = page.device_table
+            shown = [table.indexWidget(table.model().index(r, c))
+                     for r in range(table.model().rowCount())
+                     for c in range(table.model().columnCount())]
+            self.assertEqual(sum(1 for w in shown if w is not None and w.findChild(QComboBox)),
+                             count, name)
 
 
 if __name__ == "__main__":

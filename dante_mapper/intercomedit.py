@@ -5,13 +5,17 @@ with changes applied, and how each change is sent.
     "<beltpack or station> Role"   a role from the station's roles    Clear-Com: change_role
     "<role> Key <A-D or n>"        a channel, or Unassigned           Clear-Com (Arcadia): set_key
     "<port> Channels"              a channel, or None                 Clear-Com: join / leave
+    "<output port> Sources"        an input port, or None             Riedel (RRCS): SetXp / KillXp
+    "Channel <n> Listen"           On or Off                          Green-GO (OSC script)
+    "Channel <n> Level"            -40 dB to 12 dB                    Green-GO (OSC script)
+    "Main Level", "Program Level"  -40 dB to 12 dB                    Green-GO (OSC script)
 
 Changes are kept as {label: value} per device until they are sent (Review Changes… → Send…,
 or Go Online… with Push)."""
 
 import copy
 
-from . import ccm
+from . import ccm, greengo, rrcs
 
 BELTPACK_KEYS = "ABCD"
 UNASSIGNED = "Unassigned"
@@ -46,7 +50,12 @@ def values(reading):
     """{label: (kind, text, target)} for every value of a Clear-Com reading that is compared;
     kind "role", "key" or "port"; target what the value belongs to."""
     out = {}
-    if (reading or {}).get("system") != "ccm":
+    system = (reading or {}).get("system")
+    if system == "rrcs":
+        return _rrcs_values(reading)
+    if system == "greengo":
+        return _greengo_values(reading)
+    if system != "ccm":
         return out
     for e in (reading.get("beltpacks") or []) + (reading.get("stations") or []):
         if isinstance(e, dict) and e.get("label"):
@@ -67,12 +76,50 @@ def values(reading):
     return out
 
 
+def port_name(port):
+    """A Riedel port's name as the app shows it: its long name, else its label."""
+    return port.get("name") or port.get("label") or port.get("address") or ""
+
+
+def _rrcs_values(reading):
+    names = {p.get("address"): port_name(p) for p in reading.get("ports") or []}
+    out = {}
+    for p in reading.get("ports") or []:
+        if not p.get("output") or not p.get("address"):
+            continue
+        sources = [names.get(x["src"], x["src"]) for x in reading.get("crosspoints") or []
+                   if x.get("dst") == p["address"]]
+        out["%s Sources" % port_name(p)] = ("xp", _channels_text(sources) or NONE, p)
+    return out
+
+
+def _db(value):
+    return "" if value is None else "%d dB" % round(value)
+
+
+def _greengo_values(reading):
+    out = {}
+    for n, c in sorted((reading.get("channels") or {}).items(), key=lambda x: int(x[0])):
+        if c.get("listen") is not None:
+            out["Channel %s Listen" % n] = ("listen", "On" if c["listen"] else "Off", n)
+        if c.get("level") is not None:
+            out["Channel %s Level" % n] = ("level", _db(c["level"]), n)
+    for key, label in (("level_main", "Main Level"), ("level_pgm", "Program Level")):
+        if reading.get(key) is not None:
+            out[label] = ("level", _db(reading[key]), key)
+    return out
+
+
 def writable(reading, label):
     """Whether a value can be changed from the app (and why not, as a note)."""
     found = values(reading).get(label)
     if not found:
         return False, ""
     kind, _, target = found
+    if kind == "xp":
+        return len(str(target.get("address")).split(".")) == 3, ""
+    if kind in ("listen", "level"):
+        return True, ""
     if kind == "role":
         return bool(target.get("id") is not None and reading.get("roles")), \
             "" if reading.get("roles") else "No roles read."
@@ -90,10 +137,17 @@ def choices(reading, label):
     if not found:
         return []
     channels = sorted({c.get("label") for c in reading.get("channels") or []
-                       if c.get("label")}, key=str.lower)
+                       if isinstance(c, dict) and c.get("label")}, key=str.lower)
     if found[0] == "role":
         return sorted({r.get("label") for r in reading.get("roles") or [] if r.get("label")},
                       key=str.lower)
+    if found[0] == "xp":
+        return [NONE] + sorted({port_name(p) for p in reading.get("ports") or []
+                                if p.get("input") and p.get("address")}, key=str.lower)
+    if found[0] == "listen":
+        return ["On", "Off"]
+    if found[0] == "level":
+        return ["%d dB" % v for v in greengo.LEVELS]
     return [UNASSIGNED if found[0] == "key" else NONE] + channels
 
 
@@ -106,6 +160,23 @@ def apply(reading, edits):
         if label not in found:
             continue
         kind, _, target = found[label]
+        if kind == "xp":
+            by_name = {port_name(p): p.get("address") for p in out.get("ports") or []}
+            out["crosspoints"] = [x for x in out.get("crosspoints") or []
+                                  if x.get("dst") != target["address"]] + [
+                {"src": by_name.get(n, n), "dst": target["address"]}
+                for n in _names(value, NONE)]
+            continue
+        if kind == "listen":
+            out["channels"][target]["listen"] = 1 if value == "On" else 0
+            continue
+        if kind == "level":
+            db = _level(value)
+            if isinstance(target, str):
+                out[target] = db
+            else:
+                out["channels"][target]["level"] = db
+            continue
         if kind == "role":
             target["role"] = value
         elif kind == "key":
@@ -120,6 +191,14 @@ def _names(value, empty):
                                                   if x.strip()]
 
 
+def _level(value):
+    """"-6 dB" -> -6."""
+    try:
+        return int(str(value).split()[0])
+    except (ValueError, IndexError):
+        raise ValueError("not a level: %s" % value)
+
+
 def describe(label, old, new):
     """A change in words, for the Log and the confirm box: "BP-01 Role: Producer → Director"."""
     return "%s: %s → %s" % (label, old or "none", new or "none")
@@ -132,6 +211,33 @@ def send(ip, reading, label, value, token=None, timeout=3.0):
     if not found:
         raise ccm.CcmError("%s: not on this station" % label)
     kind, old, target = found
+    host, _, given = str(ip).partition(":")
+    if kind == "xp":
+        by_name = {port_name(p): p.get("address") for p in reading.get("ports") or []}
+        now = _names(value, NONE)
+        missing = [n for n in now if n not in by_name]
+        if missing:
+            raise rrcs.RrcsError("no port %s on this Artist" % ", ".join(missing))
+        before = {x["src"] for x in reading.get("crosspoints") or []
+                  if x.get("dst") == target["address"]}
+        wanted = {by_name[n] for n in now}
+        gateway = int(given) if given else reading.get("port") or rrcs.PORT
+        for src in sorted(before - wanted):
+            rrcs.set_xp(host, src, target["address"], False, gateway, timeout)
+        for src in sorted(wanted - before):
+            rrcs.set_xp(host, src, target["address"], True, gateway, timeout)
+        return None
+    if kind in ("listen", "level"):
+        port = reading.get("port") or greengo.PORT
+        if kind == "listen":
+            greengo.send(host, "/ggo/cmd/channel/listen", 1 if value == "On" else 0,
+                         int(target), port=port)
+        elif isinstance(target, str):
+            which = {"level_main": "main", "level_pgm": "pgm"}[target]
+            greengo.send(host, "/ggo/cmd/level/" + which, _level(value), port=port)
+        else:
+            greengo.send(host, "/ggo/cmd/channel/level", _level(value), int(target), port=port)
+        return None
     channels = {c.get("label"): c for c in reading.get("channels") or [] if c.get("label")}
 
     def channel_ids(names):

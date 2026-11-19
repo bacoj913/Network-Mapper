@@ -13,7 +13,14 @@ one set there. Asked "/ggo/cmd/update", it sends
 
 and "/ggo/state/heartbeat 1" now and then. The script handles channels 1 to 6. Wireless
 beltpacks (WBPX) and antennas (WAA) do not run scripts: they cannot be read this way.
-Read only: no command but "update" is sent."""
+Levels are in dB (-40 to +12), as the script takes them.
+
+Changes, sent only when the user applies them (Config → Review Changes… → Send…,
+intercomedit.py), each an int32 value then, for a channel, its number:
+
+    /ggo/cmd/channel/listen  1 | 0  <channel>
+    /ggo/cmd/channel/level   <dB>   <channel>
+    /ggo/cmd/level/main | pgm  <dB>"""
 
 import socket
 import struct
@@ -97,6 +104,23 @@ def take(state, address, args):
     return False
 
 
+LEVELS = range(12, -41, -1)  # dB, as the script and Green-GO's Companion module take them
+
+
+def send(ip, address, *args, port=PORT, sock=None):
+    """Send one command to the script (OSC over UDP: nothing answers)."""
+    own = sock is None
+    if own:
+        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        sock.sendto(message(address, *[int(a) for a in args]), (ip, port))
+    except OSError as err:
+        raise GreenGoError("%s: %s" % (address, err)) from err
+    finally:
+        if own:
+            sock.close()
+
+
 def read(ip, port=PORT, timeout=2.0, sock=None):
     """Ask a Green-GO device for its state: {"system": "greengo", "channels": {n: {"talk",
     "call", "cue", "listen", "level", "input", "input_call"}}, "level_main", "level_pgm",
@@ -113,7 +137,7 @@ def read(ip, port=PORT, timeout=2.0, sock=None):
         except OSError as err:
             sock.close()
             raise GreenGoError("port %d is in use on this computer (%s)" % (port, err)) from err
-    state = {"system": "greengo"}
+    state = {"system": "greengo", "port": port}
     heard = False
     try:
         sock.settimeout(0.3)

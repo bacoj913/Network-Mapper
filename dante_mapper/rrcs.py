@@ -2,8 +2,8 @@
 intercom, served by the RRCS software or gateway (TCP 8193 by default). It describes the whole
 Artist network, Bolero beltpacks in integrated mode included.
 
-Read only. Every call takes a transaction key first ("C" and ten digits) and answers a list
-whose first item repeats it:
+Every call takes a transaction key first ("C" and ten digits) and answers a list whose first
+item repeats it:
 
     GetAlive             is the gateway working
     GetVersion           the RRCS version
@@ -18,6 +18,13 @@ whose first item repeats it:
     GetAllGroups         every group and its members
     GetTrunklineSetup    the trunk lines between Artist nets
     GetAllKeyConfigurations  a panel's keys (asked for each port with keys, up to KEY_PORTS)
+    GetAllActiveXps      the active crosspoints: {"ErrorCode", "XP Count", "XP#1": [source
+                         net, node, port, destination net, node, port], ...}
+
+Changes, sent only when the user applies them (Config → Review Changes… → Send…, intercomedit.py):
+
+    SetXp                a crosspoint on: source net, node, port, destination net, node, port
+    KillXp               a crosspoint off (only those RRCS set), the same arguments
 
 The records' field names are not documented in full: the likely ones are read, and
 `python -m dante_mapper.rrcs ADDRESS` prints what a gateway answers (field names and counts
@@ -102,7 +109,8 @@ def parse_port(p):
     online = next((p[k] for k in ("Online", "IsOnline", "Available", "Connected")
                    if k in p), None)
     return {"label": p.get("Label") or p.get("Alias"), "name": p.get("LongName") or
-            p.get("Name"), "address": address, "type": p.get("PortType") or p.get("Type") or
+            p.get("Name"), "address": address, "net": p.get("Net"), "node": p.get("Node"),
+            "port": p.get("Port"), "type": p.get("PortType") or p.get("Type") or
             p.get("PortExType"), "input": bool(p.get("Input")), "output": bool(p.get("Output")),
             "keys": p.get("KeyCount"), "online": online}
 
@@ -165,6 +173,37 @@ def parse_key(k):
             "target": str(target)}
 
 
+def parse_crosspoints(answer):
+    """The active crosspoints in a GetAllActiveXps answer: [{"src": "net.node.port", "dst":
+    "net.node.port"}]."""
+    found = next((x for x in answer if isinstance(x, dict)), None)
+    rows = []
+    if found is not None:
+        rows = [found[k] for k in sorted((k for k in found if str(k).startswith("XP#")),
+                                         key=lambda k: int(str(k)[3:] or 0))]
+    else:
+        rows = next((x for x in answer if isinstance(x, list)), [])
+    out = []
+    for xp in rows:
+        if isinstance(xp, (list, tuple)) and len(xp) >= 6:
+            out.append({"src": "%s.%s.%s" % tuple(xp[:3]), "dst": "%s.%s.%s" % tuple(xp[3:6])})
+    return out
+
+
+def set_xp(host, src, dst, on=True, port=PORT, timeout=3.0, server=None):
+    """Turn a crosspoint on (SetXp) or off (KillXp): `src` and `dst` "net.node.port". Raises
+    RrcsError if the gateway refuses it."""
+    client = Client(host, port, timeout, server)
+    args = [int(x) for x in str(src).split(".")] + [int(x) for x in str(dst).split(".")]
+    if len(args) != 6:
+        raise RrcsError("not a port address: %s → %s" % (src, dst))
+    method = "SetXp" if on else "KillXp"
+    answer = client.call(method, *args)
+    code = next((x for x in answer if isinstance(x, int) and not isinstance(x, bool)), 0)
+    if code:
+        raise RrcsError("%s: error %d" % (method, code))
+
+
 def read(host, port=PORT, timeout=3.0, server=None):
     """Read an Artist network through its RRCS gateway: {"system": "rrcs", "version",
     "connected", "state", "ports", "conferences", "errors"}. Raises RrcsError if the gateway
@@ -173,7 +212,7 @@ def read(host, port=PORT, timeout=3.0, server=None):
     client.call("GetAlive")  # (raises if nothing answers)
     out = {"system": "rrcs", "version": None, "connected": None, "state": None, "ports": [],
            "conferences": [], "net_name": None, "devices": [], "ifbs": [], "groups": [],
-           "trunklines": [], "errors": []}
+           "trunklines": [], "crosspoints": [], "port": port, "errors": []}
     for key, method, kinds in (("version", "GetVersion", (str,)),
                                ("connected", "IsConnectedToArtist", (bool,)),
                                ("state", "GetState", (str,))):  # (its error code is an int)
@@ -205,6 +244,10 @@ def read(host, port=PORT, timeout=3.0, server=None):
         except RrcsError as err:
             out[key] = []
             out["errors"].append(str(err))
+    try:
+        out["crosspoints"] = parse_crosspoints(client.call("GetAllActiveXps"))
+    except RrcsError as err:
+        out["errors"].append(str(err))
     # Each panel's keys (ports with keys), as many as KEY_PORTS: one call each.
     keyed = [p for p in raw_ports if p.get("KeyCount")][:KEY_PORTS]
     for p in keyed:

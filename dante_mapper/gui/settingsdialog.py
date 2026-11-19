@@ -782,8 +782,10 @@ class SettingsDialog(QDialog):
         form.addRow("", self.beta_device)
         form.addRow("", _note("Right-click a Dante device → Device Settings…"))
         self.beta_intercom = QCheckBox("Change intercom settings")
-        self.beta_intercom.setToolTip("Clear-Com roles, keys and port channels: Config → Allow "
-                                      "changes → Review Changes…, or Push when going online")
+        self.beta_intercom.setToolTip("Clear-Com roles, keys and port channels; Riedel "
+                                      "crosspoints (RRCS); Green-GO listen and levels: Config "
+                                      "→ Allow changes → Review Changes…, or Push when going "
+                                      "online")
         self.beta_intercom.setChecked(bool(self.prefs.get("beta_intercom")))
         self.beta_intercom.toggled.connect(self._beta_toggled)
         form.addRow("", self.beta_intercom)
