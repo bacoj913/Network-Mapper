@@ -151,6 +151,8 @@ class OpenFileTest(unittest.TestCase):
                     json.dump(data, f)
             win.open_path(os.path.join(tmp, "venue.nmdesign"))
             self.assertEqual(len(win.model["devices"]), len(model["devices"]))
+            win._show_connection()
+            self.assertEqual(win.windowTitle(), "Network Mapper — Offline: venue.nmdesign")
             win.open_path(os.path.join(tmp, "old.json"))
             self.assertEqual(win.saved_path, os.path.join(tmp, "old.json"))
             with mock.patch.object(QMessageBox, "warning") as warned:

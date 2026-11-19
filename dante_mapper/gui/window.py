@@ -1884,6 +1884,8 @@ class MainWindow(QMainWindow):
             "idle": "Choose a network card to scan",
         }[state])
         self.conn_label.setText(text)
+        # Offline: in the window title too ("Network Mapper — Offline: show.nmdesign").
+        self.setWindowTitle("%s — %s" % (APP_NAME, text) if state == "offline" else APP_NAME)
 
     def _summary(self, m):
         """One line about map `m` for the status bar: its devices, switches and flows, and
