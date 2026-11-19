@@ -995,7 +995,11 @@ def build(raw):
             "ips": ips,
             "macs": macs,
             "manufacturer": txt.get("mf"),
-            "model": txt.get("model"),
+            # (Some makers announce an internal ID, "_00197c0037", not a model name: kept as
+            # the model ID, not shown as the model.)
+            "model": None if str(txt.get("model") or "").startswith("_") else txt.get("model"),
+            "model_id": txt.get("model") if str(txt.get("model") or "").startswith("_")
+            else None,
             "sample_rate": int(txt["rate"]) if txt.get("rate", "").isdigit() else
             arc_info.get("sample_rate"),
             "latency_ms": (int(txt["latency_ns"]) / 1e6

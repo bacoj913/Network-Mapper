@@ -153,10 +153,19 @@ def read_one(ip, system, raw, greengo_port=greengo.PORT, timeout=3.0, logins=Non
                 logins_.worked("ccm", ip, credentials)
                 return result
         if system == "aes70":
-            port = _oca_port(raw, ip)
-            if not port:
-                return {"system": "aes70", "error": "no AES70 port announced (_oca._tcp)"}
-            return aes70.read(ip, port, timeout=timeout)
+            # Its announced port (_oca._tcp), else the one it announced earlier, else the
+            # port AES70 devices commonly use (a V-ODIN does not always announce one).
+            port = _oca_port(raw, ip) or _OCA_PORTS.get(ip)
+            if port:
+                _OCA_PORTS[ip] = port
+                return aes70.read(ip, port, timeout=timeout)
+            try:
+                result = aes70.read(ip, OCA_DEFAULT_PORT, timeout=timeout)
+            except (aes70.Aes70Error, OSError):
+                return {"system": "aes70", "error": "no AES70 port announced (_oca._tcp), and "
+                        "none answers on port %d" % OCA_DEFAULT_PORT}
+            _OCA_PORTS[ip] = OCA_DEFAULT_PORT
+            return result
         if system == "greengo":
             return greengo.read(ip, greengo_port, timeout=timeout)
         if system == "rrcs":
@@ -205,6 +214,10 @@ def send_change(ip, reading, label, value, logins=None, ccm_login=None, standard
         return intercomedit.send(ip, reading, label, value, token, timeout)
     raise ccm.CcmError("login refused: set the station's user and password in Settings → "
                        "Device Logins (Clear-Com CCM)", 401)
+
+
+OCA_DEFAULT_PORT = 65000  # AES70 (OCP.1) where a device announces no port
+_OCA_PORTS = {}  # {ip: the AES70 port it announced or answered on}: kept between scans
 
 
 def _oca_port(raw, ip):
@@ -329,6 +342,10 @@ def attach(model, raw, issue):
                 "", "clear-com", "clearcom", (d.get("manufacturer") or "").lower())
             if named and generic:
                 d["model"] = named
+        if system == "aes70" and info.get("model") and (  # RTS / OMNEO: "V-ODIN"
+                not d.get("model") or str(d["model"]).startswith("_") or
+                str(d["model"]).strip().lower() == str(d.get("manufacturer") or "").lower()):
+            d["model"] = info["model"]
         if system == "smartpanel":  # its panel type as its model ("RSP-2318")
             if info.get("panel_type") and str(d.get("model") or "").strip().lower() in (
                     "", "riedel", (d.get("manufacturer") or "").lower()):

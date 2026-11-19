@@ -1489,3 +1489,36 @@ class ConfigSectionsTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ModelIdTest(unittest.TestCase):
+    """#90: an internal model ID is not shown as the model; an AES70 reading gives it. #57: an
+    AES70 device with no announced port is tried on the usual one."""
+
+    def test_model_id(self):
+        raw = demo.raw_for("comms")
+        name, d = next((n, d) for n, d in raw["devices"].items() if d.get("services"))
+        service = next(iter(d["services"]))
+        d["services"][service].setdefault("txt", {})["model"] = "_00aa00bb11"
+        found = [x for x in topology.build(raw)["devices"] if x.get("model_id") == "_00aa00bb11"]
+        self.assertEqual(len(found), 1)
+        self.assertIsNone(found[0]["model"])
+
+    def test_aes70_model_and_port(self):
+        from unittest import mock
+        reading = {"system": "aes70", "model": "V-ODIN", "manufacturer": "RTS"}
+        comms._OCA_PORTS.clear()
+        with mock.patch.object(aes70, "read", return_value=reading) as read:
+            out = comms.read_one("192.0.2.70", "aes70", {"mdns_hosts": {}})
+        self.assertEqual(out["model"], "V-ODIN")
+        self.assertEqual(read.call_args[0][1], comms.OCA_DEFAULT_PORT)
+        self.assertEqual(comms._OCA_PORTS["192.0.2.70"], comms.OCA_DEFAULT_PORT)
+        with mock.patch.object(aes70, "read", side_effect=aes70.Aes70Error("no answer")):
+            comms._OCA_PORTS.clear()
+            out = comms.read_one("192.0.2.71", "aes70", {"mdns_hosts": {}})
+        self.assertIn("port 65000", out["error"])
+        d = {"id": "d", "name": "V-ODIN-1", "kind": "intercom", "ips": ["192.0.2.70"],
+             "manufacturer": "Bosch", "model": None}
+        model = {"devices": [d]}
+        comms.attach(model, {"comms": {"192.0.2.70": reading}}, lambda *a, **k: None)
+        self.assertEqual(d["model"], "V-ODIN")
