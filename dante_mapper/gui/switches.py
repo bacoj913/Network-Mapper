@@ -71,7 +71,7 @@ def config_section_names(d, model=None):
 
 SENSOR_KIND_TEXT = {"temperature": "Temperature", "fan": "Fan", "optic_rx": "SFP received",
                     "optic_tx": "SFP sent", "voltage": "Voltage", "current": "Current",
-                    "power": "Power", "other": "Other"}
+                    "power": "Power", "status": "State", "other": "Other"}
 BROADCAST_SHARE = 0.01  # the share of a port's incoming packets above which broadcast is flagged
 
 # Tooltips for the column headers that need one (abbreviations, colors).
@@ -1308,8 +1308,8 @@ class SwitchesPage(QWidget):
             kind = reading["kind"]
             unit = reading.get("unit") or ""
             value = reading["value"]
-            text = ("%d %s" % (value, unit) if kind == "fan"
-                    else "%g %s" % (value, unit)).strip()
+            text = reading.get("text") or ("%d %s" % (value, unit) if kind == "fan"
+                                           else "%g %s" % (value, unit)).strip()
             state, severity = "OK", None
             if not reading.get("ok", True):
                 state, severity = "Fault", "error"

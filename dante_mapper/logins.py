@@ -11,6 +11,8 @@ application logs in to, and logins for particular devices.
     ccm         a Clear-Com station's CCM page (Arcadia, FreeSpeak Edge): user and password
     artist      a Riedel Artist SNMP Agent: its address (Device) and read community (User),
                 to read Artist's alarms and card counts
+    lacoustics  an L-Acoustics device's HTTP API (LS10, LA7.16, LA12X, …): user and password
+                (HTTP Digest); the factory logins are tried first
     glensound   a Glensound device's password (8 characters; none from the factory)
     standard    one login for everything on a device that asks for a user and password (its
                 command line, its CCM page)
@@ -32,6 +34,7 @@ KINDS = {
     "ccm": ("Clear-Com CCM", "User", "Password"),
     "artist": ("Artist SNMP Agent", "Read community", ""),
     "glensound": ("Glensound", "", "Password"),
+    "lacoustics": ("L-Acoustics", "User", "Password"),
     "standard": ("Standard Login (all devices)", "User", "Password"),
 }
 FACTORY_SWITCH_LOGIN = ("admin", "")  # a Netgear managed switch as it leaves the factory
@@ -40,6 +43,7 @@ FACTORY_POWERSOFT_LOGIN = ("powersoft", "powersoft")
 # The kinds of device the standard logins can be used for (Company Profile Manager → Logins).
 STANDARD_TYPES = (("switch", "Switches"), ("router", "Routers"),
                   ("ccm", "Clear-Com stations"), ("powersoft", "Powersoft amplifiers"),
+                  ("lacoustics", "L-Acoustics devices"),
                   ("other", "Other devices that ask for a login"))
 _WORKED = {}  # (kind, ip) -> (user, password): the login the device accepted last
 

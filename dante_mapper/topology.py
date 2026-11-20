@@ -211,6 +211,49 @@ def _read_gigacores(raw, mdns_hosts, device_logins, switch_cli, log):
             switch["name"], ip, switch.get("model") or "GigaCore", len(switch["ports"])))
 
 
+def lacoustics_logins(device_logins, ip, standard=()):
+    """The logins to try on an L-Acoustics device's HTTP API: the factory logins, then the
+    standard logins (when L-Acoustics devices are ticked) and its own (Device Logins)."""
+    from . import lacoustics
+    return list(dict.fromkeys(list(lacoustics.FACTORY_LOGINS) + logins.candidates(
+        device_logins, "lacoustics", ip, None, standard)))
+
+
+def read_lacoustics_switch(ip, device_logins, log, standard=(), timeout=2.0):
+    """An L-Acoustics LS10 read over its HTTP API as a switch record, or None when the device
+    at `ip` is not an LS10 (another L-Acoustics device, or none). Raises
+    lacoustics.LAcousticsError when it answers but refuses every login."""
+    from . import lacoustics
+    data, login = lacoustics.read(ip, lacoustics_logins(device_logins, ip, standard), timeout)
+    if login:
+        logins.worked("lacoustics", ip, login)
+    if not lacoustics.is_switch(data):
+        return None
+    switch = lacoustics.ls10_switch(ip, data, link_meters)
+    log("  Switch %s (%s): read as an %s over its HTTP API, %d ports" % (
+        switch["name"], ip, lacoustics.model(data), len(switch["ports"])))
+    return switch
+
+
+def _read_lacoustics(raw, device_logins, log, standard=()):
+    """L-Acoustics LS10 switches (no SNMP): every address whose MAC is L-Acoustics', not
+    already read as a switch, asked over the HTTP API; an LS10 is read as a switch."""
+    from . import lacoustics
+    done = {s.get("ip") for s in raw.get("switches") or []}
+    for ip, mac in sorted((raw.get("arp") or {}).items()):
+        if ip in done or not str(mac or "").lower().startswith(lacoustics.OUI):
+            continue
+        try:
+            switch = read_lacoustics_switch(ip, device_logins, log, standard, timeout=1.0)
+        except lacoustics.LAcousticsError as err:
+            if err.status in (401, 403):
+                raw.setdefault("switch_errors", {})[ip] = "HTTP API: %s" % err
+            continue
+        if switch is not None:
+            raw.setdefault("switches", []).append(switch)
+            raw.setdefault("switch_errors", {}).pop(ip, None)
+
+
 def read_cli(host, device_logins, switch_cli, log):
     """Read a switch over its command line (switchcli.py) with the logins to try for it.
     Returns the switch record; raises switchcli.CliError."""
@@ -594,6 +637,7 @@ def scan(interface_ip=None, switches=(), duration=4.0, unica_user="powersoft",
     _routed_dante(raw, away, log)
     if find_switches:
         _read_gigacores(raw, mdns_hosts, device_logins, switch_cli, log)
+        _read_lacoustics(raw, device_logins, log)
     if prune:
         # Present: whatever answered something itself in this scan (and this computer). The
         # others are pinged, each from its card: an address known only from this computer's
@@ -771,7 +815,10 @@ def _check_health(sw, issues):
                switch=sw["id"])
     for s in health.get("sensors") or []:
         what = "%s %s" % (sw["name"], s["name"])
-        if not s.get("ok", True):
+        if not s.get("ok", True) and s.get("text"):  # (a state: "Mains Power: Off")
+            _issue(issues, "error" if s["kind"] == "power" else "warning",
+                   "%s: %s" % (what, s["text"]), switch=sw["id"])
+        elif not s.get("ok", True):
             _issue(issues, "warning", "%s: the sensor reports a fault" % what, switch=sw["id"])
         elif s["kind"] == "temperature" and s["value"] > HOT_C:
             _issue(issues, "warning", "%s is at %g °C" % (what, s["value"]), switch=sw["id"])
@@ -1593,7 +1640,8 @@ def build(raw):
             "poe": s.get("poe"),
             "health": s.get("health") or {},
             # Read over SSH / Telnet: its running configuration (passwords left out).
-            "read_over": "command line" if s.get("cli_user") else "SNMP",
+            "read_over": s.get("read_over") or (
+                "command line" if s.get("cli_user") else "SNMP"),
             "running_config": hide_passwords(s.get("running_config") or ""),
             "_raw": s,
         })
@@ -1603,9 +1651,16 @@ def build(raw):
             continue  # a factory default address not in use (Netgear's OOB port)
         if host in read_addresses:
             continue  # another address of a switch read at its management address
+        if str(error).startswith("HTTP API"):  # (an L-Acoustics LS10: no SNMP)
+            _issue(issues, "warning", "Switch %s: %s" % (host, error))
+            continue
         _issue(issues, "warning", "Switch %s did not answer SNMP: %s" % (host, error))
     for sw in switches:
         _check_health(sw, issues)
+        if sw.get("read_over") == "HTTP API":
+            from . import lacoustics
+            for severity, text in lacoustics.port_problems(sw):
+                _issue(issues, severity, text, switch=sw["id"])
 
     def find_switch(neighbor):
         """The switch an LLDP neighbor is, by chassis MAC, system name or address."""
@@ -1877,6 +1932,7 @@ def build(raw):
     # is added to the map, with the devices behind it placed under it.
     managed_macs = {(s.get("mac") or "").lower() for s in raw.get("switches", [])}
     own_macs = {m for d in devices if d.get("avb") for m in d["macs"]}
+    paths = []
     for device in [d for d in devices if (d.get("avb") or {}).get("as_path")]:
         bridges = [c for c in device["avb"]["as_path"]
                    if (_clock_mac(c) or c) not in own_macs]
@@ -1884,9 +1940,26 @@ def build(raw):
         # ports) reports that switch last: it is the device itself, not the switch it is on.
         while bridges and _own_clock(_clock_mac(bridges[-1]), device["macs"]):
             bridges.pop()
-        if not bridges:
-            continue
+        if bridges:
+            paths.append((device, bridges))
+    # A device on a read switch (an LS10's LLDP placed it on its port) says which switch its
+    # last clock identity is; another device with the same last clock identity and no port is
+    # on that switch too, its port unknown. Exact with any number of LS10s.
+    clock_switch = {}
+    for device, bridges in paths:
+        on = [a["switch"] for a in device["attachments"] if a.get("network") != "secondary"]
+        if on:
+            clock_switch.setdefault(_clock_mac(bridges[-1]) or bridges[-1], on[0])
+    by_switch_id = {sw["id"]: sw for sw in switches}
+    for device, bridges in paths:
         mac = _clock_mac(bridges[-1])
+        known = clock_switch.get(mac or bridges[-1])
+        if known and not device["attachments"] and known in by_switch_id:
+            device["attachments"].append({
+                "switch": known, "if": None, "port": "Port unknown", "speed": None,
+                "up": None, "in_errors": None, "mac": None, "network": None})
+        if known or device["attachments"]:
+            continue  # (on a read switch: no AVB switch of its own on the map)
         if mac in managed_macs or same_switch_mac(mac, managed_macs):
             continue  # read over SNMP: the switch is on the map, the device on its port
         bridge = by_mac.get(mac) or next(

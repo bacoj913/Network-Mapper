@@ -305,8 +305,10 @@ class MapTest(unittest.TestCase):
         it is the amp itself, and both amps are under the one switch before it (an LS10)."""
         raw = demo.raw()
         raw["switches"] = []
-        amps = [e for e in raw["avb"]["entities"] if e["entity_name"].startswith("MILAN-AMP")]
-        self.assertGreaterEqual(len(amps), 2)
+        # (two different amps: the demo's MILAN-AMP-1 is one amp on two networks)
+        amps = [e for e in raw["avb"]["entities"]
+                if e["entity_name"] in ("LA12X-SIDEFILL", "LA7.16-FRONTFILL")]
+        self.assertEqual(len(amps), 2)
         for amp in amps[:2]:
             raw_mac = amp["mac"].replace(":", "").lower()
             mine = "%s%04x" % (raw_mac[:8], int(raw_mac[8:], 16) + 1)  # (the next MAC)
@@ -331,9 +333,9 @@ class MapTest(unittest.TestCase):
             self.assertEqual(names[amp["entity_name"]]["behind"], ls10["id"])
         # An LS10 whose clock MAC is far from its management MAC: the only switch by that
         # maker on the map is that switch.
-        raw["neighbors"]["en0"]["chassis_mac"] = "00:1b:92:00:9a:56"
+        raw["neighbors"]["en0"]["chassis_mac"] = "00:1b:92:00:9b:21"
         model = topology.build(raw)
-        ls10 = next(d for d in model["devices"] if "00:1b:92:00:9a:56" in d.get("macs", []))
+        ls10 = next(d for d in model["devices"] if "00:1b:92:00:9b:21" in d.get("macs", []))
         self.assertFalse([d for d in model["devices"] if d["id"].startswith("avb-bridge-")])
         names = {d["name"]: d for d in model["devices"]}
         self.assertEqual(names[amps[0]["entity_name"]]["behind"], ls10["id"])

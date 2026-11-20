@@ -458,6 +458,31 @@ class State:
         self.cli_errors = errors
         return False
 
+    def _heard_lacoustics(self, raw, heard, addresses, read=None):
+        """An L-Acoustics switch heard over LLDP (an LS10: no SNMP): read over its HTTP API.
+        True if read. `read`: for tests."""
+        from . import lacoustics
+        text = " ".join(str(heard.get(k) or "") for k in ("platform", "descr", "name"))
+        if not str(heard.get("chassis_mac") or "").lower().startswith(lacoustics.OUI) and \
+                "l-acoustics" not in text.lower() and "ls10" not in text.lower():
+            return False
+        read = read or (lambda ip: topology.read_lacoustics_switch(
+            ip, getattr(self.args, "logins", None) or [], self.say,
+            self._standard("lacoustics")))
+        for ip in addresses:
+            try:
+                switch = read(ip)
+            except lacoustics.LAcousticsError as err:
+                if err.status in (401, 403):
+                    raw.setdefault("switch_errors", {})[ip] = "HTTP API: %s" % err
+                    return True
+                continue
+            if switch is not None:
+                raw["switches"].append(switch)
+                raw.get("switch_errors", {}).pop(ip, None)
+                return True
+        return False
+
     def read_heard(self, heard, probe=None, read=None):
         """Read the switches this computer heard over LLDP / CDP as managed switches (SNMP), with
         the configured community or SNMPv3 user; one that does not answer is listed in Errors,
@@ -485,6 +510,9 @@ class State:
                 if answer:
                     break
             ip = ip if answer else addresses[0]
+            if not answer and self._heard_lacoustics(raw, n, addresses):
+                changed.append(n.get("name") or addresses[0])
+                continue
             if not answer and self._heard_cli(raw, addresses):
                 changed.append(n.get("name") or addresses[0])
                 continue

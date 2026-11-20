@@ -88,6 +88,27 @@ def sections(sw, index, port, connected=(), counters=()):
          None),
     ])
 
+    # AVB (an L-Acoustics LS10, over its HTTP API): the port's state as the switch reports it.
+    status = port.get("status") or {}
+    gptp = port.get("gptp") or {}
+    rstp = port.get("rstp") or {}
+    bandwidth = port.get("avb_bandwidth") or {}
+    add("AVB", [
+        ("Port State", " · ".join(x for x in (
+            (status.get("report") or "").capitalize(),
+            status.get("error") if status.get("error") not in (None, "none") else "",
+            status.get("warning") if status.get("warning") not in (None, "none") else "")
+            if x), {"error": "bad", "warning": "warn"}.get(status.get("report"))),
+        ("gPTP", {True: "Running", False: "Not running"}.get(gptp.get("capable"), ""),
+         "warn" if gptp.get("capable") is False and port.get("up") else None),
+        ("Peer Delay", "%d ns" % gptp["pdelay"] if gptp.get("pdelay") else "", None),
+        ("AVB Bandwidth", "%s of %s kb/s" % (bandwidth.get("used"), bandwidth.get("max"))
+         if bandwidth.get("max") else "", None),
+        ("RSTP", " · ".join(str(rstp[k]).capitalize() for k in ("state", "role")
+                            if rstp.get(k)),
+         "warn" if rstp.get("state") == "blocking" else None),
+    ])
+
     # Connected to.
     add("Connected To", [("", name, None) for name, _ in connected])
 
