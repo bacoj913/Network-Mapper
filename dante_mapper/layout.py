@@ -456,13 +456,16 @@ def build(model, show_other=True, aspect=TARGET_ASPECT, moved=None, pa=False, ta
             continue
         group = distances(hub.id)
         seen.update(group)
-        # The center is the hub with the smallest eccentricity (fewest hops to the farthest
-        # hub), then the most links, then the router (ahead of how full a hub is, so that
-        # hiding devices with Audio Devices Only does not move the root).
+        # The center is a read switch (or a router) ahead of a switch only found (an AVB
+        # switch on a read switch's port: under it, whatever its links), then the hub with the
+        # smallest eccentricity (fewest hops to the farthest hub), then the most links, then
+        # the router (ahead of how full a hub is, so that hiding devices with Audio Devices
+        # Only does not move the root).
         internet = next((i for i in group if (by_id[i].data.get("role") or "") == "Internet"),
                         None)
         center = min((i for i in group if i != internet),
                      key=lambda i: (not (pa and _is_foh(by_id[i])),
+                                    by_id[i].gear is not None and not _is_router(by_id[i]),
                                     max(d for j, d in distances(i).items() if j != internet),
                                     -len(adj[i]),
                                     i not in leader_hubs, not _is_router(by_id[i]),

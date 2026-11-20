@@ -289,6 +289,7 @@ def _read_lacoustics(raw, device_logins, log, standard=(), read=None):
                 switch, amp = read(ip)
             except lacoustics.LAcousticsError as err:
                 log("  L-Acoustics %s: HTTP API: %s" % (ip, err))
+                raw.setdefault("lacoustics_failed", {})[ip] = str(err)
                 if err.status in (401, 403):
                     raw.setdefault("lacoustics_errors", {})[ip] = str(err)
                 continue
@@ -2170,6 +2171,11 @@ def build(raw):
         d = by_ip.get(ip)
         _issue(issues, "info", "%s: L-Acoustics HTTP API: %s" % (d["name"] if d else ip, error),
                **({"device": d["id"]} if d else {}))
+    read_ips = {s["ip"] for s in switches}
+    for d in devices:
+        if not d.get("lacoustics") and not set(d.get("ips") or []) & read_ips and \
+                is_lacoustics(d):
+            d["lacoustics_unread"] = lacoustics_unread(d, raw, nets)
     # Powersoft amplifiers' health: temperatures, fans, mains, protection (unica.py).
     for d in devices:
         for severity, text in unica.problems(d["name"], (d.get("unica") or {}).get("health")):
@@ -2817,6 +2823,32 @@ def _behind_neighbor(sw, a, device):
             continue
         return True
     return False
+
+
+def is_lacoustics(d):
+    """An L-Acoustics device (by its MAC or its maker), not this computer."""
+    from . import lacoustics
+    return d.get("kind") != "self" and (
+        any(str(m).lower().startswith(lacoustics.OUI) for m in d.get("macs") or []) or
+        "l-acoustics" in str(d.get("manufacturer") or "").lower())
+
+
+def lacoustics_unread(d, raw, nets):
+    """Why an L-Acoustics device was not read over its HTTP API: one sentence."""
+    failed = raw.get("lacoustics_failed") or {}
+    tried = [ip for ip in d.get("ips") or [] if ip in failed]
+    if tried:
+        return "No answer over the HTTP API at %s: %s." % (tried[0], failed[tried[0]])
+    if not d.get("ips"):
+        return ("Its address is not known: it was found only by its MAC address or over "
+                "AVB, and no switch's LLDP table gives its address.")
+    off = nets.off_subnet(d["ips"])
+    if off:
+        return ("Its address (%s) is not on this computer's subnet (%s), so its HTTP API "
+                "cannot be reached." % (", ".join(d["ips"]), off))
+    return ("Not asked in this scan: its address was not in this computer's ARP table or a "
+            "read switch's LLDP table when the HTTP API reads ran (a quick rescan does not "
+            "read switches or amplifiers). A full scan asks it.")
 
 
 def _gm(text):

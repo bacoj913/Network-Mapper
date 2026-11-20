@@ -3307,13 +3307,14 @@ class MainWindow(QMainWindow):
 
     def open_in_config(self, item_id):
         """A device or switch double-clicked on the map: its page in Config (a switch, an
-        intercom device or a Dante device); any other device is only selected."""
+        intercom, L-Acoustics or Dante device, or one found but not read: why); any other
+        device is only selected."""
         model = self.model or {}
         if any(s["id"] == item_id for s in model.get("switches") or []):
             self.show_switch(item_id)
             return
         self.select("device", item_id)
-        if any(d["id"] == item_id for d, _ in switches.config_devices(model)):
+        if switches.config_has(model, item_id):  # (also one found but not read: why)
             self.switches_page.show_switch(item_id)
             self.tabs.setCurrentWidget(self.switches_page)
 

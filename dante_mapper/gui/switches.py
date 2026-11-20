@@ -181,6 +181,14 @@ def unread_switches(model):
             (d.get("role") == "Switch" or d.get("gear_role") == "Switch")]
 
 
+def unread_devices(model):
+    """The devices other than switches found but not read: L-Acoustics amplifiers and P1s
+    whose HTTP API did not answer (or whose address is not known)."""
+    switches_ = {d["id"] for d in unread_switches(model)}
+    return [d for d in model["devices"]
+            if d.get("lacoustics_unread") and d["id"] not in switches_]
+
+
 def unread_html(model, d):
     """A switch found but not read, for the Switches page: what is known about it, this
     computer's ports on it, and why it was not read (rich text)."""
@@ -198,6 +206,18 @@ def unread_html(model, d):
     why = [i["text"] for i in model.get("issues") or []
            if any(ip and "Switch %s " % ip in i["text"] for ip in d.get("ips") or [])
            or i.get("device") == d["id"] and "subnet" in i["text"]]
+    if d.get("lacoustics_unread"):  # an L-Acoustics LS10, amplifier or P1: its HTTP API
+        what = "its ports, gPTP and health" if d.get("kind") == "network" else \
+            "its health, outputs, streams and meters"
+        out = ["<h3>%s</h3><p>Found, but not read over its HTTP API: %s are not known.</p>"
+               "<table cellspacing='4'>" % (esc(d["name"]), what)]
+        out += ["<tr><td><b>%s</b></td><td>%s</td></tr>" % (esc(k), esc(v))
+                for k, v in rows + [("MAC Address", ", ".join(d.get("macs") or []))] if v]
+        out.append("</table><p><b>Why</b></p><p>%s</p>" % esc(d["lacoustics_unread"]))
+        out.append("<p>To read it: this computer must reach its address (HTTP, port 80). "
+                   "If it asks for a login, give it in Settings → Device Logins "
+                   "(L-Acoustics), or in the company profile.</p>")
+        return "".join(out)
     out = ["<h3>%s</h3><p>Found, but not read: its ports, VLANs, statistics and health are "
            "not known.</p><table cellspacing='4'>" % esc(d["name"])]
     out += ["<tr><td><b>%s</b></td><td>%s</td></tr>" % (esc(k), esc(v)) for k, v in rows if v]
@@ -497,6 +517,12 @@ class SwitchesPage(QWidget):
         self.unread = {d["id"]: d for d in unread_switches(model)}
         for d in sorted(self.unread.values(), key=lambda d: d["name"].lower()):
             self.picker.addItem("%s  (not read)" % d["name"], d["id"])
+        amps = sorted(unread_devices(model), key=lambda d: L.natural_key(d["name"]))
+        if amps and self.picker.count():
+            self.picker.insertSeparator(self.picker.count())
+        for d in amps:
+            self.unread[d["id"]] = d
+            self.picker.addItem("%s  (L-Acoustics, not read)" % d["name"], d["id"])
         # Then the intercom devices, then the Dante devices.
         self.devices = {}
         group = None
@@ -2093,7 +2119,7 @@ def config_has(model, item_id):
     if not model or not item_id:
         return False
     return any(s["id"] == item_id for s in model.get("switches") or []) or \
-        any(d["id"] == item_id for d in unread_switches(model)) or \
+        any(d["id"] == item_id for d in unread_switches(model) + unread_devices(model)) or \
         any(d["id"] == item_id for d, _ in config_devices(model))
 
 

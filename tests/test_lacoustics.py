@@ -243,6 +243,45 @@ class MapTest(unittest.TestCase):
             self.assertEqual(d["attachments"], [])
             self.assertEqual(d.get("behind"), bridge["id"])
 
+    def test_read_switch_on_top(self):
+        """Two AVB switches found on the read switch's port 1 (one behind the other): the read
+        switch is the top of the map, not the AVB switch with the most links."""
+        from dante_mapper import layout
+        raw, a, b = self.raw(two=True)
+        a["as_path"], b["as_path"] = a["as_path"][1:], b["as_path"][1:]
+        raw["switches"] = [{
+            "ip": "192.0.2.100", "name": "SW-CORE", "descr": "Managed switch",
+            "mac": "28:94:01:00:00:2e",
+            "ports": {i: {"name": "0/%d" % i, "speed": 1000, "up": True, "in_errors": 0}
+                      for i in range(1, 9)},
+            "fdb": {a["mac"]: 1, b["mac"]: 1},
+            "lldp": [{"local_if": 1, "chassis": "00:1b:92:00:5a:10", "port": "1",
+                      "sys_name": "LS10", "addresses": ["192.0.2.53"]}]}]
+        lay = layout.build(topology.build(raw))
+        core = next(h for h in lay.hubs if h.data["name"] == "SW-CORE")
+        found = [h for h in lay.hubs if h.data["name"].startswith(("AVB switch", "LS10"))]
+        self.assertTrue(found)
+        self.assertTrue(all(core.rect.y < h.rect.y for h in found))
+
+
+class UnreadTest(unittest.TestCase):
+    """An L-Acoustics device not read over its HTTP API has a Config page that says why."""
+
+    def test_why(self):
+        from dante_mapper.gui import switches
+        raw, a, b = MapTest().raw()
+        raw["switches"] = []
+        raw["arp"]["192.0.2.71"] = "00:1b:92:00:71:10"
+        raw["lacoustics_failed"] = {"192.0.2.71": "timed out"}
+        model = topology.build(raw)
+        failed = next(d for d in model["devices"] if "192.0.2.71" in (d.get("ips") or []))
+        self.assertIn("timed out", failed["lacoustics_unread"])
+        self.assertTrue(switches.config_has(model, failed["id"]))
+        self.assertIn("timed out", switches.unread_html(model, failed))
+        amp = next(d for d in model["devices"] if d["name"] == a["entity_name"])
+        self.assertTrue(amp.get("lacoustics_unread"))
+        self.assertIn(amp, switches.unread_devices(model))
+
 
 class ScanTest(unittest.TestCase):
     """The scan reads each L-Acoustics address it can find: from the ARP table, from a read
