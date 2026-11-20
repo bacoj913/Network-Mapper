@@ -97,6 +97,89 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         pass
 
 
+class ControlTest(unittest.TestCase):
+    """The Controls page's changes, sent over the HTTP API, and the amplifier kept read."""
+
+    def serve(self):
+        posted = []
+
+        class H(_Handler):
+            data = amp_data()
+
+            def do_POST(self):
+                length = int(self.headers.get("Content-Length") or 0)
+                posted.append((self.path, json.loads(self.rfile.read(length))))
+                self.send_response(200)
+                self.send_header("Content-Length", "2")
+                self.end_headers()
+                self.wfile.write(b"{}")
+        server = http.server.HTTPServer(("127.0.0.1", 0), H)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        return server.server_address[1], posted
+
+    def test_changes(self):
+        self.assertEqual(lacoustics.change("Output 2 Gain", "-3.5 dB"),
+                         ("/api/control/dsp/output/2/gain", -3.5))
+        self.assertEqual(lacoustics.change("Output 13 Mute", "On"),
+                         ("/api/control/dsp/output/13/mute", True))
+        self.assertEqual(lacoustics.change("Output 1 Polarity", "Off"),
+                         ("/api/control/dsp/output/1/invert", False))
+        self.assertEqual(lacoustics.change("Output 4 Delay", "480 smp"),
+                         ("/api/control/dsp/output/4/delay", 480))
+        self.assertEqual(lacoustics.change("Standby", "On"), ("/api/power/standby", True))
+        self.assertEqual(lacoustics.change("Identify", "On"), ("/api/hmi/identify", True))
+        for label, value in (("Output 1 Gain", "+20 dB"), ("Output 1 Volume", "800"),
+                             ("Output 1 Name", "x")):
+            with self.assertRaises(ValueError):
+                lacoustics.change(label, value)
+
+    def test_send_and_values(self):
+        port, posted = self.serve()
+        lacoustics.send("127.0.0.1", "Output 2 Mute", "On", port=port)
+        self.assertEqual(posted, [("/api/control/dsp/output/2/mute", True)])
+        reading = lacoustics.amp_reading("192.0.2.70", amp_data(mute=True))
+        values = lacoustics.values(reading)
+        self.assertEqual(values["Output 1 Mute"], "On")
+        self.assertTrue(values["Output 1 Gain"].endswith(" dB"))
+        self.assertEqual(lacoustics.change_text("Output 1 Mute", "Off", "On"),
+                         "Output 1 Mute: Off → On")
+
+    @unittest.skipUnless(os.environ.get("QT_QPA_PLATFORM") or sys.platform != "linux",
+                         "needs a display")
+    def test_controls_section(self):
+        """An amplifier read over its HTTP API: Controls first in Config, its page of strips."""
+        from PySide6.QtWidgets import QApplication
+        from dante_mapper.gui import switches
+        from dante_mapper.gui.lacousticsview import LAcousticsPage
+        QApplication.instance() or QApplication([])
+        reading = lacoustics.amp_reading("192.0.2.70", amp_data())
+        d = {"id": "amp", "name": "AMP-A", "kind": "avb", "ips": ["192.0.2.70"], "macs": [],
+             "attachments": [], "lacoustics": reading}
+        sections = switches.device_sections(d)
+        names = [x["name"] for x in sections]
+        self.assertLess(names.index("Controls"), names.index("Amplifier"))
+        page = sections[names.index("Controls")]["view"](None)
+        self.assertIsInstance(page, LAcousticsPage)
+        self.assertIn("Output 1 Gain", page.controls)
+
+    def test_live(self):
+        port, _ = self.serve()
+        got = threading.Event()
+        readings = []
+
+        def callback(r):
+            readings.append(r)
+            if len(readings) >= 3:
+                got.set()
+        live = lacoustics.Live("127.0.0.1", [], callback, every=0.05, port=port)
+        live.start()
+        self.assertTrue(got.wait(5))
+        live.stop()
+        self.assertTrue(readings[-1]["outputs"])
+
+
 class StaleLldpTest(unittest.TestCase):
     def test_down_port_entry_ignored(self):
         """An LLDP entry on a port whose link is down is left over: not a neighbor."""
@@ -301,6 +384,19 @@ class MapTest(unittest.TestCase):
         d = next(d for d in model["devices"] if "192.0.2.103" in (d.get("ips") or []))
         self.assertEqual(d["name"], reading["name"])
         self.assertNotEqual(d["kind"], "other")
+
+    def test_amp_named_by_model_over_lldp(self):
+        """An amp an LS10 heard over LLDP ("LA12X", its model alone) and read over its HTTP
+        API: named from its reading."""
+        raw, a, b = self.raw()
+        raw["switches"] = [lacoustics.ls10_switch("192.0.2.53", ls10_data(
+            "LS10-A", "00:1b:92:00:5a:10", {3: ("00:1b:92:00:71:40", "192.0.2.104")}))]
+        raw["switches"][0]["lldp"][0]["sys_name"] = "LA12X"
+        reading = lacoustics.amp_reading("192.0.2.104", amp_data())
+        raw["lacoustics"] = {"192.0.2.104": reading}
+        model = topology.build(raw)
+        d = next(d for d in model["devices"] if "192.0.2.104" in (d.get("ips") or []))
+        self.assertEqual(d["name"], reading["name"])
 
     def chain(self, core=True):
         """A core switch read over SNMP (port 1 to LS10-A), LS10-A (the gPTP grandmaster) and

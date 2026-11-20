@@ -2822,8 +2822,11 @@ def _attach_lacoustics(raw, devices, by_ip, by_mac):
              entity), None)
         if d is not None:
             d["lacoustics"] = reading
-            if unresolved(d) and (reading.get("name") or reading.get("model")):
-                # (named only by its maker and address: its own name and model from its API)
+            plain = unresolved(d) or (d["kind"] in ("other", "network") and reading.get(
+                "model") and d["name"].strip().lower() == str(reading["model"]).lower())
+            if plain and (reading.get("name") or reading.get("model")):
+                # (named only by its maker and address, or by its model alone over LLDP: its
+                # own name and model from its API)
                 d["name"] = reading.get("name") or reading["model"]
                 d["model"] = d.get("model") or reading.get("model")
                 d["manufacturer"] = "L-Acoustics"

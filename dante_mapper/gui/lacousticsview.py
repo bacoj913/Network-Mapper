@@ -266,6 +266,23 @@ class LAcousticsPage(QWidget):
                  "On" if reading["redundancy"] else "Off")):
             self.info_values[name].setText(value or "—")
 
+    def show_value(self, label, text):
+        """Show one value (as lacoustics.values gives it), sending nothing: put back after
+        Undo Last Send or a change that was not sent."""
+        widget = self.controls.get(label)
+        if label.endswith(" Gain"):
+            self._show_gain(label, text)
+        elif isinstance(widget, QCheckBox):
+            widget.blockSignals(True)
+            widget.setChecked(str(text).lower() == "on")
+            widget.blockSignals(False)
+        elif isinstance(widget, QSpinBox):
+            digits = "".join(ch for ch in str(text) if ch.isdigit())
+            if digits:
+                widget.blockSignals(True)
+                widget.setValue(int(digits))
+                widget.blockSignals(False)
+
     def set_editable(self, on, why="Tick Allow changes to change values"):
         for widget in list(self.controls.values()) + list(self.faders.values()):
             widget.setEnabled(on)

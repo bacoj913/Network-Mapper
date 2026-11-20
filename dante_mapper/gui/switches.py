@@ -254,6 +254,8 @@ class _GlensoundBridge(QObject):
 
     reading = Signal(object)  # (ip, reading) from glensound.Live
     sent = Signal(object)  # (device id, label, value, value before, error or "")
+    la_reading = Signal(object)  # (ip, reading) from lacoustics.Live
+    la_sent = Signal(object)  # (device id, label, value, value before, error or "")
 
 
 class SwitchesPage(QWidget):
@@ -494,6 +496,10 @@ class SwitchesPage(QWidget):
         self.gs_bridge = _GlensoundBridge()
         self.gs_bridge.reading.connect(self._gs_reading)
         self.gs_bridge.sent.connect(self._gs_sent)
+        self.gs_bridge.la_reading.connect(self._la_reading)
+        self.gs_bridge.la_sent.connect(self._la_sent)
+        # The logins to try on an L-Acoustics device: set by the window (Device Logins).
+        self.lacoustics_logins = lambda ip: []
         self.view_selected = {}  # (device id, section) -> the role, channel or port selected
         self.show_section(0)
         self._show_device(None)
@@ -701,6 +707,8 @@ class SwitchesPage(QWidget):
         """Whether a device's values can be changed here: a Clear-Com station, an RRCS gateway
         or a Green-GO device that was read."""
         c = (d or {}).get("comms") or {}
+        if (d or {}).get("lacoustics", {}).get("outputs"):  # (an amplifier read over HTTP)
+            return True
         return c.get("system") in ("ccm", "rrcs", "greengo", "glensound") and \
             not c.get("error") and not c.get("note")
 
@@ -715,7 +723,9 @@ class SwitchesPage(QWidget):
         self.discard_button.setVisible(bool(n))
         self.review_button.setEnabled(bool(n))
         self.undo_button.setVisible(bool(self.last_sent.get((d or {}).get("id"))) and not n)
-        glensound = ((d or {}).get("comms") or {}).get("system") == "glensound"
+        # (a Glensound device, an L-Acoustics amplifier: each change sent at once)
+        glensound = ((d or {}).get("comms") or {}).get("system") == "glensound" or \
+            bool((d or {}).get("lacoustics"))
         self.review_button.setVisible(not glensound)  # (sent at once: nothing to review)
         self.undo_button.setToolTip(
             "Send the value from before the last change" if glensound else
@@ -809,7 +819,8 @@ class SwitchesPage(QWidget):
     def _allow_toggled(self, on):
         self.allow_changes = on
         from .glensoundview import GlensoundPage
-        if isinstance(self.view, GlensoundPage):  # (kept open: its meters keep moving)
+        from .lacousticsview import LAcousticsPage
+        if isinstance(self.view, (GlensoundPage, LAcousticsPage)):  # (kept open: live meters)
             self.view.set_editable(on)
             self._update_edit_bar(self.shown_device)
             return
@@ -824,6 +835,13 @@ class SwitchesPage(QWidget):
         """The values from before the last send, as changes to review and send."""
         d = self.shown_device
         if d is None or not self.last_sent.get(d["id"]):
+            return
+        if d.get("lacoustics"):  # (sent at once)
+            from .lacousticsview import LAcousticsPage
+            for label, value in self.last_sent.pop(d["id"]).items():
+                if isinstance(self.view, LAcousticsPage):
+                    self.view.show_value(label, value)
+                self._la_send(d, label, value)
             return
         if (d.get("comms") or {}).get("system") == "glensound":  # (sent at once)
             from .glensoundview import GlensoundPage
@@ -936,6 +954,74 @@ class SwitchesPage(QWidget):
         if d is not None and d["id"] == device_id:
             self._update_edit_bar(d)
 
+    # --- an L-Acoustics amplifier's Controls page --------------------------------------------
+
+    def _la_start(self, view, wire=True):
+        """Connect an amplifier's Controls page: its controls usable with Allow changes, each
+        change sent at once, and the amplifier read while the page is shown (live meters)."""
+        from .. import lacoustics
+        d = self.shown_device
+        if d is None:
+            return
+        if wire:
+            view.set_editable(self.allow_changes)
+            view.changed.connect(lambda label, value, d=d: self._la_send(d, label, value))
+        ip = (d.get("lacoustics") or {}).get("ip") or (d.get("ips") or [None])[0]
+        if ip and self.isVisible() and self.live is None:
+            self.live = lacoustics.Live(ip, self.lacoustics_logins(ip),
+                                        lambda r, ip=ip: self.gs_bridge.la_reading.emit((ip, r)))
+            self.live.start()
+
+    def _la_reading(self, item):
+        """A newer reading from the amplifier shown: kept on the device, shown on its page."""
+        from .lacousticsview import LAcousticsPage
+        ip, reading = item
+        d = self.shown_device
+        if self.live is None or d is None or not isinstance(self.view, LAcousticsPage) or \
+                ip != ((d.get("lacoustics") or {}).get("ip") or (d.get("ips") or [None])[0]):
+            return
+        d["lacoustics"] = reading
+        self.view.refresh(reading)
+
+    def _la_send(self, d, label, value):
+        """Send one change to an amplifier (on a thread); the result in the changes row, the
+        value before kept for Undo Last Send."""
+        import threading
+        from .. import lacoustics
+        reading = d.get("lacoustics") or {}
+        before = lacoustics.values(reading).get(label, "")
+        ip = reading.get("ip") or (d.get("ips") or [None])[0]
+        logins = self.lacoustics_logins(ip)
+        self.gs_note[d["id"]] = ("Sending %s…" % label, None)
+        self._update_edit_bar(d)
+
+        def run():
+            try:
+                lacoustics.send(ip, label, value, logins)
+                error = ""
+            except (lacoustics.LAcousticsError, ValueError) as err:
+                error = str(err)
+            self.gs_bridge.la_sent.emit((d["id"], label, value, before, error))
+        threading.Thread(target=run, daemon=True).start()
+
+    def _la_sent(self, result):
+        from .. import lacoustics
+        from .lacousticsview import LAcousticsPage
+        device_id, label, value, before, error = result
+        d = self.shown_device
+        shown = d is not None and d["id"] == device_id
+        if error:
+            self.gs_note[device_id] = ("Not sent: %s: %s" % (label, error), "error")
+            if shown and before and isinstance(self.view, LAcousticsPage):
+                self.view.show_value(label, before)
+        else:
+            self.gs_note[device_id] = ("Sent: %s" % lacoustics.change_text(
+                label, before, value), "ok")
+            if before:  # (Identify has nothing to put back)
+                self.last_sent[device_id] = {label: before}
+        if shown:
+            self._update_edit_bar(d)
+
     def _drop_panel(self):
         """Remove the Dante settings panel (another device is shown, or none)."""
         if self.panel is not None:
@@ -961,8 +1047,11 @@ class SwitchesPage(QWidget):
         Glensound page is connected again."""
         super().showEvent(event)
         from .glensoundview import GlensoundPage
+        from .lacousticsview import LAcousticsPage
         if isinstance(self.view, GlensoundPage) and self.live is None:
             self._gs_start(self.view, wire=False)
+        elif isinstance(self.view, LAcousticsPage) and self.live is None:
+            self._la_start(self.view, wire=False)
         if self.shown_device is not None and self.panel is None and \
                 self.other_section in self.other_names[len(self.other):]:
             self._show_device(self.shown_device)
@@ -1008,8 +1097,11 @@ class SwitchesPage(QWidget):
                 lambda name, key=key: self.view_selected.__setitem__(key, name))
             self.device_page.layout().insertWidget(2, self.view)
             from .glensoundview import GlensoundPage
+            from .lacousticsview import LAcousticsPage
             if isinstance(self.view, GlensoundPage):
                 self._gs_start(self.view)
+            elif isinstance(self.view, LAcousticsPage):
+                self._la_start(self.view)
             return
         empty_model(self.device_model)
         self.device_model.setHorizontalHeaderLabels(section["columns"])
@@ -2058,7 +2150,18 @@ def device_sections(d, model=None, editor=None, changed=()):
                     ("Contact", snmp_.get("contact") or "")) if v])
     amp = d.get("lacoustics")
     if amp:  # an L-Acoustics amplifier or P1, read over its HTTP API (lacoustics.py)
+        first = len(sections)
         _lacoustics_sections(amp, section)
+        if amp.get("outputs"):  # its meters and settings first, as the amplifier's strips
+            from .lacousticsview import LAcousticsPage
+            from .. import lacoustics as lacoustics_
+            sections.insert(first, {
+                "name": "Controls", "tip": "Meters and output settings; each change is sent "
+                "at once (Allow changes)", "columns": ["Setting", "Value"],
+                "rows": [[(k, None), (v, None)] for k, v in
+                         lacoustics_.values(amp).items()],
+                "note": "", "edit": [],
+                "view": lambda _, amp=amp: LAcousticsPage(amp, editable=False)})
     health = (d.get("unica") or {}).get("health")
     if health:  # a Powersoft amplifier: its temperatures, fan, mains and outputs
         from .. import unica as unica_

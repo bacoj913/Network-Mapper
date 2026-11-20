@@ -609,6 +609,7 @@ class MainWindow(QMainWindow):
 
         # Config: the selected switch's ports and VLANs, or another device's configuration.
         self.switches_page = switches.SwitchesPage(self._table)
+        self.switches_page.lacoustics_logins = self._lacoustics_logins
         self.switches_page.deviceMenu.connect(self._device_menu)
         self.switches_page.picked.connect(self._config_picked)
         self.switches_page.reviewChanges.connect(self._review_intercom_changes)
@@ -2949,6 +2950,14 @@ class MainWindow(QMainWindow):
             return
         if self.push_intercom(todo):
             page.sent_changes(device_id, before)
+
+    def _lacoustics_logins(self, ip):
+        """The logins to try on an L-Acoustics device (its Controls page): the factory logins,
+        the standard ones and its own (Device Logins)."""
+        o = self.options or {}
+        return topology.lacoustics_logins(
+            o.get("logins"), ip, logins.standard_for("lacoustics", o.get("standard_logins"),
+                                                     o.get("standard_for")))
 
     def push_intercom(self, todo, done=None):
         """Send intercom changes (Config → Review Changes… → Send…, or Push when going online),

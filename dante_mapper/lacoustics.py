@@ -55,9 +55,10 @@ class _Handler(urllib.request.HTTPHandler):
         return self.do_open(_Connection, req)
 
 
-def get(ip, path="/api", login=None, timeout=TIMEOUT, port=PORT):
-    """GET a path of the API as JSON. `login`: (user, password) for Digest authentication.
-    Raises LAcousticsError (status 401 / 403: a login is needed or was refused)."""
+def get(ip, path="/api", login=None, timeout=TIMEOUT, port=PORT, body=None):
+    """GET a path of the API as JSON (or, with `body`, POST that value as JSON: a change).
+    `login`: (user, password) for Digest authentication. Raises LAcousticsError (status 401
+    / 403: a login is needed or was refused)."""
     url = "http://%s:%d%s" % (ip, port, path) if port != PORT else "http://%s%s" % (ip, path)
     handlers = []
     if login:
@@ -65,8 +66,11 @@ def get(ip, path="/api", login=None, timeout=TIMEOUT, port=PORT):
         manager.add_password(None, url, login[0], login[1])
         handlers.append(urllib.request.HTTPDigestAuthHandler(manager))
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _Handler, *handlers)
+    request = url if body is None else urllib.request.Request(
+        url, data=json.dumps(body).encode(), headers={"Content-Type": "application/json"},
+        method="POST")
     try:
-        with opener.open(url, timeout=timeout) as answer:
+        with opener.open(request, timeout=timeout) as answer:
             body = answer.read()
     except urllib.error.HTTPError as err:
         raise LAcousticsError("HTTP %d" % err.code, err.code)
@@ -407,3 +411,118 @@ def amp_changes(name, old, new):
             out.append(("info", "%s: output %d %s" % (
                 name, o["index"], "muted" if o["mute"] else "unmuted")))
     return out
+
+
+# --- changes (the Controls page: Config → an amplifier) -----------------------------------
+
+FIELDS = {"Gain": "gain", "Mute": "mute", "Polarity": "invert", "Delay": "delay",
+          "Volume": "volume"}
+
+
+def change(label, value):
+    """A change as the API takes it: (path, JSON value). "Output 2 Gain", "-3 dB" ->
+    ("/api/control/dsp/output/2/gain", -3.0); "Standby", "On" -> ("/api/power/standby",
+    True); "Identify" -> ("/api/hmi/identify", True). Raises ValueError for anything else."""
+    on = str(value).strip().lower() in ("on", "true", "1", "yes")
+    if label == "Standby":
+        return "/api/power/standby", on
+    if label == "Identify":
+        return "/api/hmi/identify", True
+    match = re.match(r"Output (\d+) (%s)$" % "|".join(FIELDS), label)
+    if not match:
+        raise ValueError("not a setting of the Controls page: %s" % label)
+    field = FIELDS[match.group(2)]
+    if field in ("mute", "invert"):
+        body = on
+    else:
+        number = re.search(r"-?\d+(\.\d+)?", str(value))
+        if number is None:
+            raise ValueError("not a number: %s" % value)
+        body = float(number.group()) if field == "gain" else int(float(number.group()))
+        low, high = {"gain": (-60.0, 15.0), "delay": (0, 96000), "volume": (0, 750)}[field]
+        if not low <= body <= high:
+            raise ValueError("%s out of range (%g to %g)" % (label, low, high))
+    return "/api/control/dsp/output/%s/%s" % (match.group(1), field), body
+
+
+def send(ip, label, value, logins=(), timeout=TIMEOUT, port=PORT):
+    """Send one change, trying no login, then each of `logins` when it asks for one.
+    Returns the login used. Raises LAcousticsError (or ValueError: not a change)."""
+    path, body = change(label, value)
+    refused = None
+    for login in dict.fromkeys([None] + [tuple(x) for x in logins if x]):
+        try:
+            get(ip, path, login, timeout, port, body=body)
+            return login
+        except LAcousticsError as err:
+            if err.status in (401, 403):
+                refused = err
+                continue
+            raise
+    raise LAcousticsError("login refused: set its user and password in Settings → Device "
+                          "Logins (L-Acoustics)", getattr(refused, "status", 401))
+
+
+def values(reading):
+    """{label: value as the Controls page shows it}: what Undo Last Send puts back."""
+    out = {}
+    for o in (reading or {}).get("outputs") or []:
+        n = "Output %d " % o["index"]
+        if o.get("gain") is not None:
+            out[n + "Gain"] = "%g dB" % (round(float(o["gain"]) * 2) / 2)
+        for key, field in (("Mute", "mute"), ("Polarity", "invert")):
+            if o.get(field) is not None:
+                out[n + key] = "On" if o[field] else "Off"
+        if o.get("delay") is not None:
+            out[n + "Delay"] = "%d smp" % int(o["delay"])
+        if o.get("volume") is not None:
+            out[n + "Volume"] = "%d" % int(o["volume"])
+    if (reading or {}).get("standby") is not None:
+        out["Standby"] = "On" if reading["standby"] else "Off"
+    return out
+
+
+def change_text(label, before, value):
+    """"Output 2 Gain: -3 dB → -6 dB" (or "Identify")."""
+    if label == "Identify":
+        return label
+    return "%s: %s → %s" % (label, before or "?", value) if before else \
+        "%s: %s" % (label, value)
+
+
+class Live:
+    """A device kept read while its Controls page is shown: its levels (meters) every
+    `every` seconds, its whole data model every `full` seconds; `callback(reading)` with each
+    reading. The API takes no more than one request each 50 ms: one request at a time."""
+
+    def __init__(self, ip, logins, callback, every=0.25, full=2.0, port=PORT):
+        import threading
+        self.ip, self.logins, self.callback = ip, list(logins or ()), callback
+        self.every, self.full, self.port = max(every, 0.05), full, port
+        self.stop_event = threading.Event()
+        self.thread = threading.Thread(target=self._run, daemon=True)
+        self.login = None
+
+    def start(self):
+        self.thread.start()
+
+    def stop(self):
+        self.stop_event.set()
+
+    def _run(self):
+        import time
+        data, last_full = None, 0.0
+        while not self.stop_event.is_set():
+            try:
+                if data is None or time.monotonic() - last_full >= self.full:
+                    data, self.login = read(self.ip, ([self.login] if self.login else []) +
+                                            self.logins, port=self.port)
+                    last_full = time.monotonic()
+                else:
+                    data = dict(data, level=get(self.ip, "/api/level", self.login,
+                                                port=self.port))
+                if not self.stop_event.is_set():
+                    self.callback(amp_reading(self.ip, data))
+            except LAcousticsError:
+                pass  # (no answer this time: the next try)
+            self.stop_event.wait(self.every)
