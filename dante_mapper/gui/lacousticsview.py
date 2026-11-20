@@ -143,6 +143,7 @@ class LAcousticsPage(QWidget):
             pair = QHBoxLayout()
             pair.setSpacing(8)
             pair.addStretch(1)
+            pair.addWidget(Scale())  # (its own dB marks, beside its meter)
             pair.addWidget(meter)
             pair.addWidget(fader)
             pair.addStretch(1)
@@ -155,8 +156,6 @@ class LAcousticsPage(QWidget):
             grid.addWidget(self._number("Output %d Volume" % n, 750, ""), 7, col,
                            Qt.AlignHCenter)
             col += 1
-        if not inputs:
-            grid.addWidget(Scale(), 2, 0)
         for r_, (title, _) in enumerate([("Gain", None)] + rows[:-1], 3):
             text = QLabel(title)
             text.setObjectName("emptyDetail")

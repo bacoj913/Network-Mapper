@@ -2527,7 +2527,9 @@ def _lacoustics_sections(r, section):
         health.append(["Fuse Protection", str(r["fuse_protect"]).capitalize(),
                        ("Limiting", "warn") if r["fuse_protect"] == "limiting" else "OK"])
     if (r.get("power") or {}).get("smps") is not None:
-        health.append(["Power Supply", "", "OK" if r["power"]["smps"] else ("Fault", "bad")])
+        health.append(["Power Supply", "Off (standby)" if r.get("standby") and
+                       not r["power"]["smps"] else "",
+                       "OK" if r["power"]["smps"] or r.get("standby") else ("Fault", "bad")])
     if clock.get("status"):
         status = str(clock["status"]).lower()
         health.append(["Media Clock", " · ".join(

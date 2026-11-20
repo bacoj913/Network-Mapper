@@ -491,6 +491,14 @@ class MapTest(unittest.TestCase):
         texts = [i["text"] for i in model["issues"]]
         self.assertEqual(len(texts), len(set(texts)))
 
+    def test_no_supply_fault_in_standby(self):
+        data = amp_data(smps=False)
+        data["power"]["standby"] = True
+        r = lacoustics.amp_reading("192.0.2.70", data)
+        self.assertTrue(r["standby"])
+        self.assertFalse([t for _, t in lacoustics.amp_problems("AMP-A", r)
+                          if "power supply" in t])
+
     def test_amp_named_by_its_reading(self):
         """An amp read over its HTTP API that AVB did not find (named "L-Acoustics (address)"
         from its MAC): named and typed from its reading."""
@@ -585,6 +593,21 @@ class MapTest(unittest.TestCase):
             mine = next(d for d in model["devices"] if d.get("card") == card)
             self.assertEqual([(x["switch"], x["if"]) for x in mine["attachments"]],
                              [("sw-192-0-2-53", 3)], card)
+
+    def test_reached_through_card_keeps_its_ls10(self):
+        """Both amps answer through en17 (on LS10-A): each still on the LS10 whose LLDP table
+        lists it, not on LS10-A with its port unknown."""
+        raw, a, b = self.raw(two=True)
+        raw["interfaces"] = [{"name": "en17", "ip": "192.0.2.130", "netmask": "255.255.255.0",
+                              "mac": "a4:83:e7:00:00:17"}]
+        raw["neighbors"] = {"en17": {"protocol": "LLDP", "name": "LS10-A", "port": "9",
+                                     "address": "192.0.2.53", "addresses": ["192.0.2.53"],
+                                     "chassis_mac": "00:1b:92:00:5a:10"}}
+        raw["arp"]["192.0.2.101"], raw["arp"]["192.0.2.102"] = a["mac"], b["mac"]
+        raw["arp_cards"] = {"192.0.2.101": "en17", "192.0.2.102": "en17"}
+        model = topology.build(raw)
+        self.assertEqual(self.switch_of(model, a["entity_name"]), [("LS10-A", 3)])
+        self.assertEqual(self.switch_of(model, b["entity_name"]), [("LS10-B", 3)])
 
 
 class UnreadTest(unittest.TestCase):

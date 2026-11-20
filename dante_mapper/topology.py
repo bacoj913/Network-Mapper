@@ -1645,10 +1645,9 @@ def build(raw):
             if len(on) == 1:
                 target = on.pop()
                 if target.startswith("sw:"):
-                    d["attachments"].append({
-                        "switch": target[3:], "if": None, "port": "Port unknown",
-                        "speed": None, "up": None, "in_errors": None, "mac": None,
-                        "network": None})
+                    # (kept for the end: a read switch's LLDP table or the clock's path may
+                    # place it exactly first)
+                    d["card_switch"] = target[3:]
                 else:
                     d["behind"] = target
 
@@ -2128,6 +2127,15 @@ def build(raw):
             for a in uplinks.get(device["id"]) or []:
                 if not any(b["switch"] == a["switch"] for b in bridge["attachments"]):
                     bridge["attachments"].append(dict(a, mac=None))
+
+    # A device reached through a card on a read switch that nothing else placed: on that
+    # switch, its port unknown.
+    for d in devices:
+        sw_id = d.pop("card_switch", None)
+        if sw_id and not d["attachments"] and not d.get("behind"):
+            d["attachments"].append({"switch": sw_id, "if": None, "port": "Port unknown",
+                                     "speed": None, "up": None, "in_errors": None,
+                                     "mac": None, "network": None})
 
     # Cable lengths from gPTP: an AVB device's measured link delay gives its cable to the switch
     # port it is on (interface 0 on the primary network, 1 on the secondary), where the

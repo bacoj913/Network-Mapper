@@ -318,7 +318,6 @@ class LAcousticsStripsPage(QWidget):
                 ["Preamp", "48 V", "High-Pass"] if side == "input" else ["Source"])
             # The first strip: the scale beside the meters' row, and the rows' names.
             grid.addWidget(QLabel("<b>%s</b>" % titles), 0, 1, Qt.AlignHCenter)
-            grid.addWidget(Scale(), 2, 1, Qt.AlignRight)
             grid.addWidget(_note("Name"), 1, 1, Qt.AlignRight | Qt.AlignVCenter)
             for row, name in enumerate(names[1:], 3):
                 grid.addWidget(_note(name), row, 1, Qt.AlignRight | Qt.AlignVCenter)
@@ -332,7 +331,13 @@ class LAcousticsStripsPage(QWidget):
                 meter = Meter()
                 level = "/level/%s/%s/%d/peak" % (kind, side, index)
                 self.meters[level] = meter
-                grid.addWidget(meter, 2, col, Qt.AlignHCenter)
+                pair = QHBoxLayout()  # (its own dB marks, beside its meter)
+                pair.setSpacing(4)
+                pair.addStretch(1)
+                pair.addWidget(Scale())
+                pair.addWidget(meter)
+                pair.addStretch(1)
+                grid.addLayout(pair, 2, col)
                 gains = ["%g dB" % (x / 2) for x in range(-120, 31)]
                 gain = choice_box(gains, "", STRIP)
                 self._wire(gain, base + "gain", item.get("gain"), table,

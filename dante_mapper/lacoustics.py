@@ -368,7 +368,8 @@ def amp_problems(name, r):
         out.append(("error", "%s: shut down" % name))
     if r.get("fuse_protect") == "limiting":
         out.append(("warning", "%s: fuse protection limiting (mains current)" % name))
-    if r.get("power", {}).get("smps") is False:
+    if r.get("power", {}).get("smps") is False and not r.get("standby"):
+        # (in standby its power supply is off: not a fault)
         out.append(("error", "%s: power supply fault" % name))
     for o in r.get("outputs") or []:
         where = "%s output %d" % (name, o["index"])

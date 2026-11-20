@@ -6,8 +6,8 @@ Values come from a reading (glensound.py: reading["settings"], reading["meters"]
 are refreshed while the page is open (glensound.Live); each change is emitted as
 changed(label, value), the label as in glensound.settings_for."""
 
-from PySide6.QtCore import QRectF, QSize, Qt, Signal
-from PySide6.QtGui import QColor, QPainter
+from PySide6.QtCore import QPointF, QRectF, QSize, Qt, Signal
+from PySide6.QtGui import QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QCompleter, QFrame, QGridLayout,
                                QHBoxLayout, QLabel, QSlider, QVBoxLayout, QWidget)
 
@@ -43,13 +43,18 @@ class Meter(QWidget):
             self.update()
 
     def paintEvent(self, _):
+        # As a progress bar is drawn (the design language): its well in base with a 1 px
+        # border, 3 px corners, the level inside it; a mark at each level of the scale.
         p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
         c = theme.colors(theme.is_dark())
         h = self.height()
-        well = self.rect().adjusted(0, INSET - 1, -1, -INSET)
-        p.fillRect(well, c["base"])
-        p.setPen(c["border"])
-        p.drawRect(well)
+        well = QRectF(self.rect()).adjusted(0.5, INSET - 0.5, -0.5, -INSET + 0.5)
+        path = QPainterPath()
+        path.addRoundedRect(well, 3, 3)
+        p.fillPath(path, c["base"])
+        p.save()
+        p.setClipPath(path)
         if self.level is not None:
             top = _y(self.level, h)
             for low, high, key in ((FLOOR, LINEUP, "ok"), (LINEUP, HOT, "warning"),
@@ -59,15 +64,15 @@ class Meter(QWidget):
                 y1, y2 = _y(min(self.level, high), h), _y(low, h)
                 p.fillRect(QRectF(2, max(top, y1), self.width() - 4, y2 - max(top, y1)),
                            c[key])
-        # Its marks: a line across it at each level of the scale beside it (over the level,
-        # so that they show with signal too).
-        mark = QColor(c["border"])
-        mark.setAlpha(230)
-        p.setPen(mark)
-        for db in SCALE:
-            y = round(_y(db, h))
-            if INSET <= y <= h - INSET:
-                p.drawLine(1, y, self.width() - 2, y)
+        p.setPen(QPen(c["border"], 1))
+        for db in SCALE:  # (over the level, so that they show with signal too)
+            y = round(_y(db, h)) + 0.5
+            if INSET < y < h - INSET:
+                p.drawLine(QPointF(1, y), QPointF(self.width() - 1, y))
+        p.restore()
+        p.setPen(QPen(c["border"], 1))
+        p.setBrush(Qt.NoBrush)
+        p.drawPath(path)
 
 
 class Scale(QWidget):
@@ -82,8 +87,8 @@ class Scale(QWidget):
         p = QPainter(self)
         c = theme.colors(theme.is_dark())
         p.setPen(c["muted"])
-        font = p.font()
-        font.setPixelSize(10)
+        font = p.font()  # (the app's font, a size smaller: the text size setting scales it)
+        font.setPointSizeF(max(7.0, font.pointSizeF() * 0.8))
         p.setFont(font)
         for db in SCALE:
             y = _y(db, self.height())
