@@ -1,5 +1,6 @@
 """Write pyproject.toml's Qt project section: the files Qt Creator shows and pyside6-project
-reads (main.py first: the file Qt Creator runs).
+reads (main.py first: the file Qt Creator runs), with the windows drawn in Qt Designer
+(dante_mapper/gui/ui/*.ui).
 
     python packaging/qt_project.py
 
@@ -35,7 +36,7 @@ def files(root=ROOT):
         for path, dirs, names in os.walk(os.path.join(root, folder)):
             dirs[:] = sorted(d for d in dirs if d != "__pycache__" and not d.startswith("."))
             for name in sorted(names):
-                if name.endswith(".py"):
+                if name.endswith((".py", ".ui")) and not name.startswith("ui_"):
                     rel = os.path.relpath(os.path.join(path, name), root).replace(os.sep, "/")
                     if rel not in LEFT_OUT:
                         out.append(rel)

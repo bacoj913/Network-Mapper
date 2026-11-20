@@ -316,5 +316,7 @@ QPlainTextEdit:disabled { color: %(faint)s; background: %(window)s; }
 QCheckBox:disabled, QLabel:disabled { color: %(faint)s; }
 QLabel#emptyTitle { color: %(text)s; font-size: 17px; font-weight: 600; }
 QLabel#emptyDetail { color: %(muted)s; }
+QLabel[note="true"] { color: %(muted)s; }
+QLabel[heading="true"] { font-weight: 600; margin-top: 10px; }
 """ % dict(c, down_arrow=icons.image_file("down", c["muted"]),
            up_arrow=icons.image_file("up", c["muted"]))

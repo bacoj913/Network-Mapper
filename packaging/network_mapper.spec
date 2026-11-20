@@ -29,6 +29,8 @@ a = Analysis(
         # SSH for switches that do not answer SNMP (switchcli.py imports it when needed), and
         # the encryption for SNMPv3 and locked company profiles.
         "paramiko", *EXTRA,
+        # Reads the Qt Designer windows (dante_mapper/gui/uiload.py).
+        "PySide6.QtUiTools",
         # Qt's Python layer (shiboken6) loads these from code embedded in it at startup,
         # where PyInstaller can't see them. Without them the app dies before its window opens.
         "__future__", "inspect", "typing", "textwrap", "keyword", "enum", "functools",
@@ -37,7 +39,9 @@ a = Analysis(
     # source code instead (.github/workflows/build.yml).
     excludes=["tkinter", "tests", "dante_mapper.gui.selftest"],
     # The makers' MAC prefixes (hosts.py reads it beside the package).
-    datas=[(os.path.join(ROOT, "dante_mapper", "data", "oui.txt.gz"), "dante_mapper/data")],
+    datas=[(os.path.join(ROOT, "dante_mapper", "data", "oui.txt.gz"), "dante_mapper/data"),
+           # The windows drawn in Qt Designer, read when each window is made (uiload.py).
+           (os.path.join(ROOT, "dante_mapper", "gui", "ui", "*.ui"), "dante_mapper/gui/ui")],
 )
 pyz = PYZ(a.pure)
 

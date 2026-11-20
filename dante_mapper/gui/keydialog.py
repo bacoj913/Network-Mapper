@@ -1,9 +1,9 @@
 """The vendor key prompt: type the key, or choose the file that holds it (vendor-key.txt)."""
 
-from PySide6.QtWidgets import (QDialog, QDialogButtonBox, QFileDialog, QHBoxLayout, QLabel,
-                               QLineEdit, QMessageBox, QPushButton, QVBoxLayout)
+from PySide6.QtWidgets import QDialog, QFileDialog, QMessageBox
 
 from ..profilelock import read_key_file
+from .uiload import load_ui
 
 
 class KeyDialog(QDialog):
@@ -11,33 +11,18 @@ class KeyDialog(QDialog):
 
     def __init__(self, parent, title, text, confirm=False):
         super().__init__(parent)
+        load_ui(self, "keydialog")  # (ui/keydialog.ui: edit it in Qt Designer)
         self.setWindowTitle(title)
         self.from_file = False
-        box = QVBoxLayout(self)
-        box.addWidget(QLabel(text))
-        row = QHBoxLayout()
-        self.key = QLineEdit()
-        self.key.setEchoMode(QLineEdit.Password)
+        self.prompt.setText(text)
         self.key.textEdited.connect(self._typed)
-        row.addWidget(self.key, 1)
-        choose = QPushButton("Choose File…")
-        choose.setToolTip("A text file with the vendor key on its first line")
-        choose.clicked.connect(self._choose)
-        row.addWidget(choose)
-        box.addLayout(row)
-        self.again = None
-        if confirm:
-            box.addWidget(QLabel("Vendor key again:"))
-            self.again = QLineEdit()
-            self.again.setEchoMode(QLineEdit.Password)
-            box.addWidget(self.again)
-        self.note = QLabel("")
-        self.note.setObjectName("emptyDetail")
-        box.addWidget(self.note)
-        buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
-        buttons.accepted.connect(self._ok)
-        buttons.rejected.connect(self.reject)
-        box.addWidget(buttons)
+        self.choose.clicked.connect(self._choose)
+        # The second entry only when locking (a key typed twice).
+        self.again = self.again_box if confirm else None
+        self.again_label.setVisible(confirm)
+        self.again_box.setVisible(confirm)
+        self.buttons.accepted.connect(self._ok)
+        self.buttons.rejected.connect(self.reject)
 
     def _typed(self):
         """A key typed by hand replaces one read from a file."""

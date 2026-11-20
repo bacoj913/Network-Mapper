@@ -9,6 +9,8 @@ __pycache__/
 *.nmdesign
 *.nmprofile
 build/
+# Python made from the .ui files by pyside6-project or Qt Python (the app reads the .ui files).
+dante_mapper/gui/ui/ui_*.py
 dist/
 .venv/
 .DS_Store

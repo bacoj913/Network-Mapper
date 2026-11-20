@@ -1,0 +1,72 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ui version="4.0">
+ <class>KeyDialog</class>
+ <widget class="QDialog" name="KeyDialog">
+  <property name="windowTitle">
+   <string>Vendor Key</string>
+  </property>
+  <layout class="QVBoxLayout" name="box">
+   <item>
+    <widget class="QLabel" name="prompt">
+     <property name="text">
+      <string>This profile is locked. Vendor key:</string>
+     </property>
+    </widget>
+   </item>
+   <item>
+    <layout class="QHBoxLayout" name="key_row">
+     <item>
+      <widget class="QLineEdit" name="key">
+       <property name="echoMode">
+        <enum>QLineEdit::Password</enum>
+       </property>
+      </widget>
+     </item>
+     <item>
+      <widget class="QPushButton" name="choose">
+       <property name="toolTip">
+        <string>A text file with the vendor key on its first line</string>
+       </property>
+       <property name="text">
+        <string>Choose File…</string>
+       </property>
+      </widget>
+     </item>
+    </layout>
+   </item>
+   <item>
+    <widget class="QLabel" name="again_label">
+     <property name="text">
+      <string>Vendor key again:</string>
+     </property>
+    </widget>
+   </item>
+   <item>
+    <widget class="QLineEdit" name="again_box">
+     <property name="echoMode">
+      <enum>QLineEdit::Password</enum>
+     </property>
+    </widget>
+   </item>
+   <item>
+    <widget class="QLabel" name="note">
+     <property name="note" stdset="0">
+      <bool>true</bool>
+     </property>
+     <property name="text">
+      <string/>
+     </property>
+    </widget>
+   </item>
+   <item>
+    <widget class="QDialogButtonBox" name="buttons">
+     <property name="standardButtons">
+      <set>QDialogButtonBox::Cancel|QDialogButtonBox::Ok</set>
+     </property>
+    </widget>
+   </item>
+  </layout>
+ </widget>
+ <resources/>
+ <connections/>
+</ui>
