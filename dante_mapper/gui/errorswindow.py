@@ -5,11 +5,11 @@ or switch."""
 
 from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtGui import QColor
-from PySide6.QtWidgets import (QAbstractItemView, QApplication, QDialog, QHBoxLayout,
-                               QHeaderView, QLabel, QPushButton, QTableWidget, QTableWidgetItem,
-                               QVBoxLayout)
+from PySide6.QtWidgets import (QAbstractItemView, QApplication, QDialog, QHeaderView,
+                               QTableWidgetItem)
 
 from . import theme
+from .uiload import load_ui
 
 # Each severity's name in the list, and the order in which they are listed (worst first).
 LABELS = {"error": "Error", "warning": "Warning", "info": "Note"}
@@ -26,12 +26,11 @@ class ErrorsWindow(QDialog):
     def __init__(self, parent=None):
         """An empty window; show_model() fills it."""
         super().__init__(parent, Qt.Window)
-        self.setWindowTitle("Errors")
-        self.resize(760, 440)
+        load_ui(self, "errorswindow")  # (ui/errorswindow.ui: edit it in Qt Designer)
         # A list updated in place by each scan: issues still there stay where they are, new
         # ones are added and solved ones removed, so the list does not jump while it is read.
         # Long problems wrap onto as many lines as they need.
-        self.list = QTableWidget(0, 3)
+        self.list.setColumnCount(3)
         self.list.setHorizontalHeaderLabels(["Severity", "Where", "Problem"])
         self.list.verticalHeader().hide()
         self.list.setShowGrid(False)
@@ -54,23 +53,12 @@ class ErrorsWindow(QDialog):
         self.list.itemClicked.connect(self._go)
         self.lines = []  # the issues as text, for Copy All
         self.keys = []  # each row's issue, in order (see show_model)
-        self.summary = QLabel()
-        log = QPushButton("Show in Log")
-        log.clicked.connect(self.showInLog)
-        copy = QPushButton("Copy All")
+        self.show_in_log_button.clicked.connect(self.showInLog)
+        copy = self.copy_button
         copy.clicked.connect(self._copy)
         # "Copied" while it shows that the click took: as wide as the wider of the two.
         copy.setMinimumWidth(max(copy.sizeHint().width(),
                                  copy.fontMetrics().horizontalAdvance("✓ Copied") + 40))
-        self.copy_button = copy
-        bar = QHBoxLayout()
-        bar.addWidget(self.summary)
-        bar.addStretch(1)
-        bar.addWidget(copy)
-        bar.addWidget(log)
-        box = QVBoxLayout(self)
-        box.addLayout(bar)
-        box.addWidget(self.list, 1)
 
     def count(self):
         """The number of issues listed."""

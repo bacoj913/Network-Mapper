@@ -1,0 +1,233 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ui version="4.0">
+ <class>BridgeWindow</class>
+ <widget class="QDialog" name="BridgeWindow">
+  <property name="geometry">
+   <rect><x>0</x><y>0</y><width>820</width><height>600</height></rect>
+  </property>
+  <property name="windowTitle">
+   <string>Dante ↔ Milan Bridge (Beta)</string>
+  </property>
+  <layout class="QVBoxLayout" name="vbox_1" stretch="0,1,0">
+   <property name="leftMargin">
+    <number>11</number>
+   </property>
+   <property name="topMargin">
+    <number>11</number>
+   </property>
+   <property name="rightMargin">
+    <number>11</number>
+   </property>
+   <property name="bottomMargin">
+    <number>11</number>
+   </property>
+   <item>
+    <widget class="QLabel" name="intro">
+     <property name="text">
+      <string>Connects Dante (AES67) and Milan / AVB devices through this computer. &lt;b&gt;Preview:&lt;/b&gt; settings, checks and announcements only; audio is not bridged yet.</string>
+     </property>
+     <property name="wordWrap">
+      <bool>true</bool>
+     </property>
+    </widget>
+   </item>
+   <item>
+    <layout class="QHBoxLayout" name="hbox_1" stretch="0,1">
+     <item>
+      <widget class="QWidget" name="settings_panel">
+       <property name="minimumSize">
+        <size><width>300</width><height>0</height></size>
+       </property>
+       <property name="maximumSize">
+        <size><width>300</width><height>16777215</height></size>
+       </property>
+       <layout class="QVBoxLayout" name="vbox_2" stretch="0,1">
+        <property name="leftMargin">
+         <number>0</number>
+        </property>
+        <property name="topMargin">
+         <number>0</number>
+        </property>
+        <property name="rightMargin">
+         <number>0</number>
+        </property>
+        <property name="bottomMargin">
+         <number>0</number>
+        </property>
+        <item>
+         <layout class="QFormLayout" name="form_1">
+          <item row="0" column="0">
+           <widget class="QLabel" name="bridge_name_label">
+            <property name="text">
+             <string>Bridge Name</string>
+            </property>
+           </widget>
+          </item>
+          <item row="0" column="1">
+           <widget class="QLineEdit" name="name">
+            <property name="toolTip">
+             <string>Shown in Dante Controller and Milan controllers</string>
+            </property>
+           </widget>
+          </item>
+          <item row="1" column="0">
+           <widget class="QLabel" name="sample_rate_label">
+            <property name="text">
+             <string>Sample Rate</string>
+            </property>
+           </widget>
+          </item>
+          <item row="1" column="1">
+           <widget class="QComboBox" name="rate">
+           </widget>
+          </item>
+          <item row="2" column="0">
+           <widget class="QLabel" name="dante_milan_label">
+            <property name="text">
+             <string>Dante → Milan</string>
+            </property>
+           </widget>
+          </item>
+          <item row="2" column="1">
+           <widget class="QSpinBox" name="to_milan">
+            <property name="toolTip">
+             <string>In streams of 8 channels</string>
+            </property>
+            <property name="minimum">
+             <number>0</number>
+            </property>
+            <property name="maximum">
+             <number>64</number>
+            </property>
+            <property name="singleStep">
+             <number>8</number>
+            </property>
+            <property name="value">
+             <number>0</number>
+            </property>
+            <property name="suffix">
+             <string> channels</string>
+            </property>
+           </widget>
+          </item>
+          <item row="3" column="0">
+           <widget class="QLabel" name="milan_dante_label">
+            <property name="text">
+             <string>Milan → Dante</string>
+            </property>
+           </widget>
+          </item>
+          <item row="3" column="1">
+           <widget class="QSpinBox" name="to_dante">
+            <property name="toolTip">
+             <string>In streams of 8 channels</string>
+            </property>
+            <property name="minimum">
+             <number>0</number>
+            </property>
+            <property name="maximum">
+             <number>64</number>
+            </property>
+            <property name="singleStep">
+             <number>8</number>
+            </property>
+            <property name="value">
+             <number>0</number>
+            </property>
+            <property name="suffix">
+             <string> channels</string>
+            </property>
+           </widget>
+          </item>
+          <item row="4" column="0">
+           <widget class="QLabel" name="aes67_multicast_label">
+            <property name="text">
+             <string>AES67 Multicast</string>
+            </property>
+           </widget>
+          </item>
+          <item row="4" column="1">
+           <widget class="QLineEdit" name="multicast">
+            <property name="toolTip">
+             <string>Address of the first AES67 stream (239.69.x.x)</string>
+            </property>
+           </widget>
+          </item>
+         </layout>
+        </item>
+        <item>
+         <spacer name="spacer_1">
+          <property name="orientation">
+           <enum>Qt::Vertical</enum>
+          </property>
+          <property name="sizeHint" stdset="0">
+           <size><width>0</width><height>0</height></size>
+          </property>
+         </spacer>
+        </item>
+       </layout>
+      </widget>
+     </item>
+     <item>
+      <widget class="QTabWidget" name="tabs">
+       <widget class="QTextBrowser" name="checklist">
+        <attribute name="title">
+         <string>Readiness</string>
+        </attribute>
+        <property name="toolTip">
+         <string>● ready · ● check · ✕ to fix · ○ not yet available</string>
+        </property>
+        <property name="readOnly">
+         <bool>true</bool>
+        </property>
+       </widget>
+       <widget class="QTableWidget" name="channels">
+        <attribute name="title">
+         <string>Channels</string>
+        </attribute>
+       </widget>
+       <widget class="QTextBrowser" name="announce">
+        <attribute name="title">
+         <string>Announcements</string>
+        </attribute>
+        <property name="readOnly">
+         <bool>true</bool>
+        </property>
+       </widget>
+      </widget>
+     </item>
+    </layout>
+   </item>
+   <item>
+    <layout class="QHBoxLayout" name="hbox_2" stretch="1,0,0">
+     <item>
+      <widget class="QLabel" name="status">
+       <property name="text">
+        <string/>
+       </property>
+       <property name="wordWrap">
+        <bool>true</bool>
+       </property>
+      </widget>
+     </item>
+     <item>
+      <widget class="QPushButton" name="start">
+       <property name="text">
+        <string>Start Bridge</string>
+       </property>
+      </widget>
+     </item>
+     <item>
+      <widget class="QPushButton" name="close_button">
+       <property name="text">
+        <string>Close</string>
+       </property>
+      </widget>
+     </item>
+    </layout>
+   </item>
+  </layout>
+ </widget>
+ <resources/>
+ <connections/>
+</ui>

@@ -3,12 +3,11 @@ with the network when going online."""
 
 import html
 
-from PySide6.QtCore import Qt
-from PySide6.QtWidgets import (QComboBox, QDialog, QDialogButtonBox, QFormLayout, QLabel,
-                               QLineEdit, QPushButton, QSpinBox, QTextBrowser, QVBoxLayout)
+from PySide6.QtWidgets import QDialog, QDialogButtonBox, QPushButton
 
 from .. import offline
 from ..layout import natural_key
+from .uiload import load_ui
 from .widgets import number_box
 
 # Common devices, to fill in the maker, model, protocol and channel counts (all editable).
@@ -43,64 +42,30 @@ class AddDeviceDialog(QDialog):
     def __init__(self, model, switch=None, parent=None):
         """Build the form for the design in model; switch, if given, is the selected switch."""
         super().__init__(parent)
-        self.setWindowTitle("Add Virtual Device")
-        self.setMinimumWidth(440)
+        load_ui(self, "adddevicedialog")  # (ui/adddevicedialog.ui: edit it in Qt Designer)
         self.model = model
-        self.preset = QComboBox()
         self.preset.addItem("Custom")
         for p in PRESETS:
             self.preset.addItem(p[0])
         self.preset.currentIndexChanged.connect(self._preset)
-        self.preset.setToolTip("Fills in maker, model and channels")
-        self.name = QLineEdit(self._free_name("DEVICE"))
-        self.protocol = QComboBox()
+        self.name.setText(self._free_name("DEVICE"))
         self.protocol.addItems(list(offline.PROTOCOLS))
         self.protocol.currentTextChanged.connect(self._protocol)
-        self.maker = QComboBox()
-        self.maker.setEditable(True)
         self.maker.addItems([""] + MAKERS)
-        self.maker.setToolTip("Optional")
-        self.model_name = QLineEdit()
-        self.model_name.setPlaceholderText("CL5, LA12X, …")
-        self.tx, self.rx = QSpinBox(), QSpinBox()
-        for box in (self.tx, self.rx):
-            box.setRange(0, 512)
-            number_box(box, 110)
-        self.tx.setValue(2)
-        self.rx.setValue(2)
-        self.switch = QComboBox()
+        for box in (self.tx, self.rx, self.port):
+            number_box(box)
         self.switch.addItem("Not connected", None)
         for s in sorted(model["switches"], key=lambda s: natural_key(s["name"])):
             self.switch.addItem(s["name"], s["id"])
         if switch:
             self.switch.setCurrentIndex(max(0, self.switch.findData(switch)))
-        self.port = QSpinBox()
-        self.port.setRange(1, 128)
         self.port.setSpecialValueText("—")
-        number_box(self.port, 110)
         self.switch.currentIndexChanged.connect(self._switch)
-        form = QFormLayout()
-        form.addRow("Device", self.preset)
-        form.addRow("Name", self.name)
-        form.addRow("Protocol", self.protocol)
-        form.addRow("Maker", self.maker)
-        form.addRow("Model", self.model_name)
-        self.tx_label, self.rx_label = QLabel(), QLabel()
-        form.addRow(self.tx_label, self.tx)
-        form.addRow(self.rx_label, self.rx)
-        form.addRow("Switch", self.switch)
-        form.addRow("Port", self.port)
-        self.error = QLabel()
         self.error.setStyleSheet("color: #e24b4b;")
         self.error.hide()
-        buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
-        buttons.button(QDialogButtonBox.Ok).setText("Add")
-        buttons.accepted.connect(self._add)
-        buttons.rejected.connect(self.reject)
-        box = QVBoxLayout(self)
-        box.addLayout(form)
-        box.addWidget(self.error)
-        box.addWidget(buttons)
+        self.buttons.button(QDialogButtonBox.Ok).setText("Add")
+        self.buttons.accepted.connect(self._add)
+        self.buttons.rejected.connect(self.reject)
         self.device = None  # the device added, once Add succeeds
         self._protocol(self.protocol.currentText())
         self._switch()
@@ -158,14 +123,13 @@ class CompareDialog(QDialog):
         """Show offline.compare's result for the design called name; allowed is whether Beta
         permits the app to change routing."""
         super().__init__(parent)
-        self.setWindowTitle("Design and Network")
-        self.setMinimumSize(560, 340)
+        load_ui(self, "comparedialog")  # (ui/comparedialog.ui: edit it in Qt Designer)
         self.result = result
         self.choice = None
-        text = QTextBrowser()
         lines = offline.summary(result)
-        text.setHtml("<p>%s compared with the current network scan:</p><ul>%s</ul>" % (
+        self.text.setHtml("<p>%s compared with the current network scan:</p><ul>%s</ul>" % (
             html.escape(name), "".join("<li>%s</li>" % html.escape(line) for line in lines)))
+        # (The buttons in the platform's order for their roles: made here.)
         apply = QPushButton("Apply Design Routing")
         apply.setDefault(True)
         apply.setEnabled(bool(result["routing"]) and allowed)
@@ -176,13 +140,9 @@ class CompareDialog(QDialog):
         back.clicked.connect(lambda: self._done("back"))
         keep = QPushButton("Keep Network Routing")
         keep.clicked.connect(lambda: self._done("keep"))
-        buttons = QDialogButtonBox()
-        buttons.addButton(apply, QDialogButtonBox.AcceptRole)
-        buttons.addButton(back, QDialogButtonBox.ActionRole)
-        buttons.addButton(keep, QDialogButtonBox.RejectRole)
-        box = QVBoxLayout(self)
-        box.addWidget(text, 1)
-        box.addWidget(buttons, 0, Qt.AlignRight)
+        self.buttons.addButton(apply, QDialogButtonBox.AcceptRole)
+        self.buttons.addButton(back, QDialogButtonBox.ActionRole)
+        self.buttons.addButton(keep, QDialogButtonBox.RejectRole)
 
     def _done(self, choice):
         """Close, remembering the choice ("apply", "back" or "keep")."""

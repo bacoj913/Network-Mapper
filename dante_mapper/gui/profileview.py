@@ -6,10 +6,10 @@ QoS, SFP rules and the like), shown as tables whatever they hold. Passwords are 
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor
-from PySide6.QtWidgets import (QDialog, QDialogButtonBox, QLabel, QTableWidget,
-                               QTableWidgetItem, QTabWidget, QVBoxLayout)
+from PySide6.QtWidgets import QDialog, QLabel, QTableWidget, QTableWidgetItem
 
 from . import tablefit
+from .uiload import load_ui
 
 # Column names for standards stored as rows of values (lists), by section.
 HEADERS = {
@@ -153,17 +153,10 @@ class ProfileContents(QDialog):
 
     def __init__(self, data, parent=None):
         super().__init__(parent)
+        load_ui(self, "profilecontents")  # (ui/profilecontents.ui: edit it in Qt Designer)
         self.setWindowTitle("Company Profile: %s" % (data.get("name") or "Imported"))
-        self.resize(820, 560)
-        box = QVBoxLayout(self)
-        if data.get("about"):
-            note = QLabel(data["about"])
-            note.setObjectName("emptyDetail")
-            box.addWidget(note)
-        self.tabs = QTabWidget()
+        self.about.setText(data.get("about") or "")
+        self.about.setVisible(bool(data.get("about")))
         for title, key, value in tabs_for(data):
             self.tabs.addTab(section(key, value), title)
-        box.addWidget(self.tabs, 1)
-        buttons = QDialogButtonBox(QDialogButtonBox.Close)
-        buttons.rejected.connect(self.reject)
-        box.addWidget(buttons)
+        self.buttons.rejected.connect(self.reject)
