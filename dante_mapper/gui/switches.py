@@ -16,8 +16,8 @@ Read-only, like the rest of the app: it shows what each device reported."""
 
 import re
 
-from PySide6.QtCore import (QEvent, QPoint, QRectF, QSize, QSortFilterProxyModel, Qt, QTimer,
-                            Signal)
+from PySide6.QtCore import (QEvent, QObject, QPoint, QRectF, QSize, QSortFilterProxyModel, Qt,
+                            QTimer, Signal)
 from PySide6.QtGui import (QColor, QFont, QFontMetrics, QPainter, QPainterPath, QPen,
                            QStandardItem, QStandardItemModel)
 from PySide6.QtWidgets import (QAbstractItemView, QAbstractScrollArea, QCheckBox, QComboBox,
@@ -227,6 +227,13 @@ class _Item(QStandardItem):
         self.setData(key if key is not None else text.lower(), SORT_ROLE)
         if len(text) > 12:
             self.setToolTip(text)  # the full text, for when the column is too narrow
+
+
+class _GlensoundBridge(QObject):
+    """Results from the Glensound threads, delivered on the window's thread."""
+
+    reading = Signal(object)  # (ip, reading) from glensound.Live
+    sent = Signal(object)  # (device id, label, value, value before, error or "")
 
 
 class SwitchesPage(QWidget):
@@ -461,6 +468,12 @@ class SwitchesPage(QWidget):
         self.shown_device = None
         self.other = []
         self.view = None  # a section's own view (ccmview.ListDetail)
+        # A Glensound page: kept connected (live meters) while shown; changes sent at once.
+        self.live = None  # glensound.Live
+        self.gs_note = {}  # device id -> (text, color key) of the last send
+        self.gs_bridge = _GlensoundBridge()
+        self.gs_bridge.reading.connect(self._gs_reading)
+        self.gs_bridge.sent.connect(self._gs_sent)
         self.view_selected = {}  # (device id, section) -> the role, channel or port selected
         self.show_section(0)
         self._show_device(None)
@@ -676,6 +689,22 @@ class SwitchesPage(QWidget):
         self.discard_button.setVisible(bool(n))
         self.review_button.setEnabled(bool(n))
         self.undo_button.setVisible(bool(self.last_sent.get((d or {}).get("id"))) and not n)
+        glensound = ((d or {}).get("comms") or {}).get("system") == "glensound"
+        self.review_button.setVisible(not glensound)  # (sent at once: nothing to review)
+        self.undo_button.setToolTip(
+            "Send the value from before the last change" if glensound else
+            "Review sending the values from before the last send")
+        self.allow_box.setToolTip(
+            "Controls become usable; each change is sent to the device as you make it."
+            if glensound else "Values that can be changed become editable. Nothing is sent "
+            "until Review Changes… → Send….")
+        if glensound:
+            text, key = self.gs_note.get(d["id"], ("", None))
+            self.edit_status.setText(text or "Changes are sent at once")
+            self.edit_status.setStyleSheet(
+                "color: %s;" % theme.colors(theme.is_dark())[key].name() if key else "")
+        else:
+            self.edit_status.setStyleSheet("")
 
     def _editor(self, label, text):
         """The value of `label` on the device shown: with Allow changes, a typeable list of its
@@ -753,6 +782,11 @@ class SwitchesPage(QWidget):
 
     def _allow_toggled(self, on):
         self.allow_changes = on
+        from .glensoundview import GlensoundPage
+        if isinstance(self.view, GlensoundPage):  # (kept open: its meters keep moving)
+            self.view.set_editable(on)
+            self._update_edit_bar(self.shown_device)
+            return
         self._show_device(self.shown_device)
 
     def _discard_changes(self):
@@ -764,6 +798,14 @@ class SwitchesPage(QWidget):
         """The values from before the last send, as changes to review and send."""
         d = self.shown_device
         if d is None or not self.last_sent.get(d["id"]):
+            return
+        if (d.get("comms") or {}).get("system") == "glensound":  # (sent at once)
+            from .glensoundview import GlensoundPage
+            for label, value in self.last_sent.pop(d["id"]).items():
+                if isinstance(self.view, GlensoundPage):
+                    self.view.values[label] = value
+                    self.view._show(label, value)
+                self._gs_send(d, label, value)
             return
         reading = d.get("comms") or {}
         now = intercomedit.values(reading)
@@ -787,10 +829,86 @@ class SwitchesPage(QWidget):
 
     def _drop_view(self):
         """Remove a section's own view (another section or device is shown)."""
+        self._gs_stop()
         if getattr(self, "view", None) is not None:
             self.view.hide()
             self.view.deleteLater()
         self.view = None
+
+    # --- a Glensound page -----------------------------------------------------------------
+
+    def _gs_start(self, view, wire=True):
+        """Connect a Glensound page: its controls usable with Allow changes, its changes sent,
+        and the device kept connected for live meters while the page is shown."""
+        from .. import glensound
+        d = self.shown_device
+        if d is None:
+            return
+        if wire:
+            view.set_editable(self.allow_changes)
+            view.changed.connect(lambda label, value, d=d: self._gs_send(d, label, value))
+        ip = (d.get("ips") or [None])[0]
+        if ip and self.isVisible() and self.live is None:
+            self.live = glensound.Live(ip, d["comms"],
+                                       lambda r, ip=ip: self.gs_bridge.reading.emit((ip, r)))
+            self.live.start()
+
+    def _gs_stop(self):
+        if getattr(self, "live", None) is not None:
+            self.live.stop()
+            self.live = None
+
+    def _gs_reading(self, item):
+        """A newer reading from the device shown: kept on the device, shown on its page."""
+        from .glensoundview import GlensoundPage
+        ip, reading = item
+        d = self.shown_device
+        if self.live is None or d is None or ip not in (d.get("ips") or []) or \
+                not isinstance(self.view, GlensoundPage):
+            return
+        d["comms"] = reading
+        self.view.refresh(reading)
+
+    def _gs_send(self, d, label, value):
+        """Send one change to a Glensound device (on a thread); the result in the changes
+        row, the value before kept for Undo Last Send."""
+        import threading
+        from .. import glensound
+        reading = d.get("comms") or {}
+        before = glensound.values(reading).get(label, (None, ""))[1]
+        ip = (d.get("ips") or [None])[0]
+        self.gs_note[d["id"]] = ("Sending %s…" % label, None)
+        self._update_edit_bar(d)
+
+        def run():
+            try:
+                glensound.send(ip, reading, label, value)
+                error = ""
+            except glensound.GlensoundError as err:
+                error = str(err)
+            self.gs_bridge.sent.emit((d["id"], label, value, before, error))
+        threading.Thread(target=run, daemon=True).start()
+
+    def _gs_sent(self, result):
+        from .. import glensound
+        from .glensoundview import GlensoundPage
+        device_id, label, value, before, error = result
+        d = self.shown_device
+        if error:
+            self.gs_note[device_id] = ("Not sent: %s: %s" % (label, error), "error")
+            if d is not None and d["id"] == device_id and isinstance(self.view, GlensoundPage):
+                self.view.values[label] = before
+                self.view._show(label, before)
+        else:
+            self.gs_note[device_id] = ("Sent: %s" % glensound.change_text(
+                label, before, value), "ok")
+            self.last_sent[device_id] = {label: before}
+            if d is not None and d["id"] == device_id:
+                for row in (d.get("comms") or {}).get("settings") or []:
+                    if row[1] == label:
+                        row[2] = value
+        if d is not None and d["id"] == device_id:
+            self._update_edit_bar(d)
 
     def _drop_panel(self):
         """Remove the Dante settings panel (another device is shown, or none)."""
@@ -807,9 +925,18 @@ class SwitchesPage(QWidget):
         if self.shown_device is not None and self.isVisible():
             self._show_device(self.shown_device)
 
+    def hideEvent(self, event):
+        """Hidden: a Glensound device is let go (its meters stop)."""
+        super().hideEvent(event)
+        self._gs_stop()
+
     def showEvent(self, event):
-        """Shown: a Dante settings page waiting for the page to be shown is made now."""
+        """Shown: a Dante settings page waiting for the page to be shown is made now; a
+        Glensound page is connected again."""
         super().showEvent(event)
+        from .glensoundview import GlensoundPage
+        if isinstance(self.view, GlensoundPage) and self.live is None:
+            self._gs_start(self.view, wire=False)
         if self.shown_device is not None and self.panel is None and \
                 self.other_section in self.other_names[len(self.other):]:
             self._show_device(self.shown_device)
@@ -854,6 +981,9 @@ class SwitchesPage(QWidget):
             self.view.selectedChanged.connect(
                 lambda name, key=key: self.view_selected.__setitem__(key, name))
             self.device_page.layout().insertWidget(2, self.view)
+            from .glensoundview import GlensoundPage
+            if isinstance(self.view, GlensoundPage):
+                self._gs_start(self.view)
             return
         empty_model(self.device_model)
         self.device_model.setHorizontalHeaderLabels(section["columns"])
@@ -1765,7 +1895,7 @@ def device_sections(d, model=None, editor=None, changed=()):
         access = "Password refused" if info.get("password_ok") is False else \
             "Exclusive (another controller)" if info.get("exclusive") and \
             info.get("access") is False else "Shared" if info.get("access") else ""
-        section("Glensound", "Read over Glensound's GS protocol (UDP port 41161)",
+        section("Status", "Read over Glensound's GS protocol (UDP port 41161)",
                 ["Setting", "Value"],
                 [[k, v] for k, v in (
                     ("Model", info.get("model") or ""), ("Name", info.get("name") or ""),
@@ -1787,10 +1917,21 @@ def device_sections(d, model=None, editor=None, changed=()):
                     ("Digital Inputs", ", ".join(info.get("digital") or [])
                      if "digital" in info else "")) if v not in ("", ("", None))],
                 note or info.get("status_note") or "")
-        for name in dict.fromkeys(row[0] for row in info.get("settings") or []):
-            section(name, "Settings: changed here with Allow changes", ["Setting", "Value"],
-                    [[row[1], row[2]] for row in info["settings"] if row[0] == name],
-                    edit=[("Value", "%s")])
+        from .glensoundview import GlensoundPage
+        if GlensoundPage.has_page(info) and not error:
+            # The strips first (as Glensound Controller shows them), then Status.
+            rx = {c.get("number"): c.get("name") for c in d.get("rx_channels") or []
+                  if isinstance(c, dict)}
+            tx = {i + 1: n for i, n in enumerate(d.get("tx_channels") or [])
+                  if isinstance(n, str)}
+            names = rx if info.get("product_id") in (glensound.DIVINE, glensound.SPARK) \
+                else tx
+            sections.insert(len(sections) - 1, {
+                "name": "Controls", "tip": "Meters and settings, as Glensound Controller "
+                "shows them", "columns": ["Setting", "Value"],
+                "rows": [[(row[1], None), (row[2], None)] for row in info.get("settings")
+                         or []], "note": "", "edit": [],
+                "view": lambda _, info=info, names=names: GlensoundPage(info, names)})
     elif system == "smartpanel":
         ptp = info.get("ptp") or {}
 

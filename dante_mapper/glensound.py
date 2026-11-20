@@ -149,16 +149,23 @@ def parse_status(product, payload):
     out = {"identify": bool(flags & 1), "locked": bool(flags & 2)}
     rest = payload[8:]
     if product == DIVINE and len(rest) >= 16:
-        out.update(pot=rest[12], volume=rest[13], temperature=temperature(rest[14]))
+        out.update(meters=list(rest[4:12]), pot=rest[12], volume=rest[13],
+                   temperature=temperature(rest[14]))
     elif product == SPARK and len(rest) >= 28:
-        out.update(leds=rest[24], temperature=temperature(rest[27]))
+        out.update(meters=list(rest[4:24]), leds=rest[24], temperature=temperature(rest[27]))
     elif product == DARK8MAI and len(rest) >= 18:
-        out.update(gains=list(rest[8:16]),
+        out.update(meters=list(rest[0:8]), gains=list(rest[8:16]),
                    modes=[(struct.unpack_from("<H", rest, 16)[0] >> (2 * i)) & 3
                           for i in range(8)])
     elif product == DARK1616M and len(rest) >= 38:
-        out.update(aes3_locked=rest[36], digital=rest[37])
+        out.update(meters=list(rest[4:36]), aes3_locked=rest[36], digital=rest[37])
     return out
+
+
+def level(value):
+    """A meter byte ("Dante meter format": 0.5 dB steps down from 0 dBFS) in dBFS; 0xFF (not
+    a level) is None."""
+    return None if value == 0xFF else -0.5 * value
 
 
 # --- settings -----------------------------------------------------------------------------
@@ -451,6 +458,8 @@ def build(info, config_flags, reports, status):
         out["identify"] = status.get("identify")
         if status.get("temperature") is not None:
             out["temperature"] = status["temperature"]
+        if status.get("meters"):
+            out["meters"] = [level(b) for b in status["meters"]]
         if product == DARK1616M and status.get("aes3_locked") is not None:
             out["aes3_locked"] = ["%d-%d" % (2 * p + 1, 2 * p + 2) for p in range(8)
                                   if status["aes3_locked"] >> p & 1]
@@ -613,7 +622,7 @@ def send(ip, reading, label, value, port=None, timeout=2.0):
                                  "Device Logins (Glensound)")
         if not flags & ACCESS_GRANTED and flags & EXCLUSIVE:
             raise GlensoundError("another Glensound controller has exclusive access")
-        sock.sendto(packet(SET_CONTROL, command, password), (ip, port))
+        sock.sendto(packet(SET_CONTROL, command, password, flags=0), (ip, port))
     except OSError as err:
         raise GlensoundError(str(err))
     finally:
@@ -675,8 +684,112 @@ def changes(name, old, new):
     return out
 
 
+def change_text(label, before, after):
+    """A change in words: "Volume 75% → 50%"."""
+    return "%s %s → %s" % (label, before or "none", after)
+
+
 def rate_text(hz):
     return "%g kHz" % (hz / 1000) if hz else ""
+
+
+class Live:
+    """A Glensound device kept connected while its page is open: its status (meters, 10 a
+    second) and reports, heard on the multicast group and on this socket; GetConfig every
+    KEEPALIVE seconds keeps it connected (shared access). `update(reading)` is called (on
+    this thread) with each newer reading: `reading` with the new values in it."""
+
+    KEEPALIVE = 4.0
+
+    def __init__(self, ip, reading, update, port=None):
+        self.ip, self.reading, self.update = ip, dict(reading), update
+        self.port = port or reading.get("port") or PORT
+        self.running = False
+        self.thread = None
+
+    def start(self):
+        import threading
+        self.running = True
+        self.thread = threading.Thread(target=self._run, daemon=True)
+        self.thread.start()
+
+    def stop(self):
+        self.running = False
+
+    def _run(self):
+        password = _PASSWORDS.get(self.ip, "")
+        product = self.reading.get("product_id")
+        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        group = None
+        reports, status, parts = {}, None, {}
+        flags = (PASSWORD_VALID if self.reading.get("password_ok") is not False else 0) | (
+            ACCESS_GRANTED if self.reading.get("access") else 0)
+        try:
+            sock.bind(("", 0))
+            group = _listener(self.ip)
+            socks = [x for x in (sock, group) if x]
+            sock.sendto(packet(GET_REPORT, bytes(4), password, flags=0), (self.ip, self.port))
+            sock.sendto(packet(GET_STATUS, b"", password, flags=0), (self.ip, self.port))
+            next_keepalive = time.monotonic() + self.KEEPALIVE
+            while self.running:
+                now = time.monotonic()
+                if now >= next_keepalive:
+                    sock.sendto(packet(GET_CONFIG, b"", password, flags=0),
+                                (self.ip, self.port))
+                    next_keepalive = now + self.KEEPALIVE
+                ready, _, _ = select.select(socks, [], [], 0.5)
+                changed = False
+                for s in ready:
+                    try:
+                        data, sender = s.recvfrom(4096)
+                    except OSError:
+                        continue
+                    found = unpack(data)
+                    if sender[0] != self.ip or not found:
+                        continue
+                    opcode, got_flags, body, multi = found
+                    if opcode == CONFIG:
+                        flags = got_flags
+                    elif opcode == STATUS:
+                        status = parse_status(product, body)
+                        changed = True
+                    elif opcode == REPORT:
+                        if multi:
+                            transaction, part, total = multi
+                            got = parts.setdefault(transaction, {})
+                            got[part] = body
+                            joined = b"".join(got[k] for k in sorted(got))
+                            if len(joined) < total:
+                                continue
+                            body = joined[:total]
+                            parts.pop(transaction, None)
+                        for kind, (_, content) in blocks(body).items():
+                            reports[kind] = content
+                        changed = True
+                if changed and self.running:
+                    self.reading = merge(self.reading, build(self.reading, flags, reports,
+                                                             status))
+                    self.update(self.reading)
+        except OSError:
+            pass
+        finally:
+            sock.close()
+            if group:
+                group.close()
+
+
+def merge(old, new):
+    """A reading with `new`'s values over `old`'s: settings not in `new` (a report not heard
+    yet) are kept."""
+    out = dict(old)
+    out.update({k: v for k, v in new.items() if k != "settings"})
+    rows = {row[1]: list(row) for row in old.get("settings") or []}
+    for row in new.get("settings") or []:
+        rows[row[1]] = list(row)
+    order = [s.label for s in settings_for(new.get("product_id"))]
+    out["settings"] = sorted(rows.values(), key=lambda r: order.index(r[1])
+                             if r[1] in order else len(order))
+    return out
 
 
 if __name__ == "__main__":  # python -m dante_mapper.glensound <ip> [password]

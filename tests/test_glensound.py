@@ -12,6 +12,10 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from dante_mapper import comms, glensound as gs, intercomedit  # noqa: E402
 from dante_mapper.gui import switches  # noqa: E402
+from dante_mapper.gui.glensoundview import GlensoundPage  # noqa: E402
+from PySide6.QtWidgets import QApplication, QCheckBox  # noqa: E402
+
+APP = QApplication.instance() or QApplication([])
 
 
 def info_payload(product=gs.DIVINE, name=b"Divine-Test"):
@@ -226,7 +230,8 @@ class MapTest(unittest.TestCase):
     def reading(self, **kw):
         r = gs.build(gs.parse_info(info_payload()), gs.PASSWORD_VALID | gs.ACCESS_GRANTED,
                      {1: device_report(), 4: divine_report()},
-                     gs.parse_status(gs.DIVINE, struct.pack("<I4B", 2, 0, 0, 0, 0) + bytes(12)
+                     gs.parse_status(gs.DIVINE, struct.pack("<I4B", 2, 0, 0, 0, 0) + bytes(4)
+                                     + bytes([64, 95, 255, 30, 64, 120, 70, 18])
                                      + bytes([64, 95, 20, 0])))
         r.update(kw)
         return r
@@ -277,15 +282,22 @@ class MapTest(unittest.TestCase):
         self.assertEqual(gs.values(r)["Mix"][1], "Ch 1")
 
     def test_config_sections(self):
-        d = {"comms": self.reading(), "model": "Divine"}
-        sections = {s["name"]: s for s in switches.device_sections(d)}
-        rows = dict((row[0][0], row[1][0]) for row in sections["Glensound"]["rows"])
+        """Controls (the strips: a view, its settings kept as rows for search), then Status."""
+        d = {"comms": self.reading(), "model": "Divine",
+             "rx_channels": [{"number": 1, "name": "PGM L"}]}
+        found = switches.device_sections(d)
+        self.assertEqual([s["name"] for s in found], ["Controls", "Status"])
+        sections = {s["name"]: s for s in found}
+        rows = dict((row[0][0], row[1][0]) for row in sections["Status"]["rows"])
         self.assertEqual(rows["Sample Rate"], "48 kHz")
         self.assertEqual(rows["Links"], "Primary Up, Secondary Down")
         self.assertEqual(rows["Temperature"], "54 °C")
-        self.assertEqual(sections["Speaker"]["edit"], [("Value", "%s")])
-        for name in ("Channels", "Mixes", "Panel", "Audio"):
-            self.assertIn(name, sections)
+        self.assertIn(["Volume", "75%"], [[a[0], b[0]] for a, b in sections["Controls"]["rows"]])
+        page = sections["Controls"]["view"](None)
+        self.assertEqual(page.names, {1: "PGM L"})
+        paradiso = dict(self.reading(), product_id=gs.PARADISO, settings=[])
+        self.assertEqual([s["name"] for s in switches.device_sections({"comms": paradiso})],
+                         ["Status"])
 
     def test_model_on_map(self):
         model = {"devices": [{"id": "a", "name": "D1", "kind": "dante", "dante": True,
@@ -294,6 +306,83 @@ class MapTest(unittest.TestCase):
         comms.attach(model, {"comms": {"192.0.2.30": self.reading()}}, lambda *a, **k: None)
         self.assertEqual(model["devices"][0]["model"], "Divine")
         self.assertEqual(model["comms"][0]["title"], "Glensound")
+
+
+class PageTest(unittest.TestCase):
+    """The strips of each model: meters, controls, faders, refresh and Allow changes."""
+
+    def test_divine(self):
+        r = MapTest().reading()
+        page = GlensoundPage(r, {1: "PGM L"}, editable=False)
+        self.assertEqual(len(page.meters), 8)
+        self.assertEqual(r["meters"][:2], [-32.0, -47.5])
+        self.assertEqual(page.meters[0][1].level, -32.0)
+        self.assertFalse(page.controls["Volume"].isEnabled())
+        page.set_editable(True)
+        sent = []
+        page.changed.connect(lambda label, value: sent.append((label, value)))
+        fader, options = page.faders["Volume"]
+        fader.setValue(options.index("50%"))
+        self.assertEqual(page.controls["Volume"].currentText(), "50%")
+        fader.sliderReleased.emit()
+        page.controls["LF Cut"].setChecked(False)
+        self.assertEqual(sent, [("Volume", "50%"), ("LF Cut", "Off")])
+        # The device's own change (its front-panel pot) is shown, not sent again.
+        newer = gs.merge(r, {"settings": [["Speaker", "Volume", "20%"]], "meters": [0.0] * 8})
+        page.refresh(newer)
+        self.assertEqual(page.controls["Volume"].currentText(), "20%")
+        self.assertEqual(page.meters[7][1].level, 0.0)
+        self.assertEqual(len(sent), 2)
+        self.assertIn("background", page.heads["In 1"].styleSheet())
+
+    def test_other_models(self):
+        spark = gs.build(gs.parse_info(info_payload(gs.SPARK)), gs.PASSWORD_VALID, {
+            1: device_report(), 4: bytes(24), 5: bytes(4)}, None)
+        page = GlensoundPage(spark)
+        self.assertIn("Cue 1 Level", page.faders)
+        self.assertIn("Mic Gain", page.faders)
+        self.assertIsInstance(page.controls["Phantom Power"], QCheckBox)
+        status = struct.pack("<I4B", 2, 0, 0, 0, 0) + bytes(8) + bytes(8) + struct.pack(
+            "<HH", 0x5555, 0)
+        dark = gs.build(gs.parse_info(info_payload(gs.DARK8MAI)), gs.PASSWORD_VALID,
+                        {1: device_report()}, gs.parse_status(gs.DARK8MAI, status))
+        page = GlensoundPage(dark, {1: "Mic 1"})
+        self.assertEqual(len(page.faders["Input 1 Gain"][1]), 7)  # (Line)
+        # Input 1 changed to Dynamic: its gains follow.
+        page.refresh(gs.merge(dark, {"settings": [["Inputs", "Input 1 Mode", "Dynamic"]]}))
+        self.assertEqual(len(page.faders["Input 1 Gain"][1]), 18)
+        mic = bytes(64) + struct.pack("<I", 0) + bytes(4)
+        big = gs.build(gs.parse_info(info_payload(gs.DARK1616M)), gs.PASSWORD_VALID,
+                       {1: device_report(), 4: bytes(4), 5: mic}, None)
+        page = GlensoundPage(big)
+        self.assertEqual(len(page.meters), 32)
+        self.assertIn("Inputs 1-2 Source", page.controls)
+
+
+class LiveTest(unittest.TestCase):
+    def test_live(self):
+        """The live link asks for the reports and status and passes each newer reading on."""
+        device = FakeDevice()
+        r = gs.read("127.0.0.1", device.port, timeout=1.0, multicast=False, wait=1.0)
+        got = threading.Event()
+        readings = []
+        live = gs.Live("127.0.0.1", dict(r, port=device.port),
+                       lambda reading: (readings.append(reading), got.set()))
+        live.start()
+        try:
+            self.assertTrue(got.wait(2.0))
+        finally:
+            live.stop()
+            device.close()
+        self.assertEqual(gs.values(readings[-1])["Volume"][1], "75%")
+        self.assertEqual(len(readings[-1]["meters"]), 8)
+
+    def test_merge_keeps_unread(self):
+        r = MapTest().reading()
+        out = gs.merge(r, {"settings": [["Speaker", "Volume", "10%"]]})
+        self.assertEqual(gs.values(out)["Volume"][1], "10%")
+        self.assertEqual(gs.values(out)["Mix"][1], "Ch 1")
+        self.assertEqual(out["settings"][0][1], "Volume")
 
 
 if __name__ == "__main__":
