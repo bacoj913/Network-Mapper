@@ -26,9 +26,17 @@ if [ -d .venv ]; then
     if ! .venv/bin/python -c '' 2>/dev/null; then
         echo "Removing .venv: its Python no longer runs (the folder was moved or renamed)."
         rm -rf .venv
-    elif [ -f .venv/bin/pip ] && ! grep -qF "$(pwd)/.venv/bin/python" .venv/bin/pip; then
-        echo "Removing .venv: it was made in another folder."
-        rm -rf .venv
+    else
+        # (every tool in .venv/bin: pip may have been updated here since, rewriting only its
+        # own; pyside6-designer and the others still point to the old folder)
+        for tool in .venv/bin/*; do
+            if [ -f "$tool" ] && grep -qF "/.venv/bin/python" "$tool" 2>/dev/null && \
+                    ! grep -qF "$(pwd)/.venv/bin/python" "$tool"; then
+                echo "Removing .venv: $(basename "$tool") points to another folder."
+                rm -rf .venv
+                break
+            fi
+        done
     fi
 fi
 [ -x .venv/bin/python ] || "$PY" -m venv .venv
