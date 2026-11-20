@@ -16,7 +16,7 @@ switches to each other. Together they form the physical tree.
 
 import socket
 
-from . import netif, switchconfig
+from . import netif, pacing, switchconfig
 
 # BER tags: ASN.1 universal types, SNMP's application types (RFC 2578) and the varbind
 # exceptions an SNMPv2 agent sends instead of a value (RFC 3416).
@@ -244,6 +244,7 @@ class SnmpClient:
         self.retries = retries
         self._request_id = 0x1A00
         self._engine = None
+        self.paced = False  # (a discovery probe: each request waits its turn, pacing.py)
 
     @property
     def v3(self):
@@ -260,6 +261,8 @@ class SnmpClient:
             for _ in range(self.retries + 1):
                 self._request_id = (self._request_id + 1) & 0x7FFFFFFF
                 rid = self._request_id
+                if self.paced:
+                    pacing.pace()
                 sock.sendto(build_request(self.community, pdu_type, rid, oids, **kw),
                             (self.host, self.port))
                 try:
@@ -283,6 +286,8 @@ class SnmpClient:
         for _ in range(self.retries + 1):
             self._request_id = (self._request_id + 1) & 0x7FFFFFFF
             msg_id = self._request_id
+            if self.paced:
+                pacing.pace()
             sock.sendto(message_for(msg_id), (self.host, self.port))
             try:
                 while True:
@@ -370,6 +375,7 @@ def probe(host, communities=("public",), timeout=0.6, port=161, system=None):
                                            else [])
     for community in communities:
         client = SnmpClient(host, community, port=port, timeout=timeout, retries=0)
+        client.paced = True
         try:
             try:
                 varbinds = client._send(GET, oids)

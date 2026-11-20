@@ -16,7 +16,7 @@ import os
 import socket
 import time
 
-from . import netif
+from . import netif, pacing
 
 HEARTBEAT_GROUP = "224.0.0.233"
 HEARTBEAT_PORT = 8708
@@ -232,6 +232,7 @@ def alive(ips, timeout=1.0, workers=32):
         else:
             command = ["ping", "-c", "1", "-W", str(int(timeout)) if sys.platform.startswith(
                 "linux") else str(int(timeout * 1000)), ip]
+        pacing.pace()
         try:
             return subprocess.run(command, capture_output=True, timeout=timeout + 2,
                                   **netif.hidden()).returncode == 0
