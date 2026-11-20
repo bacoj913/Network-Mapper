@@ -46,6 +46,14 @@
       "problemMatcher": []
     },
     {
+      "label": "Open in Qt Designer",
+      "detail": "Opens the .ui file shown in the editor (dante_mapper/gui/ui/) in Qt Designer",
+      "type": "shell",
+      "command": "sh packaging/setup-env.sh >/dev/null && .venv/bin/pyside6-designer \"${file}\"",
+      "windows": {"command": ".venv\\Scripts\\pyside6-designer \"${file}\""},
+      "problemMatcher": []
+    },
+    {
       "label": "Update the Qt project file",
       "detail": "Writes pyproject.toml's file list for Qt Creator (after adding or removing a file)",
       "type": "shell",
