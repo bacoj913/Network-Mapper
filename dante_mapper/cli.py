@@ -642,15 +642,14 @@ class State:
         finally:
             self.reading_amps = False
 
-    def read_amps(self, read=None, read_health=None):
+    def read_amps(self, read=None, read_health=None, read_lacoustics=None):
         """Read each Powersoft amplifier's power state again (it can be changed from its front
         panel, an Armonia button or ArmoniaPlus between scans): a change is logged and the
         map published again. Returns the names of the amplifiers that changed. `read(ip, user,
         password)`, `read_health(ip, user, password)`: for tests."""
         raw = self.raw
         self._amp_reads = getattr(self, "_amp_reads", -1) + 1
-        if not raw or self.scanning or self.args.demo or self.args.load or \
-                getattr(self.args, "no_unica_state", False):
+        if not raw or self.scanning or self.args.demo or self.args.load:
             return []
         from . import unica
         read = read or (lambda ip, user, password: unica.read_standby(
@@ -660,7 +659,9 @@ class State:
         ids = {ip: d["id"] for d in (self.model or {}).get("devices", [])
                for ip in d.get("ips") or []}
         changed = []
-        for ip, info in list((raw.get("unica") or {}).items()):
+        powersoft = {} if getattr(self.args, "no_unica_state", False) else \
+            (raw.get("unica") or {})
+        for ip, info in list(powersoft.items()):
             if info.get("standby") is None:
                 continue  # never read (refused, or controlled by ArmoniaPlus): not asked
             user, password = logins.credentials(
@@ -693,8 +694,39 @@ class State:
                 with self.monitor.lock:
                     for severity, text in notes:
                         self.monitor.tracker._add(severity, name, text, device=ids.get(ip))
+        changed += self.read_lacoustics_amps(names, ids, read_lacoustics)
         if changed and not self.scanning:
             self._publish("Updated: %s" % ", ".join(changed))
+        return changed
+
+    def read_lacoustics_amps(self, names, ids, read=None):
+        """Each L-Acoustics amplifier's reading again, every HEALTH_EVERY reads (about 30 s):
+        each problem that starts or clears, standby, a preset loaded and an output muted are
+        logged. Returns the names that changed. `read(ip)`: for tests."""
+        from . import lacoustics
+        raw = self.raw
+        if self._amp_reads % HEALTH_EVERY:
+            return []
+        read = read or (lambda ip: topology.read_lacoustics_device(
+            ip, getattr(self.args, "logins", None) or [], lambda *_: None,
+            self._standard("lacoustics"), timeout=2.0)[1])
+        changed = []
+        for ip, old in list((raw.get("lacoustics") or {}).items()):
+            try:
+                new = read(ip)
+            except Exception:  # offline or busy: the presence check reports it
+                continue
+            if not new:
+                continue
+            name = names.get(ip, ip)
+            notes = lacoustics.amp_changes(name, old, new)
+            if new != old:
+                raw["lacoustics"][ip] = new
+                if notes:
+                    changed.append(name)
+            with self.monitor.lock:
+                for severity, text in notes:
+                    self.monitor.tracker._add(severity, name, text, device=ids.get(ip))
         return changed
 
     def _comms_live(self):

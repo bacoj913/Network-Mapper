@@ -2030,6 +2030,9 @@ def device_sections(d, model=None, editor=None, changed=()):
                     ("Object ID", snmp_.get("object_id") or ""), ("Uptime", uptime),
                     ("Location", snmp_.get("location") or ""),
                     ("Contact", snmp_.get("contact") or "")) if v])
+    amp = d.get("lacoustics")
+    if amp:  # an L-Acoustics amplifier or P1, read over its HTTP API (lacoustics.py)
+        _lacoustics_sections(amp, section)
     health = (d.get("unica") or {}).get("health")
     if health:  # a Powersoft amplifier: its temperatures, fan, mains and outputs
         from .. import unica as unica_
@@ -2094,6 +2097,101 @@ def config_has(model, item_id):
         any(d["id"] == item_id for d, _ in config_devices(model))
 
 
+def _on_off(value, on="On", off="Off"):
+    return "" if value is None else on if value else off
+
+
+def _lacoustics_sections(r, section):
+    """An L-Acoustics amplifier's (or P1's) sections: Amplifier, Outputs, Streams, Inputs and
+    Ports, from its HTTP API reading."""
+    from .. import lacoustics
+    state = str(r.get("state") or "")
+    failed = r.get("error") not in (None, "", "ok")
+    bad_state = state.upper() in ("ERROR", "SHUTDOWN") or failed
+    clock = r.get("clock") or {}
+    gm = clock.get("grandmaster") or {}
+    rows = [
+        ("Model", r.get("model")), ("Name", r.get("name")),
+        ("Firmware", r.get("firmware")), ("Serial Number", r.get("serial")),
+        ("State", (state.capitalize() + (" (%s)" % r["error"] if failed else ""),
+                   "bad" if bad_state else None) if state else ""),
+        ("Temperature", "%s °C" % r["temperature"] if r.get("temperature") is not None
+         else ""),
+        ("Fuse Protection", ("Limiting", "warn") if r.get("fuse_protect") == "limiting"
+         else "OK" if r.get("fuse_protect") else ""),
+        ("Standby", _on_off(r.get("standby"))),
+        ("Power Supply", "" if (r.get("power") or {}).get("smps") is None else
+         "OK" if r["power"]["smps"] else ("Fault", "bad")),
+        ("Clock Source", " · ".join(
+            x for x in (str(clock.get("type") or "").upper(),
+                        str(clock.get("status") or "").capitalize()) if x)),
+        ("Primary Grandmaster", gm.get("primary") or ""),
+        ("Secondary Grandmaster", gm.get("secondary") or ""),
+        ("Redundancy", _on_off(r.get("redundancy"))),
+        ("Preset", "" if r.get("preset") is None else str(r["preset"])),
+        ("Layout", r.get("layout") or "")]
+    section("Amplifier", "Read over the L-Acoustics HTTP API", ["Setting", "Value"],
+            [[k, v] for k, v in rows if v not in ("", None, ("", None))])
+    outputs = r.get("outputs") or []
+    hot = {"high": ("High", "warn"), "over": ("Over", "bad")}
+    section("Outputs", "Each output's state and settings, as the amplifier reports them",
+            ["Output", "State", "Temperature", "Clip", "Limit", "Mute", "Gain", "Delay",
+             "Volume", "Polarity", "Faults"],
+            [[str(o["index"]),
+              (str(o.get("state") or "").capitalize(),
+               "bad" if o.get("state") in ("protected", "retry") or o.get("errors")
+               else None),
+              hot.get(o.get("temperature_state"), str(o.get("temperature_state") or "")
+                      .capitalize()),
+              ("Clip", "bad") if o.get("clip") else "",
+              ("Limit", "warn") if o.get("limit") else "",
+              _on_off(o.get("mute"), "Muted", ""),
+              "" if o.get("gain") is None else "%g dB" % o["gain"],
+              "" if o.get("delay") is None else "%d samples" % o["delay"],
+              "" if o.get("volume") is None else str(o["volume"]),
+              _on_off(o.get("invert"), "Inverted", "Normal"),
+              (", ".join(o.get("errors") or []), "bad") if o.get("errors") else ""]
+             for o in outputs])
+
+    def side(s):
+        error = (s or {}).get("error")
+        text = str((s or {}).get("state") or "").capitalize()
+        if error and error != "NONE":
+            return ("%s · %s" % (text, lacoustics.STREAM_ERRORS.get(error, error.lower())),
+                    "warn")
+        return text
+    streams = r.get("streams") or []
+    if r.get("clock_stream"):
+        streams = [dict(r["clock_stream"], index="Clock")] + streams
+    if streams:
+        section("Streams", "The AVB stream inputs on the primary and secondary networks",
+                ["Stream", "Status", "Primary", "Secondary"],
+                [[str(s["index"]), str(s.get("status") or "").capitalize(),
+                  side(s.get("primary")), side(s.get("secondary"))] for s in streams])
+    inputs = [["AES %d" % a["index"], ("Locked" if a.get("lock") else ("Not locked", "warn"))
+               if a.get("lock") is not None else "", str(a.get("report") or "").capitalize()]
+              for a in r.get("aes") or []]
+    if r.get("fallback"):
+        inputs.append(["Fallback", ("In use on channel %s" % ", ".join(
+            map(str, r["fallback"])), "warn"), ""])
+    if inputs:
+        section("Inputs", "AES inputs and the network fallback", ["Input", "Lock", "Status"],
+                inputs)
+    neighbors = {n["local_if"]: n for n in r.get("lldp") or []}
+    ports = r.get("ports") or {}
+    if ports:
+        section("Ports", "The amplifier's own network ports (daisy-chain)",
+                ["Port", "Link", "gPTP", "Connected To"],
+                [[p.get("name") or k,
+                  ("%s %s" % (L.speed_text(p["speed"]), p.get("duplex") or "")).strip()
+                  if p.get("up") and p.get("speed") else ("Up" if p.get("up") else "No link"),
+                  {True: "Running", False: ("Not running", "warn")}.get(
+                      (p.get("gptp") or {}).get("capable"), "") if p.get("up") else "",
+                  (neighbors.get(int(k)) or {}).get("sys_name") or ", ".join(
+                      (neighbors.get(int(k)) or {}).get("addresses") or [])]
+                 for k, p in sorted(ports.items(), key=lambda x: int(x[0]))])
+
+
 def config_devices(model):
     """The devices other than switches that the Config tab lists: [(device, group)], the
     intercom devices first ("Intercom"), then the Dante devices ("Dante")."""
@@ -2102,6 +2200,10 @@ def config_devices(model):
     by_id = {d["id"]: d for d in devices}
     out = [(by_id[i], "Intercom") for i in comms_ids if i in by_id]
     seen = set(comms_ids)
+    amps = [d for d in sorted(devices, key=lambda d: L.natural_key(d["name"]))
+            if d.get("lacoustics") and d["id"] not in seen]
+    out += [(d, "L-Acoustics") for d in amps]
+    seen |= {d["id"] for d in amps}
     out += [(d, "Dante") for d in sorted(devices, key=lambda d: L.natural_key(d["name"]))
             if d.get("dante") and d["id"] not in seen and not d.get("virtual")]
     return out

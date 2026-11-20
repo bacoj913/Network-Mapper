@@ -217,5 +217,88 @@ class MapTest(unittest.TestCase):
         self.assertFalse([d for d in model["devices"] if d["id"].startswith("avb-bridge-")])
 
 
+def amp_data(mute=False, clip=False, smps=True):
+    """A made-up LA12X data model: 4 outputs, output 2 over temperature, two streams with the
+    secondary of stream 1 in a reservation fault."""
+    outputs = [{"index": n, "state": "ok", "clip": clip and n == 1, "limit": False,
+                "temperature_state": "over" if n == 2 else "ok",
+                "errors": {"over_temp": n == 2, "short_circuit": False}} for n in range(1, 5)]
+    control = [{"index": n, "mute": mute and n == 1, "gain": -3.0, "delay": 48, "volume": 600,
+                "invert": False} for n in range(1, 5)]
+    return {"info": {"name": "LA12X", "firmware_version": "2.17.0.8", "serial": "1600000001",
+                     "mac": "00:1b:92:00:40:10", "unit_name": "AMP-A",
+                     "avdecc_entity_id": "0x001b92fffe004010"},
+            "monitor": {"state": "READY", "error": "ok", "temperature": 41,
+                        "fuse_protect": "ok", "output": outputs},
+            "power": {"standby": False, "status": {"smps": smps}},
+            "control": {"dsp": {"output": control}},
+            "level": {"dsp": {"input": [{"index": 1, "peak": -18.5}],
+                              "output": [{"index": n, "peak": -20.0} for n in range(1, 5)]}},
+            "clock": {"source": {"type": "avb", "status": "locked", "locked": True}},
+            "ptp": {"primary": {"gm_id": "0x001B92FFFE000001"}},
+            "network": {"redundancy": {"active": True}},
+            "avb": {"input": {"audio_stream": [
+                {"index": 1, "status": "WARNING",
+                 "primary": {"state": "CONNECTED", "status": {"error": "NONE"}},
+                 "secondary": {"state": "ERROR", "status": {"error": "RESERVATION"}}}]}},
+            "configuration": {"active": {"index": 3}}, "layout": {"active": {"name": "KARA"}}}
+
+
+class AmpTest(unittest.TestCase):
+    def test_reading_and_problems(self):
+        r = lacoustics.amp_reading("192.0.2.70", amp_data())
+        self.assertEqual((r["model"], r["name"], r["preset"], r["layout"]),
+                         ("LA12X", "AMP-A", 3, "KARA"))
+        self.assertEqual(len(r["outputs"]), 4)
+        self.assertEqual(r["outputs"][1]["errors"], ["over temperature"])
+        self.assertEqual(r["outputs"][0]["gain"], -3.0)
+        self.assertEqual(r["meters"]["outputs"], [-20.0] * 4)
+        out = lacoustics.amp_problems("AMP-A", r)
+        self.assertIn(("error", "AMP-A output 2: over temperature"), out)
+        self.assertIn(("error", "AMP-A output 2: temperature over"), out)
+        self.assertIn(("warning", "AMP-A: stream input 1 secondary: bandwidth reservation "
+                                  "fault"), out)
+        bad = lacoustics.amp_reading("192.0.2.70", amp_data(smps=False))
+        self.assertIn(("error", "AMP-A: power supply fault"),
+                      lacoustics.amp_problems("AMP-A", bad))
+
+    def test_changes(self):
+        old = lacoustics.amp_reading("192.0.2.70", amp_data())
+        new = lacoustics.amp_reading("192.0.2.70", amp_data(mute=True, smps=False))
+        out = lacoustics.amp_changes("AMP-A", old, new)
+        self.assertIn(("info", "AMP-A: output 1 muted"), out)
+        self.assertIn(("error", "AMP-A: power supply fault"), out)
+        self.assertIn(("info", "AMP-A: power supply fault cleared"),
+                      lacoustics.amp_changes("AMP-A", new, old))
+
+    def test_on_the_map_and_in_config(self):
+        from dante_mapper.gui import switches
+        raw = demo.raw()
+        amp = next(e for e in raw["avb"]["entities"] if e["entity_name"] == "LA12X-SIDEFILL")
+        data = amp_data()
+        data["info"]["avdecc_entity_id"] = "0x" + amp["entity_id"]
+        raw["lacoustics"] = {"192.0.2.70": lacoustics.amp_reading("192.0.2.70", data)}
+        model = topology.build(raw)
+        d = next(x for x in model["devices"] if x["name"] == "LA12X-SIDEFILL")
+        self.assertEqual(d["lacoustics"]["layout"], "KARA")
+        self.assertTrue(any(i["text"] == "LA12X-SIDEFILL output 2: over temperature" and
+                            i.get("device") == d["id"] for i in model["issues"]))
+        self.assertIn((d, "L-Acoustics"), switches.config_devices(model))
+        names = [s["name"] for s in switches.device_sections(d, model)]
+        for name in ("Amplifier", "Outputs", "Streams"):
+            self.assertIn(name, names)
+
+    def test_logged_every_30_s(self):
+        state = cli.State(engine.args_from({}))
+        old = lacoustics.amp_reading("192.0.2.70", amp_data())
+        state.raw = {"lacoustics": {"192.0.2.70": old}}
+        state._amp_reads = 0
+        new = lacoustics.amp_reading("192.0.2.70", amp_data(mute=True))
+        changed = state.read_lacoustics_amps({"192.0.2.70": "AMP-A"}, {"192.0.2.70": "a"},
+                                             lambda ip: new)
+        self.assertEqual(changed, ["AMP-A"])
+        self.assertIs(state.raw["lacoustics"]["192.0.2.70"], new)
+
+
 if __name__ == "__main__":
     unittest.main()

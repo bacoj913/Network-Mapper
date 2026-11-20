@@ -219,16 +219,28 @@ def lacoustics_logins(device_logins, ip, standard=()):
         device_logins, "lacoustics", ip, None, standard)))
 
 
-def read_lacoustics_switch(ip, device_logins, log, standard=(), timeout=2.0):
-    """An L-Acoustics LS10 read over its HTTP API as a switch record, or None when the device
-    at `ip` is not an LS10 (another L-Acoustics device, or none). Raises
-    lacoustics.LAcousticsError when it answers but refuses every login."""
+def read_lacoustics_device(ip, device_logins, log, standard=(), timeout=2.0):
+    """An L-Acoustics device read over its HTTP API: (switch record, None) for an LS10, else
+    (None, amplifier reading). Raises lacoustics.LAcousticsError (no answer, or every login
+    refused)."""
     from . import lacoustics
     data, login = lacoustics.read(ip, lacoustics_logins(device_logins, ip, standard), timeout)
     if login:
         logins.worked("lacoustics", ip, login)
     if not lacoustics.is_switch(data):
-        return None
+        return None, lacoustics.amp_reading(ip, data)
+    return _ls10(ip, data, log), None
+
+
+def read_lacoustics_switch(ip, device_logins, log, standard=(), timeout=2.0):
+    """An L-Acoustics LS10 read over its HTTP API as a switch record, or None when the device
+    at `ip` is not an LS10 (another L-Acoustics device, or none). Raises
+    lacoustics.LAcousticsError when it answers but refuses every login."""
+    return read_lacoustics_device(ip, device_logins, log, standard, timeout)[0]
+
+
+def _ls10(ip, data, log):
+    from . import lacoustics
     switch = lacoustics.ls10_switch(ip, data, link_meters)
     log("  Switch %s (%s): read as an %s over its HTTP API, %d ports" % (
         switch["name"], ip, lacoustics.model(data), len(switch["ports"])))
@@ -244,11 +256,15 @@ def _read_lacoustics(raw, device_logins, log, standard=()):
         if ip in done or not str(mac or "").lower().startswith(lacoustics.OUI):
             continue
         try:
-            switch = read_lacoustics_switch(ip, device_logins, log, standard, timeout=1.0)
+            switch, amp = read_lacoustics_device(ip, device_logins, log, standard,
+                                                 timeout=1.0)
         except lacoustics.LAcousticsError as err:
             if err.status in (401, 403):
-                raw.setdefault("switch_errors", {})[ip] = "HTTP API: %s" % err
+                raw.setdefault("lacoustics_errors", {})[ip] = str(err)
             continue
+        if amp is not None:  # an amplifier or P1: its reading (health, outputs, streams…)
+            raw.setdefault("lacoustics", {})[ip] = amp
+            log("  %s (%s): read over its HTTP API" % (amp["name"] or amp["model"], ip))
         if switch is not None:
             raw.setdefault("switches", []).append(switch)
             raw.setdefault("switch_errors", {}).pop(ip, None)
@@ -2066,6 +2082,23 @@ def build(raw):
         "clock": {"leaders": leaders, "error": clock.get("error"), "gptp": gptp},
         "issues": issues,
     }
+    # L-Acoustics amplifiers and P1s read over their HTTP API (lacoustics.py): the reading on
+    # its device (by address, MAC or AVB entity ID), and its problems.
+    from . import lacoustics
+    for ip, reading in (raw.get("lacoustics") or {}).items():
+        entity = str(reading.get("entity_id") or "").lower().replace("0x", "")
+        d = by_ip.get(ip) or by_mac.get(reading.get("mac") or "") or next(
+            (x for x in devices if entity and str((x.get("avb") or {}).get("entity_id") or "")
+             .lower() == entity), None)
+        if d is None:
+            continue
+        d["lacoustics"] = reading
+        for severity, text in lacoustics.amp_problems(d["name"], reading):
+            _issue(issues, severity, text, device=d["id"])
+    for ip, error in (raw.get("lacoustics_errors") or {}).items():
+        d = by_ip.get(ip)
+        _issue(issues, "info", "%s: L-Acoustics HTTP API: %s" % (d["name"] if d else ip, error),
+               **({"device": d["id"]} if d else {}))
     # Powersoft amplifiers' health: temperatures, fans, mains, protection (unica.py).
     for d in devices:
         for severity, text in unica.problems(d["name"], (d.get("unica") or {}).get("health")):
