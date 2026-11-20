@@ -15,8 +15,6 @@ import struct
 import sys
 import time
 
-from . import pacing
-
 ECHO_REQUEST = 8
 ECHO_REPLY = 0
 
@@ -125,7 +123,6 @@ class Sweeper:
             for source, card in sources:
                 sock = self._socket(source, card)
                 used.add(sock)
-                pacing.pace()
                 try:
                     sock.sendto(packet, (ip, 0))
                 except OSError:
@@ -155,8 +152,7 @@ class Sweeper:
         """Without an ICMP socket: use the system's ping command, a few addresses at a time."""
         from . import engine
         with concurrent.futures.ThreadPoolExecutor(max_workers=16) as pool:
-            results = pool.map(lambda ip: (pacing.pace(), engine.ping(
-                ip, count=1, timeout=timeout + 1)[0])[1], ips)
+            results = pool.map(lambda ip: engine.ping(ip, count=1, timeout=timeout + 1)[0], ips)
             return {ip for ip, ok in zip(ips, results) if ok}
 
     def close(self):

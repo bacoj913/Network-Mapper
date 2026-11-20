@@ -22,8 +22,6 @@ import socket
 import struct
 import time
 
-from . import pacing
-
 PORT = 41161
 GROUP, GROUP_PORT = "239.254.50.123", 6111
 MAGIC = b"GS Ctrl\x00"
@@ -510,8 +508,6 @@ def _listener(ip):
 
 def _ask(sock, ip, port, opcode, want, password="", payload=b"", timeout=2.0):
     """Send one request and wait for the answer with opcode `want`: (flags, payload)."""
-    if opcode == GET_INFO:  # (the probe of every unrecognized Dante device: paced)
-        pacing.pace()
     sock.sendto(packet(opcode, payload, password), (ip, port))
     deadline = time.monotonic() + timeout
     while True:
