@@ -144,6 +144,19 @@ class HeardTest(unittest.TestCase):
                                                        "platform": "M4250"}, ["192.0.2.9"]))
 
 
+class RereadTest(unittest.TestCase):
+    def test_reread_after_scan(self):
+        """After a scan, the switches last heard over LLDP are read again."""
+        state = cli.State(engine.args_from({}))
+        raw = {"neighbors": {"en16": {"address": "192.0.2.53", "chassis_mac":
+                                      "00:1b:92:00:5a:10"}}}
+        state.raw, state.scanning = raw, False
+        seen = []
+        state.read_heard = lambda heard: seen.append(heard)
+        state._reread_heard(raw)
+        self.assertEqual(seen, [raw["neighbors"]])
+
+
 class MapTest(unittest.TestCase):
     def raw(self, two=False):
         raw = demo.raw()
@@ -178,6 +191,23 @@ class MapTest(unittest.TestCase):
         self.assertEqual(self.switch_of(model, a["entity_name"]), [("LS10-A", 3)])
         self.assertEqual(self.switch_of(model, b["entity_name"]), [("LS10-A", None)])
         self.assertFalse([d for d in model["devices"] if d["id"].startswith("avb-bridge-")])
+
+    def test_port_mac_is_the_amp(self):
+        """The LS10's LLDP names the amp by its built-in switch port's MAC (next to its own) and
+        its model only: that is the amp already on the map, on that port, with no second
+        "LA12X" device."""
+        raw, a, b = self.raw()
+        # (the demo's amps have consecutive MACs: these two are apart, as real amps are)
+        a["mac"], b["mac"] = "00:1b:92:00:40:10", "00:1b:92:00:60:20"
+        port_mac = "00:1b:92:00:40:12"  # (amp A's built-in switch port)
+        raw["switches"][0] = lacoustics.ls10_switch("192.0.2.53", ls10_data(
+            "LS10-A", "00:1b:92:00:5a:10", {3: (port_mac, "")}))
+        model = topology.build(raw)
+        self.assertEqual(self.switch_of(model, a["entity_name"]), [("LS10-A", 3)])
+        self.assertEqual(self.switch_of(model, b["entity_name"]), [("LS10-A", None)])
+        self.assertFalse([d for d in model["devices"] if d["name"] == "LA7.16"])
+        self.assertFalse([d for d in model["devices"] if d["id"] == "mac-" + port_mac.replace(
+            ":", "")])
 
     def test_two_ls10s(self):
         raw, a, b = self.raw(two=True)

@@ -230,3 +230,158 @@ def port_problems(sw):
         if (p.get("rstp") or {}).get("state") == "blocking":
             out.append(("info", "%s: blocked by RSTP (a loop or a redundant link)" % name))
     return out
+
+
+# --- amplified controllers (LA7.16, LA12X, LA4X, LA-i, LA4 / LA8) and the P1 ---------------
+
+OUTPUT_ERRORS = {"over_temp": "over temperature", "high_temp": "high temperature",
+                 "short_circuit": "short circuit", "dc_event": "DC on the output",
+                 "power": "power fault", "pwm": "PWM fault", "channel_error": "channel error",
+                 "15v_no": "15 V missing", "hf": "HF fault", "init": "start-up fault"}
+STREAM_ERRORS = {"TIMEOUT": "no data (timeout)", "CONNECTION": "connection fault",
+                 "RESERVATION": "bandwidth reservation fault", "DATA": "bad data"}
+HOT_STATES = ("high", "over")
+
+
+def _peak(value):
+    return round(float(value), 1) if isinstance(value, (int, float)) else None
+
+
+def _stream(side):
+    side = side or {}
+    status = side.get("status") or {}
+    return {"state": side.get("state"), "locked": side.get("locked"),
+            "error": (status.get("error") or side.get("error") or "NONE")}
+
+
+def amp_reading(ip, data):
+    """An amplified controller's (or P1's) data model as a reading: identity, health,
+    outputs (state, faults, clip, limit, temperature, and their settings), clock, streams,
+    inputs, preset and layout, its built-in ports, and the meters."""
+    info = data.get("info") or {}
+    monitor = data.get("monitor") or {}
+    power = data.get("power") or {}
+    dsp = (data.get("control") or {}).get("dsp") or {}
+    control = dict(_items(dsp.get("output")))
+    levels = (data.get("level") or {}).get("dsp") or {}
+    outputs = []
+    for index, o in _items(monitor.get("output")):
+        errors = o.get("errors") or {}
+        c = control.get(index) or {}
+        outputs.append({
+            "index": index, "state": o.get("state"), "clip": o.get("clip"),
+            "limit": o.get("limit"), "temperature_state": o.get("temperature_state"),
+            "errors": [OUTPUT_ERRORS.get(k, k) for k, v in sorted(errors.items()) if v is True],
+            "mute": c.get("mute"), "gain": c.get("gain"), "delay": c.get("delay"),
+            "volume": c.get("volume"), "invert": c.get("invert")})
+    for index, c in sorted(control.items()):  # (a P1: settings with no monitored output)
+        if not any(o["index"] == index for o in outputs):
+            outputs.append({"index": index, "mute": c.get("mute"), "gain": c.get("gain"),
+                            "delay": c.get("delay"), "volume": c.get("volume"),
+                            "invert": c.get("invert"), "errors": []})
+    avb = (data.get("avb") or {}).get("input") or {}
+    streams = [{"index": i, "status": s.get("status"),
+                "primary": _stream(s.get("primary")), "secondary": _stream(s.get("secondary"))}
+               for i, s in _items(avb.get("audio_stream"))]
+    clock_stream = avb.get("clock_stream") or {}
+    source = (data.get("clock") or {}).get("source") or {}
+    ptp = data.get("ptp") or {}
+    switch = ls10_switch(ip, dict(data, monitor={}, power={}), None) if \
+        (data.get("bridge") or {}).get("port") else {"ports": {}, "lldp": []}
+    return {
+        "system": "lacoustics", "ip": ip, "model": model(data),
+        "name": str(info.get("unit_name") or "").strip(),
+        "firmware": info.get("firmware_version") or "", "serial": info.get("serial") or "",
+        "mac": _mac(info.get("mac")), "entity_id": info.get("avdecc_entity_id") or "",
+        "state": monitor.get("state"), "error": monitor.get("error"),
+        "temperature": monitor.get("temperature"), "humidity": monitor.get("humidity"),
+        "fuse_protect": monitor.get("fuse_protect"),
+        "standby": power.get("standby"),
+        "power": {k: v for k, v in (power.get("status") or {}).items() if isinstance(v, bool)},
+        "outputs": outputs,
+        "clock": {"type": source.get("type"), "status": source.get("status"),
+                  "locked": source.get("locked"),
+                  "grandmaster": {k: (ptp.get(k) or {}).get("gm_id")
+                                  for k in ("primary", "secondary") if ptp.get(k)}},
+        "redundancy": (((data.get("network") or {}).get("redundancy") or {}).get("active")),
+        "streams": streams,
+        "clock_stream": {"status": clock_stream.get("status"),
+                         "primary": _stream(clock_stream.get("primary")),
+                         "secondary": _stream(clock_stream.get("secondary"))}
+        if clock_stream else {},
+        "aes": [{"index": i, "lock": a.get("lock"),
+                 "report": (a.get("status") or {}).get("report")}
+                for i, a in _items((data.get("aes") or {}).get("input"))],
+        "fallback": [i for i, f in _items(((((data.get("input") or {}).get("fallback") or {})
+                                            .get("network") or {}).get("channel")))
+                     if f.get("active")],
+        "preset": ((data.get("configuration") or {}).get("active") or {}).get("index"),
+        "layout": ((data.get("layout") or {}).get("active") or {}).get("name"),
+        "ports": switch["ports"], "lldp": switch["lldp"],
+        "meters": {"inputs": [_peak(x.get("peak")) for _, x in _items(levels.get("input"))],
+                   "outputs": [_peak(x.get("peak")) for _, x in _items(levels.get("output"))]},
+    }
+
+
+def amp_problems(name, r):
+    """[(severity, text)] about one amplifier's reading."""
+    out = []
+    state = str(r.get("state") or "")
+    if state.upper() == "ERROR" or r.get("error") not in (None, "", "ok"):
+        out.append(("error", "%s: in error (%s)" % (name, r.get("error") or state.lower())))
+    elif state.upper() == "SHUTDOWN":
+        out.append(("error", "%s: shut down" % name))
+    if r.get("fuse_protect") == "limiting":
+        out.append(("warning", "%s: fuse protection limiting (mains current)" % name))
+    if r.get("power", {}).get("smps") is False:
+        out.append(("error", "%s: power supply fault" % name))
+    for o in r.get("outputs") or []:
+        where = "%s output %d" % (name, o["index"])
+        if o.get("errors"):
+            out.append(("error", "%s: %s" % (where, ", ".join(o["errors"]))))
+        elif o.get("state") in ("protected", "retry"):
+            out.append(("error", "%s: %s" % (where, o["state"])))
+        if o.get("temperature_state") in HOT_STATES:
+            out.append(("warning" if o["temperature_state"] == "high" else "error",
+                        "%s: temperature %s" % (where, o["temperature_state"])))
+    clock = r.get("clock") or {}
+    if clock.get("status") in ("fault", "freewheel", "holdover", "stopped"):
+        out.append(("error" if clock["status"] == "fault" else "warning",
+                    "%s: media clock %s" % (name, clock["status"])))
+    for s in r.get("streams") or []:
+        for side in ("primary", "secondary"):
+            if side == "secondary" and r.get("redundancy") is False:
+                continue
+            err = (s.get(side) or {}).get("error")
+            if err and err != "NONE":
+                out.append(("warning", "%s: stream input %d %s: %s" % (
+                    name, s["index"], side, STREAM_ERRORS.get(err, err.lower()))))
+    for a in r.get("aes") or []:
+        if a.get("report") in ("ERROR", "WARNING"):
+            out.append(("warning", "%s: AES input %d %s" % (
+                name, a["index"], "not locked" if a.get("lock") is False else
+                a["report"].lower())))
+    if r.get("fallback"):
+        out.append(("warning", "%s: fallback input in use on channel %s" % (
+            name, ", ".join(map(str, r["fallback"])))))
+    return out
+
+
+def amp_changes(name, old, new):
+    """[(severity, text)] for the Log between two readings: problems that start or clear,
+    standby, the preset loaded, an output muted or unmuted."""
+    out = []
+    before, now = set(amp_problems(name, old or {})), set(amp_problems(name, new or {}))
+    out += sorted(now - before)
+    out += [("info", "%s cleared" % text) for _, text in sorted(before - now)]
+    if (old or {}).get("standby") is not None and old.get("standby") != new.get("standby"):
+        out.append(("info", "%s: %s" % (name, "in standby" if new.get("standby") else "on")))
+    if (old or {}).get("preset") not in (None, new.get("preset")):
+        out.append(("info", "%s: preset %s loaded" % (name, new.get("preset"))))
+    mutes = {o["index"]: o.get("mute") for o in (old or {}).get("outputs") or []}
+    for o in new.get("outputs") or []:
+        was = mutes.get(o["index"])
+        if was is not None and o.get("mute") is not None and was != o["mute"]:
+            out.append(("info", "%s: output %d %s" % (
+                name, o["index"], "muted" if o["mute"] else "unmuted")))
+    return out

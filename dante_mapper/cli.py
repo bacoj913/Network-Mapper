@@ -458,6 +458,16 @@ class State:
         self.cli_errors = errors
         return False
 
+    def _reread_heard(self, raw):
+        """After a scan: read the switches last heard over LLDP again (an LS10 over its HTTP
+        API, else SNMP), once the scan has finished."""
+        for _ in range(50):
+            if not self.scanning:
+                break
+            time.sleep(0.2)
+        if raw is self.raw:
+            self.read_heard(raw.get("neighbors") or {})
+
     def _heard_lacoustics(self, raw, heard, addresses, read=None):
         """An L-Acoustics switch heard over LLDP (an LS10: no SNMP): read over its HTTP API.
         True if read. `read`: for tests."""
@@ -473,6 +483,7 @@ class State:
             try:
                 switch = read(ip)
             except lacoustics.LAcousticsError as err:
+                self.say("  Switch %s: HTTP API: %s" % (ip, err))
                 if err.status in (401, 403):
                     raw.setdefault("switch_errors", {})[ip] = "HTTP API: %s" % err
                     return True
@@ -877,6 +888,11 @@ class State:
             self.switch_reads = [(s["ip"], self._switch_credential(s))
                                  for s in raw.get("switches", [])
                                  if s.get("ip") and s.get("read_by") != "cli"]
+            # The switches this computer last heard over LLDP: kept (they announce every 30 s)
+            # and read again below, as on the first scan.
+            if self.raw and self.raw.get("neighbors") and not raw.get("neighbors") and \
+                    not self.args.demo:
+                raw["neighbors"] = self.raw["neighbors"]
             self.raw, self.tried, self.routed = raw, set(), []
             self.heard_tried = set()  # switches heard over LLDP and tried over SNMP
             self.refreshed, self.round_from = {}, {}
@@ -895,6 +911,9 @@ class State:
                                  daemon=True).start()
                 threading.Thread(target=self._quietly, args=(self.check_paths,),
                                  daemon=True).start()
+                if raw.get("neighbors") and not getattr(self.args, "no_find_switches", False):
+                    threading.Thread(target=self._quietly, args=(self._reread_heard, raw),
+                                     daemon=True).start()
         finally:
             self.scanning = False
 

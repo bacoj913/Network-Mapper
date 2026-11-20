@@ -1758,6 +1758,20 @@ def build(raw):
         """The switch without a MAC table that `sw`'s `port` leads to, or None."""
         return blind.get(uplinks[sw["id"]].get(port))
 
+    # A neighbor in a switch's LLDP table that is a device already on the map, announced with
+    # another of its MACs (an L-Acoustics amp's built-in switch port, next to its own MAC):
+    # that MAC is the device's, by the address it announced or by its MAC block.
+    for sw in switches:
+        for n in sw["_raw"]["lldp"]:
+            mac = normalize_mac(n.get("chassis") or "")
+            if not mac or mac in by_mac or find_switch(n):
+                continue
+            owner = next((by_ip[a] for a in n.get("addresses") or [] if a in by_ip), None) or \
+                _nearest_mac_owner(mac, devices)
+            if owner is not None and owner["kind"] != "self":
+                owner["macs"].append(mac)
+                by_mac[mac] = owner
+
     # What the switches' LLDP tables say of neighbors the map does not know yet (a device on
     # a VLAN this computer has no address on: its name and management address, by its MAC).
     lldp_of = {}
@@ -2220,6 +2234,24 @@ def _vlan_by_subnet(devices, switches):
                 nums = [(p.get("name") or str(i)).replace("Port ", "") for i, p in sorted(up)]
                 a["port"] = "Port %s or %s" % (", ".join(nums[:-1]), nums[-1])
                 a["port_candidates"] = [i for i, _ in sorted(up)]
+
+
+def _nearest_mac_owner(mac, devices):
+    """The device with a MAC in the same block as `mac` (same_switch_mac) and nearest to it;
+    None when there is none, or two are as near (amps with consecutive MACs: not known)."""
+    found = []
+    for d in devices:
+        if d["kind"] in ("self", "group", "network"):
+            continue
+        for own in d.get("macs") or []:
+            own = str(own).lower()
+            if own != mac and same_switch_mac(mac, [own]):
+                found.append((abs(int(own[-2:], 16) - int(mac[-2:], 16)), d["id"], d))
+    found.sort(key=lambda x: x[:2])
+    if not found or (len(found) > 1 and found[0][0] == found[1][0] and
+                     found[0][1] != found[1][1]):
+        return None
+    return found[0][2]
 
 
 def _own_clock(mac, device_macs):
