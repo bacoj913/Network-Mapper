@@ -268,19 +268,21 @@ def _lacoustics_candidates(raw):
     return list(dict.fromkeys(found))
 
 
-def _read_lacoustics(raw, device_logins, log, standard=(), read=None):
+def _read_lacoustics(raw, device_logins, log, standard=(), read=None, known=()):
     """L-Acoustics LS10 switches (no SNMP) and amplifiers: each candidate address
     (_lacoustics_candidates) not already read, asked over the HTTP API; an LS10 is read as a
     switch, and its LLDP table gives more addresses (the next LS10s and amplifiers). A device
     that does not answer is noted in the scan log; a refused login is listed in Errors.
-    `read`: for tests."""
+    `known`: addresses read in earlier scans (asked too: a scan from another address of this
+    computer finds them in no table). `read`: for tests."""
     from . import lacoustics
     read = read or (lambda ip: read_lacoustics_device(ip, device_logins, log, standard,
                                                       timeout=1.0))
     tried = {s.get("ip") for s in raw.get("switches") or []} | \
         set(raw.get("lacoustics") or {})
     for _ in range(64):  # (each pass: the addresses the last pass's LS10s added)
-        todo = [ip for ip in _lacoustics_candidates(raw) if ip not in tried]
+        todo = [ip for ip in _lacoustics_candidates(raw) + list(known or ())
+                if ip not in tried]
         if not todo:
             break
         for ip in todo:
@@ -438,7 +440,8 @@ def scan(interface_ip=None, switches=(), duration=4.0, unica_user="powersoft",
          unica_password="powersoft", read_unica_state=True, find_avb=True, sweep=True,
          log=print, secondary=None, cable_test="off", write_community="private",
          device_logins=(), find_switches=True, read_community="public", link_delay=False,
-         snmp_v3=None, prune=False, switch_cli=None, progress=None, powersoft_standard=()):
+         snmp_v3=None, prune=False, switch_cli=None, progress=None, powersoft_standard=(),
+         lacoustics_known=()):
     """Discover everything and return the raw results for build(). `progress(raw)`: called
     with the results so far as devices answer (at most twice a second), so that each device
     is shown as soon as it is found, as Dante Controller does. `device_logins`: logins for
@@ -684,7 +687,7 @@ def scan(interface_ip=None, switches=(), duration=4.0, unica_user="powersoft",
     _routed_dante(raw, away, log)
     if find_switches:
         _read_gigacores(raw, mdns_hosts, device_logins, switch_cli, log)
-        _read_lacoustics(raw, device_logins, log)
+        _read_lacoustics(raw, device_logins, log, known=lacoustics_known)
     if prune:
         # Present: whatever answered something itself in this scan (and this computer). The
         # others are pinged, each from its card: an address known only from this computer's
@@ -2038,16 +2041,17 @@ def build(raw):
             for (key, sw) in list(clock_switch.items()):
                 if any(a["switch"] == sw for a in behind):
                     clock_switch.pop(key)
-    # The neighbor heard on that port (an LS10, by its management MAC) is the first AVB
-    # switch on every clock path through the port: that AVB switch is this device.
+    # The neighbor heard on that port (an LS10, by its management MAC) is the AVB switch on
+    # the clock paths through the port, when they hold only one.
     alias = {}  # clock MAC -> the neighbor device that is that switch
-    firsts = {}  # (switch id, port) -> {first AVB switch on the clock paths through it}
+    # (Only when the clock paths through the port hold one AVB switch in all: a path starts
+    # at the grandmaster, not at the switch on the port, so with more it is not known which.)
+    firsts = {}  # (switch id, port) -> {every AVB switch on the clock paths through it}
     for device, bridges in paths:
-        first = next((b for b in bridges if not (
-            _clock_mac(b) in managed_macs or same_switch_mac(_clock_mac(b), managed_macs))),
-            None)
+        found = {b for b in bridges if not (
+            _clock_mac(b) in managed_macs or same_switch_mac(_clock_mac(b), managed_macs))}
         for a in uplinks.get(device["id"]) or []:
-            firsts.setdefault((a["switch"], str(a["if"])), set()).add(first)
+            firsts.setdefault((a["switch"], str(a["if"])), set()).update(found)
     for (sw_id, port), seen in firsts.items():
         raw_sw = (by_switch_id.get(sw_id) or {}).get("_raw") or {}
         heard = [n for n in raw_sw.get("lldp") or [] if str(n.get("local_if")) == port]

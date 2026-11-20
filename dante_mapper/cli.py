@@ -468,6 +468,20 @@ class State:
         if raw is self.raw:
             self.read_heard(raw.get("neighbors") or {})
 
+    def _lacoustics_known(self):
+        """The L-Acoustics addresses of the last map (LS10s read over their HTTP API, amps and
+        P1s read or not), kept for the next scans: asked again even when this computer's
+        address changed and they are in no table."""
+        known = getattr(self, "lacoustics_seen", None) or set()
+        model = self.model or {}
+        known |= {s["ip"] for s in model.get("switches") or []
+                  if s.get("read_over") == "HTTP API" and s.get("ip")}
+        known |= {ip for d in model.get("devices") or []
+                  if d.get("lacoustics") or d.get("lacoustics_unread")
+                  for ip in d.get("ips") or []}
+        self.lacoustics_seen = known
+        return sorted(known)
+
     def _heard_lacoustics(self, raw, heard, addresses, read=None):
         """An L-Acoustics switch heard over LLDP (an LS10: no SNMP): read over its HTTP API.
         True if read. `read`: for tests."""
@@ -907,7 +921,8 @@ class State:
                     snmp_v3=getattr(self.args, "snmp_v3", None) or {},
                     prune=bool(getattr(self.args, "prune_missing", False)),
                     switch_cli=getattr(self.args, "switch_cli", None),
-                    progress=self._partial, powersoft_standard=self._standard("powersoft"))
+                    progress=self._partial, powersoft_standard=self._standard("powersoft"),
+                    lacoustics_known=self._lacoustics_known())
             if getattr(self.args, "no_comms", False):  # (a demo's intercom readings too)
                 raw.pop("comms", None)
                 raw.pop("sap", None)

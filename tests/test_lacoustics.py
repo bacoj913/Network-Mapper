@@ -247,17 +247,25 @@ class MapTest(unittest.TestCase):
         """Two AVB switches found on the read switch's port 1 (one behind the other): the read
         switch is the top of the map, not the AVB switch with the most links."""
         from dante_mapper import layout
-        raw, a, b = self.raw(two=True)
-        a["as_path"], b["as_path"] = a["as_path"][1:], b["as_path"][1:]
+        raw, a, b = self.raw()
+        a["as_path"], b["as_path"] = ["001b92fffe00abc0"], ["001b92fffe00abc0",
+                                                            "001b92fffe00bcd0"]
         raw["switches"] = [{
             "ip": "192.0.2.100", "name": "SW-CORE", "descr": "Managed switch",
             "mac": "28:94:01:00:00:2e",
             "ports": {i: {"name": "0/%d" % i, "speed": 1000, "up": True, "in_errors": 0}
                       for i in range(1, 9)},
-            "fdb": {a["mac"]: 1, b["mac"]: 1},
+            "fdb": {a["mac"]: 1, b["mac"]: 1, "00:1b:92:00:5a:10": 1},
             "lldp": [{"local_if": 1, "chassis": "00:1b:92:00:5a:10", "port": "1",
                       "sys_name": "LS10", "addresses": ["192.0.2.53"]}]}]
-        lay = layout.build(topology.build(raw))
+        model = topology.build(raw)
+        # (two AVB switches on the port's clock paths: which one the LS10 heard on the port
+        # is, is not known; it is not taken to be either)
+        ls10 = next(d for d in model["devices"] if d["name"] == "LS10")
+        self.assertNotEqual(ls10.get("gear_role"), "Switch")
+        self.assertEqual(len([d for d in model["devices"]
+                              if d["id"].startswith("avb-bridge-")]), 2)
+        lay = layout.build(model)
         core = next(h for h in lay.hubs if h.data["name"] == "SW-CORE")
         found = [h for h in lay.hubs if h.data["name"].startswith(("AVB switch", "LS10"))]
         self.assertTrue(found)
@@ -310,6 +318,28 @@ class ScanTest(unittest.TestCase):
         self.assertIn("192.0.2.101", raw["lacoustics"])
         self.assertTrue(any("192.0.2.54" in line and "no answer" in line for line in said))
         self.assertNotIn("192.0.2.54", raw.get("lacoustics_errors") or {})
+
+    def test_known_addresses(self):
+        """An address read in an earlier scan is asked again, though in no table now; the
+        scanner keeps the last map's L-Acoustics addresses."""
+        asked = []
+
+        def read(ip):
+            asked.append(ip)
+            raise lacoustics.LAcousticsError("no answer")
+        topology._read_lacoustics({"arp": {}}, [], lambda _: None, read=read,
+                                  known=["192.0.2.70"])
+        self.assertEqual(asked, ["192.0.2.70"])
+        scanner = cli.State.__new__(cli.State)
+        scanner.model = {"switches": [{"ip": "192.0.2.53", "read_over": "HTTP API"},
+                                      {"ip": "192.0.2.100", "read_over": "SNMP"}],
+                         "devices": [{"ips": ["192.0.2.101"], "lacoustics": {"model": "LA12X"}},
+                                     {"ips": ["192.0.2.102"], "lacoustics_unread": "no answer"},
+                                     {"ips": ["192.0.2.9"]}]}
+        self.assertEqual(scanner._lacoustics_known(),
+                         ["192.0.2.101", "192.0.2.102", "192.0.2.53"])
+        scanner.model = {}
+        self.assertIn("192.0.2.53", scanner._lacoustics_known())  # (kept)
 
 
 def amp_data(mute=False, clip=False, smps=True):
