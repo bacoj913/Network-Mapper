@@ -1181,8 +1181,11 @@ def build(raw):
             "as_path": e.get("as_path") or [],
         }
         protocol = "Milan" if e.get("milan") else "AVB"
+        side = {0: "primary", 1: "secondary"}.get(e.get("interface_index"))
         seen = by_entity.get(e["entity_id"])
         if seen:
+            if mac and side:
+                seen.setdefault("mac_networks", {})[mac] = side
             # The same entity on another network interface: a Milan device's second
             # (redundant) interface. One device, with both MACs.
             seen["avb"].setdefault("interfaces", []).append(
@@ -1220,6 +1223,8 @@ def build(raw):
             devices.append(device)
             index(device)
         device["avb_rx"] = e.get("rx_streams", [])
+        if mac and side:
+            device.setdefault("mac_networks", {})[mac] = side
         by_entity[e["entity_id"]] = device
     for err in raw.get("avb", {}).get("errors", []):
         _issue(issues, "info", "Milan / AVB devices not searched: %s" % err)
@@ -1782,11 +1787,16 @@ def build(raw):
             mac = normalize_mac(n.get("chassis") or "")
             if not mac or mac in by_mac or find_switch(n):
                 continue
-            owner = next((by_ip[a] for a in n.get("addresses") or [] if a in by_ip), None) or \
-                _nearest_mac_owner(mac, devices)
+            owner = next((by_ip[a] for a in n.get("addresses") or [] if a in by_ip), None)
+            near = None
+            if owner is None:
+                owner, near = _nearest_mac_owner(mac, devices)
             if owner is not None and owner["kind"] != "self":
                 owner["macs"].append(mac)
                 by_mac[mac] = owner
+                side = (owner.get("mac_networks") or {}).get(near)
+                if side:  # (next to its secondary interface's MAC: on the secondary)
+                    owner["mac_networks"][mac] = side
 
     # What the switches' LLDP tables say of neighbors the map does not know yet (a device on
     # a VLAN this computer has no address on: its name and management address, by its MAC).
@@ -1859,7 +1869,8 @@ def build(raw):
                 "port": info.get("name") or (str(port) if port is not None else "Port unknown"),
                 "speed": info.get("speed"), "up": info.get("up"),
                 "in_errors": info.get("in_errors"), "mac": mac,
-                "network": nets.of(ip_of_mac.get(mac)) if mac else None,
+                "network": (nets.of(ip_of_mac.get(mac)) or
+                            (device.get("mac_networks") or {}).get(mac)) if mac else None,
             })
             if port is None and len(spot) > 3 and spot[3]:
                 device["attachments"][-1]["learned_vlan"] = spot[3]
@@ -1876,6 +1887,7 @@ def build(raw):
                        device=device["id"], counter={
                            "key": "%s:%s:in_errors" % (sw["id"], port),
                            "value": info["in_errors"]})
+    _attach_lacoustics(raw, devices, by_ip, by_mac)
     _networks(nets, switches, links, devices, issues)
     _check_switch_config(switches, links, uplinks, devices, issues)
     _dante_status(devices, raw, issues)
@@ -2085,16 +2097,10 @@ def build(raw):
     # L-Acoustics amplifiers and P1s read over their HTTP API (lacoustics.py): the reading on
     # its device (by address, MAC or AVB entity ID), and its problems.
     from . import lacoustics
-    for ip, reading in (raw.get("lacoustics") or {}).items():
-        entity = str(reading.get("entity_id") or "").lower().replace("0x", "")
-        d = by_ip.get(ip) or by_mac.get(reading.get("mac") or "") or next(
-            (x for x in devices if entity and str((x.get("avb") or {}).get("entity_id") or "")
-             .lower() == entity), None)
-        if d is None:
-            continue
-        d["lacoustics"] = reading
-        for severity, text in lacoustics.amp_problems(d["name"], reading):
-            _issue(issues, severity, text, device=d["id"])
+    for d in devices:
+        if d.get("lacoustics"):
+            for severity, text in lacoustics.amp_problems(d["name"], d["lacoustics"]):
+                _issue(issues, severity, text, device=d["id"])
     for ip, error in (raw.get("lacoustics_errors") or {}).items():
         d = by_ip.get(ip)
         _issue(issues, "info", "%s: L-Acoustics HTTP API: %s" % (d["name"] if d else ip, error),
@@ -2270,8 +2276,9 @@ def _vlan_by_subnet(devices, switches):
 
 
 def _nearest_mac_owner(mac, devices):
-    """The device with a MAC in the same block as `mac` (same_switch_mac) and nearest to it;
-    None when there is none, or two are as near (amps with consecutive MACs: not known)."""
+    """(the device with a MAC in the same block as `mac` (same_switch_mac) and nearest to it,
+    that MAC); (None, None) when there is none, or two are as near (amps with consecutive
+    MACs: not known)."""
     found = []
     for d in devices:
         if d["kind"] in ("self", "group", "network"):
@@ -2279,12 +2286,12 @@ def _nearest_mac_owner(mac, devices):
         for own in d.get("macs") or []:
             own = str(own).lower()
             if own != mac and same_switch_mac(mac, [own]):
-                found.append((abs(int(own[-2:], 16) - int(mac[-2:], 16)), d["id"], d))
+                found.append((abs(int(own[-2:], 16) - int(mac[-2:], 16)), d["id"], d, own))
     found.sort(key=lambda x: x[:2])
     if not found or (len(found) > 1 and found[0][0] == found[1][0] and
                      found[0][1] != found[1][1]):
-        return None
-    return found[0][2]
+        return None, None
+    return found[0][2], found[0][3]
 
 
 def _own_clock(mac, device_macs):
@@ -2719,12 +2726,73 @@ def native_vlan(port):
 AUDIO_KINDS = ("dante", "amplifier", "avb")
 
 
+def _attach_lacoustics(raw, devices, by_ip, by_mac):
+    """Each L-Acoustics amplifier's (or P1's) HTTP API reading on its device: by address, by
+    MAC, or by its AVB entity ID."""
+    for ip, reading in (raw.get("lacoustics") or {}).items():
+        entity = _gm(reading.get("entity_id"))
+        d = by_ip.get(ip) or by_mac.get(reading.get("mac") or "") or next(
+            (x for x in devices if entity and _gm((x.get("avb") or {}).get("entity_id")) ==
+             entity), None)
+        if d is not None:
+            d["lacoustics"] = reading
+
+
+def _gm(text):
+    """A gPTP clock identity as plain lower-case hex ("0x001B92FFFE000001" ->
+    "001b92fffe000001")."""
+    return str(text or "").lower().replace("0x", "").replace(":", "").replace("-", "")
+
+
+def _avb_switch_networks(switches, devices):
+    """{switch id: "primary" or "secondary"} for AVB switches whose network their address
+    cannot tell (an L-Acoustics show: primary and secondary LS10s on one management subnet),
+    from the amplifiers read over their HTTP API and their AVB interfaces:
+    1. the gPTP grandmaster the switch follows: the amplifiers' primary or secondary one;
+    2. the amplifiers' own ports (1 primary, 2 secondary) in their LLDP tables;
+    3. the devices on it by the interface whose MAC is on its port."""
+    votes = {}
+    primary_gm, secondary_gm = set(), set()
+    for d in devices:
+        gm = ((d.get("lacoustics") or {}).get("clock") or {}).get("grandmaster") or {}
+        if gm.get("primary"):
+            primary_gm.add(_gm(gm["primary"]))
+        if gm.get("secondary"):
+            secondary_gm.add(_gm(gm["secondary"]))
+    for sw in switches:
+        gm = _gm((sw.get("info") or {}).get("gptp_grandmaster"))
+        if gm and gm in secondary_gm - primary_gm:
+            votes.setdefault(sw["id"], []).extend(["secondary"] * 3)
+        elif gm and gm in primary_gm - secondary_gm:
+            votes.setdefault(sw["id"], []).extend(["primary"] * 3)
+    by_mac = {str(m).lower(): sw for sw in switches for m in [sw.get("mac")] if m}
+    by_ip = {sw["ip"]: sw for sw in switches if sw.get("ip")}
+    for d in devices:
+        for n in (d.get("lacoustics") or {}).get("lldp") or []:
+            side = {1: "primary", 2: "secondary"}.get(n.get("local_if"))
+            sw = next((by_ip[a] for a in n.get("addresses") or [] if a in by_ip), None) or \
+                by_mac.get(str(n.get("chassis") or "").lower())
+            if side and sw is not None:
+                votes.setdefault(sw["id"], []).append(side)
+        for a in d["attachments"]:
+            side = (d.get("mac_networks") or {}).get(a.get("mac"))
+            if side and a.get("switch"):
+                votes.setdefault(a["switch"], []).append(side)
+    out = {}
+    for sw_id, seen in votes.items():
+        top = max(set(seen), key=seen.count)
+        if seen.count(top) > len(seen) / 2:
+            out[sw_id] = top
+    return out
+
+
 def _networks(nets, switches, links, devices, issues):
     """Primary and secondary (redundant) networks: the network of each switch, port and device,
     and any problems with the redundancy."""
     by_id = {sw["id"]: sw for sw in switches}
+    hints = _avb_switch_networks(switches, devices)
     for sw in switches:
-        sw["network"] = nets.of(sw["ip"])
+        sw["network"] = hints.get(sw["id"]) or nets.of(sw["ip"])
     # A switch whose own address is inconclusive (a management VLAN): judged by the devices
     # connected to it.
     for sw in switches:

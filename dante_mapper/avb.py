@@ -172,6 +172,9 @@ def parse_adp(pdu):
         "identify_control_index": (struct.unpack(">H", pdu[52:54])[0]
                                    if caps & CAP_IDENTIFY_CONTROL_INDEX_VALID else None),
         "association_id": pdu[56:64].hex(),
+        # The interface the announcement came from: 0 the primary, 1 a Milan device's
+        # secondary (redundant) interface.
+        "interface_index": struct.unpack(">H", pdu[54:56])[0],
     }
     return entity
 

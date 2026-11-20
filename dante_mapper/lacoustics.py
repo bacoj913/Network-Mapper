@@ -304,6 +304,10 @@ def amp_reading(ip, data):
                   "grandmaster": {k: (ptp.get(k) or {}).get("gm_id")
                                   for k in ("primary", "secondary") if ptp.get(k)}},
         "redundancy": (((data.get("network") or {}).get("redundancy") or {}).get("active")),
+        # Its address on each network (L-Acoustics' defaults: 192.168.1.x and 192.168.2.x).
+        "addresses": {side: str(v.get("address") or "") for side, v in (
+            (((data.get("network") or {}).get("ip") or {}).get("active") or {}).items())
+            if isinstance(v, dict) and v.get("address") not in (None, "", "0.0.0.0")},
         "streams": streams,
         "clock_stream": {"status": clock_stream.get("status"),
                          "primary": _stream(clock_stream.get("primary")),

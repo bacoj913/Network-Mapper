@@ -14,7 +14,8 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from dante_mapper import cli, demo, engine, lacoustics, topology  # noqa: E402
 
 
-def ls10_data(name="LS10-A", mac="00:1B:92:00:5A:10", neighbors=None, mains=True):
+def ls10_data(name="LS10-A", mac="00:1B:92:00:5A:10", neighbors=None, mains=True,
+              gm="0x001B92FFFE000001"):
     """A made-up LS10 data model: port 3 up (an amp heard over LLDP), port 9 up with a gPTP
     error, the others down."""
     ports = []
@@ -35,7 +36,7 @@ def ls10_data(name="LS10-A", mac="00:1B:92:00:5A:10", neighbors=None, mains=True
                           "port_desc": "AVB 1"}
     return {"info": {"name": "LS10", "firmware_version": "2.17.0.8", "serial": "1700000001",
                      "mac": mac, "unit_name": name},
-            "bridge": {"port": ports, "error": False, "gptp": {"gm_id": "0x001B92FFFE000001"}},
+            "bridge": {"port": ports, "error": False, "gptp": {"gm_id": gm}},
             "lldp": {"port": lldp},
             "power": {"status": {"mains": mains, "inp24v": False, "out24v": True,
                                  "internal": True}},
@@ -298,6 +299,64 @@ class AmpTest(unittest.TestCase):
                                              lambda ip: new)
         self.assertEqual(changed, ["AMP-A"])
         self.assertIs(state.raw["lacoustics"]["192.0.2.70"], new)
+
+
+class NetworkTest(unittest.TestCase):
+    """Primary and secondary LS10s on one management subnet: told apart by the gPTP
+    grandmaster they follow (the amps' secondary one) and the amps' own ports."""
+
+    def raw(self):
+        raw = demo.raw()
+        raw["switches"] = []
+        raw["interfaces"] = [{"name": "en16", "ip": "192.0.2.10", "netmask": "255.255.255.0",
+                              "mac": "a4:83:e7:00:00:16"}]
+        amp = next(e for e in raw["avb"]["entities"] if e["entity_name"] == "LA12X-SIDEFILL")
+        amp["mac"] = "00:1b:92:00:40:10"
+        raw["switches"] = [
+            lacoustics.ls10_switch("192.0.2.53", ls10_data(
+                "LS10-PRI", "00:1b:92:00:5a:10", {3: ("00:1b:92:00:40:12", "")},
+                gm="0x001B92FFFE00AAAA")),
+            lacoustics.ls10_switch("192.0.2.52", ls10_data(
+                "LS10-SEC", "00:1b:92:00:6b:20", {3: ("00:1b:92:00:40:13", "")},
+                gm="0x001B92FFFE00BBBB"))]
+        data = amp_data()
+        data["info"]["mac"] = amp["mac"]
+        data["info"]["avdecc_entity_id"] = "0x" + amp["entity_id"]
+        data["ptp"] = {"primary": {"gm_id": "0x001B92FFFE00AAAA"},
+                       "secondary": {"gm_id": "0x001B92FFFE00BBBB"}}
+        raw["lacoustics"] = {"192.0.2.70": lacoustics.amp_reading("192.0.2.70", data)}
+        return raw, amp
+
+    def test_split_by_grandmaster(self):
+        raw, amp = self.raw()
+        model = topology.build(raw)
+        nets = {s["name"]: s["network"] for s in model["switches"]}
+        self.assertEqual(nets, {"LS10-PRI": "primary", "LS10-SEC": "secondary"})
+        d = next(x for x in model["devices"] if x["name"] == "LA12X-SIDEFILL")
+        sw = {s["id"]: s["name"] for s in model["switches"]}
+        self.assertEqual(sorted((sw[a["switch"]], a["network"]) for a in d["attachments"]),
+                         [("LS10-PRI", "primary"), ("LS10-SEC", "secondary")])
+
+    def test_split_by_amp_ports(self):
+        """No grandmaster known: the amp's port 2 neighbor is the secondary LS10."""
+        raw, amp = self.raw()
+        reading = raw["lacoustics"]["192.0.2.70"]
+        reading["clock"]["grandmaster"] = {}
+        reading["lldp"] = [{"local_if": 1, "chassis": "00:1b:92:00:5a:10", "addresses": []},
+                           {"local_if": 2, "chassis": "00:1b:92:00:6b:20", "addresses": []}]
+        for sw in raw["switches"]:
+            sw["info"]["gptp_grandmaster"] = ""
+        model = topology.build(raw)
+        nets = {s["name"]: s["network"] for s in model["switches"]}
+        self.assertEqual(nets, {"LS10-PRI": "primary", "LS10-SEC": "secondary"})
+
+    def test_adp_interface(self):
+        from dante_mapper import avb
+        import struct
+        pdu = bytearray(68)
+        pdu[0] = avb.SUBTYPE_ADP
+        pdu[54:56] = struct.pack(">H", 1)
+        self.assertEqual(avb.parse_adp(bytes(pdu))["interface_index"], 1)
 
 
 if __name__ == "__main__":
