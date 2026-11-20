@@ -2239,18 +2239,49 @@ def _lacoustics_sections(r, section):
     bad_state = state.upper() in ("ERROR", "SHUTDOWN") or failed
     clock = r.get("clock") or {}
     gm = clock.get("grandmaster") or {}
+    # Health first, as a Powersoft amplifier's: each sensor, its reading and its state.
+    health = []
+    if state:
+        health.append(["Device State", state.capitalize() + (
+            " (%s)" % r["error"] if failed else ""), ("Fault", "bad") if bad_state else "OK"])
+    if r.get("temperature") is not None:
+        health.append(["Temperature", "%s °C" % r["temperature"], "OK"])
+    if r.get("humidity") is not None:
+        health.append(["Humidity", "%s %%" % r["humidity"], "OK"])
+    if r.get("fuse_protect"):
+        health.append(["Fuse Protection", str(r["fuse_protect"]).capitalize(),
+                       ("Limiting", "warn") if r["fuse_protect"] == "limiting" else "OK"])
+    if (r.get("power") or {}).get("smps") is not None:
+        health.append(["Power Supply", "", "OK" if r["power"]["smps"] else ("Fault", "bad")])
+    if clock.get("status"):
+        status = str(clock["status"]).lower()
+        health.append(["Media Clock", " · ".join(
+            x for x in (str(clock.get("type") or "").upper(), status.capitalize()) if x),
+            "OK" if clock.get("locked") or status == "locked" else
+            (status.capitalize(), "bad" if status == "fault" else "warn")])
+    hot_ = {"high": ("High", "warn"), "over": ("Over temperature", "bad")}
+    for o in r.get("outputs") or []:
+        faults = list(o.get("errors") or [])
+        if o.get("state") in ("protected", "retry"):
+            faults.append(str(o["state"]))
+        reading = str(o.get("temperature_state") or "").capitalize()
+        if faults:
+            mark = (", ".join(faults).capitalize(), "bad")
+        elif o.get("clip"):
+            mark = ("Clip", "bad")
+        elif o.get("temperature_state") in hot_:
+            mark = hot_[o["temperature_state"]]
+        elif o.get("limit"):
+            mark = ("Limit", "warn")
+        else:
+            mark = "OK"
+        health.append(["Output %d" % o["index"], reading, mark])
+    section("Health", "State, temperature, power supply, clock and each output, as the "
+            "amplifier reports them", ["Sensor", "Reading", "State"], health)
     rows = [
         ("Model", r.get("model")), ("Name", r.get("name")),
         ("Firmware", r.get("firmware")), ("Serial Number", r.get("serial")),
-        ("State", (state.capitalize() + (" (%s)" % r["error"] if failed else ""),
-                   "bad" if bad_state else None) if state else ""),
-        ("Temperature", "%s °C" % r["temperature"] if r.get("temperature") is not None
-         else ""),
-        ("Fuse Protection", ("Limiting", "warn") if r.get("fuse_protect") == "limiting"
-         else "OK" if r.get("fuse_protect") else ""),
         ("Standby", _on_off(r.get("standby"))),
-        ("Power Supply", "" if (r.get("power") or {}).get("smps") is None else
-         "OK" if r["power"]["smps"] else ("Fault", "bad")),
         ("Clock Source", " · ".join(
             x for x in (str(clock.get("type") or "").upper(),
                         str(clock.get("status") or "").capitalize()) if x)),

@@ -63,14 +63,22 @@ class ParseTest(unittest.TestCase):
         self.assertEqual(sensors["Device State"]["text"], "Ready")
 
     def test_problems(self):
-        sw = lacoustics.ls10_switch("192.0.2.53", ls10_data(mains=False))
+        # (port 9: an amp heard over LLDP, gPTP not running: a problem)
+        sw = lacoustics.ls10_switch("192.0.2.53", ls10_data(mains=False, neighbors={
+            9: ("00:1b:92:00:10:09", "192.0.2.69")}))
         out = lacoustics.port_problems(sw)
         self.assertIn(("error", "LS10-A Port 9: port error (gPTP peer delay too long: cable "
                                 "too long, or a non-AVB switch between)"), out)
-        self.assertTrue(any("gPTP not running" in t for _, t in out))
+        self.assertTrue(any("Port 9: gPTP not running" in t for _, t in out))
         issues = []
         topology._check_health(dict(sw, id="ls10"), issues)
         self.assertTrue(any("Mains Power: Off" in i["text"] for i in issues))
+
+    def test_no_gptp_toward_a_computer(self):
+        """Port 9 up without gPTP and no AVB device heard on it (this computer, a switch that
+        is not AVB): not a problem."""
+        sw = lacoustics.ls10_switch("192.0.2.53", ls10_data())
+        self.assertFalse([t for _, t in lacoustics.port_problems(sw) if "gPTP not" in t])
 
 
 class _Handler(http.server.BaseHTTPRequestHandler):
@@ -160,6 +168,11 @@ class ControlTest(unittest.TestCase):
         sections = switches.device_sections(d)
         names = [x["name"] for x in sections]
         self.assertLess(names.index("Controls"), names.index("Amplifier"))
+        self.assertLess(names.index("Controls"), names.index("Health"))
+        self.assertLess(names.index("Health"), names.index("Amplifier"))
+        health = [[c[0] for c in row] for row in sections[names.index("Health")]["rows"]]
+        self.assertIn("Temperature", [row[0] for row in health])
+        self.assertIn("Output 1", [row[0] for row in health])
         page = sections[names.index("Controls")]["view"](None)
         self.assertIsInstance(page, LAcousticsPage)
         self.assertIn("Output 1 Gain", page.controls)

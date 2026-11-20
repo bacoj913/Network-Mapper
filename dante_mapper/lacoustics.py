@@ -228,7 +228,10 @@ def ls10_switch(ip, data, link_meters=None):
 
 def port_problems(sw):
     """[(severity, text)] for an LS10's ports: an error or warning the switch reports, gPTP
-    not running on a port that is up, RSTP blocking."""
+    not running on a port where it hears an L-Acoustics device over LLDP (an AVB device: a
+    computer, or a switch that is not AVB, runs no gPTP), RSTP blocking."""
+    avb_ports = {str(n.get("local_if")) for n in sw.get("lldp") or []
+                 if str(n.get("chassis") or "").lower().startswith(OUI)}
     out = []
     for key, p in sorted(sw.get("ports", {}).items(), key=lambda x: int(x[0])):
         if not p.get("up"):
@@ -246,7 +249,7 @@ def port_problems(sw):
             out.append(("warning", "%s: %s" % (name, {
                 "speed": "link slower than 1 Gb/s", "duplex": "half duplex"}.get(
                 status["warning"], status["warning"]))))
-        if (p.get("gptp") or {}).get("capable") is False:
+        if (p.get("gptp") or {}).get("capable") is False and str(key) in avb_ports:
             out.append(("warning", "%s: gPTP not running on this port (asCapable false): "
                                    "AVB streams cannot pass" % name))
         if (p.get("rstp") or {}).get("state") == "blocking":
