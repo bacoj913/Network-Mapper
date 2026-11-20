@@ -5,8 +5,9 @@ a terminal's scrollback."""
 import time
 
 from PySide6.QtGui import QFontDatabase, QGuiApplication
-from PySide6.QtWidgets import (QDialog, QHBoxLayout, QPlainTextEdit, QPushButton,
-                               QVBoxLayout)
+from PySide6.QtWidgets import QDialog
+
+from .uiload import load_ui
 
 
 class ToolsWindow(QDialog):
@@ -15,29 +16,12 @@ class ToolsWindow(QDialog):
     def __init__(self, parent=None):
         """An empty window; add() appends each tool's results."""
         super().__init__(parent)
-        self.setWindowTitle("Network Tools")
-        self.resize(620, 380)
-        self.text = QPlainTextEdit()
-        self.text.setReadOnly(True)
+        load_ui(self, "toolswindow")  # (ui/toolswindow.ui: edit it in Qt Designer)
         self.text.setFont(QFontDatabase.systemFont(QFontDatabase.FixedFont))
-        self.text.setPlaceholderText("Ping, Traceroute, Look Up Name and Trace Path results. "
-                                     "Choose a tool from Network Tools, or right-click a "
-                                     "device.")
-        copy = QPushButton("Copy")
-        copy.clicked.connect(lambda: QGuiApplication.clipboard().setText(
+        self.copy_button.clicked.connect(lambda: QGuiApplication.clipboard().setText(
             self.text.toPlainText()))
-        clear = QPushButton("Clear")
-        clear.clicked.connect(self.text.clear)
-        close = QPushButton("Close")
-        close.clicked.connect(self.close)
-        buttons = QHBoxLayout()
-        buttons.addWidget(copy)
-        buttons.addWidget(clear)
-        buttons.addStretch(1)
-        buttons.addWidget(close)
-        box = QVBoxLayout(self)
-        box.addWidget(self.text, 1)
-        box.addLayout(buttons)
+        self.clear_button.clicked.connect(self.text.clear)
+        self.close_button.clicked.connect(self.close)
 
     def add(self, title, lines):
         """Append a tool's result: its title line (with the time), then its lines."""

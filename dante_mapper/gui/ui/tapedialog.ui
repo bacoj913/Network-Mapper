@@ -1,0 +1,119 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ui version="4.0">
+ <class>TapeDialog</class>
+ <widget class="QDialog" name="TapeDialog">
+  <property name="windowTitle">
+   <string>Set Cable Tape</string>
+  </property>
+  <layout class="QVBoxLayout" name="vbox_1">
+   <property name="leftMargin">
+    <number>11</number>
+   </property>
+   <property name="topMargin">
+    <number>11</number>
+   </property>
+   <property name="rightMargin">
+    <number>11</number>
+   </property>
+   <property name="bottomMargin">
+    <number>11</number>
+   </property>
+   <item>
+    <layout class="QFormLayout" name="form_1">
+     <item row="0" column="0">
+      <widget class="QLabel" name="first_color_label">
+       <property name="text">
+        <string>First Color</string>
+       </property>
+      </widget>
+     </item>
+     <item row="0" column="1">
+      <widget class="QComboBox" name="first">
+      </widget>
+     </item>
+     <item row="1" column="0">
+      <widget class="QLabel" name="second_color_label">
+       <property name="text">
+        <string>Second Color</string>
+       </property>
+      </widget>
+     </item>
+     <item row="1" column="1">
+      <widget class="QComboBox" name="second">
+      </widget>
+     </item>
+     <item row="2" column="0">
+      <widget class="QLabel" name="fanout_label_label">
+       <property name="text">
+        <string>Fanout Label</string>
+       </property>
+      </widget>
+     </item>
+     <item row="2" column="1">
+      <widget class="QLineEdit" name="label">
+       <property name="placeholderText">
+        <string>for example BRN 1&amp;2</string>
+       </property>
+      </widget>
+     </item>
+    </layout>
+   </item>
+   <item>
+    <widget class="QLabel" name="the_second_color_label">
+     <property name="note" stdset="0">
+      <bool>true</bool>
+     </property>
+     <property name="text">
+      <string>The second color is optional. An empty label uses the colors' abbreviations.</string>
+     </property>
+     <property name="wordWrap">
+      <bool>true</bool>
+     </property>
+    </widget>
+   </item>
+   <item>
+    <layout class="QHBoxLayout" name="hbox_1" stretch="0,1,0,0">
+     <item>
+      <widget class="QPushButton" name="clear_button">
+       <property name="toolTip">
+        <string>Remove this amplifier's cable tape</string>
+       </property>
+       <property name="text">
+        <string>Clear</string>
+       </property>
+      </widget>
+     </item>
+     <item>
+      <spacer name="spacer_1">
+       <property name="orientation">
+        <enum>Qt::Horizontal</enum>
+       </property>
+       <property name="sizeHint" stdset="0">
+        <size><width>0</width><height>0</height></size>
+       </property>
+      </spacer>
+     </item>
+     <item>
+      <widget class="QPushButton" name="cancel_button">
+       <property name="text">
+        <string>Cancel</string>
+       </property>
+      </widget>
+     </item>
+     <item>
+      <widget class="QPushButton" name="ok_button">
+       <property name="text">
+        <string>OK</string>
+       </property>
+       <property name="default">
+        <bool>true</bool>
+       </property>
+      </widget>
+     </item>
+    </layout>
+   </item>
+  </layout>
+ </widget>
+ <resources/>
+ <connections/>
+</ui>

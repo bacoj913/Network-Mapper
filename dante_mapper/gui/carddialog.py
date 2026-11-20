@@ -1,10 +1,10 @@
 """The network card prompt shown when the app opens: nothing is scanned until a card is chosen."""
 
 from PySide6.QtCore import QEvent, Qt
-from PySide6.QtWidgets import (QComboBox, QDialog, QFormLayout, QHBoxLayout, QLabel,
-                               QPushButton, QVBoxLayout)
+from PySide6.QtWidgets import QDialog
 
 from .. import topology
+from .uiload import load_ui
 
 
 def card_items(cards):
@@ -20,34 +20,16 @@ class CardDialog(QDialog):
 
     def __init__(self, parent, cards, chosen=""):
         super().__init__(parent)
-        self.setWindowTitle("Choose Network Card")
+        load_ui(self, "carddialog")  # (ui/carddialog.ui: edit it in Qt Designer)
         self.chosen = chosen or ""
-        box = QVBoxLayout(self)
-        form = QFormLayout()
-        self.card = QComboBox()
-        self.card.setMinimumWidth(320)
         # A choice made here is kept when the cards are listed again.
         self.card.activated.connect(lambda _: setattr(self, "chosen", self.value()))
         # Enter scans, also while the menu has the focus (on a Mac it takes the key itself).
         self.card.installEventFilter(self)
-        form.addRow("Network Card", self.card)
-        box.addLayout(form)
-        self.note = QLabel("The app does not scan until a card is chosen.")
-        self.note.setObjectName("emptyDetail")
-        self.note.setWordWrap(True)
-        box.addWidget(self.note)
-        # Scan, then Not Now, on every platform (a button box would follow the platform's
-        # order, which puts Not Now first on a Mac).
-        buttons = QHBoxLayout()
-        buttons.addStretch(1)
-        self.scan = QPushButton("Scan")
-        self.scan.setDefault(True)
+        # (Scan, then Not Now, on every platform: a button box would follow the platform's
+        # order, which puts Not Now first on a Mac.)
         self.scan.clicked.connect(self.accept)
-        later = QPushButton("Not Now")
-        later.clicked.connect(self.reject)
-        buttons.addWidget(self.scan)
-        buttons.addWidget(later)
-        box.addLayout(buttons)
+        self.not_now_button.clicked.connect(self.reject)
         self.set_cards(cards)
 
     def set_cards(self, cards):

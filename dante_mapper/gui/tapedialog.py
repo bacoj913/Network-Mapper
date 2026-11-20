@@ -1,10 +1,10 @@
 """Set Cable Tape: an amplifier's cable colors (one or two) and fanout label, in one window."""
 
 from PySide6.QtGui import QColor, QIcon, QPixmap
-from PySide6.QtWidgets import (QComboBox, QDialog, QFormLayout, QHBoxLayout, QLabel, QLineEdit,
-                               QPushButton, QVBoxLayout)
+from PySide6.QtWidgets import QDialog
 
 from .. import colorcode
+from .uiload import load_ui
 
 COLORS = list(colorcode.RESISTOR) + ["pink"]
 
@@ -16,9 +16,9 @@ def _swatch(name):
     return QIcon(pixmap)
 
 
-def _colors(none_text):
+def _fill_colors(box, none_text):
     """A color menu: (none) first, then each cable color with its swatch."""
-    box = QComboBox()
+    box.clear()
     box.addItem(none_text, "")
     for name in COLORS:
         box.addItem(_swatch(name), name.capitalize(), name)
@@ -30,45 +30,23 @@ class TapeDialog(QDialog):
 
     def __init__(self, name, tape=None, label=""):
         super().__init__(None)
+        load_ui(self, "tapedialog")  # (ui/tapedialog.ui: edit it in Qt Designer)
         self.setWindowTitle("Set Cable Tape: %s" % name)
         self.cleared = False
         tape = list(tape or [])
-        box = QVBoxLayout(self)
-        form = QFormLayout()
-        self.first = _colors("(none)")
-        self.second = _colors("(none)")
         for combo, value in ((self.first, tape[0] if tape else ""),
                              (self.second, tape[1] if len(tape) > 1 else "")):
+            _fill_colors(combo, "(none)")
             combo.setCurrentIndex(max(0, combo.findData(value)))
-        form.addRow("First Color", self.first)
-        form.addRow("Second Color", self.second)
-        self.label = QLineEdit(label or "")
+            combo.currentIndexChanged.connect(lambda _=0: self._suggest())
+        self.label.setText(label or "")
+        self._suggest()
+        self.clear_button.clicked.connect(self._clear)
+        self.cancel_button.clicked.connect(self.reject)
+        self.ok_button.clicked.connect(self.accept)
+
+    def _suggest(self):
         self.label.setPlaceholderText(self.suggested() or "for example BRN 1&2")
-        form.addRow("Fanout Label", self.label)
-        box.addLayout(form)
-        note = QLabel("The second color is optional. An empty label uses the colors' "
-                      "abbreviations.")
-        note.setObjectName("emptyDetail")
-        note.setWordWrap(True)
-        box.addWidget(note)
-        for combo in (self.first, self.second):
-            combo.currentIndexChanged.connect(
-                lambda _=0: self.label.setPlaceholderText(self.suggested() or
-                                                          "for example BRN 1&2"))
-        row = QHBoxLayout()
-        clear = QPushButton("Clear")
-        clear.setToolTip("Remove this amplifier's cable tape")
-        clear.clicked.connect(self._clear)
-        row.addWidget(clear)
-        row.addStretch(1)
-        cancel = QPushButton("Cancel")
-        cancel.clicked.connect(self.reject)
-        ok = QPushButton("OK")
-        ok.setDefault(True)
-        ok.clicked.connect(self.accept)
-        row.addWidget(cancel)
-        row.addWidget(ok)
-        box.addLayout(row)
 
     def tape(self):
         """The colors chosen: [] for none, [first] or [first, second]."""

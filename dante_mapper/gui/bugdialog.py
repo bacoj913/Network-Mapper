@@ -1,7 +1,8 @@
 """Help → Report a Bug…: describe the problem, then save the report file and send it."""
 
-from PySide6.QtWidgets import (QCheckBox, QDialog, QFormLayout, QHBoxLayout, QLabel, QLineEdit,
-                               QPlainTextEdit, QPushButton, QVBoxLayout)
+from PySide6.QtWidgets import QDialog
+
+from .uiload import load_ui
 
 
 class BugDialog(QDialog):
@@ -10,47 +11,12 @@ class BugDialog(QDialog):
 
     def __init__(self, send_to="", email=True, issue=True):
         super().__init__(None)
-        self.setWindowTitle("Report a Bug")
-        self.resize(520, 440)
-        box = QVBoxLayout(self)
-        form = QFormLayout()
-        self.description = QPlainTextEdit()
-        self.description.setPlaceholderText(
-            "What happened, what you expected, and the steps that cause it.")
-        form.addRow("What Happened", self.description)
-        self.send_to = QLineEdit(send_to or "")
-        self.send_to.setPlaceholderText("name@example.com")
-        self.send_to.setToolTip("The email address the report is sent to. Separate several "
-                                "addresses with commas.")
-        form.addRow("Send To", self.send_to)
-        box.addLayout(form)
-        self.include_map = QCheckBox("Include the map")
-        self.include_map.setToolTip("Device names, addresses and switch settings (passwords "
-                                    "removed)")
-        self.email = QCheckBox("Open an email with the report attached")
+        load_ui(self, "bugdialog")  # (ui/bugdialog.ui: edit it in Qt Designer)
+        self.send_to.setText(send_to or "")
         self.email.setChecked(email)
-        self.issue = QCheckBox("Open a GitHub issue")
         self.issue.setChecked(issue)
-        self.issue.setToolTip("A new issue on the project's GitHub page, with the description "
-                              "filled in. Attach the report file to it.")
-        for check in (self.include_map, self.email, self.issue):
-            box.addWidget(check)
-        note = QLabel("The report file holds the version, the system, the network cards, the "
-                      "Errors, the scan log, the event log, the app's log file and the "
-                      "settings. Passwords, communities, users and keys are removed.")
-        note.setObjectName("emptyDetail")
-        note.setWordWrap(True)
-        box.addWidget(note)
-        row = QHBoxLayout()
-        row.addStretch(1)
-        cancel = QPushButton("Cancel")
-        cancel.clicked.connect(self.reject)
-        self.save = QPushButton("Save Report…")
-        self.save.setDefault(True)
+        self.cancel_button.clicked.connect(self.reject)
         self.save.clicked.connect(self.accept)
-        row.addWidget(cancel)
-        row.addWidget(self.save)
-        box.addLayout(row)
 
     def values(self):
         """{"description", "send_to", "include_map", "email", "issue"}."""

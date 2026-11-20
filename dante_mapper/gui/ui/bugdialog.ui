@@ -1,0 +1,140 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ui version="4.0">
+ <class>BugDialog</class>
+ <widget class="QDialog" name="BugDialog">
+  <property name="geometry">
+   <rect><x>0</x><y>0</y><width>520</width><height>440</height></rect>
+  </property>
+  <property name="windowTitle">
+   <string>Report a Bug</string>
+  </property>
+  <layout class="QVBoxLayout" name="vbox_1">
+   <property name="leftMargin">
+    <number>11</number>
+   </property>
+   <property name="topMargin">
+    <number>11</number>
+   </property>
+   <property name="rightMargin">
+    <number>11</number>
+   </property>
+   <property name="bottomMargin">
+    <number>11</number>
+   </property>
+   <item>
+    <layout class="QFormLayout" name="form_1">
+     <item row="0" column="0">
+      <widget class="QLabel" name="what_happened_label">
+       <property name="text">
+        <string>What Happened</string>
+       </property>
+      </widget>
+     </item>
+     <item row="0" column="1">
+      <widget class="QPlainTextEdit" name="description">
+       <property name="placeholderText">
+        <string>What happened, what you expected, and the steps that cause it.</string>
+       </property>
+      </widget>
+     </item>
+     <item row="1" column="0">
+      <widget class="QLabel" name="send_to_label">
+       <property name="text">
+        <string>Send To</string>
+       </property>
+      </widget>
+     </item>
+     <item row="1" column="1">
+      <widget class="QLineEdit" name="send_to">
+       <property name="toolTip">
+        <string>The email address the report is sent to. Separate several addresses with commas.</string>
+       </property>
+       <property name="placeholderText">
+        <string>name@example.com</string>
+       </property>
+      </widget>
+     </item>
+    </layout>
+   </item>
+   <item>
+    <widget class="QCheckBox" name="include_map">
+     <property name="toolTip">
+      <string>Device names, addresses and switch settings (passwords removed)</string>
+     </property>
+     <property name="text">
+      <string>Include the map</string>
+     </property>
+    </widget>
+   </item>
+   <item>
+    <widget class="QCheckBox" name="email">
+     <property name="text">
+      <string>Open an email with the report attached</string>
+     </property>
+     <property name="checked">
+      <bool>true</bool>
+     </property>
+    </widget>
+   </item>
+   <item>
+    <widget class="QCheckBox" name="issue">
+     <property name="toolTip">
+      <string>A new issue on the project's GitHub page, with the description filled in. Attach the report file to it.</string>
+     </property>
+     <property name="text">
+      <string>Open a GitHub issue</string>
+     </property>
+     <property name="checked">
+      <bool>true</bool>
+     </property>
+    </widget>
+   </item>
+   <item>
+    <widget class="QLabel" name="the_report_file_label">
+     <property name="note" stdset="0">
+      <bool>true</bool>
+     </property>
+     <property name="text">
+      <string>The report file holds the version, the system, the network cards, the Errors, the scan log, the event log, the app's log file and the settings. Passwords, communities, users and keys are removed.</string>
+     </property>
+     <property name="wordWrap">
+      <bool>true</bool>
+     </property>
+    </widget>
+   </item>
+   <item>
+    <layout class="QHBoxLayout" name="hbox_1" stretch="1,0,0">
+     <item>
+      <spacer name="spacer_1">
+       <property name="orientation">
+        <enum>Qt::Horizontal</enum>
+       </property>
+       <property name="sizeHint" stdset="0">
+        <size><width>0</width><height>0</height></size>
+       </property>
+      </spacer>
+     </item>
+     <item>
+      <widget class="QPushButton" name="cancel_button">
+       <property name="text">
+        <string>Cancel</string>
+       </property>
+      </widget>
+     </item>
+     <item>
+      <widget class="QPushButton" name="save">
+       <property name="text">
+        <string>Save Report…</string>
+       </property>
+       <property name="default">
+        <bool>true</bool>
+       </property>
+      </widget>
+     </item>
+    </layout>
+   </item>
+  </layout>
+ </widget>
+ <resources/>
+ <connections/>
+</ui>
