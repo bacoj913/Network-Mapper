@@ -10,7 +10,8 @@ AVB devices do not use IP: they communicate in raw Ethernet frames, EtherType 0x
     ACMP  GET_RX_STATE for each listener stream: the talker stream to which it is bound
 
 Sending raw frames requires root on Linux and macOS. Linux uses an AF_PACKET socket; macOS and
-Windows use libpcap through ctypes (built into macOS; Npcap on Windows).
+Windows use libpcap (built into macOS; Npcap on Windows): through the native core
+(rust/nm_core) when it is installed, else through ctypes.
 """
 
 import ctypes
@@ -454,6 +455,45 @@ class PcapTransport:
         self.lib.pcap_close(self.handle)
 
 
+class NativeTransport:
+    """libpcap through the native core (rust/nm_core's Pcap): as PcapTransport."""
+
+    def __init__(self, device, mac, capture=b"ether proto 0x22f0"):
+        import nm_core
+        self.mac = mac_bytes(mac)
+        try:
+            self.pcap = nm_core.Pcap(device, capture.decode())
+        except OSError as err:
+            raise AvbError(str(err)) from None
+
+    def send(self, frame):
+        """Send one raw Ethernet frame."""
+        try:
+            self.pcap.send(frame)
+        except OSError as err:
+            raise AvbError(str(err)) from None
+
+    def recv(self, timeout):
+        """The next frame received, or None if none came within `timeout` seconds."""
+        try:
+            return self.pcap.recv(max(0.0, timeout))
+        except OSError:
+            return None
+
+    def close(self):
+        """Close the capture."""
+        self.pcap.close()
+
+
+def native_capture():
+    """Whether the native core's libpcap capture is installed."""
+    try:
+        import nm_core
+    except ImportError:
+        return False
+    return hasattr(nm_core, "Pcap")
+
+
 def open_transport(interface, frames="avtp"):
     """A raw transport on a netif.Interface: AF_PACKET where the OS supports it, libpcap
     elsewhere. `frames`: "avtp" (Milan / AVB), or "neighbors" (LLDP and CDP: switches
@@ -470,6 +510,8 @@ def open_transport(interface, frames="avtp"):
             return LinuxTransport(interface.name, interface.mac, **linux)
         except PermissionError:
             raise AvbError("raw Ethernet requires root (run with sudo)") from None
+    if native_capture():
+        return NativeTransport(interface.name, interface.mac, capture)
     try:
         return PcapTransport(interface.name, interface.mac, capture)
     except OSError as err:

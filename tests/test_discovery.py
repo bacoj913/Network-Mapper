@@ -251,6 +251,28 @@ class AvbLoopbackTest(unittest.TestCase):
         finally:
             transport.close()
 
+    @unittest.skipUnless(avb.native_capture(), "the native core (rust/nm_core) is not installed")
+    def test_scan_through_native_capture(self):
+        """The macOS / Windows path through the native core: libpcap from Rust."""
+        transport = avb.NativeTransport("lo", self.LO.mac)
+        try:
+            controller = avb.Controller(transport)
+            found = controller.discover(0.6)
+            self.assertEqual(set(found), {"001b92fffe010203", "001b92fffe0a0b0c"})
+            amp = found["001b92fffe010203"]
+            self.assertEqual(controller.read_entity(amp)["entity_name"], "AMP-AVB")
+            self.assertEqual(controller.milan_info(amp)["certification"], "1.2.0.0")
+            controller.identify(amp, True)
+            self.assertEqual(self.listener.identify_values, [avb.IDENTIFY_ON])
+            started = time.monotonic()
+            while transport.recv(0.2) is not None:
+                pass
+            self.assertLess(time.monotonic() - started, 2)
+        finally:
+            transport.close()
+        with self.assertRaises(avb.AvbError):
+            avb.NativeTransport("no-such-card", self.LO.mac)
+
     def test_identify_on_then_off(self):
         """Identify switches the device's identify control on, then off after the time given."""
         entity = {"entity_id": "001b92fffe010203", "mac": "00:1b:92:01:02:03",
