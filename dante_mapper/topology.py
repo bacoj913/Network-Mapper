@@ -1472,6 +1472,14 @@ def build(raw):
                        "computer's subnet (%s), so its ports cannot be read. Give the switch an "
                        "address on that subnet, or give this computer one on the switch's"
                        % (name, ip, note, off), device=device["id"])
+    # A VLAN interface (vlan5 on en16) hears no LLDP of its own: it is on the switch its
+    # physical card heard, the card with the same MAC.
+    for mine in [d for d in devices if d["kind"] == "self" and d.get("card") not in heard_on
+                 and not d["attachments"] and not d.get("behind")]:
+        mac = card_macs.get(mine.get("card"))
+        twin = next((card for card in heard_on if mac and card_macs.get(card) == mac), None)
+        if twin is not None:
+            mine["behind"] = heard_on[twin]
     # Every device reached through a card is behind the switch that card is connected to: a
     # device on no switch read over SNMP goes under it (by its card's subnet; a link-local or
     # other address, when only one card heard a switch).

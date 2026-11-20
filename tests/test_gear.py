@@ -455,6 +455,31 @@ class SwitchOnTwoCardsTest(unittest.TestCase):
             before = state.model
 
 
+class VlanCardTest(unittest.TestCase):
+    """A VLAN interface (vlan5 on en16: the same MAC) hears no LLDP of its own: "This computer
+    (vlan5)" goes under the switch en16 heard, not under the network cloud."""
+
+    def test_vlan_card_under_its_switch(self):
+        raw = demo.raw()
+        raw["switches"] = []
+        raw["interfaces"] = [
+            {"name": "en16", "ip": "10.242.244.10", "netmask": "255.255.255.0",
+             "mac": "a4:83:e7:00:00:16"},
+            {"name": "vlan5", "ip": "10.240.5.10", "netmask": "255.255.255.0",
+             "mac": "a4:83:e7:00:00:16"},
+            {"name": "en17", "ip": "192.0.2.10", "netmask": "255.255.255.0",
+             "mac": "a4:83:e7:00:00:17"}]
+        raw["neighbors"] = {"en16": {"protocol": "LLDP", "name": "LS10-A", "port": "1",
+                                     "address": "10.242.244.53", "platform": "LS10",
+                                     "chassis_mac": "00:1b:92:00:ab:c0"}}
+        model = topology.build(raw)
+        ls10 = next(d for d in model["devices"] if d["name"] == "LS10-A")
+        mine = {d.get("card"): d for d in model["devices"] if d["kind"] == "self"}
+        self.assertEqual(mine["en16"].get("behind"), ls10["id"])
+        self.assertEqual(mine["vlan5"].get("behind"), ls10["id"])
+        self.assertIsNone(mine["en17"].get("behind"))  # (another card: not on that switch)
+
+
 class OneEntryPerSwitchTest(unittest.TestCase):
     """A Netgear M4250 read over SSH at its management address, also found by Netgear discovery
     at its OOB address (192.168.0.239) and heard over LLDP on two cards: one switch on the map,
