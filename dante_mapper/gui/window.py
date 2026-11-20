@@ -655,8 +655,7 @@ class MainWindow(QMainWindow):
         # The sidebar (left): problems, groups, devices and switches, to get around.
         self.sidebar = sidebar.Sidebar(dot_icon)
         self.sidebar.issueActivated.connect(self._issue_clicked)
-        self.sidebar.deviceActivated.connect(
-            lambda i: (self.tabs.setCurrentWidget(self.view), self.select("device", i, True)))
+        self.sidebar.deviceActivated.connect(self._sidebar_device)
         self.sidebar.switchActivated.connect(self.show_switch)
         self.sidebar.groupChosen.connect(self.use_group)
         self.sidebar.openErrors.connect(self.show_errors)
@@ -2950,6 +2949,17 @@ class MainWindow(QMainWindow):
             return
         if self.push_intercom(todo):
             page.sent_changes(device_id, before)
+
+    def _sidebar_device(self, device_id):
+        """A device clicked in the side bar: on Config, that device's page there (when Config
+        has one); elsewhere, the device on the map."""
+        if self.tabs.currentWidget() is self.switches_page and \
+                switches.config_has(self.model, device_id):
+            self.select("device", device_id)
+            self.switches_page.show_switch(device_id)
+            return
+        self.tabs.setCurrentWidget(self.view)
+        self.select("device", device_id, True)
 
     def _lacoustics_logins(self, ip):
         """The logins to try on an L-Acoustics device (its Controls page): the factory logins,

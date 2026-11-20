@@ -846,6 +846,13 @@ class ConfigPickTest(unittest.TestCase):
             page = win.switches_page
             win.tabs.setCurrentWidget(page)
             settle()
+            # A device clicked in the side bar while on Config: its page there, still Config.
+            other = next(d["id"] for d, _ in switches.config_devices(win.model)
+                         if d["id"] != base)
+            win._sidebar_device(other)
+            settle()
+            self.assertIs(win.tabs.currentWidget(), page)
+            self.assertEqual(page.picker.currentData(), other)
             sw = win.model["switches"][0]["id"]
             page.picker.setCurrentIndex(page.picker.findData(sw))
             page.picker.activated.emit(page.picker.currentIndex())

@@ -249,7 +249,7 @@ def problems(name, health):
 
 def changes(name, old, new):
     """[(severity, text)] for the Log: each health problem that started or cleared."""
-    before = {text for _, text in problems(name, old)}
+    before = [text for _, text in problems(name, old)]  # (in order: the Log reads the same)
     now = problems(name, new)
     out = [(severity, text) for severity, text in now if text not in before]
     still = {text for _, text in now}

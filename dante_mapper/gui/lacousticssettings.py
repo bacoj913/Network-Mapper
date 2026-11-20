@@ -16,6 +16,7 @@ from .. import lacoustics
 from .settingsdialog import _heading
 
 FIELD = 200  # px: an editor's width
+CACHE = {}  # ip -> the device's whole data model, read when one of its pages was shown
 
 
 def _note(text):
@@ -247,7 +248,17 @@ class LAcousticsActionsPage(QWidget):
                     out.setdefault(side, {})[key] = field.text().strip()
                 return out
             return row, body
-        if rng:  # a preset or layout number
+        presets = lacoustics.preset_choices(self.data) if path.startswith(
+            "/configuration/") else []
+        if rng and presets:  # a preset: by its number and name, as stored on the device
+            combo = QComboBox()
+            for index, text in presets:
+                if rng[0] <= index <= rng[1]:
+                    combo.addItem(text, index)
+            combo.setFixedWidth(FIELD)
+            row.addWidget(combo)
+            return row, lambda combo=combo: combo.currentData()
+        if rng:  # a layout number
             spin = QSpinBox()
             spin.setRange(int(rng[0]), int(rng[1]))
             spin.setFixedWidth(90)
@@ -261,3 +272,180 @@ class LAcousticsActionsPage(QWidget):
             button.setEnabled(on)
             if not on:
                 button.setToolTip(why)
+
+
+# --- a processor's (P1's) Controls page: a strip per input and output -----------------------
+
+INPUT_TYPES = (("ana", "Analog"), ("aes", "AES"), ("avb", "AVB"), ("mic", "Mic"))
+OUTPUT_TYPES = (("ana", "Analog"), ("aes", "AES"), ("avb", "AVB"), ("mon", "Monitor"))
+STRIP = 96  # px
+
+
+class LAcousticsStripsPage(QWidget):
+    """A P1's inputs and outputs as console strips, from its whole data model: each one's
+    name, meter, gain, mute and polarity (a mic input: its preamp, 48 V and high-pass filter
+    too; an output: its source). Each change: changed(path, value), as the Settings page's."""
+
+    changed = Signal(str, str)
+    selectedChanged = Signal(str)
+
+    def __init__(self, data, editable=False):
+        from .glensoundview import Meter, Scale, Strips, choice_box
+        super().__init__()
+        self.data = data or {}
+        self.entries = {}  # path -> its table entry
+        self.editors = {}  # path -> editor
+        self.meters = {}  # level path -> Meter
+        table = {e[0]: e for e in lacoustics.model_entries(self.data) if e[1] == "rw"}
+        box = QVBoxLayout(self)
+        box.setContentsMargins(0, 4, 0, 0)
+        box.setSpacing(10)
+        if not self.data:
+            box.addWidget(_note("Reading the device…"))
+        for side, types, titles in (("input", INPUT_TYPES, "Inputs"),
+                                    ("output", OUTPUT_TYPES, "Outputs")):
+            settings = (self.data.get(side) or {}).get("settings") or {}
+            channels = [(kind, name, index, item) for kind, name in types
+                        for index, item in lacoustics._items(settings.get(kind))]
+            if not channels:
+                continue
+            frame = Strips()
+            grid = QGridLayout(frame)
+            grid.setContentsMargins(6, 6, 4, 6)
+            grid.setHorizontalSpacing(12)
+            grid.setVerticalSpacing(4)
+            names = ["Name", "Gain", "Mute", "Polarity"] + (
+                ["Preamp", "48 V", "High-Pass"] if side == "input" else ["Source"])
+            # The first strip: the scale beside the meters' row, and the rows' names.
+            grid.addWidget(QLabel("<b>%s</b>" % titles), 0, 1, Qt.AlignHCenter)
+            grid.addWidget(Scale(), 2, 1, Qt.AlignRight)
+            grid.addWidget(_note("Name"), 1, 1, Qt.AlignRight | Qt.AlignVCenter)
+            for row, name in enumerate(names[1:], 3):
+                grid.addWidget(_note(name), row, 1, Qt.AlignRight | Qt.AlignVCenter)
+            col = 2
+            for kind, title, index, item in channels:
+                base = "/%s/settings/%s/%d/" % (side, kind, index)
+                grid.addWidget(QLabel("<b>%s %d</b>" % (title, index)), 0, col,
+                               Qt.AlignHCenter)
+                grid.addWidget(self._field(base + "name", item.get("name"), table), 1, col,
+                               Qt.AlignHCenter)
+                meter = Meter()
+                level = "/level/%s/%s/%d/peak" % (kind, side, index)
+                self.meters[level] = meter
+                grid.addWidget(meter, 2, col, Qt.AlignHCenter)
+                gains = ["%g dB" % (x / 2) for x in range(-120, 31)]
+                gain = choice_box(gains, "", STRIP)
+                self._wire(gain, base + "gain", item.get("gain"), table,
+                           lambda v: "%g dB" % (round(float(v) * 2) / 2))
+                grid.addWidget(gain, 3, col, Qt.AlignHCenter)
+                grid.addWidget(self._check(base + "mute", item.get("mute"), table), 4, col,
+                               Qt.AlignHCenter)
+                grid.addWidget(self._check(base + "polarity", item.get("polarity"), table,
+                                           on="INVERTED", off="NORMAL"), 5, col,
+                               Qt.AlignHCenter)
+                extra = (("preamp_gain", "choice"), ("48V_enable", "check"),
+                         ("hpf_enable", "check")) if side == "input" else (("mux", "choice"),)
+                for row, (key, how) in enumerate(extra, 6):
+                    if key not in item:
+                        continue
+                    if how == "check":
+                        grid.addWidget(self._check(base + key, item.get(key), table), row,
+                                       col, Qt.AlignHCenter)
+                    else:
+                        entry = table.get(self._pattern(base + key))
+                        combo = choice_box((entry or [None] * 5)[4] or [str(item[key])], "",
+                                           STRIP)
+                        self._wire(combo, base + key, item.get(key), table, str)
+                        grid.addWidget(combo, row, col, Qt.AlignHCenter)
+                col += 1
+            grid.setColumnStretch(col, 1)
+            box.addWidget(frame)
+        box.addStretch(1)
+        self.refresh(self.data)
+        self.set_editable(editable)
+
+    @staticmethod
+    def _pattern(path):
+        """"/input/settings/avb/3/gain" -> "/input/settings/avb/<i>/gain" (its table key)."""
+        return "/".join("<i>" if p.isdigit() else p for p in path.split("/"))
+
+    def _keep(self, path, editor, table):
+        entry = table.get(self._pattern(path))
+        if entry is None:  # (not writable on this model)
+            editor.setEnabled(False)
+            return False
+        self.entries[path] = entry
+        self.editors[path] = editor
+        return True
+
+    def _field(self, path, value, table):
+        field = QLineEdit(str(value or ""))
+        field.setFixedWidth(STRIP)
+        if self._keep(path, field, table):
+            field.editingFinished.connect(lambda path=path, field=field: self._typed(
+                path, field))
+        return field
+
+    def _typed(self, path, field):
+        if field.isModified() and field.text().strip() != str(self.value(path) or ""):
+            field.setModified(False)
+            self.changed.emit(path, field.text().strip())
+
+    def _check(self, path, value, table, on=None, off=None):
+        box = QCheckBox()
+        box.setChecked(value == on if on else bool(value))
+        box.on_off = (on, off)
+        if self._keep(path, box, table):
+            box.toggled.connect(lambda checked, path=path: self.changed.emit(
+                path, (on if checked else off) if on else ("On" if checked else "Off")))
+        return box
+
+    def _wire(self, combo, path, value, table, text):
+        if value is not None:
+            combo.setEditText(text(value))
+        if not self._keep(path, combo, table):
+            return
+
+        def chosen(_=None, combo=combo, path=path):
+            self.changed.emit(path, combo.currentText().strip())
+        combo.activated.connect(chosen)
+        combo.lineEdit().editingFinished.connect(chosen)
+
+    def value(self, path):
+        node, found = lacoustics._node(self.data, [p for p in path.split("/") if p])
+        return node if found else None
+
+    def show_value(self, path, value):
+        """Show a value (sent, or put back), sending nothing."""
+        parts = [p for p in path.split("/") if p]
+        parent, found = lacoustics._node(self.data, parts[:-1])
+        if found and isinstance(parent, dict):
+            parent[parts[-1]] = value
+        editor = self.editors.get(path)
+        if editor is None:
+            return
+        editor.blockSignals(True)
+        if isinstance(editor, QCheckBox):
+            on = editor.on_off[0]
+            editor.setChecked(value == on if on else bool(value))
+        elif isinstance(editor, QComboBox):
+            editor.setEditText("%g dB" % (round(float(value) * 2) / 2)
+                               if path.endswith("/gain") else str(value))
+        else:
+            editor.setText(str(value or ""))
+        editor.blockSignals(False)
+
+    def refresh(self, data):
+        """Newer levels (and values) from the device: the meters move."""
+        if data is not self.data and data:
+            self.data = data
+        for path, meter in self.meters.items():
+            level, found = lacoustics._node(self.data, [p for p in path.split("/") if p])
+            if found and isinstance(level, (int, float)):
+                meter.set_level(level)
+
+    def set_editable(self, on, why="Tick Allow changes to change values"):
+        for widget in self.editors.values():
+            widget.setEnabled(on)
+            if not on:
+                widget.setToolTip(why)

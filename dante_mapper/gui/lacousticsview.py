@@ -11,6 +11,7 @@ from PySide6.QtCore import QSize, Qt, Signal
 from PySide6.QtWidgets import (QCheckBox, QGridLayout, QHBoxLayout, QLabel, QPushButton,
                                QSlider, QSpinBox, QVBoxLayout, QWidget)
 
+from .. import lacoustics
 from . import theme
 from .glensoundview import Meter, Panel, Scale, Strips, choice_box
 from .settingsdialog import _heading
@@ -261,7 +262,7 @@ class LAcousticsPage(QWidget):
         clock = reading.get("clock") or {}
         temp = reading.get("temperature")
         for name, value in (
-                ("Preset", "" if reading.get("preset") is None else str(reading["preset"])),
+                ("Preset", lacoustics.preset_text(reading)),
                 ("Layout", reading.get("layout") or ""),
                 ("Clock", " · ".join(x for x in (str(clock.get("type") or "").upper(),
                                                  str(clock.get("status") or "").capitalize())

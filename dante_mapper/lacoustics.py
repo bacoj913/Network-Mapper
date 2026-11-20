@@ -345,6 +345,12 @@ def amp_reading(ip, data):
                                             .get("network") or {}).get("channel")))
                      if f.get("active")],
         "preset": ((data.get("configuration") or {}).get("active") or {}).get("index"),
+        "preset_name": ((data.get("configuration") or {}).get("active") or {}).get("name"),
+        "preset_modified": ((data.get("configuration") or {}).get("active") or {}).get(
+            "modified"),
+        # Its stored presets: [{"index", "name", "used"}] (index 0 active: none loaded).
+        "presets": [{"index": i, "name": str(c.get("name") or ""), "used": c.get("used")}
+                    for i, c in _items((data.get("configuration") or {}).get("library"))],
         "layout": ((data.get("layout") or {}).get("active") or {}).get("name"),
         "ports": switch["ports"], "lldp": switch["lldp"],
         "meters": {"inputs": [_peak(x.get("peak")) for _, x in _items(levels.get("input"))],
@@ -506,10 +512,11 @@ class Live:
     `every` seconds, its whole data model every `full` seconds; `callback(reading)` with each
     reading. The API takes no more than one request each 50 ms: one request at a time."""
 
-    def __init__(self, ip, logins, callback, every=0.25, full=2.0, port=PORT):
+    def __init__(self, ip, logins, callback, every=0.25, full=2.0, port=PORT, raw=False):
         import threading
         self.ip, self.logins, self.callback = ip, list(logins or ()), callback
         self.every, self.full, self.port = max(every, 0.05), full, port
+        self.raw = raw  # (the whole data model to the callback, not an amplifier reading)
         self.stop_event = threading.Event()
         self.thread = threading.Thread(target=self._run, daemon=True)
         self.login = None
@@ -533,7 +540,7 @@ class Live:
                     data = dict(data, level=get(self.ip, "/api/level", self.login,
                                                 port=self.port))
                 if not self.stop_event.is_set():
-                    self.callback(amp_reading(self.ip, data))
+                    self.callback(data if self.raw else amp_reading(self.ip, data))
             except LAcousticsError:
                 pass  # (no answer this time: the next try)
             self.stop_event.wait(self.every)
@@ -716,3 +723,28 @@ def shown(value):
     if isinstance(value, (dict, list)):
         return json.dumps(value)
     return str(value)
+
+
+def preset_text(reading):
+    """The active preset as shown: "3 · KARA MAIN", "3 (modified)", "None loaded"."""
+    index = (reading or {}).get("preset")
+    if index is None:
+        return ""
+    if not index:
+        return "None loaded"
+    name = reading.get("preset_name") or next(
+        (p["name"] for p in reading.get("presets") or [] if p.get("index") == index), "")
+    text = "%s · %s" % (index, name) if name else str(index)
+    return text + (" (modified)" if reading.get("preset_modified") else "")
+
+
+def preset_choices(data):
+    """The preset slots for Load, Store and Clear: [(index, "3 · KARA MAIN" or "3 (empty)")]
+    from the device's library, else none."""
+    out = []
+    for index, c in _items(((data or {}).get("configuration") or {}).get("library")):
+        name = str(c.get("name") or "")
+        used = c.get("used")
+        out.append((index, "%d · %s" % (index, name) if name and used is not False else
+                    "%d (empty)" % index if used is False else str(index)))
+    return out

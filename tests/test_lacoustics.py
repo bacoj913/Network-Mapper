@@ -193,6 +193,111 @@ class ControlTest(unittest.TestCase):
         self.assertTrue(readings[-1]["outputs"])
 
 
+@unittest.skipUnless(os.environ.get("QT_QPA_PLATFORM") or sys.platform != "linux",
+                     "needs a display")
+class SettingsPageTest(unittest.TestCase):
+    """Config → an L-Acoustics device → Settings and Actions: a change checked, asked about
+    when risky, sent; Undo Last Send puts back the value from before."""
+
+    def setUp(self):
+        from unittest import mock
+        from PySide6.QtWidgets import QApplication, QTableView
+        from dante_mapper.gui import lacousticssettings, switches
+        self.app = QApplication.instance() or QApplication([])
+
+        def table(model):
+            view = QTableView()
+            view.setModel(model)
+            return view
+        self.page = switches.SwitchesPage(table)
+        self.posted = []
+        patch = mock.patch.object(lacoustics, "post", lambda ip, path, body, *a, **k:
+                                  self.posted.append((path, body)))
+        patch.start()
+        self.addCleanup(patch.stop)
+        data = amp_data()
+        data["info"]["name"] = "LA12X"
+        data["input"] = {"source": {"select": "network"}}
+        data["network"] = {"redundancy": {"select": True}}
+        lacousticssettings.CACHE["192.0.2.70"] = data
+        self.addCleanup(lacousticssettings.CACHE.pop, "192.0.2.70", None)
+        self.target = {"id": "amp", "name": "AMP-A", "ips": ["192.0.2.70"],
+                       "lacoustics": {"ip": "192.0.2.70"}}
+        self.page.shown_device = self.target
+        self.page.allow_changes = True
+        self.page.view = lacousticssettings.LAcousticsSettingsPage(data, editable=True,
+                                                                   area="Inputs")
+
+    def wait(self, n):
+        import time
+        end = time.monotonic() + 5
+        while len(self.posted) < n and time.monotonic() < end:
+            self.app.processEvents()
+            time.sleep(0.01)
+        for _ in range(20):
+            self.app.processEvents()
+
+    def test_set_and_undo(self):
+        self.page._la_set(self.target, "/input/source/select", "xlr")
+        self.wait(1)
+        self.assertEqual(self.posted, [("/api/input/source/select", "xlr")])
+        self.assertTrue(self.page.gs_note["amp"][0].startswith("Sent: "))
+        self.page._undo_last_send()
+        self.wait(2)
+        self.assertEqual(self.posted[-1], ("/api/input/source/select", "network"))
+
+    def test_checked_and_asked(self):
+        self.page._la_set(self.target, "/input/source/select", "nowhere")
+        self.assertIn("not one of", self.page.gs_note["amp"][0])
+        self.page._confirm = lambda what, why: False  # (asked first: Cancel)
+        self.page._la_set(self.target, "/network/redundancy/select", "Off")
+        self.page._la_run(self.target, "/power/reboot", True)
+        self.wait(0)
+        self.assertEqual(self.posted, [])
+        self.page._confirm = lambda what, why: True
+        self.page._la_run(self.target, "/configuration/load", 3)
+        self.wait(1)
+        self.assertEqual(self.posted, [("/api/configuration/load", 3)])
+
+    def test_p1_strips(self):
+        """A P1's Controls: a strip per input and output from its data model; a change is
+        sent by its path, as a setting's."""
+        from dante_mapper.gui.lacousticssettings import LAcousticsStripsPage
+
+        def ch(n, **extra):
+            return [dict({"index": i, "name": "", "mute": False, "polarity": "NORMAL",
+                          "gain": 0.0}, **extra) for i in range(1, n + 1)]
+        data = {"info": {"name": "P1"},
+                "input": {"settings": {"avb": ch(2), "mic": ch(1, preamp_gain="24dB")}},
+                "output": {"settings": {"ana": ch(2, mux="AVB_1")}},
+                "level": {"avb": {"input": [{"index": 1, "peak": -12.0}]}}}
+        page = LAcousticsStripsPage(data, editable=True)
+        self.assertIn("/input/settings/avb/2/gain", page.entries)
+        self.assertIn("/input/settings/mic/1/preamp_gain", page.entries)
+        self.assertIn("/output/settings/ana/1/mux", page.entries)
+        self.assertEqual(page.meters["/level/avb/input/1/peak"].level, -12.0)
+        got = []
+        page.changed.connect(lambda path, text: got.append((path, text)))
+        page.editors["/output/settings/ana/2/polarity"].setChecked(True)
+        self.assertEqual(got, [("/output/settings/ana/2/polarity", "INVERTED")])
+        self.assertEqual(lacoustics.parse(page.entries[got[0][0]], got[0][1]), "INVERTED")
+
+
+class PresetTest(unittest.TestCase):
+    def test_preset_names(self):
+        """The active preset by number and name from the library; 0: none loaded."""
+        data = amp_data()
+        data["configuration"] = {"active": {"index": 3, "modified": True},
+                                 "library": [{"index": 1, "name": "", "used": False},
+                                             {"index": 3, "name": "MAIN", "used": True}]}
+        r = lacoustics.amp_reading("192.0.2.70", data)
+        self.assertEqual(lacoustics.preset_text(r), "3 · MAIN (modified)")
+        self.assertEqual(lacoustics.preset_choices(data), [(1, "1 (empty)"), (3, "3 · MAIN")])
+        data["configuration"]["active"] = {"index": 0}
+        r = lacoustics.amp_reading("192.0.2.70", data)
+        self.assertEqual(lacoustics.preset_text(r), "None loaded")
+
+
 class StaleLldpTest(unittest.TestCase):
     def test_down_port_entry_ignored(self):
         """An LLDP entry on a port whose link is down is left over: not a neighbor."""

@@ -21,7 +21,8 @@ from PySide6.QtCore import (QEvent, QObject, QPoint, QRectF, QSize, QSortFilterP
 from PySide6.QtGui import (QColor, QFont, QFontMetrics, QPainter, QPainterPath, QPen,
                            QStandardItem, QStandardItemModel)
 from PySide6.QtWidgets import (QAbstractItemView, QAbstractScrollArea, QCheckBox, QComboBox,
-                               QCompleter, QFrame, QHBoxLayout, QLabel, QPushButton,
+                               QCompleter, QFrame, QHBoxLayout, QLabel, QMessageBox,
+                               QPushButton,
                                QScrollArea, QSizePolicy,
                                QStyle, QStyleOptionComboBox, QStylePainter, QVBoxLayout,
                                QWidget)
@@ -47,7 +48,10 @@ SECTIONS = (("Ports", "Link, VLANs, PoE, cable, front panel"),
             ("Statistics", "Packet counts since the switch started"),
             ("VLANs", "Member ports, IGMP snooping, querier"),
             ("Health", "CPU, temperatures, fans, SFP light"),
-            ("Running Config", "The running configuration, read over SSH (passwords hidden)"))
+            ("Running Config", "The running configuration, read over SSH (passwords hidden)"),
+            ("Settings", "Every setting of an L-Acoustics switch, over its HTTP API"),
+            ("Actions", "Reboot, clear port errors, IP addresses: over its HTTP API"))
+LA_SECTIONS = ("Settings", "Actions")  # (an LS10's only)
 # A Dante device's settings in Config (devicesettings.DeviceSettingsPanel's pages).
 DANTE_PAGES = (("Device", "Name, sample rate, encoding, latency, clock, AES67, reboot"),
                ("Channels", "Transmit and receive channel names"),
@@ -256,6 +260,8 @@ class _GlensoundBridge(QObject):
     sent = Signal(object)  # (device id, label, value, value before, error or "")
     la_reading = Signal(object)  # (ip, reading) from lacoustics.Live
     la_sent = Signal(object)  # (device id, label, value, value before, error or "")
+    la_api = Signal(object)  # (ip, error or ""): its data model read (lacousticssettings.CACHE)
+    la_done = Signal(object)  # (kind, target id, path, value, value before, error or "")
 
 
 class SwitchesPage(QWidget):
@@ -383,7 +389,8 @@ class SwitchesPage(QWidget):
                 ("Statistics", [self.stats_note, self.stats_table]),
                 ("VLANs", [self.vlans_table]),
                 ("Health", [self.health_note, self.health_table]),
-                ("Running Config", [self.config_note, self.config_text])):
+                ("Running Config", [self.config_note, self.config_text]),
+                ("Settings", []), ("Actions", [])):
             part = QWidget()
             part_lay = QVBoxLayout(part)
             part_lay.setContentsMargins(0, 0, 0, 0)
@@ -498,6 +505,13 @@ class SwitchesPage(QWidget):
         self.gs_bridge.sent.connect(self._gs_sent)
         self.gs_bridge.la_reading.connect(self._la_reading)
         self.gs_bridge.la_sent.connect(self._la_sent)
+        self.gs_bridge.la_api.connect(self._la_api_read)
+        self.gs_bridge.la_done.connect(self._la_done)
+        self.la_switch = None  # an LS10 shown: its target for changes {"id", "ips", …}
+        self.la_pages = {}  # "Settings" / "Actions" -> an LS10's page
+        self.la_reading_ips = set()  # (data models being read)
+        for name in LA_SECTIONS:
+            self.sections.buttons[[n for n, _ in SECTIONS].index(name)].hide()
         # The logins to try on an L-Acoustics device: set by the window (Device Logins).
         self.lacoustics_logins = lambda ip: []
         self.view_selected = {}  # (device id, section) -> the role, channel or port selected
@@ -555,6 +569,10 @@ class SwitchesPage(QWidget):
         self.sections.buttons[[n for n, _ in SECTIONS].index(name)].setChecked(True)
         for key, part in self.parts.items():
             part.setVisible(key == name)
+        if getattr(self, "la_switch", None) is not None:  # (an LS10: its changes row)
+            self.edit_bar.setVisible(name in LA_SECTIONS)
+            if name in LA_SECTIONS:
+                self._update_edit_bar(self.la_switch)
         if self.model:
             self._fit()
 
@@ -627,6 +645,7 @@ class SwitchesPage(QWidget):
         for widget in (self.scroll, self.summary, self.sections):
             widget.setVisible(sw is not None)
         self._show_device(other)
+        self._la_switch_fill(sw)
         self.unread_note.setVisible(unread is not None)
         if unread is not None:
             self.unread_note.setText(unread_html(self.model, unread))
@@ -707,7 +726,7 @@ class SwitchesPage(QWidget):
         """Whether a device's values can be changed here: a Clear-Com station, an RRCS gateway
         or a Green-GO device that was read."""
         c = (d or {}).get("comms") or {}
-        if (d or {}).get("lacoustics", {}).get("outputs"):  # (an amplifier read over HTTP)
+        if (d or {}).get("lacoustics"):  # (an L-Acoustics device read over HTTP)
             return True
         return c.get("system") in ("ccm", "rrcs", "greengo", "glensound") and \
             not c.get("error") and not c.get("note")
@@ -820,7 +839,15 @@ class SwitchesPage(QWidget):
         self.allow_changes = on
         from .glensoundview import GlensoundPage
         from .lacousticsview import LAcousticsPage
-        if isinstance(self.view, (GlensoundPage, LAcousticsPage)):  # (kept open: live meters)
+        from .lacousticssettings import LAcousticsActionsPage, LAcousticsSettingsPage
+        if self.la_switch is not None and self.section in LA_SECTIONS:  # (an LS10's pages)
+            for page in self.la_pages.values():
+                page.set_editable(on)
+            self._update_edit_bar(self.la_switch)
+            return
+        from .lacousticssettings import LAcousticsStripsPage
+        if isinstance(self.view, (GlensoundPage, LAcousticsPage, LAcousticsSettingsPage,
+                                  LAcousticsActionsPage, LAcousticsStripsPage)):  # (kept open)
             self.view.set_editable(on)
             self._update_edit_bar(self.shown_device)
             return
@@ -833,12 +860,18 @@ class SwitchesPage(QWidget):
 
     def _undo_last_send(self):
         """The values from before the last send, as changes to review and send."""
-        d = self.shown_device
+        d = self._edit_target()
         if d is None or not self.last_sent.get(d["id"]):
             return
         if d.get("lacoustics"):  # (sent at once)
             from .lacousticsview import LAcousticsPage
             for label, value in self.last_sent.pop(d["id"]).items():
+                if label.startswith("/"):  # (a setting from the Settings page: its path)
+                    page = self._la_page("Settings")
+                    if page is not None:
+                        page.show_value(label, value)
+                    self._la_post(d, "set", label, value, None)
+                    continue
                 if isinstance(self.view, LAcousticsPage):
                     self.view.show_value(label, value)
                 self._la_send(d, label, value)
@@ -973,10 +1006,17 @@ class SwitchesPage(QWidget):
             self.live.start()
 
     def _la_reading(self, item):
-        """A newer reading from the amplifier shown: kept on the device, shown on its page."""
+        """A newer reading from the amplifier shown: kept on the device, shown on its page (a
+        P1's strips: its whole data model, kept for its pages)."""
         from .lacousticsview import LAcousticsPage
+        from .lacousticssettings import CACHE, LAcousticsStripsPage
         ip, reading = item
         d = self.shown_device
+        if isinstance(self.view, LAcousticsStripsPage) and self.live is not None and \
+                d is not None and ip == self._la_ip(d):
+            CACHE[ip] = reading
+            self.view.refresh(reading)
+            return
         if self.live is None or d is None or not isinstance(self.view, LAcousticsPage) or \
                 ip != ((d.get("lacoustics") or {}).get("ip") or (d.get("ips") or [None])[0]):
             return
@@ -1021,6 +1061,215 @@ class SwitchesPage(QWidget):
                 self.last_sent[device_id] = {label: before}
         if shown:
             self._update_edit_bar(d)
+
+    # --- an L-Acoustics device's Settings and Actions (every setting and action) -----------
+
+    def _edit_target(self):
+        """What the changes row is about: the device shown, or the LS10 shown on its Settings
+        or Actions."""
+        if self.shown_device is not None:
+            return self.shown_device
+        return self.la_switch if self.section in LA_SECTIONS else None
+
+    @staticmethod
+    def _la_ip(target):
+        return ((target or {}).get("lacoustics") or {}).get("ip") or \
+            ((target or {}).get("ips") or [None])[0]
+
+    def _la_page(self, kind):
+        """The Settings or Actions page shown, or None."""
+        from .lacousticssettings import (LAcousticsActionsPage, LAcousticsSettingsPage,
+                                         LAcousticsStripsPage)
+        cls = (LAcousticsSettingsPage, LAcousticsStripsPage) if kind == "Settings" else \
+            LAcousticsActionsPage
+        if isinstance(self.view, cls):
+            return self.view
+        page = self.la_pages.get(kind)
+        return page if isinstance(page, cls) else None
+
+    def _la_switch_fill(self, sw):
+        """An LS10 (read over its HTTP API): its Settings and Actions sections; another
+        switch: none."""
+        ls10 = sw is not None and sw.get("read_over") == "HTTP API"
+        names = [n for n, _ in SECTIONS]
+        for name in LA_SECTIONS:
+            self.sections.buttons[names.index(name)].setVisible(ls10)
+        if not ls10:
+            self.la_switch = None
+            for page in self.la_pages.values():
+                page.deleteLater()
+            self.la_pages = {}
+            if self.section in LA_SECTIONS:
+                self.show_section("Ports")
+            return
+        self.la_switch = {"id": sw["id"], "name": sw["name"], "ips": [sw["ip"]],
+                          "lacoustics": {"ip": sw["ip"]}}
+        self._la_switch_pages()
+        if self.section in LA_SECTIONS:
+            self.edit_bar.show()
+            self._update_edit_bar(self.la_switch)
+
+    def _la_switch_pages(self):
+        from .lacousticssettings import CACHE, LAcousticsActionsPage, LAcousticsSettingsPage
+        target = self.la_switch
+        data = CACHE.get(self._la_ip(target))
+        for name, cls in (("Settings", LAcousticsSettingsPage),
+                          ("Actions", LAcousticsActionsPage)):
+            old = self.la_pages.pop(name, None)
+            if old is not None:
+                old.hide()
+                old.deleteLater()
+            page = cls(data, editable=self.allow_changes)
+            self.parts[name].layout().addWidget(page)
+            self.la_pages[name] = page
+            self._la_page_start(page, target)
+
+    def _la_page_start(self, view, target):
+        """Connect a Settings or Actions page: its changes sent (Allow changes); the device's
+        data model read when not read yet."""
+        from .. import lacoustics
+        from .lacousticssettings import CACHE, LAcousticsStripsPage
+        if target is None:
+            return
+        view.set_editable(self.allow_changes)
+        if hasattr(view, "entries"):  # (Settings, or a P1's strips)
+            view.changed.connect(lambda path, text, t=target: self._la_set(t, path, text))
+        else:
+            view.run.connect(lambda path, body, t=target: self._la_run(t, path, body))
+        ip = self._la_ip(target)
+        if ip and ip not in CACHE:
+            self._la_fetch(ip)
+        elif ip and isinstance(view, LAcousticsStripsPage) and self.isVisible() and \
+                self.live is None:  # (its meters live while shown)
+            self.live = lacoustics.Live(ip, self.lacoustics_logins(ip), lambda data, ip=ip:
+                                        self.gs_bridge.la_reading.emit((ip, data)), raw=True)
+            self.live.start()
+
+    def _la_fetch(self, ip):
+        import threading
+        from .. import lacoustics
+        from .lacousticssettings import CACHE
+        if ip in self.la_reading_ips:
+            return
+        self.la_reading_ips.add(ip)
+        logins = self.lacoustics_logins(ip)
+
+        def run():
+            try:
+                CACHE[ip] = lacoustics.read(ip, logins)[0]
+                error = ""
+            except lacoustics.LAcousticsError as err:
+                error = str(err)
+            self.gs_bridge.la_api.emit((ip, error))
+        threading.Thread(target=run, daemon=True).start()
+
+    def _la_api_read(self, item):
+        """A device's data model read: its Settings and Actions pages shown again with it."""
+        ip, error = item
+        self.la_reading_ips.discard(ip)
+        target = self._edit_target()
+        if error:
+            if target is not None and self._la_ip(target) == ip:
+                self.gs_note[target["id"]] = ("Not read: %s" % error, "error")
+                self._update_edit_bar(target)
+            return
+        if self.la_switch is not None and self._la_ip(self.la_switch) == ip:
+            self._la_switch_pages()
+        d = self.shown_device
+        if d is not None and self._la_ip(d) == ip and hasattr(self.view, "data") and \
+                self.other_section in (self.other_names or []):
+            self._other_section(self.other_names.index(self.other_section))
+
+    def _confirm(self, what, why):
+        """Ask before a change that can cut the device off or lose its setup."""
+        return QMessageBox.question(
+            self, "Send Change", "%s\n\nThis %s. Send it?" % (what, why),
+            QMessageBox.Yes | QMessageBox.Cancel, QMessageBox.Cancel) == QMessageBox.Yes
+
+    def _la_set(self, target, path, text):
+        """A setting changed on the Settings page: checked, asked about when risky, sent."""
+        from .. import lacoustics
+        page = self._la_page("Settings")
+        if page is None:
+            return
+        entry = page.entries.get(path)
+        before = page.value(path)
+        try:
+            value = lacoustics.parse(entry, text)
+        except ValueError as err:
+            self.gs_note[target["id"]] = ("Not sent: %s: %s" % (lacoustics.label(path), err),
+                                          "error")
+            self._update_edit_bar(target)
+            page.show_value(path, before)
+            return
+        why = lacoustics.risk(path)
+        if why and not self._confirm("%s: %s → %s" % (
+                lacoustics.label(path), lacoustics.shown(before), lacoustics.shown(value)),
+                why):
+            page.show_value(path, before)
+            return
+        self._la_post(target, "set", path, value, before)
+
+    def _la_run(self, target, path, body):
+        """An action from the Actions page: asked about when risky, then sent."""
+        from .. import lacoustics
+        thing, verb = lacoustics.action_words(path)
+        if isinstance(body, dict):  # (IP addresses: each one checked)
+            try:
+                for side in body.values():
+                    for key in ("address", "netmask", "gateway"):
+                        lacoustics.parse((path, "rw", "type_ip", None, None), side[key])
+            except (ValueError, KeyError) as err:
+                self.gs_note[target["id"]] = ("Not sent: %s: %s" % (thing, err), "error")
+                self._update_edit_bar(target)
+                return
+        why = lacoustics.risk(path)
+        number = " %s" % body if isinstance(body, int) and not isinstance(body, bool) else ""
+        if why and not self._confirm("%s %s%s" % (verb, thing, number), why):
+            return
+        self._la_post(target, "run", path, body, None)
+
+    def _la_post(self, target, kind, path, value, before):
+        import threading
+        from .. import lacoustics
+        ip = self._la_ip(target)
+        logins = self.lacoustics_logins(ip)
+        self.gs_note[target["id"]] = ("Sending…", None)
+        self._update_edit_bar(target)
+
+        def run():
+            try:
+                lacoustics.post(ip, "/api" + path, value, logins)
+                error = ""
+            except lacoustics.LAcousticsError as err:
+                error = str(err)
+            self.gs_bridge.la_done.emit((kind, target["id"], path, value, before, error))
+        threading.Thread(target=run, daemon=True).start()
+
+    def _la_done(self, result):
+        from .. import lacoustics
+        kind, target_id, path, value, before, error = result
+        target = self._edit_target()
+        page = self._la_page("Settings")
+        if kind == "set":
+            name = lacoustics.label(path)
+            if error:
+                self.gs_note[target_id] = ("Not sent: %s: %s" % (name, error), "error")
+                if page is not None and before is not None:
+                    page.show_value(path, before)
+            else:
+                self.gs_note[target_id] = ("Sent: %s" % lacoustics.change_text(
+                    name, lacoustics.shown(before), lacoustics.shown(value)), "ok")
+                if page is not None:
+                    page.show_value(path, value)
+                if before is not None:
+                    self.last_sent[target_id] = {path: before}
+        else:
+            thing, verb = lacoustics.action_words(path)
+            self.gs_note[target_id] = (("Not done: %s %s: %s" % (verb, thing, error), "error")
+                                       if error else ("Done: %s %s" % (verb, thing), "ok"))
+        if target is not None and target["id"] == target_id:
+            self._update_edit_bar(target)
 
     def _drop_panel(self):
         """Remove the Dante settings panel (another device is shown, or none)."""
@@ -1098,10 +1347,15 @@ class SwitchesPage(QWidget):
             self.device_page.layout().insertWidget(2, self.view)
             from .glensoundview import GlensoundPage
             from .lacousticsview import LAcousticsPage
+            from .lacousticssettings import (LAcousticsActionsPage, LAcousticsSettingsPage,
+                                             LAcousticsStripsPage)
             if isinstance(self.view, GlensoundPage):
                 self._gs_start(self.view)
             elif isinstance(self.view, LAcousticsPage):
                 self._la_start(self.view)
+            elif isinstance(self.view, (LAcousticsSettingsPage, LAcousticsActionsPage,
+                                        LAcousticsStripsPage)):
+                self._la_page_start(self.view, self.shown_device)
             return
         empty_model(self.device_model)
         self.device_model.setHorizontalHeaderLabels(section["columns"])
@@ -2162,6 +2416,27 @@ def device_sections(d, model=None, editor=None, changed=()):
                          lacoustics_.values(amp).items()],
                 "note": "", "edit": [],
                 "view": lambda _, amp=amp: LAcousticsPage(amp, editable=False)})
+        from .lacousticssettings import (CACHE, LAcousticsActionsPage, LAcousticsSettingsPage,
+                                         LAcousticsStripsPage)
+        ip = amp.get("ip") or (d.get("ips") or [None])[0]
+        if not amp.get("outputs") and str(amp.get("model") or "").upper() == "P1":
+            # A P1 (a processor): its inputs and outputs as strips first.
+            sections.insert(first, {
+                "name": "Controls", "tip": "Each input and output: meter, name, gain, mute, "
+                "polarity; each change sent at once (Allow changes)",
+                "columns": ["Setting", "Value"], "rows": [], "note": "", "edit": [],
+                "view": lambda _, ip=ip: LAcousticsStripsPage(CACHE.get(ip))})
+            first += 1
+        at = first + (2 if amp.get("outputs") else 1)  # (after Controls and Health)
+        sections.insert(at, {
+            "name": "Settings", "tip": "Every setting its HTTP API lets change, by area",
+            "columns": ["Setting", "Value"], "rows": [], "note": "", "edit": [],
+            "view": lambda selected, ip=ip: LAcousticsSettingsPage(
+                CACHE.get(ip), area=selected)})
+        sections.insert(at + 1, {
+            "name": "Actions", "tip": "Presets, layouts, fallback, reboot, IP addresses",
+            "columns": ["Action"], "rows": [], "note": "", "edit": [],
+            "view": lambda _, ip=ip: LAcousticsActionsPage(CACHE.get(ip))})
     health = (d.get("unica") or {}).get("health")
     if health:  # a Powersoft amplifier: its temperatures, fan, mains and outputs
         from .. import unica as unica_
@@ -2288,7 +2563,7 @@ def _lacoustics_sections(r, section):
         ("Primary Grandmaster", gm.get("primary") or ""),
         ("Secondary Grandmaster", gm.get("secondary") or ""),
         ("Redundancy", _on_off(r.get("redundancy"))),
-        ("Preset", "" if r.get("preset") is None else str(r["preset"])),
+        ("Preset", lacoustics.preset_text(r)),
         ("Layout", r.get("layout") or "")]
     section("Amplifier", "Read over the L-Acoustics HTTP API", ["Setting", "Value"],
             [[k, v] for k, v in rows if v not in ("", None, ("", None))])
