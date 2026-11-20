@@ -41,7 +41,7 @@
       "label": "Qt Designer",
       "detail": "Opens Qt Designer from this project's PySide6 (.venv)",
       "type": "shell",
-      "command": ".venv/bin/pyside6-designer",
+      "command": "sh packaging/setup-env.sh >/dev/null && .venv/bin/pyside6-designer",
       "windows": {"command": ".venv\\Scripts\\pyside6-designer"},
       "problemMatcher": []
     },

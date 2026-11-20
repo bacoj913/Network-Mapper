@@ -20,6 +20,17 @@ if [ -x .venv/bin/python ] && ! new_enough .venv/bin/python; then
     echo "Removing .venv: it was made with $(.venv/bin/python --version 2>&1)."
     rm -rf .venv
 fi
+# A .venv made in another folder (the project moved or renamed, or .venv copied): its Python
+# or its tools (pip, pyside6-designer) point to the old folder. Made again here.
+if [ -d .venv ]; then
+    if ! .venv/bin/python -c '' 2>/dev/null; then
+        echo "Removing .venv: its Python no longer runs (the folder was moved or renamed)."
+        rm -rf .venv
+    elif [ -f .venv/bin/pip ] && ! grep -qF "$(pwd)/.venv/bin/python" .venv/bin/pip; then
+        echo "Removing .venv: it was made in another folder."
+        rm -rf .venv
+    fi
+fi
 [ -x .venv/bin/python ] || "$PY" -m venv .venv
 echo "Using $(.venv/bin/python --version)"
 .venv/bin/python -m pip install --upgrade pip
