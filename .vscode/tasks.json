@@ -54,11 +54,28 @@
       "problemMatcher": []
     },
     {
+      "label": "Live Preview",
+      "detail": "Opens one window with your saved map (private/preview.nmmap) or the demo; it redraws each time you save its code",
+      "type": "shell",
+      "command": "sh packaging/setup-env.sh >/dev/null && .venv/bin/python -m pip install -q pyside-widget-reloader && .venv/bin/python -m dante_mapper.gui.preview \"${input:previewWindow}\"",
+      "windows": {"command": ".venv\\Scripts\\python -m pip install -q pyside-widget-reloader; .venv\\Scripts\\python -m dante_mapper.gui.preview \"${input:previewWindow}\""},
+      "problemMatcher": []
+    },
+    {
       "label": "Open the built app",
       "type": "shell",
       "command": "open \"dist/Network Mapper.app\"",
       "windows": {"command": "dist\\NetworkMapper.exe"},
       "problemMatcher": []
+    }
+  ],
+  "inputs": [
+    {
+      "id": "previewWindow",
+      "type": "pickString",
+      "description": "Window to preview",
+      "options": ["Main Window", "Map", "Devices", "Flows", "Connections", "Clock", "Config", "Log", "Settings", "Company Profile Manager", "Offline and Online", "Errors", "Port Details", "Add Virtual Device", "Cable Tape", "Network Card", "Vendor Key", "Report a Bug", "Network Tools", "Bridge", "Welcome"],
+      "default": "Main Window"
     }
   ]
 }
