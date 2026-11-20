@@ -122,6 +122,8 @@ class LAcousticsPage(QWidget):
             row.addStretch(1)
             grid.addLayout(row, 2, col)
             col += 1
+        # The rows' names: in the In strip, under its meters (else beside the scale).
+        labels = col - 1 if inputs else 0
         rows = [("Mute", "Mute"), ("Polarity", "Invert"), ("Delay", "Delay"),
                 ("Volume", "Volume"), ("State", None)]
         for o in outputs:
@@ -154,7 +156,7 @@ class LAcousticsPage(QWidget):
         for r_, (title, _) in enumerate([("Gain", None)] + rows[:-1], 3):
             text = QLabel(title)
             text.setObjectName("emptyDetail")
-            grid.addWidget(text, r_, 0, Qt.AlignRight | Qt.AlignVCenter)
+            grid.addWidget(text, r_, labels, Qt.AlignRight | Qt.AlignVCenter)
         grid.setColumnStretch(col, 1)
         box.addWidget(frame)
 

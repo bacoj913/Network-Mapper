@@ -370,7 +370,8 @@ def amp_problems(name, r):
             out.append(("error", "%s: %s" % (where, ", ".join(o["errors"]))))
         elif o.get("state") in ("protected", "retry"):
             out.append(("error", "%s: %s" % (where, o["state"])))
-        if o.get("temperature_state") in HOT_STATES:
+        if o.get("temperature_state") in HOT_STATES and not any(
+                "temperature" in str(e) for e in o.get("errors") or []):  # (said once)
             out.append(("warning" if o["temperature_state"] == "high" else "error",
                         "%s: temperature %s" % (where, o["temperature_state"])))
     clock = r.get("clock") or {}

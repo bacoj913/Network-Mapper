@@ -1593,10 +1593,25 @@ def build(raw):
         twin = next((card for card in heard_on if mac and card_macs.get(card) == mac), None)
         if twin is not None:
             mine["behind"] = heard_on[twin]
+            continue
+        # (its physical card on a read switch's port: on that port too)
+        placed = next((d for d in devices if d is not mine and d["kind"] == "self" and
+                       d["attachments"] and mac and card_macs.get(d.get("card")) == mac), None)
+        if placed is not None:
+            mine["attachments"] = [dict(a) for a in placed["attachments"]]
     # Every device reached through a card is behind the switch that card is connected to: a
     # device on no switch read over SNMP goes under it (by its card's subnet; a link-local or
-    # other address, when only one card heard a switch).
-    if heard_on:
+    # other address, when only one card heard a switch). A card on a read switch's port whose
+    # tables do not list the device (an LS10's lists only its LLDP neighbors): on that switch,
+    # its port unknown.
+    reached = dict(heard_on)  # card -> the map id of the switch heard on it, or "sw:<id>"
+    for mine in devices:
+        if mine["kind"] == "self" and mine.get("card") and mine.get("card") not in reached:
+            on = {a["switch"] for a in mine["attachments"] if a.get("switch")}
+            if len(on) == 1:
+                reached[mine["card"]] = "sw:" + on.pop()
+    if reached:
+        heard_on = reached
         _card_subnets(raw, devices)  # (each device's card, where it is known)
         card_nets = {}  # card -> its subnets (a card can have more than one address)
         for i in raw.get("interfaces") or []:
@@ -1628,7 +1643,14 @@ def build(raw):
                     a in net for a in addrs for nets_ in card_nets.values() for net in nets_):
                 on = set(heard_on.values())
             if len(on) == 1:
-                d["behind"] = on.pop()
+                target = on.pop()
+                if target.startswith("sw:"):
+                    d["attachments"].append({
+                        "switch": target[3:], "if": None, "port": "Port unknown",
+                        "speed": None, "up": None, "in_errors": None, "mac": None,
+                        "network": None})
+                else:
+                    d["behind"] = target
 
     # Clock -------------------------------------------------------------------------------
     clock = raw.get("clock", {}) or {}
@@ -2825,6 +2847,10 @@ def _attach_lacoustics(raw, devices, by_ip, by_mac):
              entity), None)
         if d is not None:
             d["lacoustics"] = reading
+            if entity and "Milan" not in (d.get("protocols") or []):
+                # (an AVB entity ID in its reading: a Milan device, though its AVB
+                # announcement did not arrive while this scan listened)
+                d["protocols"] = list(d.get("protocols") or []) + ["Milan"]
             plain = unresolved(d) or (d["kind"] in ("other", "network") and reading.get(
                 "model") and d["name"].strip().lower() == str(reading["model"]).lower())
             if plain and (reading.get("name") or reading.get("model")):
@@ -2885,17 +2911,23 @@ def _heard_port(mine, mac, heard, addresses, chassis, switches):
     sw = next((s for s in switches if s.get("ip") in addresses or
                (chassis and same_switch_mac(chassis, {str(s.get("mac") or "").lower()}))),
               None)
-    port = str(heard.get("port") or "").strip()
-    if sw is None or not port or (mac and mac.lower() in
-                                  {str(m).lower() for m in sw.get("fdb") or {}}):
+    # (its port ID, else its description: an LS10 may send its port number in either)
+    names = [str(heard.get(k) or "").strip() for k in ("port", "port_descr")]
+    names = [n for n in names if n]
+    if sw is None or not names or (mac and mac.lower() in
+                                   {str(m).lower() for m in sw.get("fdb") or {}}):
         return
     sw_id = "sw-" + _slug(sw["ip"])
     if any(a.get("switch") == sw_id for a in mine["attachments"]):
         return
-    key = next((str(k) for k, p in (sw.get("ports") or {}).items()
-                if port.lower() in (str(k), str(p.get("name") or "").lower(),
-                                    str(p.get("alias") or "").lower()) or
-                str(p.get("name") or "").lower() == "port %s" % port.lower()), None)
+    key = port = None
+    for port in names:
+        key = next((str(k) for k, p in (sw.get("ports") or {}).items()
+                    if port.lower() in (str(k), str(p.get("name") or "").lower(),
+                                        str(p.get("alias") or "").lower()) or
+                    str(p.get("name") or "").lower() == "port %s" % port.lower()), None)
+        if key is not None:
+            break
     if key is None:
         return
     p = sw["ports"].get(key) or sw["ports"].get(int(key)) or {}

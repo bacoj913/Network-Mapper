@@ -458,16 +458,28 @@ class MapTest(unittest.TestCase):
         the LS10's table does not list the card (macOS sends no LLDP): the card is on port 3."""
         raw, a, b = self.raw()
         raw["interfaces"] = [{"name": "en17", "ip": "192.0.2.130", "netmask": "255.255.255.0",
-                              "mac": "a4:83:e7:00:00:17"}]
+                              "mac": "a4:83:e7:00:00:17"},
+                             {"name": "vlan5", "ip": "198.51.100.130",
+                              "netmask": "255.255.255.0", "mac": "a4:83:e7:00:00:17"}]
         raw["switches"] = [lacoustics.ls10_switch("192.0.2.53", ls10_data(
             "LS10-A", "00:1b:92:00:5a:10", {}))]
-        raw["neighbors"] = {"en17": {"protocol": "LLDP", "name": "LS10-A", "port": "3",
+        # (its port ID a MAC, its number in the port description)
+        raw["neighbors"] = {"en17": {"protocol": "LLDP", "name": "LS10-A", "port_descr": "3",
+                                     "port": "00:1b:92:00:5a:13",
                                      "address": "192.0.2.53", "addresses": ["192.0.2.53"],
                                      "chassis_mac": "00:1b:92:00:5a:10"}}
         model = topology.build(raw)
-        mine = next(d for d in model["devices"] if d["kind"] == "self")
-        self.assertEqual([(x["switch"], x["if"]) for x in mine["attachments"]],
-                         [("sw-192-0-2-53", 3)])
+        # (a device reached through en17 that no table lists: on that LS10, its port unknown)
+        raw["arp"]["192.0.2.254"] = "48:21:0b:00:00:26"
+        raw["arp_cards"] = {"192.0.2.254": "en17"}
+        model = topology.build(raw)
+        other = next(d for d in model["devices"] if "192.0.2.254" in (d.get("ips") or []))
+        self.assertEqual([(x["switch"], x["port"]) for x in other["attachments"]],
+                         [("sw-192-0-2-53", "Port unknown")])
+        for card in ("en17", "vlan5"):  # (vlan5 on en17: the same port)
+            mine = next(d for d in model["devices"] if d.get("card") == card)
+            self.assertEqual([(x["switch"], x["if"]) for x in mine["attachments"]],
+                             [("sw-192-0-2-53", 3)], card)
 
 
 class UnreadTest(unittest.TestCase):
@@ -578,7 +590,8 @@ class AmpTest(unittest.TestCase):
         self.assertEqual(r["meters"]["outputs"], [-20.0] * 4)
         out = lacoustics.amp_problems("AMP-A", r)
         self.assertIn(("error", "AMP-A output 2: over temperature"), out)
-        self.assertIn(("error", "AMP-A output 2: temperature over"), out)
+        self.assertIn(("error", "AMP-A output 2: over temperature"), out)
+        self.assertFalse([t for _, t in out if t.endswith("temperature over")])  # (once)
         self.assertIn(("warning", "AMP-A: stream input 1 secondary: bandwidth reservation "
                                   "fault"), out)
         bad = lacoustics.amp_reading("192.0.2.70", amp_data(smps=False))

@@ -128,13 +128,11 @@ class Sidebar(QTreeWidget):
         section.setText(0, "ERRORS  (%d)" % count)  # errors and warnings (not notes)
         if not issues:
             item = QTreeWidgetItem(["No errors"])
-            item.setIcon(0, self.dot_icon(theme.STATUS["ok"]))
             item.setData(0, KIND_ROLE, "issue")
             section.addChild(item)
         for issue in issues:
             color = theme.STATUS.get(issue["severity"], "#888")
             item = QTreeWidgetItem([issue["text"]])
-            item.setIcon(0, self.dot_icon(color))
             item.setForeground(0, QBrush(QColor(color)))
             item.setToolTip(0, issue_lines([issue]))  # in full, however narrow the sidebar is
             item.setData(0, KIND_ROLE, "issue")
@@ -162,7 +160,7 @@ class Sidebar(QTreeWidget):
 
     def _fill_groups(self, groups):
         """The Groups section: All Devices, then each group with its device count; the group
-        in use is shown in bold, with a dot."""
+        in use is shown in bold."""
         section = self.sections["groups"]
         section.setText(0, "GROUPS  (%d)" % len(groups))
         for name in [ALL] + sorted(groups, key=natural_key):
@@ -174,7 +172,6 @@ class Sidebar(QTreeWidget):
                 f = item.font(0)
                 f.setBold(True)
                 item.setFont(0, f)
-                item.setIcon(0, self.dot_icon(theme.STATUS["info"]))
             section.addChild(item)
         if self.group is not None and self.group not in groups:
             self.group = None
@@ -196,10 +193,9 @@ class Sidebar(QTreeWidget):
             for d in sorted(by_type[kind], key=lambda d: natural_key(d["name"])):
                 item = QTreeWidgetItem([d["name"]])
                 sev = severity.get(d["id"])
-                item.setIcon(0, self.dot_icon(theme.STATUS[sev] if sev else
-                                              theme.STATUS.get(d["kind"], "#888")))
-                if sev:  # its dot flashes, in step with all the others
+                if sev:  # its row in the color of its problem, flashing with the others
                     self.blinking.append((item, theme.STATUS[sev]))
+                    item.setBackground(0, QBrush(_tint(theme.STATUS[sev], True)))
                 about = "  ·  ".join(x for x in (
                     d["name"], roles.display(d.get("role")), ", ".join(d.get("ips") or []))
                     if x)
@@ -221,14 +217,12 @@ class Sidebar(QTreeWidget):
         section.setText(0, "SWITCHES AND ROUTERS  (%d)" % (len(model["switches"]) + len(gear)))
         for s in sorted(model["switches"], key=lambda s: natural_key(s["name"])):
             item = QTreeWidgetItem([s["name"]])
-            item.setIcon(0, self.dot_icon(theme.STATUS["switch"]))
             item.setToolTip(0, "  ·  ".join(x for x in (s["name"], s.get("ip")) if x))
             item.setData(0, KIND_ROLE, "switch")
             item.setData(0, ID_ROLE, s["id"])
             section.addChild(item)
         for d in sorted(gear, key=lambda d: natural_key(d["name"])):
             item = QTreeWidgetItem([d["name"]])
-            item.setIcon(0, self.dot_icon(theme.STATUS[theme.gear_color_key(d.get("role"))]))
             item.setToolTip(0, "%s  ·  %s" % (d["name"], roles.display(d.get("role")) or
                                               "Network Device"))
             item.setData(0, KIND_ROLE, "device")
@@ -267,18 +261,11 @@ class Sidebar(QTreeWidget):
             self.groupChosen.emit(self.group)
 
     def _blink(self, on):
-        """One beat of the shared blinker: flash the dots (and error rows) of devices with
-        problems."""
+        """One beat of the shared blinker: flash the rows of devices with problems (in the
+        color of the worst: an error or a warning)."""
         for item, color in self.blinking:
-            # An error (which stops audio) flashes its whole row; a warning, only its dot.
-            error = color == theme.STATUS["error"]
-            dim = QColor(color)
-            dim.setAlpha(255 if on or error else 60)
-            tint = QColor(color)
-            tint.setAlpha((90 if on else 20) if error else 0)
             try:
-                item.setIcon(0, self.dot_icon(dim))
-                item.setBackground(0, QBrush(tint))
+                item.setBackground(0, QBrush(_tint(color, on)))
             except RuntimeError:  # removed by the last fill
                 pass
 
@@ -338,3 +325,10 @@ class Sidebar(QTreeWidget):
         """The text of every line in the Errors section."""
         section = self.sections["problems"]
         return [section.child(i).text(0) for i in range(section.childCount())]
+
+
+def _tint(color, on):
+    """A row's background for a problem: its color, strong on the blinker's beat."""
+    tint = QColor(color)
+    tint.setAlpha(90 if on else 20)
+    return tint
