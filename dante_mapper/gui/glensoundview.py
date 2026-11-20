@@ -7,7 +7,7 @@ are refreshed while the page is open (glensound.Live); each change is emitted as
 changed(label, value), the label as in glensound.settings_for."""
 
 from PySide6.QtCore import QRectF, QSize, Qt, Signal
-from PySide6.QtGui import QPainter
+from PySide6.QtGui import QColor, QPainter
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QCompleter, QFrame, QGridLayout,
                                QHBoxLayout, QLabel, QSlider, QVBoxLayout, QWidget)
 
@@ -50,16 +50,24 @@ class Meter(QWidget):
         p.fillRect(well, c["base"])
         p.setPen(c["border"])
         p.drawRect(well)
-        if self.level is None:
-            return
-        top = _y(self.level, h)
-        for low, high, key in ((FLOOR, LINEUP, "ok"), (LINEUP, HOT, "warning"),
-                               (HOT, 0.0, "error")):
-            if self.level <= low:
-                continue
-            y1, y2 = _y(min(self.level, high), h), _y(low, h)
-            p.fillRect(QRectF(2, max(top, y1), self.width() - 4, y2 - max(top, y1)),
-                       c[key])
+        if self.level is not None:
+            top = _y(self.level, h)
+            for low, high, key in ((FLOOR, LINEUP, "ok"), (LINEUP, HOT, "warning"),
+                                   (HOT, 0.0, "error")):
+                if self.level <= low:
+                    continue
+                y1, y2 = _y(min(self.level, high), h), _y(low, h)
+                p.fillRect(QRectF(2, max(top, y1), self.width() - 4, y2 - max(top, y1)),
+                           c[key])
+        # Its marks: a line across it at each level of the scale beside it (over the level,
+        # so that they show with signal too).
+        mark = QColor(c["border"])
+        mark.setAlpha(230)
+        p.setPen(mark)
+        for db in SCALE:
+            y = round(_y(db, h))
+            if INSET <= y <= h - INSET:
+                p.drawLine(1, y, self.width() - 2, y)
 
 
 class Scale(QWidget):
