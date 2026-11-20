@@ -302,6 +302,48 @@ class MapTest(unittest.TestCase):
         self.assertEqual(d["name"], reading["name"])
         self.assertNotEqual(d["kind"], "other")
 
+    def chain(self, core=True):
+        """A core switch read over SNMP (port 1 to LS10-A), LS10-A (the gPTP grandmaster) and
+        LS10-B under it; or the LS10s alone."""
+        raw, a, b = self.raw()
+        macs = ("00:1b:92:00:aa:10", "00:1b:92:00:bb:10")
+        gm = "0x001B92FFFE00AA10"  # (LS10-A's own clock identity)
+        first = {3: (macs[1], "192.0.2.52")}
+        if core:
+            first[9] = ("28:94:01:00:00:2e", "192.0.2.100")
+        raw["switches"] = [
+            lacoustics.ls10_switch("192.0.2.51", ls10_data("LS10-A", macs[0], first, gm=gm)),
+            lacoustics.ls10_switch("192.0.2.52", ls10_data("LS10-B", macs[1], {
+                9: (macs[0], "192.0.2.51")}, gm=gm))]
+        if core:
+            raw["switches"].insert(0, {
+                "ip": "192.0.2.100", "name": "SW-CORE", "descr": "Managed switch",
+                "mac": "28:94:01:00:00:2e",
+                "ports": {i: {"name": "0/%d" % i, "speed": 1000, "up": True, "in_errors": 0}
+                          for i in range(1, 9)},
+                "fdb": {macs[0]: 1},
+                "lldp": [{"local_if": 1, "chassis": macs[0], "port": "9", "sys_name": "LS10",
+                          "addresses": ["192.0.2.51"]}]})
+        from dante_mapper import layout
+        model = topology.build(raw)
+        return model, {h.data["name"]: h for h in layout.build(model).hubs}
+
+    def test_lead_switch_on_top(self):
+        """The core switch on top, the grandmaster LS10 beside it (in line), LS10-B under the
+        grandmaster."""
+        model, hubs = self.chain()
+        self.assertTrue(next(s for s in model["switches"]
+                             if s["name"] == "LS10-A")["gptp_grandmaster"])
+        core, gm, other = hubs["SW-CORE"], hubs["LS10-A"], hubs["LS10-B"]
+        self.assertEqual(core.rect.y, gm.rect.y)
+        self.assertGreater(gm.rect.x, core.rect.x)
+        self.assertGreater(other.rect.y, gm.rect.y)
+        self.assertIs(other.parent, gm)
+
+    def test_grandmaster_on_top_without_a_lead_switch(self):
+        model, hubs = self.chain(core=False)
+        self.assertLess(hubs["LS10-A"].rect.y, hubs["LS10-B"].rect.y)
+
 
 class UnreadTest(unittest.TestCase):
     """An L-Acoustics device not read over its HTTP API has a Config page that says why."""

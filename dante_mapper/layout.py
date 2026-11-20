@@ -451,6 +451,8 @@ def build(model, show_other=True, aspect=TARGET_ASPECT, moved=None, pa=False, ta
                          for a in d["attachments"][:1]}
     roots, seen = [], set()
     beside = {}  # the clock leader's switch -> the default gateway, drawn in line with it
+    gm_beside = {}  # the lead switch -> the AVB grandmaster switch, drawn in line with it
+    mine = {a["switch"] for d in devices if d["kind"] == "self" for a in d["attachments"]}
     for hub in sorted(switches, key=lambda h: natural_key(h.data["name"])):
         if hub.id in seen:
             continue
@@ -483,6 +485,25 @@ def build(model, show_other=True, aspect=TARGET_ASPECT, moved=None, pa=False, ta
                     i not in leader_hubs, i not in dante_leader_hubs,
                     max(d for j, d in distances(i).items() if j != internet),
                     natural_key(by_id[i].data["name"])))
+        # An AVB network led by a switch read over its HTTP API that is its own gPTP
+        # grandmaster (an LS10): the lead switch on top (a switch read over SNMP or its command
+        # line, this computer's first, then the one nearest the grandmaster), the grandmaster
+        # beside it, in line, when they are linked. With no such switch (LS10s only), the
+        # grandmaster on top.
+        gms = [i for i in group if by_id[i].gear is None and
+               by_id[i].data.get("gptp_grandmaster") is True and
+               by_id[i].data.get("read_over") == "HTTP API"]
+        if gms and center != internet and not _is_router(by_id[center]):
+            leads = [i for i in group if by_id[i].gear is None and i not in gms and
+                     by_id[i].data.get("read_over") not in (None, "HTTP API")]
+            if leads:
+                hops = distances(gms[0])
+                center = min(leads, key=lambda i: (i not in mine, hops.get(i, 10 ** 6),
+                                                   natural_key(by_id[i].data["name"])))
+                if any(other == gms[0] for other, *_ in adj[center]):
+                    gm_beside[center] = gms[0]
+            else:
+                center = gms[0]
         # A router plugged into this switch (the default gateway first): beside it when the
         # switch is the clock leader's (in line with it), else at the top. (A router further
         # down stays where it is: re-rooting every switch from its branch would stretch the
@@ -538,6 +559,12 @@ def build(model, show_other=True, aspect=TARGET_ASPECT, moved=None, pa=False, ta
                 else:
                     keep.append(child)
             hub.children = sorted(keep, key=lambda c: PA_SIDES[_pa_side(c)[0]])
+    for hub_id, gm_id in gm_beside.items():  # (the AVB grandmaster, beside the lead switch)
+        hub, gm = by_id[hub_id], by_id[gm_id]
+        if gm in hub.children:
+            hub.children.remove(gm)
+            hub.right.append(gm)
+            gm.in_line = True
     for hub_id, router_id in beside.items():  # (the default gateway, beside its switch)
         hub, router = by_id[hub_id], by_id[router_id]
         if router in hub.children:

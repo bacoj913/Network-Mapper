@@ -242,8 +242,10 @@ class LAcousticsPage(QWidget):
                 words.append("Limit")
                 key = key or "warning"
             mark = self.marks.get(n)
-            if mark is not None:
-                mark.setText(" · ".join(words) or "OK")
+            if mark is not None:  # (shortened to the strip; the whole text in its tooltip)
+                text = " · ".join(words) or "OK"
+                mark.setText(mark.fontMetrics().elidedText(text, Qt.ElideRight, STRIP - 4))
+                mark.setToolTip(text if text != "OK" else "")
                 mark.setStyleSheet("color: %s;" % c[key].name() if key else
                                    "color: %s;" % c["muted"].name())
         box = self.controls.get("Standby")
