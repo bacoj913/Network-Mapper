@@ -103,7 +103,7 @@ class LAcousticsPage(QWidget):
         outputs = r.get("outputs") or []
         frame = Strips()
         grid = QGridLayout(frame)
-        grid.setContentsMargins(0, 6, 4, 6)
+        grid.setContentsMargins(6, 6, 4, 6)  # (room for the first strip's rounded edge)
         grid.setHorizontalSpacing(12)
         grid.setVerticalSpacing(4)
         col = 1
@@ -115,6 +115,8 @@ class LAcousticsPage(QWidget):
             row = QHBoxLayout()
             row.setSpacing(4)
             row.addStretch(1)
+            row.addWidget(Scale())  # (the dB scale in the strip, beside its meters)
+            row.addSpacing(2)
             for _ in range(inputs):
                 meter = Meter()
                 self.meters["inputs"].append(meter)
@@ -152,7 +154,8 @@ class LAcousticsPage(QWidget):
             grid.addWidget(self._number("Output %d Volume" % n, 750, ""), 7, col,
                            Qt.AlignHCenter)
             col += 1
-        grid.addWidget(Scale(), 2, 0)
+        if not inputs:
+            grid.addWidget(Scale(), 2, 0)
         for r_, (title, _) in enumerate([("Gain", None)] + rows[:-1], 3):
             text = QLabel(title)
             text.setObjectName("emptyDetail")
