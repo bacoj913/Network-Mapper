@@ -283,6 +283,10 @@ QProgressBar::chunk { background: %(accent)s; border-radius: 3px; }
 QGroupBox { border: 1px solid %(border)s; border-radius: 8px; margin-top: 14px;
             padding: 10px 8px 8px 8px; }
 QGroupBox::title { subcontrol-origin: margin; left: 10px; color: %(muted)s; }
+QSlider::groove:vertical { width: 4px; background: %(border)s; border-radius: 2px; }
+QSlider::add-page:vertical { width: 4px; background: %(accent)s; border-radius: 2px; }
+QSlider::handle:vertical { height: 12px; margin: 0px -8px; background: %(panel)s;
+                           border: 1px solid %(faint)s; border-radius: 4px; }
 QDockWidget { border: none; }
 
 QWidget#pagebar { background: %(window)s; border-bottom: 1px solid %(border)s; }
