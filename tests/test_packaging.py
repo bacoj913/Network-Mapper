@@ -165,5 +165,23 @@ class OpenFileTest(unittest.TestCase):
         win.close()
 
 
+class QtProjectTest(unittest.TestCase):
+    """pyproject.toml (Qt Creator, pyside6-project) lists every Python file, main.py first."""
+
+    def test_files_listed(self):
+        try:
+            import tomllib
+        except ImportError:
+            self.skipTest("tomllib needs Python 3.11")
+        import qt_project
+        root = qt_project.ROOT
+        with open(os.path.join(root, "pyproject.toml"), "rb") as f:
+            data = tomllib.load(f)
+        self.assertEqual(data["tool"]["pyside6-project"]["files"], qt_project.files(),
+                         "run python packaging/qt_project.py")
+        self.assertEqual(data["project"]["version"], qt_project.version())
+        self.assertTrue(os.path.exists(os.path.join(root, "main.py")))
+
+
 if __name__ == "__main__":
     unittest.main()
