@@ -477,6 +477,27 @@ class PortGroupTest(unittest.TestCase):
         self.assertNotIn(two["id"], lay.rows)
         self.assertEqual(len([i for i in lay.rows if "#group:" in i]), 1)
 
+    def test_group_on_unread_switch(self):
+        """A switch not read (a gear card): its MAC group gets one header row, and no row
+        is left blank."""
+        raw = demo.raw()
+        raw["switches"] = []
+        raw["interfaces"] = [{"name": n, "ip": ip, "netmask": "255.255.255.0",
+                              "mac": "a4:83:e7:00:00:16"}
+                             for n, ip in (("en16", "10.0.94.10"), ("vlan0", "192.0.2.10"),
+                                           ("vlan5", "198.51.100.10"))]
+        raw["neighbors"] = {"en16": {"protocol": "LLDP", "name": "SW-A", "port": "0/7",
+                                     "address": "10.0.94.100", "addresses": ["10.0.94.100"],
+                                     "chassis_mac": "28:94:01:00:00:2e"}}
+        raw["switch_errors"] = {"10.0.94.100": "no answer"}
+        lay = layout.build(topology.build(raw))
+        hub = next(h for h in lay.hubs if h.data["name"] == "SW-A")
+        ids = [d["id"] for d, _ in hub.devices]
+        self.assertEqual(len(ids), len(set(ids)))
+        self.assertEqual(sum(1 for d, _ in hub.devices if d.get("group_header")), 1)
+        tops = [lay.rows[i].y for i in ids]
+        self.assertEqual(len(tops), len(set(tops)))
+
 
 @unittest.skipUnless(HAVE_QT, "PySide6 not installed")
 class FlowsDomainTest(unittest.TestCase):

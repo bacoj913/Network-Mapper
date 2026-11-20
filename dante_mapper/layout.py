@@ -355,7 +355,7 @@ def build(model, show_other=True, aspect=TARGET_ASPECT, moved=None, pa=False, ta
         hub.devices.sort(key=lambda dp: (_port_sort(dp[1]) if dp[1] else 10 ** 9,
                                          natural_key(dp[0]["name"])))
     closed = set(model.get("rows_closed") or ())
-    for hub in switches + list(clouds.values()) + gear:
+    for hub in switches + list(clouds.values()):  # (switches includes the gear)
         # Devices on one switch port, or with one MAC address: under a header row ("Port 7 ·
         # 3 devices"), which closes and opens them. A device with several network ports
         # (joined): its ports in rows under it, when opened (its row's triangle).
