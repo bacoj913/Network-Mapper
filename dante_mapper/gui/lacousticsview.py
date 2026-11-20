@@ -1,0 +1,274 @@
+"""An L-Acoustics amplifier's Controls page in the Config tab, drawn like the Glensound page:
+the input meters, then a strip per output (meter, gain fader, mute, polarity, delay, volume,
+and its state: temperature, clip, limit, faults), then the amplifier's own panel (standby,
+identify, preset, layout, clock).
+
+Values come from a reading (lacoustics.amp_reading); each change is emitted as
+changed(label, value): "Output 2 Gain" -> "-3 dB", "Output 2 Mute" -> "On", "Standby" ->
+"On", "Identify" -> "On"."""
+
+from PySide6.QtCore import QSize, Qt, Signal
+from PySide6.QtWidgets import (QCheckBox, QGridLayout, QHBoxLayout, QLabel, QPushButton,
+                               QSlider, QSpinBox, QVBoxLayout, QWidget)
+
+from . import theme
+from .glensoundview import Meter, Panel, Scale, Strips, choice_box
+from .settingsdialog import _heading
+from .widgets import number_box
+
+GAINS = ["%g dB" % (x / 2) for x in range(-120, 31)]  # -60 to +15 dB, 0.5 dB steps
+STRIP = 96  # px
+
+
+def gain_text(value):
+    return "%g dB" % (round(float(value) * 2) / 2) if value is not None else ""
+
+
+class LAcousticsPage(QWidget):
+    """One amplifier: its meters, output strips and panel."""
+
+    changed = Signal(str, str)
+    selectedChanged = Signal(str)  # (a section view's signal: nothing is selected here)
+
+    def __init__(self, reading, editable=True):
+        super().__init__()
+        self.reading = reading
+        self.controls = {}  # {label: widget}
+        self.faders = {}  # {label: QSlider}
+        self.meters = {"inputs": [], "outputs": []}
+        self.marks = {}  # {output index: QLabel} (its state)
+        box = QVBoxLayout(self)
+        box.setContentsMargins(0, 4, 0, 0)
+        box.setSpacing(10)
+        self._strips(box)
+        self._panel(box)
+        box.addStretch(1)
+        self.refresh(reading)
+        self.set_editable(editable)
+
+    # --- building blocks ----------------------------------------------------------------
+
+    def _check(self, label, text=""):
+        box = QCheckBox(text)
+        box.toggled.connect(lambda on, label=label: self.changed.emit(label, "On" if on
+                                                                      else "Off"))
+        self.controls[label] = box
+        return box
+
+    def _number(self, label, top, suffix):
+        box = number_box(QSpinBox(), STRIP)
+        box.setRange(0, top)
+        box.setSuffix(suffix)
+        box.setKeyboardTracking(False)
+        box.valueChanged.connect(lambda v, label=label, suffix=suffix: self.changed.emit(
+            label, "%d%s" % (v, suffix)))
+        self.controls[label] = box
+        return box
+
+    def _gain(self, label):
+        combo = choice_box(GAINS, "", STRIP)
+
+        def chosen(_=None, combo=combo, label=label):
+            text = combo.currentText().strip()
+            if text in GAINS:
+                self._show_gain(label, text)
+                self.changed.emit(label, text)
+        combo.activated.connect(chosen)
+        combo.lineEdit().editingFinished.connect(chosen)
+        self.controls[label] = combo
+        fader = QSlider(Qt.Vertical)
+        fader.setRange(0, len(GAINS) - 1)
+        fader.setFixedHeight(Meter().height())
+        fader.setToolTip(label)
+        fader.valueChanged.connect(lambda v, combo=combo: combo.setEditText(GAINS[v]))
+        fader.sliderReleased.connect(lambda label=label, fader=fader: self.changed.emit(
+            label, GAINS[fader.value()]))
+        self.faders[label] = fader
+        return combo, fader
+
+    def _show_gain(self, label, text):
+        combo, fader = self.controls.get(label), self.faders.get(label)
+        if combo is not None and not combo.lineEdit().hasFocus():
+            combo.blockSignals(True)
+            combo.setEditText(text)
+            combo.blockSignals(False)
+        if fader is not None and text in GAINS and not fader.isSliderDown():
+            fader.blockSignals(True)
+            fader.setValue(GAINS.index(text))
+            fader.blockSignals(False)
+
+    def _strips(self, box):
+        r = self.reading
+        inputs = len((r.get("meters") or {}).get("inputs") or [])
+        outputs = r.get("outputs") or []
+        frame = Strips()
+        grid = QGridLayout(frame)
+        grid.setContentsMargins(0, 6, 4, 6)
+        grid.setHorizontalSpacing(12)
+        grid.setVerticalSpacing(4)
+        col = 1
+        if inputs:  # (one strip for the input meters, side by side)
+            grid.addWidget(QLabel("<b>In</b>"), 0, col, Qt.AlignHCenter)
+            sub = QLabel("Inputs")
+            sub.setObjectName("emptyDetail")
+            grid.addWidget(sub, 1, col, Qt.AlignHCenter)
+            row = QHBoxLayout()
+            row.setSpacing(4)
+            row.addStretch(1)
+            for _ in range(inputs):
+                meter = Meter()
+                self.meters["inputs"].append(meter)
+                row.addWidget(meter)
+            row.addStretch(1)
+            grid.addLayout(row, 2, col)
+            col += 1
+        rows = [("Mute", "Mute"), ("Polarity", "Invert"), ("Delay", "Delay"),
+                ("Volume", "Volume"), ("State", None)]
+        for o in outputs:
+            n = o["index"]
+            grid.addWidget(QLabel("<b>Out %d</b>" % n), 0, col, Qt.AlignHCenter)
+            mark = QLabel()
+            mark.setAlignment(Qt.AlignCenter)
+            mark.setFixedWidth(STRIP)
+            self.marks[n] = mark
+            grid.addWidget(mark, 1, col, Qt.AlignHCenter)
+            meter = Meter()
+            self.meters["outputs"].append(meter)
+            combo, fader = self._gain("Output %d Gain" % n)
+            pair = QHBoxLayout()
+            pair.setSpacing(8)
+            pair.addStretch(1)
+            pair.addWidget(meter)
+            pair.addWidget(fader)
+            pair.addStretch(1)
+            grid.addLayout(pair, 2, col)
+            grid.addWidget(combo, 3, col, Qt.AlignHCenter)
+            grid.addWidget(self._check("Output %d Mute" % n), 4, col, Qt.AlignHCenter)
+            grid.addWidget(self._check("Output %d Polarity" % n), 5, col, Qt.AlignHCenter)
+            grid.addWidget(self._number("Output %d Delay" % n, 96000, " smp"), 6, col,
+                           Qt.AlignHCenter)
+            grid.addWidget(self._number("Output %d Volume" % n, 750, ""), 7, col,
+                           Qt.AlignHCenter)
+            col += 1
+        grid.addWidget(Scale(), 2, 0)
+        for r_, (title, _) in enumerate([("Gain", None)] + rows[:-1], 3):
+            text = QLabel(title)
+            text.setObjectName("emptyDetail")
+            grid.addWidget(text, r_, 0, Qt.AlignRight | Qt.AlignVCenter)
+        grid.setColumnStretch(col, 1)
+        box.addWidget(frame)
+
+    def _panel(self, box):
+        row = QHBoxLayout()
+        row.setContentsMargins(0, 6, 0, 0)
+        row.setSpacing(12)
+        group = Panel()
+        lay = QVBoxLayout(group)
+        lay.setContentsMargins(12, 8, 12, 12)
+        lay.setSpacing(6)
+        lay.addWidget(_heading("Amplifier"))
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(14)
+        grid.setVerticalSpacing(6)
+        grid.addWidget(QLabel("Standby"), 0, 0)
+        grid.addWidget(self._check("Standby"), 0, 1, Qt.AlignLeft)
+        identify = QPushButton("Identify")
+        identify.setToolTip("Flash the amplifier's front panel")
+        identify.clicked.connect(lambda: self.changed.emit("Identify", "On"))
+        self.controls["Identify"] = identify
+        grid.addWidget(identify, 1, 1, Qt.AlignLeft)
+        lay.addLayout(grid)
+        lay.addStretch(1)
+        row.addWidget(group)
+        info = Panel()
+        lay = QVBoxLayout(info)
+        lay.setContentsMargins(12, 8, 12, 12)
+        lay.setSpacing(6)
+        lay.addWidget(_heading("Status"))
+        self.info = QGridLayout()
+        self.info.setHorizontalSpacing(14)
+        self.info.setVerticalSpacing(6)
+        self.info_values = {}
+        for n, name in enumerate(("Preset", "Layout", "Clock", "Temperature", "Redundancy")):
+            self.info.addWidget(QLabel(name), n, 0)
+            value = QLabel()
+            self.info_values[name] = value
+            self.info.addWidget(value, n, 1)
+        lay.addLayout(self.info)
+        lay.addStretch(1)
+        row.addWidget(info)
+        row.addStretch(1)
+        box.addLayout(row)
+
+    # --- values -------------------------------------------------------------------------
+
+    def refresh(self, reading):
+        """A newer reading: meters, values and states, except a control being changed."""
+        self.reading = reading
+        meters = reading.get("meters") or {}
+        for kind in ("inputs", "outputs"):
+            for meter, level in zip(self.meters[kind], meters.get(kind) or []):
+                meter.set_level(level)
+        c = theme.colors(theme.is_dark())
+        for o in reading.get("outputs") or []:
+            n = o["index"]
+            label = "Output %d " % n
+            if o.get("gain") is not None:
+                self._show_gain(label + "Gain", "%g dB" % (round(o["gain"] * 2) / 2))
+            for key, field in (("Mute", "mute"), ("Polarity", "invert")):
+                box = self.controls.get(label + key)
+                if box is not None and o.get(field) is not None:
+                    box.blockSignals(True)
+                    box.setChecked(bool(o[field]))
+                    box.blockSignals(False)
+            for key, field in (("Delay", "delay"), ("Volume", "volume")):
+                box = self.controls.get(label + key)
+                if box is not None and o.get(field) is not None and not box.hasFocus():
+                    box.blockSignals(True)
+                    box.setValue(int(o[field]))
+                    box.blockSignals(False)
+            words, key = [], None
+            if o.get("errors"):
+                words, key = [", ".join(o["errors"])], "error"
+            elif o.get("state") not in (None, "ok"):
+                words, key = [str(o["state"]).capitalize()], "error"
+            if o.get("temperature_state") in ("high", "over"):
+                words.append("Hot" if o["temperature_state"] == "high" else "Over temp")
+                key = key or "warning"
+            if o.get("clip"):
+                words.append("Clip")
+                key = "error"
+            elif o.get("limit"):
+                words.append("Limit")
+                key = key or "warning"
+            mark = self.marks.get(n)
+            if mark is not None:
+                mark.setText(" · ".join(words) or "OK")
+                mark.setStyleSheet("color: %s;" % c[key].name() if key else
+                                   "color: %s;" % c["muted"].name())
+        box = self.controls.get("Standby")
+        if box is not None and reading.get("standby") is not None:
+            box.blockSignals(True)
+            box.setChecked(bool(reading["standby"]))
+            box.blockSignals(False)
+        clock = reading.get("clock") or {}
+        temp = reading.get("temperature")
+        for name, value in (
+                ("Preset", "" if reading.get("preset") is None else str(reading["preset"])),
+                ("Layout", reading.get("layout") or ""),
+                ("Clock", " · ".join(x for x in (str(clock.get("type") or "").upper(),
+                                                 str(clock.get("status") or "").capitalize())
+                                     if x)),
+                ("Temperature", "" if temp is None else "%s °C" % temp),
+                ("Redundancy", "" if reading.get("redundancy") is None else
+                 "On" if reading["redundancy"] else "Off")):
+            self.info_values[name].setText(value or "—")
+
+    def set_editable(self, on, why="Tick Allow changes to change values"):
+        for widget in list(self.controls.values()) + list(self.faders.values()):
+            widget.setEnabled(on)
+            if not on:
+                widget.setToolTip(why)
+
+    def sizeHint(self):
+        return QSize(900, super().sizeHint().height())
