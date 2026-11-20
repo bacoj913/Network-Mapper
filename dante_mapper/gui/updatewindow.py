@@ -8,11 +8,11 @@ import sys
 import tempfile
 import threading
 
-from PySide6.QtCore import QObject, Qt, QTimer, Signal
-from PySide6.QtWidgets import (QDialog, QDialogButtonBox, QHBoxLayout, QLabel, QProgressBar,
-                               QPushButton, QTextBrowser, QVBoxLayout)
+from PySide6.QtCore import QObject, QTimer, Signal
+from PySide6.QtWidgets import QDialog
 
 from .. import __version__, netif, updates
+from .uiload import load_ui
 
 
 def notes_text(rel):
@@ -63,19 +63,11 @@ class NotesWindow(QDialog):
 
     def __init__(self, rel, parent=None, heading=None):
         super().__init__(parent)
-        self.setWindowTitle("What's New")
-        self.resize(560, 460)
-        box = QVBoxLayout(self)
-        top = QLabel("<b>%s</b>" % (heading or title(rel)))
-        top.setTextFormat(Qt.RichText)
-        box.addWidget(top)
-        notes = QTextBrowser()
-        notes.setOpenExternalLinks(True)
-        notes.setMarkdown(notes_text(rel))
-        box.addWidget(notes, 1)
-        buttons = QDialogButtonBox(QDialogButtonBox.Ok)
-        buttons.accepted.connect(self.accept)
-        box.addWidget(buttons)
+        load_ui(self, "noteswindow")  # (ui/noteswindow.ui: edit it in Qt Designer)
+        self.title_label.setText("<b>%s</b>" % heading or title(rel))
+        self.notes.setOpenExternalLinks(True)
+        self.notes.setMarkdown(notes_text(rel))
+        self.buttons.accepted.connect(self.accept)
 
 
 class UpdateWindow(QDialog):
@@ -93,39 +85,18 @@ class UpdateWindow(QDialog):
         self.how = how or updates.kind()
         self.file = updates.asset(rel, self.how)
         self.stop = False
-        self.setWindowTitle("Update Available")
-        self.resize(580, 500)
-        box = QVBoxLayout(self)
+        load_ui(self, "updatewindow")  # (ui/updatewindow.ui: edit it in Qt Designer)
         beta = " (beta)" if rel.get("prerelease") else ""
-        head = QLabel("<b>%s%s is available.</b> This is version %s." % (
+        self.head.setText("<b>%s%s is available.</b> This is version %s." % (
             title(rel), beta, __version__))
-        head.setTextFormat(Qt.RichText)
-        head.setWordWrap(True)
-        box.addWidget(head)
-        box.addWidget(QLabel("What's New"))
-        notes = QTextBrowser()
-        notes.setOpenExternalLinks(True)
-        notes.setMarkdown(notes_text(rel))
-        box.addWidget(notes, 1)
-        self.status = QLabel()
-        self.status.setWordWrap(True)
-        box.addWidget(self.status)
-        self.bar = QProgressBar()
+        self.notes.setOpenExternalLinks(True)
+        self.notes.setMarkdown(notes_text(rel))
+        self.status.setText("")
         self.bar.hide()
-        box.addWidget(self.bar)
-        row = QHBoxLayout()
-        self.skip = QPushButton("Skip This Version")
+        self.install.setText("Download and Install")
         self.skip.clicked.connect(self._skip)
-        row.addWidget(self.skip)
-        row.addStretch(1)
-        self.later = QPushButton("Later")
         self.later.clicked.connect(self._later)
-        row.addWidget(self.later)
-        self.install = QPushButton("Download and Install")
-        self.install.setDefault(True)
         self.install.clicked.connect(self._download)
-        row.addWidget(self.install)
-        box.addLayout(row)
         if self.how == "source":
             self.install.setEnabled(False)
             self.status.setText("Running from the source code: update it with git pull.")

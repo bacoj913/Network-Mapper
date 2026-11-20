@@ -7,6 +7,8 @@ from PySide6.QtGui import QColor, QPainter, QPainterPath
 from PySide6.QtWidgets import (QDialog, QDialogButtonBox, QFrame, QHBoxLayout, QLabel,
                                QPushButton, QVBoxLayout, QWidget)
 
+from .uiload import load_ui
+
 
 def steps(window):
     """The tour's steps: [(widget or None, title, text)]. A missing or hidden widget is
@@ -52,22 +54,13 @@ class Welcome(QDialog):
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setWindowTitle("Welcome to Network Mapper")
-        box = QVBoxLayout(self)
-        head = QLabel("<b>Welcome to Network Mapper</b>")
-        head.setTextFormat(Qt.RichText)
-        box.addWidget(head)
-        text = QLabel("Would you like a short tour of the window? You can take it at any "
-                      "time from Help → Take the Tour.")
-        text.setWordWrap(True)
-        box.addWidget(text)
-        buttons = QDialogButtonBox()
-        self.take = buttons.addButton("Take the Tour", QDialogButtonBox.AcceptRole)
-        buttons.addButton("Not Now", QDialogButtonBox.RejectRole)
-        buttons.accepted.connect(self.accept)
-        buttons.rejected.connect(self.reject)
+        load_ui(self, "welcome")  # (ui/welcome.ui: edit it in Qt Designer)
+        # (The buttons in the platform's order for their roles: made here.)
+        self.take = self.buttons.addButton("Take the Tour", QDialogButtonBox.AcceptRole)
+        self.buttons.addButton("Not Now", QDialogButtonBox.RejectRole)
+        self.buttons.accepted.connect(self.accept)
+        self.buttons.rejected.connect(self.reject)
         self.take.setDefault(True)
-        box.addWidget(buttons)
 
 
 class Tour(QWidget):
