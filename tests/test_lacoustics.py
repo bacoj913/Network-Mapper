@@ -440,6 +440,22 @@ class MapTest(unittest.TestCase):
         model, hubs = self.chain(core=False)
         self.assertLess(hubs["LS10-A"].rect.y, hubs["LS10-B"].rect.y)
 
+    def test_this_computer_on_ls10_port(self):
+        """This computer's card hears an LS10 (read over its HTTP API) on port 3 over LLDP;
+        the LS10's table does not list the card (macOS sends no LLDP): the card is on port 3."""
+        raw, a, b = self.raw()
+        raw["interfaces"] = [{"name": "en17", "ip": "192.0.2.130", "netmask": "255.255.255.0",
+                              "mac": "a4:83:e7:00:00:17"}]
+        raw["switches"] = [lacoustics.ls10_switch("192.0.2.53", ls10_data(
+            "LS10-A", "00:1b:92:00:5a:10", {}))]
+        raw["neighbors"] = {"en17": {"protocol": "LLDP", "name": "LS10-A", "port": "3",
+                                     "address": "192.0.2.53", "addresses": ["192.0.2.53"],
+                                     "chassis_mac": "00:1b:92:00:5a:10"}}
+        model = topology.build(raw)
+        mine = next(d for d in model["devices"] if d["kind"] == "self")
+        self.assertEqual([(x["switch"], x["if"]) for x in mine["attachments"]],
+                         [("sw-192-0-2-53", 3)])
+
 
 class UnreadTest(unittest.TestCase):
     """An L-Acoustics device not read over its HTTP API has a Config page that says why."""

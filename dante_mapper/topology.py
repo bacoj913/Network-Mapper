@@ -1540,6 +1540,9 @@ def build(raw):
             # announced are its own (its OOB port's too).
             read_addresses.update(list(heard.get("addresses") or []) + [heard.get("address")] +
                                   list(heard.get("cdp_addresses") or []))
+            if mine is not None:
+                _heard_port(mine, card_macs.get(card), heard, addresses, chassis,
+                            raw.get("switches") or [])
             continue
         device = gear_device(ip, chassis, name, model=model)
         if device is None:
@@ -2873,6 +2876,33 @@ def lacoustics_unread(d, raw, nets):
     return ("Not asked in this scan: its address was not in this computer's ARP table or a "
             "read switch's LLDP table when the HTTP API reads ran (a quick rescan does not "
             "read switches or amplifiers). A full scan asks it.")
+
+
+def _heard_port(mine, mac, heard, addresses, chassis, switches):
+    """This computer's card heard a read switch over LLDP, on `heard["port"]`: when that
+    switch's MAC table does not list the card (an LS10's table holds only its LLDP neighbors,
+    and macOS sends no LLDP), the card is on that port."""
+    sw = next((s for s in switches if s.get("ip") in addresses or
+               (chassis and same_switch_mac(chassis, {str(s.get("mac") or "").lower()}))),
+              None)
+    port = str(heard.get("port") or "").strip()
+    if sw is None or not port or (mac and mac.lower() in
+                                  {str(m).lower() for m in sw.get("fdb") or {}}):
+        return
+    sw_id = "sw-" + _slug(sw["ip"])
+    if any(a.get("switch") == sw_id for a in mine["attachments"]):
+        return
+    key = next((str(k) for k, p in (sw.get("ports") or {}).items()
+                if port.lower() in (str(k), str(p.get("name") or "").lower(),
+                                    str(p.get("alias") or "").lower()) or
+                str(p.get("name") or "").lower() == "port %s" % port.lower()), None)
+    if key is None:
+        return
+    p = sw["ports"].get(key) or sw["ports"].get(int(key)) or {}
+    mine["attachments"].append({"switch": sw_id, "if": int(key) if key.isdigit() else key,
+                                "port": p.get("name") or port, "speed": p.get("speed"),
+                                "up": p.get("up"), "in_errors": p.get("in_errors"),
+                                "mac": mac, "network": None})
 
 
 def _gm(text):

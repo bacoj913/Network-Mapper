@@ -449,6 +449,13 @@ def send(ip, label, value, logins=(), timeout=TIMEOUT, port=PORT):
     """Send one change, trying no login, then each of `logins` when it asks for one.
     Returns the login used. Raises LAcousticsError (or ValueError: not a change)."""
     path, body = change(label, value)
+    return post(ip, path, body, logins, timeout, port)
+
+
+def post(ip, path, body, logins=(), timeout=TIMEOUT, port=PORT):
+    """POST `body` (JSON) to an API path ("/api/power/standby"): a setting or an action,
+    trying no login, then each of `logins`. Returns the login used. Raises
+    LAcousticsError."""
     refused = None
     for login in dict.fromkeys([None] + [tuple(x) for x in logins if x]):
         try:
@@ -526,3 +533,182 @@ class Live:
             except LAcousticsError:
                 pass  # (no answer this time: the next try)
             self.stop_event.wait(self.every)
+
+
+# --- every setting and action (the Settings and Actions pages) ----------------------------
+
+AREAS = {"info": "Unit", "network": "Network", "hmi": "Front Panel", "ptp": "PTP",
+         "bridge": "Ports", "input": "Inputs", "output": "Outputs", "routing": "Routing",
+         "aes": "AES", "aes67": "AES67", "avb": "AVB", "power": "Power", "en54": "EN 54",
+         "control": "Output Controls", "dsp": "DSP", "gpio": "GPIO", "clock": "Clock",
+         "layout": "Layout", "configuration": "Presets", "siggen": "Signal Generator",
+         "mpl": "MPL", "madi": "MADI", "fan": "Fans", "lldp": "LLDP", "avdecc": "AVDECC"}
+WORDS = {"aes": "AES", "aes67": "AES67", "avb": "AVB", "ptp": "PTP", "hmi": "HMI",
+         "ip": "IP", "gpio": "GPIO", "gpi": "GPI", "gpo": "GPO", "hf": "HF", "lf": "LF",
+         "rstp": "RSTP", "gptp": "gPTP", "ptpv2": "PTPv2", "led": "LED", "xlr": "XLR",
+         "ana": "Analog", "mic": "Mic", "dsp": "DSP", "crf": "CRF", "mpl": "MPL",
+         "madi": "MADI", "en54": "EN 54", "hpf": "HPF", "48v": "48 V", "ab": "A/B",
+         "cd": "C/D", "z": "Z", "id": "ID", "pdelay": "Peak Delay", "gm": "Grandmaster"}
+# Settings and actions that can cut the device off the network or lose its setup: asked
+# about first, with what can happen.
+RISKY = (("/network/", "can cut the device off the network: it may not answer at its "
+          "address afterwards"),
+         ("/power/reboot", "restarts the device: its audio stops until it is back"),
+         ("/configuration/clear", "erases stored presets"),
+         ("/configuration/reset", "resets the device's settings"),
+         ("/configuration/load", "replaces the device's settings with a preset"),
+         ("/layout/", "replaces the device's layout"),
+         ("/bridge/port/", "can cut the device off the network"))
+
+
+def model_entries(data):
+    """The table of writable settings and actions (lacoustics_model.MODELS) for the device's
+    model, or []."""
+    from . import lacoustics_model
+    name = model(data).upper()
+    for key, entries in lacoustics_model.MODELS.items():
+        if key.upper() == name:
+            return entries
+    for key, entries in lacoustics_model.MODELS.items():  # ("LA12X II" -> "LA12X")
+        if name.startswith(key.upper()):
+            return entries
+    return []
+
+
+def _node(data, parts):
+    node = data
+    for part in parts:
+        if isinstance(node, dict) and part in node:
+            node = node[part]
+        elif isinstance(node, list) and str(part).isdigit():
+            node = dict(_items(node)).get(int(part))
+            if node is None:
+                return None, False
+        else:
+            return None, False
+    return node, True
+
+
+def expand(entry, data):
+    """An entry's concrete paths on this device: [(path, value)], each "<i>" replaced by the
+    indexes in the device's own data model (an action: [(path, None)] once, with "<i>" from
+    its first item)."""
+    path = entry[0]
+    parts = [p for p in path.split("/") if p]
+    found = [([], data)]
+    for part in parts:
+        nxt = []
+        for done, node in found:
+            if part == "<i>":
+                for index, item in _items(node if isinstance(node, (list, dict)) else []):
+                    nxt.append((done + [str(index)], item))
+            elif isinstance(node, dict) and part in node:
+                nxt.append((done + [part], node[part]))
+            elif entry[1] == "action":
+                nxt.append((done + [part], None))
+        found = nxt
+    return [("/" + "/".join(done), value) for done, value in found]
+
+
+def label(path):
+    """A setting's name from its path: "/input/settings/avb/3/gain" -> "Settings AVB 3
+    Gain" (its area, Inputs, is the heading it is under)."""
+    parts = [p for p in path.split("/") if p][1:]
+    out = []
+    for part in parts:
+        for word in part.split("_"):
+            out.append(WORDS.get(word.lower(), word.capitalize() if not word.isdigit()
+                                 else word))
+    if len(out) > 1 and out[-1] == "Select":  # ("Redundancy Select" -> "Redundancy")
+        out.pop()
+    return " ".join(out) or AREAS.get(path.strip("/").split("/")[0], path)
+
+
+ACTION_WORDS = {"/configuration/load": ("Preset", "Load"),
+                "/configuration/store": ("Preset", "Store"),
+                "/configuration/clear": ("Preset", "Clear"),
+                "/configuration/clear_all": ("All Presets", "Clear"),
+                "/configuration/reset": ("Settings", "Reset"),
+                "/layout/load_user_layout": ("User Layout", "Load"),
+                "/layout/load_factory_layout": ("Factory Layout", "Load"),
+                "/layout/save": ("User Layout", "Save"),
+                "/power/reboot": ("Device", "Reboot"),
+                "/network/ip/select": ("IP Addresses", "Set")}
+
+
+def action_words(path):
+    """An action's row: (what it acts on, its button): "/input/fallback/aes/clear" ->
+    ("Fallback AES", "Clear")."""
+    if path in ACTION_WORDS:
+        return ACTION_WORDS[path]
+    parent, _, last = path.rstrip("/").rpartition("/")
+    verb = " ".join(WORDS.get(w, w.capitalize()) for w in last.split("_"))
+    return (label(parent) if parent.count("/") > 1 else area(path)), verb
+
+
+def area(path):
+    first = path.strip("/").split("/")[0]
+    return AREAS.get(first, first.capitalize())
+
+
+def risk(path):
+    """What can happen when this is changed or run, for a setting or action asked about
+    first; else None."""
+    return next((why for start, why in RISKY if path.startswith(start)), None)
+
+
+def parse(entry, text):
+    """A typed value as the API takes it (the entry's type and range), or ValueError."""
+    _path, _kind, typ, rng, vals = entry
+    typ = typ or ""
+    text = str(text).strip()
+    if typ == "boolean" or typ.startswith("type_bool"):
+        if text.lower() in ("on", "true", "yes", "1"):
+            return True
+        if text.lower() in ("off", "false", "no", "0"):
+            return False
+        raise ValueError("not On or Off: %s" % text)
+    if vals:
+        match = next((v for v in vals if v.lower() == text.lower()), None)
+        if match is None:
+            raise ValueError("not one of %s" % ", ".join(vals))
+        return match
+    if typ in ("uint", "int") or typ.startswith("type_percent"):
+        try:
+            value = int(float(text))
+        except ValueError:
+            raise ValueError("not a whole number: %s" % text)
+    elif typ in ("decimal64", "type_dB", "float", "double"):
+        number = re.search(r"-?\d+(\.\d+)?", text)
+        if number is None:
+            raise ValueError("not a number: %s" % text)
+        value = float(number.group())
+    elif typ == "type_ip":
+        if not re.match(r"^\d{1,3}(\.\d{1,3}){3}$", text) or \
+                any(int(x) > 255 for x in text.split(".")):
+            raise ValueError("not an IP address: %s" % text)
+        return text
+    elif typ == "type_hex":
+        if not re.match(r"^0x[0-9A-Fa-f]+$", text):
+            raise ValueError("not a hexadecimal number (0x…): %s" % text)
+        return text.upper().replace("0X", "0x")
+    else:
+        return text
+    if typ == "uint" and value < 0:
+        raise ValueError("below 0")
+    if rng and not rng[0] <= value <= rng[1]:
+        raise ValueError("out of range (%g to %g)" % tuple(rng))
+    return value
+
+
+def shown(value):
+    """A value as the Settings page shows it."""
+    if isinstance(value, bool):
+        return "On" if value else "Off"
+    if value is None:
+        return ""
+    if isinstance(value, float):
+        return "%g" % value
+    if isinstance(value, (dict, list)):
+        return json.dumps(value)
+    return str(value)
