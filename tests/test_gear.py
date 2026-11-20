@@ -300,6 +300,39 @@ class MapTest(unittest.TestCase):
         hub = next(h for h in lay.hubs if h.id == bridge["id"])
         self.assertIn("MILAN-AMP-1", [d["name"] for d, _ in hub.devices])
 
+    def test_built_in_switch_is_the_device(self):
+        """Amps with their own built-in AVB switch (LA7.16) report it last in the clock path:
+        it is the amp itself, and both amps are under the one switch before it (an LS10)."""
+        raw = demo.raw()
+        raw["switches"] = []
+        amps = [e for e in raw["avb"]["entities"] if e["entity_name"].startswith("MILAN-AMP")]
+        self.assertGreaterEqual(len(amps), 2)
+        for amp in amps[:2]:
+            raw_mac = amp["mac"].replace(":", "").lower()
+            mine = "%s%04x" % (raw_mac[:8], int(raw_mac[8:], 16) + 1)  # (the next MAC)
+            amp["as_path"] = ["0011220000ff0003", "001b92fffe00abcd",
+                              mine[:6] + "fffe" + mine[6:]]
+        model = topology.build(raw)
+        bridges = [d for d in model["devices"] if d["id"].startswith("avb-bridge-")]
+        self.assertEqual([b["id"] for b in bridges], ["avb-bridge-001b92fffe00abcd"])
+        names = {d["name"]: d for d in model["devices"]}
+        for amp in amps[:2]:
+            self.assertEqual(names[amp["entity_name"]]["behind"], bridges[0]["id"])
+        # The switch before them already on the map (an LS10 heard over LLDP, its chassis MAC
+        # in the same block): the amps go under it, with no second switch for it.
+        raw["neighbors"] = {"en0": {"protocol": "LLDP", "name": "LS10-A", "address":
+                                    "192.0.2.53", "chassis_mac": "00:1b:92:00:ab:c0",
+                                    "platform": "LS10", "port": "1"}}
+        model = topology.build(raw)
+        ls10 = next(d for d in model["devices"] if "00:1b:92:00:ab:c0" in d.get("macs", []))
+        self.assertFalse([d for d in model["devices"] if d["id"].startswith("avb-bridge-")])
+        names = {d["name"]: d for d in model["devices"]}
+        for amp in amps[:2]:
+            self.assertEqual(names[amp["entity_name"]]["behind"], ls10["id"])
+        self.assertTrue(topology._own_clock("00:1b:92:01:02:04", ["00:1b:92:01:02:03"]))
+        self.assertFalse(topology._own_clock("00:1b:92:01:ff:03", ["00:1b:92:01:02:03"]))
+        self.assertFalse(topology._own_clock("00:1b:93:01:02:04", ["00:1b:92:01:02:03"]))
+
 
 class ScannerTest(unittest.TestCase):
     """The scanner between scans: switches heard over LLDP, and devices identified by their

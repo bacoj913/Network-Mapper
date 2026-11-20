@@ -1872,12 +1872,18 @@ def build(raw):
     for device in [d for d in devices if (d.get("avb") or {}).get("as_path")]:
         bridges = [c for c in device["avb"]["as_path"]
                    if (_clock_mac(c) or c) not in own_macs]
+        # A device with its own built-in AVB switch (an L-Acoustics LA7.16's two daisy-chain
+        # ports) reports that switch last: it is the device itself, not the switch it is on.
+        while bridges and _own_clock(_clock_mac(bridges[-1]), device["macs"]):
+            bridges.pop()
         if not bridges:
             continue
         mac = _clock_mac(bridges[-1])
         if mac in managed_macs or same_switch_mac(mac, managed_macs):
             continue  # read over SNMP: the switch is on the map, the device on its port
-        bridge = by_mac.get(mac)
+        bridge = by_mac.get(mac) or next(
+            (d for d in devices if d is not device and d.get("gear_role") == "Switch" and
+             _own_clock(mac, d.get("macs"))), None)  # (an LS10 heard over LLDP, by its block)
         if bridge is None:
             bridge = _blank("avb-bridge-" + bridges[-1], "AVB switch %s" % (mac or bridges[-1]),
                             "other", macs=[mac] if mac else [],
@@ -2126,6 +2132,12 @@ def _vlan_by_subnet(devices, switches):
                 nums = [(p.get("name") or str(i)).replace("Port ", "") for i, p in sorted(up)]
                 a["port"] = "Port %s or %s" % (", ".join(nums[:-1]), nums[-1])
                 a["port_candidates"] = [i for i, _ in sorted(up)]
+
+
+def _own_clock(mac, device_macs):
+    """Whether a clock identity's MAC is a device's own: its built-in switch, whose MAC is in
+    the same block as the device's (same_switch_mac)."""
+    return same_switch_mac(mac, [str(m).lower() for m in device_macs or []])
 
 
 def _clock_mac(clock_id):
