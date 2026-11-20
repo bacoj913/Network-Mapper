@@ -1,3 +1,11 @@
 {
-  "recommendations": ["ms-python.python", "ms-python.debugpy"]
+  // Python, and the Qt extensions: Qt Core (Qt kits) and Qt UI (Qt Designer) from The Qt
+  // Company, and Qt for Python (.ui, .qrc, .qss and .qml files with this project's PySide6).
+  "recommendations": [
+    "ms-python.python",
+    "ms-python.debugpy",
+    "theqtcompany.qt-core",
+    "theqtcompany.qt-ui",
+    "seanwu.vscode-qt-for-python"
+  ]
 }

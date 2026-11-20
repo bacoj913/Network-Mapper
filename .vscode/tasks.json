@@ -38,6 +38,22 @@
       "problemMatcher": []
     },
     {
+      "label": "Qt Designer",
+      "detail": "Opens Qt Designer from this project's PySide6 (.venv)",
+      "type": "shell",
+      "command": ".venv/bin/pyside6-designer",
+      "windows": {"command": ".venv\\Scripts\\pyside6-designer"},
+      "problemMatcher": []
+    },
+    {
+      "label": "Update the Qt project file",
+      "detail": "Writes pyproject.toml's file list for Qt Creator (after adding or removing a file)",
+      "type": "shell",
+      "command": ".venv/bin/python packaging/qt_project.py",
+      "windows": {"command": ".venv\\Scripts\\python packaging\\qt_project.py"},
+      "problemMatcher": []
+    },
+    {
       "label": "Open the built app",
       "type": "shell",
       "command": "open \"dist/Network Mapper.app\"",
