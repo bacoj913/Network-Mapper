@@ -21,6 +21,20 @@ GAINS = ["%g dB" % (x / 2) for x in range(-120, 31)]  # -60 to +15 dB, 0.5 dB st
 STRIP = 96  # px
 
 
+def polarity_button(tip="Polarity: inverted when lit"):
+    """A polarity switch as a console has it: a button marked Ø, lit (accent) when the
+    polarity is inverted."""
+    c = theme.colors(theme.is_dark())
+    button = QPushButton("Ø")
+    button.setCheckable(True)
+    button.setFixedSize(36, 24)
+    button.setToolTip(tip)
+    button.setStyleSheet("QPushButton { padding: 0px; font-weight: 600; } "
+                         "QPushButton:checked { background: %s; border-color: %s; "
+                         "color: #ffffff; }" % (c["accent"].name(), c["accent"].name()))
+    return button
+
+
 def gain_text(value):
     return "%g dB" % (round(float(value) * 2) / 2) if value is not None else ""
 
@@ -49,8 +63,8 @@ class LAcousticsPage(QWidget):
 
     # --- building blocks ----------------------------------------------------------------
 
-    def _check(self, label, text=""):
-        box = QCheckBox(text)
+    def _check(self, label, text="", box=None):
+        box = box if box is not None else QCheckBox(text)
         box.toggled.connect(lambda on, label=label: self.changed.emit(label, "On" if on
                                                                       else "Off"))
         self.controls[label] = box
@@ -150,7 +164,8 @@ class LAcousticsPage(QWidget):
             grid.addLayout(pair, 2, col)
             grid.addWidget(combo, 3, col, Qt.AlignHCenter)
             grid.addWidget(self._check("Output %d Mute" % n), 4, col, Qt.AlignHCenter)
-            grid.addWidget(self._check("Output %d Polarity" % n), 5, col, Qt.AlignHCenter)
+            grid.addWidget(self._check("Output %d Polarity" % n, box=polarity_button()), 5,
+                           col, Qt.AlignHCenter)
             grid.addWidget(self._number("Output %d Delay" % n, 96000, " smp"), 6, col,
                            Qt.AlignHCenter)
             grid.addWidget(self._number("Output %d Volume" % n, 750, ""), 7, col,
@@ -277,7 +292,7 @@ class LAcousticsPage(QWidget):
         widget = self.controls.get(label)
         if label.endswith(" Gain"):
             self._show_gain(label, text)
-        elif isinstance(widget, QCheckBox):
+        elif isinstance(widget, (QCheckBox, QPushButton)) and widget.isCheckable():
             widget.blockSignals(True)
             widget.setChecked(str(text).lower() == "on")
             widget.blockSignals(False)

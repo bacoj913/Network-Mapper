@@ -345,7 +345,9 @@ class LAcousticsStripsPage(QWidget):
                 grid.addWidget(gain, 3, col, Qt.AlignHCenter)
                 grid.addWidget(self._check(base + "mute", item.get("mute"), table), 4, col,
                                Qt.AlignHCenter)
+                from .lacousticsview import polarity_button
                 grid.addWidget(self._check(base + "polarity", item.get("polarity"), table,
+                                           box=polarity_button(),
                                            on="INVERTED", off="NORMAL"), 5, col,
                                Qt.AlignHCenter)
                 extra = (("preamp_gain", "choice"), ("48V_enable", "check"),
@@ -396,8 +398,8 @@ class LAcousticsStripsPage(QWidget):
             field.setModified(False)
             self.changed.emit(path, field.text().strip())
 
-    def _check(self, path, value, table, on=None, off=None):
-        box = QCheckBox()
+    def _check(self, path, value, table, on=None, off=None, box=None):
+        box = box if box is not None else QCheckBox()
         box.setChecked(value == on if on else bool(value))
         box.on_off = (on, off)
         if self._keep(path, box, table):
@@ -430,7 +432,7 @@ class LAcousticsStripsPage(QWidget):
         if editor is None:
             return
         editor.blockSignals(True)
-        if isinstance(editor, QCheckBox):
+        if isinstance(editor, (QCheckBox, QPushButton)) and editor.isCheckable():
             on = editor.on_off[0]
             editor.setChecked(value == on if on else bool(value))
         elif isinstance(editor, QComboBox):
