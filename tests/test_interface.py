@@ -197,6 +197,41 @@ class SourceTest(unittest.TestCase):
                 netif.remember_cards({})
         netif._source_cache["at"] = 0
 
+    def test_connect_tries_each_card(self):
+        """Two cards on one subnet (two VLANs): the first does not reach the device, the
+        second does; that card is used, and tried first the next time."""
+        import socket
+        import threading
+        from unittest import mock
+        server = socket.socket()
+        server.bind(("127.0.0.1", 0))
+        server.listen(4)
+        port = server.getsockname()[1]
+        threading.Thread(target=lambda: [server.accept() for _ in range(2)],
+                         daemon=True).start()
+        real = socket.socket
+
+        class Only(real):  # (the card at 127.0.0.2 is on the other VLAN: no answer)
+            def connect(self, address):
+                if self.getsockname()[0] == "127.0.0.2":
+                    raise OSError("timed out")
+                return super().connect(address)
+        cards = [netif.Interface("vlan5", "127.0.0.2", "255.0.0.0"),
+                 netif.Interface("vlan0", "127.0.0.3", "255.0.0.0")]
+        try:
+            with mock.patch.object(netif, "interfaces", return_value=cards), \
+                    mock.patch.object(netif.socket, "socket", Only), \
+                    mock.patch.object(netif.sys, "platform", "linux"):
+                netif._source_cache["at"] = 0
+                sock = netif.connect("127.0.0.1", port, 2)
+                self.assertEqual(sock.getsockname()[0], "127.0.0.3")
+                sock.close()
+                self.assertEqual(netif.card_sources("127.0.0.1")[0][1], "vlan0")
+        finally:
+            netif.remember_cards({})
+            netif._source_cache["at"] = 0
+            server.close()
+
 
 class TxChannelsTest(unittest.TestCase):
 

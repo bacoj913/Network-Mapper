@@ -2094,8 +2094,8 @@ class MainWindow(QMainWindow):
         self.act_reset_moved.setEnabled(bool(moved))
         pa = self._pa_codes() if self.act_pa.isChecked() and self.model else None
         self.view.map.show_model(self._with_internet(self._grouped(
-                                     topology.network_model(self._unsuppressed(self.model),
-                                                            view))),
+                                     self._network_shown(self._unsuppressed(self.model),
+                                                         view))),
                                  self.colors, show_other=not self.act_audio.isChecked(),
                                  show_labels=self.act_labels.isChecked(), aspect=aspect,
                                  moved=moved, pa=pa)
@@ -2103,8 +2103,8 @@ class MainWindow(QMainWindow):
         self._apply_overlays()  # traffic, load and cables onto the newly drawn map
         if self.prefs.get("card_width") == "fit" and self._fit_cards():
             self.view.map.show_model(self._with_internet(self._grouped(
-                                         topology.network_model(self._unsuppressed(self.model),
-                                                                view))),
+                                         self._network_shown(self._unsuppressed(self.model),
+                                                             view))),
                                      self.colors, show_other=not self.act_audio.isChecked(),
                                      show_labels=self.act_labels.isChecked(), aspect=aspect,
                                      moved=moved, pa=pa)
@@ -4251,25 +4251,55 @@ class MainWindow(QMainWindow):
     NO_SECONDARY = "No secondary network found"
 
     def _network_switch(self):
-        """Primary / Secondary / Both, always present, as in Dante Controller. Without a
-        secondary network, Secondary and Both are dimmed (with a tooltip that explains why)
-        and the map shows the primary network. Returns the network to draw."""
+        """Primary / Secondary / Both, always present and always chosen, as in Dante
+        Controller. Without a secondary network, Secondary shows an empty map with a note that
+        says so (and Both, the primary). Returns the network to draw."""
         redundant = bool(self.model) and topology.has_secondary(self.model)
-        view = self.network_view if redundant else "primary"
+        view = self.network_view
         tips = {"primary": "Primary network",
                 "secondary": "Secondary (redundant) network",
                 "both": "Both networks, each device shown once"}
         for key, button in self.net_buttons.items():
-            button.setEnabled(redundant or key == "primary")
+            button.setEnabled(True)
             button.setToolTip(tips[key] if redundant or key == "primary" else
-                              self.NO_SECONDARY)
+                              "%s: %s" % (tips[key], self.NO_SECONDARY.lower()))
             button.setChecked(key == view)
         for key, act in getattr(self, "net_actions", {}).items():
-            act.setEnabled(redundant or key == "primary")
+            act.setEnabled(True)
             act.blockSignals(True)
             act.setChecked(key == view)
             act.blockSignals(False)
         return view
+
+    def _no_secondary_note(self, show):
+        """The note over the map while Secondary is chosen and there is no secondary network."""
+        note = getattr(self, "secondary_note", None)
+        if note is None:
+            note = self.secondary_note = QLabel(
+                "<b>%s</b><br>No secondary switch was read and no device was heard on a "
+                "secondary port. Connect one of this computer's cards to the secondary "
+                "network (or to a switch on it), then scan again." % self.NO_SECONDARY,
+                self.view)
+            note.setObjectName("emptyDetail")
+            note.setWordWrap(True)
+            note.setAlignment(Qt.AlignCenter)
+        note.setVisible(show)
+        if show:
+            width = min(460, max(200, self.view.width() - 40))
+            note.setFixedWidth(width)
+            note.adjustSize()
+            note.move((self.view.width() - width) // 2,
+                      max(20, (self.view.height() - note.height()) // 2))
+            note.raise_()
+
+    def _network_shown(self, model, view):
+        """The model drawn for the network chosen: Secondary without a secondary network is
+        an empty map (and its note)."""
+        empty = view == "secondary" and bool(model) and not topology.has_secondary(model)
+        self._no_secondary_note(empty)
+        if empty:
+            return dict(model, devices=[], switches=[], links=[], flows=[])
+        return topology.network_model(model, view)
 
     def show_network(self, network):
         """Show the primary or the secondary network on the map, or both."""

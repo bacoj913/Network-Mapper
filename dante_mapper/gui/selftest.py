@@ -674,11 +674,19 @@ def _try_network_switch_without_secondary(app, win, report):
     report["network_switch_alone"] = [win.net_switch.isVisible(),
                                       [k for k, b in buttons.items() if b.isEnabled()],
                                       [k for k, b in buttons.items() if b.isChecked()]]
-    if report["network_switch_alone"] != [True, ["primary"], ["primary"]]:
+    # (Always chosen: Secondary without a secondary network is an empty map with a note.)
+    alone = [True, ["primary", "secondary", "both"], ["secondary"]]
+    if report["network_switch_alone"] != alone:
         problems.append("network switch without a secondary network: %s"
                         % report["network_switch_alone"])
-    if not win.view.map.rows:
-        problems.append("map empty with Secondary picked and no secondary network")
+    note = getattr(win, "secondary_note", None)
+    if win.view.map.rows or note is None or not note.isVisible():
+        problems.append("Secondary picked with no secondary network: not an empty map with "
+                        "its note")
+    win.show_network("primary")
+    app.processEvents()
+    if not win.view.map.rows or note.isVisible():
+        problems.append("Primary after Secondary: map empty or the note still shown")
     win.network_view = "primary"
     win.set_model(saved)
     app.processEvents()

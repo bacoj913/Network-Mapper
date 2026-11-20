@@ -97,6 +97,16 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         pass
 
 
+class StaleLldpTest(unittest.TestCase):
+    def test_down_port_entry_ignored(self):
+        """An LLDP entry on a port whose link is down is left over: not a neighbor."""
+        sw = lacoustics.ls10_switch("192.0.2.53", ls10_data(
+            "LS10-A", "00:1b:92:00:5a:10", {3: ("00:1b:92:00:40:10", "192.0.2.101"),
+                                            5: ("00:1b:92:00:40:20", "192.0.2.102")}))
+        self.assertEqual([n["local_if"] for n in sw["lldp"]], [3])
+        self.assertNotIn("00:1b:92:00:40:20", sw["fdb"])
+
+
 class ReaderTest(unittest.TestCase):
     def serve(self, refuse=False):
         handler = type("H", (_Handler,), {"data": ls10_data(), "refuse": refuse})
@@ -271,6 +281,27 @@ class MapTest(unittest.TestCase):
         self.assertTrue(found)
         self.assertTrue(all(core.rect.y < h.rect.y for h in found))
 
+    def test_switch_read_twice(self):
+        """An LS10 read twice in one scan: one switch, its problems listed once."""
+        raw, a, b = self.raw()
+        raw["switches"].append(dict(raw["switches"][0]))
+        model = topology.build(raw)
+        self.assertEqual([s["name"] for s in model["switches"]], ["LS10-A"])
+        texts = [i["text"] for i in model["issues"]]
+        self.assertEqual(len(texts), len(set(texts)))
+
+    def test_amp_named_by_its_reading(self):
+        """An amp read over its HTTP API that AVB did not find (named "L-Acoustics (address)"
+        from its MAC): named and typed from its reading."""
+        raw, a, b = self.raw()
+        raw["arp"]["192.0.2.103"] = "00:1b:92:00:71:30"
+        reading = lacoustics.amp_reading("192.0.2.103", amp_data())
+        raw["lacoustics"] = {"192.0.2.103": reading}
+        model = topology.build(raw)
+        d = next(d for d in model["devices"] if "192.0.2.103" in (d.get("ips") or []))
+        self.assertEqual(d["name"], reading["name"])
+        self.assertNotEqual(d["kind"], "other")
+
 
 class UnreadTest(unittest.TestCase):
     """An L-Acoustics device not read over its HTTP API has a Config page that says why."""
@@ -301,7 +332,7 @@ class ScanTest(unittest.TestCase):
             "fdb": {}, "lldp": [{"local_if": 1, "chassis": "00:1b:92:00:5a:10",
                                  "sys_name": "LS10", "addresses": ["192.0.2.53"]}]}]}
         ls10 = lacoustics.ls10_switch("192.0.2.53", ls10_data(
-            "LS10-A", "00:1b:92:00:5a:10", {2: ("00:1b:92:00:5b:10", "192.0.2.54"),
+            "LS10-A", "00:1b:92:00:5a:10", {9: ("00:1b:92:00:5b:10", "192.0.2.54"),
                                             3: ("00:1b:92:00:40:10", "192.0.2.101")}))
         asked, said = [], []
 
@@ -313,7 +344,7 @@ class ScanTest(unittest.TestCase):
                 return None, lacoustics.amp_reading(ip, amp_data())
             raise lacoustics.LAcousticsError("no answer")
         topology._read_lacoustics(raw, [], said.append, read=read)
-        self.assertEqual(asked, ["192.0.2.53", "192.0.2.54", "192.0.2.101"])
+        self.assertEqual(asked, ["192.0.2.53", "192.0.2.101", "192.0.2.54"])
         self.assertIn(ls10, raw["switches"])
         self.assertIn("192.0.2.101", raw["lacoustics"])
         self.assertTrue(any("192.0.2.54" in line and "no answer" in line for line in said))

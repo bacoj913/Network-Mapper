@@ -1030,6 +1030,14 @@ def build(raw):
     """Turn scan()'s raw results into the map model: devices (Dante, Milan / AVB, Unica and
     everything else found), switches, links, flows, clock and issues."""
     issues = []
+    # One record per switch address (a switch read twice in one scan, by the scan and by the
+    # read of the switches heard after it): the last read.
+    by_address = {}
+    for sw in raw.get("switches") or []:
+        by_address.pop(sw.get("ip"), None)
+        by_address[sw.get("ip")] = sw
+    if len(by_address) != len(raw.get("switches") or []):
+        raw = dict(raw, switches=list(by_address.values()))
     if raw.get("scan_error"):  # the scan could not run (the chosen card is not connected)
         _issue(issues, "error", raw["scan_error"])
     for note in raw.get("scan_notes") or []:  # something missing on this computer
@@ -2149,7 +2157,10 @@ def build(raw):
 
     for sw in switches:
         del sw["_raw"]
-        sw["gptp_grandmaster"] = any(g["is_switch"] and g["mac"] == sw["mac"] for g in gptp)
+        # (or its own reading says so: an LS10 whose grandmaster is its own clock identity)
+        own = _clock_mac(_gm((sw.get("info") or {}).get("gptp_grandmaster")))
+        sw["gptp_grandmaster"] = any(g["is_switch"] and g["mac"] == sw["mac"] for g in gptp) \
+            or bool(own and own == str(sw.get("mac") or "").lower())
     subnets = _card_subnets(raw, devices)
     _vlan_by_subnet(devices, switches)
     _clock_leader_issues(leaders, devices, issues)  # (once each device's VLAN is known)
@@ -2811,6 +2822,12 @@ def _attach_lacoustics(raw, devices, by_ip, by_mac):
              entity), None)
         if d is not None:
             d["lacoustics"] = reading
+            if unresolved(d) and (reading.get("name") or reading.get("model")):
+                # (named only by its maker and address: its own name and model from its API)
+                d["name"] = reading.get("name") or reading["model"]
+                d["model"] = d.get("model") or reading.get("model")
+                d["manufacturer"] = "L-Acoustics"
+                d["kind"] = "amplifier"
 
 
 def _behind_neighbor(sw, a, device):

@@ -344,21 +344,7 @@ def _connect(ip, port):
     out of the wrong one. On a Mac the socket is held to the card (IP_BOUND_IF), as the
     pings are; elsewhere it is bound to the card's address."""
     from . import netif
-    source = netif.source_address(ip)
-    if not source:
-        return socket.create_connection((ip, port), timeout=WEB_TIMEOUT)
-    card = next((c.name for c in netif._source_cache["cards"] if c.ip == source[0]), None)
-    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    try:
-        if card and sys.platform == "darwin":
-            sock.setsockopt(socket.IPPROTO_IP, 25, socket.if_nametoindex(card))  # IP_BOUND_IF
-        sock.bind(source)
-        sock.settimeout(WEB_TIMEOUT)
-        sock.connect((ip, port))
-    except OSError:
-        sock.close()
-        raise
-    return sock
+    return netif.connect(ip, port, WEB_TIMEOUT)
 
 
 def _get(ip, port, secure, headers=b"", path="/"):

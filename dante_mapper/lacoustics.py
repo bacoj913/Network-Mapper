@@ -17,6 +17,7 @@ LS10 (its data model under /api):
     power.status:   mains, inp24v, out24v, internal; power.backup
     monitor:        state, error;  bridge.error;  bridge.gptp.gm_id"""
 
+import http.client
 import json
 import re
 import urllib.error
@@ -39,6 +40,21 @@ class LAcousticsError(Exception):
         self.status = status
 
 
+class _Connection(http.client.HTTPConnection):
+    """An HTTP connection from this computer's card on the device's network, whatever the
+    routing table says (netif.connect: two VLANs on one subnet)."""
+
+    def connect(self):
+        from . import netif
+        timeout = self.timeout if isinstance(self.timeout, (int, float)) else None
+        self.sock = netif.connect(self.host, self.port, timeout)
+
+
+class _Handler(urllib.request.HTTPHandler):
+    def http_open(self, req):
+        return self.do_open(_Connection, req)
+
+
 def get(ip, path="/api", login=None, timeout=TIMEOUT, port=PORT):
     """GET a path of the API as JSON. `login`: (user, password) for Digest authentication.
     Raises LAcousticsError (status 401 / 403: a login is needed or was refused)."""
@@ -48,7 +64,7 @@ def get(ip, path="/api", login=None, timeout=TIMEOUT, port=PORT):
         manager = urllib.request.HTTPPasswordMgrWithDefaultRealm()
         manager.add_password(None, url, login[0], login[1])
         handlers.append(urllib.request.HTTPDigestAuthHandler(manager))
-    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), *handlers)
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _Handler, *handlers)
     try:
         with opener.open(url, timeout=timeout) as answer:
             body = answer.read()
@@ -167,6 +183,8 @@ def ls10_switch(ip, data, link_meters=None):
             address = ""
         if not chassis and not address:
             continue
+        if (ports.get(str(index)) or {}).get("up") is False:
+            continue  # (an entry left over from a link now down: not a neighbor)
         lldp.append({"local_if": index, "chassis": _mac(chassis) or chassis,
                      "port": n.get("port_desc") or "", "sys_name": n.get("system_desc") or "",
                      "addresses": [address] if address else []})

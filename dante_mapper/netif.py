@@ -389,6 +389,47 @@ def remember_card(target, card):
         _arp_cards[target] = card
 
 
+def card_sources(target):
+    """[(this computer's address, card name)] for every card on `target`'s subnet: the card
+    it answered on last first, then wired cards, then the others. Two VLANs can use one
+    subnet (a card on each): the routing table sends everything out of one of them."""
+    try:
+        addr = ipaddress.ip_address(target)
+    except ValueError:
+        return []
+    source_for(target)  # (the cards, read at most every 10 s)
+    on = [i for i in _source_cache["cards"] if addr in i.network]
+    on.sort(key=lambda i: (i.name != _arp_cards.get(target), i.wifi,
+                           getattr(i, "virtual", False)))
+    return [(i.ip, i.name) for i in on]
+
+
+def connect(target, port, timeout=None):
+    """A TCP connection to `target` from a card on its network: each card on its subnet in
+    turn (card_sources) until one connects, that card remembered for the next time. On a Mac
+    the socket is held to the card (IP_BOUND_IF), elsewhere bound to the card's address.
+    Without a card on its subnet: as the routing table says. Raises OSError."""
+    sources = card_sources(target)
+    if not sources:
+        return socket.create_connection((target, port), timeout=timeout)
+    error = None
+    for source, card in sources:
+        sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        try:
+            if sys.platform == "darwin":
+                sock.setsockopt(socket.IPPROTO_IP, 25, socket.if_nametoindex(card))
+            sock.bind((source, 0))
+            sock.settimeout(timeout)
+            sock.connect((target, port))
+        except OSError as err:
+            sock.close()
+            error = err
+            continue
+        remember_card(target, card)
+        return sock
+    raise error
+
+
 def source_address(target):
     """(this computer's address on `target`'s card, 0): for a TCP connection
     (socket.create_connection, http.client) to leave through that card, whatever the routing
