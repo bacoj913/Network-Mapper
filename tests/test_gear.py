@@ -549,6 +549,22 @@ class OneEntryPerSwitchTest(unittest.TestCase):
         self.assertFalse(topology.heard_from_read_switch(
             "4c:ea:41:00:00:df", dict(raw["neighbors"]["en17"], port="0/12"), raw["switches"]))
 
+    def test_switch_read_again_is_not_new(self):
+        """Not answering (a device on the map), then read (a switch): the Log says only that
+        the switch answers, not that a device went offline and another came online."""
+        from dante_mapper import eventlog
+        unread, read = topology.build(self.raw(read=False)), topology.build(self.raw())
+        for old, new in ((unread, read), (read, unread)):
+            texts = [(e["source"], e["text"]) for e in eventlog.changes(old, new)]
+            self.assertFalse([t for t in texts if t[0] in ("SW-A", "SW-HOSTNAME-SW") and
+                              t[1].startswith(("Went offline", "Online"))], texts)
+
+    def test_subnets_listed_once(self):
+        nets = topology.Networks({"interfaces": [
+            {"name": "en16", "ip": "10.240.0.5", "netmask": "255.252.0.0"},
+            {"name": "vlan5", "ip": "10.240.0.6", "netmask": "255.252.0.0"}]})
+        self.assertEqual(nets.off_subnet(["192.0.2.1"]), "10.240.0.0/14")
+
     def test_read_switch_is_the_only_entry(self):
         model = topology.build(self.raw())
         self.assertEqual([s["name"] for s in model["switches"]], ["SW-A"])

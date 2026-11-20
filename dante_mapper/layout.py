@@ -46,6 +46,7 @@ ROW_H = 24  # the height of one device row
 
 TALL_ROW_H = 36  # a row with a second line (PA System: an amplifier's fanout label)
 LIST_PAD = 4  # padding under the last row
+GROUP_GAP = 6  # space after an open group's last row, before the next row
 H_GAP = 34  # the gap between neighboring subtrees
 V_GAP = 76  # the gap from the bottom of a node to the nodes under it
 LANE = 26  # the lane left of a block of child rows, for the line joining them
@@ -129,6 +130,7 @@ class Hub:
         self.cloud = cloud
         self.devices = []  # [(device, port key or None)]
         self.indent = set()  # the ids of rows drawn indented (in a group under a header row)
+        self.gap_before = set()  # the ids of rows after an open group (GROUP_GAP above)
         self.children = []
         self.child_rows = []
         self.parent = None
@@ -389,8 +391,22 @@ def build(model, show_other=True, aspect=TARGET_ASPECT, moved=None, pa=False, ta
                 if group not in closed:
                     ordered += members
                     hub.indent |= {m["id"] for m, _ in members}
+                    ordered.append((None, "gap"))
             else:
                 ordered.append((d, port))
+        while ordered and ordered[-1][0] is None:  # (no gap after the last row)
+            ordered.pop()
+        gap = False
+        clean = []
+        for d, port in ordered:
+            if d is None:
+                gap = True
+                continue
+            if gap:
+                hub.gap_before.add(d["id"])
+                gap = False
+            clean.append((d, port))
+        ordered = clean
         for d, port in ordered:
             rows.append((d, port))
             if d.get("ports") and d.get("copy_of", d["id"]) in opened:
@@ -528,7 +544,8 @@ def build(model, show_other=True, aspect=TARGET_ASPECT, moved=None, pa=False, ta
 
     def node_h(hub):
         """A switch card's height: header plus a row per device."""
-        return HEAD_H + sum(row_h(d) for d, _ in hub.devices) + (LIST_PAD if hub.devices else 0)
+        return HEAD_H + sum(row_h(d) for d, _ in hub.devices) + \
+            GROUP_GAP * len(hub.gap_before) + (LIST_PAD if hub.devices else 0)
 
     def measure(hub, cols):
         """Calculate each hub's child rows and the width and height of its whole subtree
@@ -581,6 +598,8 @@ def build(model, show_other=True, aspect=TARGET_ASPECT, moved=None, pa=False, ta
         row_y = y + HEAD_H
         out.indented |= hub.indent
         for d, port in hub.devices:
+            if d["id"] in hub.gap_before:
+                row_y += GROUP_GAP
             out.rows[d["id"]] = Rect(node_x, row_y, NODE_W, row_h(d))
             out.row_hub[d["id"]] = hub
             out.row_port[d["id"]] = port

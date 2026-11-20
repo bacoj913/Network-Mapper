@@ -321,6 +321,8 @@ class RowItem(QGraphicsItem):
         self.ports_open = False  # its ports shown under it (a device with several)
         self.indented = False  # in a group under a header row (one switch port or MAC)
         self.closed = False  # a header row: its group closed
+        self.tags_on_header = False  # in a group: its port tags drawn on the header row
+        self.shared = None  # a header row: a row of its group, whose port tags it draws
         self.severity = severity
         self.attachment = attachment
         self.traffic = None  # (down, up) bit/s, from the device's side (Map Overlays)
@@ -439,6 +441,14 @@ class RowItem(QGraphicsItem):
             out.append(("D", c["dante"]))
         if any(x in ("Milan", "AVB") for x in d.get("protocols") or []):
             out.append(("M" if "Milan" in d["protocols"] else "AVB", c["avb"]))
+        if not self.tags_on_header:
+            out += self.port_tags()
+        return out
+
+    def port_tags(self):
+        """The tags of its switch port: CTL, its VLAN and TRUNK or LAG. In a group whose rows
+        all have the same ones, they are drawn once, on the group's header row."""
+        c, out = self.c, []
         if self.control and getattr(self, "show_vlan", True):
             out.append(("CTL", c["muted"]))
         if self.vlan_tag and getattr(self, "show_vlan", True):  # its VLAN, in its color
@@ -524,9 +534,18 @@ class RowItem(QGraphicsItem):
             p.setPen(c["muted"])
             p.drawText(QRectF(r.x() + 14, r.y(), 12, r.height()), Qt.AlignCenter,
                        "▸" if self.closed else "▾")
-            p.drawText(QRectF(r.x() + 14 + TRIANGLE_W, r.y(), r.width() - 36, r.height()),
+            right = r.right() - 8
+            if self.shared is not None:  # the port tags its rows share
+                tag_font = QFont(f)
+                tag_font.setPixelSize(9)
+                tag_font.setBold(True)
+                p.setRenderHint(QPainter.Antialiasing)
+                right = _draw_tags(p, self.shared.port_tags(), r, right, tag_font, f)
+                p.setPen(c["muted"])
+            room = int(right - 8 - (r.x() + 14 + TRIANGLE_W))
+            p.drawText(QRectF(r.x() + 14 + TRIANGLE_W, r.y(), room, r.height()),
                        Qt.AlignVCenter, QFontMetrics(f).elidedText(
-                           d["name"], Qt.ElideRight, int(r.width() - 36)))
+                           d["name"], Qt.ElideRight, room))
             return
         if lod < ZOOMED_OUT:
             # Too small to read: a bar for the name, and the status light, which remains visible.
@@ -576,30 +595,7 @@ class RowItem(QGraphicsItem):
         # and nothing moves it: tags, marks, traffic and ping, port, cable.
         right = r.right() - 8
         p.setRenderHint(QPainter.Antialiasing)
-        f2 = tag_font
-        for tag, color, *filled in tags:  # drawn right to left: the first at the right edge
-            p.setFont(f2)
-            # Centered on the letters' own outline (not the font's line height, which differs
-            # between systems and leaves the letter off center), the box on whole pixels so
-            # its 1 px border is sharp, and at least square.
-            w = _tag_w(QFontMetrics(f2), tag)
-            box = QRectF(round(right - w) + 0.5, round(r.center().y() - 7) + 0.5, w - 1, 13)
-            p.setPen(QPen(color, 1))
-            p.setBrush(color if filled else Qt.NoBrush)
-            p.drawRoundedRect(box, 3, 3)
-            # The letters as an outline, centered on its exact bounds: the font's measurements
-            # are those of its small hinted size, which differ from the letters drawn when
-            # zoomed in (on macOS especially), and leave them off center.
-            letters = QPainterPath()
-            letters.addText(0, 0, f2, tag)
-            bounds = letters.boundingRect()
-            letters.translate(box.center().x() - bounds.center().x(),
-                              box.center().y() - bounds.center().y())
-            p.setPen(Qt.NoPen)
-            p.fillPath(letters, (QColor("#ffffff") if color.lightness() < 140 else
-                                 QColor("#000000")) if filled else color)
-            p.setFont(f)
-            right -= w + 4
+        right = _draw_tags(p, tags, r, right, tag_font, f)
         clock = d.get("clock")
         if clock and clock.get("role") == "leader":
             p.setPen(c["leader"])
@@ -712,6 +708,36 @@ def port_mode_tag(attachment):
     if a.get("lag"):
         return "LAG"
     return "TRUNK" if a.get("mode") == "trunk" else None
+
+
+def _draw_tags(p, tags, r, right, tag_font, f):
+    """Draw row tags right to left from `right` (the first at the right edge), centered on
+    row rectangle `r`; returns the x left of the last one."""
+    f2 = tag_font
+    for tag, color, *filled in tags:
+        p.setFont(f2)
+        # Centered on the letters' own outline (not the font's line height, which differs
+        # between systems and leaves the letter off center), the box on whole pixels so
+        # its 1 px border is sharp, and at least square.
+        w = _tag_w(QFontMetrics(f2), tag)
+        box = QRectF(round(right - w) + 0.5, round(r.center().y() - 7) + 0.5, w - 1, 13)
+        p.setPen(QPen(color, 1))
+        p.setBrush(color if filled else Qt.NoBrush)
+        p.drawRoundedRect(box, 3, 3)
+        # The letters as an outline, centered on its exact bounds: the font's measurements
+        # are those of its small hinted size, which differ from the letters drawn when
+        # zoomed in (on macOS especially), and leave them off center.
+        letters = QPainterPath()
+        letters.addText(0, 0, f2, tag)
+        bounds = letters.boundingRect()
+        letters.translate(box.center().x() - bounds.center().x(),
+                          box.center().y() - bounds.center().y())
+        p.setPen(Qt.NoPen)
+        p.fillPath(letters, (QColor("#ffffff") if color.lightness() < 140 else
+                             QColor("#000000")) if filled else color)
+        p.setFont(f)
+        right -= w + 4
+    return right
 
 
 def _tag_w(metrics, tag):
@@ -835,6 +861,7 @@ class MapScene(QGraphicsScene):
                                               colors["info"], False)]
             self.addItem(item)
             self.hubs[hub.id] = item
+            groups = []  # [(header row, [its rows])]
             for d, port in hub.devices:
                 attachment = next((a for a in d["attachments"] if a["switch"] == hub.id), None)
                 row = RowItem(d, lay.rows[d["id"]], port, attachment, colors,
@@ -846,7 +873,10 @@ class MapScene(QGraphicsScene):
                     row.setToolTip("Click to close or open this group")
                     self.addItem(row)
                     self.copies[d["id"]] = row  # (not a device)
+                    groups.append((row, []))
                     continue
+                if row.indented and groups and not d.get("port_row"):
+                    groups[-1][1].append(row)
                 if pa is not None:
                     row.pa = amps.get(d.get("copy_of", d["id"]), {})
                 vlan = (attachment or {}).get("vlan")
@@ -868,6 +898,12 @@ class MapScene(QGraphicsScene):
                     self.copies[d["id"]] = row
                     continue
                 self.rows[d["id"]] = row
+            for header, members in groups:  # port tags all its rows share: on the header
+                shared = {(m.control, m.vlan_tag, m.port_mode) for m in members}
+                if members and len(shared) == 1 and members[0].port_tags():
+                    header.shared = members[0]
+                    for m in members:
+                        m.tags_on_header = True
         # Each switch link's label: its ports and speed with link labels on, its traffic with
         # Map Overlays → Traffic (set_overlays), or nothing.
         f = QFont()

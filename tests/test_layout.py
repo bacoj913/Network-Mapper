@@ -498,6 +498,25 @@ class PortGroupTest(unittest.TestCase):
         tops = [lay.rows[i].y for i in ids]
         self.assertEqual(len(tops), len(set(tops)))
 
+    def test_gap_after_group(self):
+        """An open group's last row, then a small gap, then the next row."""
+        model = topology.build(demo.raw())
+        lay = layout.build(model)
+        hub = next(h for h in lay.hubs if sum(1 for d, p in h.devices if p) >= 3)
+        (one, _), (two, _), (three, _) = [(d, p) for d, p in hub.devices if p][:3]
+        b = next(a for a in one["attachments"] if a["switch"] == hub.id)
+        a = next(a for a in two["attachments"] if a["switch"] == hub.id)
+        a["if"], a["port"] = b["if"], b.get("port")
+        h = next(h for h in layout.build(model).hubs if h.id == hub.id)
+        lay = layout.build(model)
+        rows = [d["id"] for d, _ in h.devices]
+        after = rows[rows.index(two["id"] if rows.index(two["id"]) > rows.index(one["id"])
+                                else one["id"]) + 1]
+        self.assertIn(after, h.gap_before)
+        before = rows[rows.index(after) - 1]
+        self.assertEqual(lay.rows[after].y - lay.rows[before].y,
+                         lay.rows[before].h + layout.GROUP_GAP)
+
 
 @unittest.skipUnless(HAVE_QT, "PySide6 not installed")
 class FlowsDomainTest(unittest.TestCase):

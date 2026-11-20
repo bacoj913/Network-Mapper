@@ -247,27 +247,57 @@ def _ls10(ip, data, log):
     return switch
 
 
-def _read_lacoustics(raw, device_logins, log, standard=()):
-    """L-Acoustics LS10 switches (no SNMP): every address whose MAC is L-Acoustics', not
-    already read as a switch, asked over the HTTP API; an LS10 is read as a switch."""
+def _lacoustics_candidates(raw):
+    """Addresses that can be L-Acoustics devices: an L-Acoustics MAC in the ARP table, and
+    an L-Acoustics neighbor (by chassis MAC or name) in a read switch's LLDP table or heard
+    by this computer's cards."""
     from . import lacoustics
-    done = {s.get("ip") for s in raw.get("switches") or []}
-    for ip, mac in sorted((raw.get("arp") or {}).items()):
-        if ip in done or not str(mac or "").lower().startswith(lacoustics.OUI):
-            continue
-        try:
-            switch, amp = read_lacoustics_device(ip, device_logins, log, standard,
-                                                 timeout=1.0)
-        except lacoustics.LAcousticsError as err:
-            if err.status in (401, 403):
-                raw.setdefault("lacoustics_errors", {})[ip] = str(err)
-            continue
-        if amp is not None:  # an amplifier or P1: its reading (health, outputs, streams…)
-            raw.setdefault("lacoustics", {})[ip] = amp
-            log("  %s (%s): read over its HTTP API" % (amp["name"] or amp["model"], ip))
-        if switch is not None:
-            raw.setdefault("switches", []).append(switch)
-            raw.setdefault("switch_errors", {}).pop(ip, None)
+
+    def theirs(mac, *names):
+        text = " ".join(str(n or "") for n in names).lower()
+        return str(mac or "").lower().startswith(lacoustics.OUI) or \
+            "l-acoustics" in text or "ls10" in text
+    found = [ip for ip, mac in sorted((raw.get("arp") or {}).items()) if theirs(mac)]
+    for sw in raw.get("switches") or []:
+        for n in sw.get("lldp") or []:
+            if theirs(n.get("chassis"), n.get("sys_name")):
+                found += [a for a in n.get("addresses") or [] if a]
+    for n in (raw.get("neighbors") or {}).values():
+        if theirs(n.get("chassis_mac"), n.get("platform"), n.get("descr"), n.get("name")):
+            found += [a for a in n.get("addresses") or [n.get("address")] if a]
+    return list(dict.fromkeys(found))
+
+
+def _read_lacoustics(raw, device_logins, log, standard=(), read=None):
+    """L-Acoustics LS10 switches (no SNMP) and amplifiers: each candidate address
+    (_lacoustics_candidates) not already read, asked over the HTTP API; an LS10 is read as a
+    switch, and its LLDP table gives more addresses (the next LS10s and amplifiers). A device
+    that does not answer is noted in the scan log; a refused login is listed in Errors.
+    `read`: for tests."""
+    from . import lacoustics
+    read = read or (lambda ip: read_lacoustics_device(ip, device_logins, log, standard,
+                                                      timeout=1.0))
+    tried = {s.get("ip") for s in raw.get("switches") or []} | \
+        set(raw.get("lacoustics") or {})
+    for _ in range(64):  # (each pass: the addresses the last pass's LS10s added)
+        todo = [ip for ip in _lacoustics_candidates(raw) if ip not in tried]
+        if not todo:
+            break
+        for ip in todo:
+            tried.add(ip)
+            try:
+                switch, amp = read(ip)
+            except lacoustics.LAcousticsError as err:
+                log("  L-Acoustics %s: HTTP API: %s" % (ip, err))
+                if err.status in (401, 403):
+                    raw.setdefault("lacoustics_errors", {})[ip] = str(err)
+                continue
+            if amp is not None:  # an amplifier or P1: its reading (health, outputs, streams…)
+                raw.setdefault("lacoustics", {})[ip] = amp
+                log("  %s (%s): read over its HTTP API" % (amp["name"] or amp["model"], ip))
+            if switch is not None:
+                raw.setdefault("switches", []).append(switch)
+                raw.setdefault("switch_errors", {}).pop(ip, None)
 
 
 def read_cli(host, device_logins, switch_cli, log):
@@ -916,7 +946,7 @@ class Networks:
                 continue
             if any(addr in net for net, _ in self.subnets):
                 return None
-        return ", ".join(str(net) for net, _ in self.subnets)
+        return ", ".join(dict.fromkeys(str(net) for net, _ in self.subnets))
 
     def of(self, ip):
         """"primary", "secondary" or None for an address."""
@@ -1993,6 +2023,38 @@ def build(raw):
         if on:
             clock_switch.setdefault(_clock_mac(bridges[-1]) or bridges[-1], on[0])
     by_switch_id = {sw["id"]: sw for sw in switches}
+    # A device placed by a read switch's MAC table on a port where that switch hears another
+    # neighbor over LLDP (an LS10 not read: no address this computer reaches) is behind that
+    # neighbor: the AVB switch on its clock's path goes on that port, the device under it.
+    uplinks = {}  # device id -> [the attachments it is behind]
+    for device, bridges in paths:
+        behind = [a for a in device["attachments"] if _behind_neighbor(
+            by_switch_id.get(a.get("switch")), a, device)]
+        mac = _clock_mac(bridges[-1])
+        if behind and not (mac in managed_macs or same_switch_mac(mac, managed_macs)):
+            uplinks[device["id"]] = behind
+            device["attachments"] = [a for a in device["attachments"] if a not in behind]
+            for (key, sw) in list(clock_switch.items()):
+                if any(a["switch"] == sw for a in behind):
+                    clock_switch.pop(key)
+    # The neighbor heard on that port (an LS10, by its management MAC) is the first AVB
+    # switch on every clock path through the port: that AVB switch is this device.
+    alias = {}  # clock MAC -> the neighbor device that is that switch
+    firsts = {}  # (switch id, port) -> {first AVB switch on the clock paths through it}
+    for device, bridges in paths:
+        first = next((b for b in bridges if not (
+            _clock_mac(b) in managed_macs or same_switch_mac(_clock_mac(b), managed_macs))),
+            None)
+        for a in uplinks.get(device["id"]) or []:
+            firsts.setdefault((a["switch"], str(a["if"])), set()).add(first)
+    for (sw_id, port), seen in firsts.items():
+        raw_sw = (by_switch_id.get(sw_id) or {}).get("_raw") or {}
+        heard = [n for n in raw_sw.get("lldp") or [] if str(n.get("local_if")) == port]
+        neighbor = by_mac.get(str(heard[0].get("chassis") or "").lower()) \
+            if len(heard) == 1 else None
+        if len(seen) == 1 and None not in seen and neighbor is not None and \
+                neighbor["kind"] in ("other", "network"):
+            alias[_clock_mac(next(iter(seen))) or next(iter(seen))] = neighbor
     for device, bridges in paths:
         mac = _clock_mac(bridges[-1])
         known = clock_switch.get(mac or bridges[-1])
@@ -2004,7 +2066,7 @@ def build(raw):
             continue  # (on a read switch: no AVB switch of its own on the map)
         if mac in managed_macs or same_switch_mac(mac, managed_macs):
             continue  # read over SNMP: the switch is on the map, the device on its port
-        bridge = by_mac.get(mac) or next(
+        bridge = alias.get(mac or bridges[-1]) or by_mac.get(mac) or next(
             (d for d in devices if d is not device and d.get("gear_role") == "Switch" and
              _own_clock(mac, d.get("macs"))), None)  # (an LS10 heard over LLDP, by its block)
         if bridge is None and mac:
@@ -2025,6 +2087,9 @@ def build(raw):
             bridge["found_by"] = bridge.get("found_by") or "Milan clock path"
             if not device["attachments"]:
                 device["behind"] = bridge["id"]
+            for a in uplinks.get(device["id"]) or []:
+                if not any(b["switch"] == a["switch"] for b in bridge["attachments"]):
+                    bridge["attachments"].append(dict(a, mac=None))
 
     # Cable lengths from gPTP: an AVB device's measured link delay gives its cable to the switch
     # port it is on (interface 0 on the primary network, 1 on the secondary), where the
@@ -2736,6 +2801,22 @@ def _attach_lacoustics(raw, devices, by_ip, by_mac):
              entity), None)
         if d is not None:
             d["lacoustics"] = reading
+
+
+def _behind_neighbor(sw, a, device):
+    """True when switch record `sw` hears an LLDP neighbor on attachment `a`'s port that is
+    not `device` itself (another switch between them)."""
+    if sw is None or a.get("if") is None:
+        return False
+    macs = {str(m).lower() for m in device.get("macs") or []}
+    ips = set(device.get("ips") or [])
+    for n in (sw.get("_raw") or sw).get("lldp") or []:
+        if str(n.get("local_if")) != str(a["if"]):
+            continue
+        if str(n.get("chassis") or "").lower() in macs or ips & set(n.get("addresses") or []):
+            continue
+        return True
+    return False
 
 
 def _gm(text):

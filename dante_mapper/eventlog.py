@@ -239,13 +239,20 @@ def changes(old, new, when=None):
     # Devices and switches that disappeared or returned
     old_by = {d["id"]: d for d in old["devices"]}
     new_by = {d["id"]: d for d in new["devices"]}
+
+    def everything(model):
+        """Its devices, and its switches as devices (a switch not answering is a device on
+        the map; read again, it is a switch: the same one)."""
+        return model["devices"] + [{"ips": [s["ip"]] if s.get("ip") else [],
+                                    "macs": [s["mac"]] if s.get("mac") else [],
+                                    "name": s.get("name")} for s in model["switches"]]
     for dev_id, name in old_devices.items():
         if dev_id not in devices and old_by[dev_id].get("kind") != "self" and \
-                not still_present(old_by[dev_id], new["devices"]):
+                not still_present(old_by[dev_id], everything(new)):
             add("error", name, "Went offline%s" % _about(old_by[dev_id]), device=dev_id)
     for dev_id, name in devices.items():
         if dev_id not in old_devices and new_by[dev_id].get("kind") != "self" and \
-                not still_present(new_by[dev_id], old["devices"]):
+                not still_present(new_by[dev_id], everything(old)):
             add("info", name, "Online%s" % _about(new_by[dev_id]), device=dev_id)
     for sw_id, name in old_switches.items():
         if sw_id not in switches:

@@ -217,6 +217,61 @@ class MapTest(unittest.TestCase):
         self.assertEqual(self.switch_of(model, b["entity_name"]), [("LS10-B", 3)])
         self.assertFalse([d for d in model["devices"] if d["id"].startswith("avb-bridge-")])
 
+    def test_behind_unread_ls10(self):
+        """A read switch (an M4250) puts both amps on port 1 by its MAC table, where it hears
+        an LS10 over LLDP that this computer cannot read: the LS10 from the amps' clock path
+        is on port 1, the amps under it."""
+        raw, a, b = self.raw()
+        for amp in (a, b):  # (the core switch is not an AVB switch: not on the clock path)
+            amp["as_path"] = amp["as_path"][1:]
+        raw["switches"] = [{
+            "ip": "192.0.2.100", "name": "SW-CORE", "descr": "Managed switch",
+            "mac": "28:94:01:00:00:2e",
+            "ports": {i: {"name": "0/%d" % i, "speed": 1000, "up": True, "in_errors": 0}
+                      for i in range(1, 9)},
+            "fdb": {a["mac"]: 1, b["mac"]: 1, "00:1b:92:00:5a:10": 1},
+            "lldp": [{"local_if": 1, "chassis": "00:1b:92:00:5a:10", "port": "1",
+                      "sys_name": "LS10", "addresses": ["192.0.2.53"]}]}]
+        model = topology.build(raw)
+        bridge = next(d for d in model["devices"] if d["name"] == "LS10")
+        self.assertEqual(bridge.get("gear_role"), "Switch")
+        self.assertFalse([d for d in model["devices"] if d["id"].startswith("avb-bridge-")])
+        self.assertEqual([(x["switch"], x["if"]) for x in bridge["attachments"]],
+                         [(model["switches"][0]["id"], 1)])
+        for amp in (a, b):
+            d = next(d for d in model["devices"] if d["name"] == amp["entity_name"])
+            self.assertEqual(d["attachments"], [])
+            self.assertEqual(d.get("behind"), bridge["id"])
+
+
+class ScanTest(unittest.TestCase):
+    """The scan reads each L-Acoustics address it can find: from the ARP table, from a read
+    switch's LLDP table, and from each LS10 read in turn (the chain of LS10s and amps)."""
+
+    def test_follows_lldp(self):
+        raw = {"arp": {}, "switches": [{
+            "ip": "192.0.2.100", "name": "SW-CORE", "mac": "28:94:01:00:00:2e", "ports": {},
+            "fdb": {}, "lldp": [{"local_if": 1, "chassis": "00:1b:92:00:5a:10",
+                                 "sys_name": "LS10", "addresses": ["192.0.2.53"]}]}]}
+        ls10 = lacoustics.ls10_switch("192.0.2.53", ls10_data(
+            "LS10-A", "00:1b:92:00:5a:10", {2: ("00:1b:92:00:5b:10", "192.0.2.54"),
+                                            3: ("00:1b:92:00:40:10", "192.0.2.101")}))
+        asked, said = [], []
+
+        def read(ip):
+            asked.append(ip)
+            if ip == "192.0.2.53":
+                return ls10, None
+            if ip == "192.0.2.101":
+                return None, lacoustics.amp_reading(ip, amp_data())
+            raise lacoustics.LAcousticsError("no answer")
+        topology._read_lacoustics(raw, [], said.append, read=read)
+        self.assertEqual(asked, ["192.0.2.53", "192.0.2.54", "192.0.2.101"])
+        self.assertIn(ls10, raw["switches"])
+        self.assertIn("192.0.2.101", raw["lacoustics"])
+        self.assertTrue(any("192.0.2.54" in line and "no answer" in line for line in said))
+        self.assertNotIn("192.0.2.54", raw.get("lacoustics_errors") or {})
+
 
 def amp_data(mute=False, clip=False, smps=True):
     """A made-up LA12X data model: 4 outputs, output 2 over temperature, two streams with the
