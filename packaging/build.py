@@ -5,7 +5,8 @@
 
 In VS Code: Terminal → Run Build Task (⇧⌘B / Ctrl+Shift+B).
 
-1. Makes .venv if it is missing, and installs requirements.txt, PyInstaller and Pillow in it.
+1. Makes .venv if it is missing, and installs requirements.txt, PyInstaller and Pillow in it,
+   and the native core (rust/nm_core) when Rust (cargo) is installed.
 2. Runs the unit tests (--skip-tests to leave them out).
 3. Builds with packaging/network_mapper.spec.
 4. Opens the built app on the demo network for a few seconds, to check that it starts.
@@ -47,6 +48,19 @@ def venv_python():
         os.path.join(VENV, "bin", "python")
 
 
+def native_core(python):
+    """Build and install the native core (rust/nm_core). Without Rust it is left out, and the
+    app uses the Python versions of its parts."""
+    step("Native core (rust/nm_core)")
+    if not shutil.which("cargo"):
+        print("Rust (cargo) is not installed: the native core is left out "
+              "(https://rustup.rs to add it).")
+        return
+    run(python, "-m", "pip", "install", "maturin>=1.5,<2")
+    run(python, "-m", "pip", "install", "--force-reinstall", "--no-deps",
+        os.path.join("rust", "nm_core"))
+
+
 def main():
     parser = argparse.ArgumentParser(description="Build Network Mapper on this computer.")
     parser.add_argument("--skip-tests", action="store_true", help="do not run the unit tests")
@@ -65,6 +79,7 @@ def main():
     # The encryption packages only ready-made (as the GitHub build): see build.yml.
     run(python, "-m", "pip", "install", "--only-binary=cryptography,bcrypt,pynacl",
         PYINSTALLER, "pillow", "-r", "requirements.txt")
+    native_core(python)
 
     if not args.skip_tests:
         step("Unit tests")

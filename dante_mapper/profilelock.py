@@ -11,8 +11,11 @@ once; the profile and its key are then kept in that computer's settings.
 The file is JSON: {"network_mapper_profile": 2, "kdf", "iterations", "salt", "nonce",
 "data"} (the binary fields in base64). The key is stretched with PBKDF2-HMAC-SHA256 into a
 256-bit key, and the profile is encrypted with AES-256-GCM, which also authenticates it: a
-wrong key or a changed file is refused rather than misread. The encryption is the
-`cryptography` package's (requirements.txt).
+wrong key or a changed file is refused rather than misread.
+
+The work is done by the native core (rust/nm_core, imported as `nm_core`) when it is
+installed, else by the `cryptography` package (requirements.txt). Both read and write the same
+files.
 """
 
 import base64
@@ -24,6 +27,16 @@ FORMAT = 2
 ITERATIONS = 600_000
 # Bound into the encryption, so that a file cannot pass for another kind of data.
 CONTEXT = b"network-mapper naming profile 2"
+
+try:
+    import nm_core as _native  # (the native core: rust/nm_core)
+except ImportError:
+    _native = None
+
+
+def native():
+    """Whether locking and unlocking run in the native core."""
+    return _native is not None
 
 
 def _aes(key, salt, iterations):
@@ -53,6 +66,8 @@ def lock(profile_text, key, iterations=ITERATIONS):
     """The locked file's contents for a profile (its JSON text), with `key`."""
     if not key:
         raise ValueError("A vendor key is needed")
+    if _native is not None:
+        return _native.profile_lock(profile_text, key, iterations)
     salt, nonce = os.urandom(16), os.urandom(12)
     data = _aes(key, salt, iterations).encrypt(nonce, profile_text.encode("utf-8"), CONTEXT)
     return json.dumps({"network_mapper_profile": FORMAT, "kdf": "pbkdf2-sha256",
@@ -65,6 +80,8 @@ def lock(profile_text, key, iterations=ITERATIONS):
 def unlock(text, key):
     """A locked profile's JSON text, opened with `key`. Raises ValueError for a wrong key or a
     damaged or changed file."""
+    if _native is not None:
+        return _native.profile_unlock(text, key or "")
     try:
         box = json.loads(text)
         if box.get("network_mapper_profile") != FORMAT:

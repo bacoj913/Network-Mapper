@@ -69,5 +69,37 @@ class ProfileLockTest(unittest.TestCase):
         self.assertEqual(profilelock.main(["lock", plain, locked, "--key-file"]), 2)
 
 
+@unittest.skipUnless(profilelock.native(), "the native core (rust/nm_core) is not installed")
+class NativeTest(unittest.TestCase):
+    """The native core and the Python version read each other's files."""
+
+    def python(self, call, *args):
+        native, profilelock._native = profilelock._native, None
+        try:
+            return call(*args)
+        finally:
+            profilelock._native = native
+
+    def test_both_ways(self):
+        by_python = self.python(profilelock.lock, PROFILE, "made-up key", 1000)
+        self.assertEqual(profilelock.unlock(by_python, "made-up key"), PROFILE)
+        by_native = profilelock.lock(PROFILE, "made-up key", 1000)
+        self.assertEqual(self.python(profilelock.unlock, by_native, "made-up key"), PROFILE)
+        self.assertEqual(json.loads(by_native).keys(), json.loads(by_python).keys())
+
+    def test_same_refusals(self):
+        locked = profilelock.lock(PROFILE, "made-up key", 1000)
+        for text, key in ((locked, "other key"), ("{}", "k"), ("not json", "k"),
+                          (locked.replace(json.loads(locked)["data"][:8], "AAAAAAAA"),
+                           "made-up key")):
+            with self.assertRaises(ValueError) as native:
+                profilelock.unlock(text, key)
+            with self.assertRaises(ValueError) as python:
+                self.python(profilelock.unlock, text, key)
+            self.assertEqual(str(native.exception), str(python.exception))
+        with self.assertRaises(ValueError):
+            profilelock.lock(PROFILE, "")
+
+
 if __name__ == "__main__":
     unittest.main()

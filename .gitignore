@@ -9,6 +9,8 @@ __pycache__/
 *.nmdesign
 *.nmprofile
 build/
+# Rust's build output.
+rust/*/target/
 dist/
 .venv/
 .DS_Store

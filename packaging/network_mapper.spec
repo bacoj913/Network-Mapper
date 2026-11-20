@@ -29,6 +29,8 @@ a = Analysis(
         # SSH for switches that do not answer SNMP (switchcli.py imports it when needed), and
         # the encryption for SNMPv3 and locked company profiles.
         "paramiko", *EXTRA,
+        # The native core (rust/nm_core), when it was built; else the Python versions are used.
+        "nm_core",
         # Qt's Python layer (shiboken6) loads these from code embedded in it at startup,
         # where PyInstaller can't see them. Without them the app dies before its window opens.
         "__future__", "inspect", "typing", "textwrap", "keyword", "enum", "functools",

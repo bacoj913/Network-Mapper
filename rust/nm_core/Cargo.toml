@@ -1,0 +1,24 @@
+[package]
+name = "nm_core"
+version = "0.1.0"
+edition = "2021"
+description = "Network Mapper's native core: the parts that run as compiled code"
+publish = false
+
+[lib]
+name = "nm_core"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+pyo3 = { version = "0.23", features = ["extension-module", "abi3-py39"] }
+aes-gcm = "0.10"
+pbkdf2 = { version = "0.12", default-features = false, features = ["hmac"] }
+sha2 = "0.10"
+base64 = "0.22"
+serde_json = "1"
+getrandom = "0.2"
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true
