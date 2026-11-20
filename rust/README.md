@@ -7,6 +7,7 @@ core, and both versions read and write the same data.
 | Part | Python module | Rust |
 |---|---|---|
 | Locked company profiles (.nmprofile) | `dante_mapper/profilelock.py` | `nm_core/src/profile.rs` |
+| Scan pacing (#34) | `dante_mapper/pacing.py` | `nm_core/src/pacing.rs` |
 
 ## Build
 
@@ -22,6 +23,6 @@ python -m pip install --no-deps ./rust/nm_core
 ## Checks
 
 ```
-cd rust/nm_core && cargo test --lib && cargo clippy -- -D warnings
-python -m unittest tests.test_profilelock
+cd rust/nm_core && cargo fmt --check && cargo test --lib && cargo clippy -- -D warnings
+python -m unittest tests.test_profilelock tests.test_pacing
 ```

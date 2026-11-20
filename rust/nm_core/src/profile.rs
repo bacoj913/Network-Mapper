@@ -52,7 +52,13 @@ pub fn lock(text: &str, key: &str, iterations: u32) -> Result<String, Error> {
     getrandom::getrandom(&mut salt).expect("random bytes");
     getrandom::getrandom(&mut nonce).expect("random bytes");
     let data = cipher(key, &salt, iterations)
-        .encrypt(Nonce::from_slice(&nonce), Payload { msg: text.as_bytes(), aad: CONTEXT })
+        .encrypt(
+            Nonce::from_slice(&nonce),
+            Payload {
+                msg: text.as_bytes(),
+                aad: CONTEXT,
+            },
+        )
         .map_err(|_| Error::NotLocked)?;
     // (The same layout as the Python version writes: json.dumps(..., indent=1).)
     Ok(format!(
@@ -73,19 +79,31 @@ pub fn unlock(text: &str, key: &str) -> Result<String, Error> {
         return Err(Error::NotLocked);
     }
     let field = |name: &str| -> Result<Vec<u8>, Error> {
-        let s = bx.get(name).and_then(|v| v.as_str()).ok_or(Error::NotLocked)?;
+        let s = bx
+            .get(name)
+            .and_then(|v| v.as_str())
+            .ok_or(Error::NotLocked)?;
         B64.decode(s).map_err(|_| Error::NotLocked)
     };
     let (salt, nonce, data) = (field("salt")?, field("nonce")?, field("data")?);
     let iterations = bx
         .get("iterations")
-        .and_then(|v| v.as_u64().or_else(|| v.as_str().and_then(|s| s.trim().parse().ok())))
+        .and_then(|v| {
+            v.as_u64()
+                .or_else(|| v.as_str().and_then(|s| s.trim().parse().ok()))
+        })
         .ok_or(Error::NotLocked)?;
     if iterations == 0 || iterations > MAX_ITERATIONS as u64 || nonce.len() != 12 {
         return Err(Error::NotLocked);
     }
     let plain = cipher(key, &salt, iterations as u32)
-        .decrypt(Nonce::from_slice(&nonce), Payload { msg: &data, aad: CONTEXT })
+        .decrypt(
+            Nonce::from_slice(&nonce),
+            Payload {
+                msg: &data,
+                aad: CONTEXT,
+            },
+        )
         .map_err(|_| Error::WrongKey)?;
     String::from_utf8(plain).map_err(|_| Error::WrongKey)
 }
@@ -104,7 +122,8 @@ pub fn profile_lock(py: Python<'_>, text: &str, key: &str, iterations: u32) -> P
 #[pyfunction]
 pub fn profile_unlock(py: Python<'_>, text: &str, key: &str) -> PyResult<String> {
     let (text, key) = (text.to_owned(), key.to_owned());
-    py.allow_threads(move || unlock(&text, &key)).map_err(|e| PyValueError::new_err(e.text()))
+    py.allow_threads(move || unlock(&text, &key))
+        .map_err(|e| PyValueError::new_err(e.text()))
 }
 
 #[cfg(test)]

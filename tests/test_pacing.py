@@ -63,5 +63,26 @@ class PacerTest(unittest.TestCase):
         self.assertAlmostEqual(pacing._SCAN.interval, 1 / pacing.RATE)
 
 
+@unittest.skipUnless(pacing._NativePacer, "the native core (rust/nm_core) is not installed")
+class NativeTest(unittest.TestCase):
+    def test_same_limit(self):
+        import time
+        p = pacing._NativePacer(200, 5)
+        self.assertAlmostEqual(p.interval, 0.005)
+        start = time.monotonic()
+        threads = [threading.Thread(target=lambda: [p.wait() for _ in range(5)])
+                   for _ in range(8)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        elapsed = time.monotonic() - start
+        self.assertGreaterEqual(elapsed, 0.17)  # (35 intervals of 5 ms)
+        self.assertLess(elapsed, 0.5)
+        self.assertIs(type(pacing.make()), pacing._NativePacer)
+        with self.assertRaises(ValueError):
+            pacing._NativePacer(0, 1)
+
+
 if __name__ == "__main__":
     unittest.main()

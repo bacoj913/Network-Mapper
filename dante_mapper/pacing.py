@@ -8,7 +8,9 @@ Dante device's settings) is not paced.
     pacing.pace()          # before each discovery packet
 
 The limit is a generic cell rate: each packet is due one interval (1 / RATE) after the one
-before, with up to BURST packets early."""
+before, with up to BURST packets early. The native core (rust/nm_core) does the same with a
+wait that ends on time (an operating system's sleep can overshoot by milliseconds, notably on
+Windows); without it, Pacer below is used."""
 
 import threading
 import time
@@ -38,7 +40,18 @@ class Pacer:
             self.sleep(delay)
 
 
-_SCAN = Pacer()
+try:
+    from nm_core import Pacer as _NativePacer  # (the native core: rust/nm_core)
+except ImportError:
+    _NativePacer = None
+
+
+def make(rate=RATE, burst=BURST):
+    """A pacer: the native one when the native core is installed."""
+    return (_NativePacer or Pacer)(rate, burst)
+
+
+_SCAN = make()
 
 
 def pace():
@@ -49,4 +62,4 @@ def pace():
 def set_rate(rate=RATE, burst=BURST):
     """Change the limit (packets a second, burst)."""
     global _SCAN
-    _SCAN = Pacer(rate, burst)
+    _SCAN = make(rate, burst)
