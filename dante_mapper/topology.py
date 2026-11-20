@@ -1892,6 +1892,13 @@ def build(raw):
         bridge = by_mac.get(mac) or next(
             (d for d in devices if d is not device and d.get("gear_role") == "Switch" and
              _own_clock(mac, d.get("macs"))), None)  # (an LS10 heard over LLDP, by its block)
+        if bridge is None and mac:
+            # An L-Acoustics LS10 announces its clock with another MAC than its management
+            # one (far apart): the only switch on the map by the same maker is that switch.
+            makers = [d for d in devices if d is not device and d.get("gear_role") == "Switch"
+                      and not d["id"].startswith("avb-bridge-") and
+                      any(str(m).lower()[:8] == mac[:8] for m in d.get("macs") or [])]
+            bridge = makers[0] if len(makers) == 1 else None
         if bridge is None:
             bridge = _blank("avb-bridge-" + bridges[-1], "AVB switch %s" % (mac or bridges[-1]),
                             "other", macs=[mac] if mac else [],

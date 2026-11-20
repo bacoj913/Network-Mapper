@@ -329,6 +329,19 @@ class MapTest(unittest.TestCase):
         names = {d["name"]: d for d in model["devices"]}
         for amp in amps[:2]:
             self.assertEqual(names[amp["entity_name"]]["behind"], ls10["id"])
+        # An LS10 whose clock MAC is far from its management MAC: the only switch by that
+        # maker on the map is that switch.
+        raw["neighbors"]["en0"]["chassis_mac"] = "00:1b:92:00:9a:56"
+        model = topology.build(raw)
+        ls10 = next(d for d in model["devices"] if "00:1b:92:00:9a:56" in d.get("macs", []))
+        self.assertFalse([d for d in model["devices"] if d["id"].startswith("avb-bridge-")])
+        names = {d["name"]: d for d in model["devices"]}
+        self.assertEqual(names[amps[0]["entity_name"]]["behind"], ls10["id"])
+        # Two switches by that maker: not known which; the clock's switch stays its own.
+        raw["neighbors"]["en1"] = dict(raw["neighbors"]["en0"], name="LS10-B",
+                                       address="192.0.2.54", chassis_mac="00:1b:92:00:5a:01")
+        model = topology.build(raw)
+        self.assertTrue([d for d in model["devices"] if d["id"].startswith("avb-bridge-")])
         self.assertTrue(topology._own_clock("00:1b:92:01:02:04", ["00:1b:92:01:02:03"]))
         self.assertFalse(topology._own_clock("00:1b:92:01:ff:03", ["00:1b:92:01:02:03"]))
         self.assertFalse(topology._own_clock("00:1b:93:01:02:04", ["00:1b:92:01:02:03"]))
