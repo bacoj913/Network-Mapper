@@ -9,13 +9,12 @@ import html
 import json
 
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtWidgets import (QComboBox, QDialog, QFormLayout, QHBoxLayout,
-                               QLabel, QLineEdit, QPushButton, QSpinBox, QTableWidget,
-                               QTableWidgetItem, QTabWidget, QTextBrowser, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import QDialog, QTableWidget, QTableWidgetItem
 
 from .. import bridge as B
 from ..bridge import aes67, milan
 from . import tablefit, theme
+from .uiload import load_ui
 from .widgets import number_box
 
 # Each readiness state's mark in the checklist, and the color (theme.STATUS) it is drawn in.
@@ -32,79 +31,32 @@ class BridgeWindow(QDialog):
     def __init__(self, parent=None):
         """Build the window; show_config() and set_network() fill it."""
         super().__init__(parent, Qt.Window)
-        self.setWindowTitle("Dante ↔ Milan Bridge (Beta)")
-        self.resize(820, 600)
+        load_ui(self, "bridgewindow")  # (ui/bridgewindow.ui: edit it in Qt Designer)
         self.model = None
         self.allow_changes = False
         # Placeholders until set_network() provides this computer's actual address.
         self.computer = {"ip": "192.168.10.99", "mac": "02:00:00:00:00:01"}
-        intro = QLabel("Connects Dante (AES67) and Milan / AVB devices through this computer. "
-                       "<b>Preview:</b> settings, checks and announcements only; audio is not "
-                       "bridged yet.")
-        intro.setWordWrap(True)
-        self.name = QLineEdit()
-        self.rate = QComboBox()
         for rate in B.config.RATES:
             self.rate.addItem("%g kHz" % (rate / 1000), rate)
-        self.to_milan, self.to_dante = QSpinBox(), QSpinBox()
         for box in (self.to_milan, self.to_dante):
             box.setRange(0, B.config.MAX_CHANNELS)
             box.setSingleStep(B.config.CHANNELS_PER_STREAM)
-            box.setSuffix(" channels")
+            box.setToolTip("In streams of %d channels" % B.config.CHANNELS_PER_STREAM)
             number_box(box)
-        self.multicast = QLineEdit()
-        self.name.setToolTip("Shown in Dante Controller and Milan controllers")
-        self.to_milan.setToolTip("In streams of %d channels" % B.config.CHANNELS_PER_STREAM)
-        self.to_dante.setToolTip("In streams of %d channels" % B.config.CHANNELS_PER_STREAM)
-        self.multicast.setToolTip("Address of the first AES67 stream (239.69.x.x)")
-        form = QFormLayout()
-        form.addRow("Bridge Name", self.name)
-        form.addRow("Sample Rate", self.rate)
-        form.addRow("Dante → Milan", self.to_milan)
-        form.addRow("Milan → Dante", self.to_dante)
-        form.addRow("AES67 Multicast", self.multicast)
         for widget in (self.name, self.multicast):
             widget.editingFinished.connect(self._edited)
         for box in (self.to_milan, self.to_dante):
             box.valueChanged.connect(self._edited)
         self.rate.currentIndexChanged.connect(self._edited)
-        self.checklist = QTextBrowser()
-        self.checklist.setToolTip("● ready · ● check · ✕ to fix · ○ not yet available")
-        self.channels = QTableWidget(0, 3)
+        self.channels.setColumnCount(3)
         self.channels.setHorizontalHeaderLabels(["Channel", "From", "To"])
         self.channels.verticalHeader().hide()
         tablefit.fit(self.channels)
         self.channels.setEditTriggers(QTableWidget.NoEditTriggers)
-        self.announce = QTextBrowser()
-        self.tabs = QTabWidget()
         self.tabs.setDocumentMode(True)
-        self.tabs.addTab(self.checklist, "Readiness")
-        self.tabs.addTab(self.channels, "Channels")
-        self.tabs.addTab(self.announce, "Announcements")
-        self.start = QPushButton("Start Bridge")
         self.start.setEnabled(False)
         self.start.clicked.connect(self._start)
-        self.status = QLabel()
-        self.status.setWordWrap(True)
-        close = QPushButton("Close")
-        close.clicked.connect(self.close)
-        bottom = QHBoxLayout()
-        bottom.addWidget(self.status, 1)
-        bottom.addWidget(self.start)
-        bottom.addWidget(close)
-        left = QWidget()
-        left_box = QVBoxLayout(left)
-        left_box.setContentsMargins(0, 0, 0, 0)
-        left_box.addLayout(form)
-        left_box.addStretch(1)
-        left.setFixedWidth(300)
-        body = QHBoxLayout()
-        body.addWidget(left)
-        body.addWidget(self.tabs, 1)
-        box = QVBoxLayout(self)
-        box.addWidget(intro)
-        box.addLayout(body, 1)
-        box.addLayout(bottom)
+        self.close_button.clicked.connect(self.close)
         self.bridge = B.Bridge()
 
     # --- filling -----------------------------------------------------------------------------

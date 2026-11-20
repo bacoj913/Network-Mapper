@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ui version="4.0">
+ <class>PortDetailsWindow</class>
+ <widget class="QDialog" name="PortDetailsWindow">
+  <property name="geometry">
+   <rect><x>0</x><y>0</y><width>660</width><height>640</height></rect>
+  </property>
+  <property name="windowTitle">
+   <string>Port Details</string>
+  </property>
+  <layout class="QVBoxLayout" name="box">
+   <property name="leftMargin"><number>0</number></property>
+   <property name="topMargin"><number>0</number></property>
+   <property name="rightMargin"><number>0</number></property>
+   <property name="bottomMargin"><number>0</number></property>
+   <item>
+    <widget class="QScrollArea" name="scroll">
+     <property name="frameShape"><enum>QFrame::NoFrame</enum></property>
+     <property name="widgetResizable"><bool>true</bool></property>
+     <widget class="QWidget" name="body">
+      <!-- The rows (title, then each section's heading and label / value rows) are made by
+           the code from the port's data, in this grid. -->
+      <layout class="QGridLayout" name="grid">
+       <property name="leftMargin"><number>14</number></property>
+       <property name="topMargin"><number>10</number></property>
+       <property name="rightMargin"><number>14</number></property>
+       <property name="bottomMargin"><number>14</number></property>
+       <property name="horizontalSpacing"><number>14</number></property>
+       <property name="verticalSpacing"><number>3</number></property>
+      </layout>
+     </widget>
+    </widget>
+   </item>
+  </layout>
+ </widget>
+ <resources/>
+ <connections/>
+</ui>

@@ -3,11 +3,11 @@ the front panel). Its link, VLANs, PoE and QoS, what is connected to it, its tra
 error counters by type, each with what it usually means."""
 
 from PySide6.QtCore import QSettings, Qt
-from PySide6.QtWidgets import (QDialog, QGridLayout, QLabel, QScrollArea, QVBoxLayout,
-                               QWidget)
+from PySide6.QtWidgets import QDialog, QLabel
 
 from .. import layout as L, topology
 from . import theme
+from .uiload import load_ui
 
 POE_TEXT = {"delivering power": "On", "searching": "Searching", "disabled": "Off",
             "fault": "Fault", "test": "Test"}
@@ -118,6 +118,7 @@ class PortDetailsWindow(QDialog):
 
     def __init__(self, sw, index, port, connected, counters, open_device=None, parent=None):
         super().__init__(parent)
+        load_ui(self, "portdetails")  # (ui/portdetails.ui: edit it in Qt Designer)
         name = port.get("name") or str(index)
         self.setWindowTitle("%s %s" % (sw.get("name") or "", name))
         self.setWindowFlag(Qt.WindowContextHelpButtonHint, False)
@@ -125,11 +126,7 @@ class PortDetailsWindow(QDialog):
         ids = {n: i for n, i in connected if i}
         colors = {"bad": theme.STATUS["error"], "warn": theme.STATUS["warning"]}
 
-        body = QWidget()
-        grid = QGridLayout(body)
-        grid.setContentsMargins(14, 10, 14, 14)
-        grid.setHorizontalSpacing(14)
-        grid.setVerticalSpacing(3)
+        grid = self.grid
         row = 0
         title = QLabel("<b>%s</b>" % name + ("  ·  %s" % port["alias"] if port.get("alias")
                                              else ""))
@@ -185,14 +182,6 @@ class PortDetailsWindow(QDialog):
         grid.setColumnStretch(2, 1)
         grid.setRowStretch(row, 1)
 
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        scroll.setFrameShape(QScrollArea.NoFrame)
-        scroll.setWidget(body)
-        box = QVBoxLayout(self)
-        box.setContentsMargins(0, 0, 0, 0)
-        box.addWidget(scroll)
-        self.resize(660, 640)
         geometry = QSettings().value("port_window")
         if geometry is not None:
             try:
