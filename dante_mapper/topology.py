@@ -268,6 +268,30 @@ def _lacoustics_candidates(raw):
     return list(dict.fromkeys(found))
 
 
+def _read_wireless(raw, log, read=None):
+    """#68: wireless receivers (Shure by its MAC: ULX-D, QLX-D, SLX-D, Axient Digital;
+    Sennheiser EW-DX), each asked over its maker's protocol; one that does not answer is
+    noted (an EW-DX: turn on Legacy Mode in WSM). `read`: for tests."""
+    from . import wireless
+    read = read or (lambda ip, system: wireless.read(ip, system))
+    for ip, mac in sorted((raw.get("arp") or {}).items()):
+        mac = str(mac or "").lower()
+        system = "shure" if mac.startswith(wireless.SHURE_OUI) else \
+            "sennheiser" if mac.startswith(wireless.SENNHEISER_OUI) else None
+        if system is None:
+            continue
+        try:
+            reading = read(ip, system)
+        except wireless.WirelessError as err:
+            log("  Wireless %s: %s" % (ip, err))
+            raw.setdefault("wireless_errors", {})[ip] = (system, str(err))
+            continue
+        if reading.get("channels"):
+            raw.setdefault("wireless", {})[ip] = reading
+            log("  %s (%s): %d channels read" % (
+                reading.get("model") or system, ip, len(reading["channels"])))
+
+
 def _read_lacoustics(raw, device_logins, log, standard=(), read=None, known=()):
     """L-Acoustics LS10 switches (no SNMP) and amplifiers: each candidate address
     (_lacoustics_candidates) not already read, asked over the HTTP API; an LS10 is read as a
@@ -715,6 +739,7 @@ def scan(interface_ip=None, switches=(), duration=4.0, unica_user="powersoft",
     if find_switches:
         _read_gigacores(raw, mdns_hosts, device_logins, switch_cli, log)
         _read_lacoustics(raw, device_logins, log, known=lacoustics_known)
+    _read_wireless(raw, log)
     stages.mark("GigaCore, L-Acoustics")
     if prune:
         # Present: whatever answered something itself in this scan (and this computer). The
@@ -2272,6 +2297,20 @@ def build(raw):
         if not d.get("lacoustics") and not set(d.get("ips") or []) & read_ips and \
                 is_lacoustics(d):
             d["lacoustics_unread"] = lacoustics_unread(d, raw, nets)
+    # Wireless receivers (#68): their channels on their devices, and their problems.
+    from . import wireless
+    for ip, reading in (raw.get("wireless") or {}).items():
+        d = by_ip.get(ip)
+        if d is None:
+            continue
+        d["wireless"] = reading
+        for severity, text in wireless.problems(d["name"], reading):
+            _issue(issues, severity, text, device=d["id"])
+    for ip, (system, error) in (raw.get("wireless_errors") or {}).items():
+        d = by_ip.get(ip)
+        if d is not None and system == "sennheiser" and wireless.is_receiver(d):
+            _issue(issues, "info", "%s: %s" % (d["name"], wireless.LEGACY_NOTE),
+                   device=d["id"])
     # Powersoft amplifiers' health: temperatures, fans, mains, protection (unica.py).
     for d in devices:
         for severity, text in unica.problems(d["name"], (d.get("unica") or {}).get("health")):
