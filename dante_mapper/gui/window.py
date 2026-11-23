@@ -1828,8 +1828,7 @@ class MainWindow(QMainWindow):
             self.iface_box.addItem("Every network card", "")
             self.iface_box.addItem("Every card except Wi-Fi", topology.WIRED)
             for i in found:
-                self.iface_box.addItem("%s  ·  %s%s" % (i.name, i.ip, "  (Wi-Fi)" if i.wifi
-                                                        else ""), i.name)
+                self.iface_box.addItem(netif.card_label(i), i.name)
             index = self.iface_box.findData(chosen)
             if index < 0:  # chosen by its address rather than its name
                 index = next((n + 2 for n, i in enumerate(found) if i.ip == chosen), 0)

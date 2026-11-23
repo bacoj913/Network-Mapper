@@ -146,9 +146,14 @@ def _avb_changes(old_device, device, add):
 
 
 def summary(model):
-    """"12 devices, 3 switches, 20 flows": the size of a map in a few words."""
-    return "%d devices, %d switches, %d flows" % (
+    """"12 devices, 3 switches, 20 flows": the size of a map in a few words; after a scan,
+    how long it took and each stage of it (#70): "… in 34.2 s: mDNS 4.0 s, …"."""
+    text = "%d devices, %d switches, %d flows" % (
         len(model["devices"]), len(model["switches"]), len(model["flows"]))
+    if model.get("timings"):
+        from . import topology
+        text += " in " + topology.stages_text(model["timings"])
+    return text
 
 
 def _about(device):

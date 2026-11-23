@@ -495,6 +495,45 @@ class VlanCardTest(unittest.TestCase):
         self.assertIsNone(mine["en17"].get("behind"))  # (another card: not on that switch)
 
 
+class ThisComputerAgainTest(unittest.TestCase):
+    """#93: this computer's card found again (its MAC at another address in the ARP table, an
+    address it had earlier): part of This computer, not a device of its own."""
+
+    def test_own_mac_and_address(self):
+        raw = demo.raw()
+        raw["interfaces"] = [{"name": "en16", "ip": "192.0.2.130", "netmask": "255.255.255.0",
+                              "mac": "a4:83:e7:00:00:16"}]
+        raw["arp"]["192.0.2.131"] = "a4:83:e7:00:00:16"  # (its MAC at another address)
+        raw["own"] = [{"ip": "198.51.100.130", "mac": "a4:83:e7:00:00:99"}]
+        raw["arp"]["198.51.100.130"] = "a4:83:e7:00:00:99"  # (an address of another card)
+        # (both MACs in a read switch's table, on a trunk port)
+        raw["switches"][0]["fdb"]["a4:83:e7:00:00:16"] = 2
+        raw["switches"][0]["fdb"]["a4:83:e7:00:00:99"] = 2
+        model = topology.build(raw)
+        for ip in ("192.0.2.131", "198.51.100.130"):
+            others = [d["name"] for d in model["devices"] if d["kind"] != "self" and
+                      ip in (d.get("ips") or [])]
+            self.assertEqual(others, [], ip)
+
+
+class ScanTimingsTest(unittest.TestCase):
+    """#70: how long each stage of a scan took, in the Log's Scanned line."""
+
+    def test_timings(self):
+        from dante_mapper import eventlog
+        timings = [("mDNS", 4.0), ("Milan / AVB", 6.1), ("Finding switches", 0.0)]
+        self.assertEqual(topology.stages_text(timings),
+                         "10.1 s: mDNS 4.0 s, Milan / AVB 6.1 s")
+        stages = topology._Stages()
+        stages.mark("mDNS")
+        self.assertEqual([n for n, _ in stages.done], ["mDNS"])
+        raw = demo.raw()
+        raw["timings"] = timings
+        model = topology.build(raw)
+        self.assertTrue(eventlog.summary(model).endswith(" in 10.1 s: mDNS 4.0 s, Milan / AVB "
+                                                         "6.1 s"))
+
+
 class OneEntryPerSwitchTest(unittest.TestCase):
     """A Netgear M4250 read over SSH at its management address, also found by Netgear discovery
     at its OOB address (192.168.0.239) and heard over LLDP on two cards: one switch on the map,

@@ -233,6 +233,19 @@ class SourceTest(unittest.TestCase):
             server.close()
 
 
+class CardLabelTest(unittest.TestCase):
+    def test_virtual_marked(self):
+        """#92: bridges, VPN tunnels and virtual machines' cards are marked "(virtual)"."""
+        for name in ("bridge100", "bridge101", "utun3", "vmnet8", "vboxnet0"):
+            self.assertTrue(netif.VIRTUAL.match(name), name)
+        self.assertFalse(netif.VIRTUAL.match("en16"))
+        card = netif.Interface("bridge100", "10.211.55.2", "255.255.255.0")
+        card.virtual = True
+        self.assertEqual(netif.card_label(card), "bridge100  ·  10.211.55.2  (virtual)")
+        wifi = netif.Interface("en0", "192.0.2.5", "255.255.255.0", wifi=True)
+        self.assertTrue(netif.card_label(wifi).endswith("(Wi-Fi)"))
+
+
 class TxChannelsTest(unittest.TestCase):
 
     def test_filled_to_the_count(self):

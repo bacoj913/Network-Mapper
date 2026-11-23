@@ -436,6 +436,26 @@ def _find_switches(raw, named, device_logins, write_community, cable_test, mdns_
             str(c) if isinstance(c, usm.User) else "community %s" % c for c in tried)))
 
 
+class _Stages:
+    """How long each stage of a scan took: mark(name) at the end of each."""
+
+    def __init__(self):
+        self.start = self.last = time.monotonic()
+        self.done = []  # [(stage, seconds)]
+
+    def mark(self, name):
+        now = time.monotonic()
+        self.done.append((name, round(now - self.last, 1)))
+        self.last = now
+
+
+def stages_text(timings):
+    """"34.2 s: mDNS 4.0 s, Milan / AVB 6.1 s, …" (the stages of 0.1 s or more)."""
+    total = sum(t for _, t in timings)
+    shown = ", ".join("%s %.1f s" % (n, t) for n, t in timings if t >= 0.1)
+    return "%.1f s: %s" % (total, shown or "every stage under 0.1 s")
+
+
 def scan(interface_ip=None, switches=(), duration=4.0, unica_user="powersoft",
          unica_password="powersoft", read_unica_state=True, find_avb=True, sweep=True,
          log=print, secondary=None, cable_test="off", write_community="private",
@@ -474,6 +494,7 @@ def scan(interface_ip=None, switches=(), duration=4.0, unica_user="powersoft",
 
     def away(ip):
         return bool(chosen) and elsewhere(ip, chosen, others)
+    stages = _Stages()  # (#70: how long each stage of the scan took, for the Log)
     raw = {"interface": ", ".join(i.ip for i in ifaces),
            "interfaces": [i.to_dict() for i in ifaces], "started": started,
            # Every card of this computer, scanned or not: its own addresses are never
@@ -562,6 +583,7 @@ def scan(interface_ip=None, switches=(), duration=4.0, unica_user="powersoft",
             devices.update(cache.devices())
             mdns_hosts.update(cache.hosts())
             names.update(cache.reverse_names())
+        stages.mark("mDNS")
         devices = {k: d for k, d in devices.items() if not all(away(ip) for ip in d["ips"])
                    or not d["ips"]}
         mdns_hosts = {k: h for k, h in mdns_hosts.items()
@@ -630,6 +652,7 @@ def scan(interface_ip=None, switches=(), duration=4.0, unica_user="powersoft",
                 except Exception as err:  # (an older firmware without its events: no health)
                     raw["unica"][ip]["health_error"] = str(err)
 
+        stages.mark("Dante and Unica devices")
         raw["avb"] = {"entities": [], "errors": []}
         for interface, future in f_avb:
             result = future.result()
@@ -641,6 +664,7 @@ def scan(interface_ip=None, switches=(), duration=4.0, unica_user="powersoft",
         if raw["avb"]["errors"] and log:
             log("  AVB: " + "; ".join(raw["avb"]["errors"]))
 
+        stages.mark("Milan / AVB")
         raw["switches"] = []
         raw["switch_errors"] = {}
         for host, future in f_switches.items():
@@ -652,9 +676,11 @@ def scan(interface_ip=None, switches=(), duration=4.0, unica_user="powersoft",
                 _cli_fallback(raw, host, str(err), device_logins, switch_cli, log)
         if f_sweep:
             f_sweep.result()
+        stages.mark("Switches named, address sweep")
         if find_switches:
             _find_switches(raw, switches, device_logins, write_community, cable_test,
                            mdns_hosts, log, pool, read_community, snmp_v3, chosen)
+            stages.mark("Finding switches")
         if progress:
             progress(dict(raw))  # (the switches: each device under its switch port)
         raw["clock"] = f_ptp.result()
@@ -678,6 +704,7 @@ def scan(interface_ip=None, switches=(), duration=4.0, unica_user="powersoft",
         except Exception as err:  # names are supplementary: never fail the scan for them
             raw["upnp"] = {}
             log("  UPnP names: %s" % err)
+    stages.mark("PTP, Netgear / Ubiquiti, UPnP")
     # After the sweep, the ARP table holds every device that answered. Find names for those
     # that mDNS did not name: mDNS reverse lookups, then ordinary reverse DNS, then NetBIOS.
     arp_cards = {}
@@ -688,6 +715,7 @@ def scan(interface_ip=None, switches=(), duration=4.0, unica_user="powersoft",
     if find_switches:
         _read_gigacores(raw, mdns_hosts, device_logins, switch_cli, log)
         _read_lacoustics(raw, device_logins, log, known=lacoustics_known)
+    stages.mark("GigaCore, L-Acoustics")
     if prune:
         # Present: whatever answered something itself in this scan (and this computer). The
         # others are pinged, each from its card: an address known only from this computer's
@@ -730,6 +758,9 @@ def scan(interface_ip=None, switches=(), duration=4.0, unica_user="powersoft",
         raw["netbios"] = {}
     log("  Other devices answering: %d" % len(set(raw["arp"]) | {
         ip for h in mdns_hosts.values() for ip in h["ips"]}))
+    stages.mark("Pinging, names")
+    raw["timings"] = stages.done
+    log("Scan took %s" % stages_text(stages.done))
     raw["finished"] = time.time()
     return raw
 
@@ -1508,6 +1539,19 @@ def build(raw):
     card_macs = {i.get("name"): (i.get("mac") or "").lower()
                  for i in raw.get("interfaces") or [] if i.get("name")}
     read_addresses = set()  # addresses a switch read over SNMP or SSH announced
+    # This computer found again as another device (#93): its card's MAC in a switch's tables,
+    # an address it has (or had, on another card): one of its cards, not a device of its own.
+    mine_by_mac = {card_macs.get(d.get("card")): d for d in devices
+                   if d["kind"] == "self" and card_macs.get(d.get("card"))}
+    own_ips = set(own) | own_elsewhere_ips
+    for d in [d for d in devices if d["kind"] == "other"]:
+        mine = next((mine_by_mac[str(m).lower()] for m in d.get("macs") or []
+                     if str(m).lower() in mine_by_mac), None)
+        if mine is None and set(d.get("ips") or []) & own_ips:
+            mine = next((x for x in devices if x["kind"] == "self" and
+                         set(x.get("ips") or []) & set(d["ips"])), me)
+        if mine is not None:
+            absorb(mine, d)
     heard_on = {}  # card -> the map id of the switch heard on it
     for card, heard in sorted((raw.get("neighbors") or {}).items()):  # LLDP / CDP
         addresses = heard.get("addresses") or ([heard["address"]] if heard.get("address")
@@ -1875,6 +1919,7 @@ def build(raw):
 
     # MACs that the switches learned on edge ports and that nothing else accounts for.
     known_macs = set(by_mac) | {sw["mac"] for sw in switches if sw["mac"]}
+    mine_macs = {m for m in list(card_macs.values()) + list(own_elsewhere_macs) if m}
     for sw in switches:
         for mac, port in sorted(sw["_raw"]["fdb"].items()):
             # Skip uplinks (those MACs are behind another switch) and multicast MACs.
@@ -1883,6 +1928,8 @@ def build(raw):
                     _virtual_port(sw, port) or ip_of_mac.get(mac) in switch_ips or \
                     same_switch_mac(mac, read_macs):  # (another of a switch's own MACs)
                 continue  # (a switch's own VLAN interface: the switch itself)
+            if mac in mine_macs or ip_of_mac.get(mac) in own_ips:
+                continue  # (#93: this computer, on a card it has: not a device of its own)
             known_macs.add(mac)
             heard = lldp_of.get(mac) or {}
             ip = ip_of_mac.get(mac) or next(iter(heard.get("addresses") or []), None)
@@ -2200,6 +2247,7 @@ def build(raw):
     model = {
         "subnets": subnets,
         "generated": raw.get("finished", time.time()),
+        "timings": raw.get("timings") or [],  # (#70: each stage of the scan, for the Log)
         "interface": raw.get("interface"),
         "devices": devices,
         "switches": switches,

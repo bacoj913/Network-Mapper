@@ -471,6 +471,8 @@ class PortGroupTest(unittest.TestCase):
         h = next(h for h in lay.hubs if h.id == hub.id)
         name = next(d["name"] for d, p in h.devices if d.get("group_header"))
         self.assertTrue(name.endswith("· 2 devices"), name)
+        kinds = next(d["member_kinds"] for d, p in h.devices if d.get("group_header"))
+        self.assertEqual(sorted(kinds), sorted([one["kind"], two["kind"]]))  # (#94)
         key = next(d["group_key"] for d, p in h.devices if d.get("group_header"))
         lay = layout.build(dict(model, rows_closed=[key]))
         self.assertNotIn(one["id"], lay.rows)

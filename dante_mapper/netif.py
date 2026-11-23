@@ -291,6 +291,13 @@ VIRTUAL = re.compile(r"^(bridge|utun|tun|tap|gif|stf|awdl|llw|anpi|ap\d|vmnet|vb
                      r"docker|br-|virbr|lo)", re.I)
 
 
+def card_label(card):
+    """A card as the Network card menu lists it: "en16  ·  192.0.2.10", with "(Wi-Fi)" or
+    "(virtual)" (#92: a bridge, VPN tunnel or virtual machine's card) after it."""
+    return "%s  ·  %s%s" % (card.name, card.ip, "  (Wi-Fi)" if card.wifi else
+                            "  (virtual)" if getattr(card, "virtual", False) else "")
+
+
 def _interfaces():
     found = _cards()
     names = wifi_names()

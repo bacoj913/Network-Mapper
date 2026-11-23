@@ -523,6 +523,13 @@ class RowItem(QGraphicsItem):
             band = (r.height() - 2) / len(tape)
             for i, color in enumerate(tape):
                 p.fillRect(QRectF(r.x() + 1, r.y() + 1 + i * band, 8, band), QColor(color))
+        elif d.get("group_header") and self.closed and d.get("member_kinds"):
+            # #94: a closed group's stripe is the blend of the colors of the devices in it.
+            colors = [QColor(c.get(k, c["dante"])) for k in d["member_kinds"]]
+            mix = QColor(sum(x.red() for x in colors) // len(colors),
+                         sum(x.green() for x in colors) // len(colors),
+                         sum(x.blue() for x in colors) // len(colors))
+            p.fillRect(QRectF(r.x() + 6, r.y() + 5, 3, r.height() - 10), mix)
         else:
             p.fillRect(QRectF(r.x() + 6, r.y() + 5, 3, r.height() - 10),
                        c.get(d["kind"], c["dante"]))

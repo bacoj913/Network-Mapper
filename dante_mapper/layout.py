@@ -387,7 +387,9 @@ def build(model, show_other=True, aspect=TARGET_ASPECT, moved=None, pa=False, ta
                 ordered.append(({"id": "%s#group:%s" % (hub.id, k), "group_header": True,
                                  "group_key": group, "kind": "group", "count": len(members),
                                  "name": group_row_name(hub.id, k, members), "ips": [],
-                                 "macs": [], "attachments": []}, None))
+                                 "macs": [], "attachments": [],
+                                 # (#94: its stripe, closed, the blend of theirs)
+                                 "member_kinds": [m["kind"] for m, _ in members]}, None))
                 if group not in closed:
                     ordered += members
                     hub.indent |= {m["id"] for m, _ in members}
