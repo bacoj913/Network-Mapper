@@ -709,6 +709,7 @@ class State:
                     for severity, text in notes:
                         self.monitor.tracker._add(severity, name, text, device=ids.get(ip))
         changed += self.read_lacoustics_amps(names, ids, read_lacoustics)
+        changed += self.read_receivers(names, ids)
         if changed and not self.scanning:
             self._publish("Updated: %s" % ", ".join(changed))
         return changed
@@ -736,6 +737,37 @@ class State:
             notes = lacoustics.amp_changes(name, old, new)
             if new != old:
                 raw["lacoustics"][ip] = new
+                if notes:
+                    changed.append(name)
+            with self.monitor.lock:
+                for severity, text in notes:
+                    self.monitor.tracker._add(severity, name, text, device=ids.get(ip))
+        return changed
+
+    def read_receivers(self, names, ids, read=None):
+        """#68: each wireless receiver's channels again, every HEALTH_EVERY reads: a battery
+        that runs low, a transmitter lost, clipping, as each starts or clears. Returns the
+        names that changed. `read(ip, system)`: for tests."""
+        from . import wireless
+        raw = self.raw
+        if self._amp_reads % HEALTH_EVERY or not raw.get("wireless"):
+            return []
+        read = read or (lambda ip, system: wireless.read(ip, system))
+        changed = []
+        for ip, old in list(raw["wireless"].items()):
+            try:
+                new = read(ip, old.get("system") or "shure")
+            except Exception:  # offline or busy: the presence check reports it
+                continue
+            name = names.get(ip, ip)
+            before = {t for _, t in wireless.problems(name, old)}
+            now = wireless.problems(name, new)
+            notes = [(sev, t) for sev, t in now if t not in before]
+            still = {t for _, t in now}
+            notes += [("info", t.replace(name + " ", name + " cleared: ", 1))
+                      for _, t in wireless.problems(name, old) if t not in still]
+            if new != old:
+                raw["wireless"][ip] = new
                 if notes:
                     changed.append(name)
             with self.monitor.lock:

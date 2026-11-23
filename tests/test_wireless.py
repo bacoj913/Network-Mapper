@@ -1,0 +1,182 @@
+"""Wireless receivers (#68): Shure command strings, Sennheiser Sound Control, problems, the
+scan step and the Config pages. Made-up receivers and values only."""
+
+import json
+import os
+import socket
+import sys
+import threading
+import unittest
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+
+from dante_mapper import demo, topology, wireless  # noqa: E402
+
+SHURE_ALL = (
+    "< REP MODEL {ULXD4Q} >< REP FW_VER {2.7.6} >< REP RF_BAND {G50} >"
+    "< REP DEVICE_ID {RX-FOH} >"
+    "< REP 1 CHAN_NAME {LEAD VOX                       } >< REP 1 FREQUENCY 470125 >"
+    "< REP 1 AUDIO_GAIN 030 >< REP 1 AUDIO_MUTE OFF >< REP 1 TX_TYPE ULXD2 >"
+    "< REP 1 BATT_BARS 001 >< REP 1 BATT_RUN_TIME 00024 >< REP 1 RF_ANTENNA AX >"
+    "< REP 1 RX_RF_LVL 080 >< REP 1 AUDIO_LVL 050 >"
+    "< REP 2 CHAN_NAME {SPARE} >< REP 2 FREQUENCY 478200 >< REP 2 AUDIO_GAIN 018 >"
+    "< REP 2 AUDIO_MUTE ON >< REP 2 TX_TYPE UNKNOWN >< REP 2 BATT_BARS 255 >"
+    "< REP 2 BATT_RUN_TIME 65535 >< SAMPLE 2 ALL XX 000 000 >")
+
+
+class ShureTest(unittest.TestCase):
+    def test_reading(self):
+        r = wireless.shure_reading(wireless.shure_parse(SHURE_ALL))
+        self.assertEqual((r["model"], r["band"], r["device_id"]), ("ULXD4Q", "G50", "RX-FOH"))
+        one, two = r["channels"]
+        self.assertEqual(one["name"], "LEAD VOX")
+        self.assertAlmostEqual(one["frequency"], 470.125)
+        self.assertEqual((one["gain"], one["mute"], one["tx"]), (12, False, "ULXD2"))
+        self.assertEqual((one["battery"], one["runtime"], one["antenna"]), (1, 24, "A"))
+        self.assertEqual((one["rf"], one["audio"]), (-48, 0))
+        self.assertEqual((two["tx"], two["battery"], two["runtime"], two["mute"]),
+                         (None, None, None, True))
+
+    def test_commands(self):
+        self.assertEqual(wireless.shure_command("Channel 2 Mute", "On"),
+                         "< SET 2 AUDIO_MUTE ON >")
+        self.assertEqual(wireless.shure_command("Channel 1 Gain", "+12 dB"),
+                         "< SET 1 AUDIO_GAIN 030 >")
+        self.assertEqual(wireless.shure_command("Channel 1 Name", "BV 1"),
+                         "< SET 1 CHAN_NAME {BV 1} >")
+        self.assertEqual(wireless.shure_command("Channel 3 Frequency", "472.350 MHz"),
+                         "< SET 3 FREQUENCY 472350 >")
+        self.assertEqual(wireless.shure_command("Identify", "On"), "< SET 0 FLASH ON >")
+        for label, value in (("Channel 1 Gain", "+50 dB"), ("Channel 1 Frequency", "90"),
+                             ("Channel 1 Name", "{x}")):
+            with self.assertRaises(ValueError):
+                wireless.shure_command(label, value)
+
+    def test_read_and_send_over_tcp(self):
+        server = socket.socket()
+        server.bind(("127.0.0.1", 0))
+        server.listen(4)
+        port = server.getsockname()[1]
+        got = []
+
+        def serve():
+            for _ in range(2):
+                conn, _ = server.accept()
+                text = conn.recv(4096).decode()
+                got.append(text)
+                if "GET 0 ALL" in text:
+                    conn.sendall(SHURE_ALL.encode())
+                conn.close()
+        threading.Thread(target=serve, daemon=True).start()
+        self.addCleanup(server.close)
+        r = wireless.shure_read("127.0.0.1", port=port)
+        self.assertEqual(len(r["channels"]), 2)
+        wireless.shure_query("127.0.0.1", wireless.shure_command("Channel 1 Mute", "On"),
+                             port=port, wait=0.2)
+        self.assertIn("< SET 1 AUDIO_MUTE ON >", got[-1])
+
+
+class SennheiserTest(unittest.TestCase):
+    def test_read_and_message(self):
+        server = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        server.bind(("127.0.0.1", 0))
+        port = server.getsockname()[1]
+        answers = {
+            "device": {"device": {"identity": {"product": "EW-DX EM 2", "version": "3.0.1",
+                                               "serial": "1234567890"}}},
+            "rx1": {"rx1": {"name": "HOST", "frequency": 550000, "gain": 6, "mute": False}},
+            "rx2": {"rx2": {"name": "CH 2", "frequency": 551000, "gain": 0, "mute": False}},
+            "mates": {"mates": {"tx1": {"type": "EW-DX SKM", "battery": {"gauge": 15,
+                                                                         "lifetime": 20}}}},
+            "m": {"m": {"rx1": {"rsqi": 80, "divi": 2, "af": -20}}}}
+
+        def serve():
+            for _ in range(len(answers)):
+                data, addr = server.recvfrom(65536)
+                key = next(iter(json.loads(data.decode())))
+                server.sendto(json.dumps(answers[key]).encode(), addr)
+        threading.Thread(target=serve, daemon=True).start()
+        self.addCleanup(server.close)
+        r = wireless.ewdx_read("127.0.0.1", port=port)
+        self.assertEqual(r["model"], "EW-DX EM 2")
+        host = r["channels"][0]
+        self.assertEqual((host["name"], host["tx"], host["antenna"]),
+                         ("HOST", "EW-DX SKM", "B"))
+        self.assertAlmostEqual(host["frequency"], 550.0)
+        self.assertEqual((host["battery_percent"], host["runtime"], host["audio"]),
+                         (15, 20, -20))
+        self.assertEqual(wireless.ewdx_message("Channel 1 Mute", "On"), {"rx1": {"mute": True}})
+        self.assertEqual(wireless.ewdx_message("Channel 2 Frequency", "551.200"),
+                         {"rx2": {"frequency": 551200}})
+
+    def test_no_answer_names_legacy_mode(self):
+        server = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        server.bind(("127.0.0.1", 0))  # (bound, never answers)
+        self.addCleanup(server.close)
+        with self.assertRaises(wireless.WirelessError) as err:
+            wireless.ewdx_read("127.0.0.1", timeout=0.3, port=server.getsockname()[1])
+        self.assertIn("Legacy Mode", str(err.exception))
+
+
+class ProblemsTest(unittest.TestCase):
+    def test_problems(self):
+        r = wireless.shure_reading(wireless.shure_parse(SHURE_ALL))
+        out = wireless.problems("RX-FOH", r)
+        self.assertIn(("warning", "RX-FOH LEAD VOX: battery low (24 min left)"), out)
+        self.assertIn(("warning", "RX-FOH LEAD VOX: audio clipping"), out)
+        self.assertIn(("warning", "RX-FOH SPARE: no transmitter"), out)
+        r["channels"][1]["name"] = "CH 2"  # (a default name: an unused channel)
+        self.assertFalse([t for _, t in wireless.problems("RX-FOH", r) if "CH 2" in t])
+        r["channels"][0]["runtime"] = 0
+        self.assertIn(("error", "RX-FOH LEAD VOX: battery empty"),
+                      wireless.problems("RX-FOH", r))
+
+
+class ScanTest(unittest.TestCase):
+    def test_scan_step_and_map(self):
+        raw = demo.raw()
+        ip = "192.168.10.40"  # (the demo's ULXD-RX)
+        raw["arp"][ip] = "00:0e:dd:00:00:40"
+        raw["arp"]["192.168.10.41"] = "00:1b:66:00:00:41"  # (a Sennheiser: no answer)
+        said = []
+
+        def read(address, system):
+            if system == "sennheiser":
+                raise wireless.WirelessError("timed out. " + wireless.LEGACY_NOTE)
+            return wireless.shure_reading(wireless.shure_parse(SHURE_ALL))
+        topology._read_wireless(raw, said.append, read=read)
+        self.assertIn(ip, raw["wireless"])
+        self.assertIn("192.168.10.41", raw["wireless_errors"])
+        model = topology.build(raw)
+        d = next(d for d in model["devices"] if ip in d["ips"])
+        self.assertEqual(d["wireless"]["model"], "ULXD4Q")
+        texts = [i["text"] for i in model["issues"] if i.get("device") == d["id"]]
+        self.assertTrue(any("battery low" in t for t in texts))
+
+
+@unittest.skipUnless(os.environ.get("QT_QPA_PLATFORM") or sys.platform != "linux",
+                     "needs a display")
+class ConfigTest(unittest.TestCase):
+    def test_sections(self):
+        from PySide6.QtWidgets import QApplication
+        from dante_mapper.gui import switches
+        from dante_mapper.gui.wirelessview import WirelessPage
+        QApplication.instance() or QApplication([])
+        reading = wireless.shure_reading(wireless.shure_parse(SHURE_ALL))
+        d = {"id": "rx", "name": "RX-FOH", "kind": "dante", "ips": ["192.0.2.40"], "macs": [],
+             "attachments": [], "wireless": reading}
+        sections = switches.device_sections(d)
+        names = [x["name"] for x in sections]
+        self.assertEqual(names[:3], ["Controls", "Channels", "Receiver"])
+        page = sections[0]["view"](None)
+        self.assertIsInstance(page, WirelessPage)
+        got = []
+        page.set_editable(True)
+        page.changed.connect(lambda label, value: got.append((label, value)))
+        page.controls["Channel 1 Mute"].setChecked(True)
+        self.assertEqual(got, [("Channel 1 Mute", "On")])
+        self.assertIn((d, "Wireless"), switches.config_devices({"devices": [d]}))
+
+
+if __name__ == "__main__":
+    unittest.main()

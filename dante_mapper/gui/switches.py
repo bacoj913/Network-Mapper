@@ -261,6 +261,8 @@ class _GlensoundBridge(QObject):
     la_reading = Signal(object)  # (ip, reading) from lacoustics.Live
     la_sent = Signal(object)  # (device id, label, value, value before, error or "")
     la_api = Signal(object)  # (ip, error or ""): its data model read (lacousticssettings.CACHE)
+    wl_reading = Signal(object)  # (ip, reading) from wireless.Live
+    wl_sent = Signal(object)  # (device id, label, value, value before, error or "")
     la_done = Signal(object)  # (kind, target id, path, value, value before, error or "")
 
 
@@ -507,6 +509,8 @@ class SwitchesPage(QWidget):
         self.gs_bridge.la_sent.connect(self._la_sent)
         self.gs_bridge.la_api.connect(self._la_api_read)
         self.gs_bridge.la_done.connect(self._la_done)
+        self.gs_bridge.wl_reading.connect(self._wl_reading)
+        self.gs_bridge.wl_sent.connect(self._wl_sent)
         self.la_switch = None  # an LS10 shown: its target for changes {"id", "ips", …}
         self.la_pages = {}  # "Settings" / "Actions" -> an LS10's page
         self.la_reading_ips = set()  # (data models being read)
@@ -726,7 +730,7 @@ class SwitchesPage(QWidget):
         """Whether a device's values can be changed here: a Clear-Com station, an RRCS gateway
         or a Green-GO device that was read."""
         c = (d or {}).get("comms") or {}
-        if (d or {}).get("lacoustics"):  # (an L-Acoustics device read over HTTP)
+        if (d or {}).get("lacoustics") or (d or {}).get("wireless"):  # (sent at once)
             return True
         return c.get("system") in ("ccm", "rrcs", "greengo", "glensound") and \
             not c.get("error") and not c.get("note")
@@ -744,7 +748,7 @@ class SwitchesPage(QWidget):
         self.undo_button.setVisible(bool(self.last_sent.get((d or {}).get("id"))) and not n)
         # (a Glensound device, an L-Acoustics amplifier: each change sent at once)
         glensound = ((d or {}).get("comms") or {}).get("system") == "glensound" or \
-            bool((d or {}).get("lacoustics"))
+            bool((d or {}).get("lacoustics")) or bool((d or {}).get("wireless"))
         self.review_button.setVisible(not glensound)  # (sent at once: nothing to review)
         self.undo_button.setToolTip(
             "Send the value from before the last change" if glensound else
@@ -846,8 +850,10 @@ class SwitchesPage(QWidget):
             self._update_edit_bar(self.la_switch)
             return
         from .lacousticssettings import LAcousticsStripsPage
+        from .wirelessview import WirelessPage
         if isinstance(self.view, (GlensoundPage, LAcousticsPage, LAcousticsSettingsPage,
-                                  LAcousticsActionsPage, LAcousticsStripsPage)):  # (kept open)
+                                  LAcousticsActionsPage, LAcousticsStripsPage,
+                                  WirelessPage)):  # (kept open)
             self.view.set_editable(on)
             self._update_edit_bar(self.shown_device)
             return
@@ -862,6 +868,13 @@ class SwitchesPage(QWidget):
         """The values from before the last send, as changes to review and send."""
         d = self._edit_target()
         if d is None or not self.last_sent.get(d["id"]):
+            return
+        if d.get("wireless"):  # (a receiver: sent at once)
+            from .wirelessview import WirelessPage
+            for label, value in self.last_sent.pop(d["id"]).items():
+                if isinstance(self.view, WirelessPage):
+                    self.view.show_value(label, value)
+                self._wl_send(d, label, value, ask=False)
             return
         if d.get("lacoustics"):  # (sent at once)
             from .lacousticsview import LAcousticsPage
@@ -1058,6 +1071,80 @@ class SwitchesPage(QWidget):
             self.gs_note[device_id] = ("Sent: %s" % lacoustics.change_text(
                 label, before, value), "ok")
             if before:  # (Identify has nothing to put back)
+                self.last_sent[device_id] = {label: before}
+        if shown:
+            self._update_edit_bar(d)
+
+    # --- a wireless receiver's Controls page (#68) -------------------------------------------
+
+    def _wl_start(self, view, wire=True):
+        """Connect a receiver's Controls page: its controls usable with Allow changes, each
+        change sent at once, the receiver read while the page is shown (live meters)."""
+        from .. import wireless
+        d = self.shown_device
+        if d is None:
+            return
+        if wire:
+            view.set_editable(self.allow_changes)
+            view.changed.connect(lambda label, value, d=d: self._wl_send(d, label, value))
+        ip = (d.get("ips") or [None])[0]
+        system = (d.get("wireless") or {}).get("system") or "shure"
+        if ip and self.isVisible() and self.live is None:
+            self.live = wireless.Live(ip, system, lambda r, ip=ip:
+                                      self.gs_bridge.wl_reading.emit((ip, r)))
+            self.live.start()
+
+    def _wl_reading(self, item):
+        from .wirelessview import WirelessPage
+        ip, reading = item
+        d = self.shown_device
+        if self.live is None or d is None or ip not in (d.get("ips") or []) or \
+                not isinstance(self.view, WirelessPage):
+            return
+        d["wireless"] = reading
+        self.view.refresh(reading)
+
+    def _wl_send(self, d, label, value, ask=True):
+        """Send one change to a receiver (on a thread); a new frequency is asked about first."""
+        import threading
+        from .. import wireless
+        from .wirelessview import WirelessPage
+        reading = d.get("wireless") or {}
+        before = wireless.values(reading).get(label, "")
+        if ask and label.endswith(" Frequency") and not self._confirm(
+                "%s: %s → %s" % (label, before or "?", value),
+                "changes what the transmitter must be on: a wrong frequency can drop the mic"):
+            if isinstance(self.view, WirelessPage):
+                self.view.show_value(label, before)
+            return
+        ip = (d.get("ips") or [None])[0]
+        system = reading.get("system") or "shure"
+        self.gs_note[d["id"]] = ("Sending %s…" % label, None)
+        self._update_edit_bar(d)
+
+        def run():
+            try:
+                wireless.send(ip, system, label, value)
+                error = ""
+            except (wireless.WirelessError, ValueError) as err:
+                error = str(err)
+            self.gs_bridge.wl_sent.emit((d["id"], label, value, before, error))
+        threading.Thread(target=run, daemon=True).start()
+
+    def _wl_sent(self, result):
+        from .wirelessview import WirelessPage
+        device_id, label, value, before, error = result
+        d = self.shown_device
+        shown = d is not None and d["id"] == device_id
+        if error:
+            self.gs_note[device_id] = ("Not sent: %s: %s" % (label, error), "error")
+            if shown and before and isinstance(self.view, WirelessPage):
+                self.view.show_value(label, before)
+        else:
+            self.gs_note[device_id] = ("Sent: %s" % ("Identify" if label == "Identify" else
+                                                     "%s: %s → %s" % (label, before or "?",
+                                                                      value)), "ok")
+            if before and label != "Identify":
                 self.last_sent[device_id] = {label: before}
         if shown:
             self._update_edit_bar(d)
@@ -1301,6 +1388,8 @@ class SwitchesPage(QWidget):
             self._gs_start(self.view, wire=False)
         elif isinstance(self.view, LAcousticsPage) and self.live is None:
             self._la_start(self.view, wire=False)
+        elif self.live is None and type(self.view).__name__ == "WirelessPage":
+            self._wl_start(self.view, wire=False)
         if self.shown_device is not None and self.panel is None and \
                 self.other_section in self.other_names[len(self.other):]:
             self._show_device(self.shown_device)
@@ -1356,6 +1445,10 @@ class SwitchesPage(QWidget):
             elif isinstance(self.view, (LAcousticsSettingsPage, LAcousticsActionsPage,
                                         LAcousticsStripsPage)):
                 self._la_page_start(self.view, self.shown_device)
+            else:
+                from .wirelessview import WirelessPage
+                if isinstance(self.view, WirelessPage):
+                    self._wl_start(self.view)
             return
         empty_model(self.device_model)
         self.device_model.setHorizontalHeaderLabels(section["columns"])
@@ -2402,6 +2495,41 @@ def device_sections(d, model=None, editor=None, changed=()):
                     ("Object ID", snmp_.get("object_id") or ""), ("Uptime", uptime),
                     ("Location", snmp_.get("location") or ""),
                     ("Contact", snmp_.get("contact") or "")) if v])
+    rx = d.get("wireless")
+    if rx:  # a wireless receiver (#68): its strips, its channels and its own details
+        from .wirelessview import WirelessPage
+        sections.append({
+            "name": "Controls", "tip": "Each channel as in Wireless Workbench: RF and audio "
+            "meters, transmitter, battery; mute, gain, name, frequency (Allow changes)",
+            "columns": ["Channel", "Frequency"],
+            "rows": [[(c.get("name") or str(c["index"]), None),
+                      ("%.3f MHz" % c["frequency"] if c.get("frequency") else "", None)]
+                     for c in rx.get("channels") or []],
+            "note": "", "edit": [], "view": lambda _, rx=rx: WirelessPage(rx)})
+        columns = ["Channel", "Name", "Frequency", "Gain", "Mute", "Transmitter", "Battery",
+                   "Time Left", "RF", "Audio"]
+        section("Channels", "Each channel's state", columns,
+                [[str(c["index"]), c.get("name") or "",
+                  "%.3f MHz" % c["frequency"] if c.get("frequency") else "",
+                  "" if c.get("gain") is None else "%+d dB" % c["gain"],
+                  ("Muted", "warn") if c.get("mute") else "Off",
+                  c.get("tx") or ("No transmitter", None),
+                  "" if c.get("battery") is None else ("%d of 5" % c["battery"],
+                                                       "bad" if c["battery"] <= 1 else None),
+                  "" if c.get("runtime") is None or not c.get("tx") else
+                  "%d:%02d" % divmod(int(c["runtime"]), 60),
+                  "" if c.get("rf") is None or not c.get("tx") else "%d dBm" % c["rf"],
+                  "" if c.get("audio") is None or not c.get("tx") else
+                  ("%d dBFS" % c["audio"], "bad" if c["audio"] >= 0 else None)]
+                 for c in rx.get("channels") or []])
+        over = "Sennheiser Sound Control (UDP 45)" if rx.get("system") == "sennheiser" \
+            else "Shure's command strings (TCP 2202)"
+        section("Receiver", "Read over %s" % over,
+                ["Setting", "Value"],
+                [[k, v] for k, v in (("Model", rx.get("model")),
+                                     ("Firmware", rx.get("firmware")),
+                                     ("Band", rx.get("band")),
+                                     ("Device ID", rx.get("device_id"))) if v])
     amp = d.get("lacoustics")
     if amp:  # an L-Acoustics amplifier or P1, read over its HTTP API (lacoustics.py)
         first = len(sections)
@@ -2641,6 +2769,10 @@ def config_devices(model):
             if d.get("lacoustics") and d["id"] not in seen]
     out += [(d, "L-Acoustics") for d in amps]
     seen |= {d["id"] for d in amps}
+    receivers = [d for d in sorted(devices, key=lambda d: L.natural_key(d["name"]))
+                 if d.get("wireless") and d["id"] not in seen]  # (#68)
+    out += [(d, "Wireless") for d in receivers]
+    seen |= {d["id"] for d in receivers}
     out += [(d, "Dante") for d in sorted(devices, key=lambda d: L.natural_key(d["name"]))
             if d.get("dante") and d["id"] not in seen and not d.get("virtual")]
     return out
