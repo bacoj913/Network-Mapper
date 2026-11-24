@@ -49,13 +49,15 @@ from .settingsdialog import SettingsDialog
 from .widgets import Blinker, SelectableText, empty_model, issue_lines, table_text
 
 APP_NAME = "Network Mapper"
-# The pages, in the order of the toolbar's segmented control (and Ctrl/⌘+1 to 7). These names
+# The pages, in the order of the toolbar's segmented control (and Ctrl/⌘+1 to 8). These names
 # are also keys (workspaces, the search field's placeholders): change them everywhere at once.
-PAGES = ("Network", "Devices", "Flows", "Connections", "Clock", "Config", "Log")
+PAGES = ("Network", "Devices", "Flows", "Connections", "Clock", "Wireless", "Config",
+         "Log")
 RENAMED_PAGES = {"Switches": "Config"}  # (saved workspaces and settings use the old names)
 # The search field's placeholder on each page: on the map it finds, in a table it filters.
 PLACEHOLDERS = {"Network": "Find a device", "Devices": "Filter devices", "Flows": "Filter flows",
                 "Connections": "Filter devices", "Clock": "Filter devices",
+                "Wireless": "Find a device",
                 "Config": "Find a device", "Log": "Filter the Log"}
 HELP_URL = "https://github.com/bacoj913/Network-Mapper"
 # A device's kind as shown to the user, in Title Case (the Type column, the sidebar's
@@ -605,6 +607,10 @@ class MainWindow(QMainWindow):
 
         # Clock: PTP leaders, gPTP grandmasters, who follows them, sample rates, lock.
         self.clock_page = clockpage.ClockPage(self._table)
+        # Wireless (#68): every receiver's channels; also Network Tools → Wireless Monitor.
+        from .wirelessmonitor import MonitorPage
+        self.wireless_page = MonitorPage()
+        self.wireless_window = None
         self.clock_page.deviceActivated.connect(lambda i: self.select("device", i))
 
         # Config: the selected switch's ports and VLANs, or another device's configuration.
@@ -646,6 +652,7 @@ class MainWindow(QMainWindow):
         self.tabs.addTab(routing.RoutingPage(self.routing_view), "Flows")
         self.tabs.addTab(self.connections_page, "Connections")
         self.tabs.addTab(self.clock_page, "Clock")
+        self.tabs.addTab(self.wireless_page, "Wireless")
         self.tabs.addTab(self.switches_page, "Config")
         self.tabs.addTab(self.log_page, "Log")
         self.setCentralWidget(self.tabs)
@@ -978,6 +985,7 @@ class MainWindow(QMainWindow):
         self.act_clear_path = a("Clear Path", self.clear_path)
         self.act_clear_path.setEnabled(False)
         self.act_tools_window = a("Show Results", lambda: self._tools_window().show_now())
+        self.act_wireless = a("Wireless Monitor…", self.show_wireless_monitor)
         self.rates = {}  # switch id -> {port: [in, out]}: the latest traffic
         self.pinger = pinger.Pinger()
         self.pings = {}  # device id -> (text, level): the latest ping times
@@ -1117,6 +1125,8 @@ class MainWindow(QMainWindow):
         m.addSeparator()
         m.addAction(self.act_trace_path)
         m.addAction(self.act_clear_path)
+        m.addSeparator()
+        m.addAction(self.act_wireless)
         m.addSeparator()
         m.addAction(self.act_tools_window)
         # View: the pages, the panels and windows.
@@ -1280,6 +1290,7 @@ class MainWindow(QMainWindow):
             row.addWidget(button)
             self.page_buttons.append(button)
         self.page_group.idClicked.connect(self.tabs.setCurrentIndex)
+        self.page_buttons[PAGES.index("Wireless")].hide()  # (until a map has receivers)
         # Right: the number of matches or rows shown, and the search field.
         self.tool_right = QWidget()
         row = QHBoxLayout(self.tool_right)
@@ -2035,6 +2046,34 @@ class MainWindow(QMainWindow):
         if changed and self.raw_model:
             self.set_model(self.raw_model)
 
+    def receivers(self):
+        """The wireless receivers of the map (#68): [(device id, name, ip, reading)]."""
+        return [(d["id"], d["name"], (d.get("ips") or [None])[0], d["wireless"])
+                for d in sorted((self.model or {}).get("devices") or [],
+                                key=lambda d: L.natural_key(d["name"])) if d.get("wireless")]
+
+    def _show_wireless_button(self, shown):
+        """The Wireless page's button in the page switcher only while the map has receivers
+        (the View menu and Network Tools → Wireless Monitor always): the switcher stays as
+        narrow as it was, centered, on a network without them."""
+        button = self.page_buttons[PAGES.index("Wireless")]
+        if button.isHidden() == (not shown):
+            return
+        button.setVisible(shown)
+        if not shown and self.tabs.currentWidget() is self.wireless_page:
+            self.tabs.setCurrentIndex(0)
+        self.tool_row.refit()
+
+    def show_wireless_monitor(self):
+        """Network Tools → Wireless Monitor: every receiver's channels, in a window."""
+        from .wirelessmonitor import MonitorWindow
+        if self.wireless_window is None:
+            self.wireless_window = MonitorWindow()
+        self.wireless_window.page.set_receivers(self.receivers())
+        self.wireless_window.show()
+        self.wireless_window.raise_()
+        self.wireless_window.activateWindow()
+
     def set_model(self, model):
         """Show a new map (`model`, as scanned) on every page, with the user's labels and
         groups and the live errors heard since; the selection is kept if it still exists."""
@@ -2054,6 +2093,11 @@ class MainWindow(QMainWindow):
         live = [i for device, i in self.live_issues.items() if device in ids]
         if live:  # heard since the scan: a device that is now offline
             self.model = dict(self.model, issues=live + list(self.model["issues"]))
+        receivers = self.receivers()
+        self.wireless_page.set_receivers(receivers)
+        self._show_wireless_button(bool(receivers))
+        if self.wireless_window is not None:
+            self.wireless_window.page.set_receivers(receivers)
         if self.group:
             self._group_now = self.group_ids(self.group)
         self._redraw(fit=self.first_fit)

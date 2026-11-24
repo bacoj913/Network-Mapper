@@ -125,12 +125,13 @@ class Strips(QFrame):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
         c = theme.colors(theme.is_dark())
-        p.setPen(c["border"])
         p.setBrush(c["alt"])
         last = grid.rowCount() - 1
+        marks = getattr(self, "marks", {})  # (column -> "error" / "warning": its edge's color)
         for col in range(1, grid.columnCount() - 1):
             rect = grid.cellRect(0, col).united(grid.cellRect(last, col))
             if rect.isValid():
+                p.setPen(QPen(c[marks[col]], 2) if col in marks else QPen(c["border"], 1))
                 p.drawRoundedRect(QRectF(rect).adjusted(-3, -5, 3, 5), 8, 8)
 
 

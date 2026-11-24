@@ -214,5 +214,66 @@ class ConfigTest(unittest.TestCase):
         self.assertEqual(frequencies.table.rowCount(), 2)
 
 
+@unittest.skipUnless(os.environ.get("QT_QPA_PLATFORM") or sys.platform != "linux",
+                     "needs a display")
+class MonitorTest(unittest.TestCase):
+    """The Wireless page and Network Tools → Wireless Monitor: every receiver's strips, each
+    strip's edge in its problem's color, changes sent only with Allow changes."""
+
+    def test_monitor(self):
+        from unittest import mock
+        from PySide6.QtWidgets import QApplication
+        from dante_mapper.gui.wirelessmonitor import MonitorPage
+        app = QApplication.instance() or QApplication([])
+        reading = wireless.shure_reading(wireless.shure_parse(SHURE_ALL))
+        page = MonitorPage()
+        self.assertFalse(page.empty.isHidden())
+        page.set_receivers([("rx", "RX-FOH", "192.0.2.40", reading)])
+        self.assertTrue(page.empty.isHidden())
+        self.assertEqual(page.online.text(), "1 receiver online")
+        strips = page.pages["rx"]
+        self.assertEqual(set(strips.frame.marks.values()), {"warning"})  # (both channels)
+        self.assertFalse(strips.controls["Channel 1 Mute"].isEnabled())
+        page.allow_box.setChecked(True)
+        self.assertTrue(strips.controls["Channel 1 Mute"].isEnabled())
+        sent = []
+        with mock.patch.object(wireless, "send", lambda *a: sent.append(a)):
+            strips.controls["Channel 1 Mute"].setChecked(True)
+            for _ in range(50):
+                app.processEvents()
+                if page.undo.isVisible() or sent and "Sent" in page.note.text():
+                    break
+                import time
+                time.sleep(0.02)
+        self.assertEqual(sent, [("192.0.2.40", "shure", "Channel 1 Mute", "On")])
+        self.assertTrue(page.note.text().startswith("Sent: RX-FOH Channel 1 Mute"))
+
+    def test_window_has_the_page(self):
+        from PySide6.QtWidgets import QApplication
+        from dante_mapper.gui import window
+        from dante_mapper.gui.wirelessmonitor import MonitorWindow
+        QApplication.instance() or QApplication([])
+        self.assertIn("Wireless", window.PAGES)
+        self.assertEqual(MonitorWindow().windowTitle(), "Wireless Monitor")
+        import tempfile
+        from PySide6.QtCore import QSettings
+        QSettings.setDefaultFormat(QSettings.IniFormat)
+        with tempfile.TemporaryDirectory() as tmp:
+            QSettings.setPath(QSettings.IniFormat, QSettings.UserScope, tmp)
+            win = window.MainWindow({"demo": True})
+            win.show()
+            button = win.page_buttons[window.PAGES.index("Wireless")]
+            win.set_model(topology.build(demo.raw()))
+            self.assertTrue(button.isHidden())  # (no receivers: the switcher as it was)
+            raw = demo.raw()
+            raw["wireless"] = {"192.168.10.40": wireless.shure_reading(
+                wireless.shure_parse(SHURE_ALL))}
+            win.set_model(topology.build(raw))
+            self.assertFalse(button.isHidden())
+            self.assertEqual([r[1] for r in win.receivers()], ["ULXD-RX"])
+            self.assertEqual(list(win.wireless_page.pages), [win.receivers()[0][0]])
+            win.close()
+
+
 if __name__ == "__main__":
     unittest.main()

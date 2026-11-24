@@ -123,17 +123,19 @@ class WirelessPage(QWidget):
     changed = Signal(str, str)
     selectedChanged = Signal(str)
 
-    def __init__(self, reading, editable=False):
+    def __init__(self, reading, editable=False, panel=True):
         super().__init__()
         self.reading = reading or {}
+        self.columns = {}  # channel -> its strip's column
         self.controls = {}  # label -> widget
         self.parts = {}  # channel -> {"freq", "tx", "battery", "time", "rf", "audio", "a", "b"}
         box = QVBoxLayout(self)
         box.setContentsMargins(0, 4, 0, 0)
         box.setSpacing(10)
         self._strips(box)
-        self._panel(box)
-        box.addStretch(1)
+        if panel:  # (the Wireless Monitor: the strips alone)
+            self._panel(box)
+            box.addStretch(1)
         self.refresh(self.reading)
         self.set_editable(editable)
 
@@ -167,6 +169,7 @@ class WirelessPage(QWidget):
         c = theme.colors(theme.is_dark())
         for ch in self.reading.get("channels") or []:
             n = ch["index"]
+            self.columns[n] = col
             grid.addWidget(QLabel("<b>%d</b>" % n), 0, col, Qt.AlignHCenter)
             grid.addWidget(self._field("Channel %d Name" % n), 1, col, Qt.AlignHCenter)
             freq = self._field("Channel %d Frequency" % n)
@@ -237,6 +240,7 @@ class WirelessPage(QWidget):
             grid.addWidget(empty, 3, 2)
         grid.setColumnStretch(col, 1)
         self.colors = c
+        self.frame = frame
         box.addWidget(frame)
 
     def _panel(self, box):
@@ -324,6 +328,13 @@ class WirelessPage(QWidget):
                             ("Band", r.get("band")), ("Device ID", r.get("device_id"))):
             if name in getattr(self, "info", {}):
                 self.info[name].setText(value or "—")
+
+    def set_marks(self, worst):
+        """Each channel's strip edge in the color of its problem: {channel: "error" or
+        "warning"}."""
+        self.frame.marks = {self.columns[n]: key for n, key in worst.items()
+                            if n in self.columns}
+        self.frame.update()
 
     def show_value(self, label, text):
         """Show one value (put back after Undo Last Send or a change not sent)."""
