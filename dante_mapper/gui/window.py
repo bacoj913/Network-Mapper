@@ -1290,7 +1290,6 @@ class MainWindow(QMainWindow):
             row.addWidget(button)
             self.page_buttons.append(button)
         self.page_group.idClicked.connect(self.tabs.setCurrentIndex)
-        self.page_buttons[PAGES.index("Wireless")].hide()  # (until a map has receivers)
         # Right: the number of matches or rows shown, and the search field.
         self.tool_right = QWidget()
         row = QHBoxLayout(self.tool_right)
@@ -1391,7 +1390,7 @@ class MainWindow(QMainWindow):
         # The segmented control and search field, in the theme's colors.
         segmented = (
             "QToolButton { border: 1px solid %(border)s; background: %(panel)s; color: %(text)s;"
-            " padding: 4px 16px; margin: 0; border-left-width: 0; }"
+            " padding: 4px 8px; margin: 0; border-left-width: 0; }"
             "QToolButton#first { border-left-width: 1px; border-top-left-radius: 6px;"
             " border-bottom-left-radius: 6px; }"
             "QToolButton#last { border-top-right-radius: 6px; border-bottom-right-radius: 6px; }"
@@ -1399,7 +1398,7 @@ class MainWindow(QMainWindow):
             " border-color: %(accent)s; }"
             "QToolButton:disabled { color: %(faint)s; background: %(window)s; }" % c)
         self.pages.setStyleSheet(segmented)
-        self.net_switch.setStyleSheet(segmented.replace("padding: 4px 16px", "padding: 2px 10px"))
+        self.net_switch.setStyleSheet(segmented.replace("padding: 4px 8px", "padding: 2px 10px"))
         self.connections_page.canvas.colors = self.colors
         self.connections_page.canvas.update()
         self.search_field.setStyleSheet(
@@ -2052,18 +2051,6 @@ class MainWindow(QMainWindow):
                 for d in sorted((self.model or {}).get("devices") or [],
                                 key=lambda d: L.natural_key(d["name"])) if d.get("wireless")]
 
-    def _show_wireless_button(self, shown):
-        """The Wireless page's button in the page switcher only while the map has receivers
-        (the View menu and Network Tools → Wireless Monitor always): the switcher stays as
-        narrow as it was, centered, on a network without them."""
-        button = self.page_buttons[PAGES.index("Wireless")]
-        if button.isHidden() == (not shown):
-            return
-        button.setVisible(shown)
-        if not shown and self.tabs.currentWidget() is self.wireless_page:
-            self.tabs.setCurrentIndex(0)
-        self.tool_row.refit()
-
     def show_wireless_monitor(self):
         """Network Tools → Wireless Monitor: every receiver's channels, in a window."""
         from .wirelessmonitor import MonitorWindow
@@ -2095,7 +2082,6 @@ class MainWindow(QMainWindow):
             self.model = dict(self.model, issues=live + list(self.model["issues"]))
         receivers = self.receivers()
         self.wireless_page.set_receivers(receivers)
-        self._show_wireless_button(bool(receivers))
         if self.wireless_window is not None:
             self.wireless_window.page.set_receivers(receivers)
         if self.group:

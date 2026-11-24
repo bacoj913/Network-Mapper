@@ -264,7 +264,7 @@ class MonitorTest(unittest.TestCase):
             win.show()
             button = win.page_buttons[window.PAGES.index("Wireless")]
             win.set_model(topology.build(demo.raw()))
-            self.assertTrue(button.isHidden())  # (no receivers: the switcher as it was)
+            self.assertFalse(button.isHidden())  # (always: the switcher fits, centered)
             raw = demo.raw()
             raw["wireless"] = {"192.168.10.40": wireless.shure_reading(
                 wireless.shure_parse(SHURE_ALL))}
