@@ -1388,7 +1388,8 @@ class SwitchesPage(QWidget):
             self._gs_start(self.view, wire=False)
         elif isinstance(self.view, LAcousticsPage) and self.live is None:
             self._la_start(self.view, wire=False)
-        elif self.live is None and type(self.view).__name__ == "WirelessPage":
+        elif self.live is None and type(self.view).__name__ in ("WirelessPage",
+                                                                "TimelinePage"):
             self._wl_start(self.view, wire=False)
         if self.shown_device is not None and self.panel is None and \
                 self.other_section in self.other_names[len(self.other):]:
@@ -1446,9 +1447,12 @@ class SwitchesPage(QWidget):
                                         LAcousticsStripsPage)):
                 self._la_page_start(self.view, self.shown_device)
             else:
+                from .wirelesstime import TimelinePage
                 from .wirelessview import WirelessPage
                 if isinstance(self.view, WirelessPage):
                     self._wl_start(self.view)
+                elif isinstance(self.view, TimelinePage):  # (read every second: its lanes)
+                    self._wl_start(self.view, wire=False)
             return
         empty_model(self.device_model)
         self.device_model.setHorizontalHeaderLabels(section["columns"])
@@ -2506,6 +2510,25 @@ def device_sections(d, model=None, editor=None, changed=()):
                       ("%.3f MHz" % c["frequency"] if c.get("frequency") else "", None)]
                      for c in rx.get("channels") or []],
             "note": "", "edit": [], "view": lambda _, rx=rx: WirelessPage(rx)})
+        from .wirelesstime import FrequenciesPage, TimelinePage
+        rx_ip = (d.get("ips") or [None])[0]
+        sections.append({
+            "name": "Timeline", "tip": "Each channel's antenna, RF, audio and battery over "
+            "time, kept while the app runs", "columns": ["Channel"],
+            "rows": [[(c.get("name") or str(c["index"]), None)]
+                     for c in rx.get("channels") or []],
+            "note": "", "edit": [], "view": lambda _, ip=rx_ip: TimelinePage(ip)})
+        receivers = [(x["name"], x["wireless"]) for x in (model or {}).get("devices") or []
+                     if x.get("wireless")] or [(d["name"], rx)]
+        sections.append({
+            "name": "Frequencies", "tip": "Every receiver channel on the network by "
+            "frequency, with its TV channel; ones too close together flagged (read only)",
+            "columns": ["Frequency"],
+            "rows": [[("%.3f MHz" % c["frequency"], None)] for c in rx.get("channels") or []
+                     if c.get("frequency")],
+            "note": "", "edit": [],
+            "view": lambda _, receivers=receivers, name=d["name"]: FrequenciesPage(
+                receivers, mine=name)})
         columns = ["Channel", "Name", "Frequency", "Gain", "Mute", "Transmitter", "Battery",
                    "Time Left", "RF", "Audio"]
         section("Channels", "Each channel's state", columns,

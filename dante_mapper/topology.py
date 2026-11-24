@@ -288,6 +288,7 @@ def _read_wireless(raw, log, read=None):
             continue
         if reading.get("channels"):
             raw.setdefault("wireless", {})[ip] = reading
+            wireless.HISTORY.add(ip, reading)  # (the Timeline)
             log("  %s (%s): %d channels read" % (
                 reading.get("model") or system, ip, len(reading["channels"])))
 

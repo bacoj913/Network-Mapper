@@ -118,6 +118,36 @@ class SennheiserTest(unittest.TestCase):
         self.assertIn("Legacy Mode", str(err.exception))
 
 
+class TimelineAndFrequenciesTest(unittest.TestCase):
+    def test_history(self):
+        h = wireless.History(keep=100)
+        r = wireless.shure_reading(wireless.shure_parse(SHURE_ALL))
+        h.add("192.0.2.40", r, when=1000)
+        h.add("192.0.2.40", r, when=1200)  # (the first is now older than it keeps)
+        self.assertEqual(h.channels(), [("192.0.2.40", 1), ("192.0.2.40", 2)])
+        rows = h.get(("192.0.2.40", 1))
+        self.assertEqual(len(rows), 1)
+        when, rf, audio, battery, antenna, tx = rows[0]
+        self.assertEqual((rf, audio, battery, antenna, tx), (-48, 0, 20, "A", True))
+        self.assertEqual(h.get(("192.0.2.40", 2))[0][1:4], (None, None, None))
+
+    def test_coordination(self):
+        self.assertEqual((wireless.tv_channel(470.125), wireless.tv_channel(534.65),
+                          wireless.tv_channel(800.0)), (14, 24, None))
+
+        def rx(chans):
+            return {"system": "shure", "band": "G50", "model": "ULXD4Q",
+                    "channels": [{"index": i + 1, "name": n, "frequency": f}
+                                 for i, (n, f) in enumerate(chans)]}
+        rows = wireless.coordination([("RX-A", rx([("LEAD", 470.125), ("BV", 470.250)])),
+                                      ("RX-B", rx([("TALK", 534.650), ("HOST", 534.650)]))])
+        self.assertEqual([r["frequency"] for r in rows], [470.125, 470.25, 534.65, 534.65])
+        self.assertEqual(rows[0]["result"], "Too close to RX-A BV (125 kHz)")
+        self.assertTrue(rows[2]["result"].startswith("Same frequency as RX-B"))
+        alone = wireless.coordination([("RX-A", rx([("LEAD", 470.125), ("BV", 472.35)]))])
+        self.assertEqual({r["result"] for r in alone}, {"Compatible"})
+
+
 class ProblemsTest(unittest.TestCase):
     def test_problems(self):
         r = wireless.shure_reading(wireless.shure_parse(SHURE_ALL))
@@ -167,7 +197,7 @@ class ConfigTest(unittest.TestCase):
              "attachments": [], "wireless": reading}
         sections = switches.device_sections(d)
         names = [x["name"] for x in sections]
-        self.assertEqual(names[:3], ["Controls", "Channels", "Receiver"])
+        self.assertEqual(names[:1] + names[3:5], ["Controls", "Channels", "Receiver"])
         page = sections[0]["view"](None)
         self.assertIsInstance(page, WirelessPage)
         got = []
@@ -176,6 +206,12 @@ class ConfigTest(unittest.TestCase):
         page.controls["Channel 1 Mute"].setChecked(True)
         self.assertEqual(got, [("Channel 1 Mute", "On")])
         self.assertIn((d, "Wireless"), switches.config_devices({"devices": [d]}))
+        self.assertEqual(names[1:3], ["Timeline", "Frequencies"])
+        wireless.HISTORY.add("192.0.2.40", reading)
+        timeline = sections[1]["view"](None)
+        self.assertEqual(sorted(timeline.lanes), [("192.0.2.40", 1), ("192.0.2.40", 2)])
+        frequencies = sections[2]["view"](None)
+        self.assertEqual(frequencies.table.rowCount(), 2)
 
 
 if __name__ == "__main__":

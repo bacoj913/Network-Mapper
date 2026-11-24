@@ -759,6 +759,7 @@ class State:
                 new = read(ip, old.get("system") or "shure")
             except Exception:  # offline or busy: the presence check reports it
                 continue
+            wireless.HISTORY.add(ip, new)  # (the Timeline, between scans)
             name = names.get(ip, ip)
             before = {t for _, t in wireless.problems(name, old)}
             now = wireless.problems(name, new)

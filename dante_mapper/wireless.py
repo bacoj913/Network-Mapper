@@ -365,8 +365,96 @@ class Live:
         while not self.stop_event.is_set():
             try:
                 reading = read(self.ip, self.system)
+                HISTORY.add(self.ip, reading)
                 if not self.stop_event.is_set():
                     self.callback(reading)
             except WirelessError:
                 pass
             self.stop_event.wait(self.every)
+
+
+# --- history (the Timeline) -------------------------------------------------------------------
+
+class History:
+    """Each receiver channel's readings over time while the app runs (#68 Timeline): RF,
+    audio, battery and the antenna receiving. Kept for `keep` seconds."""
+
+    def __init__(self, keep=4 * 3600):
+        self.keep = keep
+        self.lock = threading.Lock()
+        self.samples = {}  # (ip, channel) -> [(time, rf, audio, battery %, antenna, tx)]
+        self.names = {}  # (ip, channel) -> its name
+
+    def add(self, ip, reading, when=None):
+        when = time.time() if when is None else when
+        with self.lock:
+            for c in (reading or {}).get("channels") or []:
+                key = (ip, c["index"])
+                self.names[key] = c.get("name") or "Channel %d" % c["index"]
+                rf = c.get("rf")
+                if rf is None and c.get("rsqi") is not None:  # (EW-DX: quality as dBm)
+                    rf = -100 + 70 * c["rsqi"] / 100.0
+                battery = c.get("battery_percent")
+                if battery is None and c.get("battery") is not None:
+                    battery = c["battery"] * 20
+                rows = self.samples.setdefault(key, [])
+                rows.append((when, rf if c.get("tx") else None,
+                             c.get("audio") if c.get("tx") else None,
+                             battery if c.get("tx") else None, c.get("antenna") or "",
+                             bool(c.get("tx"))))
+                while rows and rows[0][0] < when - self.keep:
+                    rows.pop(0)
+
+    def channels(self):
+        with self.lock:
+            return sorted(self.samples, key=lambda k: (k[0], k[1]))
+
+    def get(self, key, since=None):
+        with self.lock:
+            rows = list(self.samples.get(key) or [])
+        return [r for r in rows if since is None or r[0] >= since]
+
+
+HISTORY = History()  # (the app's: Live readings and the re-reads between scans add to it)
+
+
+# --- frequency coordination (read only) -------------------------------------------------------
+
+TOO_CLOSE = 0.300  # MHz: two carriers closer than this interfere (a usual minimum spacing)
+
+
+def tv_channel(mhz):
+    """The US UHF TV channel a frequency is in (14 = 470-476 MHz), else None."""
+    if mhz is None or not 470 <= mhz < 698:
+        return None
+    return 14 + int((mhz - 470) // 6)
+
+
+def coordination(receivers):
+    """Every receiver channel with a frequency, for the Frequencies list: [{"system", "band",
+    "model", "receiver", "channel", "name", "frequency", "tv", "result"}] sorted by
+    frequency; "result": "Compatible", "Same frequency as …" or "Too close to … (n kHz)".
+    `receivers`: [(receiver name, reading)]."""
+    rows = []
+    for receiver, r in receivers:
+        for c in (r or {}).get("channels") or []:
+            if not c.get("frequency"):
+                continue
+            rows.append({"system": "Shure" if r.get("system") == "shure" else "Sennheiser",
+                         "band": r.get("band") or "", "model": r.get("model") or "",
+                         "receiver": receiver, "channel": c["index"],
+                         "name": c.get("name") or "", "frequency": c["frequency"],
+                         "tv": tv_channel(c["frequency"]), "result": "Compatible"})
+    rows.sort(key=lambda x: x["frequency"])
+    for a in rows:
+        for b in rows:
+            if a is b:
+                continue
+            gap = abs(a["frequency"] - b["frequency"])
+            other = "%s %s" % (b["receiver"], b["name"] or b["channel"])
+            if gap < 0.0005:
+                a["result"] = "Same frequency as %s" % other
+                break
+            if gap < TOO_CLOSE and a["result"] == "Compatible":
+                a["result"] = "Too close to %s (%d kHz)" % (other, round(gap * 1000))
+    return rows
