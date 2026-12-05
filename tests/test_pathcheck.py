@@ -128,5 +128,26 @@ class PathCheckTest(unittest.TestCase):
         self.assertTrue(any("vlan1: MTU 1500" in i["text"] for i in state.model["issues"]))
 
 
+class ManagementNetworkTest(unittest.TestCase):
+    def test_card_not_on_the_switch_network(self):
+        """A wired card off the switches' subnet (reached through a VLAN card only): the
+        warning names the card, the switches' subnet and the VLAN card; with the wired card on
+        it, nothing."""
+        raw = demo.raw()
+        raw["interfaces"] = [
+            {"name": "en16", "ip": "172.16.5.20", "netmask": "255.255.0.0"},
+            {"name": "vlan5", "ip": "192.168.10.98", "netmask": "255.255.255.0"}]
+        model = topology.build(raw)
+        m = model["management"]
+        self.assertEqual((m["cards"], m["network"], m["via"]),
+                         ([("en16", "172.16.5.20")], "192.168.10.0/24", "vlan5"))
+        self.assertTrue(any(i["text"].startswith("en16 (172.16.5.20) is not on the switch "
+                                                 "management network")
+                            for i in model["issues"]))
+        raw["interfaces"][0]["ip"] = "192.168.10.97"
+        raw["interfaces"][0]["netmask"] = "255.255.255.0"
+        self.assertIsNone(topology.build(raw)["management"])
+
+
 if __name__ == "__main__":
     unittest.main()

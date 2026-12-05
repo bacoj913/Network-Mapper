@@ -2319,9 +2319,62 @@ def build(raw):
     # Intercom systems: their readings on their devices, and their problems (comms.py).
     comms.attach(model, raw, lambda severity, text, **refs: _issue(issues, severity, text,
                                                                    **refs))
+    model["management"] = management_check(raw, switches, devices)
+    m = model["management"]
+    if m:
+        _issue(issues, "warning", management_text(m))
     order = {"error": 0, "warning": 1, "info": 2}
     issues.sort(key=lambda i: order.get(i["severity"], 3))
     return model
+
+
+def _vlan_card(name):
+    """Whether a card is a VLAN interface on another card (vlan5 on a Mac, eth0.1301)."""
+    return bool(re.match(r"(?i)^vlan\d", name or "")) or "." in (name or "")
+
+
+def management_check(raw, switches, devices):
+    """Whether this computer's wired cards (not its VLAN interfaces) have an address on the
+    switches' management network: switches often answer SNMP only there. None when they do
+    (or there is nothing to compare); else {"cards": [(card, address)], "network": the
+    switches' subnet, "via": a VLAN card on it or None, "switches": [addresses]}."""
+    addresses = [s["ip"] for s in switches if s.get("ip")] + [
+        ip for d in devices if d.get("role") == "Switch" and d["kind"] == "network" and
+        not d["id"].startswith("avb-bridge-") for ip in (d.get("ips") or [])[:1]]
+    try:
+        found = [ipaddress.ip_address(a) for a in addresses]
+    except ValueError:
+        return None
+    found = [a for a in found if not a.is_link_local]
+    cards = []  # (name, network, address)
+    for i in raw.get("interfaces") or []:
+        try:
+            net = ipaddress.ip_network("%s/%s" % (i["ip"], i.get("netmask") or "24"),
+                                       strict=False)
+        except (KeyError, ValueError):
+            continue
+        if not net.is_loopback and not net.is_link_local:
+            cards.append((i.get("name") or i["ip"], net, i["ip"], bool(i.get("wifi"))))
+    wired = [c for c in cards if not c[3] and not _vlan_card(c[0])]
+    if not found or not wired:
+        return None
+    if any(a in net for _, net, _, _ in wired for a in found):
+        return None  # (a wired card is on it)
+    on = next(((name, net) for name, net, _, _ in cards if any(a in net for a in found)), None)
+    network = str(on[1]) if on else str(ipaddress.ip_network("%s/24" % found[0],
+                                                             strict=False))
+    return {"cards": [(name, ip) for name, _, ip, _ in wired], "network": network,
+            "via": on[0] if on else None, "switches": sorted({str(a) for a in found})}
+
+
+def management_text(m):
+    """The warning: which card is not on the switch management network."""
+    cards = ", ".join("%s (%s)" % c for c in m["cards"])
+    return ("%s %s not on the switch management network (%s%s). Switches may not answer SNMP "
+            "from it: give %s an address on %s" % (
+                cards, "is" if len(m["cards"]) == 1 else "are", m["network"],
+                ", reached through %s" % m["via"] if m["via"] else "",
+                m["cards"][0][0], m["network"]))
 
 
 VIRTUAL_PORT = re.compile(r"(?i)^\s*(vlan|cpu|loopback|tunnel|management|mgmt)\b")

@@ -404,6 +404,26 @@ class _Pages(QTabWidget):
         return QSize(MIDDLE_MIN, 160)
 
 
+def management_box(parent, m):
+    """The warning that a wired card is not on the switch management network."""
+    from PySide6.QtWidgets import QCheckBox
+    card, address = m["cards"][0]
+    box = QMessageBox(QMessageBox.Warning, "Switch Management Network",
+                      "%s is not on the switch management network" % card,
+                      QMessageBox.Ok, parent)
+    box.setInformativeText(
+        "%s has address %s. The switches (%s) are on %s%s.\n\nSwitches may not answer SNMP "
+        "from %s, and the map then shows no switch ports. Give %s an address on %s, then "
+        "rescan." % (card, address, ", ".join(m["switches"][:3]) +
+                     (" and %d more" % (len(m["switches"]) - 3) if len(m["switches"]) > 3
+                      else ""), m["network"],
+                     ", reached only through %s" % m["via"] if m["via"] else "", card, card,
+                     m["network"]))
+    box.never = QCheckBox("Do not show this again", box)  # (kept: else it is deleted)
+    box.setCheckBox(box.never)
+    return box
+
+
 class MainWindow(QMainWindow):
     """The app's main window: the pages (Network, Devices, Flows, …), the sidebar and the
     Details panel, the menus and toolbar, and the scanner behind them."""
@@ -3177,6 +3197,7 @@ class MainWindow(QMainWindow):
         if self.log_last is not None and \
                 self.log_last.get("generated") == model.get("generated"):
             return
+        self._warn_management(model.get("management"))
         new = eventlog.scanner_entries(scanner_lines, self.scanner_seen, model.get("generated"))
         before = self.log_last
         # The first scan in this session: compare with the last session's map, but only when
@@ -3211,6 +3232,21 @@ class MainWindow(QMainWindow):
         if new:
             self.log_page.add(new)
             self._save_event_log()
+
+    def _warn_management(self, m):
+        """A popup, once for each card and network, when this computer's wired card is not on
+        the switch management network (topology.management_check): switches may not answer
+        SNMP from it, and the map then shows no ports."""
+        if not m or self.source or self.settings.value("management_warning_off") == "1":
+            return
+        key = repr((m["cards"], m["network"]))
+        if key == getattr(self, "_management_shown", None):
+            return
+        self._management_shown = key
+        box = management_box(self, m)
+        box.exec()
+        if box.never.isChecked():
+            self.settings.setValue("management_warning_off", "1")
 
     def _track_offline(self, before, model):
         """Devices that went offline remain in Errors (the sidebar and the Errors window) until
