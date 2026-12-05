@@ -2404,7 +2404,7 @@ class MainWindow(QMainWindow):
     def set_cable_tape(self, device_id):
         """Set Cable Tape…: an amplifier's cable colors and fanout label, by hand (for one
         whose name does not follow the amp name formats, such as a Milan amplifier), in one
-        window: one or two colors and the label. Kept by its MAC address; Clear forgets them."""
+        window: one to four colors and the label. Kept by its MAC address; Clear forgets them."""
         d = self._device(device_id)
         if not d or not d.get("macs"):
             return

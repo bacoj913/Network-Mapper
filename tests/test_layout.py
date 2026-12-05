@@ -1410,6 +1410,18 @@ class TapeDialogTest(unittest.TestCase):
         self.assertEqual(dialog.fanout_label(), "BRN 1&2")
         self.assertEqual(TapeDialog("X").tape(), [])
 
+    def test_four_colors(self):
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PySide6.QtWidgets import QApplication
+        from dante_mapper.gui.tapedialog import TapeDialog
+        QApplication.instance() or QApplication([])
+        dialog = TapeDialog("AMP-1", ["brown", "gray", "red", "blue"], "")
+        self.assertEqual(len(dialog.combos), 4)
+        self.assertEqual(dialog.tape(), ["brown", "gray", "red", "blue"])
+        self.assertEqual(dialog.fanout_label(), "BRN/GRY/RED/BLU")
+        dialog.combos[1].setCurrentIndex(0)  # (a gap: the colors after it close up)
+        self.assertEqual(dialog.tape(), ["brown", "red", "blue"])
+
 
 @unittest.skipUnless(HAVE_QT, "PySide6 not installed")
 class HideUnresolvedTest(unittest.TestCase):
