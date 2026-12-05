@@ -27,9 +27,10 @@ class PowersoftPage(LAcousticsPage):
     ROWS = [("Mute", "Mute", "check", 0, ""), ("Polarity", "Invert", "polarity", 0, ""),
             ("Delay", "Delay", "number", 100, " ms")]
     INFO = ("Temperature", "Mains", "Fan", "DSP Load", "Standby Control")
+    unit_volts = False  # (the last unit chosen: a page made again opens in it)
 
     def __init__(self, reading, editable=True):
-        self.volts = False  # (the meters' scales in dB, or in volts: the dB | V switch)
+        self.volts = PowersoftPage.unit_volts  # (the scales in dB, or volts: dB | V)
         self.clip_volts = {}  # {output index: V at clip, the latest known}
         super().__init__(reading, editable)
 
@@ -47,7 +48,7 @@ class PowersoftPage(LAcousticsPage):
         return holder
 
     def _unit(self, index):
-        self.volts = index == 1
+        self.volts = PowersoftPage.unit_volts = index == 1
         self.refresh(self.reading)
 
     def refresh(self, reading):

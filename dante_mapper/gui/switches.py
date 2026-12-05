@@ -696,6 +696,17 @@ class SwitchesPage(QWidget):
             self._drop_panel()
             self._drop_view()
             return
+        from .lacousticsview import LAcousticsPage
+        if self.live is not None and isinstance(self.view, LAcousticsPage) and \
+                (self.shown_device or {}).get("id") == d["id"]:
+            # The same amplifier again (the map published again): its live Controls page is
+            # kept as it is (its unit, a value being typed), its readings keep coming.
+            for key in ("unica", "lacoustics"):
+                if (self.shown_device or {}).get(key) and d.get(key):
+                    d[key] = dict(d[key], **self.shown_device[key])
+            self.shown_device = d
+            self._update_edit_bar(d)
+            return
         editing = self._editing(d)
         self.edit_bar.setVisible(editing)
         edits = self.intercom_edits.get(d["id"]) or {}
