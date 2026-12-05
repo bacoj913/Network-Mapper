@@ -649,6 +649,7 @@ class MainWindow(QMainWindow):
         # Config: the selected switch's ports and VLANs, or another device's configuration.
         self.switches_page = switches.SwitchesPage(self._table)
         self.switches_page.lacoustics_logins = self._lacoustics_logins
+        self.switches_page.powersoft_login = self._powersoft_login
         self.switches_page.deviceMenu.connect(self._device_menu)
         self.switches_page.picked.connect(self._config_picked)
         self.switches_page.reviewChanges.connect(self._review_intercom_changes)
@@ -3027,6 +3028,14 @@ class MainWindow(QMainWindow):
             return
         self.tabs.setCurrentWidget(self.view)
         self.select("device", device_id, True)
+
+    def _powersoft_login(self, ip):
+        """(user, password) for a Powersoft amplifier (its Controls page): the login it
+        accepted at the scan, else its own (Device Logins), else the default."""
+        options = company.apply_options(dict(self.options or {}), self.active_company())
+        return logins.credentials(logins.resolve(options.get("logins"), self.model),
+                                  "powersoft", ip, options.get("unica_user") or "powersoft",
+                                  options.get("unica_password") or "powersoft")
 
     def _lacoustics_logins(self, ip):
         """The logins to try on an L-Acoustics device (its Controls page): the factory logins,

@@ -260,6 +260,8 @@ class _GlensoundBridge(QObject):
     sent = Signal(object)  # (device id, label, value, value before, error or "")
     la_reading = Signal(object)  # (ip, reading) from lacoustics.Live
     la_sent = Signal(object)  # (device id, label, value, value before, error or "")
+    ps_reading = Signal(object)  # (ip, reading) from unica.Live
+    ps_sent = Signal(object)  # (device id, label, value, value before, error or "")
     la_api = Signal(object)  # (ip, error or ""): its data model read (lacousticssettings.CACHE)
     wl_reading = Signal(object)  # (ip, reading) from wireless.Live
     wl_sent = Signal(object)  # (device id, label, value, value before, error or "")
@@ -507,6 +509,8 @@ class SwitchesPage(QWidget):
         self.gs_bridge.sent.connect(self._gs_sent)
         self.gs_bridge.la_reading.connect(self._la_reading)
         self.gs_bridge.la_sent.connect(self._la_sent)
+        self.gs_bridge.ps_reading.connect(self._ps_reading)
+        self.gs_bridge.ps_sent.connect(self._ps_sent)
         self.gs_bridge.la_api.connect(self._la_api_read)
         self.gs_bridge.la_done.connect(self._la_done)
         self.gs_bridge.wl_reading.connect(self._wl_reading)
@@ -518,6 +522,7 @@ class SwitchesPage(QWidget):
             self.sections.buttons[[n for n, _ in SECTIONS].index(name)].hide()
         # The logins to try on an L-Acoustics device: set by the window (Device Logins).
         self.lacoustics_logins = lambda ip: []
+        self.powersoft_login = lambda ip: ("powersoft", "powersoft")
         self.view_selected = {}  # (device id, section) -> the role, channel or port selected
         self.show_section(0)
         self._show_device(None)
@@ -730,7 +735,8 @@ class SwitchesPage(QWidget):
         """Whether a device's values can be changed here: a Clear-Com station, an RRCS gateway
         or a Green-GO device that was read."""
         c = (d or {}).get("comms") or {}
-        if (d or {}).get("lacoustics") or (d or {}).get("wireless"):  # (sent at once)
+        if (d or {}).get("lacoustics") or (d or {}).get("wireless") or \
+                _powersoft_read(d):  # (sent at once)
             return True
         return c.get("system") in ("ccm", "rrcs", "greengo", "glensound") and \
             not c.get("error") and not c.get("note")
@@ -748,7 +754,8 @@ class SwitchesPage(QWidget):
         self.undo_button.setVisible(bool(self.last_sent.get((d or {}).get("id"))) and not n)
         # (a Glensound device, an L-Acoustics amplifier: each change sent at once)
         glensound = ((d or {}).get("comms") or {}).get("system") == "glensound" or \
-            bool((d or {}).get("lacoustics")) or bool((d or {}).get("wireless"))
+            bool((d or {}).get("lacoustics")) or bool((d or {}).get("wireless")) or \
+            _powersoft_read(d)
         self.review_button.setVisible(not glensound)  # (sent at once: nothing to review)
         self.undo_button.setToolTip(
             "Send the value from before the last change" if glensound else
@@ -875,6 +882,13 @@ class SwitchesPage(QWidget):
                 if isinstance(self.view, WirelessPage):
                     self.view.show_value(label, value)
                 self._wl_send(d, label, value, ask=False)
+            return
+        if _powersoft_read(d):  # (sent at once)
+            from .powersoftview import PowersoftPage
+            for label, value in self.last_sent.pop(d["id"]).items():
+                if isinstance(self.view, PowersoftPage):
+                    self.view.show_value(label, value)
+                self._ps_send(d, label, value)
             return
         if d.get("lacoustics"):  # (sent at once)
             from .lacousticsview import LAcousticsPage
@@ -1070,6 +1084,82 @@ class SwitchesPage(QWidget):
         else:
             self.gs_note[device_id] = ("Sent: %s" % lacoustics.change_text(
                 label, before, value), "ok")
+            if before:  # (Identify has nothing to put back)
+                self.last_sent[device_id] = {label: before}
+        if shown:
+            self._update_edit_bar(d)
+
+    # --- a Powersoft amplifier's Controls page -----------------------------------------------
+
+    def _ps_ip(self, d):
+        return ((d or {}).get("unica") or {}).get("ip") or ((d or {}).get("ips") or [None])[0]
+
+    def _ps_start(self, view, wire=True):
+        """Connect an amplifier's Controls page: its controls usable with Allow changes, each
+        change sent at once, and the amplifier read while the page is shown (live meters)."""
+        from .. import unica
+        d = self.shown_device
+        if d is None:
+            return
+        if wire:
+            view.set_editable(self.allow_changes)
+            view.changed.connect(lambda label, value, d=d: self._ps_send(d, label, value))
+        ip = self._ps_ip(d)
+        if ip and self.isVisible() and self.live is None:
+            self.live = unica.Live(ip, self.powersoft_login(ip), len(view.meters["outputs"]),
+                                   lambda r, ip=ip: self.gs_bridge.ps_reading.emit((ip, r)))
+            self.live.start()
+
+    def _ps_reading(self, item):
+        """A newer reading from the amplifier shown: kept on the device, shown on its page."""
+        from .powersoftview import PowersoftPage
+        ip, reading = item
+        d = self.shown_device
+        if self.live is None or d is None or not isinstance(self.view, PowersoftPage) or \
+                ip != self._ps_ip(d):
+            return
+        amp = d.setdefault("unica", {})
+        amp["controls"] = {k: reading[k] for k in ("outputs", "standby", "standby_gpi")
+                           if k in reading}
+        if reading.get("health"):
+            amp["health"] = reading["health"]
+        if reading.get("standby") is not None:
+            amp["standby"] = reading["standby"]
+        self.view.refresh(dict(self.view.reading, **reading))
+
+    def _ps_send(self, d, label, value):
+        """Send one change to an amplifier (on a thread); the result in the changes row, the
+        value before kept for Undo Last Send."""
+        import threading
+        from .. import unica
+        before = unica.values((d.get("unica") or {}).get("controls") or {}).get(label, "")
+        ip = self._ps_ip(d)
+        login = self.powersoft_login(ip)
+        self.gs_note[d["id"]] = ("Sending %s…" % label, None)
+        self._update_edit_bar(d)
+
+        def run():
+            try:
+                unica.send(ip, label, value, *login)
+                error = ""
+            except Exception as err:  # (refused, no answer, a value out of range)
+                error = str(err)
+            self.gs_bridge.ps_sent.emit((d["id"], label, value, before, error))
+        threading.Thread(target=run, daemon=True).start()
+
+    def _ps_sent(self, result):
+        from .. import unica
+        from .powersoftview import PowersoftPage
+        device_id, label, value, before, error = result
+        d = self.shown_device
+        shown = d is not None and d["id"] == device_id
+        if error:
+            self.gs_note[device_id] = ("Not sent: %s: %s" % (label, error), "error")
+            if shown and before and isinstance(self.view, PowersoftPage):
+                self.view.show_value(label, before)
+        else:
+            self.gs_note[device_id] = ("Sent: %s" % unica.change_text(label, before, value),
+                                       "ok")
             if before:  # (Identify has nothing to put back)
                 self.last_sent[device_id] = {label: before}
         if shown:
@@ -1384,8 +1474,11 @@ class SwitchesPage(QWidget):
         super().showEvent(event)
         from .glensoundview import GlensoundPage
         from .lacousticsview import LAcousticsPage
+        from .powersoftview import PowersoftPage
         if isinstance(self.view, GlensoundPage) and self.live is None:
             self._gs_start(self.view, wire=False)
+        elif isinstance(self.view, PowersoftPage) and self.live is None:
+            self._ps_start(self.view, wire=False)
         elif isinstance(self.view, LAcousticsPage) and self.live is None:
             self._la_start(self.view, wire=False)
         elif self.live is None and type(self.view).__name__ in ("WirelessPage",
@@ -1439,8 +1532,11 @@ class SwitchesPage(QWidget):
             from .lacousticsview import LAcousticsPage
             from .lacousticssettings import (LAcousticsActionsPage, LAcousticsSettingsPage,
                                              LAcousticsStripsPage)
+            from .powersoftview import PowersoftPage
             if isinstance(self.view, GlensoundPage):
                 self._gs_start(self.view)
+            elif isinstance(self.view, PowersoftPage):
+                self._ps_start(self.view)
             elif isinstance(self.view, LAcousticsPage):
                 self._la_start(self.view)
             elif isinstance(self.view, (LAcousticsSettingsPage, LAcousticsActionsPage,
@@ -2589,6 +2685,15 @@ def device_sections(d, model=None, editor=None, changed=()):
             "columns": ["Action"], "rows": [], "note": "", "edit": [],
             "view": lambda _, ip=ip: LAcousticsActionsPage(CACHE.get(ip))})
     health = (d.get("unica") or {}).get("health")
+    if _powersoft_read(d):  # its meters and output settings first, as the amplifier's strips
+        from .powersoftview import PowersoftPage
+        from .. import unica as unica_
+        amp = d["unica"]
+        section("Controls", "Meters and output settings; each change is sent at once (Allow "
+                "changes)", ["Setting", "Value"],
+                [[k, v] for k, v in unica_.values(_powersoft_reading(amp)).items()],
+                view=lambda _, amp=amp: PowersoftPage(_powersoft_reading(amp),
+                                                      editable=False))
     if health:  # a Powersoft amplifier: its temperatures, fan, mains and outputs
         from .. import unica as unica_
         hot = ("Over temperature", "bad") if health.get("high") else \
@@ -2631,6 +2736,25 @@ def device_sections(d, model=None, editor=None, changed=()):
     if sections and sections[0]["note"] and sections[0] not in shown:
         shown[0] = dict(shown[0], note=sections[0]["note"])  # (why it was not read)
     return shown
+
+
+def _powersoft_read(d):
+    """Whether a device is a Powersoft amplifier that answered its HTTPS API (its standby was
+    read): its Controls page can be shown and its values changed."""
+    return ((d or {}).get("unica") or {}).get("standby") is not None
+
+
+def _powersoft_reading(amp):
+    """The Controls page's first reading for an amplifier: its last values and health; a
+    strip for each output channel (its temperatures: one each), 4 when not known."""
+    health = amp.get("health") or {}
+    controls = amp.get("controls") or {}
+    count = len(controls.get("outputs") or []) or len(health.get("temps") or []) or 4
+    outputs = controls.get("outputs") or [{"index": n} for n in range(1, count + 1)]
+    return {"meters": {"inputs": [None] * count, "outputs": [None] * count},
+            "outputs": outputs, "health": health,
+            "standby": controls.get("standby", amp.get("standby")),
+            "standby_gpi": controls.get("standby_gpi")}
 
 
 def _switch_port(d, model):

@@ -109,5 +109,75 @@ class MetersTest(unittest.TestCase):
         self.assertEqual(meters["dsp_load"], 40)
 
 
+class ControlsTest(unittest.TestCase):
+    def test_read_controls(self):
+        sent = []
+
+        def post(ip, payload, user, password, timeout):
+            sent.append(payload)
+            keys = [v["id"] for v in payload["action"]["values"]]
+            data = {unica.CONTROL_KEYS["Name"].format(n=0): {"type": 10, "stringValue": "Low"},
+                    unica.CONTROL_KEYS["Gain"].format(n=0): {"type": 20, "floatValue": 0.5},
+                    unica.CONTROL_KEYS["Mute"].format(n=0): {"type": 40, "boolValue": True},
+                    unica.CONTROL_KEYS["Polarity"].format(n=0): {"type": 40,
+                                                                 "boolValue": False},
+                    unica.CONTROL_KEYS["Delay"].format(n=0): {"type": 20, "floatValue": 0.004},
+                    unica.STANDBY_ID: {"type": 40, "boolValue": False},
+                    unica.GPI_STANDBY: {"type": 30, "intValue": -1}}
+            return {"payload": {"action": {"type": 20, "values": [
+                {"id": k, "result": 10 if k in data else 20, "data": data.get(k, {})}
+                for k in keys]}}}
+        original = unica._post
+        unica._post = post
+        try:
+            reading = unica.read_controls("192.0.2.31", 2)
+        finally:
+            unica._post = original
+        self.assertEqual(sent[0]["action"]["type"], "READ")
+        self.assertEqual(len(sent[0]["action"]["values"]), 12)
+        first, second = reading["outputs"]
+        self.assertEqual((first["index"], first["name"], first["gain"], first["mute"],
+                          first["invert"], first["delay"]), (1, "Low", -6.0, True, False, 4))
+        self.assertEqual((second["gain"], second["mute"]), (None, None))
+        self.assertEqual((reading["standby"], reading["standby_gpi"]), (False, -1))
+        self.assertEqual(unica.values(reading), {
+            "Output 1 Gain": "-6 dB", "Output 1 Mute": "On", "Output 1 Polarity": "Off",
+            "Output 1 Delay": "4 ms", "Standby": "Off"})
+
+    def test_write_payload(self):
+        (gain,) = unica.write_payload("Output 2 Gain", "-6 dB")
+        self.assertEqual(gain["id"], unica.CONTROL_KEYS["Gain"].format(n=1))
+        self.assertAlmostEqual(gain["data"]["floatValue"], 0.501, places=3)
+        (mute,) = unica.write_payload("Output 1 Mute", "On")
+        self.assertEqual(mute["data"], {"type": "BOOL", "boolValue": True})
+        (delay,) = unica.write_payload("Output 4 Delay", "12 ms")
+        self.assertAlmostEqual(delay["data"]["floatValue"], 0.012)
+        (standby,) = unica.write_payload("Standby", "Off")
+        self.assertEqual((standby["id"], standby["data"]["boolValue"]),
+                         (unica.STANDBY_ID, False))
+        for label, value in (("Output 1 Gain", "+20 dB"), ("Output 1 Delay", "150 ms"),
+                             ("Output 9 Mute", "On"), ("Output 1 Volume", "3")):
+            with self.assertRaises(ValueError):
+                unica.write_payload(label, value)
+
+    def test_live_meters(self):
+        readings = []
+
+        def connect(*args):
+            sock = FakeSocket(*args)
+            sock.queue[2] = ('42["status-update",{"payload":{"readings":{"meters":'
+                             '{"output_process":[{"meter_headroom":2.0}]}}}}]')
+            return sock
+        live = unica.Live("192.0.2.31", ("powersoft", "pw"), 1, readings.append,
+                          every=0.0, connect=connect)
+        live.threads = live.threads[:1]  # (the meters only: no HTTPS here)
+        live.start()
+        live.threads[0].join(0.5)
+        live.stop()
+        self.assertTrue(readings)
+        self.assertAlmostEqual(readings[0]["meters"]["outputs"][0], -6.02, places=2)
+        self.assertEqual(readings[-1]["health"]["temps"], [70.0, 72.5])
+
+
 if __name__ == "__main__":
     unittest.main()

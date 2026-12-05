@@ -234,6 +234,215 @@ OUT = "/Device/Audio/Presets/Live/OutputProcess/Channels/Channel-{n}/"
 CONTROL_KEYS = {"Name": OUT + "Name", "Gain": OUT + "Gain/Value", "Mute": OUT + "Mute/Value",
                 "Polarity": OUT + "OutPolarity/Value", "Delay": OUT + "OutDelay/Value"}
 GPI_STANDBY = "/Device/Audio/Presets/Live/Generals/Gpi/Standby/Value"
+TYPES = {10: "stringValue", 20: "floatValue", 30: "intValue", 40: "boolValue",
+         60: "uintValue"}  # (a read reply's data type: its value's field)
+MAX_DELAY_MS = 100.0  # (OutDelay: 0 to 0.1 s)
+
+
+def _data_value(data):
+    """A read reply's value: the field its type names (else the first value field)."""
+    data = data or {}
+    field = TYPES.get(data.get("type"))
+    if field and field in data:
+        return data[field]
+    for field in TYPES.values():
+        if field in data:
+            return data[field]
+    return None
+
+
+def read_values(ip, keys, user="powersoft", password="powersoft", timeout=3.0):
+    """{key: value} for each key the amplifier read (a key it could not read is left out),
+    in one READ request."""
+    reply = _post(ip, {"type": "ACTION", "action": {"type": "READ", "values": [
+        {"id": key, "single": True} for key in keys]}}, user, password, timeout)
+    try:
+        values = reply["payload"]["action"]["values"]
+    except (KeyError, TypeError):
+        raise ValueError("%s: unexpected reply" % ip) from None
+    return {v.get("id"): _data_value(v.get("data")) for v in values or []
+            if isinstance(v, dict) and v.get("result") in (None, RESULT_SUCCESS)}
+
+
+def control_keys(outputs):
+    """The keys read for the Controls page: each output's (0-based in the key), the standby
+    and the GPI standby."""
+    return [key.format(n=n) for n in range(outputs) for key in CONTROL_KEYS.values()] + \
+        [STANDBY_ID, GPI_STANDBY]
+
+
+def parse_controls(values, outputs):
+    """The Controls page's values from read_values: {"outputs": [{"index" (from 1), "name",
+    "gain" (dB), "mute", "invert", "delay" (ms)}], "standby", "standby_gpi"}."""
+    out = []
+    for n in range(outputs):
+        def get(name, n=n):
+            return values.get(CONTROL_KEYS[name].format(n=n))
+        gain, delay = get("Gain"), get("Delay")
+        out.append({"index": n + 1, "name": get("Name") or "",
+                    "gain": None if _db(gain) is None else round(_db(gain), 1),
+                    "mute": None if get("Mute") is None else bool(get("Mute")),
+                    "invert": None if get("Polarity") is None else bool(get("Polarity")),
+                    "delay": None if not isinstance(delay, (int, float)) else
+                    round(delay * 1000.0)})
+    standby, gpi = values.get(STANDBY_ID), values.get(GPI_STANDBY)
+    return {"outputs": out, "standby": None if standby is None else bool(standby),
+            "standby_gpi": gpi if isinstance(gpi, int) and not isinstance(gpi, bool)
+            else None}
+
+
+def read_controls(ip, outputs, user="powersoft", password="powersoft", timeout=3.0):
+    """parse_controls for the amplifier's first `outputs` outputs."""
+    return parse_controls(read_values(ip, control_keys(outputs), user, password, timeout),
+                          outputs)
+
+
+def values(reading):
+    """{label: text} of the Controls page's values: "Output 2 Gain" -> "-3 dB", "Output 2
+    Mute" -> "On", "Output 2 Polarity" -> "Off", "Output 2 Delay" -> "4 ms", "Standby"."""
+    out = {}
+    for o in reading.get("outputs") or []:
+        label = "Output %d " % o["index"]
+        if o.get("gain") is not None:
+            out[label + "Gain"] = "%g dB" % (round(o["gain"] * 2) / 2)
+        for key, field in (("Mute", "mute"), ("Polarity", "invert")):
+            if o.get(field) is not None:
+                out[label + key] = "On" if o[field] else "Off"
+        if o.get("delay") is not None:
+            out[label + "Delay"] = "%d ms" % o["delay"]
+    if reading.get("standby") is not None:
+        out["Standby"] = "On" if reading["standby"] else "Off"
+    return out
+
+
+def change_text(label, before, value):
+    """"Output 2 Gain: -6 dB → -3 dB" for the changes row and the Log."""
+    return "%s: %s → %s" % (label, before, value) if before else "%s: %s" % (label, value)
+
+
+def write_payload(label, value):
+    """The WRITE values for one change from the Controls page (label and text as values()
+    gives them). Raises ValueError for a label or value it cannot send."""
+    import re
+    text = str(value).strip()
+    if label == "Standby":
+        return [{"id": STANDBY_ID, "data": {"type": "BOOL", "boolValue": text == "On"}}]
+    match = re.match(r"Output (\d+) (Gain|Mute|Polarity|Delay)$", label)
+    if not match or not 1 <= int(match.group(1)) <= 8:
+        raise ValueError("%s cannot be changed from here" % label)
+    n, name = int(match.group(1)) - 1, match.group(2)
+    key = CONTROL_KEYS[name].format(n=n)
+    if name in ("Mute", "Polarity"):
+        return [{"id": key, "data": {"type": "BOOL", "boolValue": text == "On"}}]
+    number = re.match(r"^[-+]?\d+(\.\d+)?", text)
+    if not number:
+        raise ValueError("%s: not a number: %s" % (label, text))
+    x = float(number.group(0))
+    if name == "Gain":
+        if not -60.0 <= x <= 15.0:
+            raise ValueError("%s: from -60 to +15 dB" % label)
+        return [{"id": key, "data": {"type": "FLOAT", "floatValue": 10 ** (x / 20.0)}}]
+    if not 0.0 <= x <= MAX_DELAY_MS:
+        raise ValueError("%s: from 0 to %g ms" % (label, MAX_DELAY_MS))
+    return [{"id": key, "data": {"type": "FLOAT", "floatValue": x / 1000.0}}]
+
+
+def send(ip, label, value, user="powersoft", password="powersoft", timeout=3.0):
+    """Send one change from the Controls page ("Identify": the front panel blinks)."""
+    if label == "Identify":
+        blink(ip, True, user, password, timeout)
+        return
+    _action(ip, {"type": "WRITE", "values": write_payload(label, value)}, user, password,
+            timeout)
+
+
+def _status_socket(ip, user, password, timeout, connect=None):
+    login = base64.b64encode(("%s:%s" % (user, password)).encode()).decode()
+    headers = (("Authorization", "Basic " + login),)
+    path = "/socket.io/?EIO=4&transport=websocket"
+    if connect is not None:
+        return connect(ip, PORT, timeout, path, headers)
+    from . import smartpanel
+    return smartpanel._Socket(ip, PORT, timeout, path, headers,
+                              lambda sock: _context().wrap_socket(sock))
+
+
+class Live:
+    """An amplifier kept read while its Controls page is shown: its meters and health from its
+    status updates (socket.io), its settings every `full` seconds (HTTPS READ);
+    `callback(reading)` at most every `every` seconds, with {"meters": parse_meters,
+    "health": parse_slows, "outputs", "standby", "standby_gpi"} (what is known so far)."""
+
+    def __init__(self, ip, login, outputs, callback, every=0.1, full=2.0, connect=None):
+        import threading
+        self.ip, self.login, self.outputs, self.callback = ip, login, outputs, callback
+        self.every, self.full, self.connect = every, full, connect
+        self.reading = {}
+        self.stop_event = threading.Event()
+        self.threads = [threading.Thread(target=self._meters, daemon=True),
+                        threading.Thread(target=self._settings, daemon=True)]
+        self.lock = threading.Lock()
+        self.last = 0.0
+
+    def start(self):
+        for thread in self.threads:
+            thread.start()
+
+    def stop(self):
+        self.stop_event.set()
+
+    def _update(self, **parts):
+        with self.lock:
+            self.reading = dict(self.reading, **parts)
+            reading = self.reading
+        now = time.monotonic()
+        if "outputs" in parts or now - self.last >= self.every:
+            self.last = now
+            if not self.stop_event.is_set():
+                self.callback(reading)
+
+    def _settings(self):
+        while not self.stop_event.is_set():
+            try:
+                self._update(**read_controls(self.ip, self.outputs, *self.login))
+            except Exception:  # (no answer this time: the next try)
+                pass
+            self.stop_event.wait(self.full)
+
+    def _meters(self):
+        while not self.stop_event.is_set():
+            try:
+                ws = _status_socket(self.ip, *self.login, timeout=3.0, connect=self.connect)
+            except Exception:
+                self.stop_event.wait(2.0)
+                continue
+            try:
+                while not self.stop_event.is_set():
+                    ws.settimeout(3.0)
+                    message = ws.receive()
+                    if message.startswith("0"):
+                        ws.send("40")
+                    elif message == "2":
+                        ws.send("3")
+                    elif message.startswith("42"):
+                        try:
+                            kind, body = json.loads(message[2:])
+                        except ValueError:
+                            continue
+                        readings = ((body or {}).get("payload") or {}).get("readings") or {}
+                        if kind != "status-update":
+                            continue
+                        parts = {}
+                        if isinstance(readings.get("meters"), dict):
+                            parts["meters"] = parse_meters(readings["meters"])
+                        if isinstance(readings.get("slows"), dict):
+                            parts["health"] = parse_slows(readings["slows"])
+                        if parts:
+                            self._update(**parts)
+            except Exception:  # (the connection dropped: open it again)
+                self.stop_event.wait(1.0)
+            finally:
+                ws.close()
 
 
 def read_health(ip, user="powersoft", password="powersoft", timeout=5.0, connect=None):
