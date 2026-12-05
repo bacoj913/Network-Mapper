@@ -242,6 +242,11 @@ def _header_tips(model, columns, tips):
             model.setHeaderData(column, Qt.Horizontal, tips[name], Qt.ToolTipRole)
 
 
+class _Note(QLabel):
+    """A note with links: its own text interaction (links reached by keyboard too), which the
+    style sheet's rule for plain labels does not replace."""
+
+
 class _Item(QStandardItem):
     """A table cell that sorts by a key (port number, count) rather than its text."""
 
@@ -427,7 +432,7 @@ class SwitchesPage(QWidget):
             "or on the map.")
         box.addWidget(self.choose, 1)
         # Another device: a note (what cannot be read, a web page) and one table per section.
-        self.device_note = QLabel()
+        self.device_note = _Note()  # (a subclass: keeps its own link keyboard navigation)
         self.device_note.setTextFormat(Qt.RichText)
         self.device_note.setWordWrap(True)
         self.device_note.setOpenExternalLinks(True)

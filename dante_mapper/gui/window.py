@@ -25,7 +25,7 @@ import sys
 import threading
 import time
 
-from PySide6.QtCore import (QEvent, QObject, QSettings, QSize, QSortFilterProxyModel, Qt,
+from PySide6.QtCore import (QEvent, QSettings, QSize, QSortFilterProxyModel, Qt,
                             QTimer, QUrl, Signal)
 from PySide6.QtGui import (QAction, QActionGroup, QBrush, QColor, QDesktopServices, QIcon,
                            QImage, QKeySequence, QPainter, QStandardItem,
@@ -46,7 +46,7 @@ from . import (bridgewindow, clockpage, connections, errorswindow, icons, logpag
                switches, theme, tablefit, toolswindow)
 from .switches import OWN_COLOR_ROLE, paint_vlan
 from .settingsdialog import SettingsDialog
-from .widgets import Blinker, SelectableText, empty_model, issue_lines, table_text
+from .widgets import Blinker, empty_model, issue_lines, table_text
 
 APP_NAME = "Network Mapper"
 # The pages, in the order of the toolbar's segmented control (and Ctrl/⌘+1 to 8). These names
@@ -812,7 +812,7 @@ class MainWindow(QMainWindow):
         table.setSortingEnabled(True)
         table.sortByColumn(0, Qt.AscendingOrder)
         table.setSelectionBehavior(QAbstractItemView.SelectRows)
-        table.setSelectionMode(QAbstractItemView.SingleSelection)
+        table.setSelectionMode(QAbstractItemView.ExtendedSelection)  # (Copy takes them all)
         table.setEditTriggers(QAbstractItemView.NoEditTriggers)
         table.setAlternatingRowColors(True)
         table.verticalHeader().hide()
@@ -5994,22 +5994,27 @@ def _other_file(data):
     return ""
 
 
-class _FileOpener(QObject):
-    """macOS: a file opened with the app in the Finder arrives as an event, not an argument."""
+class _Application(QApplication):
+    """The application. macOS: a file opened with the app in the Finder arrives as an event
+    to the application, not an argument. Handled here, not by an event filter on the
+    application: a filter written in Python runs for every event of every widget, also while
+    Qt deletes widgets, and that crashed (a garbage collection on another thread in between)."""
 
-    def __init__(self, window):
-        super().__init__(window)
-        self.window = window
+    window = None
+    waiting = ()
 
-    def eventFilter(self, watched, event):
+    def event(self, event):
         if event.type() == QEvent.FileOpen and event.file():
             from .. import cli
             # (macOS also passes what is on the command line this way, a debugger's own
             # folder for one: only profiles, maps and designs are opened.)
-            for path in cli.opened_files([event.file()]):
+            paths = cli.opened_files([event.file()])
+            if self.window is None:  # (before the window is up: opened once it is)
+                self.waiting = tuple(self.waiting) + tuple(paths)
+            for path in paths if self.window is not None else ():
                 QTimer.singleShot(0, lambda path=path: self.window.open_path(path))
             return True
-        return False
+        return super().event(event)
 
 
 def _running_marker():
@@ -6043,12 +6048,10 @@ def run(options, selftest=None, quit_after=None, files=()):
         cli.to_log("Network Mapper %s started (%s)" % (version, sys.platform))
         threading.excepthook = lambda args: logged(args.exc_type, args.exc_value,
                                                    args.exc_traceback)
-    app = QApplication.instance() or QApplication(sys.argv[:1])
+    app = QApplication.instance() or _Application(sys.argv[:1])
     app.setApplicationName(APP_NAME)
     app.setOrganizationName("NetworkMapper")
     app.setStyle(CalmStyle("Fusion"))
-    app.selectable_text = SelectableText(app)  # (text in every window: selectable)
-    app.installEventFilter(app.selectable_text)
     if selftest:
         try:
             from . import selftest as st
@@ -6059,7 +6062,9 @@ def run(options, selftest=None, quit_after=None, files=()):
     app.running_marker = _running_marker()  # (held open while the app runs)
     window = MainWindow(options)
     window.show()
-    app.installEventFilter(_FileOpener(window))
+    if isinstance(app, _Application):
+        app.window = window
+        files = list(files or ()) + list(app.waiting)
     for path in files or ():  # (a file double-clicked: opened once the window is up)
         QTimer.singleShot(0, lambda path=path: window.open_path(path))
     if not quit_after:  # (not in the release build's start check)

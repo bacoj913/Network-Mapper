@@ -12,23 +12,25 @@ from PySide6.QtGui import QStandardItem, QStandardItemModel  # noqa: E402
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QLabel,  # noqa: E402
                                QTableView, QWidget)
 
-from dante_mapper.gui.widgets import SelectableText, table_text  # noqa: E402
+from dante_mapper.gui import theme  # noqa: E402
+from dante_mapper.gui.widgets import table_text  # noqa: E402
 
 
 class SelectableTextTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.app = QApplication.instance() or QApplication([])
-        cls.filter = SelectableText(cls.app)
-        cls.app.installEventFilter(cls.filter)
+        cls.app.setStyleSheet(theme.stylesheet(
+            {k: v.name() for k, v in theme.colors(False).items()}))
 
     @classmethod
     def tearDownClass(cls):
-        cls.app.removeEventFilter(cls.filter)
+        cls.app.setStyleSheet("")
 
     def test_labels(self):
-        """A plain label becomes selectable; a label with links keeps its links; a label
-        subclass (a control) is left as it is."""
+        """A plain label becomes selectable (the style sheet's rule, not an event filter on
+        the application); a label with links keeps its links; a label subclass (a control)
+        is left as it is."""
         class Control(QLabel):
             pass
         window = QWidget()
@@ -42,9 +44,15 @@ class SelectableTextTest(unittest.TestCase):
         self.assertFalse(control.textInteractionFlags() & Qt.TextSelectableByMouse)
         window.close()
 
+    def test_no_application_filter(self):
+        """Nothing written in Python filters every event of the application (it ran while Qt
+        deleted widgets, and crashed)."""
+        from dante_mapper.gui import widgets
+        self.assertFalse(hasattr(widgets, "SelectableText"))
+
     def test_table_rows(self):
-        """A table that took one row takes several; Copy gives every selected row, a line
-        each, columns separated by tabs (hidden columns left out)."""
+        """Copy gives every selected row, a line each, columns separated by tabs (hidden
+        columns left out)."""
         model = QStandardItemModel(3, 3)
         for r, row in enumerate([("Error", "SW-A", "x"), ("Warning", "SW-B", "y"),
                                  ("Info", "SW-C", "z")]):
@@ -53,7 +61,7 @@ class SelectableTextTest(unittest.TestCase):
         view = QTableView()
         view.setModel(model)
         view.setSelectionBehavior(QAbstractItemView.SelectRows)
-        view.setSelectionMode(QAbstractItemView.SingleSelection)
+        view.setSelectionMode(QAbstractItemView.ExtendedSelection)
         view.setColumnHidden(2, True)
         view.show()
         self.app.processEvents()

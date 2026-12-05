@@ -314,6 +314,10 @@ QListWidget#settingsList::item:selected { background: %(accent)s; color: %(accen
 QComboBox:disabled, QLineEdit:disabled, QSpinBox:disabled, QDoubleSpinBox:disabled,
 QPlainTextEdit:disabled { color: %(faint)s; background: %(window)s; }
 QCheckBox:disabled, QLabel:disabled { color: %(faint)s; }
+/* Plain labels (QLabel itself, not a subclass used as a control): text that can be selected
+   and copied, links still working. Set here, not by an application-wide event filter: one
+   written in Python runs for every event, also while Qt deletes widgets, and that crashed. */
+.QLabel { qproperty-textInteractionFlags: "TextSelectableByMouse|LinksAccessibleByMouse"; }
 QLabel#emptyTitle { color: %(text)s; font-size: 17px; font-weight: 600; }
 QLabel#emptyDetail { color: %(muted)s; }
 """ % dict(c, down_arrow=icons.image_file("down", c["muted"]),

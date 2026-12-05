@@ -2,9 +2,8 @@
 and the empty state a page shows when it has no content."""
 
 from PySide6.QtCore import QEvent, QObject, QSize, Qt, QTimer, Signal
-from PySide6.QtWidgets import (QAbstractItemView, QApplication, QButtonGroup, QHBoxLayout,
-                               QLabel, QMenu, QSizePolicy, QTableView, QToolButton,
-                               QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QApplication, QButtonGroup, QHBoxLayout, QLabel, QMenu,
+                               QSizePolicy, QToolButton, QVBoxLayout, QWidget)
 
 
 class PageBar(QWidget):
@@ -19,24 +18,6 @@ class PageBar(QWidget):
         self.row = QHBoxLayout(self)
         self.row.setContentsMargins(12, 5, 12, 5)
         self.row.setSpacing(0)
-
-
-class SelectableText(QObject):
-    """Installed on the application: the text in every window can be selected and copied.
-    Each plain label (QLabel itself, not a label used as a control) becomes selectable with
-    the mouse (its links still work); each table that took one row at a time takes several
-    (Shift- and Command-click; Edit → Select All), so Copy can take them all."""
-
-    def eventFilter(self, obj, event):
-        if event.type() == QEvent.Polish:
-            if type(obj) is QLabel:
-                flags = obj.textInteractionFlags()
-                if not flags & Qt.TextSelectableByMouse:
-                    obj.setTextInteractionFlags(flags | Qt.TextSelectableByMouse)
-            elif isinstance(obj, QTableView) and \
-                    obj.selectionMode() == QAbstractItemView.SingleSelection:
-                obj.setSelectionMode(QAbstractItemView.ExtendedSelection)
-        return False
 
 
 def table_text(view):
