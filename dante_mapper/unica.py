@@ -192,13 +192,15 @@ def parse_meters(meters):
     """A fast meter's levels (UNICA API, readings "meters"): {"inputs": [dB under full scale,
     the selected source of each input], "outputs": [dB under clip, from its headroom],
     "input_clip": [bool], "output": [{"clip", "limit", "reduction" (dB), "signal"}],
-    "dsp_load": %}."""
-    inputs, clips = [], []
+    "volts", "amps", "clip_volts"}], "input_volts": [peak V], "dsp_load": %}."""
+    inputs, clips, volts = [], [], []
     for ch in meters.get("source_selection") or []:
         if not isinstance(ch, dict):
             continue
         slot = ch.get("selected_backup") if ch.get("selected_backup") in (0, 1, 2, 3) else 0
-        dbu = _db((ch.get("meter_peak_%d" % slot) or 0) / 0.7746)
+        peak = ch.get("meter_peak_%d" % slot)
+        volts.append(float(peak) if isinstance(peak, (int, float)) else None)
+        dbu = _db((peak or 0) / 0.7746)
         inputs.append(None if dbu is None else dbu - INPUT_FULL_DBU)
         clips.append(bool(ch.get("signal_clipping_active")))
     outputs, states = [], []
@@ -210,12 +212,20 @@ def parse_meters(meters):
         total = ch.get("user_gain_reduction_total")
         clamp = ch.get("soa_gain_reduction_current_clamp_limiter")
         reduction = _db(min(x for x in (total, clamp, 1.0) if isinstance(x, (int, float))))
-        states.append({"clip": bool(ch.get("signal_clipping")),
+        v, a = ch.get("meter_v_post_peak"), ch.get("meter_i_post_peak")
+        states.append({"volts": float(v) if isinstance(v, (int, float)) else None,
+                       "amps": float(a) if isinstance(a, (int, float)) else None,
+                       # (the voltage at clip: its peak voltage times its headroom)
+                       "clip_volts": float(v) * float(ch["meter_headroom"]) if isinstance(
+                           v, (int, float)) and v > 0 and isinstance(
+                           ch.get("meter_headroom"), (int, float)) else None,
+                       "clip": bool(ch.get("signal_clipping")),
                        "limit": reduction is not None and reduction < -0.1,
                        "reduction": round(reduction or 0.0, 1),
                        "signal": bool(ch.get("signal_presence"))})
     load = (meters.get("dsp_tskmgr") or {}).get("dsp_load_avg")
     return {"inputs": inputs, "outputs": outputs, "input_clip": clips, "output": states,
+            "input_volts": volts,
             "dsp_load": round(float(load)) if isinstance(load, (int, float)) else None}
 
 

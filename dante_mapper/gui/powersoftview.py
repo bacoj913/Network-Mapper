@@ -8,8 +8,17 @@ Values come from a reading: {"meters": unica.parse_meters, "outputs": [{"index",
 "standby_gpi", "health": unica.parse_slows}. Each change is emitted as changed(label, value):
 "Output 2 Gain" -> "-3 dB", "Output 2 Mute" -> "On", "Output 2 Delay" -> "4 ms"."""
 
+from PySide6.QtWidgets import QHBoxLayout, QWidget
+
 from .. import unica
 from .lacousticsview import LAcousticsPage
+from .widgets import Segmented
+
+
+def volts_text(volts):
+    """A voltage for a scale mark or readout: 0.05, 2.2, 35."""
+    return "%.2f" % volts if volts < 1 else "%.1f" % volts if volts < 10 else \
+        "%d" % round(volts)
 
 
 class PowersoftPage(LAcousticsPage):
@@ -18,6 +27,28 @@ class PowersoftPage(LAcousticsPage):
     ROWS = [("Mute", "Mute", "check", 0, ""), ("Polarity", "Invert", "polarity", 0, ""),
             ("Delay", "Delay", "number", 100, " ms")]
     INFO = ("Temperature", "Mains", "Fan", "DSP Load", "Standby Control")
+
+    def __init__(self, reading, editable=True):
+        self.volts = False  # (the meters' scales in dB, or in volts: the dB | V switch)
+        self.clip_volts = {}  # {output index: V at clip, the latest known}
+        super().__init__(reading, editable)
+
+    def _in_header(self):
+        holder = QWidget()
+        row = QHBoxLayout(holder)
+        row.setContentsMargins(0, 0, 0, 0)
+        switch = Segmented([("dB", "Levels in dB: inputs under full scale, outputs under "
+                                   "clip"),
+                            ("V", "Levels in volts: input and output voltage, output "
+                                  "current")], 1 if self.volts else 0)
+        switch.changed.connect(self._unit)
+        row.addWidget(switch)
+        self.unit_switch = switch
+        return holder
+
+    def _unit(self, index):
+        self.volts = index == 1
+        self.refresh(self.reading)
 
     def refresh(self, reading):
         meters = reading.get("meters") or {}
@@ -36,6 +67,28 @@ class PowersoftPage(LAcousticsPage):
                 o["temperature_state"] = "high"
             outputs.append(o)
         super().refresh(dict(reading, outputs=outputs))
+        self.reading = reading
+        self._scales(states)
+
+    def _scales(self, states):
+        """The scales and readouts in the unit chosen: dB, or volts (an input's from its
+        dB under full scale; an output's from its voltage at clip, once it has had signal)."""
+        full = 0.7746 * 10 ** (unica.INPUT_FULL_DBU / 20)
+        if self.scales["inputs"] is not None:
+            self.scales["inputs"].set_text(
+                (lambda db: volts_text(full * 10 ** (db / 20.0))) if self.volts else str)
+        for n, (scale, readout) in enumerate(zip(self.scales["outputs"], self.readouts)):
+            state = states[n] if n < len(states) else {}
+            if state.get("clip_volts"):
+                self.clip_volts[n] = state["clip_volts"]
+            top = self.clip_volts.get(n)
+            scale.set_text((lambda db, top=top: volts_text(top * 10 ** (db / 20.0)))
+                           if self.volts and top else str)
+            readout.setVisible(self.volts)
+            if self.volts:
+                v, a = state.get("volts"), state.get("amps")
+                readout.setText("%s V · %.1f A" % (volts_text(v or 0.0), a or 0.0)
+                                if v is not None else "—")
 
     def info_text(self, reading):
         health = reading.get("health") or {}

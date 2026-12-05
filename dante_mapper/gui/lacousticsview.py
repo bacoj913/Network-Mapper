@@ -55,6 +55,8 @@ class LAcousticsPage(QWidget):
         self.controls = {}  # {label: widget}
         self.faders = {}  # {label: QSlider}
         self.meters = {"inputs": [], "outputs": []}
+        self.scales = {"inputs": None, "outputs": []}
+        self.readouts = []  # (under each output meter: shown by a page that has values)
         self.marks = {}  # {output index: QLabel} (its state)
         box = QVBoxLayout(self)
         box.setContentsMargins(0, 4, 0, 0)
@@ -128,13 +130,12 @@ class LAcousticsPage(QWidget):
         col = 1
         if inputs:  # (one strip for the input meters, side by side)
             grid.addWidget(QLabel("<b>In</b>"), 0, col, Qt.AlignHCenter)
-            sub = QLabel("Inputs")
-            sub.setObjectName("emptyDetail")
-            grid.addWidget(sub, 1, col, Qt.AlignHCenter)
+            grid.addWidget(self._in_header(), 1, col, Qt.AlignHCenter)
             row = QHBoxLayout()
             row.setSpacing(4)
             row.addStretch(1)
-            row.addWidget(Scale())  # (the dB scale in the strip, beside its meters)
+            self.scales["inputs"] = Scale()
+            row.addWidget(self.scales["inputs"])  # (the dB scale in the strip, by its meters)
             row.addSpacing(2)
             for _ in range(inputs):
                 meter = Meter()
@@ -159,25 +160,39 @@ class LAcousticsPage(QWidget):
             pair = QHBoxLayout()
             pair.setSpacing(8)
             pair.addStretch(1)
-            pair.addWidget(Scale())  # (its own dB marks, beside its meter)
+            scale = Scale()
+            self.scales["outputs"].append(scale)
+            pair.addWidget(scale)  # (its own dB marks, beside its meter)
             pair.addWidget(meter)
             pair.addWidget(fader)
             pair.addStretch(1)
             grid.addLayout(pair, 2, col)
-            grid.addWidget(combo, 3, col, Qt.AlignHCenter)
-            for r_, (label, _, kind, top, suffix) in enumerate(self.ROWS, 4):
+            readout = QLabel()
+            readout.setObjectName("emptyDetail")
+            readout.setAlignment(Qt.AlignCenter)
+            readout.hide()
+            self.readouts.append(readout)
+            grid.addWidget(readout, 3, col, Qt.AlignHCenter)
+            grid.addWidget(combo, 4, col, Qt.AlignHCenter)
+            for r_, (label, _, kind, top, suffix) in enumerate(self.ROWS, 5):
                 label = "Output %d %s" % (n, label)
                 widget = self._check(label) if kind == "check" else \
                     self._check(label, box=polarity_button()) if kind == "polarity" else \
                     self._number(label, top, suffix)
                 grid.addWidget(widget, r_, col, Qt.AlignHCenter)
             col += 1
-        for r_, title in enumerate(["Gain"] + [row[1] for row in self.ROWS], 3):
+        for r_, title in enumerate(["Gain"] + [row[1] for row in self.ROWS], 4):
             text = QLabel(title)
             text.setObjectName("emptyDetail")
             grid.addWidget(text, r_, labels, Qt.AlignRight | Qt.AlignVCenter)
         grid.setColumnStretch(col, 1)
         box.addWidget(frame)
+
+    def _in_header(self):
+        """Under "In": what the strip holds."""
+        sub = QLabel("Inputs")
+        sub.setObjectName("emptyDetail")
+        return sub
 
     def _panel(self, box):
         row = QHBoxLayout()

@@ -334,6 +334,7 @@ class RowItem(QGraphicsItem):
         # PA View: {"tape": [colors], "label", "hand", "spare_color"} (an
         # amplifier's cable colors and fanout label, either may be missing); None otherwise.
         self.pa = None
+        self.pa_band = False  # a group header in PA View: the wide band down its edge
         self.setZValue(3)
         port = ""
         if attachment:
@@ -523,13 +524,16 @@ class RowItem(QGraphicsItem):
             band = (r.height() - 2) / len(tape)
             for i, color in enumerate(tape):
                 p.fillRect(QRectF(r.x() + 1, r.y() + 1 + i * band, 8, band), QColor(color))
-        elif d.get("group_header") and self.closed and d.get("member_kinds"):
-            # #94: a closed group's stripe is the blend of the colors of the devices in it.
-            colors = [QColor(c.get(k, c["dante"])) for k in d["member_kinds"]]
+        elif d.get("group_header") and (self.pa_band or self.closed and d.get("member_kinds")):
+            # #94: a closed group's stripe is the blend of the colors of the devices in it;
+            # in PA View, as wide as its rows' bands (an open group's in gray).
+            colors = [QColor(c.get(k, c["dante"])) for k in d.get("member_kinds") or []]
             mix = QColor(sum(x.red() for x in colors) // len(colors),
                          sum(x.green() for x in colors) // len(colors),
-                         sum(x.blue() for x in colors) // len(colors))
-            p.fillRect(QRectF(r.x() + 6, r.y() + 5, 3, r.height() - 10), mix)
+                         sum(x.blue() for x in colors) // len(colors)) \
+                if colors and self.closed else QColor(c["faint"])
+            p.fillRect(QRectF(r.x() + 1, r.y() + 1, 8, r.height() - 2) if self.pa_band else
+                       QRectF(r.x() + 6, r.y() + 5, 3, r.height() - 10), mix)
         else:
             p.fillRect(QRectF(r.x() + 6, r.y() + 5, 3, r.height() - 10),
                        c.get(d["kind"], c["dante"]))
@@ -878,6 +882,7 @@ class MapScene(QGraphicsScene):
                 if d.get("group_header"):
                     row.closed = d["group_key"] in set(model.get("rows_closed") or ())
                     row.setToolTip("Click to close or open this group")
+                    row.pa_band = pa is not None  # (PA View: the wide band, as its rows have)
                     self.addItem(row)
                     self.copies[d["id"]] = row  # (not a device)
                     groups.append((row, []))

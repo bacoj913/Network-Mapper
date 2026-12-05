@@ -82,6 +82,12 @@ class Scale(QWidget):
         super().__init__()
         self.setFixedHeight(height)
         self.setMinimumWidth(26)
+        self.text = str  # (each mark's text from its dB: set_text for another unit)
+
+    def set_text(self, text):
+        """Each mark's text from its dB level (volts, for one)."""
+        self.text = text
+        self.update()
 
     def paintEvent(self, _):
         p = QPainter(self)
@@ -93,7 +99,7 @@ class Scale(QWidget):
         for db in SCALE:
             y = _y(db, self.height())
             p.drawText(QRectF(0, y - 6, self.width() - 4, 12), Qt.AlignRight | Qt.AlignVCenter,
-                       str(db))
+                       self.text(db))
 
 
 def choice_box(options, value, width=None):
