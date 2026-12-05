@@ -216,6 +216,14 @@ def still_present(old_device, devices):
                               for d in devices)
 
 
+def everything(model):
+    """A map's devices, and its switches as devices (a switch not answering is a device on the
+    map; read again, it is a switch: the same one)."""
+    return model["devices"] + [{"ips": [s["ip"]] if s.get("ip") else [],
+                                "macs": [s["mac"]] if s.get("mac") else [],
+                                "name": s.get("name")} for s in model.get("switches") or []]
+
+
 def changes(old, new, when=None):
     """The entries for the change from map `old` (None for the first scan) to map `new`."""
     when = when if when is not None else (new.get("generated") or time.time())
@@ -245,12 +253,6 @@ def changes(old, new, when=None):
     old_by = {d["id"]: d for d in old["devices"]}
     new_by = {d["id"]: d for d in new["devices"]}
 
-    def everything(model):
-        """Its devices, and its switches as devices (a switch not answering is a device on
-        the map; read again, it is a switch: the same one)."""
-        return model["devices"] + [{"ips": [s["ip"]] if s.get("ip") else [],
-                                    "macs": [s["mac"]] if s.get("mac") else [],
-                                    "name": s.get("name")} for s in model["switches"]]
     for dev_id, name in old_devices.items():
         if dev_id not in devices and old_by[dev_id].get("kind") != "self" and \
                 not still_present(old_by[dev_id], everything(new)):

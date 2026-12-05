@@ -89,5 +89,25 @@ class HealthTest(unittest.TestCase):
         self.assertIn(("Thermal limiter on", "warn"), [r[2] for r in health["rows"]])
 
 
+class MetersTest(unittest.TestCase):
+    def test_parse_meters(self):
+        """A fast meter: each input's selected source under full scale, each output under
+        clip from its headroom, its limiter and clip, the DSP load."""
+        meters = unica.parse_meters({
+            "source_selection": [{"selected_backup": 1, "meter_peak_0": 0.0,
+                                  "meter_peak_1": 0.7746 * 10 ** ((-12 + 24) / 20.0),
+                                  "signal_clipping_active": False}],
+            "output_process": [{"meter_headroom": 10.0, "signal_clipping": False,
+                                "user_gain_reduction_total": 0.5, "signal_presence": True},
+                               {"meter_headroom": 0.0}],
+            "dsp_tskmgr": {"dsp_load_avg": 39.7}})
+        self.assertAlmostEqual(meters["inputs"][0], -12.0, places=3)
+        self.assertAlmostEqual(meters["outputs"][0], -20.0, places=3)
+        self.assertIsNone(meters["outputs"][1])  # (no headroom given: nothing shown)
+        self.assertEqual((meters["output"][0]["limit"], meters["output"][0]["reduction"]),
+                         (True, -6.0))
+        self.assertEqual(meters["dsp_load"], 40)
+
+
 if __name__ == "__main__":
     unittest.main()

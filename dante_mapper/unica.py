@@ -179,6 +179,53 @@ def parse_slows(slows):
                         for o in ext.get("output_channels") or [] if isinstance(o, dict)]}
 
 
+INPUT_FULL_DBU = 24.0  # dBu at the top of an input meter (0 dBFS on a Dante input)
+
+
+def _db(ratio):
+    """A linear ratio in dB (None for nothing to show)."""
+    import math
+    return 20 * math.log10(ratio) if isinstance(ratio, (int, float)) and ratio > 0 else None
+
+
+def parse_meters(meters):
+    """A fast meter's levels (UNICA API, readings "meters"): {"inputs": [dB under full scale,
+    the selected source of each input], "outputs": [dB under clip, from its headroom],
+    "input_clip": [bool], "output": [{"clip", "limit", "reduction" (dB), "signal"}],
+    "dsp_load": %}."""
+    inputs, clips = [], []
+    for ch in meters.get("source_selection") or []:
+        if not isinstance(ch, dict):
+            continue
+        slot = ch.get("selected_backup") if ch.get("selected_backup") in (0, 1, 2, 3) else 0
+        dbu = _db((ch.get("meter_peak_%d" % slot) or 0) / 0.7746)
+        inputs.append(None if dbu is None else dbu - INPUT_FULL_DBU)
+        clips.append(bool(ch.get("signal_clipping_active")))
+    outputs, states = [], []
+    for ch in meters.get("output_process") or []:
+        if not isinstance(ch, dict):
+            continue
+        room = _db(ch.get("meter_headroom"))  # (how far under clip: 1.0 is at clip)
+        outputs.append(None if room is None else -room)
+        total = ch.get("user_gain_reduction_total")
+        clamp = ch.get("soa_gain_reduction_current_clamp_limiter")
+        reduction = _db(min(x for x in (total, clamp, 1.0) if isinstance(x, (int, float))))
+        states.append({"clip": bool(ch.get("signal_clipping")),
+                       "limit": reduction is not None and reduction < -0.1,
+                       "reduction": round(reduction or 0.0, 1),
+                       "signal": bool(ch.get("signal_presence"))})
+    load = (meters.get("dsp_tskmgr") or {}).get("dsp_load_avg")
+    return {"inputs": inputs, "outputs": outputs, "input_clip": clips, "output": states,
+            "dsp_load": round(float(load)) if isinstance(load, (int, float)) else None}
+
+
+# The settings on the Controls page (UNICA API, Amplifier settings): {n} is the output.
+OUT = "/Device/Audio/Presets/Live/OutputProcess/Channels/Channel-{n}/"
+CONTROL_KEYS = {"Name": OUT + "Name", "Gain": OUT + "Gain/Value", "Mute": OUT + "Mute/Value",
+                "Polarity": OUT + "OutPolarity/Value", "Delay": OUT + "OutDelay/Value"}
+GPI_STANDBY = "/Device/Audio/Presets/Live/Generals/Gpi/Standby/Value"
+
+
 def read_health(ip, user="powersoft", password="powersoft", timeout=5.0, connect=None):
     """The amplifier's health from its first slow status update (parse_slows). Raises
     OSError (or smartpanel.SmartPanelError) if it does not answer in `timeout`.

@@ -3218,16 +3218,17 @@ class MainWindow(QMainWindow):
         if not self.prefs.get("track_offline", True):  # Settings → Errors & Log
             return
         now = {d["id"] for d in model["devices"]}
+        present = eventlog.everything(model)  # (a switch now read is no longer a device)
         changed = False
         for dev_id, o in list(self.offline.items()):
-            # Returned, or present under another id (renamed, or merged with another entry for
-            # the same device: a switch heard over LLDP and found by its address).
-            if dev_id in now or eventlog.still_present(o, model["devices"]):
+            # Returned, or present under another id (renamed, merged with another entry for
+            # the same device, or a switch found by its name now read as a switch).
+            if dev_id in now or eventlog.still_present(o, present):
                 del self.offline[dev_id]
                 changed = True
         for d in (before or {}).get("devices") or []:
             if d["id"] not in now and d.get("kind") != "self" and d["id"] not in self.offline \
-                    and not eventlog.still_present(d, model["devices"]):
+                    and not eventlog.still_present(d, present):
                 self.offline[d["id"]] = {
                     "name": d["name"], "about": eventlog._about(d), "ips": d.get("ips") or [],
                     "macs": d.get("macs") or [],

@@ -44,6 +44,10 @@ class LAcousticsPage(QWidget):
 
     changed = Signal(str, str)
     selectedChanged = Signal(str)  # (a section view's signal: nothing is selected here)
+    # Each output's rows under its gain: (label, row name, kind, top, suffix).
+    ROWS = [("Mute", "Mute", "check", 0, ""), ("Polarity", "Invert", "polarity", 0, ""),
+            ("Delay", "Delay", "number", 96000, " smp"), ("Volume", "Volume", "number", 750, "")]
+    INFO = ("Preset", "Layout", "Clock", "Temperature", "Redundancy")  # (the Status panel)
 
     def __init__(self, reading, editable=True):
         super().__init__()
@@ -141,8 +145,6 @@ class LAcousticsPage(QWidget):
             col += 1
         # The rows' names: in the In strip, under its meters (else beside the scale).
         labels = col - 1 if inputs else 0
-        rows = [("Mute", "Mute"), ("Polarity", "Invert"), ("Delay", "Delay"),
-                ("Volume", "Volume"), ("State", None)]
         for o in outputs:
             n = o["index"]
             grid.addWidget(QLabel("<b>Out %d</b>" % n), 0, col, Qt.AlignHCenter)
@@ -163,15 +165,14 @@ class LAcousticsPage(QWidget):
             pair.addStretch(1)
             grid.addLayout(pair, 2, col)
             grid.addWidget(combo, 3, col, Qt.AlignHCenter)
-            grid.addWidget(self._check("Output %d Mute" % n), 4, col, Qt.AlignHCenter)
-            grid.addWidget(self._check("Output %d Polarity" % n, box=polarity_button()), 5,
-                           col, Qt.AlignHCenter)
-            grid.addWidget(self._number("Output %d Delay" % n, 96000, " smp"), 6, col,
-                           Qt.AlignHCenter)
-            grid.addWidget(self._number("Output %d Volume" % n, 750, ""), 7, col,
-                           Qt.AlignHCenter)
+            for r_, (label, _, kind, top, suffix) in enumerate(self.ROWS, 4):
+                label = "Output %d %s" % (n, label)
+                widget = self._check(label) if kind == "check" else \
+                    self._check(label, box=polarity_button()) if kind == "polarity" else \
+                    self._number(label, top, suffix)
+                grid.addWidget(widget, r_, col, Qt.AlignHCenter)
             col += 1
-        for r_, (title, _) in enumerate([("Gain", None)] + rows[:-1], 3):
+        for r_, title in enumerate(["Gain"] + [row[1] for row in self.ROWS], 3):
             text = QLabel(title)
             text.setObjectName("emptyDetail")
             grid.addWidget(text, r_, labels, Qt.AlignRight | Qt.AlignVCenter)
@@ -209,7 +210,7 @@ class LAcousticsPage(QWidget):
         self.info.setHorizontalSpacing(14)
         self.info.setVerticalSpacing(6)
         self.info_values = {}
-        for n, name in enumerate(("Preset", "Layout", "Clock", "Temperature", "Redundancy")):
+        for n, name in enumerate(self.INFO):
             self.info.addWidget(QLabel(name), n, 0)
             value = QLabel()
             self.info_values[name] = value
@@ -241,7 +242,7 @@ class LAcousticsPage(QWidget):
                     box.blockSignals(True)
                     box.setChecked(bool(o[field]))
                     box.blockSignals(False)
-            for key, field in (("Delay", "delay"), ("Volume", "volume")):
+            for key, field in (("Delay", "delay"), ("Volume", "volume")):  # (where shown)
                 box = self.controls.get(label + key)
                 if box is not None and o.get(field) is not None and not box.hasFocus():
                     box.blockSignals(True)
@@ -273,9 +274,15 @@ class LAcousticsPage(QWidget):
             box.blockSignals(True)
             box.setChecked(bool(reading["standby"]))
             box.blockSignals(False)
+        for name, value in self.info_text(reading).items():
+            if name in self.info_values:
+                self.info_values[name].setText(value or "—")
+
+    def info_text(self, reading):
+        """The Status panel's values: {name: text}."""
         clock = reading.get("clock") or {}
         temp = reading.get("temperature")
-        for name, value in (
+        return dict((
                 ("Preset", lacoustics.preset_text(reading)),
                 ("Layout", reading.get("layout") or ""),
                 ("Clock", " · ".join(x for x in (str(clock.get("type") or "").upper(),
@@ -283,8 +290,7 @@ class LAcousticsPage(QWidget):
                                      if x)),
                 ("Temperature", "" if temp is None else "%s °C" % temp),
                 ("Redundancy", "" if reading.get("redundancy") is None else
-                 "On" if reading["redundancy"] else "Off")):
-            self.info_values[name].setText(value or "—")
+                 "On" if reading["redundancy"] else "Off")))
 
     def show_value(self, label, text):
         """Show one value (as lacoustics.values gives it), sending nothing: put back after
