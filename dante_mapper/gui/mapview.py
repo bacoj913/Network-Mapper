@@ -10,7 +10,7 @@ from PySide6.QtGui import (QBrush, QColor, QFont, QFontMetrics, QLinearGradient,
 from PySide6.QtWidgets import (QFrame, QGraphicsItem, QGraphicsScene, QGraphicsSimpleTextItem,
                                QGraphicsView, QHBoxLayout, QToolButton)
 
-from .. import layout as L, roles, topology
+from .. import health, layout as L, roles, topology
 from . import theme
 from .widgets import Blinker, issue_lines
 
@@ -79,6 +79,7 @@ class HubItem(QGraphicsItem):
         self.gm = bool(data.get("gptp_grandmaster"))
         self.tags = []  # a router's VLAN on its switch port, and CTL: (text, color, filled)
         self.show_vlan = True  # (Map → Map Overlays → VLANs)
+        self.health = None  # Map Overlays → Health: (state, text) of a read switch
         # PA View: its color code {"tape": [colors], "side", "side_color", "text"}.
         self.pa = None
         self.setToolTip(self._tooltip(data))
@@ -245,7 +246,19 @@ class HubItem(QGraphicsItem):
         p.drawText(QRectF(x, top, width, h1), Qt.AlignLeft | Qt.AlignVCenter, name)
         p.setFont(f2)
         p.setPen(ink if kind else c["muted"])  # on a colored bar, full strength
-        sub = QFontMetrics(f2).elidedText(self.subtitle, Qt.ElideRight, int(width))
+        subtitle = self.subtitle
+        if self.health and self.health[0]:
+            # Health: a light in its state's color at the right of the subtitle line, and
+            # its state in a few words after the subtitle.
+            subtitle += "  ·  " + self.health[1]
+            p.save()
+            p.setRenderHint(QPainter.Antialiasing)
+            p.setPen(QPen(QColor(255, 255, 255, 200), 1.2))
+            p.setBrush(c[self.health[0]])
+            p.drawEllipse(QPointF(hr.right() - 14, top + h1 + h2 / 2), 4.5, 4.5)
+            p.restore()
+            width -= 16
+        sub = QFontMetrics(f2).elidedText(subtitle, Qt.ElideRight, int(width))
         p.drawText(QRectF(x, top + h1, width, h2), Qt.AlignLeft | Qt.AlignVCenter, sub)
 
     def _paint_overview_title(self, p, hr, lod, ink):
@@ -335,6 +348,7 @@ class RowItem(QGraphicsItem):
         # amplifier's cable colors and fanout label, either may be missing); None otherwise.
         self.pa = None
         self.pa_band = False  # a group header in PA View: the wide band down its edge
+        self.health = None  # Map Overlays → Health: (state, text), state None for plain
         self.setZValue(3)
         port = ""
         if attachment:
@@ -507,6 +521,11 @@ class RowItem(QGraphicsItem):
         lod = option.levelOfDetailFromTransform(p.worldTransform())
         if d.get("missing") or topology.in_standby(d):
             p.setOpacity(0.45)  # grayed out: expected but not found (PA View), or in standby
+        if self.health and self.health[0] and self.state != "selected":
+            # Health: the row tinted in its state's color (an error's still flashes over it).
+            tint = QColor(c[self.health[0]])
+            tint.setAlpha(28 if self.health[0] == "ok" else 50)
+            p.fillRect(r.adjusted(1, 0, -1, 0), tint)
         if self.severity in ("error", "warning") and self.state != "selected":
             p.fillRect(r.adjusted(1, 0, -1, 0), self._flash())  # the whole row flashes
         if self.state == "selected":
@@ -602,6 +621,9 @@ class RowItem(QGraphicsItem):
             numbers.append((self.ping[0], c[self.ping[1]] if self.ping[1] else c["faint"]))
         if d.get("missing"):
             numbers = [("missing", c["error"])]
+        if self.health and self.health[1]:  # Health: its state in a few words, first
+            numbers.insert(0, (self.health[1], c[self.health[0]] if self.health[0] != "ok"
+                               else c["muted"]))
         # Right side, the old order reversed so the Dante / Milan tag is at the right edge
         # and nothing moves it: tags, marks, traffic and ping, port, cable.
         right = r.right() - 8
@@ -828,6 +850,12 @@ class MapScene(QGraphicsScene):
             if issue.get("device") and issue["severity"] in ("error", "warning"):
                 if severity.get(issue["device"]) != "error":
                     severity[issue["device"]] = issue["severity"]
+        self.device_issues = issues  # (Map Overlays → Health)
+        self.switch_issues = {}
+        for issue in model["issues"]:
+            if issue.get("switch"):
+                self.switch_issues.setdefault(issue["switch"], []).append(issue)
+        self.switch_data = {sw["id"]: sw for sw in model.get("switches", [])}
         # Lines first (beneath everything), then nodes, rows and labels.
         self.line_items = []  # (layout line, its drawn path), to redraw one while dragging
         self.label_items = []  # (layout label, its drawn text, where it was drawn)
@@ -1035,13 +1063,16 @@ class MapScene(QGraphicsScene):
         return "<br>".join(lines)
 
     def set_overlays(self, rates, traffic=True, load=True, cable=False, pings=None,
-                     ports=False, vlans=True, addresses=False):
+                     ports=False, vlans=True, addresses=False, health_on=False):
         """Apply Map Overlays to the map as drawn (without a new layout): each device's
         traffic, cable and ping time, and each switch link's traffic (in its label) and load (its
         color). `rates`: {switch id: {port: [in bit/s, out bit/s]}}, as the switches count
         them; `pings`: {device id: (text, level)}, or None with Ping Times off."""
-        for hub in getattr(self, "hubs", {}).values():
+        for hub_id, hub in getattr(self, "hubs", {}).items():
             hub.show_vlan = vlans
+            sw = getattr(self, "switch_data", {}).get(hub_id)
+            hub.health = health.switch(sw, self.switch_issues.get(hub_id, ())) \
+                if health_on and sw else None
             hub.update()
         for row in list(self.rows.values()) + list(getattr(self, "copies", {}).values()):
             row.show_port = ports
@@ -1055,6 +1086,10 @@ class MapScene(QGraphicsScene):
             row.ping = (pings or {}).get(row.device["id"]) or (
                 None if row.device.get("port_row") else
                 (pings or {}).get(row.device.get("copy_of")))
+            dev_id = row.device.get("copy_of") or row.device["id"]
+            row.health = health.device(row.device, getattr(self, "device_issues", {}).get(
+                dev_id, ())) if health_on and not row.device.get("group_header") and \
+                not row.device.get("port_row") else None
             extra = []  # everything in the tooltip, whatever fits on the row
             if row.traffic:
                 extra.append(rate_text(*row.traffic))

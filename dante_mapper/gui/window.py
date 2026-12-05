@@ -591,6 +591,19 @@ class MainWindow(QMainWindow):
             group.addButton(button)
             row.addWidget(button)
             self.net_buttons[key] = button
+        # Health (Map Overlays → Health): every device and switch in its state's color.
+        row.addSpacing(8)
+        self.health_button = QToolButton()
+        self.health_button.setText("Health")
+        self.health_button.setToolTip("Show each device's and switch's health: tinted by its "
+                                      "state, with a short reading")
+        self.health_button.setCheckable(True)
+        self.health_button.setFocusPolicy(Qt.NoFocus)
+        self.health_button.setObjectName("first")
+        self.health_button.setProperty("segment", True)
+        self.health_button.setStyleSheet("QToolButton { border-top-right-radius: 5px; "
+                                         "border-bottom-right-radius: 5px; }")
+        row.addWidget(self.health_button)
         self.view.set_overlay_left(self.net_switch)
         self.find_matches, self.find_at = [], -1  # Find: the devices found, and the current one
 
@@ -994,6 +1007,10 @@ class MainWindow(QMainWindow):
         self.act_cable = overlay("Cable Lengths", "overlay_cable", True)
         # One small ping per device every 10 s, while the overlay is on.
         self.act_ping = overlay("Ping Times", "overlay_ping", False)
+        self.act_health = overlay("Health", "overlay_health", False)
+        self.health_button.setChecked(self.act_health.isChecked())
+        self.health_button.toggled.connect(self.act_health.setChecked)
+        self.act_health.toggled.connect(self.health_button.setChecked)
 
         # -- Network Tools (a menu of their own, and in the context menus) --
         self.path = None  # Trace Path: its hops, highlighted on the map
@@ -1191,8 +1208,8 @@ class MainWindow(QMainWindow):
         # Settings → Map)
         m.addAction(self.act_addresses)
         overlays = m.addMenu("Map Overlays")
-        for act in (self.act_ports, self.act_vlans, self.act_traffic, self.act_load, self.act_ping,
-                    self.act_cable, self.act_labels):
+        for act in (self.act_health, self.act_ports, self.act_vlans, self.act_traffic,
+                    self.act_load, self.act_ping, self.act_cable, self.act_labels):
             overlays.addAction(act)
         m.addSeparator()
         for act in (self.act_zoom_in, self.act_zoom_out, self.act_fit, self.act_reset_moved):
@@ -1962,7 +1979,8 @@ class MainWindow(QMainWindow):
         """A Map Overlays item was turned on or off: remember them all and redraw them."""
         for key, act in (("overlay_traffic", self.act_traffic), ("overlay_load", self.act_load),
                          ("overlay_cable", self.act_cable), ("overlay_ping", self.act_ping),
-                         ("overlay_ports", self.act_ports), ("overlay_vlans", self.act_vlans)):
+                         ("overlay_ports", self.act_ports), ("overlay_vlans", self.act_vlans),
+                         ("overlay_health", self.act_health)):
             self.settings.setValue(key, act.isChecked())
         self._ping_targets()
         self._apply_overlays()
@@ -1989,7 +2007,7 @@ class MainWindow(QMainWindow):
                                self.act_cable.isChecked() and bool(self.prefs.get("beta")),
                                self.pings if self.act_ping.isChecked() else None,
                                self.act_ports.isChecked(), self.act_vlans.isChecked(),
-                               self.act_addresses.isChecked())
+                               self.act_addresses.isChecked(), self.act_health.isChecked())
             if self.path:  # the traced path remains highlighted through new traffic
                 scene.show_path(self.path)
 
