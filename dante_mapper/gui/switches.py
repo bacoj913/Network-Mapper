@@ -2694,6 +2694,7 @@ def device_sections(d, model=None, editor=None, changed=()):
                 [[k, v] for k, v in unica_.values(_powersoft_reading(amp)).items()],
                 view=lambda _, amp=amp: PowersoftPage(_powersoft_reading(amp),
                                                       editable=False))
+        sections.insert(0, sections.pop())  # (first: before SNMP)
     if health:  # a Powersoft amplifier: its temperatures, fan, mains and outputs
         from .. import unica as unica_
         hot = ("Over temperature", "bad") if health.get("high") else \
