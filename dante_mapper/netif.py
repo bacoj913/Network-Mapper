@@ -329,6 +329,9 @@ _source_cache = {"at": 0.0, "cards": []}
 _arp_cards = {}  # IP -> the card its ARP entry is on (from the last scan: remember_cards)
 
 
+IP_BOUND_IF = 25  # (macOS: hold a socket to one card)
+
+
 def remember_cards(cards):
     """The card each device's ARP entry is on ({ip: card name}), from a scan: source_for then
     sends to a device out of that card when two cards are on the same subnet."""
@@ -424,7 +427,7 @@ def connect(target, port, timeout=None):
         sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         try:
             if sys.platform == "darwin":
-                sock.setsockopt(socket.IPPROTO_IP, 25, socket.if_nametoindex(card))
+                sock.setsockopt(socket.IPPROTO_IP, IP_BOUND_IF, socket.if_nametoindex(card))
             sock.bind((source, 0))
             sock.settimeout(timeout)
             sock.connect((target, port))
@@ -445,19 +448,31 @@ def source_address(target):
     return (source, 0) if source else None
 
 
-def udp_socket(target, timeout=None):
-    """A UDP socket for talking to `target`, bound to this computer's address on its card
-    (source_for), so that it leaves through that card."""
+def udp_socket(target, timeout=None, card=None):
+    """A UDP socket for talking to `target` out of a card on its subnet: `card` (a pair from
+    card_sources), else the first of card_sources. On a Mac the socket is held to the card
+    (IP_BOUND_IF): bound to an address alone, a packet leaves through whichever card the
+    routing table names, the wrong VLAN when two VLANs use one subnet."""
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    source = source_for(target)
-    if source:
+    if card is None:
+        card = next(iter(card_sources(target)), None)
+    if card:
+        source, name = card
         try:
+            if sys.platform == "darwin" and name:
+                sock.setsockopt(socket.IPPROTO_IP, IP_BOUND_IF, socket.if_nametoindex(name))
             sock.bind((source, 0))
         except OSError:
-            pass  # (the address went away: send as before)
+            pass  # (the card or its address went away: send as before)
     if timeout is not None:
         sock.settimeout(timeout)
     return sock
+
+
+def udp_cards(target):
+    """The cards to try a UDP request to `target` from, in turn: card_sources, or [None] (as
+    the routing table says) without a card on its subnet."""
+    return card_sources(target) or [None]
 
 
 def find(ip_or_name):

@@ -26,14 +26,18 @@ PER_CARD = 4  # devices tested with full-size packets on each card
 
 
 def parse_ifconfig_links(text):
-    """{interface: {"mtu", "vlan", "parent"}} from macOS / BSD `ifconfig` output."""
+    """{interface: {"mtu", "vlan", "parent", "vlan_mtu"}} from macOS / BSD `ifconfig` output
+    ("vlan_mtu": the card carries a VLAN tag on top of a full-size packet, VLAN_MTU)."""
     links, name = {}, None
     for line in text.splitlines():
         header = re.match(r"^([A-Za-z0-9_.-]+): flags=\S+.*?\bmtu (\d+)", line)
         if header:
             name = header.group(1)
-            links[name] = {"mtu": int(header.group(2)), "vlan": None, "parent": None}
+            links[name] = {"mtu": int(header.group(2)), "vlan": None, "parent": None,
+                           "vlan_mtu": False}
             continue
+        if name and re.search(r"\boptions=\w+<[^>]*\bVLAN_MTU\b", line):
+            links[name]["vlan_mtu"] = True
         vlan = re.search(r"\bvlan: (\d+) parent interface: ([A-Za-z0-9_.-]+)", line)
         if vlan and name:
             links[name].update(vlan=int(vlan.group(1)), parent=vlan.group(2))
@@ -75,13 +79,15 @@ def links():
             except (OSError, ValueError):
                 continue
             vlan, parent = vlans.get(name, (None, None))
-            found[name] = {"mtu": mtu, "vlan": vlan, "parent": parent}
+            # (Linux: a VLAN interface's frames carry the tag on top of the parent's MTU)
+            found[name] = {"mtu": mtu, "vlan": vlan, "parent": parent, "vlan_mtu": True}
         return found
     return {}  # (Windows: VLAN interfaces are the driver's, not shown this way)
 
 
 def mtu_problems(found, in_use=None):
-    """The VLAN interfaces whose MTU leaves no room for the tag in their parent's frames:
+    """The VLAN interfaces whose MTU leaves no room for the tag in their parent's frames (a
+    parent with VLAN_MTU carries the tag on top of a full-size packet: no problem):
     [{"card", "mtu", "vlan", "parent", "parent_mtu"}]. `in_use`: the names of the cards the
     scan uses (a VLAN interface with no address, not in use, is left out)."""
     out = []
@@ -89,7 +95,8 @@ def mtu_problems(found, in_use=None):
         if in_use is not None and name not in in_use:
             continue
         parent = found.get(link.get("parent") or "")
-        if parent and link.get("mtu") and link["mtu"] > parent["mtu"] - 4:
+        if parent and not parent.get("vlan_mtu") and link.get("mtu") and \
+                link["mtu"] > parent["mtu"] - 4:
             out.append({"card": name, "mtu": link["mtu"], "vlan": link.get("vlan"),
                         "parent": link["parent"], "parent_mtu": parent["mtu"]})
     return out

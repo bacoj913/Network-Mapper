@@ -2386,7 +2386,7 @@ def _path_issues(found, devices, issues):
     for m in found.get("mtu") or []:
         text = "%s: MTU %d on %s (MTU %d). Full-size packets are dropped. Set %s's MTU to %d" % (
             m["card"], m["mtu"], m["parent"], m["parent_mtu"], m["card"], m["parent_mtu"] - 4)
-        _issue(issues, "error", text)
+        _issue(issues, "warning", text)
     by_name = {d["name"]: d["id"] for d in devices}
     for f in found.get("full_size") or []:
         _issue(issues, "warning", "Full-size packets do not reach %s from %s (%s). Check the MTU "

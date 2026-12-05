@@ -87,6 +87,10 @@ class SnmpError(Exception):
     """No answer, an SNMP error status, or a packet that cannot be decoded."""
 
 
+class _NoAnswer(SnmpError):
+    """No answer at all (another card may reach it)."""
+
+
 # --- BER ---------------------------------------------------------------------------------
 
 def _length(n):
@@ -254,26 +258,27 @@ class SnmpClient:
         [(oid, tag, value)]. Raises SnmpError on an error status or no answer."""
         if self.v3:
             return self._send_v3(pdu_type, oids, **kw)
-        sock = netif.udp_socket(self.host)  # (out of the card the switch is on)
-        sock.settimeout(self.timeout)
-        try:
-            for _ in range(self.retries + 1):
-                self._request_id = (self._request_id + 1) & 0x7FFFFFFF
-                rid = self._request_id
-                sock.sendto(build_request(self.community, pdu_type, rid, oids, **kw),
-                            (self.host, self.port))
-                try:
-                    while True:
-                        data, _ = sock.recvfrom(65535)
-                        got_id, error, varbinds = parse_response(data)
-                        if got_id == rid:
-                            if error:
-                                raise SnmpError("%s: SNMP error %d" % (self.host, error))
-                            return varbinds
-                except (socket.timeout, ConnectionResetError):  # (a refusal, on Windows)
-                    continue
-        finally:
-            sock.close()
+        for card in netif.udp_cards(self.host):  # (each card on its subnet, in turn)
+            sock = netif.udp_socket(self.host, self.timeout, card)
+            try:
+                for _ in range(self.retries + 1):
+                    self._request_id = (self._request_id + 1) & 0x7FFFFFFF
+                    rid = self._request_id
+                    try:
+                        sock.sendto(build_request(self.community, pdu_type, rid, oids, **kw),
+                                    (self.host, self.port))
+                        while True:
+                            data, _ = sock.recvfrom(65535)
+                            got_id, error, varbinds = parse_response(data)
+                            if got_id == rid:
+                                netif.remember_card(self.host, card and card[1])
+                                if error:
+                                    raise SnmpError("%s: SNMP error %d" % (self.host, error))
+                                return varbinds
+                    except (socket.timeout, OSError):  # (a refusal, on Windows: a reset)
+                        continue
+            finally:
+                sock.close()
         raise SnmpError("%s: no SNMP answer with community %r" % (self.host, self.community))
 
     def _exchange(self, sock, message_for):
@@ -292,39 +297,50 @@ class SnmpClient:
                         return engine, tag, pdu
             except (socket.timeout, ConnectionResetError):  # (a refusal, on Windows)
                 continue
-        raise SnmpError("%s: no SNMP answer for %s" % (self.host, self.community))
+        raise _NoAnswer("%s: no SNMP answer for %s" % (self.host, self.community))
 
     def _send_v3(self, pdu_type, oids, **kw):
         """An SNMPv3 request: the engine is discovered first (once per client), and a request
         outside the engine's time window is sent again with its time."""
+        error = None
+        for card in netif.udp_cards(self.host):  # (each card on its subnet, in turn)
+            sock = netif.udp_socket(self.host, self.timeout, card)
+            try:
+                varbinds = self._v3_on(sock, pdu_type, oids, **kw)
+            except _NoAnswer as err:
+                error = err
+                continue
+            finally:
+                sock.close()
+            netif.remember_card(self.host, card and card[1])
+            return varbinds
+        raise SnmpError(str(error))
+
+    def _v3_on(self, sock, pdu_type, oids, **kw):
+        """One SNMPv3 request over `sock`."""
         from . import usm
-        sock = netif.udp_socket(self.host)  # (out of the card the switch is on)
-        sock.settimeout(self.timeout)
-        try:
-            if self._engine is None or not self._engine.engine_id:
-                self._engine = usm.Engine(self.community)
-                engine, _, _ = self._exchange(sock, lambda mid: usm.build(
-                    self._engine, mid, build_pdu(GET, mid, []), discovery=True))
-                if not engine[0]:
-                    raise SnmpError("%s: SNMPv3 engine discovery failed" % self.host)
-                self._engine.learn(*engine)
-            for attempt in range(2):
-                engine, tag, pdu = self._exchange(sock, lambda mid: usm.build(
-                    self._engine, mid, build_pdu(pdu_type, mid, oids, **kw)))
-                if tag == usm.REPORT:
-                    reason = usm.report_reason(pdu)
-                    if reason == "not in time window" and attempt == 0:
-                        self._engine.learn(*engine)
-                        continue
-                    raise SnmpError("%s: SNMPv3 %s (%s)" % (self.host, reason, self.community))
-                if tag != RESPONSE:
-                    raise SnmpError("not a response PDU")
-                _, error, varbinds = parse_pdu(pdu)
-                if error:
-                    raise SnmpError("%s: SNMP error %d" % (self.host, error))
-                return varbinds
-        finally:
-            sock.close()
+        if self._engine is None or not self._engine.engine_id:
+            self._engine = usm.Engine(self.community)
+            engine, _, _ = self._exchange(sock, lambda mid: usm.build(
+                self._engine, mid, build_pdu(GET, mid, []), discovery=True))
+            if not engine[0]:
+                raise SnmpError("%s: SNMPv3 engine discovery failed" % self.host)
+            self._engine.learn(*engine)
+        for attempt in range(2):
+            engine, tag, pdu = self._exchange(sock, lambda mid: usm.build(
+                self._engine, mid, build_pdu(pdu_type, mid, oids, **kw)))
+            if tag == usm.REPORT:
+                reason = usm.report_reason(pdu)
+                if reason == "not in time window" and attempt == 0:
+                    self._engine.learn(*engine)
+                    continue
+                raise SnmpError("%s: SNMPv3 %s (%s)" % (self.host, reason, self.community))
+            if tag != RESPONSE:
+                raise SnmpError("not a response PDU")
+            _, error, varbinds = parse_pdu(pdu)
+            if error:
+                raise SnmpError("%s: SNMP error %d" % (self.host, error))
+            return varbinds
         raise SnmpError("%s: SNMPv3 not in time window" % self.host)
 
     def get(self, oid):

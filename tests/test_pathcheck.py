@@ -33,12 +33,20 @@ ROUTE_LINUX = "192.168.40.1 dev eth1 src 192.168.40.50 uid 1000\n    cache\n"
 
 class PathCheckTest(unittest.TestCase):
     def test_vlan_mtu(self):
-        """A VLAN interface at its parent's MTU leaves no room for the tag; one 4 less does."""
+        """A VLAN interface at its parent's MTU leaves no room for the tag; one 4 less does.
+        A parent with VLAN_MTU carries the tag on top: no problem."""
         links = pathcheck.parse_ifconfig_links(IFCONFIG)
-        self.assertEqual(links["vlan1"], {"mtu": 1500, "vlan": 1331, "parent": "en17"})
+        self.assertEqual(links["vlan1"], {"mtu": 1500, "vlan": 1331, "parent": "en17",
+                                          "vlan_mtu": False})
         self.assertEqual(pathcheck.mtu_problems(links), [
             {"card": "vlan1", "mtu": 1500, "vlan": 1331, "parent": "en17",
              "parent_mtu": 1500}])
+        capable = pathcheck.parse_ifconfig_links(IFCONFIG.replace(
+            "\tether 00:00:00:00:00:17\n\tinet 169",
+            "\toptions=6467<RXCSUM,TXCSUM,VLAN_MTU,TSO4>\n\tether 00:00:00:00:00:17\n"
+            "\tinet 169", 1))
+        self.assertTrue(capable["en17"]["vlan_mtu"])
+        self.assertEqual(pathcheck.mtu_problems(capable), [])
         # A VLAN interface the scan does not use (no address) is left out.
         self.assertEqual(pathcheck.mtu_problems(links, in_use={"en17"}), [])
         self.assertEqual(pathcheck.parse_linux_vlans(

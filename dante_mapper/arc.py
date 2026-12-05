@@ -259,24 +259,27 @@ class ArcClient:
         """Send the request that `build(message_id)` returns and return the matching response,
         retrying on timeout. Raises ArcError if the device never answers."""
         last = None
-        sock = netif.udp_socket(self.ip, self.timeout)  # (out of the card the device is on)
-        try:
-            for _ in range(self.retries + 1):
-                # A new 16-bit id for each attempt (never 0), so that late answers to an earlier
-                # attempt are ignored.
-                self._message_id = (self._message_id + 1) & 0xFFFF or 1
-                message_id = self._message_id
-                sock.sendto(build(message_id), (self.ip, self.port))
-                try:
-                    while True:
-                        data, _ = sock.recvfrom(4096)
-                        if len(data) >= HEADER_SIZE and parse_header(data)[1] == message_id:
-                            return data
-                except (socket.timeout, ConnectionResetError) as err:
-                    # (Windows reports a refusal, ICMP port unreachable, as a reset.)
-                    last = err
-        finally:
-            sock.close()
+        for card in netif.udp_cards(self.ip):  # (each card on its subnet: two VLANs can share one)
+            sock = netif.udp_socket(self.ip, self.timeout, card)
+            try:
+                for _ in range(self.retries + 1):
+                    # A new 16-bit id for each attempt (never 0), so that late answers to an
+                    # earlier attempt are ignored.
+                    self._message_id = (self._message_id + 1) & 0xFFFF or 1
+                    message_id = self._message_id
+                    try:
+                        sock.sendto(build(message_id), (self.ip, self.port))
+                        while True:
+                            data, _ = sock.recvfrom(4096)
+                            if len(data) >= HEADER_SIZE and \
+                                    parse_header(data)[1] == message_id:
+                                netif.remember_card(self.ip, card and card[1])
+                                return data
+                    except (socket.timeout, OSError) as err:
+                        # (Windows reports a refusal, ICMP port unreachable, as a reset.)
+                        last = err
+            finally:
+                sock.close()
         raise ArcError("%s: no answer (%s)" % (self.ip, last))
 
     def device_name(self):

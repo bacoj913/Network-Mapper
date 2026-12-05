@@ -48,7 +48,9 @@ from . import arc, dantestatus, eventlog, hosts, icmp, netif, ptp
 
 HEARTBEAT_TIMEOUT = 6.0  # seconds without a Dante heartbeat: offline, at most
 HEARTBEAT_GAPS = 3  # ... or sooner: this many of the device's own heartbeat intervals
-HEARTBEAT_MIN = 0.8  # ... but never under this many seconds
+HEARTBEAT_MIN = 2.5  # ... but never under this many seconds
+HEARTBEAT_SAME = 0.2  # s: a heartbeat this soon after the last is a copy (another card, a
+#                        burst), not counted in the device's interval
 HEARTBEATS_TO_TRUST = 2  # heartbeats required before silence counts as offline
 LEADER_TIMEOUT = 6.0  # seconds without the clock leader
 ADP_GRACE = 2.0  # seconds allowed beyond an entity's own valid time
@@ -243,6 +245,9 @@ class Tracker:
     def heartbeat(self, ip, now):
         """A Dante heartbeat from `ip` at `now`: logs a device coming back online, or a new one."""
         seen = self.heard.setdefault(ip, [now, 0])
+        if seen[1] and now - seen[0] < HEARTBEAT_SAME and ip not in self.offline:
+            seen[0] = now  # (a copy: heard, but not a new interval)
+            return
         if seen[1]:  # its interval between heartbeats (smoothed), for its own timeout
             gap = now - seen[0]
             self.gaps[ip] = gap if ip not in self.gaps else 0.8 * self.gaps[ip] + 0.2 * gap

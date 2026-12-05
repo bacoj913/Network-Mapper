@@ -24,14 +24,25 @@ class TrackerTest(unittest.TestCase):
         """The events so far as (source, text, state)."""
         return [(e["source"], e["text"], e.get("state")) for e in self.t.events]
 
-    def test_fast_heartbeats_offline_within_a_second(self):
-        """A device sending four heartbeats a second is offline after under a second of
-        silence (HEARTBEAT_MIN), as quickly as Dante Controller shows it."""
+    def test_fast_heartbeats_offline_after_the_minimum(self):
+        """A device sending four heartbeats a second is offline after HEARTBEAT_MIN of
+        silence, not sooner."""
         for n in range(8):
             self.t.heartbeat("192.168.10.33", n * 0.25)
-        self.t.tick(1.75 + 0.7)
+        self.t.tick(1.75 + 2.4)
         self.assertEqual(self.t.events, [])
-        self.t.tick(1.75 + 0.9)
+        self.t.tick(1.75 + 2.6)
+        self.assertEqual([e.get("state") for e in self.t.events], ["offline"])
+
+    def test_copied_heartbeats(self):
+        """Each heartbeat heard twice (through two cards) does not shorten the device's
+        interval: one a second is not offline after a second of silence."""
+        for second in range(6):
+            self.t.heartbeat("192.168.10.33", second)
+            self.t.heartbeat("192.168.10.33", second + 0.01)
+        self.t.tick(5.01 + 1.0)
+        self.assertEqual(self.t.events, [])
+        self.t.tick(5.01 + 3.1)
         self.assertEqual([e.get("state") for e in self.t.events], ["offline"])
 
     def test_heartbeats(self):
