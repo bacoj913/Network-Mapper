@@ -148,3 +148,113 @@ class ResolveTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class VirtualDeviceTest(unittest.TestCase):
+    """Virtual devices going online: routes that wait for a device, a virtual device matched to
+    the real one (channels by number), saved matches, and waiting routes offered later."""
+
+    def setUp(self):
+        self.live = topology.build(demo.raw())
+        self.design = offline.as_design(self.live, now=1.0)
+        fill, foh = device(self.design, "AMP-FILL"), device(self.design, "FOH-CONSOLE")
+        self.foh_ch = foh["tx_channels"][2]
+        self.virtual = offline.add_device(self.design, "NEW-PLAYBACK", tx=2, rx=2)
+        routes.apply(self.design, routes.plan(self.design, fill["id"], "In 1",
+                                              self.virtual["id"], "02", True))
+        routes.apply(self.design, routes.plan(self.design, self.virtual["id"], "01",
+                                              foh["id"], self.foh_ch, True))
+
+    def add_rack(self):
+        """PB-RACK on the network: the device NEW-PLAYBACK becomes (another name)."""
+        rack = copy.deepcopy(device(self.live, "AMP-SUB"))
+        rack.update(id="dev-pb", name="PB-RACK", original_name="PB-RACK",
+                    macs=["02:00:00:00:00:99"], tx_channels=["Out L", "Out R"])
+        for ch in rack["rx_channels"]:
+            ch.update(tx_device=None, tx_channel=None)
+        self.live["devices"].append(rack)
+        return rack
+
+    def test_waiting(self):
+        """Not on the network: its routes wait (Keep), are kept by plan(), never pushed."""
+        pages = resolve.compare(self.design, self.live)
+        waits = [r for r in pages["Routing"] if r["change"] == "waiting"]
+        self.assertEqual(sorted((r["group"], r["label"], r["choice"], r["can_push"])
+                                for r in waits),
+                         [("AMP-FILL", "In 1", "keep", False),
+                          ("NEW-PLAYBACK", "01", "keep", False)])
+        self.assertEqual(resolve.counts(pages)[0], 0)
+        todo = resolve.plan(pages, self.live)
+        self.assertEqual(todo["push_routes"], [])
+        self.assertEqual(sorted(r["rx"] for r in todo["waiting"]), ["AMP-FILL", "NEW-PLAYBACK"])
+        playback = next(r for r in todo["waiting"] if r["rx"] == "NEW-PLAYBACK")
+        self.assertEqual((playback["rx_number"], playback["tx"]), (1, "FOH-CONSOLE"))
+        fill = next(r for r in todo["waiting"] if r["rx"] == "AMP-FILL")
+        self.assertEqual((fill["tx"], fill["tx_number"]), ("NEW-PLAYBACK", 2))
+        # Push All leaves them kept; Pull drops the route from the design.
+        resolve.merge_all(pages, "push")
+        self.assertTrue(all(r["choice"] == "keep" for r in waits))
+        for r in waits:
+            r["choice"] = "pull"
+        resolve.pull(self.design, self.live, resolve.plan(pages, self.live))
+        self.assertFalse(routes.dante_name(device(self.design, "AMP-FILL")) in [
+            r["group"] for r in resolve.compare(self.design, self.live)["Routing"]
+            if r["change"] == "waiting"])
+
+    def test_matched_by_number(self):
+        """Matched to PB-RACK: channels by number; both routes pushed; channel names
+        pulled; the device name a conflict."""
+        rack = self.add_rack()
+        pages = resolve.compare(self.design, self.live, {"new-playback": "pb-rack"})
+        todo = resolve.plan(pages, self.live)
+        self.assertIn(("dev-amp-fill", "In 1", rack["id"], "Out R", True), todo["push_routes"])
+        self.assertIn((rack["id"], "In 1", "dev-foh-console", self.foh_ch, True),
+                      todo["push_routes"])
+        self.assertEqual(todo["waiting"], [])
+        tx = rows(pages, "Device Settings", "PB-RACK", "Tx Channel 01")[0]
+        self.assertEqual((tx["change"], tx["choice"]), ("online", "pull"))
+        name = rows(pages, "Device Settings", "PB-RACK", "Name")[0]
+        self.assertEqual(name["change"], "both")
+
+    def test_saved_match(self):
+        """A match kept in the design is used without choosing it again."""
+        self.add_rack()
+        self.design["matches"] = {"new-playback": "pb-rack"}
+        pages = resolve.compare(self.design, self.live)
+        pair = next(r for r in pages["Devices"]
+                    if r["pair"]["offline"] and r["pair"]["offline"]["name"] == "NEW-PLAYBACK")
+        self.assertEqual((pair["how"], pair["pair"]["online"]["name"]), ("chosen", "PB-RACK"))
+
+    def test_channel_with_space(self):
+        """A source channel named with a space ("Out R") is still pushed."""
+        rack = self.add_rack()
+        design = offline.as_design(self.live, now=2.0)
+        fill = device(design, "AMP-FILL")
+        routes.apply(design, routes.plan(design, fill["id"], "In 1", rack["id"], "Out R", True))
+        todo = resolve.plan(resolve.compare(design, self.live), self.live)
+        self.assertIn((fill["id"], "In 1", rack["id"], "Out R", True), todo["push_routes"])
+
+    def test_ready_later(self):
+        """A kept route is ready when a scan finds its devices (by name; a virtual device's
+        channels by number); the window then shows only those routes, to push."""
+        todo = resolve.plan(resolve.compare(self.design, self.live), self.live)
+        waiting = todo["waiting"]
+        self.assertEqual(resolve.ready(waiting, self.live), [])
+        rack = self.add_rack()
+        rack.update(name="NEW-PLAYBACK", original_name="NEW-PLAYBACK")
+        found = resolve.ready(waiting, self.live)
+        self.assertEqual(sorted(c for _r, c in found), sorted([
+            ("dev-amp-fill", "In 1", rack["id"], "Out R", True),
+            (rack["id"], "In 1", "dev-foh-console", self.foh_ch, True)]))
+        design = resolve.waiting_design(self.live, found)
+        pages = resolve.compare(design, self.live)
+        changed = [r for p in pages.values() for r in p if r["change"]]
+        self.assertEqual(sorted((r["group"], r["label"], r["choice"]) for r in changed),
+                         [("AMP-FILL", "In 1", "push"), ("NEW-PLAYBACK", "In 1", "push")])
+        self.assertEqual(len(resolve.plan(pages, self.live)["push_routes"]), 2)
+
+    def test_split_source(self):
+        self.assertEqual(resolve.split_source("PB-RACK Out R"), ("PB-RACK", "Out R"))
+        self.assertEqual(resolve.split_source("MY RACK Out R", ["MY RACK"]),
+                         ("MY RACK", "Out R"))
+        self.assertEqual(resolve.split_source(""), ("", ""))

@@ -13,7 +13,11 @@ Stay Offline closes it (Esc too); Go Online… confirms what will be pushed and 
 accepts. Its size and position are kept between uses.
 
 With `edits` it reviews intercom changes made in the Config tab instead: Changed and Online,
-Send | Keep for each change, Keep Editing and Send…"""
+Send | Keep for each change, Keep Editing and Send…
+
+A route to a device not on the network is Waiting: Keep holds it in the design and offers it
+again when a later scan finds the device; Pull drops it. With `waiting` the window shows only
+such routes, now ready: Push | Skip for each, Later and Push…"""
 
 from PySide6.QtCore import QSettings, Qt
 from PySide6.QtGui import QBrush, QColor, QFont, QPainter, QPen
@@ -39,7 +43,11 @@ WORDS = {False: {"title": "Offline and Online: %s%s", "offline": "Offline", "pus
                  "stay": "Stay Offline", "go": "Go Online…"},
          True: {"title": "Intercom Changes%s%s", "offline": "Changed", "push": "Send",
                 "pull": "Keep", "push_all": "Send All", "pull_all": "Keep All",
-                "stay": "Keep Editing", "go": "Send…"}}
+                "stay": "Keep Editing", "go": "Send…"},
+         "waiting": {"title": "Waiting Routes%s%s", "offline": "Waiting", "push": "Push",
+                     "pull": "Skip", "push_all": "Push All", "pull_all": "Skip All",
+                     "stay": "Later", "go": "Push…"}}
+GRAY = "#8b949e"
 
 
 def _brush(color, alpha):
@@ -141,13 +149,15 @@ class ResolveWindow(QDialog):
     """The Offline and Online window. After exec(): `todo` (resolve.plan) when accepted, and
     `pages`, `chosen` (the device matches)."""
 
-    def __init__(self, design, live, name="The design", scanned="", parent=None, edits=False):
+    def __init__(self, design, live, name="The design", scanned="", parent=None, edits=False,
+                 waiting=False):
         super().__init__(parent)
         self.design, self.live = design, live
         self.edits = edits
+        self.waiting = waiting
         self.name = name
-        self.words = w = WORDS[bool(edits)]
-        self.chosen = {}
+        self.words = w = WORDS["waiting" if waiting else bool(edits)]
+        self.chosen = dict((design or {}).get("matches") or {})
         self.todo = None
         self.show_unchanged = False
         self.setWindowTitle(w["title"] % (
@@ -215,7 +225,8 @@ class ResolveWindow(QDialog):
         bottom.addStretch(1)
         stay = QPushButton(w["stay"])
         stay.setToolTip("Close, and keep editing (Esc)" if edits else
-                        "Close, and keep working on the design offline (Esc)")
+                        "Close, and offer these routes again after the next scan (Esc)"
+                        if waiting else "Close, and keep working on the design offline (Esc)")
         stay.clicked.connect(self.reject)
         bottom.addWidget(stay)
         self.go = QPushButton(w["go"])
@@ -269,6 +280,8 @@ class ResolveWindow(QDialog):
         for page in resolve.PAGES:
             if self.edits and page != "Intercom Settings":
                 continue
+            if self.waiting and page != "Routing":
+                continue
             rows = [r for r in self.pages[page] if r["change"]]
             if not rows and not self.show_unchanged and page != current:
                 continue
@@ -282,6 +295,10 @@ class ResolveWindow(QDialog):
         if not self.list.count() and self.edits:
             item = QListWidgetItem("%s  (0)" % self.name)
             item.setData(Qt.UserRole, "Intercom Settings")
+            self.list.addItem(item)
+        if not self.list.count() and self.waiting:
+            item = QListWidgetItem("Routing  (0)")
+            item.setData(Qt.UserRole, "Routing")
             self.list.addItem(item)
         if not self.list.count():  # (nothing changed: the Devices page, to check the matches)
             item = QListWidgetItem("Devices  (0)")
@@ -300,6 +317,9 @@ class ResolveWindow(QDialog):
                          % (ORANGE, conflicts, "" if conflicts == 1 else "s"))
         parts.append("%d change%s" % (changes, "" if changes == 1 else "s") if changes
                      else "No changes" if self.edits else "Matches the network")
+        waits = sum(1 for r in self.pages["Routing"] if r["change"] == "waiting")
+        if waits:
+            parts.append("%d waiting for a device" % waits)
         self.status.setText(" · ".join(parts))
         self.go.setEnabled(not conflicts)
         self.go.setToolTip("Choose Push or Pull for each conflict first" if conflicts else
@@ -478,6 +498,8 @@ class ResolveWindow(QDialog):
                 continue
             row = value
             text = row[which]
+            if text is None and row["change"] == "waiting" and which == "online":
+                text = "Waiting for %s" % row["waiting"]
             if text is None:
                 t.setSpan(r, 0, 1, 3)
                 it = QTableWidgetItem("")
@@ -485,7 +507,9 @@ class ResolveWindow(QDialog):
                 t.setItem(r, 0, it)
                 continue
             change = row["change"]
-            if change == "both":
+            if change == "waiting":
+                brush, mark = _brush(GRAY, 45), "…" if which == "offline" else ""
+            elif change == "both":
                 brush, mark = _brush(ORANGE, 70), "!"
             elif change == which:
                 brush, mark = _brush(GREEN, 60), "+"
@@ -495,6 +519,9 @@ class ResolveWindow(QDialog):
                 brush, mark = None, ""
             for col, cell in enumerate((mark, row["label"], text)):
                 it = QTableWidgetItem(cell)
+                if change == "waiting":
+                    it.setToolTip("%s is not on the network. Keep: offered again when a scan "
+                                  "finds it." % row["waiting"])
                 if brush is not None:
                     it.setBackground(brush)
                 else:
@@ -515,6 +542,15 @@ class ResolveWindow(QDialog):
         for r, (kind, row) in enumerate(lines):
             t.setItem(r, 0, QTableWidgetItem(""))
             if kind != "row" or not row["change"]:
+                continue
+            if row["change"] == "waiting":
+                buttons = _choice_buttons(
+                    (("keep", "Keep"), ("pull", self.words["pull"])), row["choice"],
+                    lambda k, x=row: self._choose(x, k),
+                    override=row["choice"] != "keep")
+                buttons.setToolTip("Keep: offered again when a scan finds %s. %s: dropped "
+                                   "from the design." % (row["waiting"], self.words["pull"]))
+                t.setCellWidget(r, 0, buttons)
                 continue
             override = bool(row["choice"]) and row["change"] != "both" and \
                 row["choice"] != resolve.default(row["change"])
@@ -572,6 +608,26 @@ class ResolveWindow(QDialog):
                 self.todo = todo
                 self.accept()
             return
+        if self.waiting:
+            count = len(todo["push_routes"])
+            box = QMessageBox(self)
+            box.setWindowTitle("Push Routes")
+            box.setText("%d route%s to push." % (count, "" if count == 1 else "s") if count
+                        else "Nothing to push.")
+            box.setInformativeText("Each change is recorded in the Log. Skipped routes are "
+                                   "not offered again.")
+            box.setDetailedText("\n".join(lines) or "Nothing to change.")
+            ok = box.addButton("Push" if count else "Close", QMessageBox.AcceptRole)
+            box.addButton("Back", QMessageBox.RejectRole)
+            box.setDefaultButton(ok)
+            box.exec()
+            if box.clickedButton() is ok:
+                self.todo = todo
+                self.accept()
+            return
+        for route in todo["waiting"]:
+            lines.append("Keep  %s %s ← %s %s (waiting)" % (
+                route["rx"], route["rx_channel"], route["tx"], route["tx_channel"]))
         for r in todo["pull"]:
             lines.append("Pull  %s %s: %s" % (r["group"], r["label"], r["online"] or "none"))
         for r in todo["devices"]:

@@ -507,6 +507,10 @@ class MainWindow(QMainWindow):
         self.offline_mode = False
         self.design_dirty = False  # changed since going offline
         self.pending_design = None  # when going back online: the design, to compare with the scan
+        # Routes kept from a design for devices not on the network yet (Keep), offered again
+        # when a scan finds them; `waiting_ready`: those ready now.
+        self.waiting_routes = self._load_waiting()
+        self.waiting_ready = []
         self.saved_path = None  # where Save writes: the map last opened or saved
         self.first_fit = True
         self.setWindowTitle(APP_NAME)
@@ -769,8 +773,10 @@ class MainWindow(QMainWindow):
         self.conn_label.setTextFormat(Qt.RichText)
         # Offline: clicking the comparison with the network goes online (and opens the Offline
         # and Online window).
+        # Online, with routes waiting for a device that a scan found: opens them.
         self.conn_label.mousePressEvent = lambda e: self.set_offline(False) \
-            if self.offline_mode and self.offline_counts else None
+            if self.offline_mode and self.offline_counts else self.open_waiting() \
+            if not self.offline_mode and self.waiting_ready else None
         self.iface_box = QComboBox()
         self.iface_box.setToolTip("Network card to scan")
         self.iface_box.setSizeAdjustPolicy(QComboBox.AdjustToContents)
@@ -1796,6 +1802,8 @@ class MainWindow(QMainWindow):
             if not status["model"].get("partial"):  # (a map so far, mid-scan: not compared)
                 self.log_scan(status["model"], status.get("log") or [])
             self.set_model(status["model"])
+            if not status["model"].get("partial"):
+                self._check_waiting(status["model"])
             if self.pending_design is not None:  # back online from a design: compare
                 QTimer.singleShot(0, self._compare_design)
         self.take_events(status.get("events") or [])
@@ -1913,7 +1921,7 @@ class MainWindow(QMainWindow):
         if self.engine_error:
             return "error", "Scanner not responding"
         if self.options.get("demo"):
-            return "ok", "Demo network"
+            return "ok", "Demo network" + self._waiting_text()
         if not self.card_chosen and not self.source:
             return "idle", "No network card chosen: not scanning"
         chosen = self.options.get("interface") or ""
@@ -1929,8 +1937,10 @@ class MainWindow(QMainWindow):
             return "busy", "Starting…"
         if len(up) == 1:
             net = up[0].network
-            return "ok", "Connected  ·  %s/%d" % (up[0].ip, net.prefixlen)
-        return "ok", "Connected  ·  %d network cards" % len(up)
+            text = "Connected  ·  %s/%d" % (up[0].ip, net.prefixlen)
+        else:
+            text = "Connected  ·  %d network cards" % len(up)
+        return "ok", text + self._waiting_text()
 
     def _show_connection(self):
         """The status bar's connection light and text, as they are now."""
@@ -2959,7 +2969,11 @@ class MainWindow(QMainWindow):
         scanned = time.strftime("%H:%M", time.localtime(live.get("generated") or time.time()))
         window = resolvewindow.ResolveWindow(
             design, live, getattr(self, "pending_name", "The design"), scanned, self)
-        if window.exec() != QDialog.Accepted or window.todo is None:
+        accepted = window.exec() == QDialog.Accepted and window.todo is not None
+        matched = dict(window.chosen) != (design.get("matches") or {})
+        if matched:  # (kept in the design: not asked again)
+            design["matches"] = dict(window.chosen)
+        if not accepted:
             # Stay Offline: back to the design, as it was.
             self.raw_model = None
             self._go_offline_quietly()
@@ -2976,9 +2990,15 @@ class MainWindow(QMainWindow):
                                           "routing changes, %d device settings" % (
                                               len(todo["push_routes"]),
                                               len(todo["push_settings"]))))
+        if todo["waiting"]:
+            n = len(todo["waiting"])
+            entries.append(eventlog.entry("info", "Offline", "%d route%s kept, waiting for a "
+                                          "device not on the network" % (
+                                              n, "" if n == 1 else "s")))
+            self._keep_waiting(todo["waiting"], getattr(self, "pending_name", "The design"))
         self.log_page.add(entries)
         path = getattr(self, "pending_path", None)
-        if lines and path:  # (the design, with what was pulled into it)
+        if (lines or matched) and path:  # (the design, with what was pulled into it)
             try:
                 design["base"] = resolve.snapshot(live)
                 with open(path, "w") as f:
@@ -2991,6 +3011,91 @@ class MainWindow(QMainWindow):
             self._push_settings(todo["push_settings"])
         if todo["push_intercom"]:
             self.push_intercom(todo["push_intercom"])
+        self._save_event_log()
+
+    # --- routes waiting for a device ------------------------------------------------------------
+
+    def _load_waiting(self):
+        """The waiting routes, kept between uses of the app."""
+        try:
+            found = json.loads(self.settings.value("waiting_routes") or "[]")
+        except (TypeError, ValueError):
+            return []
+        return [r for r in found if isinstance(r, dict) and
+                all(isinstance(r.get(k), str) for k in ("rx", "rx_channel", "tx", "tx_channel"))]
+
+    def _save_waiting(self):
+        self.settings.setValue("waiting_routes", json.dumps(self.waiting_routes))
+
+    def _keep_waiting(self, kept, design_name):
+        """Add routes kept from a design (one per receive channel: the newest wins)."""
+        if not kept:
+            return
+        keys = {resolve.route_key(r) for r in kept}
+        self.waiting_routes = [r for r in self.waiting_routes
+                               if resolve.route_key(r) not in keys] + \
+            [dict(r, design=design_name) for r in kept]
+        self._save_waiting()
+
+    def _check_waiting(self, model):
+        """After a scan, online: the waiting routes whose devices are now on the network."""
+        found = resolve.ready(self.waiting_routes, model) \
+            if not self.offline_mode and not self.source else []
+        if [r for r, _c in found] != [r for r, _c in self.waiting_ready]:
+            new = {resolve.route_key(r) for r, _c in found} - \
+                {resolve.route_key(r) for r, _c in self.waiting_ready}
+            self.waiting_ready = found
+            if new:
+                self.log_page.add([eventlog.entry(
+                    "info", "Offline", "%d waiting route%s ready: %s on the network" % (
+                        len(new), "" if len(new) == 1 else "s", self._waiting_devices()))])
+            self._show_connection()
+
+    def _waiting_devices(self):
+        """The devices that the ready waiting routes were waiting for."""
+        names = []
+        for route, _change in self.waiting_ready:
+            names += [route["rx"], route["tx"]]
+        return ", ".join(dict.fromkeys(names))
+
+    def _waiting_text(self):
+        """"  ·  3 routes waiting: PB-RACK found" for the status bar (click it to open them)."""
+        if self.offline_mode or not getattr(self, "waiting_ready", None):
+            return ""
+        n = len(self.waiting_ready)
+        return '  ·  <a href="#" style="color:%s">%d route%s waiting: %s found</a>' % (
+            theme.STATUS["info"], n, "" if n == 1 else "s", self._waiting_devices())
+
+    def open_waiting(self):
+        """The ready waiting routes in the Offline and Online window: Push or Skip each."""
+        live = self.raw_model
+        found = list(self.waiting_ready)
+        if not found or live is None:
+            return
+        scanned = time.strftime("%H:%M", time.localtime(live.get("generated") or time.time()))
+        window = resolvewindow.ResolveWindow(resolve.waiting_design(live, found), live,
+                                             "Waiting Routes", scanned, self, waiting=True)
+        if window.exec() != QDialog.Accepted or window.todo is None:
+            return  # Later: offered again
+        done = set()
+        rows = {(r["online_device"]["id"], r["label"]): r for r in window.pages["Routing"]
+                if r.get("online_device") and r["change"]}
+        for route, change in found:
+            row = rows.get((change[0], change[1]))
+            if row is None or row["choice"] in ("push", "pull"):  # (made, pushed or skipped)
+                done.add(resolve.route_key(route))
+                if row is not None and row["choice"] == "pull":
+                    self.log_page.add([eventlog.entry("info", "Offline", "Skipped %s %s ← %s %s"
+                                                      % (route["rx"], route["rx_channel"],
+                                                         route["tx"], route["tx_channel"]))])
+        self.waiting_routes = [r for r in self.waiting_routes
+                               if resolve.route_key(r) not in done]
+        self.waiting_ready = [(r, c) for r, c in self.waiting_ready
+                              if resolve.route_key(r) not in done]
+        self._save_waiting()
+        self._show_connection()
+        if window.todo["push_routes"]:
+            self.route_batch(window.todo["push_routes"])
         self._save_event_log()
 
     def _review_intercom_changes(self, device_id):

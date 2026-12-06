@@ -1300,6 +1300,39 @@ def _try_offline(app, win, report, png):
     want = ["offline only: CL5-1", "online only: ULXD-RX"]
     if win.offline_mode or not all(w in seen for w in want):
         problems.append("back online: the Offline and Online window showed %s" % seen)
+    # The route to CL5-1 was kept (waiting); a scan that finds CL5-1 offers it.
+    kept = [r for r in win.waiting_routes if r["rx"] == "CL5-1"]
+    if not kept:
+        return problems + ["the route to the virtual CL5-1 was not kept: %s"
+                           % win.waiting_routes]
+    found = copy.deepcopy(win.raw_model)
+    host = next(d for d in found["devices"] if d.get("dante") and d.get("rx_channels") and
+                d["name"] != "STAGEBOX-1")
+    host.update(name="CL5-1", original_name="CL5-1")
+    win._check_waiting(found)
+    if len(win.waiting_ready) != 1 or "waiting: CL5-1" not in win.conn_label.text():
+        return problems + ["the waiting route was not offered: %s" % win.conn_label.text()]
+    sent = []
+    batch = win.route_batch
+
+    def push(window):
+        window.todo = resolve.plan(window.pages, window.live)
+        return QDialog.Accepted
+    resolvewindow.ResolveWindow.exec = push
+    win.route_batch = sent.extend
+    keep_model = win.raw_model
+    win.raw_model = found
+    try:
+        win.open_waiting()
+    finally:
+        resolvewindow.ResolveWindow.exec = shown
+        win.route_batch = batch
+        win.raw_model = keep_model
+    report["waiting_pushed"] = sent
+    if [c[0] for c in sent] != [host["id"]] or any(r["rx"] == "CL5-1"
+                                                   for r in win.waiting_routes):
+        problems.append("Waiting Routes: pushed %s, still waiting %s"
+                        % (sent, win.waiting_routes))
     return problems
 
 

@@ -230,7 +230,7 @@ def changed(offline, online, base, has_base):
 
 
 def default(change):
-    return {"offline": "push", "online": "pull"}.get(change)
+    return {"offline": "push", "online": "pull", "waiting": "keep"}.get(change)
 
 
 def _row(page, group, label, off, on, base, has_base, **extra):
@@ -248,8 +248,15 @@ def compare(design, live, chosen=None):
     "matched" | "offline only" | "online only", "pair"}."""
     base = (design or {}).get("base") or {}
     has_base = bool(base)
+    chosen = dict((design or {}).get("matches") or {}, **(chosen or {}))
     pairs = match(design, live, chosen)
     pages = {p: [] for p in PAGES}
+    names = {routes.dante_name(p["offline"]): routes.dante_name(p["online"])
+             for p in pairs if p["offline"] and p["online"]}
+    tx_names = {routes.dante_name(p["offline"]): _tx_numbers(p["offline"], p["online"])
+                for p in pairs if p["offline"] and p["online"] and p["offline"].get("virtual")}
+    missing = {_key(p["offline"]) for p in pairs if p["offline"] and not p["online"]}
+    known = _names(design, live)
     for pair in pairs:
         off, on = pair["offline"], pair["online"]
         if off and on:
@@ -263,13 +270,20 @@ def compare(design, live, chosen=None):
                "choice": {"offline only": "keep", "online only": "add"}.get(kind),
                "change": None if kind == "matched" else "device"}
         pages["Devices"].append(row)
+        if kind == "offline only":  # (its routes wait for it)
+            for ch, src in sorted(device_routing(design, off).items()):
+                if src:
+                    pages["Routing"].append(_waiting_row(
+                        routes.dante_name(off), ch, _translate(src, names, tx_names), None,
+                        design, off, None, off, missing))
         if kind != "matched":
             continue
         group = routes.dante_name(on)
         okey = _key(off)
         # Settings.
         a, b = device_settings(off), device_settings(on)
-        old = (base.get("devices") or {}).get(okey, {})
+        old = _virtual_base(a, b) if off.get("virtual") else \
+            (base.get("devices") or {}).get(okey, {})
         for label in sorted(set(a) | set(b), key=_label_order):
             va, vb = a.get(label), b.get(label)
             pages["Device Settings"].append(_row(
@@ -279,17 +293,30 @@ def compare(design, live, chosen=None):
                 push=va[2] if va else None, can_push=bool(va and va[2] and
                                                           on.get("ips")),
                 ip=(on.get("ips") or [None])[0], offline_device=off, online_device=on))
-        # Routing: offline names translated through the matches.
-        names = {routes.dante_name(p["offline"]): routes.dante_name(p["online"])
-                 for p in pairs if p["offline"] and p["online"]}
-        ra = {ch: _translate(src, names) for ch, src in device_routing(design, off).items()}
+        # Routing: offline names translated through the matches (a virtual device's channels
+        # by number).
+        rx_names = _rx_numbers(off, on) if off.get("virtual") else {}
+        back = {v: k for k, v in rx_names.items()}
+        ra = {rx_names.get(ch, ch): _translate(src, names, tx_names)
+              for ch, src in device_routing(design, off).items()}
         rb = device_routing(live, on)
-        old = {ch: _translate(src, names) for ch, src in
-               ((base.get("routing") or {}).get(okey) or {}).items()}
+        if off.get("virtual"):  # (no history: a route set offline is pushed, the rest pulled)
+            old = {ch: rb.get(ch) if ra.get(ch) else None for ch in ra}
+        else:
+            old = {ch: _translate(src, names, tx_names) for ch, src in
+                   ((base.get("routing") or {}).get(okey) or {}).items()}
         for ch in sorted(set(ra) | set(rb)):
+            waits = split_source(ra.get(ch), known)[0].lower() in missing
+            if waits:
+                row = _waiting_row(group, ch, ra[ch], rb.get(ch) or None, design, off, on, None,
+                                   missing)
+                row["offline_label"] = back.get(ch, ch)
+                pages["Routing"].append(row)
+                continue
             pages["Routing"].append(_row(
                 "Routing", group, ch, ra.get(ch) or None, rb.get(ch) or None, old.get(ch) or None,
-                has_base, can_push=True, offline_device=off, online_device=on))
+                has_base, can_push=True, offline_device=off, online_device=on,
+                offline_label=back.get(ch, ch)))
         # Intercom.
         if off.get("comms") or on.get("comms"):
             ia, ib = intercom_settings(off), intercom_settings(on)
@@ -319,12 +346,86 @@ def _what(d):
     return " ".join(x for x in ((d or {}).get("manufacturer"), (d or {}).get("model")) if x)
 
 
-def _translate(source, names):
-    """A routing source ("TX 07") with its device's offline name changed to its online one."""
+def _translate(source, names, tx_names=None):
+    """A routing source ("TX 07") with its device's offline name changed to its online one
+    (and a virtual device's channel to the online device's channel of that number)."""
     if not source:
         return source
-    device, _, channel = source.rpartition(" ")
-    return "%s %s" % (names.get(device, device), channel) if device else source
+    device, channel = split_source(source, set(names) | set(tx_names or {}))
+    if not device:
+        return source
+    channel = ((tx_names or {}).get(device) or {}).get(channel, channel)
+    return "%s %s" % (names.get(device, device), channel)
+
+
+def split_source(source, known=()):
+    """A routing source ("TX Out R") as (device, channel): the longest of the `known` device
+    names it starts with, else up to the first space (a Dante name has none; a channel name
+    can)."""
+    source = source or ""
+    low = source.lower()
+    found = max((n for n in known if n and low.startswith(n.lower() + " ")), key=len,
+                default=None)
+    if found:
+        return source[:len(found)], source[len(found) + 1:]
+    device, _, channel = source.partition(" ")
+    return (device, channel) if channel else ("", source)
+
+
+def _names(*models):
+    """Every device's network name in `models`."""
+    return {routes.dante_name(d) for m in models for d in (m or {}).get("devices") or []}
+
+
+def _rx_numbers(off, on):
+    """{offline receive channel: online receive channel} by number (a virtual device)."""
+    by_number = {c.get("number"): c.get("name") for c in on.get("rx_channels") or []
+                 if isinstance(c, dict)}
+    return {c["name"]: by_number[c.get("number")] for c in off.get("rx_channels") or []
+            if isinstance(c, dict) and by_number.get(c.get("number"))}
+
+
+def _tx_numbers(off, on):
+    """{offline transmit channel: online transmit channel} by number (a virtual device)."""
+    theirs = list(on.get("tx_channels") or [])
+    return {ch: theirs[i] for i, ch in enumerate(off.get("tx_channels") or [])
+            if i < len(theirs)}
+
+
+def _virtual_base(a, b):
+    """The base for a virtual device matched online (it has no history): a channel name set
+    offline is pushed, the rest pulled; the device name is a conflict (the user chooses)."""
+    old = {}
+    for label, value in a.items():
+        default = "%02d" % int(label.rsplit(" ", 1)[1]) if " Channel " in label else None
+        if label == "Name":
+            old[label] = None
+        elif default is not None and value[0] != default and label in b:
+            old[label] = b[label][0]
+        else:
+            old[label] = value[0]
+    return old
+
+
+def _waiting_row(group, label, source, online, design, off, on, waits_rx, missing):
+    """A route that waits for a device not on the network: kept in the design (Keep), or
+    dropped (Pull). `route` says what it needs, for a later scan (resolve.ready)."""
+    tx_name, tx_channel = split_source(source, _names(design))
+    tx = next((d for d in design.get("devices") or []
+               if routes.dante_name(d).lower() == tx_name.lower()), None)
+    route = {"rx": group, "rx_channel": label, "tx": tx_name, "tx_channel": tx_channel}
+    if waits_rx is not None and waits_rx.get("virtual"):
+        number = next((c.get("number") for c in waits_rx.get("rx_channels") or []
+                       if isinstance(c, dict) and c.get("name") == label), None)
+        if number:
+            route["rx_number"] = number
+    if tx is not None and tx.get("virtual") and tx_channel in (tx.get("tx_channels") or []):
+        route["tx_number"] = tx["tx_channels"].index(tx_channel) + 1
+    waiting = [n for n in (group, tx_name) if n and n.lower() in missing]
+    return {"page": "Routing", "group": group, "label": label, "offline": source,
+            "online": online, "change": "waiting", "choice": "keep", "can_push": False,
+            "waiting": ", ".join(dict.fromkeys(waiting)), "route": route,
+            "offline_device": off, "online_device": on}
 
 
 def _label_order(label):
@@ -372,8 +473,8 @@ def state(rows):
         return "merge"
     if all(r["choice"] == default(r["change"]) and r["choice"] for r in rows):
         return "merge"
-    if all(r["choice"] == "push" or (not r.get("can_push") and r["choice"] == "pull")
-           for r in rows):
+    if all(r["choice"] == "push" or (not r.get("can_push") and r["choice"] in (
+            "pull", default(r["change"]))) for r in rows):
         return "push"
     if all(r["choice"] == "pull" for r in rows):
         return "pull"
@@ -384,10 +485,11 @@ def state(rows):
 def plan(pages, live):
     """What the choices do: {"push_routes": [(rx id, rx channel, tx id, tx channel, on)],
     "push_settings": [(ip, device name, label, method, args)], "push_intercom": [(ip, device
-    name, label, value, the device's reading)], "pull": [row], "devices": [devices row]} (each
-    pull and device row applied by pull())."""
+    name, label, value, the device's reading)], "pull": [row], "devices": [devices row],
+    "waiting": [route kept for a later scan (ready())]} (each pull and device row applied by
+    pull())."""
     out = {"push_routes": [], "push_settings": [], "push_intercom": [], "pull": [],
-           "devices": []}
+           "devices": [], "waiting": []}
     by_name = {routes.dante_name(d).lower(): d for d in (live or {}).get("devices") or []}
     for page, rows in pages.items():
         for r in rows:
@@ -397,13 +499,16 @@ def plan(pages, live):
                 continue
             if not r["change"] or not r["choice"]:
                 continue
-            if r["choice"] == "pull":
+            if r["choice"] == "keep" and r["change"] == "waiting":
+                out["waiting"].append(dict(r["route"]))
+            elif r["choice"] == "pull":
                 out["pull"].append(r)
             elif page == "Routing" and r.get("can_push"):
                 rx = r["online_device"]
                 source = r["offline"]
                 if source:
-                    name, _, channel = source.rpartition(" ")
+                    name, channel = split_source(source, [routes.dante_name(d) for d in
+                                                          by_name.values()])
                     tx = by_name.get(name.lower())
                     if tx is not None:
                         out["push_routes"].append((rx["id"], r["label"], tx["id"], channel,
@@ -477,11 +582,12 @@ def _set_setting(d, label, value):
 def _pull_route(design, live, r):
     """The design's receive channel set to what the network has."""
     rx = r["offline_device"]
+    label = r.get("offline_label") or r["label"]
     names = {routes.dante_name(d).lower(): d for d in design.get("devices") or []}
     online = {routes.dante_name(d): d for d in (live or {}).get("devices") or []}
     try:
         if r["online"]:
-            name, _, channel = r["online"].rpartition(" ")
+            name, channel = split_source(r["online"], _names(design, live))
             tx = names.get(name.lower())
             if tx is None and name in online:  # (named differently offline: the match)
                 tx = next((d for d in design.get("devices") or []
@@ -489,9 +595,9 @@ def _pull_route(design, live, r):
                           None)
             if tx is None:
                 return
-            action = routes.plan(design, rx["id"], r["label"], tx["id"], channel, True)
+            action = routes.plan(design, rx["id"], label, tx["id"], channel, True)
         else:
-            action = routes.plan(design, rx["id"], r["label"], None, None, False)
+            action = routes.plan(design, rx["id"], label, None, None, False)
         routes.apply(design, action)
     except routes.RouteError:
         pass
@@ -511,3 +617,53 @@ def _pull_switch(r):
         if label.startswith(name + " "):
             a.setdefault("ports", {})[index] = copy.deepcopy(port)
             return
+
+
+# --- routes waiting for a device ------------------------------------------------------------
+def route_key(route):
+    """One waiting route's identity: (receiver, receive channel), in lower case."""
+    return (route["rx"].lower(), route["rx_channel"].lower())
+
+
+def ready(waiting, live):
+    """The waiting routes whose devices are both on the network now: [(route, (rx id, rx
+    channel, tx id, tx channel, True))]. A virtual device's channel is found by number."""
+    by_name = {routes.dante_name(d).lower(): d for d in (live or {}).get("devices") or []}
+    out = []
+    for route in waiting or []:
+        rx, tx = by_name.get(route["rx"].lower()), by_name.get(route["tx"].lower())
+        if rx is None or tx is None:
+            continue
+        channels = [c for c in rx.get("rx_channels") or [] if isinstance(c, dict)]
+        if route.get("rx_number"):
+            rx_channel = next((c.get("name") for c in channels
+                               if c.get("number") == route["rx_number"]), None)
+        else:
+            rx_channel = next((c.get("name") for c in channels
+                               if (c.get("name") or "").lower() ==
+                               route["rx_channel"].lower()), None)
+        sent = list(tx.get("tx_channels") or [])
+        if route.get("tx_number"):
+            n = route["tx_number"]
+            tx_channel = sent[n - 1] if 0 < n <= len(sent) else None
+        else:
+            tx_channel = next((c for c in sent if c.lower() == route["tx_channel"].lower()),
+                              None)
+        if rx_channel and tx_channel:
+            out.append((route, (rx["id"], rx_channel, tx["id"], tx_channel, True)))
+    return out
+
+
+def waiting_design(live, found):
+    """The network with the ready waiting routes made: compared with the network, the
+    Offline and Online window shows only those routes. Routes already made are left out."""
+    design = copy.deepcopy(live)
+    design["base"] = snapshot(live)
+    design["offline"] = True
+    for _route, change in found:
+        rx_id, rx_channel, tx_id, tx_channel, on = change
+        try:
+            routes.apply(design, routes.plan(design, rx_id, rx_channel, tx_id, tx_channel, on))
+        except routes.RouteError:
+            pass
+    return design
