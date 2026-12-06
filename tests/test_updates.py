@@ -43,6 +43,7 @@ class NewerTest(unittest.TestCase):
     def test_versions(self):
         self.assertGreater(updates.version_key("1.10.0"), updates.version_key("1.9.2"))
         self.assertEqual(updates.version_key("v1.2"), (1, 2, 0, 0))
+        self.assertEqual(updates.version_key("V0.1.5"), (0, 1, 5, 0))
         self.assertIsNone(updates.version_key("beta-pr-12"))
 
     def test_newer(self):

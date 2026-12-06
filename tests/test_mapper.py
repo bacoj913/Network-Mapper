@@ -1850,22 +1850,17 @@ class PingTest(unittest.TestCase):
     """Ping (right-click → Ping): the system's ping, its answers read back."""
 
     def run_with(self, output):
-        """Run engine.ping with a fake ping command that prints `output`. Returns its answer."""
-        import tempfile
+        """Run engine.ping with the system's ping answering `output`. Returns its answer."""
+        import subprocess
+        from types import SimpleNamespace
+        from unittest import mock
         from dante_mapper import engine
-        folder = tempfile.mkdtemp()
-        fake = os.path.join(folder, "ping")
-        with open(fake, "w") as f:
-            f.write("#!/bin/sh\ncat <<'END'\n%sEND\n" % output)
-        os.chmod(fake, 0o755)
-        old = os.environ.get("PATH", "")
-        os.environ["PATH"] = folder + os.pathsep + old
-        try:
-            return engine.ping("192.168.10.31")
-        finally:
-            os.environ["PATH"] = old
+        with mock.patch.object(subprocess, "run",
+                               return_value=SimpleNamespace(stdout=output)) as run:
+            answer = engine.ping("192.168.10.31")
+        self.assertEqual(run.call_args[0][0][0], "ping")
+        return answer
 
-    @unittest.skipIf(sys.platform.startswith("win"), "a shell script stands in for ping")
     def test_answers(self):
         """The ping output reads as answered count, average and slowest; no replies as no answer."""
         mac = ("PING 192.168.10.31 (192.168.10.31): 56 data bytes\n"
@@ -1876,6 +1871,8 @@ class PingTest(unittest.TestCase):
                          (True, "3 of 4 answered · 0.7 ms average, 1.2 ms slowest"))
         self.assertEqual(self.run_with("Request timeout for icmp_seq 0\n"),
                          (False, "no answer (0 of 4)"))
+        windows = "Reply from 192.168.10.31: bytes=32 time<1ms TTL=64\n"
+        self.assertTrue(self.run_with(windows)[0])
 
 
 class LoginsTest(unittest.TestCase):

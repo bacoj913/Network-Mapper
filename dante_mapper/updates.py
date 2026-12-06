@@ -42,8 +42,9 @@ def build_info():
 
 
 def version_key(text):
-    """A version as a tuple for comparing ("v1.10.0" > "1.9.2"); None if it is not one."""
-    found = re.match(r"^v?(\d+(?:\.\d+)*)", str(text or "").strip())
+    """A version as a tuple for comparing ("v1.10.0" > "1.9.2", "V0.1.5" too); None if it is
+    not one."""
+    found = re.match(r"^[vV]?(\d+(?:\.\d+)*)", str(text or "").strip())
     if not found:
         return None
     parts = [int(x) for x in found.group(1).split(".")]
@@ -71,7 +72,8 @@ def release(tag, get=None):
     """One release by its tag (for this version's What's New), or None. A version is looked
     for as it is and with a "v" ("0.1.2", "v0.1.2": the releases are tagged v0.1.2)."""
     tag = str(tag)
-    for name in ([tag, "v" + tag] if not tag.startswith("v") else [tag, tag[1:]]):
+    for name in ([tag, "v" + tag, "V" + tag] if not tag[:1] in ("v", "V") else
+                 [tag, tag[1:]]):
         try:
             found = (get or _get)(TAG % name)
         except UpdateError:

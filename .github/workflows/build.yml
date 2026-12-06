@@ -151,11 +151,11 @@ jobs:
       - name: Build
         shell: bash
         run: |
-          # A release: the version typed in "Run workflow" (v0.1.2 -> 0.1.2) is the app's own,
+          # A release: the version typed in "Run workflow" (v0.1.2 or V0.1.2: 0.1.2) is the app's own,
           # so that it compares with the releases' tags (updates.py) and shows in About.
           RELEASE="${{ inputs.release }}"
           if [ -n "$RELEASE" ] && [ -z "${{ matrix.target.suffix }}" ]; then
-            VERSION="${RELEASE#v}"
+            VERSION="${RELEASE#[vV]}"
             sed -i.bak "s/^__version__ = .*/__version__ = \"$VERSION\"/" dante_mapper/__init__.py
             rm -f dante_mapper/__init__.py.bak
             grep "^__version__" dante_mapper/__init__.py
