@@ -231,13 +231,14 @@ class SweepCardsTest(unittest.TestCase):
             def close(self):
                 pass
         cards = {"169.254.3.10": "169.254.16.5", "10.100.0.2": "10.100.0.50"}
-        old = icmp.open_socket
+        old, platform = icmp.open_socket, icmp.sys.platform
         icmp.open_socket = Fake
+        icmp.sys.platform = "linux"  # (a Mac test machine has no en17 or en20 to hold to)
         try:
             sweeper = icmp.Sweeper(source_for=cards.get)
             sweeper.sweep(list(cards), timeout=0)
         finally:
-            icmp.open_socket = old
+            icmp.open_socket, icmp.sys.platform = old, platform
         sent = {f.bound: f.sent for f in Fake.made if f.sent}
         self.assertEqual(sent, {"169.254.16.5": ["169.254.3.10"],
                                 "10.100.0.50": ["10.100.0.2"]})
@@ -269,8 +270,9 @@ class SweepCardsTest(unittest.TestCase):
 
             def close(self):
                 pass
-        old = icmp.open_socket
+        old, platform = icmp.open_socket, icmp.sys.platform
         icmp.open_socket = Fake
+        icmp.sys.platform = "linux"  # (a Mac test machine has no en17 or en20 to hold to)
         try:
             sweeper = icmp.Sweeper(
                 source_for=lambda ip: "169.254.16.5",
@@ -279,7 +281,7 @@ class SweepCardsTest(unittest.TestCase):
                 if ip.startswith("169.254.") else [])
             sweeper.sweep(["169.254.20.74", "10.100.0.2"], timeout=0)
         finally:
-            icmp.open_socket = old
+            icmp.open_socket, icmp.sys.platform = old, platform
         sent = {f.bound: f.sent for f in Fake.made if f.sent}
         self.assertEqual(sent, {"169.254.16.5": ["169.254.20.74", "10.100.0.2"],
                                 "169.254.40.9": ["169.254.20.74"]})

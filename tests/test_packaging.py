@@ -106,12 +106,13 @@ class OpenProfileTest(unittest.TestCase):
             from unittest import mock
             from PySide6.QtCore import QEvent
             from PySide6.QtGui import QFileOpenEvent
-            opener = window._FileOpener(win)
+            import types
+            app = types.SimpleNamespace(window=win, waiting=())  # (the application's part)
             with mock.patch.object(win, "import_profile_file") as imported:
-                opener.eventFilter(None, QFileOpenEvent(tmp))
+                window._Application.event(app, QFileOpenEvent(tmp))
                 QApplication.processEvents()
                 imported.assert_not_called()
-                opener.eventFilter(None, QFileOpenEvent(path))
+                window._Application.event(app, QFileOpenEvent(path))
                 QApplication.processEvents()
                 imported.assert_called_once_with(path)
             self.assertEqual(QFileOpenEvent(path).type(), QEvent.FileOpen)

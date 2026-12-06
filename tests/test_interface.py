@@ -212,8 +212,12 @@ class SourceTest(unittest.TestCase):
         real = socket.socket
 
         class Only(real):  # (the card at 127.0.0.2 is on the other VLAN: no answer)
+            def bind(self, address):  # (bound to 127.0.0.1: a Mac has no 127.0.0.2 or .3)
+                self.card = address[0]
+                return super().bind(("127.0.0.1", 0))
+
             def connect(self, address):
-                if self.getsockname()[0] == "127.0.0.2":
+                if self.card == "127.0.0.2":
                     raise OSError("timed out")
                 return super().connect(address)
         cards = [netif.Interface("vlan5", "127.0.0.2", "255.0.0.0"),
@@ -224,7 +228,7 @@ class SourceTest(unittest.TestCase):
                     mock.patch.object(netif.sys, "platform", "linux"):
                 netif._source_cache["at"] = 0
                 sock = netif.connect("127.0.0.1", port, 2)
-                self.assertEqual(sock.getsockname()[0], "127.0.0.3")
+                self.assertEqual(sock.card, "127.0.0.3")
                 sock.close()
                 self.assertEqual(netif.card_sources("127.0.0.1")[0][1], "vlan0")
         finally:

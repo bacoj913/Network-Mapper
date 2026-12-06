@@ -1546,7 +1546,13 @@ def _try_toolbar_and_sorting(app, win, report):
     problems = []
     center = win.pages.mapTo(win, win.pages.rect().center()).x()
     report["pages_off_center"] = center - win.width() // 2
-    if abs(report["pages_off_center"]) > 4:
+    # Centered while each side of the toolbar fits in half the room beside the pages; else
+    # (wider fonts, Windows) as near as the wider side lets it.
+    from .window import _natural
+    left, pages, right = win.tool_row.sides
+    free = max(0, win.tool_row.width() - pages.sizeHint().width() - 36)
+    allowed = 4 + max(0, max(_natural(left), _natural(right)) - free // 2)
+    if abs(report["pages_off_center"]) > allowed:
         problems.append("page switcher %d px off center" % report["pages_off_center"])
     model = win.devices_model
     ip_column = next(c for c in range(model.columnCount())

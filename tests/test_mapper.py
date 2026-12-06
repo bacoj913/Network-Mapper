@@ -1707,6 +1707,9 @@ class MacAvbAccessTest(unittest.TestCase):
         def fake_run(args, **_):
             """Stand in for subprocess.run: check the files to install exist, then cancel the
             dialog."""
+            if not args or args[0] != "/usr/bin/osascript":
+                # (another test's thread, a pinger, also running subprocess.run: not this)
+                return mock.Mock(returncode=1, stdout="", stderr="")
             ran.append(args)
             # The files to install exist while the command runs.
             command = args[-1]
