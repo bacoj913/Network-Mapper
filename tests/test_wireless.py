@@ -306,6 +306,12 @@ class RecorderTest(unittest.TestCase):
 @unittest.skipUnless(os.environ.get("QT_QPA_PLATFORM") or sys.platform != "linux",
                      "needs a display")
 class ConfigTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        """One application for every test (kept, so it outlives their widgets)."""
+        from PySide6.QtWidgets import QApplication
+        cls.app = QApplication.instance() or QApplication([])
+
     def test_astral_page(self):
         """An Astral's page: its note, and no changes (read only)."""
         from PySide6.QtWidgets import QApplication, QLabel
@@ -317,6 +323,7 @@ class ConfigTest(unittest.TestCase):
         self.assertTrue(any(w.text() == wireless.ASTRAL_NOTE
                             for w in page.findChildren(QLabel)))
         self.assertFalse(any(w.isEnabled() for w in page.controls.values()))
+        page.deleteLater()
 
     def test_sections(self):
         from PySide6.QtWidgets import QApplication
