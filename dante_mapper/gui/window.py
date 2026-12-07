@@ -1031,6 +1031,9 @@ class MainWindow(QMainWindow):
         self.act_clear_path.setEnabled(False)
         self.act_tools_window = a("Show Results", lambda: self._tools_window().show_now())
         self.act_wireless = a("Wireless Monitor…", self.show_wireless_monitor)
+        self.act_record_astral = a("Record Astral Messages…", self.record_astral)
+        self.act_record_astral.setToolTip("Save what a Sound Devices Astral receiver sends "
+                                          "for 30 seconds, to check the experimental reader")
         self.rates = {}  # switch id -> {port: [in, out]}: the latest traffic
         self.pinger = pinger.Pinger()
         self.pings = {}  # device id -> (text, level): the latest ping times
@@ -1172,6 +1175,7 @@ class MainWindow(QMainWindow):
         m.addAction(self.act_clear_path)
         m.addSeparator()
         m.addAction(self.act_wireless)
+        m.addAction(self.act_record_astral)
         m.addSeparator()
         m.addAction(self.act_tools_window)
         # View: the pages, the panels and windows.
@@ -1666,12 +1670,52 @@ class MainWindow(QMainWindow):
         status bar and the Log."""
         self._tools_window().add(title, lines)
         self._tools_window().show_now()
-        summary = lines[0] if len(lines) == 1 else "%d hops%s" % (
+        summary = lines[0] if len(lines) == 1 or not title.startswith("Trace") else \
+            "%d hops%s" % (
             len(lines), "" if ok else ", destination not reached")
         self.mode_label.setText("%s: %s" % (title, summary))
         self.log_page.add([eventlog.entry("info" if ok else "warning", "Network Tools",
                                           "%s: %s" % (title, summary))])
         self._save_event_log()
+
+    def record_astral(self, ip=None, path=None, seconds=30.0):
+        """Network Tools → Record Astral Messages: 30 seconds of what an Astral receiver (the
+        selected one, otherwise an address that the user enters) sends, saved to a JSON
+        file, for checking the experimental reader (astral.py)."""
+        title = "Record Astral Messages"
+        if self.offline_mode:
+            self.details.show_note("Working offline: go back online to record an Astral.")
+            return
+        name = ip
+        if ip is None:
+            name, ip = self._tool_target(title)
+            if not ip:
+                return
+        if path is None:
+            path, _ = QFileDialog.getSaveFileName(
+                self, title, os.path.join(os.path.expanduser("~"), "astral-%s.json" % ip),
+                "JSON (*.json)")
+            if not path:
+                return
+        heading = "%s %s%s" % (title, name, " (%s)" % ip if ip != name else "")
+        self.mode_label.setText("%s: recording for %d seconds…" % (heading, seconds))
+
+        def work():
+            """On a background thread: record, save, report through toolDone."""
+            from .. import astral
+            try:
+                result = astral.record(ip, seconds)
+                with open(path, "w", encoding="utf-8") as f:
+                    json.dump(result, f, indent=1)
+            except OSError as err:
+                self.toolDone.emit(heading, ["Not saved: %s" % err], False)
+                return
+            lines = astral.summary(result)
+            got = sum(len(s.get("messages") or []) for s in result["sockets"])
+            self.toolDone.emit(heading, ["%d messages saved to %s" % (got, path)] + lines,
+                               bool(got))
+
+        threading.Thread(target=work, daemon=True).start()
 
     def trace_path(self, from_id=None):
         """Network Tools → Trace Path To…: the path from a device (the selected one) to

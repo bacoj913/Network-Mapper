@@ -93,7 +93,10 @@ class Fitter(QObject):
         # elsewhere, such as on a page's button, can resize the columns while the mouse is
         # down).
         self.dragging = False
-        header.viewport().installEventFilter(self)
+        # (kept: while the table is deleted, its header can still send events, and the table
+        # can no longer be asked for its header)
+        self.header_area = header.viewport()
+        self.header_area.installEventFilter(self)
         self.timer = QTimer(self)
         self.timer.setSingleShot(True)
         self.timer.setInterval(0)
@@ -234,7 +237,7 @@ class Fitter(QObject):
     def eventFilter(self, watched, event):
         """Refit when the table's width changes; show the full text of a cut-off cell."""
         kind = event.type()
-        if watched is self.table.horizontalHeader().viewport():
+        if watched is self.header_area:
             if kind == QEvent.MouseButtonPress:
                 self.dragging = True
             elif kind == QEvent.MouseButtonRelease:

@@ -132,6 +132,12 @@ class WirelessPage(QWidget):
         box = QVBoxLayout(self)
         box.setContentsMargins(0, 4, 0, 0)
         box.setSpacing(10)
+        if self.reading.get("experimental") or self.reading.get("note"):
+            note = QLabel("Experimental reader. " if self.reading.get("experimental") and
+                          not self.reading.get("note") else self.reading.get("note"))
+            note.setObjectName("emptyDetail")
+            note.setWordWrap(True)
+            box.addWidget(note)
         self._strips(box)
         if panel:  # (the Wireless Monitor: the strips alone)
             self._panel(box)
@@ -351,6 +357,8 @@ class WirelessPage(QWidget):
         widget.blockSignals(False)
 
     def set_editable(self, on, why="Tick Allow changes to change values"):
+        if self.reading.get("system") == "astral":
+            on, why = False, "Changes are not sent to an Astral: its protocol is not published"
         for widget in self.controls.values():
             widget.setEnabled(on)
             if not on:

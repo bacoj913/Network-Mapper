@@ -184,9 +184,140 @@ class ScanTest(unittest.TestCase):
         self.assertTrue(any("battery low" in t for t in texts))
 
 
+class FakeSocket:
+    """A WebSocket stand-in: its messages, then a timeout."""
+
+    def __init__(self, messages):
+        self.messages = list(messages)
+        self.sent = []
+
+    def send(self, text):
+        self.sent.append(json.loads(text))
+
+    def receive(self):
+        if self.messages:
+            return self.messages.pop(0)
+        raise socket.timeout("timed out")
+
+    def settimeout(self, seconds):
+        pass
+
+    def close(self):
+        pass
+
+
+class AstralTest(unittest.TestCase):
+    """Sound Devices Astral (experimental): values under the names lynx-network reads."""
+
+    def setUp(self):
+        wireless.ASTRAL_FOUND.clear()
+
+    def test_channels(self):
+        found = wireless.astral_channels({"telemetry": [
+            {"rxId": 2, "txName": "LAV 2", "batteryPercent": 55, "rfRssi": -61,
+             "audioDbfs": -18, "txGainDb": 6},
+            {"channel": 1, "name": "HOST", "clip": True},
+            {"name": "no channel"}]})
+        self.assertEqual([c["index"] for c in found], [2, 1])
+        two = found[0]
+        self.assertEqual((two["name"], two["battery_percent"], two["battery"], two["rf"],
+                          two["gain"], two["tx"]), ("LAV 2", 55, 2, -61, 6, "Astral TX"))
+        self.assertEqual(found[1]["audio"], 0.0)
+        self.assertEqual(wireless.astral_channels("text"), [])
+
+    def test_read(self):
+        tried = []
+
+        def connect(ip, port, timeout):
+            tried.append(port)
+            if port == 80:
+                raise OSError("refused")
+            return sock
+        sock = FakeSocket(["not json", json.dumps({"channels": [{"id": 1, "battery": 90}]}),
+                           json.dumps({"rxId": 1, "rssi": -50})])
+        r = wireless.astral_read("192.0.2.30", connect=connect, listen=0.3)
+        self.assertEqual(tried, [80, 8080])
+        self.assertEqual(sock.sent[0]["command"], "subscribe")
+        self.assertTrue(r["experimental"])
+        self.assertEqual(len(r["channels"]), 1)
+        self.assertEqual((r["channels"][0]["battery_percent"], r["channels"][0]["rf"]),
+                         (90, -50))
+        self.assertEqual(wireless.ASTRAL_FOUND["192.0.2.30"], 8080)
+
+    def test_nothing_read(self):
+        with self.assertRaises(wireless.WirelessError) as caught:
+            wireless.astral_read("192.0.2.30", connect=lambda *a: FakeSocket(["{}"]),
+                                 listen=0.1)
+        self.assertIn("Record Astral Messages", str(caught.exception))
+        with self.assertRaises(wireless.WirelessError):
+            wireless.send("192.0.2.30", "astral", "Channel 1 Gain", "+6 dB")
+
+    def test_scan_step(self):
+        """An Astral found by mDNS: read with its announced port; one not read is still on
+        the Wireless tab, with a note."""
+        raw = demo.raw()
+        raw["mdns_hosts"]["Astral_XX0000000001.local"] = {
+            "host": "Astral_XX0000000001.local", "ips": ["192.168.10.80"],
+            "services": ["_astral"], "names": ["Astral_XX0000000001"], "txt": {},
+            "ports": {"_astral": 8443}}
+        asked = []
+
+        def read(ip, system, ports=()):
+            asked.append((ip, system, ports))
+            if system == "astral":
+                raise wireless.WirelessError("no port answered")
+            return wireless.shure_reading(wireless.shure_parse(SHURE_ALL))
+        topology._read_wireless(raw, lambda text: None, read=read)
+        self.assertIn(("192.168.10.80", "astral", (8443,)), asked)
+        model = topology.build(raw)
+        d = next(d for d in model["devices"] if "192.168.10.80" in d["ips"])
+        self.assertEqual(d["wireless"]["system"], "astral")
+        self.assertEqual(d["wireless"]["channels"], [])
+        self.assertTrue(any("Astral" in i["text"] for i in model["issues"]
+                            if i.get("device") == d["id"]))
+
+
+class RecorderTest(unittest.TestCase):
+    def test_urls(self):
+        from dante_mapper import astral
+        pages = {"http://192.0.2.30/": '<script src="/app.js"></script>'
+                                       '<script src="http://198.51.100.1/x.js"></script>',
+                 "http://192.0.2.30/app.js": 'new WebSocket("/live"); '
+                                             'x="ws://" + location.host; '
+                                             'y="ws://192.0.2.30:9000/data"'}
+        urls = astral.websocket_urls("192.0.2.30", get=lambda u: pages.get(u, ""))
+        self.assertEqual(urls[:2], [("192.0.2.30", 9000, "/data"), ("192.0.2.30", 80, "/live")])
+        self.assertIn(("192.0.2.30", 8080, "/"), urls)
+
+    def test_record(self):
+        from dante_mapper import astral, smartpanel
+
+        def connect(host, port, path, timeout):
+            if path != "/":
+                raise smartpanel.SmartPanelError("no WebSocket at %s" % path)
+            return FakeSocket(['{"a": 1}'] if port == 80 else [])
+        result = astral.record("192.0.2.30", seconds=0.3, get=lambda u: "", connect=connect)
+        sockets = {(s["port"], s["path"]): s for s in result["sockets"]}
+        self.assertEqual([m["text"] for m in sockets[(80, "/")]["messages"]], ['{"a": 1}'])
+        self.assertIn("error", sockets[(80, "/ws")])
+        self.assertTrue(any("1 messages" in line for line in astral.summary(result)))
+
+
 @unittest.skipUnless(os.environ.get("QT_QPA_PLATFORM") or sys.platform != "linux",
                      "needs a display")
 class ConfigTest(unittest.TestCase):
+    def test_astral_page(self):
+        """An Astral's page: its note, and no changes (read only)."""
+        from PySide6.QtWidgets import QApplication, QLabel
+        from dante_mapper.gui.wirelessview import WirelessPage
+        QApplication.instance() or QApplication([])
+        reading = {"system": "astral", "model": "Astral", "experimental": True,
+                   "channels": [], "note": wireless.ASTRAL_NOTE}
+        page = WirelessPage(reading, editable=True)
+        self.assertTrue(any(w.text() == wireless.ASTRAL_NOTE
+                            for w in page.findChildren(QLabel)))
+        self.assertFalse(any(w.isEnabled() for w in page.controls.values()))
+
     def test_sections(self):
         from PySide6.QtWidgets import QApplication
         from dante_mapper.gui import switches

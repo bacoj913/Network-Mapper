@@ -40,6 +40,30 @@ class MacScriptsTest(unittest.TestCase):
 
 
 class LinuxPackageTest(unittest.TestCase):
+    def test_appstream(self):
+        """The AppImage has its AppStream description (appimagetool asks for it), for the
+        .desktop file of the same name, with this version."""
+        import xml.dom.minidom
+        from unittest import mock
+        import linux_package
+        from dante_mapper import __version__
+        with tempfile.TemporaryDirectory() as folder:
+            binary = os.path.join(folder, "NetworkMapper")
+            with open(binary, "w") as f:
+                f.write("")
+            with mock.patch.object(linux_package, "BINARY", binary):
+                tree = linux_package.appdir(folder)
+            path = os.path.join(tree, "usr/share/metainfo/network-mapper.appdata.xml")
+            doc = xml.dom.minidom.parse(path)
+
+        def text(tag):
+            return doc.getElementsByTagName(tag)[0].firstChild.data
+        self.assertEqual(text("id"), "network-mapper")
+        self.assertEqual(text("launchable"), "network-mapper.desktop")
+        self.assertTrue(os.path.basename(path).startswith(text("id")))
+        self.assertEqual(doc.getElementsByTagName("release")[0].getAttribute("version"),
+                         __version__)
+
     def test_profile_file_type(self):
         import linux_package
         self.assertIn("MimeType=application/x-nmprofile;application/x-nmmap;"

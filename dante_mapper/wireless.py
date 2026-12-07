@@ -5,6 +5,13 @@ port 2202 ("< GET 0 ALL >", replies "< REP 1 CHAN_NAME {LEAD VOX} >"). Sennheise
 receivers answer Sennheiser Sound Control (JSON) on UDP port 45 when Legacy Mode is on in
 WSM.
 
+Sound Devices Astral receivers (experimental): Sound Devices publishes no control protocol.
+The reader follows spectralAV/lynx-network (a Bitfocus Companion broker, Apache 2.0): a
+WebSocket carrying JSON, a "subscribe" message, and each channel's values under several
+possible names. Neither the port nor the messages are confirmed on a receiver, so a reading
+can stay empty; Network Tools → Record Astral Messages (astral.py) saves what a receiver
+really sends, to replace these guesses. Changes are not sent to an Astral.
+
 A reading: {"system": "shure" or "sennheiser", "model", "firmware", "band", "channels":
 [{"index", "name", "frequency" (MHz), "gain" (dB), "mute", "tx" (transmitter model or None),
 "battery" (bars 0-5 or None), "battery_percent", "runtime" (minutes or None), "antenna"
@@ -42,6 +49,8 @@ def is_receiver(device):
 def system_of(device):
     maker = str(device.get("manufacturer") or "").lower()
     model = str(device.get("model") or "").upper()
+    if "sound devices" in maker and model.startswith(("ASTRAL", "A20", "ARX")):
+        return "astral"
     return "sennheiser" if "sennheiser" in maker or model.startswith(("EW", "EM")) else "shure"
 
 
@@ -294,14 +303,136 @@ def ewdx_message(label, value):
     return {rx: {"frequency": round(parse_mhz(value) * 1000)}}
 
 
+# --- Sound Devices Astral (experimental) ----------------------------------------------------
+
+# The ports tried: the one its mDNS service announces first (astral_read's `ports`), then the
+# web app's, then lynx-network's default.
+ASTRAL_PORTS = (80, 8080)
+ASTRAL_SUBSCRIBE = {"command": "subscribe", "device": "A20-Nexus/ARX32",
+                    "streams": ["telemetry", "battery", "nexlink", "audio_peaks"]}
+ASTRAL_LISTEN = 1.5  # seconds of messages collected for one reading
+ASTRAL_NOTE = ("Experimental: Sound Devices publishes no control protocol for Astral. Use "
+               "Network Tools → Record Astral Messages to record what this receiver sends.")
+ASTRAL_FOUND = {}  # ip -> the port that answered (tried first next time)
+
+
+def _first(item, *keys):
+    for key in keys:
+        if item.get(key) is not None:
+            return item[key]
+    return None
+
+
+def _number(value):
+    try:
+        n = float(value)
+    except (TypeError, ValueError):
+        return None
+    return n if n == n else None  # (not NaN)
+
+
+def astral_channel(item):
+    """One channel's values from an Astral message (names as lynx-network reads them), as a
+    reading's channel; None if it names no channel."""
+    if not isinstance(item, dict):
+        return None
+    index = _number(_first(item, "rxId", "channel", "id", "rx_channel"))
+    if index is None or index < 1:
+        return None
+    battery = _number(_first(item, "battery", "batteryPercent", "batt", "battery_level"))
+    audio = _number(_first(item, "audioDbfs", "audio_level"))
+    clip = item.get("clip") in (True, 1) or item.get("clipping") is True or \
+        item.get("overload") is True
+    if clip and (audio is None or audio < 0):
+        audio = 0.0  # (clipping: problems() reports it)
+    name = _first(item, "name", "txName")
+    gain = _number(_first(item, "txGainDb", "gain"))
+    return {"index": int(index), "name": name if isinstance(name, str) else "",
+            "frequency": _number(_first(item, "frequency", "freq")),
+            "gain": int(round(gain)) if gain is not None else None, "mute": None,
+            "tx": "Astral TX" if battery is not None else None,
+            "battery": None if battery is None else max(0, min(5, int(battery // 20))),
+            "battery_percent": None if battery is None else max(0, min(100, int(battery))),
+            "runtime": None, "antenna": "",
+            "rf": _number(_first(item, "rfRssi", "rssi")), "audio": audio, "encrypted": None}
+
+
+def astral_channels(payload):
+    """Every channel in an Astral message (a list, {"channels": […]}, {"telemetry": …}, or one
+    channel), as lynx-network finds them."""
+    if isinstance(payload, list):
+        return [c for item in payload for c in astral_channels(item)]
+    if not isinstance(payload, dict):
+        return []
+    if isinstance(payload.get("channels"), list):
+        return [c for c in (astral_channel(x) for x in payload["channels"]) if c]
+    if isinstance(payload.get("telemetry"), (dict, list)):
+        return astral_channels(payload["telemetry"])
+    one = astral_channel(payload)
+    return [one] if one else []
+
+
+def astral_read(ip, ports=(), timeout=TIMEOUT, listen=ASTRAL_LISTEN, connect=None):
+    """A reading of an Astral receiver (experimental): its WebSocket asked as lynx-network
+    does, the channels in what it sends within `listen` seconds. Raises WirelessError when no
+    port answers or nothing it sends names a channel. `connect(ip, port, timeout)`: for
+    tests."""
+    from . import smartpanel
+    connect = connect or (lambda host, port, t: smartpanel._Socket(host, port, t, path="/"))
+    tried = []
+    for port in dict.fromkeys([ASTRAL_FOUND.get(ip)] + list(ports) + list(ASTRAL_PORTS)):
+        if not port:
+            continue
+        try:
+            ws = connect(ip, port, timeout)
+        except (OSError, smartpanel.SmartPanelError) as err:
+            tried.append("%d: %s" % (port, err))
+            continue
+        channels = {}
+        try:
+            try:
+                ws.send(json.dumps(ASTRAL_SUBSCRIBE))
+            except OSError:
+                pass
+            deadline = time.monotonic() + listen
+            while time.monotonic() < deadline:
+                ws.settimeout(max(0.05, deadline - time.monotonic()))
+                try:
+                    text = ws.receive()
+                except (OSError, smartpanel.SmartPanelError):
+                    break
+                try:
+                    found = astral_channels(json.loads(text))
+                except ValueError:
+                    continue
+                for c in found:  # (a message can carry some values only)
+                    old = channels.setdefault(c["index"], c)
+                    old.update({k: v for k, v in c.items() if v not in (None, "")})
+        finally:
+            ws.close()
+        if channels:
+            ASTRAL_FOUND[ip] = port
+            return {"system": "astral", "model": "Astral", "firmware": None, "band": None,
+                    "experimental": True,
+                    "channels": [channels[n] for n in sorted(channels)]}
+        tried.append("%d: no channel values in what it sent" % port)
+    raise WirelessError("Astral not read (%s). %s" % ("; ".join(tried) or "no port",
+                                                      ASTRAL_NOTE))
+
+
 # --- either -----------------------------------------------------------------------------------
 
 def read(ip, system, timeout=TIMEOUT):
+    if system == "astral":
+        return astral_read(ip, timeout=timeout)
     return ewdx_read(ip, timeout) if system == "sennheiser" else shure_read(ip, timeout)
 
 
 def send(ip, system, label, value, timeout=TIMEOUT):
     """Send one change. Raises WirelessError or ValueError."""
+    if system == "astral":
+        raise WirelessError("Changes are not sent to an Astral: its control protocol is not "
+                            "published")
     if system == "sennheiser":
         ssc_query(ip, ewdx_message(label, value), timeout)
     else:

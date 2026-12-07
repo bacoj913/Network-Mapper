@@ -56,6 +56,36 @@ MIME = """<?xml version="1.0" encoding="UTF-8"?>
 """
 
 
+# The AppStream description (appimagetool and software centers read it). Its id matches the
+# .desktop file's name.
+METAINFO = """<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>network-mapper</id>
+  <metadata_license>MIT</metadata_license>
+  <project_license>MIT</project_license>
+  <name>Network Mapper</name>
+  <summary>Map Dante and Milan / AVB audio networks</summary>
+  <description>
+    <p>Devices, switches, VLANs, flows and clocks of an audio network, with the problems
+    found, on one map.</p>
+  </description>
+  <launchable type="desktop-id">network-mapper.desktop</launchable>
+  <url type="homepage">https://github.com/bacoj913/Network-Mapper</url>
+  <developer id="io.github.bacoj913">
+    <name>Network Mapper contributors</name>
+  </developer>
+  <categories>
+    <category>AudioVideo</category>
+    <category>Network</category>
+  </categories>
+  <releases>
+    <release version="{version}"/>
+  </releases>
+  <content_rating type="oars-1.1"/>
+</component>
+"""
+
+
 def arch():
     """The Debian name of this machine's architecture."""
     return {"x86_64": "amd64", "aarch64": "arm64"}.get(platform.machine(), platform.machine())
@@ -97,6 +127,8 @@ def deb(out):
            DESKTOP.format(exec="/opt/network-mapper/NetworkMapper"))
     _icon(os.path.join(tree, "usr/share/icons/hicolor/256x256/apps/network-mapper.png"))
     _write(os.path.join(tree, "usr/share/mime/packages/network-mapper.xml"), MIME)
+    _write(os.path.join(tree, "usr/share/metainfo/network-mapper.metainfo.xml"),
+           METAINFO.format(version=__version__))
     size = sum(os.path.getsize(os.path.join(d, f)) for d, _, files in os.walk(tree)
                for f in files if not os.path.islink(os.path.join(d, f))) // 1024
     _write(os.path.join(tree, "DEBIAN/control"), (
@@ -140,6 +172,8 @@ def appdir(out):
     _write(os.path.join(tree, "network-mapper.desktop"), DESKTOP.format(exec="NetworkMapper"))
     _icon(os.path.join(tree, "network-mapper.png"))
     _icon(os.path.join(tree, ".DirIcon"))
+    _write(os.path.join(tree, "usr/share/metainfo/network-mapper.appdata.xml"),
+           METAINFO.format(version=__version__))
     return tree
 
 

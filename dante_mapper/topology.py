@@ -270,18 +270,31 @@ def _lacoustics_candidates(raw):
 
 def _read_wireless(raw, log, read=None):
     """#68: wireless receivers (Shure by its MAC: ULX-D, QLX-D, SLX-D, Axient Digital;
-    Sennheiser EW-DX), each asked over its maker's protocol; one that does not answer is
-    noted (an EW-DX: turn on Legacy Mode in WSM). `read`: for tests."""
+    Sennheiser EW-DX; Sound Devices Astral by mDNS, experimental), each asked over its
+    maker's protocol; one that does not answer is noted (an EW-DX: turn on Legacy Mode in
+    WSM). `read`: for tests."""
     from . import wireless
-    read = read or (lambda ip, system: wireless.read(ip, system))
-    for ip, mac in sorted((raw.get("arp") or {}).items()):
+    read = read or (lambda ip, system, ports=(): wireless.astral_read(ip, ports)
+                    if system == "astral" else wireless.read(ip, system))
+    found = {}
+    for ip, mac in (raw.get("arp") or {}).items():
         mac = str(mac or "").lower()
         system = "shure" if mac.startswith(wireless.SHURE_OUI) else \
             "sennheiser" if mac.startswith(wireless.SENNHEISER_OUI) else None
-        if system is None:
-            continue
+        if system:
+            found[ip] = (system, ())
+    # Sound Devices Astral (experimental): by its mDNS service or name.
+    for key, h in (raw.get("mdns_hosts") or {}).items():
+        if (audio_product({"name": key, "host": h.get("host"),
+                           "services": h.get("services")}) or ("",))[0] == "Sound Devices":
+            ports = tuple(p for s, p in (h.get("ports") or {}).items()
+                          if "astral" in str(s).lower() and isinstance(p, int))
+            for ip in h.get("ips") or []:
+                found[ip] = ("astral", ports)
+    for ip in sorted(found):
+        system, ports = found[ip]
         try:
-            reading = read(ip, system)
+            reading = read(ip, system, ports) if system == "astral" else read(ip, system)
         except wireless.WirelessError as err:
             log("  Wireless %s: %s" % (ip, err))
             raw.setdefault("wireless_errors", {})[ip] = (system, str(err))
@@ -2324,6 +2337,13 @@ def build(raw):
         if d is not None and system == "sennheiser" and wireless.is_receiver(d):
             _issue(issues, "info", "%s: %s" % (d["name"], wireless.LEGACY_NOTE),
                    device=d["id"])
+        elif d is not None and system == "astral" and not d.get("wireless"):
+            # Listed on the Wireless tab all the same, with why it has no channels.
+            d["wireless"] = {"system": "astral", "model": "Astral", "firmware": None,
+                             "band": None, "experimental": True, "channels": [],
+                             "note": wireless.ASTRAL_NOTE}
+            _issue(issues, "info", "%s: Astral channels not read (experimental reader)"
+                   % d["name"], device=d["id"])
     # Powersoft amplifiers' health: temperatures, fans, mains, protection (unica.py).
     for d in devices:
         for severity, text in unica.problems(d["name"], (d.get("unica") or {}).get("health")):

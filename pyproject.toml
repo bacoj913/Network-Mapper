@@ -18,6 +18,7 @@ files = [
     "dante_mapper/app.py",
     "dante_mapper/arc.py",
     "dante_mapper/artistagent.py",
+    "dante_mapper/astral.py",
     "dante_mapper/avb.py",
     "dante_mapper/bridge/__init__.py",
     "dante_mapper/bridge/aes67.py",
