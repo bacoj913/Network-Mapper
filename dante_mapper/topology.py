@@ -1538,6 +1538,11 @@ def build(raw):
         if device is None:
             continue
         device["snmp"] = info
+        product = gear.from_description(info.get("descr"))
+        if product:  # (a UniFi device: its maker and model, where discovery did not reach it)
+            named_by(device, None, product["maker"], product["model"], "SNMP")
+            device["firmware"] = device.get("firmware") or product["firmware"]
+            device["gear_role"] = device.get("gear_role") or product["role"]
         name = str(info.get("name") or "").strip()
         if name and name.lower() not in ("localhost", "(none)", "none") and \
                 unresolved(device):
@@ -2242,8 +2247,15 @@ def build(raw):
     # hidden.
     for device in devices:
         if device["kind"] == "other":
-            device["role"] = roles.classify(device, raw.get("gateways") or []) or \
-                device.get("gear_role")
+            product = audio_product(device)
+            if product:  # (audio equipment found by its mDNS service or name, not as Dante)
+                maker, model, role = product
+                device["manufacturer"] = device.get("manufacturer") or maker
+                device["model"] = device.get("model") or model
+                device["role"] = role
+            else:
+                device["role"] = roles.classify(device, raw.get("gateways") or []) or \
+                    device.get("gear_role")
             # The default gateway (the router for off-network traffic): noted beside its role.
             device["gateway"] = bool(set(device["ips"]) & set(raw.get("gateways") or []))
             device["dhcp_server"] = bool(set(device["ips"]) & set(raw.get("dhcp_servers") or []))
@@ -2984,6 +2996,23 @@ def native_vlan(port):
 
 
 AUDIO_KINDS = ("dante", "amplifier", "avb")
+
+# Audio equipment known by its mDNS service, or else its name: (service, name pattern, maker,
+# model, type). Sound Devices Astral advertises _astral and is named Astral_<serial number>.
+AUDIO_PRODUCTS = [
+    ("_astral", r"^astral[_-]", "Sound Devices", "Astral", "Wireless receiver"),
+]
+
+
+def audio_product(device):
+    """(maker, model, type) of an audio device that the scan did not read as Dante or AVB,
+    from its mDNS service or its name; or None."""
+    services = {s.split(".")[0].lower().lstrip("_") for s in device.get("services") or []}
+    names = [str(x).lower() for x in (device.get("name"), device.get("host")) if x]
+    for service, pattern, maker, model, kind in AUDIO_PRODUCTS:
+        if service.lstrip("_") in services or any(re.search(pattern, n) for n in names):
+            return maker, model, kind
+    return None
 
 
 def _attach_lacoustics(raw, devices, by_ip, by_mac):

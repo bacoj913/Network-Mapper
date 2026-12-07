@@ -73,6 +73,38 @@ class MapTest(unittest.TestCase):
         self.assertEqual(again["name"], dante["name"])
         self.assertEqual(again["snmp"]["descr"], "X")
 
+    def test_unifi_access_point(self):
+        """A UniFi access point that Ubiquiti discovery did not reach (another subnet): its
+        SNMP description gives its maker, model, firmware and type."""
+        raw, ip = self.raw()
+        raw["snmp_system"] = {ip: {"name": "C1471069-Drive",
+                                   "descr": "UAP-AC-Mesh 6.8.2.15592"}}
+        ap = next(d for d in topology.build(raw)["devices"] if ip in d["ips"])
+        self.assertEqual((ap["manufacturer"], ap["model"], ap["firmware"], ap["role"],
+                          ap["kind"]),
+                         ("Ubiquiti", "UAP-AC-Mesh", "6.8.2.15592", "Wi-Fi access point",
+                          "network"))
+
+    def test_sound_devices_astral(self):
+        """A Sound Devices Astral (its mDNS service "astral", named Astral_<serial>): a
+        wireless receiver, not an unknown device."""
+        self.assertEqual(topology.audio_product({"name": "Astral_JY0000000001",
+                                                 "services": []}),
+                         ("Sound Devices", "Astral", "Wireless receiver"))
+        self.assertEqual(topology.audio_product({"name": "10.0.0.9",
+                                                 "services": ["_astral._tcp.local"]})[1],
+                         "Astral")
+        self.assertIsNone(topology.audio_product({"name": "Astrality", "services": []}))
+
+    def test_descriptions(self):
+        from dante_mapper import gear
+        self.assertEqual(gear.from_description("USW-Lite-8-PoE, 6.6.65.15248")["role"],
+                         "Switch")
+        self.assertEqual(gear.from_description("UDM-Pro 4.0.6")["role"], "Router")
+        self.assertEqual(gear.from_description("U6-LR 6.6.77")["model"], "U6-LR")
+        for other in ("RTS ODIN v2.4", "USB hub", "Linux unifi 5.4", "", None):
+            self.assertIsNone(gear.from_description(other))
+
     @unittest.skipUnless(importlib.util.find_spec("PySide6"), "PySide6 not installed")
     def test_config_section(self):
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")

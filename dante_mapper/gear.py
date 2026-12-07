@@ -292,6 +292,27 @@ def parse_ubnt(packet):
     return info if info.get("ip") else None
 
 
+# UniFi model codes, as a UniFi device's SNMP description starts ("UAP-AC-Mesh 6.8.2.15592"):
+# access points (UAP, U6, U7, UAL, UMA), switches (USW, US), gateways (UDM, UXG, USG, UCG).
+UNIFI = re.compile(r"^(?P<model>(?P<kind>UAP|U6|U7|UAL|UMA|USW|US|UDM|UDR|UXG|USG|UCG)"
+                   r"(-[\w-]+)?)(\s+v?(?P<firmware>\d+(\.\d+)+))?\b")
+UNIFI_ROLES = {"UAP": "Wi-Fi access point", "U6": "Wi-Fi access point",
+               "U7": "Wi-Fi access point", "UAL": "Wi-Fi access point",
+               "UMA": "Wi-Fi access point", "USW": "Switch", "US": "Switch",
+               "UDM": "Router", "UDR": "Router", "UXG": "Router", "USG": "Router",
+               "UCG": "Router"}
+
+
+def from_description(descr):
+    """What a device's SNMP description says it is: {"maker", "model", "firmware", "role"},
+    or None. Only UniFi descriptions are read ("UAP-AC-Mesh 6.8.2.15592")."""
+    found = UNIFI.match(str(descr or "").strip())
+    if not found:
+        return None
+    return {"maker": "Ubiquiti", "model": found.group("model"),
+            "firmware": found.group("firmware"), "role": UNIFI_ROLES[found.group("kind")]}
+
+
 def ubnt(duration=1.5, card=None, card_ip=None):
     """Query every Ubiquiti device on the network (on one card): {IP: info}."""
     found = {}

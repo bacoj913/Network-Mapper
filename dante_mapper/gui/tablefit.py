@@ -89,6 +89,11 @@ class Fitter(QObject):
         header.setContextMenuPolicy(Qt.CustomContextMenu)
         header.customContextMenuRequested.connect(self._header_menu)
         table.viewport().installEventFilter(self)
+        # A drag on the header's edge: only then is a resized column the user's (a click
+        # elsewhere, such as on a page's button, can resize the columns while the mouse is
+        # down).
+        self.dragging = False
+        header.viewport().installEventFilter(self)
         self.timer = QTimer(self)
         self.timer.setSingleShot(True)
         self.timer.setInterval(0)
@@ -214,7 +219,8 @@ class Fitter(QObject):
     def _resized(self, *_args):
         """A column resized by the user: keep the widths chosen."""
         # (Hiding a column or a new model resizes sections too: only a drag counts.)
-        if not self.fitting and QGuiApplication.mouseButtons() != Qt.NoButton:
+        if not self.fitting and self.dragging and \
+                QGuiApplication.mouseButtons() != Qt.NoButton:
             self.user_sized = True
             self._remember()
             self._scrolling()
@@ -228,6 +234,12 @@ class Fitter(QObject):
     def eventFilter(self, watched, event):
         """Refit when the table's width changes; show the full text of a cut-off cell."""
         kind = event.type()
+        if watched is self.table.horizontalHeader().viewport():
+            if kind == QEvent.MouseButtonPress:
+                self.dragging = True
+            elif kind == QEvent.MouseButtonRelease:
+                self.dragging = False
+            return False
         if kind == QEvent.Resize and not self.page and \
                 event.size().width() != event.oldSize().width():
             self.schedule()
