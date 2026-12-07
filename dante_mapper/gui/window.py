@@ -41,8 +41,8 @@ from .. import (__version__, bugreport, colorcode, comms, company, engine, event
                 intercomedit,
                 layout as L, logins, netif, nettools, offline, pinger, profilelock, report, roles,
                 resolve, routes, topology, wan)
-from . import (bridgewindow, clockpage, connections, errorswindow, icons, logpage, mapview,
-               keydialog, offlinedialogs, resolvewindow, routing, settingsdialog, sidebar,
+from . import (bridgewindow, clockpage, connections, errorswindow, gcguard, icons, logpage,
+               mapview, keydialog, offlinedialogs, resolvewindow, routing, settingsdialog, sidebar,
                switches, theme, tablefit, toolswindow)
 from .switches import OWN_COLOR_ROLE, paint_vlan
 from .settingsdialog import SettingsDialog
@@ -441,6 +441,7 @@ class MainWindow(QMainWindow):
         """Load the saved settings and options (`options` from the command line take
         precedence), build the window, and start polling the scanner."""
         super().__init__()
+        gcguard.install(QApplication.instance())  # (also for a window made without run())
         self.settings = QSettings()  # the app's own (organization and name set in run())
         # Settings saved by earlier versions under their old names.
         for old, new in (("colour_code", "color_code"),):
@@ -6154,6 +6155,7 @@ def run(options, selftest=None, quit_after=None, files=()):
         threading.excepthook = lambda args: logged(args.exc_type, args.exc_value,
                                                    args.exc_traceback)
     app = QApplication.instance() or _Application(sys.argv[:1])
+    gcguard.install(app)  # (the collector on this thread only: see gcguard.py)
     app.setApplicationName(APP_NAME)
     app.setOrganizationName("NetworkMapper")
     app.setStyle(CalmStyle("Fusion"))
