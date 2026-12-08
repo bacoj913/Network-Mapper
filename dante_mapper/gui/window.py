@@ -1135,6 +1135,9 @@ class MainWindow(QMainWindow):
         export.addAction("Log…", lambda: self.log_page.export()).setMenuRole(QAction.NoRole)
         export.addAction(self.act_export)
         m.addSeparator()
+        # (On a Mac, Settings goes to the application menu by its role.)
+        m.addAction(self.act_settings)
+        m.addSeparator()
         m.addAction(self.act_quit)
         # Edit
         m = bar.addMenu("&Edit")
@@ -1155,7 +1158,6 @@ class MainWindow(QMainWindow):
         m = bar.addMenu("&Scan")
         m.addAction(self.act_rescan)
         m.addAction(self.act_offline)
-        m.addAction(self.act_settings)
         m.addSeparator()
         m.addAction(self.act_flash)
         m.addAction(self.act_log)
