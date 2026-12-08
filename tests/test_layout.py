@@ -50,20 +50,33 @@ class LayoutTest(unittest.TestCase):
                     self.assertEqual(sorted(list(lay.rows) + gear), sorted(shown))  # each once
 
     def test_big_networks_fit_a_screen(self):
-        """Big networks come out roughly screen-shaped, not as one long strip."""
+        """Big networks are not one long strip: at most ROW_MAX switches side by side under a
+        switch, then the next row."""
         for shape in ("tree", "star", "nolinks"):
             lay = layout.build(topology.build(demo.large(shape=shape)))
             aspect = lay.bounds.w / lay.bounds.h
-            self.assertTrue(0.8 < aspect < 2.2, "%s: %.2f" % (shape, aspect))
+            self.assertTrue(0.5 < aspect < 4.5, "%s: %.2f" % (shape, aspect))
+            for hub in lay.hubs:
+                self.assertTrue(all(len(r) <= layout.ROW_MAX for r in hub.child_rows))
 
-    def test_layout_takes_the_window_shape(self):
-        """The layout comes out close to the window's shape, wide or tall."""
+    def test_same_layout_in_any_window(self):
+        """One tree is laid out the same way whatever the window's shape: the switches under
+        a switch do not move between rows when the window changes."""
         model = topology.build(demo.large(shape="tree"))
+        places = []
         for aspect in (0.8, 1.5, 2.5):
-            with self.subTest(aspect=aspect):
-                lay = layout.build(model, aspect=aspect)
-                self.assertEqual(layout.check(lay), [])
-                self.assertLess(abs(lay.bounds.w / lay.bounds.h - aspect) / aspect, 0.5)
+            lay = layout.build(model, aspect=aspect)
+            self.assertEqual(layout.check(lay), [])
+            places.append({h.id: (h.rect.x, h.rect.y) for h in lay.hubs})
+        self.assertEqual(places[0], places[1])
+        self.assertEqual(places[1], places[2])
+
+    def test_separate_trees_take_the_window_shape(self):
+        """Separate trees are arranged in the shape of the window, wide or tall."""
+        model = topology.build(demo.large(shape="nolinks"))
+        wide = layout.build(model, aspect=2.5)
+        tall = layout.build(model, aspect=0.8)
+        self.assertGreater(wide.bounds.w / wide.bounds.h, tall.bounds.w / tall.bounds.h)
 
     def test_tree_hangs_from_the_core(self):
         """A core / distribution / edge network is drawn as a tree from the core switch."""
