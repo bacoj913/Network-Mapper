@@ -248,13 +248,13 @@ class AstralTest(unittest.TestCase):
         with self.assertRaises(wireless.WirelessError) as caught:
             wireless.astral_read("192.0.2.30", connect=lambda *a: FakeSocket(["{}"]),
                                  listen=0.1)
-        self.assertIn("Record Astral Messages", str(caught.exception))
+        self.assertIn("Astral not read", str(caught.exception))
         with self.assertRaises(wireless.WirelessError):
             wireless.send("192.0.2.30", "astral", "Channel 1 Gain", "+6 dB")
 
     def test_scan_step(self):
-        """An Astral found by mDNS: read with its announced port; one not read is still on
-        the Wireless tab, with a note."""
+        """An Astral found by mDNS is never contacted by a scan (the experimental reader
+        stopped an Astral's web app); it is listed on the Wireless tab with a note."""
         raw = demo.raw()
         raw["mdns_hosts"]["Astral_XX0000000001.local"] = {
             "host": "Astral_XX0000000001.local", "ips": ["192.168.10.80"],
@@ -262,19 +262,22 @@ class AstralTest(unittest.TestCase):
             "ports": {"_astral": 8443}}
         asked = []
 
-        def read(ip, system, ports=()):
-            asked.append((ip, system, ports))
-            if system == "astral":
-                raise wireless.WirelessError("no port answered")
+        def read(ip, system):
+            asked.append((ip, system))
             return wireless.shure_reading(wireless.shure_parse(SHURE_ALL))
         topology._read_wireless(raw, lambda text: None, read=read)
-        self.assertIn(("192.168.10.80", "astral", (8443,)), asked)
+        self.assertNotIn("astral", [system for _, system in asked])
         model = topology.build(raw)
         d = next(d for d in model["devices"] if "192.168.10.80" in d["ips"])
         self.assertEqual(d["wireless"]["system"], "astral")
         self.assertEqual(d["wireless"]["channels"], [])
         self.assertTrue(any("Astral" in i["text"] for i in model["issues"]
                             if i.get("device") == d["id"]))
+
+    def test_never_automatic(self):
+        """wireless.read (the Wireless Monitor's polls) does not contact an Astral."""
+        with self.assertRaises(wireless.WirelessError):
+            wireless.read("192.0.2.30", "astral")
 
 
 class RecorderTest(unittest.TestCase):
@@ -286,20 +289,23 @@ class RecorderTest(unittest.TestCase):
                                              'x="ws://" + location.host; '
                                              'y="ws://192.0.2.30:9000/data"'}
         urls = astral.websocket_urls("192.0.2.30", get=lambda u: pages.get(u, ""))
-        self.assertEqual(urls[:2], [("192.0.2.30", 9000, "/data"), ("192.0.2.30", 80, "/live")])
-        self.assertIn(("192.0.2.30", 8080, "/"), urls)
+        self.assertEqual(urls, [("192.0.2.30", 9000, "/data"), ("192.0.2.30", 80, "/live")])
+        self.assertEqual(astral.websocket_urls("192.0.2.30", get=lambda u: ""),
+                         [("192.0.2.30", 80, "/")])
 
     def test_record(self):
         from dante_mapper import astral, smartpanel
 
         def connect(host, port, path, timeout):
-            if path != "/":
+            if path != "/live":
                 raise smartpanel.SmartPanelError("no WebSocket at %s" % path)
-            return FakeSocket(['{"a": 1}'] if port == 80 else [])
-        result = astral.record("192.0.2.30", seconds=0.3, get=lambda u: "", connect=connect)
+            return FakeSocket(['{"a": 1}'])
+        page = {"http://192.0.2.30/": 'new WebSocket("/live"); new WebSocket("/other")'}
+        result = astral.record("192.0.2.30", seconds=0.3, get=lambda u: page.get(u, ""),
+                               connect=connect)
         sockets = {(s["port"], s["path"]): s for s in result["sockets"]}
-        self.assertEqual([m["text"] for m in sockets[(80, "/")]["messages"]], ['{"a": 1}'])
-        self.assertIn("error", sockets[(80, "/ws")])
+        self.assertEqual([m["text"] for m in sockets[(80, "/live")]["messages"]], ['{"a": 1}'])
+        self.assertIn("error", sockets[(80, "/other")])
         self.assertTrue(any("1 messages" in line for line in astral.summary(result)))
 
 

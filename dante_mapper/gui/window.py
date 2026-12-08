@@ -1692,6 +1692,17 @@ class MainWindow(QMainWindow):
             if not ip:
                 return
         if path is None:
+            ask = QMessageBox(QMessageBox.Warning, title,
+                              "Record messages from %s?" % name, parent=self)
+            ask.setInformativeText(
+                "This connects to the Astral's web app for 30 seconds. An Astral's web app "
+                "stopped answering while the experimental reader ran. Do not use it during a "
+                "show.")
+            go = ask.addButton("Record", QMessageBox.AcceptRole)
+            ask.addButton(QMessageBox.Cancel)
+            ask.exec()
+            if ask.clickedButton() is not go:
+                return
             path, _ = QFileDialog.getSaveFileName(
                 self, title, os.path.join(os.path.expanduser("~"), "astral-%s.json" % ip),
                 "JSON (*.json)")

@@ -270,12 +270,11 @@ def _lacoustics_candidates(raw):
 
 def _read_wireless(raw, log, read=None):
     """#68: wireless receivers (Shure by its MAC: ULX-D, QLX-D, SLX-D, Axient Digital;
-    Sennheiser EW-DX; Sound Devices Astral by mDNS, experimental), each asked over its
-    maker's protocol; one that does not answer is noted (an EW-DX: turn on Legacy Mode in
-    WSM). `read`: for tests."""
+    Sennheiser EW-DX), each asked over its maker's protocol; one that does not answer is noted
+    (an EW-DX: turn on Legacy Mode in WSM). A Sound Devices Astral (by mDNS) is listed, not
+    asked. `read`: for tests."""
     from . import wireless
-    read = read or (lambda ip, system, ports=(): wireless.astral_read(ip, ports)
-                    if system == "astral" else wireless.read(ip, system))
+    read = read or wireless.read
     found = {}
     for ip, mac in (raw.get("arp") or {}).items():
         mac = str(mac or "").lower()
@@ -283,18 +282,17 @@ def _read_wireless(raw, log, read=None):
             "sennheiser" if mac.startswith(wireless.SENNHEISER_OUI) else None
         if system:
             found[ip] = (system, ())
-    # Sound Devices Astral (experimental): by its mDNS service or name.
+    # Sound Devices Astral: by its mDNS service or name. Listed on the Wireless tab, never
+    # contacted by a scan (the experimental reader stopped an Astral's web app).
     for key, h in (raw.get("mdns_hosts") or {}).items():
         if (audio_product({"name": key, "host": h.get("host"),
                            "services": h.get("services")}) or ("",))[0] == "Sound Devices":
-            ports = tuple(p for s, p in (h.get("ports") or {}).items()
-                          if "astral" in str(s).lower() and isinstance(p, int))
             for ip in h.get("ips") or []:
-                found[ip] = ("astral", ports)
+                raw.setdefault("wireless_errors", {})[ip] = ("astral", wireless.ASTRAL_NOTE)
     for ip in sorted(found):
         system, ports = found[ip]
         try:
-            reading = read(ip, system, ports) if system == "astral" else read(ip, system)
+            reading = read(ip, system)
         except wireless.WirelessError as err:
             log("  Wireless %s: %s" % (ip, err))
             raw.setdefault("wireless_errors", {})[ip] = (system, str(err))
@@ -869,16 +867,20 @@ ROUTED_LIMIT = 512  # addresses asked at most, from the switches' and routers' A
 
 
 def _routed_dante(raw, away, log, ask=None, workers=32):
-    """Dante devices across a router (or on another VLAN): Dante discovery (mDNS, heartbeats)
-    does not cross a router, but Dante control does. Each address in the switches' and
-    routers' ARP tables (SNMP) that this computer has not otherwise found is asked its Dante
-    name, one small UDP packet; those that answer are read like the others and added to
-    raw["devices"]. `ask(ip)`: its ARC reading (with "arc_name") or None; for tests."""
-    known = set(raw.get("arp") or {}) | {ip for d in raw.get("devices", {}).values()
-                                         for ip in d.get("ips") or []}
-    known |= {s.get("ip") for s in raw.get("switches") or []}
-    remote = sorted({ip for s in raw.get("switches") or [] for ip in (s.get("arp") or {})
-                     if ip not in known and not away(ip)})[:ROUTED_LIMIT]
+    """Dante devices that Dante discovery did not find: across a router (or on another VLAN)
+    mDNS and heartbeats do not reach, but Dante control does; and on this computer's own
+    network an mDNS answer can be lost (a device then known only by its address and MAC).
+    Each address in this computer's ARP cache and the switches' and routers' ARP tables
+    (SNMP) that Dante discovery did not find is asked its Dante name, one small UDP packet;
+    those that answer are read like the others and added to raw["devices"]. `ask(ip)`: its
+    ARC reading (with "arc_name") or None; for tests."""
+    dante = {ip for d in raw.get("devices", {}).values() for ip in d.get("ips") or []}
+    switches = {s.get("ip") for s in raw.get("switches") or []}
+    mine = {i.get("ip") for i in raw.get("interfaces") or []}
+    local = set(raw.get("arp") or {})
+    candidates = local | {ip for s in raw.get("switches") or [] for ip in (s.get("arp") or {})}
+    remote = sorted(ip for ip in candidates
+                    if ip not in dante | switches | mine and not away(ip))[:ROUTED_LIMIT]
     if not remote:
         return
 
@@ -898,10 +900,10 @@ def _routed_dante(raw, away, log, ask=None, workers=32):
         if info and info.get("arc_name"):
             raw["devices"]["routed-" + ip] = {"host": ip, "name": None, "ips": [ip],
                                               "services": {}, "tx_channels": [],
-                                              "arc": info, "routed": True}
+                                              "arc": info, "routed": ip not in local}
             found += 1
     if log:
-        log("  Dante devices across a router (from the switches' ARP tables): %d of %d "
+        log("  Dante devices asked directly (not found by Dante discovery): %d of %d "
             "addresses" % (found, len(remote)))
 
 
@@ -2342,8 +2344,8 @@ def build(raw):
             d["wireless"] = {"system": "astral", "model": "Astral", "firmware": None,
                              "band": None, "experimental": True, "channels": [],
                              "note": wireless.ASTRAL_NOTE}
-            _issue(issues, "info", "%s: Astral channels not read (experimental reader)"
-                   % d["name"], device=d["id"])
+            _issue(issues, "info", "%s: Astral channels not read: its protocol is not "
+                   "published" % d["name"], device=d["id"])
     # Powersoft amplifiers' health: temperatures, fans, mains, protection (unica.py).
     for d in devices:
         for severity, text in unica.problems(d["name"], (d.get("unica") or {}).get("health")):

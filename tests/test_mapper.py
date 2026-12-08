@@ -643,7 +643,9 @@ class RoutedDanteTest(unittest.TestCase):
             return {"arc_name": "STAGE-RIO", "tx_count": 8, "rx_count": 8, "errors": []} \
                 if ip == "10.21.91.42" else None
         topology._routed_dante(raw, lambda ip: False, None, ask=ask)
-        self.assertEqual(sorted(asked), ["10.21.91.42", "10.21.91.43"])
+        self.assertLessEqual({"10.21.91.42", "10.21.91.43"}, set(asked))
+        dante = {ip for d in demo.raw_for("laptop")["devices"].values() for ip in d["ips"]}
+        self.assertFalse(dante & set(asked))  # (found by Dante discovery: not asked)
         model = topology.build(raw)
         rio = [d for d in model["devices"] if mac in d["macs"]]
         self.assertEqual([d["name"] for d in rio], ["STAGE-RIO"])  # (once, by its name)
@@ -652,7 +654,27 @@ class RoutedDanteTest(unittest.TestCase):
         # Addresses already known are not asked again.
         asked.clear()
         topology._routed_dante(raw, lambda ip: False, None, ask=ask)
-        self.assertEqual(asked, ["10.21.91.43"])
+        self.assertIn("10.21.91.43", asked)
+        self.assertNotIn("10.21.91.42", asked)
+
+    def test_lost_mdns_answer(self):
+        """A Dante device on this computer's own network whose mDNS answer was lost (known
+        only from the ARP cache): asked directly, then on the map by its Dante name, on its
+        switch port, once (not as "Powersoft (169.254...)")."""
+        raw = demo.raw_for("laptop")
+        ip, mac = "169.254.40.12", "00:00:5e:00:53:12"
+        raw["arp"][ip] = mac
+        raw["switches"][0]["fdb"][mac] = 3
+
+        def ask(address):
+            return {"arc_name": "AMP-SL-1", "tx_count": 0, "rx_count": 4, "errors": []} \
+                if address == ip else None
+        topology._routed_dante(raw, lambda address: False, None, ask=ask)
+        self.assertFalse(raw["devices"]["routed-" + ip]["routed"])
+        model = topology.build(raw)
+        amp = [d for d in model["devices"] if mac in d["macs"]]
+        self.assertEqual([d["name"] for d in amp], ["AMP-SL-1"])
+        self.assertTrue(amp[0]["attachments"])
 
 
 class SnmpTest(unittest.TestCase):

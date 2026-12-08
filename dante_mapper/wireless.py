@@ -5,7 +5,9 @@ port 2202 ("< GET 0 ALL >", replies "< REP 1 CHAN_NAME {LEAD VOX} >"). Sennheise
 receivers answer Sennheiser Sound Control (JSON) on UDP port 45 when Legacy Mode is on in
 WSM.
 
-Sound Devices Astral receivers (experimental): Sound Devices publishes no control protocol.
+Sound Devices Astral receivers (experimental, not used): Sound Devices publishes no control
+protocol. An Astral's web app stopped answering while this reader ran, so neither a scan nor
+the Wireless Monitor calls astral_read; an Astral is listed with ASTRAL_NOTE.
 The reader follows spectralAV/lynx-network (a Bitfocus Companion broker, Apache 2.0): a
 WebSocket carrying JSON, a "subscribe" message, and each channel's values under several
 possible names. Neither the port nor the messages are confirmed on a receiver, so a reading
@@ -311,8 +313,9 @@ ASTRAL_PORTS = (80, 8080)
 ASTRAL_SUBSCRIBE = {"command": "subscribe", "device": "A20-Nexus/ARX32",
                     "streams": ["telemetry", "battery", "nexlink", "audio_peaks"]}
 ASTRAL_LISTEN = 1.5  # seconds of messages collected for one reading
-ASTRAL_NOTE = ("Experimental: Sound Devices publishes no control protocol for Astral. Use "
-               "Network Tools → Record Astral Messages to record what this receiver sends.")
+ASTRAL_NOTE = ("Channels not read: Sound Devices publishes no control protocol for Astral, "
+               "and the experimental reader stopped an Astral's web app, so the app does not "
+               "contact it.")
 ASTRAL_FOUND = {}  # ip -> the port that answered (tried first next time)
 
 
@@ -423,8 +426,8 @@ def astral_read(ip, ports=(), timeout=TIMEOUT, listen=ASTRAL_LISTEN, connect=Non
 # --- either -----------------------------------------------------------------------------------
 
 def read(ip, system, timeout=TIMEOUT):
-    if system == "astral":
-        return astral_read(ip, timeout=timeout)
+    if system == "astral":  # (never automatic: astral_read stopped an Astral's web app)
+        raise WirelessError(ASTRAL_NOTE)
     return ewdx_read(ip, timeout) if system == "sennheiser" else shure_read(ip, timeout)
 
 

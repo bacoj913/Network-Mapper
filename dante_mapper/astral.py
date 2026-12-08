@@ -34,8 +34,7 @@ def _get(url, timeout=PAGE_TIMEOUT):
 
 def websocket_urls(ip, port=80, get=_get):
     """[(host, port, path)] of the WebSockets named in the web app at ip:port and its
-    scripts, then the guesses (the page's own address at '/', '/ws', '/websocket', port
-    8080)."""
+    scripts; the page's own address at '/' when it names none."""
     base = "http://%s%s/" % (ip, "" if port == 80 else ":%d" % port)
     page = get(base)
     texts = [page]
@@ -63,7 +62,8 @@ def websocket_urls(ip, port=80, get=_get):
                 found.append((ip, port, path))
     if re.search(r"socket\.io", " ".join(texts), re.I):
         found.append((ip, port, "/socket.io/?EIO=4&transport=websocket"))
-    found += [(ip, port, "/"), (ip, port, "/ws"), (ip, port, "/websocket"), (ip, 8080, "/")]
+    if not found:  # (nothing named in its page: its own address only, no guesses)
+        found.append((ip, port, "/"))
     return list(dict.fromkeys(found))
 
 
