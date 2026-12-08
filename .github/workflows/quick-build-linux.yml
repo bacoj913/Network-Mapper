@@ -1,0 +1,17 @@
+# Quick Build (Linux): the app only, no tests or installers. On the Actions page choose
+# "Quick Build: Linux" -> "Run workflow" and pick the branch; the app is under the run's
+# Artifacts. The full build, tests and releases are in build.yml.
+name: "Quick Build: Linux"
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    uses: ./.github/workflows/quick-build.yml
+    with:
+      os: ubuntu-24.04
+      file: NetworkMapper-Linux-x86_64

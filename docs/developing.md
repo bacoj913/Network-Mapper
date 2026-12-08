@@ -117,6 +117,7 @@ See [bridge.md](bridge.md) for the plan.
 | `tests/` | The unit tests, fake devices (`fake_avb.py`) and large made-up networks (`big_network.py`) |
 | `packaging/` | `network_mapper.spec` (the PyInstaller recipe), `build.py` (the local build), `launch.py`, `icon.png` |
 | `.github/workflows/build.yml` | Builds, tests and (optionally) releases the applications |
+| `.github/workflows/quick-build*.yml` | Quick Build: the app for one platform, no tests or installers |
 | `.vscode/` | Run configurations and tasks |
 | `setup.cfg` | Code style settings |
 | `docs/` | This page, the bridge plan, the screenshot |

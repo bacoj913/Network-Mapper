@@ -1,0 +1,17 @@
+# Quick Build (macOS Apple Silicon): the app only, no tests or installers. On the Actions page choose
+# "Quick Build: macOS Apple Silicon" -> "Run workflow" and pick the branch; the app is under the run's
+# Artifacts. The full build, tests and releases are in build.yml.
+name: "Quick Build: macOS Apple Silicon"
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    uses: ./.github/workflows/quick-build.yml
+    with:
+      os: macos-15
+      file: NetworkMapper-macOS-AppleSilicon

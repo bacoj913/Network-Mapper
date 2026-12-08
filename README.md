@@ -1476,6 +1476,11 @@ The workflow runs only when started manually: on the **Actions** page, choose **
 Run workflow**, select the branch, and enter a version to publish a release (or leave it empty
 to build only).
 
+For a quicker build of one platform, run **Quick Build: Windows**, **Quick Build: macOS Apple
+Silicon**, **Quick Build: macOS Intel** or **Quick Build: Linux** instead. It builds the app
+only (no tests, self-test or installers) and puts it under the run's **Artifacts**: a `.exe`
+on Windows, a `.zip` with the `.app` on macOS, a `.tar.gz` on Linux.
+
 **Build** chooses what the run builds:
 
 - **Main**: the branch selected (usually `main`). Enter a version in **Release** to publish it.
