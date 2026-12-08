@@ -1,6 +1,7 @@
 """The network map: switch nodes with their devices listed beneath them, joined by the tree of
 links. Positions come from layout.py; this module only draws them and handles the mouse."""
 
+from .. import units
 import math
 import re
 
@@ -310,12 +311,12 @@ def cable_text(port):
     if not status:
         return None
     if cable.get("source") == "gptp":  # from gPTP's link delay: approximate
-        return ("≈ %d m" % cable["min_m"], False)
+        return ("≈ " + units.length(cable["min_m"]), False)
     if cable.get("min_m") is not None and status == "normal":
         low, high = cable["min_m"], cable.get("max_m") or cable["min_m"]
-        return ("%d m" % round((low + high) / 2), False)
+        return (units.length((low + high) / 2), False)
     if cable.get("fault_m") is not None:
-        return ("%s at %d m" % (status, cable["fault_m"]), True)
+        return ("%s at %s" % (status, units.length(cable["fault_m"])), True)
     return (status, status != "normal")
 
 

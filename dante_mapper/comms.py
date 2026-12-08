@@ -28,6 +28,7 @@ Everything is read only. The results go into the raw scan as raw["comms"] ({ip: 
 raw["sap"] (the AES67 streams heard); topology.build() attaches each result to its device
 and adds the issues below."""
 
+from . import units
 import concurrent.futures
 import re
 import socket
@@ -480,11 +481,11 @@ def problems(name, data):
         for h in data.get("health") or []:
             if h["kind"] == "temperature" and h.get("value") is not None:
                 if h.get("fault") or (h.get("limit") and h["value"] >= h["limit"]):
-                    out.append(("error", "%s: %s over temperature (%s °C, limit %s °C)" % (
-                        name, h["sensor"], h["value"], h.get("limit"))))
+                    out.append(("error", "%s: %s over temperature (%s, limit %s)" % (
+                        name, h["sensor"], units.temp(h["value"]), units.temp(h.get("limit")))))
                 elif h.get("limit") and h["value"] >= h["limit"] - TEMP_MARGIN:
-                    out.append(("warning", "%s: %s at %s °C, near its limit (%s °C)" % (
-                        name, h["sensor"], h["value"], h["limit"])))
+                    out.append(("warning", "%s: %s at %s, near its limit (%s)" % (
+                        name, h["sensor"], units.temp(h["value"]), units.temp(h["limit"]))))
             elif h["kind"] == "fan" and h.get("fault"):
                 out.append(("error", "%s: %s failed" % (name, h["sensor"])))
         for b in data.get("beltpacks") or []:

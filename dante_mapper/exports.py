@@ -12,6 +12,7 @@ Each is a table: (headers, rows). The tables are written as CSV (one table) or a
 workbook (.xlsx, one sheet per table, written here without any extra package).
 """
 
+from . import units
 import csv
 import io
 import time
@@ -115,9 +116,10 @@ def switch_ports(model):
             cable = p.get("cable") or {}
             # The cable test: a length range for a good pair, else the distance to a fault.
             cable_text = (
-                "%s, %s–%s m" % (cable.get("status"), cable.get("min_m"), cable.get("max_m"))
+                "%s, %s" % (cable.get("status"), units.length_range(
+                    cable["min_m"], cable.get("max_m") or cable["min_m"]))
                 if cable.get("min_m") is not None
-                else "%s at %s m" % (cable.get("status"), cable.get("fault_m"))
+                else "%s at %s" % (cable.get("status"), units.length(cable["fault_m"]))
                 if cable.get("fault_m") is not None
                 else cable.get("status") or "")
             poe = (p.get("poe") or {}).get("status") or ""

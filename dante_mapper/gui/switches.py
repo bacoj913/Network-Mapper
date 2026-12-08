@@ -14,6 +14,7 @@ device (its settings) in the sections device_sections() gives it.
 
 Read-only, like the rest of the app: it shows what each device reported."""
 
+from .. import units
 import re
 
 from PySide6.QtCore import (QEvent, QObject, QPoint, QRectF, QSize, QSortFilterProxyModel, Qt,
@@ -1889,8 +1890,9 @@ class SwitchesPage(QWidget):
             kind = reading["kind"]
             unit = reading.get("unit") or ""
             value = reading["value"]
-            text = reading.get("text") or ("%d %s" % (value, unit) if kind == "fan"
-                                           else "%g %s" % (value, unit)).strip()
+            text = reading.get("text") or (
+                units.temp(value) if kind == "temperature" and unit == "°C" else
+                ("%d %s" % (value, unit) if kind == "fan" else "%g %s" % (value, unit)).strip())
             state, severity = "OK", None
             if not reading.get("ok", True):
                 state, severity = "Fault", "error"
@@ -1906,7 +1908,7 @@ class SwitchesPage(QWidget):
             if severity:
                 for item in (values[2], values[3]):
                     item.setForeground(QColor(theme.STATUS[severity]))
-                limit = {"Hot": "Over %d °C" % topology.HOT_C,
+                limit = {"Hot": "Over %s" % units.temp(topology.HOT_C),
                          "Weak light": "Under %g dBm" % topology.WEAK_RX_DBM}.get(state)
                 if limit:
                     values[3].setToolTip(limit)
@@ -2385,10 +2387,10 @@ def device_sections(d, model=None, editor=None, changed=()):
             section("Health", "Temperatures and fans, as the station reports them",
                     ["Sensor", "Reading", "Limit", "State"],
                     [[h["sensor"],
-                      ("%s °C" % h["value"] if h["kind"] == "temperature" else
+                      (units.temp(h["value"]) if h["kind"] == "temperature" else
                        "%s RPM%s" % (h["value"], " (%s%%)" % h["percent"]
                                      if h.get("percent") is not None else "")),
-                      "%s °C" % h["limit"] if h.get("limit") else "",
+                      units.temp(h["limit"]) if h.get("limit") else "",
                       ("Fault", "bad") if h.get("fault") else
                       ("Near limit", "warn") if h["kind"] == "temperature" and
                       h.get("limit") and h.get("value") is not None and
@@ -2492,7 +2494,7 @@ def device_sections(d, model=None, editor=None, changed=()):
                     ("Power Supplies", on(info.get("psu"), ("PSU 1", "PSU 2"))),
                     ("PoE", on(info.get("poe"), ("PoE 1", "PoE 2"))),
                     ("Temperature", "" if temp is None else
-                     ("%g °C" % temp, "warn" if temp >= glensound.HOT else None)),
+                     (units.temp(temp), "warn" if temp >= glensound.HOT else None)),
                     ("AES3 Locked", ", ".join(info.get("aes3_locked") or [])
                      if "aes3_locked" in info else ""),
                     ("Digital Inputs", ", ".join(info.get("digital") or [])
@@ -2717,7 +2719,7 @@ def device_sections(d, model=None, editor=None, changed=()):
             ("Near maximum", "warn") if health.get("moderate") else "OK"
         rows = []
         if health.get("psu_temp") is not None:
-            rows.append(["Power Supply", "%g °C" % health["psu_temp"],
+            rows.append(["Power Supply", units.temp(health["psu_temp"]),
                          ("Thermal limiter on", "warn") if health.get("psu_limiter") else hot])
         outputs = health.get("outputs") or []
         for n, temp in enumerate(health.get("temps") or [], 1):
@@ -2726,7 +2728,7 @@ def device_sections(d, model=None, editor=None, changed=()):
                 ("Protection", "bad") if o.get("protection") else \
                 ("Thermal limiter on", "warn") if o.get("thermal") else \
                 ("Load alarm", "warn") if o.get("load_alarm") else hot
-            rows.append(["Out %d" % n, "%g °C" % temp, state])
+            rows.append(["Out %d" % n, units.temp(temp), state])
         rows.append(["Fan", "", (unica_.FANS[health["fan"]].capitalize(), "bad")
                      if health.get("fan") in unica_.FANS else "OK"])
         mains = unica_.MAINS.get(health.get("mains"))
@@ -2812,7 +2814,7 @@ def _lacoustics_sections(r, section):
         health.append(["Device State", state.capitalize() + (
             " (%s)" % r["error"] if failed else ""), ("Fault", "bad") if bad_state else "OK"])
     if r.get("temperature") is not None:
-        health.append(["Temperature", "%s °C" % r["temperature"], "OK"])
+        health.append(["Temperature", units.temp(r["temperature"]), "OK"])
     if r.get("humidity") is not None:
         health.append(["Humidity", "%s %%" % r["humidity"], "OK"])
     if r.get("fuse_protect"):

@@ -40,7 +40,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QButtonGroup, QC
 from .. import (__version__, bugreport, colorcode, comms, company, engine, eventlog, exports,
                 intercomedit,
                 layout as L, logins, netif, nettools, offline, pinger, profilelock, report, roles,
-                resolve, routes, topology, wan)
+                resolve, routes, topology, units, wan)
 from . import (bridgewindow, clockpage, connections, errorswindow, gcguard, icons, logpage,
                mapview, keydialog, offlinedialogs, resolvewindow, routing, settingsdialog, sidebar,
                switches, theme, tablefit, toolswindow)
@@ -5074,7 +5074,7 @@ class MainWindow(QMainWindow):
         self.prefs.update(values)
         p = self.prefs
         for key in ("startup", "start_default", "auto_rescan", "card_width", "text_size",
-                    "blink", "tooltip_delay",
+                    "units", "blink", "tooltip_delay",
                     "track_offline", "keep_log", "log_limit", "show_notes", "beta",
                     "beta_routing", "beta_device", "beta_intercom",
                     "beta_bridge", "confirm_changes", "round_corners", "vlan_labels",
@@ -5089,6 +5089,9 @@ class MainWindow(QMainWindow):
         font.setPointSizeF(MainWindow._base_font_size * settingsdialog.text_scale(
             p["text_size"]))
         app.setFont(font)
+        units.set_system(p["units"])
+        if not initial and old.get("units") != p["units"] and self.model:
+            self._redraw()  # (temperatures and cable lengths in the new units)
         CalmStyle.wake_ms = settingsdialog.tooltip_ms(p["tooltip_delay"])
         Blinker.shared().set_enabled(bool(p["blink"]))
         eventlog.LIMIT = int(p["log_limit"])

@@ -8,6 +8,7 @@ Values come from a reading: {"meters": unica.parse_meters, "outputs": [{"index",
 "standby_gpi", "health": unica.parse_slows}. Each change is emitted as changed(label, value):
 "Output 2 Gain" -> "-3 dB", "Output 2 Mute" -> "On", "Output 2 Delay" -> "4 ms"."""
 
+from .. import units
 import math
 
 from PySide6.QtWidgets import QHBoxLayout, QWidget
@@ -113,7 +114,7 @@ class PowersoftPage(LAcousticsPage):
         mains = unica.MAINS.get(health.get("mains"))
         load = (reading.get("meters") or {}).get("dsp_load")
         gpi = reading.get("standby_gpi")
-        return {"Temperature": "%g °C" % max(temps) if temps else "",
+        return {"Temperature": units.temp(max(temps)) if temps else "",
                 "Mains": mains[1].capitalize() if mains else "OK" if health else "",
                 "Fan": (unica.FANS[health["fan"]].capitalize() if health.get("fan") in unica.FANS
                         else "OK") if health else "",

@@ -4,6 +4,7 @@ A device or switch with a problem: its worst problem ("error" or "warning"), in 
 whose health is read and fine: "ok", with its main reading (temperature, battery). Anything
 else (nothing read about its health): None, drawn plain."""
 
+from . import units
 import re
 
 ORDER = {"error": 0, "warning": 1}
@@ -42,7 +43,7 @@ def device(d, issues):
     if la.get("temperature") is not None:
         temps.append(la["temperature"])
     if temps:
-        return "ok", "%g °C" % max(temps)
+        return "ok", units.temp(max(temps))
     channels = (d.get("wireless") or {}).get("channels") or []
     batteries = [c.get("battery_percent") for c in channels if c.get("battery_percent")]
     if batteries:
@@ -61,7 +62,7 @@ def switch(sw, issues):
     temps = [s["value"] for s in health.get("sensors") or []
              if s.get("kind") == "temperature" and isinstance(s.get("value"), (int, float))]
     if temps:
-        return "ok", "%g °C" % max(temps)
+        return "ok", units.temp(max(temps))
     if health:
         return "ok", "OK"
     return None, ""

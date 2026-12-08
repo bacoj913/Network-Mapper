@@ -16,6 +16,7 @@ matching each device to the switch port it is behind, the links between switches
 flows, and the issues.
 """
 
+from . import units
 import concurrent.futures
 import copy
 import ipaddress
@@ -987,7 +988,8 @@ def _check_health(sw, issues):
         elif not s.get("ok", True):
             _issue(issues, "warning", "%s: the sensor reports a fault" % what, switch=sw["id"])
         elif s["kind"] == "temperature" and s["value"] > HOT_C:
-            _issue(issues, "warning", "%s is at %g °C" % (what, s["value"]), switch=sw["id"])
+            _issue(issues, "warning", "%s is at %s" % (what, units.temp(s["value"])),
+                   switch=sw["id"])
         elif s["kind"] == "fan" and s["value"] == 0:
             _issue(issues, "warning", "%s has stopped" % what, switch=sw["id"])
         elif s["kind"] == "optic_rx" and s["value"] < WEAK_RX_DBM:
@@ -2664,14 +2666,16 @@ def cable_text(cable):
         return ""
     status = cable.get("status")
     if cable.get("source") == "gptp":  # from the link delay: approximate only
-        return "≈ %d m" % cable["min_m"]
+        return "≈ " + units.length(cable["min_m"])
     if status in ("open", "short"):
-        return "%s at %d m" % (status, cable["fault_m"]) if cable.get("fault_m") else status
+        if cable.get("fault_m"):
+            return "%s at %s" % (status, units.length(cable["fault_m"]))
+        return status
     low, high = cable.get("min_m"), cable.get("max_m")
     if low and high and low != high:
-        return "%d-%d m" % (low, high)
+        return units.length_range(low, high)
     if low or high:
-        return "%d m" % (low or high)
+        return units.length(low or high)
     return {"failed": "test failed", "unknown": "unknown"}.get(status, status or "")
 
 
@@ -3416,10 +3420,11 @@ def _check_switch_config(switches, links, uplinks, devices, issues):
             cable = port.get("cable") or {}
             if cable.get("status") in ("open", "short") and (port.get("up") or
                                                              port.get("link_to")):
+                where = "%s along" % units.length(cable["fault_m"]) \
+                    if cable.get("fault_m") else "in the cable"
                 _issue(issues, "warning", "%s %s: cable test found %s %s" % (
                     sw["name"], port.get("name"), "an open" if cable["status"] == "open"
-                    else "a short", "%d m along" % cable["fault_m"] if cable.get("fault_m")
-                    else "in the cable"), switch=sw["id"])
+                    else "a short", where), switch=sw["id"])
             # (Not from gPTP's link delay, which gives only an approximate length, ±8 m.)
             if (cable.get("max_m") or 0) > 90 and cable.get("source") != "gptp":
                 _issue(issues, "warning", "%s %s: cable about %s long (Ethernet's limit is "

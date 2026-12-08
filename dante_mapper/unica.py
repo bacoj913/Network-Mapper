@@ -19,6 +19,7 @@ a socket.io WebSocket at wss://AMP:4843/socket.io (logged in as the API is), whe
         protection_unrecoverable | generic_load_alarm
 """
 
+from . import units
 import base64
 import http.client
 import json
@@ -483,9 +484,9 @@ def problems(name, health):
         return out
     hot = max([t for t in health.get("temps") or []] + [health.get("psu_temp") or 0])
     if health.get("high"):
-        out.append(("error", "%s: over temperature, in protection (%g °C)" % (name, hot)))
+        out.append(("error", "%s: over temperature, in protection (%s)" % (name, units.temp(hot))))
     elif health.get("moderate"):
-        out.append(("warning", "%s: near its maximum temperature (%g °C)" % (name, hot)))
+        out.append(("warning", "%s: near its maximum temperature (%s)" % (name, units.temp(hot))))
     if health.get("psu_limiter"):
         out.append(("warning", "%s: power supply thermal limiter on" % name))
     if health.get("fan"):

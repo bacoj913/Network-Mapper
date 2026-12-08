@@ -42,6 +42,7 @@ PAGES = ("General", "Appearance", "Workspace", "Map", "PA View", "Scan", "Switch
 # Every setting that is not a scan option, with its default.
 PREFS = {
     "startup": "scan", "start_default": False, "auto_rescan": 0, "text_size": "default",
+    "units": "metric",
     "blink": True,
     "tooltip_delay": "normal", "link_labels": False, "audio_only": False, "show_internet": False,
     "round_corners": True, "port_tags": True,
@@ -66,6 +67,7 @@ AUTO_RESCAN = ((0, "Never"), (30, "Every 30 seconds"), (60, "Every minute"),
                (300, "Every 5 minutes"), (900, "Every 15 minutes"))
 TEXT_SIZES = (("small", "Small", 0.9), ("default", "Standard", 1.0), ("large", "Large", 1.15),
               ("larger", "Larger", 1.3))
+UNITS = (("metric", "Metric (°C, m)"), ("imperial", "Imperial (°F, ft)"))
 TOOLTIP_DELAYS = (("quick", "Short (0.5 s)", 500), ("normal", "Normal (1.5 s)", 1500),
                   ("off", "Never", -1))
 NETWORKS = (("primary", "Primary"), ("secondary", "Secondary"), ("both", "Both"))
@@ -669,6 +671,9 @@ class SettingsDialog(QDialog):
         form.addRow("", self.colorblind)
         self.text_size = _combo(TEXT_SIZES, self.prefs["text_size"])
         form.addRow("Text Size", self.text_size)
+        self.units = _combo(UNITS, self.prefs["units"])
+        self.units.setToolTip("Temperatures and cable lengths")
+        form.addRow("Units", self.units)
         self.blink = QCheckBox("Flash error and warning lights")
         self.blink.setChecked(bool(self.prefs["blink"]))
         form.addRow("Lights", self.blink)
@@ -960,6 +965,7 @@ class SettingsDialog(QDialog):
             for box in ("dark", "vibrant", "colorblind", "blink"):
                 getattr(self, box).setChecked(d[box])
             set_combo(self.text_size, d["text_size"])
+            set_combo(self.units, d["units"])
             set_combo(self.tooltip_delay, d["tooltip_delay"])
         elif page == "Map":
             self.link_labels.setChecked(d["link_labels"])
@@ -1030,6 +1036,7 @@ class SettingsDialog(QDialog):
             "start_default": self.start_default.isChecked(),
             "auto_rescan": self.auto_rescan.currentData(),
             "text_size": self.text_size.currentData(), "blink": self.blink.isChecked(),
+            "units": self.units.currentData(),
             "tooltip_delay": self.tooltip_delay.currentData(),
             "link_labels": self.link_labels.isChecked(),
             "audio_only": self.audio_only.isChecked(),

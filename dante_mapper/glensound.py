@@ -16,6 +16,7 @@ shared mode: it then multicasts its reports and status to 239.254.50.123:6111 (t
 controller itself when that controller has exclusive access). The app always asks for shared
 access, so the Glensound Controller app keeps working at the same time."""
 
+from . import units
 import os
 import select
 import socket
@@ -653,7 +654,7 @@ def problems(name, data):
     if data.get("locked") is False:
         out.append(("warning", "%s: clock not locked" % name))
     if isinstance(data.get("temperature"), (int, float)) and data["temperature"] >= HOT:
-        out.append(("warning", "%s: temperature %g °C" % (name, data["temperature"])))
+        out.append(("warning", "%s: temperature %s" % (name, units.temp(data["temperature"]))))
     return out
 
 

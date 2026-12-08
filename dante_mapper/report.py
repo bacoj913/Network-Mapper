@@ -11,6 +11,7 @@ package is needed):
     VLANs           every VLAN on every switch
 """
 
+from . import units
 import time
 from html import escape
 
@@ -100,7 +101,7 @@ def _switch_rows(model):
         rows.append([sw["name"], maker_model, info.get("firmware") or "", sw.get("ip") or "",
                      info.get("uptime") or "",
                      "%d%%" % health["cpu"] if health.get("cpu") is not None else "",
-                     "%g °C" % max(temps) if temps else "",
+                     units.temp(max(temps)) if temps else "",
                      ("%d, %d weak" % (len(optics), len(weak)) if weak else str(len(optics)))
                      if optics else ""])
         if weak or any(t > 70 for t in temps):
