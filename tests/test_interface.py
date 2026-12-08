@@ -2,6 +2,7 @@
 a card are under the switch that card is connected to; a device on another subnet is named
 as such."""
 
+import json
 import os
 import sys
 import unittest
@@ -158,6 +159,38 @@ class WiFiTest(unittest.TestCase):
         cards = netif.parse_powershell(text)
         self.assertEqual([(c.ip, c.wifi) for c in cards],
                          [("10.0.0.5", True), ("192.168.0.130", False)])
+
+    def test_windows_down_and_virtual(self):
+        """Disconnected adapters are left out (Windows still lists a 169.254 address for them);
+        loopback and Wi-Fi Direct adapters are marked virtual by their description."""
+        from unittest import mock
+        text = json.dumps({
+            "a": [{"ifIndex": 4, "InterfaceGuid": "{G4}", "MacAddress": "02-00-00-00-00-04",
+                   "Name": "Ethernet", "Status": "Up",
+                   "InterfaceDescription": "Example Gigabit Network Adapter"},
+                  {"ifIndex": 5, "InterfaceGuid": "{G5}", "MacAddress": "02-00-00-00-00-05",
+                   "Name": "Ethernet 3", "Status": "Up",
+                   "InterfaceDescription": "Npcap Loopback Adapter"},
+                  {"ifIndex": 6, "InterfaceGuid": "{G6}", "MacAddress": "02-00-00-00-00-06",
+                   "Name": "Local Area Connection* 9", "Status": "Disconnected",
+                   "InterfaceDescription": "Microsoft Wi-Fi Direct Virtual Adapter"},
+                  {"ifIndex": 8, "InterfaceGuid": "{G8}", "MacAddress": "02-00-00-00-00-08",
+                   "Name": "Ethernet 4", "Status": "Up",
+                   "InterfaceDescription": "Example USB Ethernet"}],
+            "i": [{"InterfaceIndex": 4, "IPAddress": "169.254.10.20", "PrefixLength": 16,
+                   "AddressState": 4},
+                  {"InterfaceIndex": 5, "IPAddress": "169.254.10.21", "PrefixLength": 16,
+                   "AddressState": "Preferred"},
+                  {"InterfaceIndex": 6, "IPAddress": "169.254.10.22", "PrefixLength": 16,
+                   "AddressState": 4},
+                  {"InterfaceIndex": 8, "IPAddress": "169.254.10.23", "PrefixLength": 16,
+                   "AddressState": 1}]})
+        with mock.patch.object(netif, "_cards", return_value=netif.parse_powershell(text)), \
+                mock.patch.object(netif, "wifi_names", return_value=set()):
+            cards = netif._interfaces()
+        self.assertEqual([(c.ip, c.virtual) for c in cards],
+                         [("169.254.10.20", False), ("169.254.10.21", True)])
+        self.assertTrue(netif.card_label(cards[1]).endswith("(virtual)"))
 
     def test_pick_wired(self):
         """Wi-Fi, and virtual cards (macOS's Thunderbolt Bridge with its own 169.254 address),

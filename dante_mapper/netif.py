@@ -34,6 +34,7 @@ class Interface:
         self.mac = mac
         self.wifi = wifi  # a Wi-Fi card (see wifi_names)
         self.virtual = False  # a bridge, tunnel or VM card: not a wired network card
+        self.description = ""  # Windows: the adapter's description ("Npcap Loopback Adapter")
 
     @property
     def network(self):
@@ -152,10 +153,17 @@ def parse_windows(getmac_csv, ipconfig_text):
 POWERSHELL = (
     "ConvertTo-Json -Compress -Depth 3 @{"
     "a=@(Get-NetAdapter | Select-Object ifIndex,InterfaceGuid,MacAddress,Name,"
-    "PhysicalMediaType);"
+    "PhysicalMediaType,Status,InterfaceDescription);"
     "i=@(Get-NetIPAddress -AddressFamily IPv4 | "
-    "Select-Object InterfaceIndex,IPAddress,PrefixLength)}"
+    "Select-Object InterfaceIndex,IPAddress,PrefixLength,AddressState)}"
 )
+
+# Windows adapters that are not a cable to a network, by their description.
+VIRTUAL_WINDOWS = re.compile(r"loopback|virtual|hyper-v|vpn|tap-|wintun|wireguard|vmware|"
+                             r"virtualbox|teredo|bluetooth|wan miniport", re.I)
+# Get-NetIPAddress's AddressState: Invalid (0), Tentative (1) and Duplicate (2) are not
+# usable. (Windows PowerShell writes the number, PowerShell 7 the name.)
+UNUSABLE_STATES = {0, 1, 2, "Invalid", "Tentative", "Duplicate"}
 
 
 def parse_powershell(text):
@@ -176,6 +184,9 @@ def parse_powershell(text):
         ip = entry.get("IPAddress")
         if not adapter or not ip:
             continue  # loopback and tunnels have no adapter
+        status = adapter.get("Status")
+        if status not in (None, "", "Up") or entry.get("AddressState") in UNUSABLE_STATES:
+            continue  # disconnected or disabled: Windows still lists a 169.254 address for it
         prefix = int(entry.get("PrefixLength") or 24)
         mask = str(ipaddress.IPv4Network("0.0.0.0/%d" % prefix).netmask)
         mac = (adapter.get("MacAddress") or "").replace("-", ":").lower() or None
@@ -183,7 +194,9 @@ def parse_powershell(text):
         name = "\\Device\\NPF_" + guid if guid else adapter.get("Name")
         wifi = "802.11" in str(adapter.get("PhysicalMediaType") or "") or \
             _wifi_name(adapter.get("Name"))
-        found.append(Interface(name, ip, mask, mac, wifi))
+        card = Interface(name, ip, mask, mac, wifi)
+        card.description = adapter.get("InterfaceDescription") or ""
+        found.append(card)
     return found
 
 
@@ -304,7 +317,8 @@ def _interfaces():
     for i in found:
         i.wifi = i.wifi or i.name in names
         i.virtual = bool(VIRTUAL.match(i.name or "")) or "Thunderbolt Bridge" in (
-            _mac_ports or {}).get(i.name, "")
+            _mac_ports or {}).get(i.name, "") or bool(
+            VIRTUAL_WINDOWS.search(getattr(i, "description", "") or ""))
     return found
 
 
