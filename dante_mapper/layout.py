@@ -587,7 +587,12 @@ def build(model, show_other=True, aspect=TARGET_ASPECT, moved=None, pa=False, ta
             measure(c, cols)
         branch = any(c.children for c in hub.children)
         hub.child_rows = _rows_of(hub.children, cols[1] if branch else cols[0])
-        widths = [sum(c.tree_w for c in r) + H_GAP * (len(r) - 1) for r in hub.child_rows]
+        hub.row_offsets = []
+        widths = []
+        for r in hub.child_rows:
+            offsets, width = _pack(r)
+            hub.row_offsets.append(offsets)
+            widths.append(width)
         lane = LANE if len(hub.child_rows) > 1 else 0
         hub.rows_w = max(widths) if widths else 0
         # Room beside the node for the line out of its side, when it has switches under it.
@@ -598,6 +603,67 @@ def build(model, show_other=True, aspect=TARGET_ASPECT, moved=None, pa=False, ta
         hub.left_w = sum(c.tree_w + ACROSS_GAP for c in hub.left)
         hub.tree_w = hub.left_w + hub.main_w + sum(c.tree_w + ACROSS_GAP for c in hub.right)
         hub.tree_h = max([hub.tree_h] + [c.tree_h for c in hub.left + hub.right])
+        hub.outline = _outline(hub)
+
+    def _outline(hub):
+        """The space a hub's subtree takes, as rectangles (x, y, w, h) from its left edge and
+        top: its node's band (the node, and the line out of its side), everything under its
+        node, and the amp racks beside it. A small neighbor can then sit beside the node,
+        over the empty space next to it, instead of beside the whole subtree under it."""
+        many = len(hub.child_rows) > 1
+        lane = LANE if many else 0
+        x0 = hub.left_w
+        rows_x = x0 + lane + (hub.main_w - lane - hub.rows_w) / 2
+        if hub.children:
+            node_x = rows_x + hub.rows_w / 2 - NODE_W / 2
+            node_x = min(max(node_x, x0 + (LANE if many else SIDE)),
+                         x0 + hub.main_w - NODE_W - SIDE)
+        else:
+            node_x = x0 + (hub.main_w - NODE_W) / 2
+        h = node_h(hub)
+        side = SIDE if hub.children else 0
+        # (Several rows: the line out of its left side runs to the lane at the subtree's left
+        # edge, so the band reaches that far.)
+        band_x = x0 if many else node_x - side
+        rects = [(band_x, 0, node_x + NODE_W + side - band_x, h)]
+        if hub.children:
+            rects.append((x0, h, hub.main_w, hub.tree_h - h))
+        x = 0
+        for child in hub.left:
+            rects.append((x, 0, child.tree_w, child.tree_h))
+            x += child.tree_w + ACROSS_GAP
+        x = x0 + hub.main_w + ACROSS_GAP
+        for child in hub.right:
+            rects.append((x, 0, child.tree_w, child.tree_h))
+            x += child.tree_w + ACROSS_GAP
+        return rects
+
+    def _pack(row):
+        """Each subtree's left edge in a row of them, left to right, as close as their
+        outlines allow (H_GAP apart where they are side by side), and the row's width."""
+        placed, offsets = [], []
+        for child in row:
+            at = None
+            for ox, oy, ow, oh in placed:
+                for x, y, w, h in child.outline:
+                    if y < oy + oh and oy < y + h:  # (side by side: keep them apart)
+                        need = ox + ow + H_GAP - x
+                        at = need if at is None else max(at, need)
+            at = 0.0 if at is None else at
+            if offsets:  # (never to the left of the one before it: the order is kept)
+                before = row[len(offsets) - 1]
+                at = max(at, offsets[-1] + _node_left(before) + NODE_W + H_GAP -
+                         _node_left(child))
+            offsets.append(at)
+            placed += [(at + x, y, w, h) for x, y, w, h in child.outline]
+        left = min(x for x, _, _, _ in placed)
+        right = max(x + w for x, _, w, _ in placed)
+        return [o - left for o in offsets], right - left
+
+    def _node_left(hub):
+        """Where a hub's node is, from its subtree's left edge."""
+        x, _, w, _ = hub.outline[0]
+        return x + w - NODE_W - (SIDE if hub.children else 0)
 
     def place(hub, x0, y, out):
         """Place `hub`'s subtree with its left edge at x0 and top at y, adding its node,
@@ -680,10 +746,9 @@ def build(model, show_other=True, aspect=TARGET_ASPECT, moved=None, pa=False, ta
         rails = []
         for row in hub.child_rows:
             rail_y = top + V_GAP / 2
-            x = rows_x
             drops = []
-            for child in row:
-                place(child, x, top + V_GAP, out)
+            for child, offset in zip(row, hub.row_offsets[hub.child_rows.index(row)]):
+                place(child, rows_x + offset, top + V_GAP, out)
                 drop = child.rect.x + DROP_X
                 drops.append(drop)
                 out.lines.append({"kind": "link",
@@ -701,7 +766,6 @@ def build(model, show_other=True, aspect=TARGET_ASPECT, moved=None, pa=False, ta
                     out.labels.append({"text": text, "x": drop + 7, "y": child.rect.y - 9,
                                        "max_width": child.tree_x + child.tree_w - drop - 13,
                                        "kind": "link", "child": child.id, "link": child.link})
-                x += child.tree_w + H_GAP
             rails.append((rail_y, drops))
             top += V_GAP + max(c.tree_h for c in row)
         # The trunk: out of the side of the header and down to the last rail (several rows:
