@@ -181,3 +181,34 @@ class ControlsTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+@unittest.skipUnless(importlib.util.find_spec("PySide6"), "needs PySide6")
+class VoltsScaleTest(unittest.TestCase):
+    """Config → Controls in volts: the output scale holds the voltage at clip from the
+    strongest signal, not one from a near-silent output that changes with each reading."""
+
+    @classmethod
+    def setUpClass(cls):
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PySide6.QtWidgets import QApplication
+        cls.app = QApplication.instance() or QApplication([])
+
+    def test_steady_scale(self):
+        from dante_mapper.gui.powersoftview import PowersoftPage
+        outputs = [{"index": 1, "name": "", "gain": 0.0, "mute": False, "invert": False,
+                    "delay": 0}]
+
+        def reading(volts, headroom):
+            return {"outputs": outputs, "meters": unica.parse_meters({"output_process": [
+                {"meter_v_post_peak": volts, "meter_headroom": headroom}]})}
+        page = PowersoftPage(reading(0.004, 21000.0), editable=False)
+        page._unit(1)
+        self.assertNotIn(0, page.clip_volts)  # (near silent: not used)
+        page.refresh(reading(10.0, 9.0))
+        self.assertAlmostEqual(page.clip_volts[0][1], 90.0)
+        page.refresh(reading(0.005, 30000.0))
+        page.refresh(reading(2.0, 46.0))  # (weaker than the one held)
+        self.assertAlmostEqual(page.clip_volts[0][1], 90.0)
+        page.deleteLater()
+        PowersoftPage.unit_volts = False

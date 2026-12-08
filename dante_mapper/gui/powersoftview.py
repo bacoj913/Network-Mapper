@@ -15,6 +15,9 @@ from .lacousticsview import LAcousticsPage
 from .widgets import Segmented
 
 
+CLIP_FROM_VOLTS = 1.0  # the least output voltage the voltage at clip is worked out from
+
+
 def volts_text(volts):
     """A voltage for a scale mark or readout: 0.05, 2.2, 35."""
     return "%.2f" % volts if volts < 1 else "%.1f" % volts if volts < 10 else \
@@ -31,7 +34,7 @@ class PowersoftPage(LAcousticsPage):
 
     def __init__(self, reading, editable=True):
         self.volts = PowersoftPage.unit_volts  # (the scales in dB, or volts: dB | V)
-        self.clip_volts = {}  # {output index: V at clip, the latest known}
+        self.clip_volts = {}  # {output index: (peak V, V at clip) from its strongest signal}
         super().__init__(reading, editable)
 
     def _in_header(self):
@@ -80,9 +83,13 @@ class PowersoftPage(LAcousticsPage):
                 (lambda db: volts_text(full * 10 ** (db / 20.0))) if self.volts else str)
         for n, (scale, readout) in enumerate(zip(self.scales["outputs"], self.readouts)):
             state = states[n] if n < len(states) else {}
-            if state.get("clip_volts"):
-                self.clip_volts[n] = state["clip_volts"]
-            top = self.clip_volts.get(n)
+            # (The voltage at clip is worked out from the signal: from a near-silent output it
+            # changes with each reading, so the scale holds the one from the strongest signal.)
+            v = state.get("volts") or 0.0
+            if state.get("clip_volts") and v >= CLIP_FROM_VOLTS and \
+                    v > self.clip_volts.get(n, (0.0, None))[0]:
+                self.clip_volts[n] = (v, state["clip_volts"])
+            top = self.clip_volts.get(n, (0.0, None))[1]
             scale.set_text((lambda db, top=top: volts_text(top * 10 ** (db / 20.0)))
                            if self.volts and top else str)
             readout.setVisible(self.volts)
