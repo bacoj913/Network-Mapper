@@ -61,6 +61,7 @@ files = [
     "dante_mapper/gui/lacousticsview.py",
     "dante_mapper/gui/logpage.py",
     "dante_mapper/gui/mapview.py",
+    "dante_mapper/gui/monitoring.py",
     "dante_mapper/gui/offlinedialogs.py",
     "dante_mapper/gui/portdetails.py",
     "dante_mapper/gui/powersoftview.py",
