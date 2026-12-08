@@ -35,12 +35,21 @@ class Meter(QWidget):
     def __init__(self, height=150):
         super().__init__()
         self.level = None
+        self.heat = None  # (dB under clip that sets the color, when the height is another unit)
+        self.marks = SCALE  # (the dB levels marked on it)
         self.setFixedSize(12, height)
 
-    def set_level(self, db):
-        if db != self.level:
-            self.level = db
+    def set_level(self, db, heat=None):
+        """The level shown; `heat`: dB under clip that sets its color instead (a meter in
+        volts: its height is the voltage, its color how close the output is to clip)."""
+        if (db, heat) != (self.level, self.heat):
+            self.level, self.heat = db, heat
             self.update()
+
+    def set_marks(self, marks):
+        """The dB levels marked on the meter (None: the dB scale's)."""
+        self.marks = marks or SCALE
+        self.update()
 
     def paintEvent(self, _):
         # As a progress bar is drawn (the design language): its well in base with a 1 px
@@ -55,7 +64,11 @@ class Meter(QWidget):
         p.fillPath(path, c["base"])
         p.save()
         p.setClipPath(path)
-        if self.level is not None:
+        if self.level is not None and self.heat is not None:  # (one color, from the heat)
+            key = "error" if self.heat > HOT else "warning" if self.heat > LINEUP else "ok"
+            top = _y(self.level, h)
+            p.fillRect(QRectF(2, top, self.width() - 4, _y(FLOOR, h) - top), c[key])
+        elif self.level is not None:
             top = _y(self.level, h)
             for low, high, key in ((FLOOR, LINEUP, "ok"), (LINEUP, HOT, "warning"),
                                    (HOT, 0.0, "error")):
@@ -65,7 +78,7 @@ class Meter(QWidget):
                 p.fillRect(QRectF(2, max(top, y1), self.width() - 4, y2 - max(top, y1)),
                            c[key])
         p.setPen(QPen(c["border"], 1))
-        for db in SCALE:  # (over the level, so that they show with signal too)
+        for db in self.marks:  # (over the level, so that they show with signal too)
             y = round(_y(db, h)) + 0.5
             if INSET < y < h - INSET:
                 p.drawLine(QPointF(1, y), QPointF(self.width() - 1, y))
@@ -83,10 +96,16 @@ class Scale(QWidget):
         self.setFixedHeight(height)
         self.setMinimumWidth(26)
         self.text = str  # (each mark's text from its dB: set_text for another unit)
+        self.marks = None  # [(dB, text)] in place of the dB scale's marks (set_marks)
 
     def set_text(self, text):
         """Each mark's text from its dB level (volts, for one)."""
         self.text = text
+        self.update()
+
+    def set_marks(self, marks):
+        """Marks of another unit at their own levels, [(dB, text)] (None: the dB scale)."""
+        self.marks = marks
         self.update()
 
     def paintEvent(self, _):
@@ -96,10 +115,10 @@ class Scale(QWidget):
         font = p.font()  # (the app's font, a size smaller: the text size setting scales it)
         font.setPointSizeF(max(7.0, font.pointSizeF() * 0.8))
         p.setFont(font)
-        for db in SCALE:
+        for db, text in self.marks or [(db, self.text(db)) for db in SCALE]:
             y = _y(db, self.height())
             p.drawText(QRectF(0, y - 6, self.width() - 4, 12), Qt.AlignRight | Qt.AlignVCenter,
-                       self.text(db))
+                       text)
 
 
 def choice_box(options, value, width=None):

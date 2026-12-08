@@ -185,8 +185,8 @@ if __name__ == "__main__":
 
 @unittest.skipUnless(importlib.util.find_spec("PySide6"), "needs PySide6")
 class VoltsScaleTest(unittest.TestCase):
-    """Config → Controls in volts: the output scale holds the voltage at clip from the
-    strongest signal, not one from a near-silent output that changes with each reading."""
+    """Config → Controls in volts: the output scale is fixed (the same marks whatever the
+    signal); the meter's height is the voltage, its color how close the output is to clip."""
 
     @classmethod
     def setUpClass(cls):
@@ -194,21 +194,27 @@ class VoltsScaleTest(unittest.TestCase):
         from PySide6.QtWidgets import QApplication
         cls.app = QApplication.instance() or QApplication([])
 
-    def test_steady_scale(self):
-        from dante_mapper.gui.powersoftview import PowersoftPage
+    def test_fixed_scale(self):
+        from dante_mapper.gui import powersoftview as P
         outputs = [{"index": 1, "name": "", "gain": 0.0, "mute": False, "invert": False,
                     "delay": 0}]
 
         def reading(volts, headroom):
             return {"outputs": outputs, "meters": unica.parse_meters({"output_process": [
                 {"meter_v_post_peak": volts, "meter_headroom": headroom}]})}
-        page = PowersoftPage(reading(0.004, 21000.0), editable=False)
+        page = P.PowersoftPage(reading(0.004, 21000.0), editable=False)
         page._unit(1)
-        self.assertNotIn(0, page.clip_volts)  # (near silent: not used)
-        page.refresh(reading(10.0, 9.0))
-        self.assertAlmostEqual(page.clip_volts[0][1], 90.0)
-        page.refresh(reading(0.005, 30000.0))
-        page.refresh(reading(2.0, 46.0))  # (weaker than the one held)
-        self.assertAlmostEqual(page.clip_volts[0][1], 90.0)
+        scale, meter = page.scales["outputs"][0], page.meters["outputs"][0]
+        marks = list(scale.marks)
+        self.assertEqual([t for _, t in marks], ["200", "100", "50", "20", "10", "3",
+                                                 "1"])
+        for volts, headroom in ((10.0, 9.0), (0.005, 30000.0), (90.0, 1.0)):
+            page.refresh(reading(volts, headroom))
+            self.assertEqual(scale.marks, marks)  # (never moves)
+        self.assertAlmostEqual(meter.level, P.volts_db(90.0))
+        self.assertAlmostEqual(meter.heat, 0.0)  # (at clip: its color is red)
+        page._unit(0)  # back to dB: the dB scale, the level under clip
+        self.assertIsNone(scale.marks)
+        self.assertIsNone(meter.heat)
         page.deleteLater()
-        PowersoftPage.unit_volts = False
+        P.PowersoftPage.unit_volts = False

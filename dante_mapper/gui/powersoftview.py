@@ -8,6 +8,8 @@ Values come from a reading: {"meters": unica.parse_meters, "outputs": [{"index",
 "standby_gpi", "health": unica.parse_slows}. Each change is emitted as changed(label, value):
 "Output 2 Gain" -> "-3 dB", "Output 2 Mute" -> "On", "Output 2 Delay" -> "4 ms"."""
 
+import math
+
 from PySide6.QtWidgets import QHBoxLayout, QWidget
 
 from .. import unica
@@ -15,7 +17,17 @@ from .lacousticsview import LAcousticsPage
 from .widgets import Segmented
 
 
-CLIP_FROM_VOLTS = 1.0  # the least output voltage the voltage at clip is worked out from
+# The output meters in volts: a fixed scale, the same on every amplifier, from TOP_VOLTS at
+# the top; the meter's height is the output's peak voltage, its color how close it is to clip.
+TOP_VOLTS = 200.0
+VOLT_MARKS = (200, 100, 50, 20, 10, 3, 1)
+
+
+def volts_db(volts):
+    """A voltage as a level on the volts scale (dB under TOP_VOLTS); None for none read."""
+    if volts is None:
+        return None
+    return 20 * math.log10(volts / TOP_VOLTS) if volts > 0 else -200.0
 
 
 def volts_text(volts):
@@ -34,7 +46,6 @@ class PowersoftPage(LAcousticsPage):
 
     def __init__(self, reading, editable=True):
         self.volts = PowersoftPage.unit_volts  # (the scales in dB, or volts: dB | V)
-        self.clip_volts = {}  # {output index: (peak V, V at clip) from its strongest signal}
         super().__init__(reading, editable)
 
     def _in_header(self):
@@ -75,26 +86,23 @@ class PowersoftPage(LAcousticsPage):
         self._scales(states)
 
     def _scales(self, states):
-        """The scales and readouts in the unit chosen: dB, or volts (an input's from its
-        dB under full scale; an output's from its voltage at clip, once it has had signal)."""
+        """The scales, meters and readouts in the unit chosen: dB, or volts (an input's from
+        its dB under full scale; an output's a fixed volts scale, its meter the voltage)."""
         full = 0.7746 * 10 ** (unica.INPUT_FULL_DBU / 20)
         if self.scales["inputs"] is not None:
             self.scales["inputs"].set_text(
                 (lambda db: volts_text(full * 10 ** (db / 20.0))) if self.volts else str)
-        for n, (scale, readout) in enumerate(zip(self.scales["outputs"], self.readouts)):
+        marks = [(volts_db(v), "%g" % v) for v in VOLT_MARKS] if self.volts else None
+        levels = (self.reading.get("meters") or {}).get("outputs") or []
+        for n, (scale, meter, readout) in enumerate(zip(
+                self.scales["outputs"], self.meters["outputs"], self.readouts)):
             state = states[n] if n < len(states) else {}
-            # (The voltage at clip is worked out from the signal: from a near-silent output it
-            # changes with each reading, so the scale holds the one from the strongest signal.)
-            v = state.get("volts") or 0.0
-            if state.get("clip_volts") and v >= CLIP_FROM_VOLTS and \
-                    v > self.clip_volts.get(n, (0.0, None))[0]:
-                self.clip_volts[n] = (v, state["clip_volts"])
-            top = self.clip_volts.get(n, (0.0, None))[1]
-            scale.set_text((lambda db, top=top: volts_text(top * 10 ** (db / 20.0)))
-                           if self.volts and top else str)
+            scale.set_marks(marks)
+            meter.set_marks([db for db, _ in marks] if marks else None)
             readout.setVisible(self.volts)
             if self.volts:
                 v, a = state.get("volts"), state.get("amps")
+                meter.set_level(volts_db(v), heat=levels[n] if n < len(levels) else None)
                 readout.setText("%s V · %.1f A" % (volts_text(v or 0.0), a or 0.0)
                                 if v is not None else "—")
 

@@ -192,7 +192,7 @@ def parse_meters(meters):
     """A fast meter's levels (UNICA API, readings "meters"): {"inputs": [dB under full scale,
     the selected source of each input], "outputs": [dB under clip, from its headroom],
     "input_clip": [bool], "output": [{"clip", "limit", "reduction" (dB), "signal"}],
-    "volts", "amps", "clip_volts"}], "input_volts": [peak V], "dsp_load": %}."""
+    "volts", "amps"}], "input_volts": [peak V], "dsp_load": %}."""
     inputs, clips, volts = [], [], []
     for ch in meters.get("source_selection") or []:
         if not isinstance(ch, dict):
@@ -215,10 +215,6 @@ def parse_meters(meters):
         v, a = ch.get("meter_v_post_peak"), ch.get("meter_i_post_peak")
         states.append({"volts": float(v) if isinstance(v, (int, float)) else None,
                        "amps": float(a) if isinstance(a, (int, float)) else None,
-                       # (the voltage at clip: its peak voltage times its headroom)
-                       "clip_volts": float(v) * float(ch["meter_headroom"]) if isinstance(
-                           v, (int, float)) and v > 0 and isinstance(
-                           ch.get("meter_headroom"), (int, float)) else None,
                        "clip": bool(ch.get("signal_clipping")),
                        "limit": reduction is not None and reduction < -0.1,
                        "reduction": round(reduction or 0.0, 1),
