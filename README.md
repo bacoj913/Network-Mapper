@@ -1478,8 +1478,9 @@ to build only).
 
 For a quicker build of one platform, run **Quick Build: Windows**, **Quick Build: macOS Apple
 Silicon**, **Quick Build: macOS Intel** or **Quick Build: Linux** instead. It builds the app
-only (no tests, self-test or installers) and puts it under the run's **Artifacts**: a `.exe`
-on Windows, a `.zip` with the `.app` on macOS, a `.tar.gz` on Linux.
+only (no tests, self-test or installers) and publishes it as a beta (pre-release) on the
+Releases page, `beta-quick-<platform>`, replaced by the next quick build of that platform: a
+`.exe` on Windows, a `.zip` with the `.app` on macOS, a `.tar.gz` on Linux.
 
 **Build** chooses what the run builds:
 

@@ -1,17 +1,19 @@
 # Quick Build (Windows): the app only, no tests or installers. On the Actions page choose
-# "Quick Build: Windows" -> "Run workflow" and pick the branch; the app is under the run's
-# Artifacts. The full build, tests and releases are in build.yml.
+# "Quick Build: Windows" -> "Run workflow" and pick the branch; the app is published as the beta
+# (pre-release) "beta-quick-windows". The full build, tests and releases are in build.yml.
 name: "Quick Build: Windows"
 
 on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write  # (to publish the beta)
 
 jobs:
   build:
     uses: ./.github/workflows/quick-build.yml
     with:
       os: windows-latest
+      tag: beta-quick-windows
+      title: Windows
       file: NetworkMapper-Windows

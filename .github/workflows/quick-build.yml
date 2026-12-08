@@ -1,6 +1,6 @@
 # Quick build: the app for one platform, without the tests, self-test or installers. Started by
 # the Quick Build workflows (one per platform: quick-build-windows.yml and the others); each
-# uploads one file to the run's page (Artifacts).
+# publishes one file as the pre-release (beta) "beta-quick-<platform>", replaced each run.
 #   Windows  NetworkMapper-Windows-Quick.exe   (runs without installing)
 #   macOS    NetworkMapper-macOS-...-Quick.zip (Network Mapper.app)
 #   Linux    NetworkMapper-Linux-x86_64-Quick.tar.gz (the NetworkMapper program)
@@ -13,6 +13,12 @@ on:
         type: string
         required: true
       file:
+        type: string
+        required: true
+      tag:
+        type: string
+        required: true
+      title:
         type: string
         required: true
 
@@ -76,3 +82,26 @@ jobs:
           name: ${{ env.NAME }}
           path: out/*
           if-no-files-found: error
+
+  # The app published as a beta (a pre-release), replacing the last quick build of this platform.
+  beta:
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: ${{ inputs.file }}-Quick
+          path: out
+      - name: Publish the beta
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+          TITLE: ${{ inputs.title }}
+        run: |
+          ls out
+          gh release delete "$TAG" --repo "$GITHUB_REPOSITORY" --cleanup-tag --yes 2>/dev/null || true
+          gh release create "$TAG" out/* --repo "$GITHUB_REPOSITORY" --prerelease \
+            --target "$GITHUB_SHA" --title "Network Mapper Beta: $TITLE Quick Build" \
+            --notes "Quick build of ${GITHUB_REF_NAME} at ${GITHUB_SHA:0:7}: the app only, no installer. Not a release: for testing."
