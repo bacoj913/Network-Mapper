@@ -1,0 +1,34 @@
+# Nightly Build: the Quick Build of Windows, macOS Apple Silicon and Linux in one run, started
+# by hand (no schedule): on the Actions page choose "Nightly Build" -> "Run workflow" and pick
+# the branch. Each app is published as its quick beta (pre-release), beta-quick-<platform>,
+# as the Quick Build workflows do. (macOS Intel: run Quick Build: macOS Intel.)
+name: Nightly Build
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write  # (to publish the betas)
+
+jobs:
+  windows:
+    uses: ./.github/workflows/quick-build.yml
+    with:
+      os: windows-latest
+      tag: beta-quick-windows
+      title: Windows
+      file: NetworkMapper-Windows
+  macos-arm:
+    uses: ./.github/workflows/quick-build.yml
+    with:
+      os: macos-15
+      tag: beta-quick-macos-arm
+      title: macOS Apple Silicon
+      file: NetworkMapper-macOS-AppleSilicon
+  linux:
+    uses: ./.github/workflows/quick-build.yml
+    with:
+      os: ubuntu-24.04
+      tag: beta-quick-linux
+      title: Linux
+      file: NetworkMapper-Linux-x86_64

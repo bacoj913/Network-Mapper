@@ -118,6 +118,7 @@ See [bridge.md](bridge.md) for the plan.
 | `packaging/` | `network_mapper.spec` (the PyInstaller recipe), `build.py` (the local build), `launch.py`, `icon.png` |
 | `.github/workflows/build.yml` | Builds, tests and (optionally) releases the applications |
 | `.github/workflows/quick-build*.yml` | Quick Build: the app for one platform, no tests or installers |
+| `.github/workflows/nightly-build.yml` | Nightly Build: the Quick Build of Windows, Apple Silicon and Linux |
 | `.vscode/` | Run configurations and tasks |
 | `setup.cfg` | Code style settings |
 | `docs/` | This page, the bridge plan, the screenshot |

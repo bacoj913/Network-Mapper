@@ -1480,7 +1480,8 @@ For a quicker build of one platform, run **Quick Build: Windows**, **Quick Build
 Silicon**, **Quick Build: macOS Intel** or **Quick Build: Linux** instead. It builds the app
 only (no tests, self-test or installers) and publishes it as a beta (pre-release) on the
 Releases page, `beta-quick-<platform>`, replaced by the next quick build of that platform: a
-`.exe` on Windows, a `.zip` with the `.app` on macOS, a `.tar.gz` on Linux.
+`.exe` on Windows, a `.zip` with the `.app` on macOS, a `.tar.gz` on Linux. **Nightly Build**
+runs the Quick Build of Windows, macOS Apple Silicon and Linux in one run, started by hand.
 
 **Build** chooses what the run builds:
 
