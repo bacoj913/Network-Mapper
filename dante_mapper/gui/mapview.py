@@ -1053,8 +1053,13 @@ class MapScene(QGraphicsScene):
                                      Qt.MiterJoin))
             item.setZValue(0)
             self.preview_items.append(item)
+        in_line = {x["child"]: x["points"] for x in lines if x.get("in_line")}
         for label, item, pos in self.label_items:
-            if label.get("child") in ids:
+            place = in_line.get(label.get("child")) if label.get("kind") == "link" else None
+            place = L.in_line_label(place) if place else None
+            if place:  # (along the link as it now runs: either end may be moving)
+                item.setPos(pos.x() + place[0] - label["x"], pos.y() + place[1] - label["y"])
+            elif label.get("child") in ids:
                 item.setPos(pos.x() + dx, pos.y() + dy)
 
     def _link_tip(self, line):

@@ -1606,6 +1606,24 @@ class SnapTest(unittest.TestCase):
         self.assertEqual(scene.snap(line["parent"], 40, 10), (40, 10))
 
 
+class InLineLabelTest(unittest.TestCase):
+    """The label of a link between switches side by side stays on the link when one is
+    dragged, wherever it goes."""
+
+    def test_label_follows(self):
+        model = topology.build(demo.raw_for("laptop"))
+        line = next(x for x in layout.build(model).lines if x.get("in_line"))
+        for move in ((300, 0), (-900, 0), (200, 80), (-700, -60)):
+            with self.subTest(move=move):
+                lay = layout.build(model, moved={line["child"]: move})
+                points = next(x["points"] for x in lay.lines if x.get("in_line"))
+                label = next(x for x in lay.labels if x.get("child") == line["child"])
+                xs = [p[0] for p in points]
+                self.assertTrue(min(xs) < label["x"] < max(xs), (label, points))
+                self.assertIn(label["y"] + 9, [p[1] for p in points])
+                self.assertLessEqual(label["x"] + label["max_width"], max(xs))
+
+
 class RoundedCornersTest(unittest.TestCase):
     """layout.join_corners: every right-angle corner belongs to one line, so it is rounded."""
 

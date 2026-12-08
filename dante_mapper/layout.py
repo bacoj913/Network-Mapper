@@ -219,6 +219,16 @@ def in_line_points(start, end):
     return [start, (middle, start[1]), (middle, end[1]), end]
 
 
+def in_line_label(points):
+    """Where an in-line link's label goes, as (x, y, max_width): above the longest level part
+    of the link, from its left end."""
+    parts = [(a, b) for a, b in zip(points, points[1:]) if abs(a[1] - b[1]) < 0.5]
+    if not parts:
+        return None
+    a, b = max(parts, key=lambda ab: abs(ab[1][0] - ab[0][0]))
+    return min(a[0], b[0]) + 7, a[1] - 9, abs(b[0] - a[0]) - 14
+
+
 def _is_foh(hub):
     """Whether a switch is at FOH or in the drive rack (from its name): the root of the tree."""
     from . import colorcode
@@ -877,7 +887,13 @@ def apply_moves(lay, moved):
     for device_id, rect in list(lay.rows.items()):
         lay.rows[device_id] = move(rect, shift.get(lay.row_hub[device_id].id, (0, 0)))
     lay.lines = route(lay.base_lines, shift)
+    in_line = {x["child"]: x["points"] for x in lay.lines if x.get("in_line")}
     for label in lay.labels:
+        place = in_line.get(label.get("child")) if label.get("kind") == "link" else None
+        place = in_line_label(place) if place else None
+        if place:  # (from the link as routed now: both its ends may have moved)
+            label["x"], label["y"], label["max_width"] = place
+            continue
         d = shift.get(label.get("child"), (0, 0))
         label["x"], label["y"] = label["x"] + d[0], label["y"] + d[1]
 
