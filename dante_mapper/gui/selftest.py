@@ -108,7 +108,7 @@ def _try_navigation(app, win, report):
         problems.append("cannot pan when zoomed in")
     win.search_field.setText("talkback")
     # In the Devices table the same field filters the rows.
-    win.tabs.setCurrentIndex(1)
+    win.tabs.setCurrentIndex(W.PAGES.index("Devices"))
     win.search_field.setText("amp")
     report["filter_devices"] = win.devices_proxy.rowCount()
     if not 0 < win.devices_proxy.rowCount() < win.devices_model.rowCount():
@@ -382,12 +382,12 @@ def _try_flows_empty(app, win, report):
     """Flows with no devices: Dante and Milan / AVB can still be picked, each with its own
     empty page."""
     problems = []
-    page = win.tabs.widget(2)
+    page = win.tabs.widget(W.PAGES.index("Flows"))
     saved = win.raw_model
     model = copy.deepcopy(saved)
     model.update(devices=[], flows=[], issues=[])
     win.set_model(model)
-    win.tabs.setCurrentIndex(2)
+    win.tabs.setCurrentIndex(W.PAGES.index("Flows"))
     app.processEvents()
     shown = []
     for index in (1, 0):
@@ -408,7 +408,7 @@ def _try_routing(app, win, report, png):
     """The Flows page: a routing grid; opening a device shows its channels."""
     problems = []
     grid = win.routing_view.routing
-    win.tabs.setCurrentIndex(2)
+    win.tabs.setCurrentIndex(W.PAGES.index("Flows"))
     app.processEvents()
     rows = {grid.names[d]: i for i, (d, ch) in enumerate(grid.rows) if ch is None}
     cols = {grid.names[d]: i for i, (d, ch) in enumerate(grid.cols) if ch is None}

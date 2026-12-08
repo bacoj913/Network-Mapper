@@ -51,7 +51,7 @@ from .widgets import Blinker, empty_model, issue_lines, table_text
 APP_NAME = "Network Mapper"
 # The pages, in the order of the toolbar's segmented control (and Ctrl/⌘+1 to 8). These names
 # are also keys (workspaces, the search field's placeholders): change them everywhere at once.
-PAGES = ("Network", "Devices", "Flows", "Connections", "Clock", "Wireless", "Config",
+PAGES = ("Network", "Config", "Devices", "Flows", "Connections", "Clock", "Wireless",
          "Log")
 RENAMED_PAGES = {"Switches": "Config"}  # (saved workspaces and settings use the old names)
 # The search field's placeholder on each page: on the map it finds, in a table it filters.
@@ -686,13 +686,13 @@ class MainWindow(QMainWindow):
         self.tabs.setDocumentMode(True)
         self.tabs.tabBar().hide()
         self.tabs.currentChanged.connect(self._page_changed)
-        self.tabs.addTab(self.view, "Network")
+        self.tabs.addTab(self.view, "Network")  # (in the order of PAGES)
+        self.tabs.addTab(self.switches_page, "Config")
         self.tabs.addTab(self.devices_table, "Devices")
         self.tabs.addTab(routing.RoutingPage(self.routing_view), "Flows")
         self.tabs.addTab(self.connections_page, "Connections")
         self.tabs.addTab(self.clock_page, "Clock")
         self.tabs.addTab(self.wireless_page, "Wireless")
-        self.tabs.addTab(self.switches_page, "Config")
         self.tabs.addTab(self.log_page, "Log")
         self.setCentralWidget(self.tabs)
         # The smallest window: set here only, never by what is in it.
@@ -4189,7 +4189,7 @@ class MainWindow(QMainWindow):
         """Show the Devices page, with the device's row selected and in view, and the table
         focused (so that the selection is shown at full strength)."""
         self.search_field.clear()
-        self.tabs.setCurrentIndex(1)
+        self.tabs.setCurrentIndex(PAGES.index("Devices"))
         for row in range(self.devices_proxy.rowCount()):
             index = self.devices_proxy.index(row, 0)
             if index.data(Qt.UserRole) == device_id:

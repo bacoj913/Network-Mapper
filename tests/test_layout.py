@@ -1302,7 +1302,7 @@ class RefillWidthsTest(unittest.TestCase):
             win.resize(2600, 800)  # (wide: the columns get their contents' widths)
             win.show()
             win.set_model(topology.build(demo.raw()))
-            win.tabs.setCurrentIndex(1)
+            win.tabs.setCurrentIndex(window.PAGES.index("Devices"))
 
             def settle():
                 for _ in range(10):

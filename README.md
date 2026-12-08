@@ -197,8 +197,8 @@ ports 319 and 320) when running from the command line, run as root / administrat
 - **On the left** are icon buttons (hover over each to see its name): **Sidebar**,
   **Settings** and **Rescan**; the **View** pop-up menu (Network View, Audio View, PA View,
   Comms View). Flash Front Panel is in Details, a device's right-click menu and Scan (Ctrl+I).
-- **In the center** are the eight pages: Network, Devices, Flows, Connections, Clock,
-  Wireless, Config and Log (⌘1–⌘8 (macOS) / Ctrl+1–Ctrl+8 (Windows)).
+- **In the center** are the eight pages: Network, Config, Devices, Flows, Connections,
+  Clock, Wireless and Log (⌘1–⌘8 (macOS) / Ctrl+1–Ctrl+8 (Windows)).
 - **On the right** is the search field (⌘F (macOS) / Ctrl+F (Windows)). On the map, it finds a
   device; in Devices, Flows, Connections and Log, it filters the displayed content.
 
