@@ -2399,7 +2399,8 @@ class MainWindow(QMainWindow):
             """A color name as drawn."""
             return colorcode.hex_of(name, rules)
         switches = {}
-        for switch_id, code in colorcode.assign(self.model, rules).items():
+        profile = self.naming_profile if self.act_use_profile.isChecked() else None
+        for switch_id, code in colorcode.assign(self.model, rules, profile).items():
             switches[switch_id] = {
                 "tape": [hex_of(c) for c in (code["base"], code["stripe"]) if c],
                 "side": code["side"],

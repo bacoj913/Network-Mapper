@@ -102,9 +102,15 @@ class ColorCodePage:
 
         # A switch's secondary color: by switch, else by zone, else by its order from FOH.
         form.addRow(_heading("Secondary Colors"))
-        form.addRow("", _note("A switch's second color: set by switch first, then by its zone, "
-                              "then by its order from FOH. SL / SR amp racks use their class "
-                              "color."))
+        form.addRow("", _note("A switch's second color: set by switch first, then by its "
+                              "amps' zone, then by its zone, then by its order from FOH. "
+                              "SL / SR amp racks use their class color."))
+        self.stripe_from_amps = QCheckBox("Use the zone of the amps on the switch")
+        self.stripe_from_amps.setToolTip(
+            "A switch whose amps are all in one zone takes that zone's secondary color "
+            "(company profile naming convention)")
+        self.stripe_from_amps.setChecked(bool(self.rules.get("stripe_from_amps")))
+        form.addRow("", self.stripe_from_amps)
         self.sequence = [self._color_box(c) for c in self.rules["sequence"]]
         form.addRow("By Order From FOH", self._grid(
             self.sequence, [str(i + 1) for i in range(len(self.sequence))], columns=3))
@@ -317,7 +323,8 @@ class ColorCodePage:
                    style=self.style_box.currentData(),
                    placeholder=self.placeholder.isChecked(),
                    secondary_rows=self.secondary_rows.isChecked(),
-                   zones_from_amps=self.zones_from_amps.isChecked())
+                   zones_from_amps=self.zones_from_amps.isChecked(),
+                   stripe_from_amps=self.stripe_from_amps.isChecked())
         return out
 
     def _zones_toggled(self):
@@ -341,6 +348,7 @@ class ColorCodePage:
         self.placeholder.setChecked(bool(self.rules["placeholder"]))
         self.secondary_rows.setChecked(bool(self.rules["secondary_rows"]))
         self.zones_from_amps.setChecked(bool(self.rules.get("zones_from_amps")))
+        self.stripe_from_amps.setChecked(bool(self.rules.get("stripe_from_amps")))
         self.by_hand.setRowCount(0)
         self.combos = [b for b in self.combos if b in self.class_boxes.values() or
                        b in self.sequence or b in self.zones]

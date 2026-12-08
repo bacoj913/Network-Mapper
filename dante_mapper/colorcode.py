@@ -58,6 +58,9 @@ DEFAULTS = {
     # True: the switch zones take the amp zones' secondary colors (the naming convention's
     # zone_colors), in order: the first amp zone's color for Z1, and so on.
     "zones_from_amps": False,
+    # True: a switch whose amplifiers (read with the naming profile) are all in one zone
+    # takes that zone's color as its second color.
+    "stripe_from_amps": False,
     # Spare and hot-spare amplifiers (a naming profile says which names are spares).
     "spare": "pink",
     # "L" and "R" in a name are the audience's left and right (as in "Main L"): L is
@@ -131,13 +134,14 @@ def name_examples(name, profile):
 
 def amp_label(name, profile, rules=DEFAULTS):
     """What an amplifier's name says it feeds, read with a naming profile (load_profile):
-    {"label", "tape", "spare", "spare_color", "zone", "side", "side_color"}, or None without a
-    profile or when the name does not follow it. The profile's name shapes name the parts
-    (zone, side, cable, boxes); a shape's label template puts them together, with {tape} for
-    the cable's colors as written on a label ("BRN", "BRN/WHT"). The cable's colors ("tape",
-    a list of color names) are the cable number in the resistor code (1 brown, 2 red, ...)
-    followed by the zone's own color from the profile's zone_colors, unless the shape lists
-    them itself; a spare's are the spare color (pink)."""
+    {"label", "tape", "spare", "spare_color", "zone", "zone_color", "side", "side_color"}, or
+    None without a profile or when the name does not follow it. The profile's name shapes name
+    the parts (zone, side, cable, boxes); a shape's label template puts them together, with
+    {tape} for the cable's colors as written on a label ("BRN", "BRN/WHT"). The cable's colors
+    ("tape", a list of color names) are the cable number in the resistor code (1 brown, 2 red,
+    ...) followed by the zone's own color from the profile's zone_colors, unless the shape lists
+    them itself; a shape with "tape_from": "boxes" takes the first color from the box pair
+    instead (1&2 brown, 3&4 red, ...); a spare's are the spare color (pink)."""
     if not profile:
         return None
     up = (name or "").strip().upper()
@@ -155,6 +159,12 @@ def amp_label(name, profile, rules=DEFAULTS):
         tape = [rules.get("spare", "pink")]
     elif shape["tape"] is not None:  # listed by the shape ([]: none)
         tape = list(shape["tape"])
+    elif shape["tape_from"] == "boxes" and re.match(r"\d+", parts.get("boxes", "")):
+        # The box pair's own color (1&2 brown, 3&4 red, ...), then the zone's.
+        tape = [RESISTOR[(int(re.match(r"\d+", parts["boxes"]).group()) + 1) // 2 % 10]]
+        second = profile.get("zone_colors", {}).get(zone)
+        if second:
+            tape.append(second)
     elif parts.get("cable", "").isdigit():
         tape = [RESISTOR[int(parts["cable"]) % 10]]
         second = profile.get("zone_colors", {}).get(zone)
@@ -183,6 +193,7 @@ def amp_label(name, profile, rules=DEFAULTS):
     return {"label": " ".join(label.split()), "tape": tape, "spare": shape["spare"],
             "spare_color": rules.get("spare", "pink") if shape["spare"] else None,
             "zone": profile.get("zones", {}).get(zone, zone or None),
+            "zone_color": profile.get("zone_colors", {}).get(zone),
             "side": tag,
             "side_color": None if tag is None else
             rules["stage_right"] if tag == "SR" else rules["stage_left"]}
@@ -191,12 +202,13 @@ def amp_label(name, profile, rules=DEFAULTS):
 def load_profile(data):
     """A naming profile from its file's contents (JSON): {"name", "shapes" (a list of the
     name shapes the convention uses, first match wins: each {"pattern": a regular expression
-    with named parts, any of zone / side / cable / boxes, "label": a template such as
-    "{tape} {boxes}", "tape": the cable's colors when the cable number does not give them,
-    "spare": true for a spare's name}), "zones" ({code: name}), "zone_colors" ({code: the
-    color the zone adds to its cables}), "left" and "right" (the side codes), "join" (put
-    between box numbers)}. A single "pattern" and "label" may stand for a one-shape list.
-    Raises ValueError if it is not a profile."""
+    with named parts, any of zone / side / cable / boxes, "label": a template such as "{tape}
+    {boxes}", "tape": the cable's colors when the cable number does not give them, "tape_from":
+    "boxes" for a first color from the box pair (1&2 brown, 3&4 red, ...) in place of the cable
+    number, "spare": true for a spare's name}), "zones" ({code: name}), "zone_colors" ({code:
+    the color the zone adds to its cables}), "left" and "right" (the side codes), "join" (put
+    between box numbers)}. A single "pattern" and "label" may stand for a one-shape list. Raises
+    ValueError if it is not a profile."""
     import json
     try:
         profile = json.loads(data) if isinstance(data, (str, bytes)) else dict(data)
@@ -213,6 +225,7 @@ def load_profile(data):
                                "tape": None if shape.get("tape") is None else
                                [canonical(str(c)) for c in shape["tape"]],
                                "spare": bool(shape.get("spare")),
+                               "tape_from": shape.get("tape_from") or "cable",
                                "pattern": shape["pattern"], "about": shape.get("about") or ""})
                              for shape in shapes]
         for key in ("left", "right"):
@@ -236,10 +249,29 @@ def family(switch, rules=DEFAULTS):
     return "primary"
 
 
-def assign(model, rules=DEFAULTS):
+def amp_zone_stripes(model, profile):
+    """{switch id: color}: the zone color of the amplifiers on each switch, where every
+    amplifier on it the naming profile reads is in one zone with a color."""
+    if not profile:
+        return {}
+    colors = {}
+    for d in model.get("devices", []):
+        read = amp_label(d.get("original_name") or d.get("name"), profile)
+        if not read or read["spare"]:
+            continue
+        color = read["zone_color"]
+        for a in d.get("attachments") or []:
+            if a.get("switch"):
+                colors.setdefault(a["switch"], set()).add(color)
+    return {i: c.pop() for i, c in colors.items() if len(c) == 1 and None not in c}
+
+
+def assign(model, rules=DEFAULTS, profile=None):
     """Every switch's colors: {switch id: {"base", "stripe" (or None), "side", "side_color",
     "text" ("Brown / Blue")}}. The second color ("stripe"): one set by hand (the rules'
-    switch_colors, by name); else an amp rack's side color, or a switch's zone color in the
+    switch_colors, by name); else, with stripe_from_amps and a naming profile, the zone
+    color of the amplifiers on it, when they are all in one zone; else an amp rack's side
+    color, or a switch's zone color in the
     round; else the next color along the signal path. The path starts at the switch named
     for FOH or the drive rack (else the best-connected one) and goes outward, link by link;
     switches the same number of links away go in name order."""
@@ -251,6 +283,7 @@ def assign(model, rules=DEFAULTS):
             links.setdefault(a, set()).add(b)
             links.setdefault(b, set()).add(a)
     out = {}
+    from_amps = amp_zone_stripes(model, profile) if rules.get("stripe_from_amps") else {}
     for fam in ("primary", "secondary"):
         members = sorted((s for s in switches.values() if family(s, rules) == fam),
                          key=lambda s: _natural(s.get("name")))
@@ -279,6 +312,8 @@ def assign(model, rules=DEFAULTS):
             side = side_of(name, rules)
             if name.upper() in by_hand:
                 stripe = by_hand[name.upper()] or None
+            elif switch_id in from_amps:
+                stripe = from_amps[switch_id]
             elif side and side[0] in ("SL", "SR") and is_rack(name):
                 stripe = side[1]  # the amp racks at the ends of the cross-stage
             elif side and side[0] not in ("SL", "SR"):

@@ -32,8 +32,9 @@ from .widgets import finish_editing
 
 PAGES = ("General", "PA View", "Switches", "Device Logins", "Beta")
 # The Name Formats table: each rule first, its description last.
-SHAPE_COLUMNS = ("Pattern", "Label", "Cable Colors", "Spare", "Description")
-S_PATTERN, S_LABEL, S_TAPE, S_SPARE, S_ABOUT = range(5)
+SHAPE_COLUMNS = ("Pattern", "Label", "Cable Colors", "Color From Boxes", "Spare",
+                 "Description")
+S_PATTERN, S_LABEL, S_TAPE, S_BOXES, S_SPARE, S_ABOUT = range(6)
 ZONE_COLUMNS = ("Code", "Name", "Secondary Color")
 LOGIN_COLUMNS = ("Device", "Kind", "User", "Password", "Privacy")
 VLAN_COLUMNS = ("VLAN", "Label", "Color", "Usage")
@@ -191,7 +192,8 @@ class ManagerWindow(QMainWindow):
                               "Pattern: a regular expression with the named parts zone, side, "
                               "cable and boxes. Label: for example {tape} {boxes}. Cable "
                               "colors: for a format with no cable number, for example brown, "
-                              "red."))
+                              "red. Color from boxes: the first color is the box pair (1&2 "
+                              "brown, 3&4 red, ...), the second the zone's."))
         self.shapes = _table(SHAPE_COLUMNS)
         form.addRow("Name Formats", self.shapes)
         form.addRow("", _buttons(("Add Format", lambda: self._add_shape({})),
@@ -329,10 +331,12 @@ class ManagerWindow(QMainWindow):
                               (S_TAPE, ", ".join(tape) if tape else ""),
                               (S_ABOUT, shape.get("about"))):
             self.shapes.setItem(row, column, QTableWidgetItem(value or ""))
-        spare = QTableWidgetItem("")
-        spare.setFlags(Qt.ItemIsEnabled | Qt.ItemIsUserCheckable | Qt.ItemIsSelectable)
-        spare.setCheckState(Qt.Checked if shape.get("spare") else Qt.Unchecked)
-        self.shapes.setItem(row, S_SPARE, spare)
+        for column, on in ((S_BOXES, shape.get("tape_from") == "boxes"),
+                           (S_SPARE, shape.get("spare"))):
+            box = QTableWidgetItem("")
+            box.setFlags(Qt.ItemIsEnabled | Qt.ItemIsUserCheckable | Qt.ItemIsSelectable)
+            box.setCheckState(Qt.Checked if on else Qt.Unchecked)
+            self.shapes.setItem(row, column, box)
 
     def _add_zone(self, code, name, color):
         row = self.zones.rowCount()
@@ -439,6 +443,9 @@ class ManagerWindow(QMainWindow):
             tape = [c.strip() for c in _text(self.shapes, row, S_TAPE).split(",") if c.strip()]
             if tape:
                 shape["tape"] = tape
+            boxes = self.shapes.item(row, S_BOXES)
+            if boxes and boxes.checkState() == Qt.Checked:
+                shape["tape_from"] = "boxes"
             spare = self.shapes.item(row, S_SPARE)
             if spare and spare.checkState() == Qt.Checked:
                 shape["spare"] = True

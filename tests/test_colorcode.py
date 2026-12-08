@@ -139,6 +139,40 @@ class ColorCodeTest(unittest.TestCase):
         hot = label("HOT.L", profile)
         self.assertEqual((hot["label"], hot["tape"], hot["spare"]), ("Hot Spare", ["pink"], True))
 
+    def test_tape_from_box_pair(self):
+        """A shape with "tape_from": "boxes": the first color is the box pair's (1&2 brown,
+        3&4 red, 5&6 orange), the second the zone's (made-up zones and colors)."""
+        profile = colorcode.load_profile(json.dumps({
+            "zone_colors": {"MAIN": "violet", "N": "green"},
+            "shapes": [{"pattern": r"^(?P<zone>MAIN|SIDE|N)\.(?P<side>[LR])(?P<cable>\d+)\."
+                                   r"(?P<boxes>\d+-\d+)$",
+                        "label": "{tape} {boxes}", "tape_from": "boxes"}]}))
+        label = colorcode.amp_label
+        self.assertEqual(label("MAIN.L1.1-2", profile)["tape"], ["brown", "violet"])
+        self.assertEqual(label("MAIN.L4.3-4", profile)["tape"], ["red", "violet"])
+        self.assertEqual(label("N.R2.5-6", profile)["label"], "ORG/GRN 5&6")
+        self.assertEqual(label("SIDE.L1.7-8", profile)["tape"], ["yellow"])  # no zone color
+
+    def test_switch_color_from_its_amps(self):
+        """With stripe_from_amps, a switch whose amps are all in one zone takes that zone's
+        color; a switch with amps of two zones keeps its usual color."""
+        profile = colorcode.load_profile(json.dumps({
+            "zone_colors": {"MAIN": "violet", "SIDE": "green"},
+            "pattern": r"^(?P<zone>MAIN|SIDE)\.(?P<side>[LR])(?P<cable>\d+)$",
+            "label": "{tape}"}))
+        model = system()
+        model["devices"] = [
+            {"name": "MAIN.R1", "attachments": [{"switch": "h"}, {"switch": "hs"}]},
+            {"name": "MAIN.R2", "attachments": [{"switch": "h"}]},
+            {"name": "MAIN.L1", "attachments": [{"switch": "l"}]},
+            {"name": "SIDE.L1", "attachments": [{"switch": "l"}]}]
+        rules = dict(colorcode.DEFAULTS, stripe_from_amps=True)
+        colors = colorcode.assign(model, rules, profile)
+        self.assertEqual((colors["h"]["stripe"], colors["hs"]["stripe"]), ("violet", "violet"))
+        self.assertEqual(colors["l"]["stripe"], "blue")  # two zones: the side color
+        self.assertNotEqual(colorcode.assign(model, colorcode.DEFAULTS, profile)["h"]["stripe"],
+                            "violet")  # off by default
+
     def test_profile_reads_l_and_r_as_stage_sides(self):
         """A profile with "left_right": "stage" reads L as stage left."""
         profile = colorcode.load_profile(json.loads(FICTIONAL) | {"left_right": "stage"})
