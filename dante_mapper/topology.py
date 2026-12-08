@@ -779,6 +779,7 @@ def scan(interface_ip=None, switches=(), duration=4.0, unica_user="powersoft",
             del mdns_hosts[host]
         log("  Not answering (removed): %d of %d known only from the ARP cache or mDNS" % (
             len(gone), len(check)))
+    _missing_macs(raw, mdns_hosts, ifaces, chosen, away, log)
     named = {ip for h in mdns_hosts.values() for ip in h["ips"]} | set(names)
     unnamed = sorted(set(raw["arp"]) - named)
     if unnamed:
@@ -864,6 +865,49 @@ def _same_by_mac_suffix(devices):
 
 
 ROUTED_LIMIT = 512  # addresses asked at most, from the switches' and routers' ARP tables
+
+
+MISSING_LIMIT = 256  # the most named devices pinged for their MAC address in one scan
+
+
+def _missing_macs(raw, mdns_hosts, ifaces, chosen, away, log, sweep=None, read_arp=None):
+    """Named devices (mDNS, Dante) on this computer's own subnets that have no ARP entry:
+    without a MAC address they cannot be placed on a switch port. An ARP entry is made only
+    by traffic, and the app does not contact some devices (an Astral), so each is pinged once:
+    the ping's ARP request fills the cache even when the device does not answer the ping.
+    Their MACs are then added to raw["arp"]. `sweep(ips)` and `read_arp()`: for tests."""
+    nets = [i.network for i in ifaces if i.name != "default"]
+    mine = {i.ip for i in ifaces}
+    known = set(raw.get("arp") or {})
+    named = {ip for h in mdns_hosts.values() for ip in h.get("ips") or []}
+    named |= {ip for d in (raw.get("devices") or {}).values() for ip in d.get("ips") or []}
+    missing = []
+    for ip in sorted(named - known - mine):
+        try:
+            addr = ipaddress.ip_address(ip)
+        except ValueError:
+            continue
+        if addr.version == 4 and not away(ip) and any(addr in n for n in nets):
+            missing.append(ip)
+    missing = missing[:MISSING_LIMIT]
+    if not missing:
+        return
+    if sweep is None:
+        from . import icmp
+        sweeper = icmp.Sweeper()
+        try:
+            sweeper.sweep(missing, timeout=1.0)
+        finally:
+            sweeper.close()
+    else:
+        sweep(missing)
+    cards = {}
+    table = read_arp() if read_arp else arp_table(chosen, cards)
+    found = {ip: table[ip] for ip in missing if table.get(ip)}
+    raw["arp"].update(found)
+    raw.setdefault("arp_cards", {}).update({ip: cards[ip] for ip in found if ip in cards})
+    log("  Named devices with no MAC address pinged: %d, MAC address found: %d"
+        % (len(missing), len(found)))
 
 
 def _routed_dante(raw, away, log, ask=None, workers=32):

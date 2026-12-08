@@ -2128,3 +2128,35 @@ class ArtistNodesTest(unittest.TestCase):
         ids = {d["id"] for d in joined["devices"]}
         self.assertTrue({cards[0]["id"], cards[1]["id"]} <= ids)  # (two frames)
         self.assertTrue({c["id"] for c in controllers} <= ids)  # (which frame: not known)
+
+
+class MissingMacTest(unittest.TestCase):
+    """A named device with no ARP entry (the app does not contact it) is pinged once, and its
+    MAC address read from the ARP cache afterwards, so that it can be placed."""
+
+    def test_ping_then_arp(self):
+        from dante_mapper import netif
+        card = netif.Interface("en5", "10.240.3.130", "255.252.0.0")
+        raw = {"arp": {"10.240.3.1": "00:00:5e:00:53:01"},
+               "devices": {"d": {"ips": ["10.240.3.1"]}}}
+        hosts_ = {"Astral-1.local": {"ips": ["10.242.17.17"]},
+                  "far.local": {"ips": ["192.0.2.40"]},  # (not on this computer's subnets)
+                  "me.local": {"ips": ["10.240.3.130"]}}
+        pinged, lines = [], []
+        topology._missing_macs(
+            raw, hosts_, [card], None, lambda ip: False, lines.append,
+            sweep=pinged.extend,
+            read_arp=lambda: {"10.240.3.1": "00:00:5e:00:53:01",
+                              "10.242.17.17": "00:00:5e:00:53:33"})
+        self.assertEqual(pinged, ["10.242.17.17"])
+        self.assertEqual(raw["arp"]["10.242.17.17"], "00:00:5e:00:53:33")
+        self.assertIn("pinged: 1, MAC address found: 1", lines[0])
+
+    def test_nothing_missing(self):
+        from dante_mapper import netif
+        card = netif.Interface("en5", "10.240.3.130", "255.252.0.0")
+        raw = {"arp": {"10.240.3.1": "00:00:5e:00:53:01"}, "devices": {}}
+        lines = []
+        topology._missing_macs(raw, {"a.local": {"ips": ["10.240.3.1"]}}, [card], None,
+                               lambda ip: False, lines.append, sweep=self.fail)
+        self.assertEqual(lines, [])
