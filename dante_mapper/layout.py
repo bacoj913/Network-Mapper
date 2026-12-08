@@ -20,7 +20,8 @@ by a lane on the left, which the link reaches from the switch's left side. Devic
 switch are placed under a "Network" node in the same way, and switches with no known link to
 the others start new trees, also in rows.
 
-build() tries a range of row widths and keeps the layout whose shape best fits the window;
+build() puts up to ROW_MAX switches side by side under a switch, always, and arranges
+separate trees in the shape that best fits the window;
 check() lists any drawing problems (overlaps, lines through nodes) for the tests.
 
 PA View (build(pa=True)) lays out a PA as seen from FOH: the tree rooted at the
@@ -53,6 +54,7 @@ LANE = 26  # the lane left of a block of child rows, for the line joining them
 DROP_X = 20  # a link enters the top of a switch this far in from its left edge
 SIDE = 16  # the distance a link runs out of the side of a switch before turning down
 CHILD_COLS = 24  # the maximum number of switches side by side under one switch
+ROW_MAX = 6  # the switches side by side under one switch before the next row
 ROOT_COLS = 24  # the maximum number of separate trees side by side
 TARGET_ASPECT = 1.5  # the target width : height, unless the window's shape is given
 ROOT_GAP_Y = 110  # the gap between rows of separate trees
@@ -229,24 +231,46 @@ def _is_router(hub):
 
 
 def _pa_side(hub):
-    """PA System: a switch's side of the stage from its name ("SL", "SR" or None), and whether
-    it is an amp rack."""
+    """PA System: a switch's side of the stage ("SL", "SR" or None), and whether it is an amp
+    rack: from its name, else from the amplifiers on it (hub.place, read with the naming
+    profile)."""
     from . import colorcode
     name = hub.data.get("name") or ""
     side = colorcode.side_of(name)
     side = side[0] if side and side[0] in ("SL", "SR") else None
-    return side, colorcode.is_rack(name)
+    place = getattr(hub, "place", None)
+    if side is None and place:
+        return place["side"], True
+    return side, colorcode.is_rack(name) or bool(place)
+
+
+def _pa_order(hub):
+    """PA System, seen from FOH: stage right on the left, then the switches on neither side,
+    then stage left; on each side the first zone (A) nearest the center, the others outward."""
+    from . import colorcode
+    side = _pa_side(hub)[0]
+    zone = (getattr(hub, "place", None) or {}).get("zone")
+    return PA_SIDES[side], colorcode.zone_rank(zone) if zone else (True, "~")
+
+
+def _pa_sorted(children):
+    """Children in PA order (_pa_order); stage right's reversed, as outward is to the left."""
+    ordered = sorted(children, key=_pa_order)
+    right = [c for c in ordered if _pa_side(c)[0] == "SR"]
+    return right[::-1] + [c for c in ordered if _pa_side(c)[0] != "SR"]
 
 
 def build(model, show_other=True, aspect=TARGET_ASPECT, moved=None, pa=False, tall=(),
-          copies=()):
+          copies=(), places=None):
     """Lay out a map model (topology.build output), in a shape near `aspect` (width : height:
     the window's, so the map fills it). `moved`: {hub id: (dx, dy)}, switches dragged on the
     map (see apply_moves). `pa`: PA View (see the module's docstring); `tall`:
     the ids of devices whose rows have a second line; `copies`: [(device id, switch id,
     missing)], a device listed again under another switch (PA System, both networks: under
     its secondary switch too, or grayed as missing from it). A copy's row is keyed
-    "device id@switch id"."""
+    "device id@switch id". `places`: PA View, {switch id: {"side", "zone"}} from the
+    amplifiers on each switch (colorcode.amp_places), for switches whose names give no
+    side."""
     tall = set(tall)
 
     def row_h(device):
@@ -549,6 +573,8 @@ def build(model, show_other=True, aspect=TARGET_ASPECT, moved=None, pa=False, ta
     for hub in switches + list(clouds.values()):
         hub.left, hub.right = [], []  # PA System: the amp racks beside it, across the stage
     if pa:
+        for hub in switches:
+            hub.place = (places or {}).get(hub.id)
         # Seen from FOH: stage right to the left, stage left to the right. An amp rack fed
         # across the stage from another goes beside it, on its own side.
         for hub in switches:
@@ -558,9 +584,10 @@ def build(model, show_other=True, aspect=TARGET_ASPECT, moved=None, pa=False, ta
                 child_side, child_rack = _pa_side(child)
                 if rack and child_rack and side and child_side and side != child_side:
                     (hub.left if child_side == "SR" else hub.right).append(child)
+                    child.in_line = True  # (straight across between their headers)
                 else:
                     keep.append(child)
-            hub.children = sorted(keep, key=lambda c: PA_SIDES[_pa_side(c)[0]])
+            hub.children = _pa_sorted(keep)
     for hub_id, gm_id in gm_beside.items():  # (the AVB grandmaster, beside the lead switch)
         hub, gm = by_id[hub_id], by_id[gm_id]
         if gm in hub.children:
@@ -587,7 +614,12 @@ def build(model, show_other=True, aspect=TARGET_ASPECT, moved=None, pa=False, ta
             measure(c, cols)
         branch = any(c.children for c in hub.children)
         hub.child_rows = _rows_of(hub.children, cols[1] if branch else cols[0])
-        widths = [sum(c.tree_w for c in r) + H_GAP * (len(r) - 1) for r in hub.child_rows]
+        hub.row_offsets = []
+        widths = []
+        for r in hub.child_rows:
+            offsets, width = _pack(r)
+            hub.row_offsets.append(offsets)
+            widths.append(width)
         lane = LANE if len(hub.child_rows) > 1 else 0
         hub.rows_w = max(widths) if widths else 0
         # Room beside the node for the line out of its side, when it has switches under it.
@@ -598,6 +630,67 @@ def build(model, show_other=True, aspect=TARGET_ASPECT, moved=None, pa=False, ta
         hub.left_w = sum(c.tree_w + ACROSS_GAP for c in hub.left)
         hub.tree_w = hub.left_w + hub.main_w + sum(c.tree_w + ACROSS_GAP for c in hub.right)
         hub.tree_h = max([hub.tree_h] + [c.tree_h for c in hub.left + hub.right])
+        hub.outline = _outline(hub)
+
+    def _outline(hub):
+        """The space a hub's subtree takes, as rectangles (x, y, w, h) from its left edge and
+        top: its node's band (the node, and the line out of its side), everything under its
+        node, and the amp racks beside it. A small neighbor can then sit beside the node,
+        over the empty space next to it, instead of beside the whole subtree under it."""
+        many = len(hub.child_rows) > 1
+        lane = LANE if many else 0
+        x0 = hub.left_w
+        rows_x = x0 + lane + (hub.main_w - lane - hub.rows_w) / 2
+        if hub.children:
+            node_x = rows_x + hub.rows_w / 2 - NODE_W / 2
+            node_x = min(max(node_x, x0 + (LANE if many else SIDE)),
+                         x0 + hub.main_w - NODE_W - SIDE)
+        else:
+            node_x = x0 + (hub.main_w - NODE_W) / 2
+        h = node_h(hub)
+        side = SIDE if hub.children else 0
+        # (Several rows: the line out of its left side runs to the lane at the subtree's left
+        # edge, so the band reaches that far.)
+        band_x = x0 if many else node_x - side
+        rects = [(band_x, 0, node_x + NODE_W + side - band_x, h)]
+        if hub.children:
+            rects.append((x0, h, hub.main_w, hub.tree_h - h))
+        x = 0
+        for child in hub.left:  # (each by its own outline)
+            rects += [(x + cx, cy, cw, ch) for cx, cy, cw, ch in child.outline]
+            x += child.tree_w + ACROSS_GAP
+        x = x0 + hub.main_w + ACROSS_GAP
+        for child in hub.right:
+            rects += [(x + cx, cy, cw, ch) for cx, cy, cw, ch in child.outline]
+            x += child.tree_w + ACROSS_GAP
+        return rects
+
+    def _pack(row):
+        """Each subtree's left edge in a row of them, left to right, as close as their
+        outlines allow (H_GAP apart where they are side by side), and the row's width."""
+        placed, offsets = [], []
+        for child in row:
+            at = None
+            for ox, oy, ow, oh in placed:
+                for x, y, w, h in child.outline:
+                    if y < oy + oh and oy < y + h:  # (side by side: keep them apart)
+                        need = ox + ow + H_GAP - x
+                        at = need if at is None else max(at, need)
+            at = 0.0 if at is None else at
+            if offsets:  # (never to the left of the one before it: the order is kept)
+                before = row[len(offsets) - 1]
+                at = max(at, offsets[-1] + _node_left(before) + NODE_W + H_GAP -
+                         _node_left(child))
+            offsets.append(at)
+            placed += [(at + x, y, w, h) for x, y, w, h in child.outline]
+        left = min(x for x, _, _, _ in placed)
+        right = max(x + w for x, _, w, _ in placed)
+        return [o - left for o in offsets], right - left
+
+    def _node_left(hub):
+        """Where a hub's node is, from its subtree's left edge."""
+        x, _, w, _ = hub.outline[0]
+        return x + w - NODE_W - (SIDE if hub.children else 0)
 
     def place(hub, x0, y, out):
         """Place `hub`'s subtree with its left edge at x0 and top at y, adding its node,
@@ -680,10 +773,9 @@ def build(model, show_other=True, aspect=TARGET_ASPECT, moved=None, pa=False, ta
         rails = []
         for row in hub.child_rows:
             rail_y = top + V_GAP / 2
-            x = rows_x
             drops = []
-            for child in row:
-                place(child, x, top + V_GAP, out)
+            for child, offset in zip(row, hub.row_offsets[hub.child_rows.index(row)]):
+                place(child, rows_x + offset, top + V_GAP, out)
                 drop = child.rect.x + DROP_X
                 drops.append(drop)
                 out.lines.append({"kind": "link",
@@ -701,7 +793,6 @@ def build(model, show_other=True, aspect=TARGET_ASPECT, moved=None, pa=False, ta
                     out.labels.append({"text": text, "x": drop + 7, "y": child.rect.y - 9,
                                        "max_width": child.tree_x + child.tree_w - drop - 13,
                                        "kind": "link", "child": child.id, "link": child.link})
-                x += child.tree_w + H_GAP
             rails.append((rail_y, drops))
             top += V_GAP + max(c.tree_h for c in row)
         # The trunk: out of the side of the header and down to the last rail (several rows:
@@ -747,8 +838,9 @@ def build(model, show_other=True, aspect=TARGET_ASPECT, moved=None, pa=False, ta
         widest row worth trying."""
         return min(CHILD_COLS, max([len(h.children) for h in switches if h.children and
                                     any(c.children for c in h.children) == branch] + [1]))
-    choices = [(leaf, branch) for leaf in range(1, most(False) + 1)
-               for branch in range(1, most(True) + 1)]
+    # Up to ROW_MAX switches side by side under one switch, always: the same network is laid
+    # out the same way in any window (only the trees' own arrangement follows its shape).
+    choices = [(min(ROW_MAX, most(False)), min(ROW_MAX, most(True)))]
     for cols in choices:
         for root_cols in range(1, min(len(roots), ROOT_COLS) + 1):
             trial = arrange(cols, root_cols)

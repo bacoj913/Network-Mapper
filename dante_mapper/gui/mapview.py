@@ -835,7 +835,8 @@ class MapScene(QGraphicsScene):
                                     pa=pa is not None,
                                     tall=[i for i, a in amps.items()
                                           if a.get("label") or a.get("placeholder")],
-                                    copies=(pa or {}).get("copies") or ())
+                                    copies=(pa or {}).get("copies") or (),
+                                    places=(pa or {}).get("places"))
         self.copies = {}  # PA System, both networks: a device's row again under another switch
         self.links = {}  # child hub id -> its link's lines and label (for Map Overlays)
         self.ports = {(sw["id"], str(key)): port for sw in model.get("switches", [])

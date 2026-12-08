@@ -194,6 +194,7 @@ def amp_label(name, profile, rules=DEFAULTS):
             "spare_color": rules.get("spare", "pink") if shape["spare"] else None,
             "zone": profile.get("zones", {}).get(zone, zone or None),
             "zone_color": profile.get("zone_colors", {}).get(zone),
+            "zone_code": zone or None,
             "side": tag,
             "side_color": None if tag is None else
             rules["stage_right"] if tag == "SR" else rules["stage_left"]}
@@ -264,6 +265,35 @@ def amp_zone_stripes(model, profile):
             if a.get("switch"):
                 colors.setdefault(a["switch"], set()).add(color)
     return {i: c.pop() for i, c in colors.items() if len(c) == 1 and None not in c}
+
+
+def zone_rank(code):
+    """A zone's place out from the center of the stage: single-letter zones (A, B, C, ...) in
+    order, then the others in name order."""
+    return (len(code) != 1, code)
+
+
+def amp_places(model, profile, rules=DEFAULTS):
+    """{switch id: {"side": "SL" / "SR" / None, "zone": zone code or None}}: where each switch
+    is, from the amplifiers on it, read with the naming profile: the side and zone they all
+    share (None where they differ). Only switches with such amplifiers are listed."""
+    if not profile:
+        return {}
+    found = {}
+    for d in model.get("devices", []):
+        read = amp_label(d.get("original_name") or d.get("name"), profile, rules)
+        if not read or read["spare"]:
+            continue
+        for a in d.get("attachments") or []:
+            if a.get("switch"):
+                found.setdefault(a["switch"], []).append(read)
+    out = {}
+    for switch_id, reads in found.items():
+        sides = {r["side"] for r in reads}
+        zones = {r["zone_code"] for r in reads}
+        out[switch_id] = {"side": sides.pop() if len(sides) == 1 else None,
+                          "zone": zones.pop() if len(zones) == 1 else None}
+    return out
 
 
 def assign(model, rules=DEFAULTS, profile=None):

@@ -2438,6 +2438,7 @@ class MainWindow(QMainWindow):
         except (ValueError, AttributeError):
             style = None
         return {"switches": switches, "amps": amps,
+                "places": colorcode.amp_places(self.model, profile, rules),
                 "copies": self._pa_copies() if rules["secondary_rows"] else [],
                 "style": style or "tape"}
 
