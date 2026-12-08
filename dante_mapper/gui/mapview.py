@@ -16,6 +16,8 @@ from . import theme
 from .widgets import Blinker, issue_lines
 
 GIGABIT = 1000
+SNAP = 24  # px: a switch dropped this close to the header line of the switch beside it snaps
+# into line with it
 LINE_WIDTH = 2.0  # px: every line on the map (links, rails, trunks)
 ZOOMED_OUT = 0.25  # below this scale (12 px names drawn 3 px high) names cannot be read:
 # draw the overview instead
@@ -898,8 +900,9 @@ class MapScene(QGraphicsScene):
                     item.tags = ([("CTL", ink, False)] if control else []) + tag
                 mode = port_mode_tag(a)
                 if mode and self.port_tags:  # its port: TRUNK or LAG, left of its VLAN
+                    # (filled: an outline in its color does not show on a colored header)
                     item.tags = item.tags + [(mode, colors["multicast"] if mode == "LAG" else
-                                              colors["info"], False)]
+                                              colors["info"], True)]
             self.addItem(item)
             self.hubs[hub.id] = item
             groups = []  # [(header row, [its rows])]
@@ -1013,6 +1016,17 @@ class MapScene(QGraphicsScene):
         items = [self.hubs[h.id] for h in hubs if h.id in self.hubs]
         items += [self.rows[d["id"]] for h in hubs for d, _ in h.devices if d["id"] in self.rows]
         return {h.id for h in hubs}, items
+
+    def snap(self, hub_id, dx, dy):
+        """(dx, dy) for switch `hub_id` dragged by (dx, dy), its y moved to put it back in line
+        with the switch beside it when it is dropped near that line (SNAP), so the link
+        between their headers stays straight, without a step."""
+        for line in (self.layout.lines if self.layout else ()):
+            if line.get("in_line") and line.get("child") == hub_id:
+                off = line["points"][-1][1] + dy - line["points"][0][1]
+                if abs(off) < SNAP:
+                    return dx, dy - off
+        return dx, dy
 
     def drag_preview(self, hub_id, ids, items, dx, dy):
         """While switch `hub_id` is dragged: its group (`ids`, `items`) drawn moved by
@@ -1449,7 +1463,8 @@ class MapView(QGraphicsView):
             self.viewport().setCursor(Qt.ClosedHandCursor)
             delta = self.mapToScene(event.position().toPoint()) - moving[2]
             # The group moves as one, its lines and link labels following.
-            self.map.drag_preview(moving[0].hub.id, *moving[1], delta.x(), delta.y())
+            dx, dy = self.map.snap(moving[0].hub.id, delta.x(), delta.y())
+            self.map.drag_preview(moving[0].hub.id, *moving[1], dx, dy)
             return
         drag = getattr(self, "_dragging", None)
         if drag is not None and self._press is not None and \
@@ -1500,7 +1515,8 @@ class MapView(QGraphicsView):
             self._press = None
             self.auto_fit = False  # keep the view where it is when the map is redrawn
             super().mouseReleaseEvent(event)
-            self.hubMoved.emit(moving[0].hub.id, delta.x(), delta.y())
+            self.hubMoved.emit(moving[0].hub.id,
+                               *self.map.snap(moving[0].hub.id, delta.x(), delta.y()))
             return
         if drag is not None and self._press is not None and \
                 (event.position() - self._press).manhattanLength() > 6:

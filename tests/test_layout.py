@@ -1590,6 +1590,22 @@ class PortTagsTest(unittest.TestCase):
             self.assertEqual(tagged, ["This computer (en6)"] if on else [])
 
 
+class SnapTest(unittest.TestCase):
+    """A switch beside another, dropped near its header line, snaps into line with it."""
+
+    def test_snap(self):
+        from PySide6.QtWidgets import QApplication
+        QApplication.instance() or QApplication([])
+        from dante_mapper.gui import mapview, theme
+        scene = mapview.MapScene()
+        scene.show_model(topology.build(demo.raw_for("laptop")), theme.colors(True))
+        line = next(x for x in scene.layout.lines if x.get("in_line"))
+        self.assertEqual(scene.snap(line["child"], 40, 10), (40, 0))
+        self.assertEqual(scene.snap(line["child"], 40, -10), (40, 0))
+        self.assertEqual(scene.snap(line["child"], 40, 80), (40, 80))  # far off: left there
+        self.assertEqual(scene.snap(line["parent"], 40, 10), (40, 10))
+
+
 class RoundedCornersTest(unittest.TestCase):
     """layout.join_corners: every right-angle corner belongs to one line, so it is rounded."""
 
