@@ -27,6 +27,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
+        id: python
         with:
           python-version: "3.12"
           cache: pip
@@ -37,18 +38,32 @@ jobs:
           sudo apt-get install -y -q libegl1 libgl1 libxkbcommon0 libxkbcommon-x11-0 \
             libfontconfig1 libdbus-1-3 libxcb-cursor0 libxcb-icccm4 libxcb-keysyms1 \
             libxcb-shape0 libxcb-xinerama0 libpcap0.8
+      # The installed packages (Qt, PyInstaller...) are kept between runs in a virtual
+      # environment: restored in seconds while requirements.txt, Python's version and PyInstaller's
+      # stay the same (a new Python makes a new one: the environment points at its Python).
+      - name: Packages from the last run
+        id: venv
+        uses: actions/cache@v4
+        with:
+          path: .venv
+          key: quick-venv-${{ runner.os }}-${{ runner.arch }}-py${{ steps.python.outputs.python-version }}-pyi6.22.3-${{ hashFiles('requirements.txt') }}
       - name: Install PyInstaller and Qt
+        if: steps.venv.outputs.cache-hit != 'true'
+        shell: bash
         # (The encryption packages as wheels only: see build.yml.)
-        run: >-
-          python -m pip install --only-binary=cryptography,bcrypt,pynacl
-          pyinstaller==6.22.3 pillow -r requirements.txt
+        run: |
+          python -m venv .venv
+          if [ "$RUNNER_OS" = Windows ]; then PY=.venv/Scripts/python; else PY=.venv/bin/python; fi
+          "$PY" -m pip install --only-binary=cryptography,bcrypt,pynacl \
+            pyinstaller==6.22.3 pillow -r requirements.txt
       - name: Build
         shell: bash
         run: |
           # This build's commit and date, for the update check (updates.py).
           printf 'COMMIT = "%s"\nDATE = "%s"\n' "$(git rev-parse HEAD)" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
             > dante_mapper/build_info.py
-          pyinstaller --noconfirm packaging/network_mapper.spec
+          if [ "$RUNNER_OS" = Windows ]; then PY=.venv/Scripts/python; else PY=.venv/bin/python; fi
+          "$PY" -m PyInstaller --noconfirm packaging/network_mapper.spec
           mkdir -p out
           case "$RUNNER_OS" in
             Windows) cp dist/NetworkMapper.exe "out/$NAME.exe" ;;
