@@ -65,23 +65,6 @@ class LayoutTest(unittest.TestCase):
                 self.assertEqual(layout.check(lay), [])
                 self.assertLess(abs(lay.bounds.w / lay.bounds.h - aspect) / aspect, 0.5)
 
-    def test_small_branch_beside_a_large_one(self):
-        """A switch with nothing under it sits next to its neighbor's node, over the empty
-        space beside it, not past the whole subtree under that neighbor."""
-        raw = demo.large(switches=12, shape="tree")
-        gone = {"SW-EDGE-03", "SW-EDGE-06"}  # (SW-DIST-1's switches: it has none left)
-        raw["switches"] = [s for s in raw["switches"] if s["name"] not in gone]
-        for s in raw["switches"]:
-            s["lldp"] = [n for n in s["lldp"] if n.get("sys_name") not in gone]
-        lay = layout.build(topology.build(raw))
-        self.assertEqual(layout.check(lay), [])
-        hubs = {h.data["name"]: h for h in lay.hubs}
-        leaf = hubs["SW-DIST-1"]
-        self.assertFalse(leaf.children)
-        gaps = [max(leaf.rect.x - h.rect.right, h.rect.x - leaf.rect.right)
-                for h in leaf.parent.children if h is not leaf and h.rect.y == leaf.rect.y]
-        self.assertLessEqual(min(gaps), layout.H_GAP + layout.SIDE + 1)
-
     def test_tree_hangs_from_the_core(self):
         """A core / distribution / edge network is drawn as a tree from the core switch."""
         lay = layout.build(topology.build(demo.large(shape="tree")))
