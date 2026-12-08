@@ -154,6 +154,18 @@ class MonitorTest(unittest.TestCase):
             ("warning", "Linked at 100 Mb/s (the device's report)")])
         self.assertEqual(tracker.status["10.0.0.5"]["sample_rate"]["requested"], 96000)
 
+    def test_lock(self):
+        """A first report of "not locked" is not "No longer locked by Dante Domain Manager"
+        (logged for every device on a network without Dante Domain Manager); a lock and its
+        end are."""
+        tracker = monitor.Tracker()
+        tracker.know({"devices": [{"id": "d1", "name": "AMP-1", "ips": ["10.0.0.5"]}]})
+        for locked in (False, False, True, False):
+            tracker.dante_status("10.0.0.5", S.KIND_LOCK, {"locked": locked})
+        self.assertEqual([e["text"] for e in tracker.events],
+                         ["Locked by Dante Domain Manager",
+                          "No longer locked by Dante Domain Manager"])
+
     def test_port_errors_and_secondary_link(self):
         tracker = monitor.Tracker()
         tracker.know({"devices": [{"id": "d1", "name": "AMP-1", "ips": ["10.0.0.5"]}]})

@@ -367,9 +367,12 @@ class Tracker:
                     elif port["speed"] and not last["speed"]:
                         add("ok", "Secondary link up again (%d Mb/s)" % port["speed"])
         elif kind == dantestatus.KIND_LOCK and values.get("locked") is not None:
-            if values["locked"] != (old or {}).get("locked"):
-                add("info", "Locked by Dante Domain Manager" if values["locked"] else
-                    "No longer locked by Dante Domain Manager")
+            before = (old or {}).get("locked")
+            # (A first report: only a lock is news; "not locked" is not a change from "locked".)
+            if values["locked"] and before is not True:
+                add("info", "Locked by Dante Domain Manager")
+            elif not values["locked"] and before is True:
+                add("info", "No longer locked by Dante Domain Manager")
 
     def heartbeat_counters(self, ip, counters):
         """A heartbeat's port counters (dantestatus.parse_heartbeat): kept as the device's
