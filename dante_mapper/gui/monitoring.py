@@ -34,6 +34,7 @@ TILE_W, TILE_H = 184, 124
 METER_H = 50
 COLUMN_MAX = 6  # amplifiers in a column before a zone's group takes a second column
 SEVERITY = {"error": 3, "warning": 2, "info": 1}
+STATUS_MAX = 90  # characters of a table cell before it is cut short (the rest in its tooltip)
 
 
 def _colors():
@@ -63,9 +64,10 @@ class AmpTile(QWidget):
 
     clicked = Signal(str)
 
-    def __init__(self, device, code, style):
+    def __init__(self, device, code, style, issues=()):
         super().__init__()
         self.device, self.style = device, style
+        self.issues = list(issues)  # [(severity, text)]: the scan's problems for it
         self.tape = [QColor(c) for c in (code or {}).get("tape") or []]
         self.label = (code or {}).get("label") or ""
         self.key = None
@@ -114,7 +116,7 @@ class AmpTile(QWidget):
             problems = lacoustics.amp_problems(name, reading) if reading else []
             temp = reading.get("temperature")
             temps = [temp] if isinstance(temp, (int, float)) else []
-        severity, text = _worst(problems)
+        severity, text = _worst(list(problems) + self.issues)
         self.key = severity if severity in ("error", "warning") else None
         state = text.split(": ", 1)[-1].capitalize() if text else "OK" if reading else "Not read"
         temp_text = units.temp(max(temps)) if temps else ""
@@ -140,7 +142,7 @@ class AmpTile(QWidget):
         head_rect = QRectF(r.x(), r.y(), r.width(), HEAD)
         head = QPainterPath()
         head.addRoundedRect(head_rect, 6, 6)
-        fill, ink = QBrush(c["node_head"]), c["text"]
+        fill, ink = QBrush(c["node_head"]), _ink(c["node_head"])
         x = head_rect.x() + 10
         if self.tape and self.style == "split":
             # The cable tape across the title bar, split on the diagonal (as on the map).
@@ -191,7 +193,7 @@ def amp_groups(amps, profile):
     groups, other = {}, []
     for d in amps:
         read = colorcode.amp_label(d.get("original_name") or d["name"], profile)
-        if not read or read["spare"] and not read.get("zone_code"):
+        if not read or (read["spare"] and not read.get("zone_code")):
             other.append(d)
             continue
         groups.setdefault((read.get("zone_code") or "", read["side"]), []).append(d)
@@ -223,7 +225,7 @@ class AmpsView(QWidget):
         self.box.setContentsMargins(0, 6, 0, 0)
         self.box.setSpacing(10)
 
-    def show_amps(self, amps, profile, codes, style, problems_only):
+    def show_amps(self, amps, profile, codes, style, problems_only, issues=None):
         while self.box.count():
             item = self.box.takeAt(0)
             if item.widget():
@@ -242,7 +244,8 @@ class AmpsView(QWidget):
                     line.addStretch(1)  # (the center of the stage)
                 tiles = []
                 for d in devices:
-                    tile = AmpTile(d, codes.get(d["id"]), style)
+                    tile = AmpTile(d, codes.get(d["id"]), style,
+                                   (issues or {}).get(d["id"], ()))
                     tile.clicked.connect(self.clicked)
                     self.tiles[d["id"]] = tile
                     if not problems_only or tile.key:
@@ -312,7 +315,10 @@ class Table(QWidget):
             self.grid.addWidget(label, 0, i)
         for r, (item_id, cells, marks) in enumerate(rows, 1):
             for i, text in enumerate(cells):
-                label = QLabel(text)
+                label = QLabel(text if len(text) <= STATUS_MAX else
+                               text[:STATUS_MAX - 1].rstrip() + "…")
+                if len(text) > STATUS_MAX:
+                    label.setToolTip(text)
                 style = []
                 if i == 0:
                     style.append("font-weight: 600;")
@@ -342,6 +348,7 @@ class MonitoringPage(QWidget):
         self.codes = {}
         self.style = "split"
         self.lives = []
+        self._current = 0
         self.ps_login = lambda ip: ("powersoft", "powersoft")
         self.la_logins = lambda ip: []
         self.bridge = _Bridge()
@@ -402,33 +409,31 @@ class MonitoringPage(QWidget):
     def amplifiers(self):
         return [d for d in (self.model or {}).get("devices") or []
                 if d.get("unica") is not None or d.get("lacoustics") or
-                d.get("kind") == "amplifier"]
+                d.get("kind") == "amplifier" or (d.get("role") or "").lower() == "amplifier"]
 
     def refresh(self):
         """Fill every tab again from the model."""
         problems_only = bool(self.show_box.currentData())
-        amps = self.amplifiers()
-        self.amps.show_amps(amps, self.profile, self.codes, self.style, problems_only)
         issues = {}
         for issue in (self.model or {}).get("issues") or []:
             for key in ("device", "switch"):
                 if issue.get(key):
                     issues.setdefault(issue[key], []).append((issue["severity"],
                                                               issue["text"]))
+        amps = self.amplifiers()
+        self.amps.show_amps(amps, self.profile, self.codes, self.style, problems_only, issues)
         self.tables["Intercom"].show_rows(*self._intercom(problems_only))
         self.tables["Dante"].show_rows(*self._dante(issues, problems_only))
         self.tables["Switches"].show_rows(*self._switches(issues, problems_only))
+        amp_ids = set(self.amps.tiles)
         bad = sum(1 for tile in self.amps.tiles.values() if tile.key)
-        bad += sum(1 for i in issues.values() if _worst(i)[0] in ("error", "warning"))
+        bad += sum(1 for k, i in issues.items()
+                   if k not in amp_ids and _worst(i)[0] in ("error", "warning"))
         self.count.setText("%d problem%s" % (bad, "" if bad == 1 else "s") if bad else
                            "No problems")
         self.count.setStyleSheet("color: %s;" % _colors()["warning" if bad else
                                                           "muted"].name())
-        self._tab(self.tabs.current() if hasattr(self.tabs, "current") else
-                  self.stack_tab())
-
-    def stack_tab(self):
-        return getattr(self, "_current", 0)
+        self._tab(self._current)
 
     def _intercom(self, problems_only):
         rows = []
@@ -503,7 +508,7 @@ class MonitoringPage(QWidget):
 
     def show_tab(self, name):
         """Show a tab by name ("Wireless")."""
-        self.tabs.set_current(TABS.index(name)) if hasattr(self.tabs, "set_current") else None
+        self.tabs.buttons[TABS.index(name)].setChecked(True)
         self._tab(TABS.index(name))
 
     def showEvent(self, event):
@@ -530,7 +535,7 @@ class MonitoringPage(QWidget):
                     live.start()
                     self.lives.append(live)
             elif d.get("lacoustics"):
-                ip = (d.get("ips") or [None])[0]
+                ip = d["lacoustics"].get("ip") or (d.get("ips") or [None])[0]
                 if ip:
                     live = lacoustics.Live(ip, self.la_logins(ip), emit, every=0.5, full=10.0)
                     live.start()

@@ -51,13 +51,14 @@ from .widgets import Blinker, empty_model, issue_lines, table_text
 APP_NAME = "Network Mapper"
 # The pages, in the order of the toolbar's segmented control (and Ctrl/⌘+1 to 8). These names
 # are also keys (workspaces, the search field's placeholders): change them everywhere at once.
-PAGES = ("Network", "Config", "Devices", "Flows", "Connections", "Clock", "Wireless",
+PAGES = ("Network", "Config", "Devices", "Flows", "Connections", "Clock", "Monitoring",
          "Log")
-RENAMED_PAGES = {"Switches": "Config"}  # (saved workspaces and settings use the old names)
+# (saved workspaces and settings use the old names)
+RENAMED_PAGES = {"Switches": "Config", "Wireless": "Monitoring"}
 # The search field's placeholder on each page: on the map it finds, in a table it filters.
 PLACEHOLDERS = {"Network": "Find a device", "Devices": "Filter devices", "Flows": "Filter flows",
                 "Connections": "Filter devices", "Clock": "Filter devices",
-                "Wireless": "Find a device",
+                "Monitoring": "Find a device",
                 "Config": "Find a device", "Log": "Filter the Log"}
 HELP_URL = "https://github.com/bacoj913/Network-Mapper"
 # A device's kind as shown to the user, in Title Case (the Type column, the sidebar's
@@ -662,6 +663,13 @@ class MainWindow(QMainWindow):
         self.switches_page.deviceActivated.connect(
             lambda i: (self.tabs.setCurrentWidget(self.view), self.select("device", i, True)))
 
+        # Monitoring: amplifiers, wireless, intercom, Dante and switches at a glance.
+        from .monitoring import MonitoringPage
+        self.monitoring_page = MonitoringPage(self.wireless_page)
+        self.monitoring_page.ps_login = self._powersoft_login
+        self.monitoring_page.la_logins = self._lacoustics_logins
+        self.monitoring_page.deviceActivated.connect(self._monitoring_activated)
+
         # Log: errors and events, scan to scan.
         self.log_page = logpage.LogPage(self._save_log_csv)
         if self.card_not_found:  # (after the window is built, so the Log keeps it)
@@ -692,7 +700,7 @@ class MainWindow(QMainWindow):
         self.tabs.addTab(routing.RoutingPage(self.routing_view), "Flows")
         self.tabs.addTab(self.connections_page, "Connections")
         self.tabs.addTab(self.clock_page, "Clock")
-        self.tabs.addTab(self.wireless_page, "Wireless")
+        self.tabs.addTab(self.monitoring_page, "Monitoring")
         self.tabs.addTab(self.log_page, "Log")
         self.setCentralWidget(self.tabs)
         # The smallest window: set here only, never by what is in it.
@@ -2189,6 +2197,7 @@ class MainWindow(QMainWindow):
             self.model = dict(self.model, issues=live + list(self.model["issues"]))
         receivers = self.receivers()
         self.wireless_page.set_receivers(receivers)
+        self._fill_monitoring()
         if self.wireless_window is not None:
             self.wireless_window.page.set_receivers(receivers)
         if self.group:
@@ -4250,6 +4259,24 @@ class MainWindow(QMainWindow):
         menu.addAction(self.act_export)
         return menu.exec(pos) if show else menu
 
+    def _fill_monitoring(self):
+        """The Monitoring page, from the map: the amplifiers' zones and sides from the naming
+        profile, their cable tape (as in PA View) and the tape style (Settings → PA View)."""
+        if not self.model:
+            self.monitoring_page.set_model(None)
+            return
+        profile = self.naming_profile if self.act_use_profile.isChecked() else None
+        self.monitoring_page.set_model(self.model, profile, self._pa_codes().get("amps") or {},
+                                       self.prefs.get("monitor_tape") or "split")
+
+    def _monitoring_activated(self, item_id):
+        """A device clicked in Monitoring: its Controls page in Config (a switch: its ports)."""
+        if any(s["id"] == item_id for s in (self.model or {}).get("switches") or []):
+            self.show_switch(item_id)
+            return
+        self.switches_page.show_device_section(item_id, "Controls")
+        self.tabs.setCurrentWidget(self.switches_page)
+
     def _link_clicked(self, link):
         """A link clicked in the Details panel: "rename:<id>" renames a device, "switch:<id>"
         shows a switch's ports, "config:<section>:<id>" a device's section in Config."""
@@ -5079,7 +5106,7 @@ class MainWindow(QMainWindow):
                     "track_offline", "keep_log", "log_limit", "show_notes", "beta",
                     "beta_routing", "beta_device", "beta_intercom",
                     "beta_bridge", "confirm_changes", "round_corners", "vlan_labels",
-                    "port_tags", "join_stations", "earlier_names"):
+                    "port_tags", "join_stations", "earlier_names", "monitor_tape"):
             self.settings.setValue("pref_" + key, p[key])
         app = QApplication.instance()
         L.set_card_width(p["card_width"])
@@ -5093,6 +5120,9 @@ class MainWindow(QMainWindow):
         units.set_system(p["units"])
         if not initial and old.get("units") != p["units"] and self.model:
             self._redraw()  # (temperatures and cable lengths in the new units)
+        if not initial and hasattr(self, "monitoring_page") and \
+                (old.get("units"), old.get("monitor_tape")) != (p["units"], p["monitor_tape"]):
+            self._fill_monitoring()
         CalmStyle.wake_ms = settingsdialog.tooltip_ms(p["tooltip_delay"])
         Blinker.shared().set_enabled(bool(p["blink"]))
         eventlog.LIMIT = int(p["log_limit"])

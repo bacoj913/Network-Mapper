@@ -397,7 +397,7 @@ class MonitorTest(unittest.TestCase):
         from dante_mapper.gui import window
         from dante_mapper.gui.wirelessmonitor import MonitorWindow
         QApplication.instance() or QApplication([])
-        self.assertIn("Wireless", window.PAGES)
+        self.assertIn("Monitoring", window.PAGES)  # (its Wireless tab: the wireless page)
         self.assertEqual(MonitorWindow().windowTitle(), "Wireless Monitor")
         import tempfile
         from PySide6.QtCore import QSettings
@@ -406,7 +406,7 @@ class MonitorTest(unittest.TestCase):
             QSettings.setPath(QSettings.IniFormat, QSettings.UserScope, tmp)
             win = window.MainWindow({"demo": True})
             win.show()
-            button = win.page_buttons[window.PAGES.index("Wireless")]
+            button = win.page_buttons[window.PAGES.index("Monitoring")]
             win.set_model(topology.build(demo.raw()))
             self.assertFalse(button.isHidden())  # (always: the switcher fits, centered)
             raw = demo.raw()

@@ -57,6 +57,7 @@ PREFS = {
     "dark": True,
     "vibrant": True, "colorblind": False, "workspace": "Default",
     "pa_view": False, "use_naming_profile": True, "color_code": "",
+    "monitor_tape": "split",
     # VLAN labels ({"4000": "Management"} as JSON), shown wherever a VLAN is.
     "vlan_labels": "",
 }
@@ -760,6 +761,12 @@ class SettingsDialog(QDialog):
         """The PA View page (colorpage.py)."""
         from .colorpage import ColorCodePage
         self.color = ColorCodePage(self, form, self.prefs.get("color_code") or "", self.prefs)
+        from .monitoring import TAPE_STYLES
+        self.monitor_tape = _combo(TAPE_STYLES, self.prefs.get("monitor_tape") or "split")
+        self.monitor_tape.setToolTip("How an amplifier's cable tape is drawn on its title bar "
+                                     "in Monitoring")
+        form.addRow(_heading("Monitoring"))
+        form.addRow("Monitoring Tape", self.monitor_tape)
 
     def _beta(self, form):
         """The Beta page: the main Beta setting, then routing, device settings, cable tests,
@@ -985,6 +992,7 @@ class SettingsDialog(QDialog):
             set_combo(self.workspace, "Default")
         elif page == "PA View":
             self.color.restore()
+            set_combo(self.monitor_tape, d["monitor_tape"])
         elif page == "Beta":
             self.beta.setChecked(d["beta"])
             self.beta_routing.setChecked(d["beta_routing"])
@@ -1061,6 +1069,7 @@ class SettingsDialog(QDialog):
             "dark": self.dark.isChecked(), "vibrant": self.vibrant.isChecked(),
             "colorblind": self.colorblind.isChecked(), "workspace": self.workspace_chosen(),
             "pa_view": self.color.pa_view.isChecked(),
+            "monitor_tape": self.monitor_tape.currentData(),
             "use_naming_profile": self.use_profile.isChecked(),
             "color_code": json.dumps(self.color.values()),
             "vlan_labels": json.dumps(self.vlan_labels(), sort_keys=True),
