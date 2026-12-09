@@ -647,9 +647,7 @@ class MainWindow(QMainWindow):
 
         # Clock: PTP leaders, gPTP grandmasters, who follows them, sample rates, lock.
         self.clock_page = clockpage.ClockPage(self._table)
-        # Wireless (#68): every receiver's channels; also Network Tools → Wireless Monitor.
-        from .wirelessmonitor import MonitorPage
-        self.wireless_page = MonitorPage()
+        # Network Tools → Wireless Monitor (#68): every receiver's channels as strips.
         self.wireless_window = None
         self.clock_page.deviceActivated.connect(lambda i: self.select("device", i))
 
@@ -666,7 +664,7 @@ class MainWindow(QMainWindow):
 
         # Monitoring: amplifiers, wireless, intercom, Dante and switches at a glance.
         from .monitoring import MonitoringPage
-        self.monitoring_page = MonitoringPage(self.wireless_page)
+        self.monitoring_page = MonitoringPage()
         self.monitoring_page.ps_login = self._powersoft_login
         self.monitoring_page.la_logins = self._lacoustics_logins
         self.monitoring_page.deviceActivated.connect(self._monitoring_activated)
@@ -2047,6 +2045,7 @@ class MainWindow(QMainWindow):
         if rates != self.rates:
             had = {k for k, ports in self.rates.items() for p in ports}
             self.rates = rates
+            self.monitoring_page.set_rates(rates)
             self._apply_overlays()
             # Card width "Fit contents": traffic appearing on a row can make it the widest.
             if had != {k for k, ports in rates.items() for p in ports} and \
@@ -2198,11 +2197,9 @@ class MainWindow(QMainWindow):
         live = [i for device, i in self.live_issues.items() if device in ids]
         if live:  # heard since the scan: a device that is now offline
             self.model = dict(self.model, issues=live + list(self.model["issues"]))
-        receivers = self.receivers()
-        self.wireless_page.set_receivers(receivers)
         self._fill_monitoring()
         if self.wireless_window is not None:
-            self.wireless_window.page.set_receivers(receivers)
+            self.wireless_window.page.set_receivers(self.receivers())
         if self.group:
             self._group_now = self.group_ids(self.group)
         self._redraw(fit=self.first_fit)

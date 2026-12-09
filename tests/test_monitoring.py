@@ -56,6 +56,18 @@ class AmpGroupsTest(unittest.TestCase):
         # Other zones under their side; names the convention does not read last.
         self.assertEqual([g[0] for g in second], ["SUB  ·  SR", "Other"])
 
+    def test_subs_nearest_the_center(self):
+        profile = colorcode.load_profile(json.dumps({
+            "zones": {"SB": "Subs", "FF": "Front fill"},
+            "pattern": r"^(?P<zone>A|SB|FF)\.(?P<side>[LR])(?P<cable>\d+)\.(?P<boxes>\d+-\d+)$",
+            "label": "{boxes}"}))
+        amps = [amp(n) for n in ("FF.L1.1-2", "SB.L1.1-2", "FF.R1.1-2", "SB.R1.1-2")]
+        _top, second = monitoring.amp_groups(amps, profile)
+        # Seen from FOH: stage right (L) on the left, its subs at its right edge (the
+        # center); stage left's subs at its left edge.
+        self.assertEqual([g[0] for g in second], ["FF  ·  SR", "SB  ·  SR", "SB  ·  SL",
+                                                  "FF  ·  SL"])
+
     def test_without_a_profile(self):
         top, second = monitoring.amp_groups(model()["devices"][:2], None)
         self.assertEqual(top, [])
@@ -66,8 +78,7 @@ class PageTest(unittest.TestCase):
     """The page filled from a map, and its tabs."""
 
     def setUp(self):
-        from dante_mapper.gui.wirelessmonitor import MonitorPage
-        self.page = monitoring.MonitoringPage(MonitorPage())
+        self.page = monitoring.MonitoringPage()
         codes = {"id-A.L1.1-2": {"tape": ["#8b4513"], "label": "BRN 1&2"}}
         self.page.set_model(model(), PROFILE, codes)
 
@@ -97,11 +108,11 @@ class PageTest(unittest.TestCase):
 
     def test_tables_and_count(self):
         self.page.show_tab("Dante")
-        self.assertEqual(self.page.stack.currentIndex(), 3 + 1)
+        self.assertEqual(self.page.stack.currentIndex(), 4 + 1)
         self.assertEqual(self.page.count.text(), "1 problem")
         self.page.show_box.setCurrentIndex(1)  # Problems Only
         self.assertEqual(len(self.page.amps.tiles), 7)  # (read, but only problems shown)
-        self.assertEqual(self.page.stack.currentIndex(), 4)  # (the tab is kept)
+        self.assertEqual(self.page.stack.currentIndex(), 5)  # (the tab is kept)
 
     def test_temperature_kept_between_readings(self):
         """Meters come several times a second, health every few seconds: the temperature
@@ -137,6 +148,65 @@ class PageTest(unittest.TestCase):
         self.page.set_model(model(), PROFILE, {}, "edge")  # (a change: laid out again)
         self.assertEqual(fits, [1])
         self.assertIsNot(self.page.amps.tiles["id-A.L1.1-2"], tile)
+
+    def test_sides_as_wide_as_each_other(self):
+        """The center of the stage is the center of the page."""
+        sides = self.page.amps.sides
+        self.assertEqual(sides["SR"].minimumWidth(), sides["SL"].minimumWidth())
+        self.assertGreater(sides["SR"].minimumWidth(), 0)
+
+    def test_tab_counts(self):
+        texts = [b.text() for b in self.page.tabs.buttons]
+        self.assertEqual(texts, ["Amplifiers (7)", "Wireless", "Intercom (1)", "Dante (1)",
+                                 "Switches (1)"])
+
+    def test_receivers(self):
+        data = model()
+        data["devices"].append({
+            "id": "rx1", "name": "RX-1", "model": "ULXD4Q", "ips": ["192.0.2.40"],
+            "wireless": {"system": "shure", "model": "ULXD4Q", "band": "G50", "channels": [
+                {"index": 1, "name": "VOX 1", "tx": "ULXD2", "battery": 4, "runtime": 310,
+                 "antenna": "A", "rf": -60, "audio": -20},
+                {"index": 2, "name": "VOX 2", "tx": "ULXD2", "battery": 1, "runtime": 20,
+                 "antenna": "B", "rf": -70, "audio": -30}]}})
+        self.page.set_model(data, PROFILE, {})
+        tile = self.page.receivers.tiles["rx1"]
+        self.assertEqual(len(tile.channels), 2)
+        self.assertEqual(tile.channels[0].time.text(), "5 h 10 min")
+        self.assertEqual(tile.channels[0].battery.bars, 4)
+        self.assertEqual(tile.key, "warning")  # (VOX 2's battery is low)
+        self.assertIn("VOX 2: battery low", tile.info.text())
+        self.assertEqual(tile.subtitle(), "ULXD4Q  ·  G50  ·  192.0.2.40")
+        self.assertEqual(self.page.tabs.buttons[1].text(), "Wireless (1)")
+        self.page.show_tab("Wireless")
+        self.assertEqual(self.page.stack.currentIndex(), 2)
+        tile.set_reading({"channels": [{"index": 1, "name": "VOX 1", "tx": None}]})
+        self.assertEqual(tile.channels[0].time.text(), "No TX")
+        self.assertEqual(len(tile.channels), 1)
+
+    def test_dante_errors_and_late_packets(self):
+        device = {"port_errors": {"primary": 2, "secondary": 1},
+                  "avb": {"counters": {"streams_in": {"0": {"late_timestamp": 12},
+                                                      "1": {"late_timestamp": 0}}}}}
+        self.assertEqual(monitoring.dante_errors(device), (3, 12))
+        self.assertEqual(monitoring.dante_errors({}), (None, None))
+        headers, rows = self.page._dante({}, False)
+        self.assertEqual(headers[-3:], ["Errors", "Packets", "Status"])
+        self.assertEqual(rows[0][1][-3:-1], ["—", "—"])  # (not reported)
+        self.assertEqual(monitoring.without_name("SW-1: weak light", "SW-1"), "Weak light")
+        self.assertEqual(monitoring.without_name("SW-1 Port 6 drops", "SW-1"), "Port 6 drops")
+
+    def test_busiest_link(self):
+        switch = {"ports": {"26": {"name": "Port 26"}}}
+        self.assertEqual(monitoring.busiest_link(switch, {"1": [154e6, 2e6],
+                                                          "26": [3e6, 1.2e9]}),
+                         "Port 26  ·  1.2 Gb/s")
+        self.assertEqual(monitoring.busiest_link(switch, None), "—")
+        table = self.page.tables["Switches"]
+        before = table.labels[0][5]
+        self.page.set_rates({"sw1": {"1": [199e6, 0]}})
+        self.assertIs(table.labels[0][5], before)  # (changed in place, not rebuilt)
+        self.assertEqual(before.text(), "Port 1  ·  199 Mb/s")
 
     def test_click_opens_config(self):
         seen = []

@@ -415,7 +415,8 @@ class MonitorTest(unittest.TestCase):
             win.set_model(topology.build(raw))
             self.assertFalse(button.isHidden())
             self.assertEqual([r[1] for r in win.receivers()], ["ULXD-RX"])
-            self.assertEqual(list(win.wireless_page.pages), [win.receivers()[0][0]])
+            self.assertEqual(list(win.monitoring_page.receivers.tiles),
+                             [win.receivers()[0][0]])
             win.close()
 
 

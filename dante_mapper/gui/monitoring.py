@@ -9,13 +9,19 @@ Tabs:
                 Laid out as the PA is seen from FOH: stage right on the left, stage left on
                 the right, the first zone (A) nearest the center and the others outward;
                 zones that are not arrays (subs, fills, delays) in a second row under their
-                side. The zones and sides come from the company profile's naming convention.
-    Wireless    every receiver's channels (wirelessmonitor.MonitorPage).
+                side, the subs nearest the center. The zones and sides come from the company
+                profile's naming convention.
+    Wireless    every receiver as a tile: each channel's RF, audio, battery and time
+                left.
     Intercom    every intercom system: its state and problems.
-    Dante       every Dante device: clock, latency, flows and problems.
-    Switches    every switch: ports up, errors, CPU and its worst problem.
+    Dante       every Dante device: status, clock, latency, flows, port errors and
+                late packets.
+    Switches    every switch: ports up, errors, CPU, busiest link and its worst
+                problem.
 
 Amplifiers and receivers are read live only while their tab is shown."""
+
+import re
 
 from PySide6.QtCore import QObject, QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QBrush, QColor, QFont, QLinearGradient, QPainter, QPainterPath, QPen
@@ -23,10 +29,11 @@ from PySide6.QtWidgets import (QComboBox, QFrame, QGraphicsScene, QGraphicsView,
                                QHBoxLayout, QLabel, QScrollArea, QStackedWidget, QVBoxLayout,
                                QWidget)
 
-from .. import colorcode, comms, lacoustics, layout as L, unica, units
+from .. import colorcode, comms, lacoustics, layout as L, unica, units, wireless
 from . import theme
 from .glensoundview import Meter, Panel
 from .widgets import EmptyState, LabelFlash, NewDevices, Segmented
+from .wirelessview import RF_FLOOR, RF_TOP, RfMeter
 
 TABS = ("Amplifiers", "Wireless", "Intercom", "Dante", "Switches")
 TAPE_STYLES = (("split", "Split (Diagonal)"), ("edge", "Edge"))
@@ -34,6 +41,8 @@ HEAD = 34  # an amplifier tile's title bar
 TILE_W, TILE_H = 236, 156
 METER_H = 50
 CENTER_GAP = 40  # px between stage right and stage left
+CHANNEL_W = 64  # a receiver channel's column
+OTHER_ROW = 8  # amplifiers in a row of the group the naming convention does not read
 COLUMN_MAX = 6  # amplifiers in a column before a zone's group takes a second column
 SEVERITY = {"error": 3, "warning": 2, "info": 1}
 STATUS_MAX = 90  # characters of a table cell before it is cut short (the rest in its tooltip)
@@ -121,13 +130,14 @@ class MeterGroup(QWidget):
             bar.set_name(names.get(n + 1, ""))
 
 
-class AmpTile(QWidget):
-    """One amplifier: a title bar (its name, cable tape label and model), its input and
-    output meters, and its state and temperature. Click: its Controls page in Config."""
+class Tile(QWidget):
+    """A device as a tile, drawn as the map's switches are: a title bar (its name, then its
+    cable tape label, model and address), the outline in the color of its worst problem, a
+    flash when just found. Click: `clicked(device id)`."""
 
     clicked = Signal(str)
 
-    def __init__(self, device, code, style, issues=()):
+    def __init__(self, device, code=None, style="split", issues=()):
         super().__init__()
         self.device, self.style = device, style
         self.id = device["id"]
@@ -136,78 +146,27 @@ class AmpTile(QWidget):
         self.label = (code or {}).get("label") or ""
         self.key = None
         self.live = False  # (read live: the scan's reading is older)
-        self.setFixedSize(TILE_W, TILE_H)
         self.setCursor(Qt.PointingHandCursor)
         NewDevices.shared().beat.connect(self.update)
         self.setToolTip("Open %s's Controls page in Config" % device["name"])
-        box = QVBoxLayout(self)
-        box.setContentsMargins(10, HEAD + 6, 10, 6)
-        box.setSpacing(4)
-        row = QHBoxLayout()
-        row.setSpacing(10)
-        self.inputs = MeterGroup("In", "In")
-        self.outputs = MeterGroup("Out", "Out")
-        row.addWidget(self.inputs)
-        row.addWidget(self.outputs)
-        row.addStretch(1)
-        box.addLayout(row)
+        self.box = QVBoxLayout(self)
+        self.box.setContentsMargins(10, HEAD + 6, 10, 6)
+        self.box.setSpacing(4)
         self.info = QLabel()
-        box.addWidget(self.info)
-        self.set_reading(None)
 
-    def set_reading(self, reading):
-        """Show a reading: Powersoft (unica) or L-Acoustics (lacoustics.amp_reading). A
-        reading carries only what changed (meters several times a second, health every few
-        seconds): the rest is kept from the readings before, so the temperature and state
-        do not come and go."""
-        d = self.device
-        name = d["name"]
-        if reading:
-            self.live = True
-        if reading is None:  # (what the scan found)
-            ps = d.get("unica") or {}
-            reading = {"health": ps.get("health") or {}, "standby": ps.get("standby")} \
-                if ps else d.get("lacoustics") or {}
-        self.kept = dict(getattr(self, "kept", {}), **{
-            k: v for k, v in reading.items() if v not in (None, {}, []) and k != "meters"})
-        if reading.get("meters"):
-            self.kept_meters = reading["meters"]
-        kept = self.kept
-        meters = reading.get("meters") or {}
-        kept_meters = getattr(self, "kept_meters", None) or {}
-        health = (d.get("unica") or {}).get("health") or {}
-        outs = len(kept_meters.get("outputs") or []) or len(health.get("temps") or []) \
-            or len(self.outputs.bars) or 4
-        ins = len(kept_meters.get("inputs") or []) or len(self.inputs.bars) or outs
-        self.inputs.set_count(ins)
-        self.outputs.set_count(outs)
-        if meters:
-            self.inputs.set_levels(meters.get("inputs") or [])
-            self.outputs.set_levels(meters.get("outputs") or [])
-        self.outputs.set_names({o.get("index"): o.get("name") or ""
-                                for o in kept.get("outputs") or [] if isinstance(o, dict)})
-        mains = None
-        if d.get("unica") is not None or "health" in kept:
-            health = kept.get("health") or {}
-            problems = unica.problems(name, health) if health else []
-            temps = [t for t in (health.get("temps") or []) + [health.get("psu_temp")]
-                     if isinstance(t, (int, float))]
-            if "mains" in health:
-                mains = health["mains"] not in unica.MAINS
-        else:
-            problems = lacoustics.amp_problems(name, kept) if kept else []
-            temp = kept.get("temperature")
-            temps = [temp] if isinstance(temp, (int, float)) else []
-            if "mains" in (kept.get("power") or {}):
-                mains = bool(kept["power"]["mains"])
+    def subtitle(self):
+        """The title bar's second line."""
+        address = (self.device.get("ips") or [""])[0]
+        return "  ·  ".join(x for x in (self.label, self.device.get("model") or "", address)
+                            if x)
+
+    def show_state(self, problems, parts, read):
+        """The bottom line: the worst problem (its own and the scan's, without the device's
+        name) or OK / Not read, then `parts`; the outline in that problem's color."""
         severity, text = _worst(list(problems) + self.issues)
         self.key = severity if severity in ("error", "warning") else None
-        state = text.split(": ", 1)[-1].capitalize() if text else "OK" if kept else "Not read"
-        if kept.get("standby") and not text:
-            state = "Standby"
-        parts = [state, units.temp(max(temps)) if temps else "",
-                 "" if mains is None else "Mains OK" if mains else "Mains fault"]
-        self.info.setText("  ·  ".join(x for x in parts if x))
+        state = without_name(text, self.device["name"]) or ("OK" if read else "Not read")
+        self.info.setText("  ·  ".join(x for x in [state] + list(parts) if x))
         self.info.setToolTip(text)
         c = _colors()
         self.info.setStyleSheet("color: %s; font-size: 11px;" % (
@@ -269,10 +228,207 @@ class AmpTile(QWidget):
         font.setPixelSize(10)
         font.setBold(False)
         p.setFont(font)
-        address = (self.device.get("ips") or [""])[0]
-        sub = "  ·  ".join(x for x in (self.label, self.device.get("model") or "", address) if x)
+        sub = self.subtitle()
         p.drawText(QRectF(x, head_rect.y() + 17, width, 13), Qt.AlignLeft | Qt.AlignVCenter,
                    p.fontMetrics().elidedText(sub, Qt.ElideRight, int(width)))
+
+
+class AmpTile(Tile):
+    """One amplifier: a title bar (its name, cable tape label and model), its input and
+    output meters, and its state and temperature. Click: its Controls page in Config."""
+
+    def __init__(self, device, code, style, issues=()):
+        super().__init__(device, code, style, issues)
+        self.setFixedSize(TILE_W, TILE_H)
+        box = self.box
+        row = QHBoxLayout()
+        row.setSpacing(10)
+        self.inputs = MeterGroup("In", "In")
+        self.outputs = MeterGroup("Out", "Out")
+        row.addWidget(self.inputs)
+        row.addWidget(self.outputs)
+        row.addStretch(1)
+        box.addLayout(row)
+        box.addWidget(self.info)
+        self.set_reading(None)
+
+    def set_reading(self, reading):
+        """Show a reading: Powersoft (unica) or L-Acoustics (lacoustics.amp_reading). A
+        reading carries only what changed (meters several times a second, health every few
+        seconds): the rest is kept from the readings before, so the temperature and state
+        do not come and go."""
+        d = self.device
+        name = d["name"]
+        if reading:
+            self.live = True
+        if reading is None:  # (what the scan found)
+            ps = d.get("unica") or {}
+            reading = {"health": ps.get("health") or {}, "standby": ps.get("standby")} \
+                if ps else d.get("lacoustics") or {}
+        self.kept = dict(getattr(self, "kept", {}), **{
+            k: v for k, v in reading.items() if v not in (None, {}, []) and k != "meters"})
+        if reading.get("meters"):
+            self.kept_meters = reading["meters"]
+        kept = self.kept
+        meters = reading.get("meters") or {}
+        kept_meters = getattr(self, "kept_meters", None) or {}
+        health = (d.get("unica") or {}).get("health") or {}
+        outs = len(kept_meters.get("outputs") or []) or len(health.get("temps") or []) \
+            or len(self.outputs.bars) or 4
+        ins = len(kept_meters.get("inputs") or []) or len(self.inputs.bars) or outs
+        self.inputs.set_count(ins)
+        self.outputs.set_count(outs)
+        if meters:
+            self.inputs.set_levels(meters.get("inputs") or [])
+            self.outputs.set_levels(meters.get("outputs") or [])
+        self.outputs.set_names({o.get("index"): o.get("name") or ""
+                                for o in kept.get("outputs") or [] if isinstance(o, dict)})
+        mains = None
+        if d.get("unica") is not None or "health" in kept:
+            health = kept.get("health") or {}
+            problems = unica.problems(name, health) if health else []
+            temps = [t for t in (health.get("temps") or []) + [health.get("psu_temp")]
+                     if isinstance(t, (int, float))]
+            if "mains" in health:
+                mains = health["mains"] not in unica.MAINS
+        else:
+            problems = lacoustics.amp_problems(name, kept) if kept else []
+            temp = kept.get("temperature")
+            temps = [temp] if isinstance(temp, (int, float)) else []
+            if "mains" in (kept.get("power") or {}):
+                mains = bool(kept["power"]["mains"])
+        if kept.get("standby") and not _worst(list(problems) + self.issues)[1]:
+            problems = list(problems) + [("info", "Standby")]  # (shown in place of OK)
+        self.show_state(problems, [units.temp(max(temps)) if temps else "",
+                                   "" if mains is None else "Mains OK" if mains else
+                                   "Mains fault"], bool(kept))
+
+
+class Battery(QWidget):
+    """A transmitter's battery as five bars (None: no transmitter or not read)."""
+
+    def __init__(self):
+        super().__init__()
+        self.bars = None
+        self.setFixedSize(7, METER_H)
+
+    def set_bars(self, bars):
+        if bars != self.bars:
+            self.bars = bars
+            self.update()
+
+    def paintEvent(self, _):
+        c = _colors()
+        p = QPainter(self)
+        gap, n = 2, 5
+        h = (self.height() - 2 * 4 - gap * (n - 1)) / float(n)
+        color = c["error"] if self.bars is not None and self.bars <= 1 else \
+            c["warning"] if self.bars == 2 else c["ok"]
+        for i in range(n):  # (bar 1 at the bottom)
+            y = self.height() - 4 - (i + 1) * h - i * gap
+            on = self.bars is not None and i < self.bars
+            p.fillRect(QRectF(0, y, self.width(), h), color if on else c["base"])
+            p.setPen(QPen(c["border"], 1))
+            p.drawRect(QRectF(0.5, y + 0.5, self.width() - 1, h - 1))
+
+
+class Channel(QWidget):
+    """One receiver channel: its name, the RF level, the audio level and the battery, then
+    the antenna in use and the time left."""
+
+    def __init__(self):
+        super().__init__()
+        self.setFixedWidth(CHANNEL_W)
+        c = _colors()
+        box = QVBoxLayout(self)
+        box.setContentsMargins(0, 0, 0, 0)
+        box.setSpacing(3)
+        self.name = QLabel()
+        self.name.setStyleSheet("font-weight: 600; font-size: 10px;")
+        box.addWidget(self.name)
+        row = QHBoxLayout()
+        row.setSpacing(3)
+        self.rf = RfMeter(METER_H)
+        self.rf.setFixedSize(7, METER_H)
+        self.audio = Meter(METER_H)
+        self.audio.setFixedSize(7, METER_H)
+        self.battery = Battery()
+        for widget in (self.rf, self.audio, self.battery):
+            row.addWidget(widget)
+        self.antenna = QLabel()
+        self.antenna.setStyleSheet("color: %s; font-size: 9px;" % c["muted"].name())
+        row.addWidget(self.antenna, 0, Qt.AlignBottom)
+        row.addStretch(1)
+        box.addLayout(row)
+        self.time = QLabel()
+        self.time.setStyleSheet("color: %s; font-size: 10px;" % c["muted"].name())
+        box.addWidget(self.time)
+
+    def set_channel(self, ch):
+        """A channel of a wireless reading (wireless.py)."""
+        on = bool(ch.get("tx"))
+        name = ch.get("name") or "Channel %d" % ch.get("index", 0)
+        self.name.setText(self.name.fontMetrics().elidedText(name, Qt.ElideRight, CHANNEL_W))
+        rf = ch.get("rf")
+        if rf is None and ch.get("rsqi") is not None:  # (EW-DX: signal quality, 0-100 %)
+            rf = RF_FLOOR + (RF_TOP - RF_FLOOR) * ch["rsqi"] / 100.0
+        self.rf.set_level(rf if on else None)
+        self.audio.set_level(ch.get("audio") if on else None)
+        self.battery.set_bars(ch.get("battery") if on else None)
+        self.antenna.setText(ch.get("antenna") or "" if on else "")
+        runtime = ch.get("runtime")
+        self.time.setText(("%d h %02d min" % divmod(runtime, 60) if runtime is not None else
+                           "%d %%" % ch["battery_percent"] if ch.get("battery_percent")
+                           is not None else "—") if on else "No TX")
+        self.setToolTip("\n".join(x for x in (
+            name, ch.get("tx") or "No transmitter",
+            "%.3f MHz" % ch["frequency"] if ch.get("frequency") else "",
+            "RF %d dBm (antenna %s)" % (rf, ch.get("antenna") or "—")
+            if on and rf is not None else "",
+            "Audio %d dBFS" % ch["audio"] if on and ch.get("audio") is not None else "")
+            if x))
+
+
+class ReceiverTile(Tile):
+    """One wireless receiver: a title bar (its name, model, band and address), a column per
+    channel, and its state. Click: its Controls page in Config."""
+
+    def __init__(self, device, issues=()):
+        super().__init__(device, issues=issues)
+        self.channels = []
+        self.row = QHBoxLayout()
+        self.row.setSpacing(10)
+        self.row.addStretch(1)
+        self.box.addLayout(self.row)
+        self.box.addWidget(self.info)
+        self.set_reading(None)
+
+    def subtitle(self):
+        reading = self.device.get("wireless") or {}
+        address = (self.device.get("ips") or [""])[0]
+        return "  ·  ".join(x for x in (self.device.get("model") or reading.get("model") or "",
+                                        reading.get("band") or "", address) if x)
+
+    def set_reading(self, reading):
+        """Show a reading (wireless.py); None: the scan's."""
+        if reading:
+            self.live = True
+        if reading is None:
+            reading = self.device.get("wireless") or {}
+        channels = reading.get("channels") or []
+        while len(self.channels) < len(channels):
+            column = Channel()
+            self.row.insertWidget(len(self.channels), column)
+            self.channels.append(column)
+        while len(self.channels) > len(channels):
+            column = self.channels.pop()
+            self.row.removeWidget(column)
+            column.deleteLater()
+        for column, ch in zip(self.channels, channels):
+            column.set_channel(ch)
+        self.setFixedSize(max(TILE_W, 20 + len(channels) * (CHANNEL_W + 10) - 10), TILE_H)
+        self.show_state(wireless.problems(self.device["name"], reading), [],
+                        bool(channels))
 
 
 class FitView(QGraphicsView):
@@ -281,13 +437,16 @@ class FitView(QGraphicsView):
 
     MIN_SCALE, MAX_SCALE = 0.6, 2.0
 
-    def __init__(self, widget):
+    def __init__(self, widget, max_scale=None):
         super().__init__()
+        if max_scale:
+            self.MAX_SCALE = max_scale
         self.setFrameShape(QFrame.NoFrame)
         self.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing)
         self.setAlignment(Qt.AlignHCenter | Qt.AlignTop)
         self.setScene(QGraphicsScene(self))
         self.widget = widget
+        widget.setAutoFillBackground(True)  # (its gaps drawn over what was there before)
         self.proxy = self.scene().addWidget(widget)
         self.scale_now = 1.0
         self.timer = QTimer(self)
@@ -312,8 +471,8 @@ class FitView(QGraphicsView):
             for n in self.widget.column_choices():
                 self.widget.set_column_max(n)
                 self.widget.layout().activate()
-                scale = self._scale_for(self.widget.layout().sizeHint())
-                if best is None or scale > best[0] + 0.01:
+                scale = min(self.MAX_SCALE, self._scale_for(self.widget.layout().sizeHint()))
+                if best is None or scale > best[0] + 0.01:  # (a tie: the first choice)
                     best = (scale, n)
             if best is not None:
                 self.widget.set_column_max(best[1])
@@ -324,6 +483,7 @@ class FitView(QGraphicsView):
         self.scale_now = max(self.MIN_SCALE, min(self.MAX_SCALE, self._scale_for(size)))
         self.resetTransform()
         self.scale(self.scale_now, self.scale_now)
+        self.viewport().update()  # (all of it: the gaps between tiles too, not only the tiles)
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
@@ -332,9 +492,10 @@ class FitView(QGraphicsView):
 
 def amp_groups(amps, profile):
     """The amplifiers in groups as the PA is seen from FOH: ([top row], [second row]), each
-    [(title, [device])], left to right. Top: the arrays (single-letter zones), stage right
-    outward-first then stage left center-first; second: the other zones under their side;
-    amplifiers the naming convention does not read last, in one group."""
+    [(title, [device], side)], left to right. Top: the arrays (single-letter zones), stage
+    right outward-first then stage left center-first; second: the other zones under their
+    side, the subs nearest the center; amplifiers the naming convention does not read last,
+    in one group (side "other")."""
     groups, other = {}, []
     for d in amps:
         read = colorcode.amp_label(d.get("original_name") or d["name"], profile)
@@ -343,9 +504,17 @@ def amp_groups(amps, profile):
             continue
         groups.setdefault((read.get("zone_code") or "", read["side"]), []).append(d)
     rows = ([], [])
+    zones = (profile or {}).get("zones") or {}
+
+    def rank(key):
+        """Out from the center: the arrays A, B, C, ...; under them the subs first, then the
+        other zones (fills, delays) in name order."""
+        sub = bool(re.search(r"\bsub", str(zones.get(key[0]) or ""), re.I) or
+                   re.fullmatch(r"SU?B\d*", key[0], re.I))
+        return not sub, colorcode.zone_rank(key[0])
+
     for side in ("SR", None, "SL"):
-        keys = sorted((k for k in groups if k[1] == side),
-                      key=lambda k: colorcode.zone_rank(k[0]))
+        keys = sorted((k for k in groups if k[1] == side), key=rank)
         if side == "SR":
             keys = keys[::-1]  # (outward is to the left)
         for key in keys:
@@ -354,7 +523,8 @@ def amp_groups(amps, profile):
             row.append((title, sorted(groups[key], key=lambda d: L.natural_key(d["name"])),
                         side))
     if other:
-        rows[1].append(("Other", sorted(other, key=lambda d: L.natural_key(d["name"])), None))
+        rows[1].append(("Other", sorted(other, key=lambda d: L.natural_key(d["name"])),
+                        "other"))
     return rows
 
 
@@ -370,6 +540,7 @@ class AmpsView(QWidget):
         self.layout_key = None  # (the amplifiers and their places last laid out)
         self.grids = []  # [(a group's grid, its tiles)]
         self.column_max = COLUMN_MAX
+        self.sides = {}  # {"SR" / None / "SL": its column}
         self.box = QVBoxLayout(self)
         self.box.setContentsMargins(0, 6, 0, 0)
         self.box.setSpacing(10)
@@ -389,11 +560,8 @@ class AmpsView(QWidget):
             if panel is not None:
                 panel.layout().invalidate()
                 panel.updateGeometry()
-        for i in range(self.box.count()):
-            item = self.box.itemAt(i)
-            if item.layout() is not None:
-                item.layout().invalidate()
-        self.box.invalidate()
+        self.balance()
+        _invalidate(self.box)
 
     def show_amps(self, amps, profile, codes, style, problems_only, issues=None):
         """Show the amplifiers; True when the tiles were laid out again. When the same
@@ -417,24 +585,22 @@ class AmpsView(QWidget):
         for tile in self.tiles.values():
             if tile.id not in self.shown:
                 tile.deleteLater()  # (the shown ones go with their panels)
-        while self.box.count():
-            item = self.box.takeAt(0)
-            if item.widget():
-                item.widget().deleteLater()
-            elif item.layout():
-                _clear(item.layout())
+        _clear(self.box)
         self.tiles = {}
         self.shown = set()
         self.grids = []
-        for row in rows:
-            if not row:
-                continue
-            line = QHBoxLayout()
-            line.setSpacing(10)
-            sides = [g[2] for g in row]
-            for n, (title, devices, side) in enumerate(row):
-                if n and sides[n - 1] != "SL" and side == "SL":
-                    line.addSpacing(CENTER_GAP)  # (the center of the stage)
+        stage = QHBoxLayout()
+        stage.setSpacing(0)
+        self.sides = {}
+        for side in ("SR", None, "SL"):
+            widget = QWidget()
+            column = QVBoxLayout(widget)
+            column.setContentsMargins(0, 0, 0, 0)
+            column.setSpacing(10)
+            self.sides[side] = widget
+        lines, other = {}, None
+        for r, row in enumerate(rows):
+            for title, devices, side in row:
                 tiles = []
                 for d in devices:
                     tile = AmpTile(d, codes.get(d["id"]), style, issues.get(d["id"], ()))
@@ -446,20 +612,134 @@ class AmpsView(QWidget):
                     else:  # (kept, not shown: read, so its problems are counted)
                         tile.setParent(self)
                         tile.hide()
-                if tiles:
-                    panel, grid = _group(title, tiles, self.column_max)
-                    self.grids.append((grid, tiles))
-                    line.addWidget(panel, 0, Qt.AlignTop)
+                if not tiles:
+                    continue
+                if side == "other":  # (in a row under the stage, not in columns)
+                    other, grid = _group(title, [], self.column_max)
+                    for i, tile in enumerate(tiles):
+                        grid.addWidget(tile, i // OTHER_ROW, i % OTHER_ROW)
+                    continue
+                panel, grid = _group(title, tiles, self.column_max)
+                self.grids.append((grid, tiles))
+                line = lines.get((side, r))
+                if line is None:
+                    line = lines[side, r] = QHBoxLayout()
+                    line.setSpacing(10)
+                    if side != "SL":  # (stage right and center: against the center)
+                        line.addStretch(1)
+                    self.sides[side].layout().addLayout(line)
+                line.addWidget(panel, 0, Qt.AlignTop)
+        for (side, _r), line in lines.items():
+            if side != "SR":
+                line.addStretch(1)
+        for side, widget in self.sides.items():
+            widget.layout().addStretch(1)
+            if side is None and not any(k[0] is None for k in lines):
+                widget.hide()
+                continue
+            if side == "SL" or (side is None and any(k[0] == "SR" for k in lines)):
+                stage.addSpacing(CENTER_GAP)  # (the center of the stage)
+            stage.addWidget(widget, 0 if side is None else 1)
+        self.box.addLayout(stage)
+        if other is not None:
+            line = QHBoxLayout()
+            line.addWidget(other, 0, Qt.AlignTop)
             line.addStretch(1)
             self.box.addLayout(line)
         self.box.addStretch(1)
+        self.balance()
+        return True
+
+    def balance(self):
+        """Stage right and stage left as wide as each other, so the center of the stage is
+        the center of the page."""
+        sides = [self.sides.get(k) for k in ("SR", "SL") if self.sides.get(k) is not None]
+        for widget in sides:
+            widget.setMinimumWidth(0)
+            _invalidate(widget.layout())
+        width = max([w.sizeHint().width() for w in sides] + [0])
+        for widget in sides:
+            widget.setMinimumWidth(width)
+
+
+class ReceiversView(QWidget):
+    """The Wireless tab: a tile per receiver, in rows."""
+
+    clicked = Signal(str)
+
+    def __init__(self):
+        super().__init__()
+        self.tiles = {}  # {device id: ReceiverTile}, those not shown too (problems only)
+        self.shown = []  # [ReceiverTile] in name order
+        self.layout_key = None
+        self.per_row = 3
+        self.grid = QGridLayout(self)
+        self.grid.setContentsMargins(0, 6, 0, 0)
+        self.grid.setSpacing(10)
+        self.grid.setAlignment(Qt.AlignLeft | Qt.AlignTop)
+
+    def column_choices(self):
+        """Tiles in a row worth trying (FitView picks the one that fits best; of two as
+        large, the one with more in a row)."""
+        return range(max(len(self.shown), 1), 0, -1)
+
+    def set_column_max(self, per_row):
+        self.per_row = per_row
+        for tile in self.shown:
+            self.grid.removeWidget(tile)
+        for i, tile in enumerate(self.shown):
+            self.grid.addWidget(tile, i // per_row, i % per_row, Qt.AlignLeft | Qt.AlignTop)
+        self.grid.invalidate()
+
+    def show_receivers(self, devices, problems_only, issues=None):
+        """Show the receivers; True when the tiles were laid out again (the same receivers
+        again: only their state is updated, as the amplifiers' are)."""
+        issues = issues or {}
+        key = ([d["id"] for d in devices], problems_only)
+        if key == self.layout_key:
+            for d in devices:
+                tile = self.tiles[d["id"]]
+                tile.device, tile.issues = d, list(issues.get(d["id"], ()))
+                tile.set_reading({} if tile.live else None)
+            if not problems_only or {t.id for t in self.shown} == \
+                    {i for i, t in self.tiles.items() if t.key}:
+                return False
+        self.layout_key = key
+        for tile in self.tiles.values():
+            self.grid.removeWidget(tile)
+            tile.hide()
+            tile.deleteLater()
+        self.tiles, self.shown = {}, []
+        for d in devices:
+            tile = ReceiverTile(d, issues.get(d["id"], ()))
+            tile.clicked.connect(self.clicked)
+            tile.setParent(self)
+            self.tiles[d["id"]] = tile
+            if not problems_only or tile.key:
+                self.shown.append(tile)
+            else:
+                tile.hide()
+        self.set_column_max(self.per_row)
         return True
 
 
+def _invalidate(layout):
+    """A layout and every layout in it: their sizes asked again."""
+    for i in range(layout.count()):
+        item = layout.itemAt(i)
+        if item.layout() is not None:
+            _invalidate(item.layout())
+        elif item.widget() is not None and item.widget().layout() is not None:
+            _invalidate(item.widget().layout())
+    layout.invalidate()
+
+
 def _clear(layout):
+    """Empty a layout: its widgets hidden at once (deleted once the event loop runs)."""
     while layout.count():
         item = layout.takeAt(0)
         if item.widget():
+            item.widget().hide()
             item.widget().deleteLater()
         elif item.layout():
             _clear(item.layout())
@@ -505,7 +785,15 @@ class Table(QWidget):
         self.flash = LabelFlash(lambda: _colors()["info"], self)
 
     def show_rows(self, headers, rows):
-        """rows: [(device id, [cell text], {column: severity})]."""
+        """rows: [(device id, [cell text], {column: severity})]. The same devices again: the
+        cells are changed in place (no rebuild)."""
+        shape = (list(headers), [r[0] for r in rows], [len(r[1]) for r in rows])
+        if shape == getattr(self, "shape", None):
+            for r, (_item_id, cells, marks) in enumerate(rows):
+                for i, text in enumerate(cells):
+                    self._cell(self.labels[r][i], i, text, marks)
+            return
+        self.shape = shape
         if self.grid is not None:
             _clear(self.grid)
             self.box.removeItem(self.grid)
@@ -519,29 +807,81 @@ class Table(QWidget):
             label.setStyleSheet("color: %s; font-weight: 600;" % c["muted"].name())
             self.grid.addWidget(label, 0, i)
         flashing = {}
+        self.labels = []
         for r, (item_id, cells, marks) in enumerate(rows, 1):
+            row = []
             for i, text in enumerate(cells):
-                label = QLabel(text if len(text) <= STATUS_MAX else
-                               text[:STATUS_MAX - 1].rstrip() + "…")
-                if len(text) > STATUS_MAX:
-                    label.setToolTip(text)
-                style = []
-                if i == 0:
-                    style.append("font-weight: 600;")
-                    if item_id:
-                        label.setCursor(Qt.PointingHandCursor)
-                        label.setToolTip("Open its page in Config")
-                        label.mousePressEvent = (lambda _e, item_id=item_id:
-                                                 self.clicked.emit(item_id))
-                if marks.get(i) in ("error", "warning"):
-                    style.append("color: %s;" % c[marks[i]].name())
-                label.setStyleSheet(" ".join(style))
+                label = QLabel()
+                if i == 0 and item_id:
+                    label.setCursor(Qt.PointingHandCursor)
+                    label.mousePressEvent = (lambda _e, item_id=item_id:
+                                             self.clicked.emit(item_id))
+                self._cell(label, i, text, marks)
                 self.grid.addWidget(label, r, i)
+                row.append(label)
                 flashing.setdefault(item_id, []).append(label)
+            self.labels.append(row)
         self.grid.setColumnStretch(len(headers), 1)
         self.box.addLayout(self.grid)
         self.flash.set(flashing)  # (a device just found: its row flashes)
         self.box.addStretch(1)
+
+    def _cell(self, label, column, text, marks):
+        """One cell: cut short at STATUS_MAX (the rest in its tooltip), the name bold, a
+        problem in its severity's color."""
+        label.setText(text if len(text) <= STATUS_MAX else
+                      text[:STATUS_MAX - 1].rstrip() + "…")
+        label.setToolTip(text if len(text) > STATUS_MAX else
+                         "Open its page in Config" if column == 0 else "")
+        style = ["font-weight: 600;"] if column == 0 else []
+        if marks.get(column) in ("error", "warning"):
+            style.append("color: %s;" % _colors()[marks[column]].name())
+        label.setStyleSheet(" ".join(style))
+
+
+def without_name(text, name):
+    """A problem's text without the device's name in front ("SW-1: ..." → "..."), its first
+    letter in capitals."""
+    for lead in (name + ": ", name + " "):
+        if text.startswith(lead):
+            text = text[len(lead):]
+            break
+    return text[:1].upper() + text[1:]
+
+
+def dante_errors(device):
+    """(errors, late packets) of a Dante device: the receive and transmit errors on its
+    ports (Dante status), the late timestamps on its stream inputs (Milan counters); None
+    for one it does not report."""
+    ports = device.get("port_errors")
+    errors = sum(ports.values()) if isinstance(ports, dict) else None
+    streams = (((device.get("avb") or {}).get("counters") or {}).get("streams_in")) or {}
+    late = sum(int(c.get("late_timestamp") or 0) for c in streams.values()) \
+        if streams else None
+    return errors, late
+
+
+def rate(bps):
+    """A link's rate: "199 Mb/s", "1.2 Gb/s"."""
+    if bps >= 1e9:
+        return "%.1f Gb/s" % (bps / 1e9)
+    return "%d Mb/s" % round(bps / 1e6) if bps >= 1e6 else "%d kb/s" % round(bps / 1e3)
+
+
+def busiest_link(switch, rates):
+    """"Port 26  ·  1.2 Gb/s": a switch's port with the most traffic, in or out; "—" without
+    traffic readings."""
+    best = None
+    for port, (rx, tx) in (rates or {}).items():
+        top = max(rx or 0, tx or 0)
+        if best is None or top > best[1]:
+            best = (port, top)
+    if best is None:
+        return "—"
+    ports = switch.get("ports") or {}
+    info = ports.get(str(best[0])) if isinstance(ports, dict) else None
+    name = (info or {}).get("name") or "Port %s" % best[0]
+    return "%s  ·  %s" % (name, rate(best[1]))
 
 
 class MonitoringPage(QWidget):
@@ -549,13 +889,15 @@ class MonitoringPage(QWidget):
 
     deviceActivated = Signal(str)  # a device or switch id: its Controls page in Config
 
-    def __init__(self, wireless_page):
+    def __init__(self):
         super().__init__()
         self.model = None
         self.profile = None
         self.codes = {}
         self.style = "split"
         self.lives = []
+        self.rates = {}  # {switch id: {port: [in, out]}} (bits/s): the latest traffic
+        self._total = {name: 0 for name in TABS}  # (devices of each table's kind)
         self._current = 0
         self.ps_login = lambda ip: ("powersoft", "powersoft")
         self.la_logins = lambda ip: []
@@ -585,13 +927,18 @@ class MonitoringPage(QWidget):
         self.amps.clicked.connect(self.deviceActivated)
         self.amps_empty = EmptyState("No amplifiers", "Powersoft and L-Acoustics amplifiers "
                                      "show here after a scan finds them.")
-        self.wireless = wireless_page
+        self.receivers = ReceiversView()
+        self.receivers.clicked.connect(self.deviceActivated)
+        self.receivers_empty = EmptyState(
+            "No wireless receivers", "Shure ULX-D, QLX-D, SLX-D and Axient Digital, and "
+            "Sennheiser EW-DX receivers show here after a scan finds them.")
         self.tables = {name: Table() for name in TABS[2:]}
         for table in self.tables.values():
             table.clicked.connect(self.deviceActivated)
         self.amps_view = FitView(self.amps)
-        for widget in (self.amps_view, self.amps_empty, self.wireless,
-                       *[self._scroll(t) for t in self.tables.values()]):
+        self.receivers_view = FitView(self.receivers, max_scale=1.5)
+        for widget in (self.amps_view, self.amps_empty, self.receivers_view,
+                       self.receivers_empty, *[self._scroll(t) for t in self.tables.values()]):
             self.stack.addWidget(widget)
         box.addWidget(self.stack, 1)
         self.note = QLabel("Click a device to open its Controls page in Config")
@@ -615,6 +962,29 @@ class MonitoringPage(QWidget):
         self.style = style if style in dict(TAPE_STYLES) else "split"
         self.refresh()
 
+    def set_rates(self, rates):
+        """The switches' current traffic ({switch id: {port: [in, out]}}, bits/s): the
+        Switches tab's busiest link."""
+        if rates != self.rates:
+            self.rates = rates
+            if self.model:
+                problems_only = bool(self.show_box.currentData())
+                self.tables["Switches"].show_rows(*self._switches(self._issues(),
+                                                                  problems_only))
+
+    def wireless_receivers(self):
+        return sorted((d for d in (self.model or {}).get("devices") or [] if d.get("wireless")),
+                      key=lambda d: L.natural_key(d["name"]))
+
+    def _issues(self):
+        issues = {}
+        for issue in (self.model or {}).get("issues") or []:
+            for key in ("device", "switch"):
+                if issue.get(key):
+                    issues.setdefault(issue[key], []).append((issue["severity"],
+                                                              issue["text"]))
+        return issues
+
     def amplifiers(self):
         return [d for d in (self.model or {}).get("devices") or []
                 if d.get("unica") is not None or d.get("lacoustics") or
@@ -623,38 +993,44 @@ class MonitoringPage(QWidget):
     def refresh(self):
         """Fill every tab again from the model."""
         problems_only = bool(self.show_box.currentData())
-        issues = {}
-        for issue in (self.model or {}).get("issues") or []:
-            for key in ("device", "switch"):
-                if issue.get(key):
-                    issues.setdefault(issue[key], []).append((issue["severity"],
-                                                              issue["text"]))
+        issues = self._issues()
         amps = self.amplifiers()
         laid_out = self.amps.show_amps(amps, self.profile, self.codes, self.style,
                                        problems_only, issues)
         if laid_out:
             self.amps_view.changed()
-        self.tables["Intercom"].show_rows(*self._intercom(problems_only))
-        self.tables["Dante"].show_rows(*self._dante(issues, problems_only))
-        self.tables["Switches"].show_rows(*self._switches(issues, problems_only))
-        amp_ids = set(self.amps.tiles)
-        bad = sum(1 for tile in self.amps.tiles.values() if tile.key)
+        receivers = self.wireless_receivers()
+        if self.receivers.show_receivers(receivers, problems_only, issues):
+            self.receivers_view.changed()
+            laid_out = True
+        counts = [len(amps), len(receivers)]
+        for name in TABS[2:]:
+            headers, rows = getattr(self, "_" + name.lower())(issues, problems_only) \
+                if name != "Intercom" else self._intercom(problems_only)
+            self.tables[name].show_rows(headers, rows)
+            counts.append(self._total[name])
+        for button, name, n in zip(self.tabs.buttons, TABS, counts):
+            button.setText("%s (%d)" % (name, n) if n else name)
+        tiles = list(self.amps.tiles.values()) + list(self.receivers.tiles.values())
+        tile_ids = {t.id for t in tiles}
+        bad = sum(1 for tile in tiles if tile.key)
         bad += sum(1 for k, i in issues.items()
-                   if k not in amp_ids and _worst(i)[0] in ("error", "warning"))
+                   if k not in tile_ids and _worst(i)[0] in ("error", "warning"))
         self.count.setText("%d problem%s" % (bad, "" if bad == 1 else "s") if bad else
                            "No problems")
         self.count.setStyleSheet("color: %s;" % _colors()["warning" if bad else
                                                           "muted"].name())
-        if laid_out:  # (the same amplifiers: their live readings go on)
+        if laid_out:  # (the same devices: their live readings go on)
             self._tab(self._current)
 
     def _intercom(self, problems_only):
-        rows = []
+        rows, total = [], 0
         for d in sorted((self.model or {}).get("devices") or [],
                         key=lambda d: L.natural_key(d["name"])):
             data = d.get("comms")
             if not data:
                 continue
+            total += 1
             found = comms.problems(d["name"], data)
             severity, text = _worst(found)
             if problems_only and severity not in ("error", "warning"):
@@ -662,34 +1038,46 @@ class MonitoringPage(QWidget):
             rows.append((d["id"], [d["name"], d.get("model") or data.get("system") or "",
                                    (d.get("ips") or [""])[0],
                                    "%d" % len(data.get("beltpacks") or []),
-                                   text.split(": ", 1)[-1] if text else "OK"],
+                                   without_name(text, d["name"]) if text else "OK"],
                          {4: severity}))
+        self._total["Intercom"] = total
         return ["Device", "Model", "Address", "Beltpacks", "Status"], rows
 
     def _dante(self, issues, problems_only):
         flows = (self.model or {}).get("flows") or []
-        rows = []
+        rows, total = [], 0
         for d in sorted((self.model or {}).get("devices") or [],
                         key=lambda d: L.natural_key(d["name"])):
             if not d.get("dante"):
                 continue
+            total += 1
             severity, text = _worst(issues.get(d["id"]))
+            errors, late = dante_errors(d)
+            if errors or late:
+                severity = severity if severity == "error" else "warning"
             if problems_only and severity not in ("error", "warning"):
                 continue
             role = ((d.get("clock") or {}).get("role") or "").capitalize()
             latency = d.get("latency_ms")
             tx = sum(1 for f in flows if f.get("tx") == d["id"])
             rx = sum(1 for f in flows if f.get("rx") == d["id"])
-            rows.append((d["id"], [d["name"], role or "—",
-                                   "%g ms" % latency if latency is not None else "—",
-                                   "%d tx  ·  %d rx" % (tx, rx),
-                                   text if text else "OK"], {4: severity}))
-        return ["Device", "Clock", "Latency", "Flows", "Status"], rows
+            shown = severity in ("error", "warning") and text
+            rows.append((d["id"], [
+                d["name"], role or "—", "%g ms" % latency if latency is not None else "—",
+                "%d tx  ·  %d rx" % (tx, rx),
+                "—" if errors is None else "%d" % errors,
+                "—" if late is None else "%d late" % late if late else "0",
+                without_name(text, d["name"]) if shown else "Online"],
+                {4: "error" if errors else None, 5: "error" if late else None,
+                 6: severity if shown else None}))
+        self._total["Dante"] = total
+        return ["Device", "Clock", "Latency", "Flows", "Errors", "Packets", "Status"], rows
 
     def _switches(self, issues, problems_only):
-        rows = []
+        rows, total = [], 0
         for s in sorted((self.model or {}).get("switches") or [],
                         key=lambda s: L.natural_key(s["name"])):
+            total += 1
             severity, text = _worst(issues.get(s["id"]))
             if problems_only and severity not in ("error", "warning"):
                 continue
@@ -700,10 +1088,12 @@ class MonitoringPage(QWidget):
                                                       or 0) for p in ports)
             cpu = (s.get("health") or {}).get("cpu")
             rows.append((s["id"], [s["name"], s.get("ip") or "", "%d of %d up" % (up, len(ports)),
-                                   "%d" % errors, "" if cpu is None else "%d %%" % cpu,
-                                   text if text else "OK"],
-                         {3: "error" if errors else None, 5: severity}))
-        return ["Switch", "Address", "Ports", "Errors", "CPU", "Status"], rows
+                                   "%d" % errors, "—" if cpu is None else "%d %%" % cpu,
+                                   busiest_link(s, self.rates.get(s["id"])),
+                                   without_name(text, s["name"]) if text else "OK"],
+                         {3: "error" if errors else None, 6: severity}))
+        self._total["Switches"] = total
+        return ["Switch", "Address", "Ports", "Errors", "CPU", "Busiest Link", "Status"], rows
 
     # --- tabs and live readings ------------------------------------------------------------
 
@@ -713,10 +1103,9 @@ class MonitoringPage(QWidget):
         if name == "Amplifiers":
             self.stack.setCurrentIndex(0 if self.amps.tiles else 1)
         elif name == "Wireless":
-            self.stack.setCurrentIndex(2)
+            self.stack.setCurrentIndex(2 if self.receivers.tiles else 3)
         else:
-            self.stack.setCurrentIndex(3 + TABS.index(name) - 2)
-        self.note.setVisible(name != "Wireless")
+            self.stack.setCurrentIndex(4 + TABS.index(name) - 2)
         self._start()
 
     def show_tab(self, name):
@@ -733,9 +1122,21 @@ class MonitoringPage(QWidget):
         self._stop()
 
     def _start(self):
-        """Read the amplifiers live while the Amplifiers tab is shown."""
+        """Read the amplifiers live while the Amplifiers tab is shown, the receivers while
+        the Wireless tab is."""
         self._stop()
-        if not self.isVisible() or TABS[self._current] != "Amplifiers":
+        if not self.isVisible() or TABS[self._current] not in ("Amplifiers", "Wireless"):
+            return
+        if TABS[self._current] == "Wireless":
+            for device_id, tile in self.receivers.tiles.items():
+                ip = (tile.device.get("ips") or [None])[0]
+                if ip:
+                    live = wireless.Live(
+                        ip, (tile.device.get("wireless") or {}).get("system") or "shure",
+                        lambda r, device_id=device_id: self.bridge.reading.emit(
+                            (device_id, r)), every=1.0)
+                    live.start()
+                    self.lives.append(live)
             return
         for device_id, tile in self.amps.tiles.items():
             d = tile.device
@@ -761,6 +1162,6 @@ class MonitoringPage(QWidget):
 
     def _reading(self, item):
         device_id, reading = item
-        tile = self.amps.tiles.get(device_id)
-        if tile is not None and self.lives:
+        tile = self.amps.tiles.get(device_id) or self.receivers.tiles.get(device_id)
+        if tile is not None and self.lives and reading:
             tile.set_reading(reading)
