@@ -40,7 +40,8 @@ def model():
         {"id": "dante1", "name": "STAGE-IO", "kind": "dante", "dante": True,
          "clock": {"role": "leader"}, "latency_ms": 1.0}],
         "switches": [{"id": "sw1", "name": "SW-101", "ip": "192.0.2.1",
-                      "ports": [{"up": True}, {"up": False}]}],
+                      "ports": {"1": {"name": "Port 1", "up": True},
+                                "2": {"name": "Port 2", "up": False}}}],
         "flows": [], "issues": [{"severity": "error", "device": "dante1",
                                  "text": "STAGE-IO: clock not locked"}]}
 
@@ -203,17 +204,22 @@ class PageTest(unittest.TestCase):
         self.assertEqual(monitoring.without_name("SW-1: weak light", "SW-1"), "Weak light")
         self.assertEqual(monitoring.without_name("SW-1 Port 6 drops", "SW-1"), "Port 6 drops")
 
-    def test_busiest_link(self):
-        switch = {"ports": {"26": {"name": "Port 26"}}}
-        self.assertEqual(monitoring.busiest_link(switch, {"1": [154e6, 2e6],
-                                                          "26": [3e6, 1.2e9]}),
-                         "Port 26  ·  1.2 Gb/s")
-        self.assertEqual(monitoring.busiest_link(switch, None), "—")
-        table = self.page.tables["Switches"]
-        before = table.labels[0][5]
-        self.page.set_rates({"sw1": {"1": [199e6, 0]}})
-        self.assertIs(table.labels[0][5], before)  # (changed in place, not rebuilt)
-        self.assertEqual(before.text(), "Port 1  ·  199 Mb/s")
+    def test_switch_tile(self):
+        tile = self.page.switches.tiles["sw1"]
+        self.assertFalse(hasattr(tile, "outputs"))
+        self.assertIsNone(tile.key)  # (the outline stays plain)
+        self.assertIn("Double-click", tile.toolTip())
+
+    def test_switch_port_and_title(self):
+        tile = self.page.switches.tiles["sw1"]
+        ports, opened = [], []
+        self.page.portSelected.connect(lambda sid, index: ports.append((sid, index)))
+        self.page.deviceActivated.connect(opened.append)
+        tile.faceplate.portClicked.emit("1")
+        self.assertEqual(ports, [("sw1", "1")])
+        self.assertEqual(opened, [])  # (a port: the Details panel, not Config)
+        tile.clicked.emit("sw1")  # (a double-click on its title bar)
+        self.assertEqual(opened, ["sw1"])
 
     def test_click_opens_config(self):
         seen = []

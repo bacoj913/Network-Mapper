@@ -1667,20 +1667,7 @@ class SwitchesPage(QWidget):
 
     def _connected(self, sw):
         """ifIndex (text) -> [(name, device id or None)] connected to each port."""
-        out = {}
-        names = {s["id"]: s["name"] for s in self.model["switches"]}
-        for link in self.model["links"]:
-            for end, other in ((link["a"], link["b"]), (link["b"], link["a"])):
-                if end["switch"] == sw["id"]:
-                    label = "↔ %s" % names.get(other["switch"], other["switch"])
-                    if other.get("port"):
-                        label += " %s" % other["port"]
-                    out.setdefault(str(end["if"]), []).append((label, None))
-        for d in self.model["devices"]:
-            for a in d["attachments"]:
-                if a["switch"] == sw["id"]:
-                    out.setdefault(str(a["if"]), []).append((d["name"], d["id"]))
-        return out
+        return connected_ports(self.model, sw)
 
     def _fill_ports(self, sw):
         """Fill the Ports table: a row per port, colored where something needs attention."""
@@ -2033,6 +2020,120 @@ PANEL_TOP = 2  # the panel's top edge (directly under the Front Panel heading)
 FAST = ("te", "xe", "xg", "fo", "hu", "tw", "sfp")  # fiber / uplink ports, in a block of their own
 
 
+def connected_ports(model, sw):
+    """ifIndex (text) -> [(name, device id or None)] connected to each port of switch `sw`:
+    the switches linked to it ("↔ SW-2 Port 9"), then the devices on it."""
+    out = {}
+    names = {s["id"]: s["name"] for s in model.get("switches") or []}
+    for link in model.get("links") or []:
+        for end, other in ((link["a"], link["b"]), (link["b"], link["a"])):
+            if end["switch"] == sw["id"]:
+                label = "↔ %s" % names.get(other["switch"], other["switch"])
+                if other.get("port"):
+                    label += " %s" % other["port"]
+                out.setdefault(str(end["if"]), []).append((label, None))
+    for d in model.get("devices") or []:
+        for a in d.get("attachments") or []:
+            if a["switch"] == sw["id"]:
+                out.setdefault(str(a["if"]), []).append((d["name"], d["id"]))
+    return out
+
+
+def key_entries(switches, ports, c):
+    """The faceplate key's entries [(label, color)]: link states, modes, errors, PoE (when a
+    port delivers power), then each colored VLAN untagged on these ports (the band across a
+    port's top), by its number."""
+    key = [("1 Gb/s or more", c["ok"]), ("Slower / half duplex", c["warning"]),
+           ("No link", c["faint"]), ("Trunk", c["info"]), ("LAG", c["multicast"]),
+           ("Errors", c["error"])]
+    if any((port.get("poe") or {}).get("status") == "delivering power" for port in ports):
+        key.append(("PoE", None))
+    used = sorted({topology.native_vlan(port) for port in ports} - {None, 0},
+                  key=lambda v: int(v) if str(v).isdigit() else 0)
+    for vid in used:
+        for sw in switches:
+            color = QColor(vlan_color(sw, vid))
+            if color.isValid():
+                label = ((sw.get("vlans") or {}).get(str(vid)) or {}).get("label")
+                key.append(("VLAN %s%s" % (vid, " %s" % label if label else ""), color))
+                break
+    return key
+
+
+def key_rows(key, width):
+    """The key's entries in rows that fit `width`."""
+    small = QFont()
+    small.setPixelSize(12)
+    metrics = QFontMetrics(small)
+    rows, row, x = [], [], 6.0
+    for label, color in key:
+        need = 17 + metrics.horizontalAdvance(label) + 18
+        if row and x + need > width:
+            rows.append(row)
+            row, x = [], 6.0
+        row.append((label, color))
+        x += need
+    return rows + ([row] if row else [])
+
+
+def paint_key(p, rows, y, c):
+    """Draw the key's rows from `y` down: a swatch (or the PoE bolt), then its label."""
+    small = QFont()
+    small.setPixelSize(12)
+    p.setFont(small)
+    metrics = QFontMetrics(small)
+    for row in rows:
+        x = 6.0
+        for label, color in row:
+            p.setPen(Qt.NoPen)
+            if color is None:  # (PoE: the bolt drawn on the ports)
+                p.setBrush(c["text"])
+                p.drawPath(bolt(QRectF(x + 2, y + 3, 8, 12)))
+            else:
+                p.setBrush(color)
+                p.drawRoundedRect(QRectF(x, y + 3, 12, 12), 2, 2)
+            p.setPen(c["muted"])
+            width = metrics.horizontalAdvance(label)
+            p.drawText(QRectF(x + 17, y, width + 2, 18), Qt.AlignVCenter, label)
+            x += 17 + width + 18
+        y += KEY_ROW
+
+
+class FaceplateKey(QWidget):
+    """The faceplate key on its own: one for several faceplates drawn without theirs."""
+
+    def __init__(self):
+        super().__init__()
+        self.entries = []
+        self.colors = theme.colors(True)
+
+    def show_key(self, switches, colors):
+        """The key for these switches' ports."""
+        self.colors = colors or self.colors
+        ports = [port for sw in switches for port in (sw.get("ports") or {}).values()
+                 if (port.get("name") or "").startswith("Port")]
+        self.entries = key_entries(switches, ports, self.colors)
+        self._fit()
+        self.update()
+
+    def _fit(self):
+        rows = key_rows(self.entries, max(self.width(), 300))
+        self.setMinimumHeight(len(rows) * KEY_ROW + 4)
+
+    def sizeHint(self):
+        return QSize(sum(17 + QFontMetrics(self.font()).horizontalAdvance(label) + 18
+                         for label, _ in self.entries[:8]), KEY_ROW + 4)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._fit()
+
+    def paintEvent(self, _event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        paint_key(p, key_rows(self.entries, self.width()), 0, self.colors)
+
+
 def bolt(rect):
     """A lightning bolt (the PoE mark) filling `rect`, as a path to fill."""
     x, y, w, h = rect.x(), rect.y(), rect.width(), rect.height()
@@ -2057,9 +2158,13 @@ class Faceplate(QWidget):
     portClicked = Signal(str)  # ifIndex
     portActivated = Signal(str)  # ifIndex, double-clicked
 
-    def __init__(self):
-        """An empty panel; show_switch() fills it."""
+    def __init__(self, key=True, body=True):
+        """An empty panel; show_switch() fills it. `key` False: no key under it (a page with
+        several panels shows one key for them all: FaceplateKey); `body` False: the ports
+        without the panel drawn around them (on a card that is already a box)."""
         super().__init__()
+        self.key = key
+        self.body = body
         self.setMouseTracking(True)
         self.ports = []  # (ifIndex, port dict, [connected names], rect)
         self.switch = {}  # (its VLANs' colors)
@@ -2108,9 +2213,11 @@ class Faceplate(QWidget):
         """The height of the panel and its key at the current width."""
         scale = self.scale()
         rows = len(self._key_rows(self.width() / scale if self.width() > 0 else
-                                  self.panel_width))
-        self.setFixedHeight(int((PANEL_TOP + 12 + 2 * PORT_H + PORT_GAP + 34 + rows * KEY_ROW)
-                                * scale))
+                                  self.panel_width)) if self.key else 0
+        # (under the ports: the panel's foot and the key's gap; without a panel, a little)
+        under = 34 if self.key else 26 - 12 if self.body else 4
+        self.setFixedHeight(int((PANEL_TOP + 12 + 2 * PORT_H + PORT_GAP + under +
+                                 rows * KEY_ROW) * scale))
 
     def resizeEvent(self, event):
         """A new width: scale the panel to fit it."""
@@ -2145,9 +2252,10 @@ class Faceplate(QWidget):
         p.scale(scale, scale)
         right = max(r.right() for *_, r in self.ports) + 14
         body = QRectF(2, PANEL_TOP, right, 2 * PORT_H + PORT_GAP + 26)
-        p.setPen(QPen(c["node_border"], 1))
-        p.setBrush(c["node_head"])
-        p.drawRoundedRect(body, 6, 6)
+        if self.body:
+            p.setPen(QPen(c["node_border"], 1))
+            p.setBrush(c["node_head"])
+            p.drawRoundedRect(body, 6, 6)
         number_font = QFont()
         number_font.setPixelSize(14)
         number_font.setBold(True)
@@ -2203,53 +2311,14 @@ class Faceplate(QWidget):
                 p.setBrush(QColor("#ffffff") if state in ("up", "slow") else c["text"])
                 p.drawPath(bolt(QRectF(rect.right() - 11, rect.bottom() - BAND - 13, 8, 11)))
         # The key, below the panel, wrapped onto as many rows as the width needs.
-        p.setFont(small)
-        metrics = QFontMetrics(small)
-        y = body.bottom() + 8
-        for row in self._key_rows(max(self.width() / scale, self.panel_width)):
-            x = 6.0
-            for label, color in row:
-                p.setPen(Qt.NoPen)
-                if color is None:  # (PoE: the bolt drawn on the ports)
-                    p.setBrush(c["text"])
-                    p.drawPath(bolt(QRectF(x + 2, y + 3, 8, 12)))
-                else:
-                    p.setBrush(color)
-                    p.drawRoundedRect(QRectF(x, y + 3, 12, 12), 2, 2)
-                p.setPen(c["muted"])
-                width = metrics.horizontalAdvance(label)
-                p.drawText(QRectF(x + 17, y, width + 2, 18), Qt.AlignVCenter, label)
-                x += 17 + width + 18
-            y += KEY_ROW
+        if self.key:
+            paint_key(p, self._key_rows(max(self.width() / scale, self.panel_width)),
+                      body.bottom() + 8, c)
 
     def _key_rows(self, width):
-        """The key's entries [(label, color)], in rows that fit `width`: link states, modes,
-        errors, then each colored VLAN on these ports (the band across a port's top)."""
-        c = self.colors
-        key = [("1 Gb/s or more", c["ok"]), ("Slower / half duplex", c["warning"]),
-               ("No link", c["faint"]), ("Trunk", c["info"]), ("LAG", c["multicast"]),
-               ("Errors", c["error"])]
-        if any((port.get("poe") or {}).get("status") == "delivering power"
-               for _, port, _, _ in self.ports):
-            key.append(("PoE", None))
-        used = sorted({topology.native_vlan(port) for _, port, _, _ in self.ports} - {None, 0})
-        for vid in used:
-            color = QColor(vlan_color(self.switch, vid))
-            if color.isValid():
-                label = ((self.switch.get("vlans") or {}).get(str(vid)) or {}).get("label")
-                key.append(("VLAN %s%s" % (vid, " %s" % label if label else ""), color))
-        small = QFont()
-        small.setPixelSize(12)
-        metrics = QFontMetrics(small)
-        rows, row, x = [], [], 6.0
-        for label, color in key:
-            need = 17 + metrics.horizontalAdvance(label) + 18
-            if row and x + need > width:
-                rows.append(row)
-                row, x = [], 6.0
-            row.append((label, color))
-            x += need
-        return rows + ([row] if row else [])
+        """The key's entries [(label, color)], in rows that fit `width`."""
+        return key_rows(key_entries([self.switch], [port for _, port, _, _ in self.ports],
+                                    self.colors), width)
 
     def _port_at(self, pos):
         """The (ifIndex, port, connected, rect) under this point, or None."""

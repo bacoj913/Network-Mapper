@@ -668,6 +668,7 @@ class MainWindow(QMainWindow):
         self.monitoring_page.ps_login = self._powersoft_login
         self.monitoring_page.la_logins = self._lacoustics_logins
         self.monitoring_page.deviceActivated.connect(self._monitoring_activated)
+        self.monitoring_page.portSelected.connect(self.show_port)
 
         # Log: errors and events, scan to scan.
         self.log_page = logpage.LogPage(self._save_log_csv)
@@ -4274,8 +4275,15 @@ class MainWindow(QMainWindow):
             self.monitoring_page.set_model(None)
             return
         profile = self.naming_profile if self.act_use_profile.isChecked() else None
-        self.monitoring_page.set_model(self.model, profile, self._pa_codes().get("amps") or {},
-                                       self.prefs.get("monitor_tape") or "split")
+        codes = self._pa_codes()
+        # The switches in the map's colors: in PA View their cable tape (drawn in the map's
+        # style), else the switch color.
+        pa = self.view_mode == "pa"
+        self.monitoring_page.set_model(
+            self.model, profile, codes.get("amps") or {},
+            self.prefs.get("monitor_tape") or "split",
+            codes.get("switches") if pa else None,
+            "split" if codes.get("style") == "split" else "edge")
 
     def _monitoring_activated(self, item_id):
         """A device clicked in Monitoring: its Controls page in Config (a switch: its ports)."""
@@ -5062,6 +5070,55 @@ class MainWindow(QMainWindow):
                         esc(", ".join(on_port[port]))))
         return s["name"], html + "</table>"
 
+    def show_port(self, switch_id, index):
+        """A port clicked on a switch in Monitoring: it in the Details panel (its link, mode,
+        VLANs, PoE, what is on it and its problems), the page staying as it is."""
+        sw = next((x for x in (self.model or {}).get("switches") or []
+                   if x["id"] == switch_id), None)
+        port = (sw or {}).get("ports", {}).get(str(index))
+        if not port:
+            return
+        self.selected = ("hub", switch_id)
+        if self.details_dock.widget() is not self.details:
+            self.details_dock.setWidget(self.details)
+        self.details_dock.show()
+        self.details.show_html(*self._port_html(sw, str(index), port))
+
+    def _port_html(self, sw, index, port):
+        """The Details panel for one switch port: (title, HTML)."""
+        name = port.get("name") or index
+        if port.get("admin_up") is False:
+            link = "Disabled"
+        elif not port.get("up"):
+            link = "No link"
+        else:
+            half = port.get("duplex") == "half"
+            link = L.speed_text(port.get("speed")) + (" half duplex" if half else "")
+        mode = port.get("mode") or ""
+        on = [n for n, _ in switches.connected_ports(self.model, sw).get(index, [])]
+        rows = [("Link", esc(link)),
+                ("Mode", "LAG" if mode == "lag" else esc(mode.capitalize())),
+                ("VLAN", esc(str(topology.native_vlan(port) or ""))),
+                ("Tagged", esc(switches.vlan_list(port["tagged"])) if port.get("tagged")
+                 else ""),
+                ("PoE", "On" if (port.get("poe") or {}).get("status") == "delivering power"
+                 else ""),
+                ("Cable", esc(topology.cable_text(port["cable"])) if port.get("cable")
+                 else ""),
+                ("Input Errors", str(port["in_errors"]) if port.get("in_errors") else ""),
+                ("Connected", "<br>".join(esc(n) for n in on))]
+        html = self._kv(rows)
+        # Its problems: the scan's issues that name this switch and port.
+        where = re.compile(re.escape("%s %s" % (sw["name"], name)) + r"(?![\w/])")
+        mine = [i for i in self.model.get("issues") or [] if where.search(i["text"])]
+        if mine:
+            html += "<h4>Issues</h4><p>%s</p>" % "<br>".join(
+                "<span style='color:%s'>%s</span>" % (
+                    theme.STATUS.get(i.get("severity"), theme.STATUS["info"]), esc(i["text"]))
+                for i in mine)
+        html += "<p><a href='switch:%s'>All Ports and VLANs…</a></p>" % esc(sw["id"])
+        return "%s %s" % (sw["name"], name), html
+
     def _flow_html(self, f):
         """The Details panel for flow `f`, as HTML: its transport, status and channels."""
         transport = {"unicast": "Unicast", "multicast": "Multicast", "avb": "Milan / AVB"}
@@ -5739,6 +5796,7 @@ class MainWindow(QMainWindow):
             self._redraw()
             self._fill_devices()
             self._fill_issues()
+            self._fill_monitoring()  # (the switches in the map's colors)
 
     def _show_view(self):
         """Every control that shows the view, without each calling back to set_view."""

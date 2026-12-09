@@ -31,7 +31,7 @@ from PySide6.QtWidgets import (QComboBox, QFrame, QGraphicsScene, QGraphicsView,
                                QWidget)
 
 from .. import colorcode, comms, lacoustics, layout as L, unica, units, wireless
-from . import theme
+from . import switches, theme
 from .glensoundview import Meter, Panel
 from .widgets import EmptyState, LabelFlash, NewDevices, PageBar, Segmented
 from .wirelessview import RF_FLOOR, RF_TOP, RfMeter
@@ -168,6 +168,7 @@ class Tile(QWidget):
         self.tape = [QColor(c) for c in (code or {}).get("tape") or []]
         self.label = (code or {}).get("label") or ""
         self.key = None
+        self.kind = None  # ("switch": the title bar in that kind's color)
         self.live = False  # (read live: the scan's reading is older)
         self.setCursor(Qt.PointingHandCursor)
         NewDevices.shared().beat.connect(self.update)
@@ -216,6 +217,9 @@ class Tile(QWidget):
         head = QPainterPath()
         head.addRoundedRect(head_rect, 6, 6)
         fill, ink = QBrush(c["node_head"]), _ink(c["node_head"])
+        if self.kind:  # (a switch: the bar in its kind's color, as on the map)
+            bar, ink = theme.bar_colors(self.kind, c)
+            fill = QBrush(bar)
         second = None  # (split tape: the second color's part of the bar, and its ink)
         x = head_rect.x() + 10
         if self.tape and self.style == "split":
@@ -775,6 +779,124 @@ class ReceiversView(QWidget):
         return True
 
 
+class SwitchTile(Tile):
+    """One switch: a title bar (its name, model and address; in PA View its cable tape
+    colors, as on the map, else the switch color) and its ports as on its front (the
+    faceplate in Config, without its panel and key). Its problems in the tooltip: the ports
+    show them, the outline stays plain. Click on a port: that port in the Details panel;
+    double-click on its title bar: its page in Config."""
+
+    portClicked = Signal(str, str)  # switch id, ifIndex
+
+    def __init__(self, switch, model, colors, issues=(), code=None, style="split"):
+        device = dict(switch, ips=[switch.get("ip")] if switch.get("ip") else [])
+        super().__init__(device, code, style, issues)
+        if not self.tape:
+            self.kind = "switch"
+        self.setCursor(Qt.ArrowCursor)
+        self.box.setContentsMargins(0, HEAD + 2, 0, 4)
+        self.faceplate = switches.Faceplate(key=False, body=False)
+        self.faceplate.show_switch(switch, switches.connected_ports(model, switch), colors)
+        self.faceplate.setFixedWidth(int(self.faceplate.panel_width))
+        self.faceplate.portClicked.connect(lambda index: self.portClicked.emit(self.id, index))
+        self.box.addWidget(self.faceplate)
+        self.setFixedWidth(int(self.faceplate.panel_width))
+        self.set_switch(switch, issues)
+
+    def subtitle(self):
+        return "  ·  ".join(x for x in (self.device.get("model") or "",
+                                        self.device.get("ip") or "") if x)
+
+    def set_switch(self, switch, issues=()):
+        """Its problems again (a new scan): in the tooltip, not on the tile."""
+        self.issues = list(issues)
+        severity, text = _worst(self.issues)
+        self.problem = severity if severity in ("error", "warning") else None
+        tip = "Double-click the title bar to open %s in Config" % switch["name"]
+        self.setToolTip(tip + ("\n" + without_name(text, switch["name"]) if text else ""))
+        self.update()
+
+    def mousePressEvent(self, event):
+        pass  # (a port: the faceplate's own; the title bar: double-click)
+
+    def mouseDoubleClickEvent(self, event):
+        if event.button() == Qt.LeftButton and event.position().y() < HEAD:
+            self.clicked.emit(self.device["id"])
+
+
+class SwitchesView(QWidget):
+    """The Switches tab: a tile per switch (its ports as on its front), in rows, then the key
+    for them all; with `table`, the table of switches under them."""
+
+    clicked = Signal(str)
+    portClicked = Signal(str, str)
+
+    def __init__(self, table=None):
+        super().__init__()
+        self.tiles = {}
+        self.shown = []
+        self.layout_key = None
+        self.per_row = 3
+        box = QVBoxLayout(self)
+        box.setContentsMargins(0, 6, 0, 0)
+        box.setSpacing(10)
+        self.grid = QGridLayout()
+        self.grid.setSpacing(10)
+        self.grid.setAlignment(Qt.AlignLeft | Qt.AlignTop)
+        box.addLayout(self.grid)
+        self.key = switches.FaceplateKey()
+        box.addWidget(self.key)
+        if table is not None:
+            box.addWidget(table)
+        box.addStretch(1)
+
+    def column_choices(self):
+        return range(max(len(self.shown), 1), 0, -1)
+
+    def set_column_max(self, per_row):
+        self.per_row = per_row
+        for tile in self.shown:
+            self.grid.removeWidget(tile)
+        for i, tile in enumerate(self.shown):
+            self.grid.addWidget(tile, i // per_row, i % per_row, Qt.AlignLeft | Qt.AlignTop)
+        self.grid.invalidate()
+
+    def show_switches(self, model, colors, problems_only, issues=None, codes=None,
+                      style="split"):
+        """Show the switches; True when the tiles were laid out again. `codes`: PA View's
+        color code for each switch ({switch id: {"tape": [hex]}}), or None."""
+        issues, codes = issues or {}, codes or {}
+        found = sorted(model.get("switches") or [], key=lambda s: L.natural_key(s["name"]))
+        found = [s for s in found if s.get("ports")]
+        key = ([(s["id"], sorted((s.get("ports") or {}).keys())) for s in found],
+               problems_only, sorted((k, tuple(v.get("tape") or ())) for k, v in codes.items()),
+               style)
+        if key == self.layout_key:
+            for sw in found:
+                self.tiles[sw["id"]].set_switch(sw, issues.get(sw["id"], ()))
+            return False
+        self.layout_key = key
+        for tile in self.tiles.values():
+            self.grid.removeWidget(tile)
+            tile.hide()
+            tile.deleteLater()
+        self.tiles, self.shown = {}, []
+        for sw in found:
+            tile = SwitchTile(sw, model, colors, issues.get(sw["id"], ()), codes.get(sw["id"]),
+                              style)
+            tile.clicked.connect(self.clicked)
+            tile.portClicked.connect(self.portClicked)
+            tile.setParent(self)
+            self.tiles[sw["id"]] = tile
+            if not problems_only or tile.problem:
+                self.shown.append(tile)
+            else:
+                tile.hide()
+        self.key.show_key(found, colors)
+        self.set_column_max(self.per_row)
+        return True
+
+
 def _invalidate(layout):
     """A layout and every layout in it: their sizes asked again."""
     for i in range(layout.count()):
@@ -913,33 +1035,11 @@ def dante_errors(device):
     return errors, late
 
 
-def rate(bps):
-    """A link's rate: "199 Mb/s", "1.2 Gb/s"."""
-    if bps >= 1e9:
-        return "%.1f Gb/s" % (bps / 1e9)
-    return "%d Mb/s" % round(bps / 1e6) if bps >= 1e6 else "%d kb/s" % round(bps / 1e3)
-
-
-def busiest_link(switch, rates):
-    """"Port 26  ·  1.2 Gb/s": a switch's port with the most traffic, in or out; "—" without
-    traffic readings."""
-    best = None
-    for port, (rx, tx) in (rates or {}).items():
-        top = max(rx or 0, tx or 0)
-        if best is None or top > best[1]:
-            best = (port, top)
-    if best is None:
-        return "—"
-    ports = switch.get("ports") or {}
-    info = ports.get(str(best[0])) if isinstance(ports, dict) else None
-    name = (info or {}).get("name") or "Port %s" % best[0]
-    return "%s  ·  %s" % (name, rate(best[1]))
-
-
 class MonitoringPage(QWidget):
     """The Monitoring page: a tab per device type (TABS)."""
 
     deviceActivated = Signal(str)  # a device or switch id: its Controls page in Config
+    portSelected = Signal(str, str)  # a switch id and port (ifIndex): the Details panel
 
     def __init__(self):
         super().__init__()
@@ -947,6 +1047,7 @@ class MonitoringPage(QWidget):
         self.profile = None
         self.codes = {}
         self.style = "split"
+        self.switch_codes, self.switch_style = {}, "split"
         self.lives = []
         self.rates = {}  # {switch id: {port: [in, out]}} (bits/s): the latest traffic
         self._total = {name: 0 for name in TABS}  # (devices of each table's kind)
@@ -1006,13 +1107,18 @@ class MonitoringPage(QWidget):
         self.receivers_empty = EmptyState(
             "No wireless receivers", "Shure ULX-D, QLX-D, SLX-D and Axient Digital, and "
             "Sennheiser EW-DX receivers show here after a scan finds them.")
-        self.tables = {name: Table() for name in TABS[2:]}
+        self.tables = {name: Table() for name in ("Intercom", "Dante")}
         for table in self.tables.values():
             table.clicked.connect(self.deviceActivated)
+        self.switches = SwitchesView()
+        self.switches.clicked.connect(self.deviceActivated)
+        self.switches.portClicked.connect(self.portSelected)
         self.amps_view = FitView(self.amps)
         self.receivers_view = FitView(self.receivers, max_scale=1.5)
+        self.switches_view = FitView(self.switches, max_scale=1.5)
         for widget in (self.amps_view, self.amps_empty, self.receivers_view,
-                       self.receivers_empty, *[self._scroll(t) for t in self.tables.values()]):
+                       self.receivers_empty, *[self._scroll(t) for t in self.tables.values()],
+                       self.switches_view):
             self.stack.addWidget(widget)
         box.addWidget(self.stack, 1)
         self.note = QLabel("Click a device to open its Controls page in Config")
@@ -1033,22 +1139,19 @@ class MonitoringPage(QWidget):
 
     # --- the model -------------------------------------------------------------------------
 
-    def set_model(self, model, profile=None, codes=None, style="split"):
+    def set_model(self, model, profile=None, codes=None, style="split", switch_codes=None,
+                  switch_style="split"):
         """A new map: its devices, the naming profile (zones and sides), the amplifiers'
-        cable tape ({device id: {"tape": [hex], "label"}}) and the tape style."""
+        cable tape ({device id: {"tape": [hex], "label"}}) and the tape style; the switches'
+        cable tape and its style as the map draws them (PA View), or None."""
         self.model, self.profile, self.codes = model, profile, codes or {}
+        self.switch_codes, self.switch_style = switch_codes or {}, switch_style
         self.style = style if style in dict(TAPE_STYLES) else "split"
         self.refresh()
 
     def set_rates(self, rates):
-        """The switches' current traffic ({switch id: {port: [in, out]}}, bits/s): the
-        Switches tab's busiest link."""
-        if rates != self.rates:
-            self.rates = rates
-            if self.model:
-                problems_only = bool(self.show_box.currentData())
-                self.tables["Switches"].show_rows(*self._switches(self._issues(),
-                                                                  problems_only))
+        """The switches' current traffic ({switch id: {port: [in, out]}}, bits/s)."""
+        self.rates = rates
 
     def wireless_receivers(self):
         return sorted((d for d in (self.model or {}).get("devices") or [] if d.get("wireless")),
@@ -1082,16 +1185,22 @@ class MonitoringPage(QWidget):
             self.receivers_view.changed()
             laid_out = True
         counts = [len(amps), len(receivers)]
-        for name in TABS[2:]:
-            headers, rows = getattr(self, "_" + name.lower())(issues, problems_only) \
-                if name != "Intercom" else self._intercom(problems_only)
+        for name in ("Intercom", "Dante"):
+            headers, rows = self._dante(issues, problems_only) if name == "Dante" else \
+                self._intercom(problems_only)
             self.tables[name].show_rows(headers, rows)
             counts.append(self._total[name])
+        if self.switches.show_switches(self.model or {}, _colors(), problems_only, issues,
+                                       self.switch_codes, self.switch_style):
+            self.switches_view.changed()
+        self._total["Switches"] = len(self.switches.tiles)
+        counts.append(self._total["Switches"])
         for button, name, n in zip(self.tabs.buttons, TABS, counts):
             button.setText("%s (%d)" % (name, n) if n else name)
-        tiles = list(self.amps.tiles.values()) + list(self.receivers.tiles.values())
+        tiles = list(self.amps.tiles.values()) + list(self.receivers.tiles.values()) + \
+            list(self.switches.tiles.values())
         tile_ids = {t.id for t in tiles}
-        bad = sum(1 for tile in tiles if tile.key)
+        bad = sum(1 for tile in tiles if tile.key or getattr(tile, "problem", None))
         bad += sum(1 for k, i in issues.items()
                    if k not in tile_ids and _worst(i)[0] in ("error", "warning"))
         self.count.setText("%d problem%s" % (bad, "" if bad == 1 else "s") if bad else
@@ -1150,28 +1259,6 @@ class MonitoringPage(QWidget):
                  6: severity if shown else None}))
         self._total["Dante"] = total
         return ["Device", "Clock", "Latency", "Flows", "Errors", "Packets", "Status"], rows
-
-    def _switches(self, issues, problems_only):
-        rows, total = [], 0
-        for s in sorted((self.model or {}).get("switches") or [],
-                        key=lambda s: L.natural_key(s["name"])):
-            total += 1
-            severity, text = _worst(issues.get(s["id"]))
-            if problems_only and severity not in ("error", "warning"):
-                continue
-            ports = s.get("ports") or {}
-            ports = list(ports.values()) if isinstance(ports, dict) else ports
-            up = sum(1 for p in ports if p.get("up"))
-            errors = sum((p.get("in_errors") or 0) + ((p.get("stats") or {}).get("out_errors")
-                                                      or 0) for p in ports)
-            cpu = (s.get("health") or {}).get("cpu")
-            rows.append((s["id"], [s["name"], s.get("ip") or "", "%d of %d up" % (up, len(ports)),
-                                   "%d" % errors, "—" if cpu is None else "%d %%" % cpu,
-                                   busiest_link(s, self.rates.get(s["id"])),
-                                   without_name(text, s["name"]) if text else "OK"],
-                         {3: "error" if errors else None, 6: severity}))
-        self._total["Switches"] = total
-        return ["Switch", "Address", "Ports", "Errors", "CPU", "Busiest Link", "Status"], rows
 
     # --- tabs and live readings ------------------------------------------------------------
 
