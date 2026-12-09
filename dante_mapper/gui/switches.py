@@ -2371,6 +2371,8 @@ class Faceplate(QWidget):
         if entry:
             self.select(entry[0])
             self.portClicked.emit(entry[0])
+        else:
+            event.ignore()  # (not on a port: for the widget under it)
 
     def mouseDoubleClickEvent(self, event):
         """Double-click on a port: its Port Details."""

@@ -670,6 +670,7 @@ class MainWindow(QMainWindow):
         self.monitoring_page.la_logins = self._lacoustics_logins
         self.monitoring_page.deviceActivated.connect(self._monitoring_activated)
         self.monitoring_page.portSelected.connect(self.show_port)
+        self.monitoring_page.portCleared.connect(self._port_cleared)
 
         # Log: errors and events, scan to scan.
         self.log_page = logpage.LogPage(self._save_log_csv)
@@ -5102,8 +5103,20 @@ class MainWindow(QMainWindow):
         self.port_shown = (switch_id, str(index))  # (shown again when the model is updated)
         if self.details_dock.widget() is not self.details:
             self.details_dock.setWidget(self.details)
-        self.details_dock.show()
+        if not self.details_dock.isVisible():
+            self.port_opened_details = True  # (closed again when the port is let go)
+            self.details_dock.show()
         self.details.show_html(*self._port_html(sw, str(index), port))
+
+    def _port_cleared(self):
+        """A click off the ports in Monitoring: no selection, and the Details panel closed
+        again if the port click opened it."""
+        if not self.port_shown:
+            return
+        self.select(None, None)
+        if getattr(self, "port_opened_details", False):
+            self.port_opened_details = False
+            self.details_dock.hide()
 
     def _shown_port(self, switch_id):
         """(switch, ifIndex, port) for the port clicked in Monitoring on this switch, while it

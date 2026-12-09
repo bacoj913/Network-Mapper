@@ -47,6 +47,7 @@ TAPE_STYLES = (("split", "Split (Diagonal)"), ("edge", "Edge"))
 HEAD = 34  # an amplifier tile's title bar
 TILE_W, TILE_H = 212, 148
 GAP = 10  # between switch tiles
+EDGE = 12  # the zoom buttons from the page's top right corner (as on the map)
 METER_H = 50
 CENTER_GAP = 40  # px between stage right and stage left
 CHANNEL_W = 64  # a receiver channel's column
@@ -253,9 +254,11 @@ class Tile(QWidget):
         second = None  # (split tape: the second color's part of the bar, and its ink)
         x = head_rect.x() + 10
         if self.tape and self.style == "split":
-            # The cable tape across the title bar, split on the diagonal (as on the map).
-            start = head_rect.topLeft()
-            end = QPointF(head_rect.right(), head_rect.bottom() + 30)
+            # The cable tape across the title bar, split on the diagonal (as on the map): the
+            # same slant on every tile, whatever its width (that of a TILE_W wide one), the
+            # split at the same share of the width.
+            start = QPointF(head_rect.x() + 0.64 * (head_rect.width() - TILE_W), head_rect.y())
+            end = start + QPointF(TILE_W, HEAD + 30)
             grad = QLinearGradient(start, end)
             grad.setColorAt(0, self.tape[0])
             grad.setColorAt(0.64, self.tape[0])
@@ -509,6 +512,8 @@ class FitView(QGraphicsView):
     Zoom as on the map: Ctrl / Cmd + scroll or a pinch, around the pointer (View → Zoom In,
     Zoom Out and Zoom to Fit too)."""
 
+    background = Signal()  # a press beside the page
+
     MIN_SCALE, MAX_SCALE = 0.6, 2.0
     ZOOM_MIN, ZOOM_MAX = 0.5, 4.0  # (the user's zoom, times the fitted scale)
 
@@ -561,6 +566,12 @@ class FitView(QGraphicsView):
         self.resetTransform()
         self.scale(self.scale_now * self.zoom, self.scale_now * self.zoom)
         self.viewport().update()  # (all of it: the gaps between tiles too, not only the tiles)
+
+    def mousePressEvent(self, event):
+        """A press beside the page (outside its widget): `background`."""
+        if event.button() == Qt.LeftButton and self.itemAt(event.position().toPoint()) is None:
+            self.background.emit()
+        super().mousePressEvent(event)
 
     def zoom_by(self, factor):
         """Zoom in (factor > 1) or out, around the pointer, within ZOOM_MIN to ZOOM_MAX."""
@@ -846,6 +857,7 @@ class SwitchTile(Tile):
     double-click on its title bar: its page in Config."""
 
     portClicked = Signal(str, str)  # switch id, ifIndex
+    cleared = Signal()  # a click off its ports
 
     def __init__(self, switch, model, colors, issues=(), code=None, style="split"):
         device = dict(switch, ips=[switch.get("ip")] if switch.get("ip") else [])
@@ -876,7 +888,9 @@ class SwitchTile(Tile):
         self.update()
 
     def mousePressEvent(self, event):
-        pass  # (a port: the faceplate's own; the title bar: double-click)
+        """Off a port (a port is the faceplate's own): the port shown is cleared."""
+        if event.button() == Qt.LeftButton:
+            self.cleared.emit()
 
     def mouseDoubleClickEvent(self, event):
         if event.button() == Qt.LeftButton and event.position().y() < HEAD:
@@ -889,6 +903,7 @@ class SwitchesView(QWidget):
 
     clicked = Signal(str)
     portClicked = Signal(str, str)
+    cleared = Signal()  # a click off every port: no port shown
 
     def __init__(self, table=None):
         super().__init__()
@@ -909,6 +924,21 @@ class SwitchesView(QWidget):
         if table is not None:
             box.addWidget(table)
         box.addStretch(1)
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.LeftButton:
+            self.clear_port()
+
+    def clear_port(self):
+        """No port highlighted, and `cleared` (the Details panel lets it go)."""
+        self._only(None)
+        self.cleared.emit()
+
+    def _only(self, keep):
+        """The port highlight on tile `keep` only (None: on none)."""
+        for tile in self.tiles.values():
+            if tile is not keep:
+                tile.faceplate.select(None)
 
     def column_choices(self):
         """The row widths to try (FitView.fit): each run of tiles side by side, widest
@@ -966,6 +996,8 @@ class SwitchesView(QWidget):
                               style)
             tile.clicked.connect(self.clicked)
             tile.portClicked.connect(self.portClicked)
+            tile.portClicked.connect(lambda _sid, _i, tile=tile: self._only(tile))
+            tile.cleared.connect(self.clear_port)
             tile.setParent(self)
             self.tiles[sw["id"]] = tile
             if not problems_only or tile.problem:
@@ -1127,6 +1159,7 @@ class MonitoringPage(QWidget):
 
     deviceActivated = Signal(str)  # a device or switch id: its Controls page in Config
     portSelected = Signal(str, str)  # a switch id and port (ifIndex): the Details panel
+    portCleared = Signal()  # a click off the ports: the port no longer shown
 
     def __init__(self):
         super().__init__()
@@ -1200,9 +1233,11 @@ class MonitoringPage(QWidget):
         self.switches = SwitchesView()
         self.switches.clicked.connect(self.deviceActivated)
         self.switches.portClicked.connect(self.portSelected)
+        self.switches.cleared.connect(self.portCleared)
         self.amps_view = FitView(self.amps)
         self.receivers_view = FitView(self.receivers, max_scale=1.5)
         self.switches_view = FitView(self.switches, max_scale=1.5)
+        self.switches_view.background.connect(self.switches.clear_port)
         for widget in (self.amps_view, self.amps_empty, self.receivers_view,
                        self.receivers_empty, *self.tables.values(),
                        self.switches_view):
@@ -1210,7 +1245,8 @@ class MonitoringPage(QWidget):
         box.addWidget(self.stack, 1)
         # Zoom Out, Zoom In and Zoom to Fit at the top right of the tiles, as on the map (the
         # window draws the icons in its theme).
-        self.buttons = QFrame(self.stack)
+        self.body = body
+        self.buttons = QFrame(body)
         self.buttons.setObjectName("zoom")  # (the name the style sheet uses)
         row = QHBoxLayout(self.buttons)
         row.setContentsMargins(2, 2, 2, 2)
@@ -1229,8 +1265,13 @@ class MonitoringPage(QWidget):
             button.clicked.connect(slot)
             row.addWidget(button)
             self.zoom_buttons[icon] = button
-        self.stack.installEventFilter(self)
+        body.installEventFilter(self)
         self.stack.currentChanged.connect(self._place_buttons)
+        # The tiles start under the buttons (as the map's nodes keep clear of them).
+        self.buttons.adjustSize()
+        clear = EDGE + self.buttons.height() + 8 - box.contentsMargins().top()
+        for view in (self.amps_view, self.receivers_view, self.switches_view):
+            view.setViewportMargins(0, clear, 0, 0)
         self.note = QLabel("Click a device to open its Controls page in Config")
         self.note.setStyleSheet("color: %s;" % _colors()["muted"].name())
         box.addWidget(self.note)
@@ -1378,15 +1419,16 @@ class MonitoringPage(QWidget):
         self._start()
 
     def eventFilter(self, watched, event):
-        if watched is self.stack and event.type() == QEvent.Resize:
+        if watched is self.body and event.type() == QEvent.Resize:
             self._place_buttons()
         return super().eventFilter(watched, event)
 
     def _place_buttons(self, *_args):
-        """The zoom buttons at the top right of the tiles; hidden on a table."""
+        """The zoom buttons EDGE from the top right of the page body, as on the map; hidden
+        on a table."""
         self.buttons.setVisible(isinstance(self.stack.currentWidget(), FitView))
         self.buttons.adjustSize()
-        self.buttons.move(self.stack.width() - self.buttons.width() - 12, 12)
+        self.buttons.move(self.body.width() - self.buttons.width() - EDGE, EDGE)
         self.buttons.raise_()
 
     def zoom(self, factor):
