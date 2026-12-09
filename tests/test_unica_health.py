@@ -250,3 +250,29 @@ class GainFollowsTest(unittest.TestCase):
         page.refresh(reading(-0.1))
         self.assertEqual(combo.currentText(), "0 dB")
         page.deleteLater()
+
+
+@unittest.skipUnless(importlib.util.find_spec("PySide6"), "needs PySide6")
+class OnButtonTest(unittest.TestCase):
+    """Config → Controls: Mute is an ON button, lit while the output is on."""
+
+    @classmethod
+    def setUpClass(cls):
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PySide6.QtWidgets import QApplication
+        cls.app = QApplication.instance() or QApplication([])
+
+    def test_lit_when_on(self):
+        from dante_mapper.gui import powersoftview as P
+        reading = {"outputs": [{"index": 1, "name": "", "gain": 0.0, "mute": True,
+                                "invert": False, "delay": 0}], "meters": {}}
+        page = P.PowersoftPage(reading, editable=True)
+        button = page.controls["Output 1 Mute"]
+        self.assertFalse(button.isChecked())  # (muted: dark)
+        sent = []
+        page.changed.connect(lambda label, value: sent.append((label, value)))
+        button.click()  # (on: unmuted)
+        self.assertEqual(sent, [("Output 1 Mute", "Off")])
+        page.show_value("Output 1 Mute", "On")
+        self.assertFalse(button.isChecked())
+        page.deleteLater()

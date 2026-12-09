@@ -38,6 +38,20 @@ def polarity_button(tip="Polarity: inverted when lit"):
     return button
 
 
+def on_button(tip="Output on when lit (off: muted)"):
+    """A channel ON button as on a console (Yamaha's ON key): lit while the output is on,
+    dark when it is muted."""
+    c = theme.colors(theme.is_dark())
+    button = QPushButton("ON")
+    button.setCheckable(True)
+    button.setFixedSize(44, 24)
+    button.setToolTip(tip)
+    button.setStyleSheet("QPushButton { padding: 0px; font-weight: 600; } "
+                         "QPushButton:checked { background: %s; border-color: %s; "
+                         "color: #ffffff; }" % (c["ok"].name(), c["ok"].name()))
+    return button
+
+
 def gain_text(value):
     return "%g dB" % (round(float(value) * 2) / 2) if value is not None else ""
 
@@ -128,10 +142,13 @@ class LAcousticsPage(QWidget):
 
     # --- building blocks ----------------------------------------------------------------
 
-    def _check(self, label, text="", box=None):
+    def _check(self, label, text="", box=None, inverted=False):
+        """A switch for `label` ("On" / "Off"); `inverted`: lit for "Off" (an ON button for
+        Mute)."""
         box = box if box is not None else QCheckBox(text)
-        box.toggled.connect(lambda on, label=label: self.changed.emit(label, "On" if on
-                                                                      else "Off"))
+        box.toggled.connect(lambda on, label=label: self.changed.emit(
+            label, "On" if on != inverted else "Off"))
+        box.setProperty("inverted", inverted)
         self.controls[label] = box
         return box
 
@@ -259,10 +276,12 @@ class LAcousticsPage(QWidget):
             combo.setToolTip("Gain")
             for r_, (label, title, kind, top, suffix) in enumerate(self.ROWS, 6):
                 label = "Output %d %s" % (n, label)
-                widget = self._check(label) if kind == "check" else \
+                widget = self._check(label, box=on_button(), inverted=True) \
+                    if kind == "check" and title == "Mute" else \
+                    self._check(label) if kind == "check" else \
                     self._check(label, box=polarity_button()) if kind == "polarity" else \
                     self._number(label, top, suffix)
-                if kind != "polarity":  # (its own tooltip says what it is)
+                if kind not in ("polarity", "check"):  # (theirs say what they are)
                     widget.setToolTip(title)
                 grid.addWidget(widget, r_, col, Qt.AlignHCenter)
             col += 1
@@ -350,7 +369,7 @@ class LAcousticsPage(QWidget):
                 box = self.controls.get(label + key)
                 if box is not None and o.get(field) is not None:
                     box.blockSignals(True)
-                    box.setChecked(bool(o[field]))
+                    box.setChecked(bool(o[field]) != bool(box.property("inverted")))
                     box.blockSignals(False)
             for key, field in (("Delay", "delay"), ("Volume", "volume")):  # (where shown)
                 box = self.controls.get(label + key)
@@ -412,7 +431,7 @@ class LAcousticsPage(QWidget):
             self._show_gain(label, text)
         elif isinstance(widget, (QCheckBox, QPushButton)) and widget.isCheckable():
             widget.blockSignals(True)
-            widget.setChecked(str(text).lower() == "on")
+            widget.setChecked((str(text).lower() == "on") != bool(widget.property("inverted")))
             widget.blockSignals(False)
         elif isinstance(widget, QSpinBox):
             digits = "".join(ch for ch in str(text) if ch.isdigit())
