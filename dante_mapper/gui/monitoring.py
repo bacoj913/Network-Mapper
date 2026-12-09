@@ -194,7 +194,8 @@ class Tile(QWidget):
         foot = QGridLayout(self.foot)
         foot.setContentsMargins(0, 0, 0, 0)
         foot.setHorizontalSpacing(6)
-        foot.addWidget(self.info, 0, 0, Qt.AlignLeft | Qt.AlignVCenter)
+        self.info.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
+        foot.addWidget(self.info, 0, 0)  # (the whole column: a long note wraps at its edge)
         foot.addWidget(self.parts[0], 0, 1, Qt.AlignHCenter | Qt.AlignVCenter)
         foot.addWidget(self.parts[1], 0, 2, Qt.AlignRight | Qt.AlignVCenter)
 
