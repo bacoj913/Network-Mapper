@@ -134,12 +134,17 @@ class NameTag(QWidget):
     """Under a channel's meter: its name turned on its side (as on a scribble strip), else its
     number."""
 
-    HEIGHT = 34
+    HEIGHT = 34  # (with names; SHORT: numbers only)
+    SHORT = 12
 
     def __init__(self, number):
         super().__init__()
         self.number, self.name = number, ""
-        self.setFixedSize(11, self.HEIGHT)
+        self.setFixedSize(11, self.SHORT)
+
+    def set_tall(self, tall):
+        """Room for a turned name (tall) or only a number."""
+        self.setFixedHeight(self.HEIGHT if tall else self.SHORT)
 
     def set_name(self, name):
         if name != self.name:
@@ -197,6 +202,10 @@ class MeterGroup(QWidget):
     def set_names(self, names):
         for n, bar in enumerate(self.bars):
             bar.set_name(names.get(n + 1, ""))
+
+    def set_tall(self, tall):
+        for bar in self.bars:
+            bar.label.set_tall(tall)
 
 
 class Tile(QWidget):
@@ -362,7 +371,7 @@ class AmpTile(Tile):
 
     def __init__(self, device, code, style, issues=()):
         super().__init__(device, code, style, issues)
-        self.setFixedSize(TILE_W, TILE_H + NameTag.HEIGHT - 12)  # (room for the names)
+        self.setFixedSize(TILE_W, TILE_H)  # (taller when it has names: set_reading)
         box = self.box
         row = QHBoxLayout()
         row.setSpacing(10)
@@ -412,6 +421,11 @@ class AmpTile(Tile):
         outs_named.update(channelnames.edited(d)["out"])
         self.inputs.set_names(shown["in"])
         self.outputs.set_names(outs_named)
+        named = any(shown["in"].values()) or any(outs_named.values())
+        self.inputs.set_tall(named)
+        self.outputs.set_tall(named)
+        self.box.activate()
+        self.setFixedHeight(self.box.sizeHint().height())  # (no gap over the state line)
         mains = None
         if d.get("unica") is not None or "health" in kept:
             health = kept.get("health") or {}
