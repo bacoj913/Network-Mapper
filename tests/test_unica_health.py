@@ -134,7 +134,7 @@ class ControlsTest(unittest.TestCase):
         finally:
             unica._post = original
         self.assertEqual(sent[0]["action"]["type"], "READ")
-        self.assertEqual(len(sent[0]["action"]["values"]), 12)
+        self.assertEqual(len(sent[0]["action"]["values"]), 14 + 2 * 9)  # (+ the sources)
         first, second = reading["outputs"]
         self.assertEqual((first["index"], first["name"], first["gain"], first["mute"],
                           first["invert"], first["delay"]), (1, "Low", -6.0, True, False, 4))
@@ -144,10 +144,32 @@ class ControlsTest(unittest.TestCase):
             "Output 1 Gain": "-6 dB", "Output 1 Mute": "On", "Output 1 Polarity": "Off",
             "Output 1 Delay": "4 ms", "Standby": "Off"})
 
+    def test_input_sources(self):
+        """Each input's sources and priorities (read) and the source in use (meters): its
+        priority, and a backup source when not the first priority's."""
+        values = {unica.SRC.format(n=0, k=k): v for k, v in enumerate((2, 0, -1, -1))}
+        values.update({unica.PRIORITY.format(n=0, k=k): v for k, v in enumerate((0, 1, 2, 3))})
+        values[unica.BACKUP_ON.format(n=0)] = True
+        reading = unica.parse_controls(values, 2)
+        self.assertEqual(reading["inputs"], [{"index": 1,
+                                              "sources": ["Dante 1", "Analog 1", None, None],
+                                              "priority": [0, 1, 2, 3], "backup": True}])
+        meters = unica.parse_meters({"source_selection": [{"selected_backup": 1}]})
+        self.assertEqual(meters["selected"], [1])
+        self.assertEqual(unica.input_sources(dict(reading, meters=meters)), [
+            {"index": 1, "source": "Analog 1", "rank": 2, "backup": True}])
+        meters = unica.parse_meters({"source_selection": [{"selected_backup": 0}]})
+        self.assertEqual(unica.input_sources(dict(reading, meters=meters)), [
+            {"index": 1, "source": "Dante 1", "rank": 1, "backup": False}])
+
     def test_write_payload(self):
         (gain,) = unica.write_payload("Output 2 Gain", "-6 dB")
         self.assertEqual(gain["id"], unica.CONTROL_KEYS["Gain"].format(n=1))
         self.assertAlmostEqual(gain["data"]["floatValue"], 0.501, places=3)
+        self.assertIn("InputProcess", gain["id"])  # (the channel gain)
+        (speaker,) = unica.write_payload("Output 2 Speaker Gain", "-6 dB")
+        self.assertEqual(speaker["id"], unica.CONTROL_KEYS["Speaker Gain"].format(n=1))
+        self.assertIn("PreOutputProcess", speaker["id"])
         (mute,) = unica.write_payload("Output 1 Mute", "On")
         self.assertEqual(mute["data"], {"type": "BOOL", "boolValue": True})
         (delay,) = unica.write_payload("Output 4 Delay", "12 ms")

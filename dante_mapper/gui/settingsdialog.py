@@ -42,7 +42,7 @@ PAGES = ("General", "Appearance", "Workspace", "Map", "PA View", "Scan", "Switch
 # Every setting that is not a scan option, with its default.
 PREFS = {
     "startup": "scan", "start_default": False, "auto_rescan": 0, "text_size": "default",
-    "units": "metric",
+    "units": "metric", "meter_style": "solid",
     "blink": True,
     "tooltip_delay": "normal", "link_labels": False, "audio_only": False, "show_internet": False,
     "round_corners": True, "port_tags": True,
@@ -69,6 +69,7 @@ AUTO_RESCAN = ((0, "Never"), (30, "Every 30 seconds"), (60, "Every minute"),
 TEXT_SIZES = (("small", "Small", 0.9), ("default", "Standard", 1.0), ("large", "Large", 1.15),
               ("larger", "Larger", 1.3))
 UNITS = (("metric", "Metric (°C, m)"), ("imperial", "Imperial (°F, ft)"))
+METER_STYLES = (("solid", "Solid"), ("segmented", "Segmented"))
 TOOLTIP_DELAYS = (("quick", "Short (0.5 s)", 500), ("normal", "Normal (1.5 s)", 1500),
                   ("off", "Never", -1))
 NETWORKS = (("primary", "Primary"), ("secondary", "Secondary"), ("both", "Both"))
@@ -675,6 +676,9 @@ class SettingsDialog(QDialog):
         self.units = _combo(UNITS, self.prefs["units"])
         self.units.setToolTip("Temperatures and cable lengths")
         form.addRow("Units", self.units)
+        self.meter_style = _combo(METER_STYLES, self.prefs.get("meter_style") or "solid")
+        self.meter_style.setToolTip("Segmented: each meter as a column of LED segments")
+        form.addRow("Meter Style", self.meter_style)
         self.blink = QCheckBox("Flash error and warning lights")
         self.blink.setChecked(bool(self.prefs["blink"]))
         form.addRow("Lights", self.blink)
@@ -973,6 +977,7 @@ class SettingsDialog(QDialog):
                 getattr(self, box).setChecked(d[box])
             set_combo(self.text_size, d["text_size"])
             set_combo(self.units, d["units"])
+            set_combo(self.meter_style, d["meter_style"])
             set_combo(self.tooltip_delay, d["tooltip_delay"])
         elif page == "Map":
             self.link_labels.setChecked(d["link_labels"])
@@ -1045,6 +1050,7 @@ class SettingsDialog(QDialog):
             "auto_rescan": self.auto_rescan.currentData(),
             "text_size": self.text_size.currentData(), "blink": self.blink.isChecked(),
             "units": self.units.currentData(),
+            "meter_style": self.meter_style.currentData(),
             "tooltip_delay": self.tooltip_delay.currentData(),
             "link_labels": self.link_labels.isChecked(),
             "audio_only": self.audio_only.isChecked(),

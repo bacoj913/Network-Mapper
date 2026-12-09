@@ -6,8 +6,10 @@ Values come from a reading (glensound.py: reading["settings"], reading["meters"]
 are refreshed while the page is open (glensound.Live); each change is emitted as
 changed(label, value), the label as in glensound.settings_for."""
 
+import time
+
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt, Signal
-from PySide6.QtGui import QPainter, QPainterPath, QPen
+from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QCompleter, QFrame, QGridLayout,
                                QHBoxLayout, QLabel, QSlider, QVBoxLayout, QWidget)
 
@@ -18,9 +20,25 @@ from .settingsdialog import _heading, _note
 FLOOR = -60.0  # dBFS at the bottom of a meter
 SCALE = (0, -6, -12, -18, -24, -36, -48)
 HOT, LINEUP = -3.0, -18.0  # red from -3 dBFS, amber from the lineup level
+HOLD = 2.0  # s a peak (and a clip) is held before it drops to the level
+CLIP = -1.0  # dBFS: a channel at or over it clips (its name red for HOLD seconds)
+
+
+STYLE = {"meters": "solid"}  # (Settings → Meter Style: "solid" or "segmented")
+
+
+def set_meter_style(style):
+    """Every meter solid or segmented (Settings → Meter Style)."""
+    if style != STYLE["meters"]:
+        STYLE["meters"] = style
+        from PySide6.QtWidgets import QApplication
+        for widget in QApplication.allWidgets():
+            if isinstance(widget, Meter):
+                widget.update()
 
 
 INSET = 7  # px above and below a meter's travel (room for the scale's end marks)
+LIGHT_H = 3  # px: the clip light at the top of a meter
 RADIUS = 1.5  # px: a meter's corners (nearly square, as a console's meters)
 
 
@@ -31,22 +49,66 @@ def _y(db, height, inset=INSET):
 
 
 class Meter(QWidget):
-    """A vertical peak meter in dBFS (None: no signal read)."""
+    """A vertical peak meter in dBFS (None: no signal read), with a clip light at the top: red
+    from the first clip until clicked. `clipped(bool)`: the channel reached CLIP, or HOLD
+    seconds after it last did, it no longer has."""
+
+    clipped = Signal(bool)
 
     def __init__(self, height=150):
         super().__init__()
         self.level = None
+        self.peak = None  # (dB, when): the peak hold
+        self.clip_at = None  # (when it last clipped)
+        self.clipping = False
+        self.latched = False  # (the clip light: on from a clip until clicked)
+        self.light_room = 0  # (px added above the travel for the clip light, where the inset
+        # has no room for it: set with the meter's height)
         self.heat = None  # (dB under clip that sets the color, when the height is another unit)
         self.marks = SCALE  # (the dB levels marked on it)
         self.inset = INSET  # (px above and below its travel: 1 where no scale is beside it)
+        self.joined = (False, False)  # (left, right): joined to its neighbors, as one block
         self.setFixedSize(12, height)
 
     def set_level(self, db, heat=None):
         """The level shown; `heat`: dB under clip that sets its color instead (a meter in
         volts: its height is the voltage, its color how close the output is to clip)."""
-        if (db, heat) != (self.level, self.heat):
-            self.level, self.heat = db, heat
+        now = time.monotonic()
+        peak = self.peak
+        if db is None:
+            peak = None
+        elif peak is None or db >= peak[0] or now - peak[1] > HOLD:
+            peak = (db, now)  # (the highest level of the last HOLD seconds, and when)
+        if db is not None and (db if heat is None else heat) >= CLIP:  # (volts: from heat)
+            self.clip_at = now
+            if not self.latched:
+                self.latched = True
+                self.setToolTip("Clipped: click the light to clear it")
+                self.update()
+        clipping = self.clip_at is not None and now - self.clip_at <= HOLD
+        if clipping != self.clipping:
+            self.clipping = clipping
+            self.clipped.emit(clipping)
+        if (db, heat, peak) != (self.level, self.heat, self.peak):
+            self.level, self.heat, self.peak = db, heat, peak
             self.update()
+
+    def _light(self):
+        """How far the meter's outline reaches over its travel for the clip light, the top of
+        the meter (0: no room for one)."""
+        if self.light_room:
+            return self.light_room
+        return LIGHT_H + 1 if self.inset >= LIGHT_H + 2 else 0
+
+    def mousePressEvent(self, event):
+        light = self._light()
+        if self.latched and light and event.position().y() <= self.light_room + self.inset + 1:
+            self.latched = False  # (cleared)
+            self.setToolTip("")
+            self.update()
+            event.accept()
+            return
+        event.ignore()  # (elsewhere: the page's or tile's click)
 
     def set_marks(self, marks):
         """The dB levels marked on the meter (None: the dB scale's)."""
@@ -59,26 +121,64 @@ class Meter(QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
         c = theme.colors(theme.is_dark())
-        h = self.height()
-        well = QRectF(self.rect()).adjusted(0.5, self.inset - 0.5, -0.5, -self.inset + 0.5)
+        ext = self._light()
+        room = self.light_room
+        p.translate(0, room)
+        h = self.height() - room
+        left, right = self.joined
+        # (joined on the right: its right border falls outside; the next meter's left border
+        # is the line between them; corners square on a joined side)
+        well = QRectF(0, 0, self.width(), h).adjusted(
+            0.5, self.inset - 0.5 - ext, 1.5 if right else -0.5, -self.inset + 0.5)
         path = QPainterPath()
         path.addRoundedRect(well, RADIUS, RADIUS)
+        for joined, x in ((left, well.left()), (right, well.center().x())):
+            if joined:
+                square = QPainterPath()
+                square.addRect(QRectF(x, well.top(), well.width() / 2, well.height()))
+                path = path.united(square)
         p.fillPath(path, c["base"])
         p.save()
         p.setClipPath(path)
+        # The level's sides: the whole inside of the meter, up to its border (in a block, up to
+        # the lines between the meters: no gap between them).
+        x0 = 1
+        x1 = self.width() if right else self.width() - 1
+        if ext:  # (the clip light: the top of the meter, a line under it)
+            light = QColor(c["error"])
+            if not self.latched:
+                light.setAlphaF(0.16)
+            line = self.inset - 1  # (the pixel row of the 1 px line under the light)
+            p.fillRect(QRectF(x0, well.top() + 0.5, x1 - x0, line - well.top() - 0.5), light)
+            p.setPen(QPen(c["border"], 1))
+            p.drawLine(QPointF(0, line + 0.5), QPointF(self.width(), line + 0.5))
+        if STYLE["meters"] == "segmented":
+            self._segments(p, c, x0, x1, h)
+            p.restore()
+            p.setPen(QPen(c["border"], 1))
+            p.setBrush(Qt.NoBrush)
+            p.drawPath(path)
+            return
         if self.level is not None and self.heat is not None:  # (one color, from the heat)
             key = "error" if self.heat > HOT else "warning" if self.heat > LINEUP else "ok"
-            top = _y(self.level, h, self.inset)
-            p.fillRect(QRectF(2, top, self.width() - 4, _y(FLOOR, h, self.inset) - top), c[key])
+            top = round(_y(self.level, h, self.inset))  # (on whole pixels: crisp edges)
+            p.fillRect(QRectF(x0, top, x1 - x0, round(_y(FLOOR, h, self.inset)) - top), c[key])
         elif self.level is not None:
-            top = _y(self.level, h, self.inset)
+            top = round(_y(self.level, h, self.inset))  # (on whole pixels: crisp edges)
             for low, high, key in ((FLOOR, LINEUP, "ok"), (LINEUP, HOT, "warning"),
                                    (HOT, 0.0, "error")):
                 if self.level <= low:
                     continue
-                y1, y2 = _y(min(self.level, high), h, self.inset), _y(low, h, self.inset)
-                p.fillRect(QRectF(2, max(top, y1), self.width() - 4, y2 - max(top, y1)),
+                y1 = round(_y(min(self.level, high), h, self.inset))
+                y2 = round(_y(low, h, self.inset))
+                p.fillRect(QRectF(x0, max(top, y1), x1 - x0, y2 - max(top, y1)),
                            c[key])
+        if self.peak is not None and self.peak[0] > (self.level or FLOOR) and \
+                self.peak[0] > FLOOR:  # (the peak hold: a 2 px line in its level's color)
+            db = self.peak[0]
+            heat = db if self.heat is None else self.heat
+            key = "error" if heat > HOT else "warning" if heat > LINEUP else "ok"
+            p.fillRect(QRectF(x0, round(_y(db, h, self.inset)), x1 - x0, 2), c[key])
         p.setPen(QPen(c["border"], 1))
         for db in self.marks:  # (over the level, so that they show with signal too)
             y = round(_y(db, h, self.inset)) + 0.5
@@ -89,6 +189,32 @@ class Meter(QWidget):
         p.setBrush(Qt.NoBrush)
         p.drawPath(path)
 
+    def _segments(self, p, c, x0, x1, h):
+        """Segmented style: the travel as a column of LED segments, lit up to the level (and
+        the peak's), the rest dim in their own color, as a vintage LED meter."""
+        top, bottom = round(_y(0.0, h, self.inset)), round(_y(FLOOR, h, self.inset))
+        pitch = 4 if bottom - top > 80 else 3  # (a segment and a 1 px gap)
+        hot, lineup = _y(HOT, h, self.inset), _y(LINEUP, h, self.inset)
+        level = _y(self.level, h, self.inset) if self.level is not None else None
+        peak = _y(self.peak[0], h, self.inset) \
+            if self.peak is not None and self.peak[0] > FLOOR else None
+        y = bottom
+        while y - (pitch - 1) >= top - 0.5:
+            rect = QRectF(x0, y - (pitch - 1), x1 - x0, pitch - 1)
+            mid = rect.center().y()
+            zone = "error" if mid < hot else "warning" if mid < lineup else "ok"
+            lit = level is not None and mid >= level
+            if peak is not None and rect.top() - 1 <= peak <= rect.bottom() + 1:
+                lit = True
+            if self.heat is not None and lit:
+                zone = "error" if self.heat > HOT else "warning" if self.heat > LINEUP \
+                    else "ok"
+            color = QColor(c[zone])
+            if not lit:
+                color.setAlphaF(0.16)
+            p.fillRect(rect, color)
+            y -= pitch
+
 
 class Scale(QWidget):
     """The dB marks beside the meters."""
@@ -96,7 +222,7 @@ class Scale(QWidget):
     def __init__(self, height=150):
         super().__init__()
         self.setFixedHeight(height)
-        self.setMinimumWidth(26)
+        self.setMinimumWidth(20)
         self.text = str  # (each mark's text from its dB: set_text for another unit)
         self.marks = None  # [(dB, text)] in place of the dB scale's marks (set_marks)
 
@@ -114,12 +240,14 @@ class Scale(QWidget):
         p = QPainter(self)
         c = theme.colors(theme.is_dark())
         p.setPen(c["muted"])
-        font = p.font()  # (the app's font, a size smaller: the text size setting scales it)
-        font.setPointSizeF(max(7.0, font.pointSizeF() * 0.8))
+        font = p.font()
+        font.setPixelSize(9)
         p.setFont(font)
+        h = self.height()
         for db, text in self.marks or [(db, self.text(db)) for db in SCALE]:
-            y = _y(db, self.height())
-            p.drawText(QRectF(0, y - 6, self.width() - 1, 12), Qt.AlignRight | Qt.AlignVCenter,
+            # (kept within the meter's well: the end marks do not stand above or below it)
+            top = max(INSET - 0.5, min(_y(db, h) - 5.5, h - INSET + 0.5 - 11))
+            p.drawText(QRectF(0, top, self.width() - 1, 11), Qt.AlignRight | Qt.AlignVCenter,
                        text)
 
 

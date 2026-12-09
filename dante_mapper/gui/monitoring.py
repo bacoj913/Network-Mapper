@@ -33,7 +33,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QFrame, QGraphicsSc
 
 from .. import colorcode, comms, lacoustics, layout as L, unica, units, wireless
 from . import channelnames, switches, tablefit, theme
-from .glensoundview import Meter
+from .glensoundview import LIGHT_H, Meter
 from .widgets import EmptyState, NewDevices, PageBar, Segmented, empty_model
 from .wirelessview import RF_FLOOR, RF_TOP, RfMeter
 
@@ -52,7 +52,8 @@ TILE_W, TILE_H = 212, 148
 SPLIT, SPLIT_END = 0.64, 0.9
 GAP = 10  # between switch tiles
 EDGE = 12  # the zoom buttons from the page's top right corner (as on the map)
-METER_H = 50
+METER_H = 58
+BAR_W = 11  # px: a channel's meter on a tile (the meters joined as one block)
 CENTER_GAP = 40  # px between stage right and stage left
 CHANNEL_W = 64  # a receiver channel's column
 OTHER_ROW = 8  # amplifiers in a row of the group the naming convention does not read
@@ -112,14 +113,16 @@ class MeterBar(QWidget):
         self.kind, self.number = kind, number
         box = QVBoxLayout(self)
         box.setContentsMargins(0, 0, 0, 0)
-        box.setSpacing(2)
+        box.setSpacing(1)
         self.meter = Meter(METER_H)
-        self.meter.setFixedSize(7, METER_H)
         self.meter.inset = 1  # (no scale beside it: its travel the whole height)
-        box.addWidget(self.meter, 0, Qt.AlignHCenter)
+        self.meter.light_room = LIGHT_H + 1  # (its clip light, the top of the meter)
+        self.meter.setFixedSize(BAR_W, METER_H + self.meter.light_room)
+        box.addWidget(self.meter)
         self.label = NameTag(number)
+        self.meter.clipped.connect(self.label.set_clip)
         box.addWidget(self.label)
-        self.setFixedWidth(11)
+        self.setFixedWidth(BAR_W)
         self.set_name("")
 
     def set_level(self, db):
@@ -139,8 +142,18 @@ class NameTag(QWidget):
 
     def __init__(self, number):
         super().__init__()
-        self.number, self.name = number, ""
-        self.setFixedSize(11, self.SHORT)
+        self.number, self.name, self.clip, self.warned = number, "", False, False
+        self.setFixedSize(BAR_W, self.SHORT)
+
+    def set_clip(self, clip):
+        """Red while its channel clips."""
+        self.clip = clip
+        self.update()
+
+    def set_warned(self, warned):
+        if warned != self.warned:
+            self.warned = warned
+            self.update()
 
     def set_room(self, height):
         """Its height: room for the longest turned name on its tile, or only a number."""
@@ -155,9 +168,9 @@ class NameTag(QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.TextAntialiasing)
         font = QFont(self.font())
-        font.setPixelSize(9)
+        font.setPixelSize(8)
         p.setFont(font)
-        p.setPen(_colors()["muted"])
+        p.setPen(_colors()["error" if self.clip else "warning" if self.warned else "muted"])
         if not self.name:
             p.drawText(QRectF(0, 0, self.width(), 12), Qt.AlignCenter, str(self.number))
             return
@@ -178,12 +191,12 @@ class MeterGroup(QWidget):
         self.kind, self.bars = kind, []
         box = QVBoxLayout(self)
         box.setContentsMargins(0, 0, 0, 0)
-        box.setSpacing(2)
+        box.setSpacing(1)
         title = QLabel(caption)
         title.setStyleSheet("color: %s; font-size: 9px;" % _colors()["muted"].name())
         box.addWidget(title)
         self.row = QHBoxLayout()
-        self.row.setSpacing(1)
+        self.row.setSpacing(0)  # (the meters as one block: a line between them)
         box.addLayout(self.row)
 
     def set_count(self, count):
@@ -195,6 +208,8 @@ class MeterGroup(QWidget):
             bar = MeterBar(self.kind, len(self.bars) + 1)
             self.row.addWidget(bar)
             self.bars.append(bar)
+        for n, bar in enumerate(self.bars):
+            bar.meter.joined = (n > 0, n < len(self.bars) - 1)
 
     def set_levels(self, levels):
         for n, bar in enumerate(self.bars):
@@ -203,6 +218,14 @@ class MeterGroup(QWidget):
     def set_names(self, names):
         for n, bar in enumerate(self.bars):
             bar.set_name(names.get(n + 1, ""))
+
+    def set_warned(self, warned):
+        """{channel: note}: those channels' numbers amber, the note in the tooltip."""
+        for n, bar in enumerate(self.bars, 1):
+            bar.label.set_warned(n in warned)
+            if n in warned:
+                note = ": " + warned[n] if warned[n] else ""
+                bar.setToolTip("%s %d on backup%s" % (self.kind, n, note))
 
     def set_room(self, height):
         for bar in self.bars:
@@ -230,8 +253,8 @@ class Tile(QWidget):
         NewDevices.shared().beat.connect(self.update)
         self.setToolTip("Open %s's Controls page in Config" % device["name"])
         self.box = QVBoxLayout(self)
-        self.box.setContentsMargins(8, HEAD + 4, 8, 4)
-        self.box.setSpacing(3)
+        self.box.setContentsMargins(8, HEAD + 3, 8, 3)
+        self.box.setSpacing(2)
         # The bottom line: the state on the left, then up to two readings, one in the center
         # and one on the right (an amplifier: its temperature and its mains).
         self.info = QLabel()
@@ -272,6 +295,11 @@ class Tile(QWidget):
             label.setStyleSheet("color: %s; font-size: 11px;" % c["muted"].name())
             foot.setColumnStretch(n + 1, 1 if any(parts) else 0)
         foot.setColumnStretch(0, 1)
+        # (a short note on one line: its column as wide as it, up to half the tile)
+        font = QFont(self.info.font())
+        font.setPixelSize(11)
+        self.info.setMinimumWidth(min(QFontMetrics(font).horizontalAdvance(state) + 2,
+                                      self.width() // 2))
         self.update()
 
     def info_text(self):
@@ -430,12 +458,17 @@ class AmpTile(Tile):
         room = max(NameTag.SHORT, min(NameTag.HEIGHT, longest))
         self.inputs.set_room(room)
         self.outputs.set_room(room)
-        self.box.activate()
-        self.setFixedHeight(self.box.sizeHint().height())  # (no gap over the state line)
         mains = None
         if d.get("unica") is not None or "health" in kept:
             health = kept.get("health") or {}
             problems = unica.problems(name, health) if health else []
+            backup = {}
+            for src in unica.input_sources({"inputs": kept.get("inputs"),
+                                            "meters": kept_meters}):
+                if src["backup"]:  # (an input on a lower priority than its first source)
+                    backup[src["index"]] = src["source"] or ""
+                    problems = list(problems) + [("warning", "In %d on backup" % src["index"])]
+            self.inputs.set_warned(backup)  # (its number amber; the source in its tooltip)
             temps = [t for t in (health.get("temps") or []) + [health.get("psu_temp")]
                      if isinstance(t, (int, float))]
             if "mains" in health:
@@ -451,6 +484,9 @@ class AmpTile(Tile):
         self.show_state(problems, [units.temp(max(temps)) if temps else "",
                                    "" if mains is None else "Mains OK" if mains else
                                    "Mains fault"], bool(kept))
+        self.box.activate()  # (its height: what it holds, the state line as filled in)
+        self.setFixedHeight(max(self.box.sizeHint().height(), self.box.heightForWidth(
+            self.width()) if self.box.hasHeightForWidth() else 0))
 
 
 class Battery(QWidget):

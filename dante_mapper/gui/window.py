@@ -5253,7 +5253,8 @@ class MainWindow(QMainWindow):
                     "track_offline", "keep_log", "log_limit", "show_notes", "beta",
                     "beta_routing", "beta_device", "beta_intercom",
                     "beta_bridge", "confirm_changes", "round_corners", "vlan_labels",
-                    "port_tags", "join_stations", "earlier_names", "monitor_tape"):
+                    "port_tags", "join_stations", "earlier_names", "monitor_tape",
+                    "meter_style"):
             self.settings.setValue("pref_" + key, p[key])
         app = QApplication.instance()
         if old.get("card_width") != p["card_width"] or p["card_width"] != "fit":
@@ -5266,6 +5267,8 @@ class MainWindow(QMainWindow):
             p["text_size"]))
         app.setFont(font)
         units.set_system(p["units"])
+        from .glensoundview import set_meter_style
+        set_meter_style(p["meter_style"])
         if not initial and old.get("units") != p["units"] and self.model:
             self._redraw()  # (temperatures and cable lengths in the new units)
         if not initial and hasattr(self, "monitoring_page") and \

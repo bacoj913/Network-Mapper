@@ -8,7 +8,7 @@ changed(label, value): "Output 2 Gain" -> "-3 dB", "Output 2 Mute" -> "On", "Sta
 "On", "Identify" -> "On"."""
 
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt, Signal
-from PySide6.QtGui import QPainter, QPen
+from PySide6.QtGui import QFont, QPainter, QPen
 from PySide6.QtWidgets import (QCheckBox, QFrame, QGridLayout, QHBoxLayout, QLabel,
                                QPushButton, QSlider, QSpinBox, QVBoxLayout,
                                QWidget)
@@ -38,6 +38,9 @@ def polarity_button(tip="Polarity: inverted when lit"):
     return button
 
 
+ON_COLOR = "#f28c28"  # (a console's ON key: orange, apart from the status colors)
+
+
 def on_button(tip="Output on when lit (off: muted)"):
     """A channel ON button as on a console (Yamaha's ON key): lit while the output is on,
     dark when it is muted."""
@@ -46,9 +49,10 @@ def on_button(tip="Output on when lit (off: muted)"):
     button.setCheckable(True)
     button.setFixedSize(44, 24)
     button.setToolTip(tip)
+    del c
     button.setStyleSheet("QPushButton { padding: 0px; font-weight: 600; } "
                          "QPushButton:checked { background: %s; border-color: %s; "
-                         "color: #ffffff; }" % (c["ok"].name(), c["ok"].name()))
+                         "color: #1a1a1a; }" % (ON_COLOR, ON_COLOR))
     return button
 
 
@@ -132,12 +136,13 @@ class InputNames(QWidget):
     """The input names, turned on their side, each under its meter (`meters`), as on a
     console's scribble strip; the whole names in the tooltip."""
 
-    HEIGHT = 64
+    HEIGHT = 78  # (the priorities in use, then the names)
     edit = Signal(int)  # double-click: edit the name of input n (from 1)
 
     def __init__(self):
         super().__init__()
         self.names, self.meters = [], []
+        self.sources = {}  # {input (from 1): unica.input_sources's entry}: P1, P2.. over a name
         self.setFixedHeight(self.HEIGHT)
 
     def _x(self, meter):
@@ -151,9 +156,29 @@ class InputNames(QWidget):
 
     def set_names(self, names):
         self.names = list(names)
-        self.setToolTip("\n".join(["%d: %s" % (i, n) for i, n in enumerate(self.names, 1)
-                                   if n] + ["Double-click a name to change it"]))
+        self._tip()
         self.update()
+
+    def set_sources(self, sources):
+        """The source each input is on (unica.input_sources): its priority over its name,
+        amber when on a backup source."""
+        sources = {s["index"]: s for s in sources or []}
+        if sources != self.sources:
+            self.sources = sources
+            self._tip()
+            self.update()
+
+    def _tip(self):
+        lines = []
+        for i in range(1, max([len(self.names)] + list(self.sources)) + 1):
+            name = self.names[i - 1] if i <= len(self.names) else ""
+            src = self.sources.get(i) or {}
+            words = [w for w in (name, src.get("source") and "on %s%s" % (
+                src["source"], " (priority %d)" % src["rank"] if src.get("rank") else ""),
+                "backup source" if src.get("backup") else None) if w]
+            if words:
+                lines.append("%d: %s" % (i, " · ".join(words)))
+        self.setToolTip("\n".join(lines + ["Double-click a name to change it"]))
 
     def paintEvent(self, event):
         p = QPainter(self)
@@ -161,24 +186,45 @@ class InputNames(QWidget):
         font = self.font()
         font.setPixelSize(10)
         p.setFont(font)
-        p.setPen(theme.colors(theme.is_dark())["muted"])
+        c = theme.colors(theme.is_dark())
         metrics = p.fontMetrics()
+        top = 0
+        if self.sources:  # (each input's priority in use, over its name)
+            top = 14
+            small = QFont(font)
+            small.setPixelSize(9)
+            p.setFont(small)
+            for n, meter in enumerate(self.meters, 1):
+                src = self.sources.get(n)
+                if not src or not src.get("rank"):
+                    continue
+                p.setPen(c["warning" if src.get("backup") else "muted"])
+                x = self._x(meter)
+                p.drawText(QRectF(x - 10, 0, 20, 12), Qt.AlignCenter, "P%d" % src["rank"])
+            p.setFont(font)
+            p.setPen(c["muted"])
         for name, meter in zip(self.names, self.meters):
+            p.setPen(c["error" if meter.clipping else "muted"])  # (red while it clips)
             x = self._x(meter)
-            text = metrics.elidedText(name or "", Qt.ElideRight, self.HEIGHT - 4)
+            room = self.HEIGHT - 4 - top
+            text = metrics.elidedText(name or "", Qt.ElideRight, room)
             p.save()
             # (turned as the Flows page's names: read upwards, its end against the meter)
             p.translate(x, self.HEIGHT - 2)
             p.rotate(-90)
-            p.drawText(QRectF(0, -metrics.height() / 2.0, self.HEIGHT - 4, metrics.height()),
+            p.drawText(QRectF(0, -metrics.height() / 2.0, room, metrics.height()),
                        Qt.AlignRight | Qt.AlignVCenter, text)
             p.restore()
 
 
 class NameLabel(QLabel):
-    """An output's name; double-click to change it."""
+    """An output's name; double-click to change it. Red while its channel clips."""
 
     edit = Signal()
+
+    def set_clip(self, clip):
+        self.setStyleSheet("color: %s;" % theme.colors(theme.is_dark())["error"].name()
+                           if clip else "")
 
     def mouseDoubleClickEvent(self, event):
         self.edit.emit()
@@ -236,7 +282,23 @@ class LAcousticsPage(QWidget):
         self.controls[label] = box
         return box
 
-    def _gain(self, label):
+    def _gain_box(self, label, caption):
+        """A second gain on a strip (Powersoft: the speaker gain): its caption over its dB box,
+        no fader."""
+        holder = QWidget()
+        lay = QVBoxLayout(holder)
+        lay.setContentsMargins(0, 2, 0, 0)
+        lay.setSpacing(1)
+        title = QLabel(caption)
+        title.setObjectName("emptyDetail")
+        title.setAlignment(Qt.AlignCenter)
+        lay.addWidget(title)
+        combo, _ = self._gain(label, fader=False)
+        combo.setToolTip(caption + " gain")
+        lay.addWidget(combo)
+        return holder
+
+    def _gain(self, label, fader=True):
         combo = choice_box(GAINS, "", STRIP)
 
         def chosen(_=None, combo=combo, label=label):
@@ -247,6 +309,8 @@ class LAcousticsPage(QWidget):
         combo.activated.connect(chosen)
         combo.lineEdit().editingFinished.connect(chosen)
         self.controls[label] = combo
+        if not fader:
+            return combo, None
         fader = Fader()
         fader.setRange(0, len(GAINS) - 1)
         fader.setFixedHeight(Meter().height() - 2 * INSET + 2)  # (as tall as the meter's well)
@@ -305,14 +369,21 @@ class LAcousticsPage(QWidget):
             self.scales["inputs"] = Scale()
             row.addWidget(self.scales["inputs"])  # (the dB scale in the strip, by its meters)
             row.addSpacing(2)
-            for _ in range(inputs):
+            block = QHBoxLayout()  # (the meters as one block: no gap, a line between them)
+            block.setSpacing(0)
+            for i in range(inputs):
                 meter = Meter()
+                meter.joined = (i > 0, i < inputs - 1)
+                meter.setFixedWidth(14)  # (each channel as far apart as its name needs)
                 self.meters["inputs"].append(meter)
-                row.addWidget(meter)
+                block.addWidget(meter)
+            row.addLayout(block)
             row.addSpacing(8)  # (as much room after the meters as before the dB marks)
             row.addStretch(1)
             grid.addLayout(row, 3, col)
             self.input_names = InputNames()
+            for meter in self.meters["inputs"]:
+                meter.clipped.connect(self.input_names.update)  # (a name red while it clips)
             self.input_names.edit.connect(lambda n: self._edit_name("in", n))
             grid.addWidget(self.input_names, 4, col, 2 + len(self.ROWS), 1, Qt.AlignTop)
             col += 1
@@ -331,6 +402,7 @@ class LAcousticsPage(QWidget):
             self.marks[n] = mark
             grid.addWidget(mark, 2, col, Qt.AlignHCenter)
             meter = Meter()
+            meter.clipped.connect(name.set_clip)  # (its name red while it clips)
             self.meters["outputs"].append(meter)
             combo, fader = self._gain("Output %d Gain" % n)
             pair = QHBoxLayout()
@@ -355,6 +427,9 @@ class LAcousticsPage(QWidget):
             combo.setToolTip("Gain")
             for r_, (label, title, kind, top, suffix) in enumerate(self.ROWS, 6):
                 label = "Output %d %s" % (n, label)
+                if kind == "gain":
+                    grid.addWidget(self._gain_box(label, title), r_, col, Qt.AlignHCenter)
+                    continue
                 widget = self._check(label, box=on_button(), inverted=True) \
                     if kind == "check" and title == "Mute" else \
                     self._check(label) if kind == "check" else \
@@ -461,6 +536,9 @@ class LAcousticsPage(QWidget):
             label = "Output %d " % n
             if o.get("gain") is not None:
                 self._show_gain(label + "Gain", "%g dB" % (round(o["gain"] * 2) / 2))
+            if o.get("speaker_gain") is not None:
+                self._show_gain(label + "Speaker Gain",
+                                "%g dB" % (round(o["speaker_gain"] * 2) / 2))
             for key, field in (("Mute", "mute"), ("Polarity", "invert")):
                 box = self.controls.get(label + key)
                 if box is not None and o.get(field) is not None:

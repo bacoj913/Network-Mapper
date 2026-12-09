@@ -41,7 +41,8 @@ class PowersoftPage(LAcousticsPage):
     """One Unica amplifier: its meters, output strips and panel."""
 
     ROWS = [("Mute", "Mute", "check", 0, ""), ("Polarity", "Invert", "polarity", 0, ""),
-            ("Delay", "Delay", "number", 100, " ms")]
+            ("Delay", "Delay", "number", 100, " ms"),
+            ("Speaker Gain", "Speaker", "gain", 0, "")]
     INFO = ("Temperature", "Mains", "Fan", "DSP Load", "Standby Control")
     unit_volts = False  # (the last unit chosen: a page made again opens in it)
 
@@ -84,6 +85,8 @@ class PowersoftPage(LAcousticsPage):
             outputs.append(o)
         super().refresh(dict(reading, outputs=outputs))
         self.reading = reading
+        if self.input_names is not None:  # (the source each input is on: P1, P2..)
+            self.input_names.set_sources(unica.input_sources(reading))
         self._scales(states)
 
     def _scales(self, states):

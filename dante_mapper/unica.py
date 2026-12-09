@@ -193,12 +193,15 @@ def parse_meters(meters):
     """A fast meter's levels (UNICA API, readings "meters"): {"inputs": [dB under full scale,
     the selected source of each input], "outputs": [dB under clip, from its headroom],
     "input_clip": [bool], "output": [{"clip", "limit", "reduction" (dB), "signal"}],
-    "volts", "amps"}], "input_volts": [peak V], "dsp_load": %}."""
-    inputs, clips, volts = [], [], []
+    "volts", "amps"}], "input_volts": [peak V], "selected": [the source in use of each input,
+    0-3: its place in the input's source list (None: not read)], "dsp_load": %}."""
+    inputs, clips, volts, selected = [], [], [], []
     for ch in meters.get("source_selection") or []:
         if not isinstance(ch, dict):
             continue
         slot = ch.get("selected_backup") if ch.get("selected_backup") in (0, 1, 2, 3) else 0
+        selected.append(ch.get("selected_backup") if ch.get("selected_backup") in (0, 1, 2, 3)
+                        else None)
         peak = ch.get("meter_peak_%d" % slot)
         volts.append(float(peak) if isinstance(peak, (int, float)) else None)
         dbu = _db((peak or 0) / 0.7746)
@@ -222,14 +225,29 @@ def parse_meters(meters):
                        "signal": bool(ch.get("signal_presence"))})
     load = (meters.get("dsp_tskmgr") or {}).get("dsp_load_avg")
     return {"inputs": inputs, "outputs": outputs, "input_clip": clips, "output": states,
-            "input_volts": volts,
+            "input_volts": volts, "selected": selected,
             "dsp_load": round(float(load)) if isinstance(load, (int, float)) else None}
 
 
 # The settings on the Controls page (UNICA API, Amplifier settings): {n} is the output.
+# Gain: the channel gain (System Processing); Speaker: the speaker gain (Speaker Processing);
+# the rest from the output's way (Way Processing).
 OUT = "/Device/Audio/Presets/Live/OutputProcess/Channels/Channel-{n}/"
-CONTROL_KEYS = {"Name": OUT + "Name", "Gain": OUT + "Gain/Value", "Mute": OUT + "Mute/Value",
+CHANNEL = "/Device/Audio/Presets/Live/InputProcess/Channels/Channel-{n}/"
+SPEAKER = "/Device/Audio/Presets/Live/PreOutputProcess/Channels/Channel-{n}/"
+CONTROL_KEYS = {"Name": OUT + "Name", "Gain": CHANNEL + "Gain/Value",
+                "Speaker Gain": SPEAKER + "Gain/Value", "Mute": OUT + "Mute/Value",
                 "Polarity": OUT + "OutPolarity/Value", "Delay": OUT + "OutDelay/Value"}
+# Each input's source selection: its four sources (SOURCES) and their priority order.
+SRC = "/Device/Audio/Presets/Live/SourceSelection/RoutingChannel-{n}/Src-{k}/Value"
+PRIORITY = "/Device/Audio/Presets/Live/SourceSelection/BackupStrategy/BackupStrategy-{n}/" \
+    "Priority-{k}/Value"
+BACKUP_ON = "/Device/Audio/Presets/Live/SourceSelection/BackupStrategy/BackupStrategy-{n}/" \
+    "Enable/Value"
+SOURCES = {-1: None}  # (Source Routing's values: 0 Analog 1, 1 AES3 1, 2 Dante 1, 3 Dante 9..)
+for _i in range(8):
+    SOURCES.update({4 * _i: "Analog %d" % (_i + 1), 4 * _i + 1: "AES3 %d" % (_i + 1),
+                    4 * _i + 2: "Dante %d" % (_i + 1), 4 * _i + 3: "Dante %d" % (_i + 9)})
 GPI_STANDBY = "/Device/Audio/Presets/Live/Generals/Gpi/Standby/Value"
 TYPES = {10: "stringValue", 20: "floatValue", 30: "intValue", 40: "boolValue",
          60: "uintValue"}  # (a read reply's data type: its value's field)
@@ -265,27 +283,66 @@ def control_keys(outputs):
     """The keys read for the Controls page: each output's (0-based in the key), the standby
     and the GPI standby."""
     return [key.format(n=n) for n in range(outputs) for key in CONTROL_KEYS.values()] + \
-        [STANDBY_ID, GPI_STANDBY]
+        [key.format(n=n, k=k) for n in range(outputs) for k in range(4)
+         for key in (SRC, PRIORITY)] + \
+        [BACKUP_ON.format(n=n) for n in range(outputs)] + [STANDBY_ID, GPI_STANDBY]
 
 
 def parse_controls(values, outputs):
     """The Controls page's values from read_values: {"outputs": [{"index" (from 1), "name",
-    "gain" (dB), "mute", "invert", "delay" (ms)}], "standby", "standby_gpi"}."""
+    "gain" (the channel gain, dB), "speaker_gain" (dB), "mute", "invert", "delay" (ms)}],
+    "inputs": [{"index", "sources" (the names of its four sources, None: none), "priority"
+    (the sources' places, first priority first), "backup" (the backup strategy on)}],
+    "standby", "standby_gpi"}."""
     out = []
     for n in range(outputs):
         def get(name, n=n):
             return values.get(CONTROL_KEYS[name].format(n=n))
-        gain, delay = get("Gain"), get("Delay")
+        gain, delay, speaker = get("Gain"), get("Delay"), get("Speaker Gain")
         out.append({"index": n + 1, "name": get("Name") or "",
                     "gain": None if _db(gain) is None else round(_db(gain), 1),
+                    "speaker_gain": None if _db(speaker) is None else round(_db(speaker), 1),
                     "mute": None if get("Mute") is None else bool(get("Mute")),
                     "invert": None if get("Polarity") is None else bool(get("Polarity")),
                     "delay": None if not isinstance(delay, (int, float)) else
                     round(delay * 1000.0)})
+    inputs = []
+    for n in range(outputs):  # (an input for each output: the matrix's inputs)
+        sources = [values.get(SRC.format(n=n, k=k)) for k in range(4)]
+        order = [values.get(PRIORITY.format(n=n, k=k)) for k in range(4)]
+        if all(v is None for v in sources + order):
+            continue
+        inputs.append({"index": n + 1,
+                       "sources": [SOURCES.get(v) if isinstance(v, int) else None
+                                   for v in sources],
+                       "priority": [v if v in (0, 1, 2, 3) else None for v in order],
+                       "backup": values.get(BACKUP_ON.format(n=n))})
     standby, gpi = values.get(STANDBY_ID), values.get(GPI_STANDBY)
-    return {"outputs": out, "standby": None if standby is None else bool(standby),
+    return {"outputs": out, "inputs": inputs, "standby": None if standby is None else bool(standby),
             "standby_gpi": gpi if isinstance(gpi, int) and not isinstance(gpi, bool)
             else None}
+
+
+def input_sources(reading):
+    """Each input's source in use: [{"index", "source" (its name), "rank" (1: the first
+    priority; None: not in the priority order), "backup" (on a lower priority than the first
+    with a source)}], from the source lists (read_controls "inputs") and the meters'
+    "selected"."""
+    selected = (reading.get("meters") or {}).get("selected") or []
+    out = []
+    for i in reading.get("inputs") or []:
+        n = i["index"] - 1
+        slot = selected[n] if n < len(selected) else None
+        if slot is None:
+            continue
+        sources, order = i.get("sources") or [], i.get("priority") or []
+        named = [k for k in order if k is not None and k < len(sources) and sources[k]]
+        rank = order.index(slot) + 1 if slot in order else None
+        out.append({"index": i["index"],
+                    "source": sources[slot] if slot < len(sources) else None,
+                    "rank": rank,
+                    "backup": bool(named) and slot != named[0] and i.get("backup") is not False})
+    return out
 
 
 def read_controls(ip, outputs, user="powersoft", password="powersoft", timeout=3.0):
@@ -302,6 +359,8 @@ def values(reading):
         label = "Output %d " % o["index"]
         if o.get("gain") is not None:
             out[label + "Gain"] = "%g dB" % (round(o["gain"] * 2) / 2)
+        if o.get("speaker_gain") is not None:
+            out[label + "Speaker Gain"] = "%g dB" % (round(o["speaker_gain"] * 2) / 2)
         for key, field in (("Mute", "mute"), ("Polarity", "invert")):
             if o.get(field) is not None:
                 out[label + key] = "On" if o[field] else "Off"
@@ -324,7 +383,7 @@ def write_payload(label, value):
     text = str(value).strip()
     if label == "Standby":
         return [{"id": STANDBY_ID, "data": {"type": "BOOL", "boolValue": text == "On"}}]
-    match = re.match(r"Output (\d+) (Gain|Mute|Polarity|Delay)$", label)
+    match = re.match(r"Output (\d+) (Gain|Speaker Gain|Mute|Polarity|Delay)$", label)
     if not match or not 1 <= int(match.group(1)) <= 8:
         raise ValueError("%s cannot be changed from here" % label)
     n, name = int(match.group(1)) - 1, match.group(2)
@@ -335,7 +394,7 @@ def write_payload(label, value):
     if not number:
         raise ValueError("%s: not a number: %s" % (label, text))
     x = float(number.group(0))
-    if name == "Gain":
+    if name in ("Gain", "Speaker Gain"):
         if not -60.0 <= x <= 15.0:
             raise ValueError("%s: from -60 to +15 dB" % label)
         return [{"id": key, "data": {"type": "FLOAT", "floatValue": 10 ** (x / 20.0)}}]
