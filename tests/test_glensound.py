@@ -251,6 +251,23 @@ class MapTest(unittest.TestCase):
                               "manufacturer": "Audinate", "ips": ["192.0.2.31"]}]}
         self.assertEqual(comms.candidates(model, {}), [("192.0.2.31", comms.PROBE_GLENSOUND,
                                                         "a")])
+        # An amplifier, or a device another maker names, is not asked.
+        for other in ({"kind": "amplifier", "manufacturer": "Audinate"},
+                      {"kind": "dante", "manufacturer": "Powersoft"},
+                      {"kind": "dante", "model": "Powersft UNICADEP"}):
+            model["devices"][0].update(other)
+            self.assertEqual(comms.candidates(model, {}), [])
+            model["devices"][0] = {"id": "a", "name": "SPK-1", "dante": True,
+                                   "ips": ["192.0.2.31"]}
+        # No answer at all (the address is not reachable): nothing to show.
+
+        def unreachable(*args, **kwargs):
+            raise OSError("no route to host")
+        kept, comms.glensound.read = comms.glensound.read, unreachable
+        try:
+            self.assertIsNone(comms.read_one("192.0.2.31", comms.PROBE_GLENSOUND, {}))
+        finally:
+            comms.glensound.read = kept
         quiet = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         quiet.bind(("127.0.0.1", 0))
         try:

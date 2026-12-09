@@ -109,7 +109,8 @@ def candidates(model, raw):
         if not ip:
             continue
         system = classify(d, hosts.get(ip))
-        if not system and (d.get("dante") or d.get("kind") == "dante"):
+        if not system and (d.get("dante") or d.get("kind") == "dante") and \
+                may_be_glensound(d):
             system = PROBE_GLENSOUND  # (a Glensound device whose Dante name does not say so)
         if system:
             out.append((ip, system, d["id"]))
@@ -117,6 +118,26 @@ def candidates(model, raw):
 
 
 PROBE_GLENSOUND = "glensound?"  # a Dante device asked whether it is a Glensound device
+
+# Makers a Dante device can name that are not Glensound (its model or name says so).
+OTHER_MAKERS = re.compile(
+    r"powersoft|powersft|l-acoustics|lacoustics|d&b|lab\.?gruppen|shure|sennheiser|yamaha|"
+    r"focusrite|rednet|riedel|clear-?com|green-?go|meyer|digico|allen ?& ?heath|avid|"
+    r"midas|behringer|bosch|rts|sound ?devices|qsc|biamp|symetrix|nexo|adamson", re.I)
+
+
+def may_be_glensound(device):
+    """True for a Dante device worth asking whether it is a Glensound device: its maker is
+    not given, or is Audinate (the Dante module's maker) or Glensound. An amplifier, a
+    wireless receiver, or a device another maker names is not asked."""
+    if device.get("kind") == "amplifier" or device.get("unica") is not None or \
+            device.get("lacoustics") or device.get("wireless"):
+        return False
+    maker = str(device.get("manufacturer") or "").strip().lower()
+    if maker and not maker.startswith("audinate") and "glensoun" not in maker:
+        return False
+    return not OTHER_MAKERS.search(" ".join(str(device.get(k) or "") for k in (
+        "model", "subtitle", "descr")))
 
 
 def rrcs_servers(text_or_list):
@@ -186,8 +207,8 @@ def read_one(ip, system, raw, greengo_port=greengo.PORT, timeout=3.0, logins=Non
         if system == PROBE_GLENSOUND:  # (no answer to GetInfo: not a Glensound device)
             try:
                 return glensound.read(ip, timeout=0.5, logins=logins)
-            except glensound.NotGlensound:
-                return None
+            except (glensound.NotGlensound, glensound.GlensoundError, OSError):
+                return None  # (only a guess: no answer is not a problem to show)
         if system == "glensound":
             return glensound.read(ip, timeout=min(timeout, 2.0), logins=logins)
         if system == "bolero":
