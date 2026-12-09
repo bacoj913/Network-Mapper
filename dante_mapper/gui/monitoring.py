@@ -163,10 +163,11 @@ class NameTag(QWidget):
             return
         metrics = p.fontMetrics()
         text = metrics.elidedText(self.name, Qt.ElideRight, self.height() - 2)
-        p.translate(self.width() / 2.0 + metrics.height() / 2.0, 1)  # (turned: centered)
-        p.rotate(90)
-        p.drawText(QRectF(0, 0, self.height() - 2, metrics.height()),
-                   Qt.AlignLeft | Qt.AlignVCenter, text)
+        # (turned as the Flows page's names: read upwards, its end against the meter)
+        p.translate(self.width() / 2.0, self.height() - 1)
+        p.rotate(-90)
+        p.drawText(QRectF(0, -metrics.height() / 2.0, self.height() - 2, metrics.height()),
+                   Qt.AlignRight | Qt.AlignVCenter, text)
 
 
 class MeterGroup(QWidget):

@@ -167,10 +167,11 @@ class InputNames(QWidget):
             x = self._x(meter)
             text = metrics.elidedText(name or "", Qt.ElideRight, self.HEIGHT - 4)
             p.save()
-            p.translate(x + metrics.height() / 2.0, 2)  # (turned: its middle on x)
-            p.rotate(90)
-            p.drawText(QRectF(0, 0, self.HEIGHT - 4, metrics.height()),
-                       Qt.AlignLeft | Qt.AlignVCenter, text)
+            # (turned as the Flows page's names: read upwards, its end against the meter)
+            p.translate(x, self.HEIGHT - 2)
+            p.rotate(-90)
+            p.drawText(QRectF(0, -metrics.height() / 2.0, self.HEIGHT - 4, metrics.height()),
+                       Qt.AlignRight | Qt.AlignVCenter, text)
             p.restore()
 
 
