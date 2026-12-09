@@ -204,6 +204,16 @@ class PageTest(unittest.TestCase):
         self.assertEqual(monitoring.without_name("SW-1: weak light", "SW-1"), "Weak light")
         self.assertEqual(monitoring.without_name("SW-1 Port 6 drops", "SW-1"), "Port 6 drops")
 
+    def test_zoom(self):
+        self.page.show_tab("Amplifiers")
+        view = self.page.amps_view
+        self.page.zoom(1.25)
+        self.assertAlmostEqual(view.zoom, 1.25)
+        self.page.zoom(100)
+        self.assertEqual(view.zoom, view.ZOOM_MAX)
+        self.page.zoom_to_fit()
+        self.assertEqual(view.zoom, 1.0)
+
     def test_switch_tile(self):
         tile = self.page.switches.tiles["sw1"]
         self.assertFalse(hasattr(tile, "outputs"))

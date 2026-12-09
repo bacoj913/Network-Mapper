@@ -919,13 +919,13 @@ class MainWindow(QMainWindow):
         self.act_quit.setMenuRole(QAction.QuitRole)
 
         # -- the map: zoom, find, and what it shows --
-        self.act_fit = a("Zoom to Fit", self.view.fit, "Ctrl+0")
+        self.act_fit = a("Zoom to Fit", self._zoom_to_fit, "Ctrl+0")
         # Switches dragged on the map: {switch id: [dx, dy]}, kept until reset.
         # (A lambda: the menu passes its checked state, which reset_moved would take for an id.)
         self.act_reset_moved = a("Reset Switch Positions", lambda: self.reset_moved())
         self.act_find = a("Find Device…", self.find, QKeySequence.Find)
-        self.act_zoom_in = a("Zoom In", lambda: self.view.zoom(1.25), QKeySequence.ZoomIn)
-        self.act_zoom_out = a("Zoom Out", lambda: self.view.zoom(0.8), QKeySequence.ZoomOut)
+        self.act_zoom_in = a("Zoom In", lambda: self._zoom(1.25), QKeySequence.ZoomIn)
+        self.act_zoom_out = a("Zoom Out", lambda: self._zoom(0.8), QKeySequence.ZoomOut)
         # PA View: the map laid out as a PA seen from FOH, in the AV color code
         # (switches' cable tape and side tags; amplifiers' cable colors and fanout labels).
         self.act_pa = a("PA View", lambda on: self.set_view("pa" if on else "audio"),
@@ -4268,6 +4268,20 @@ class MainWindow(QMainWindow):
         menu.addAction(self.act_export)
         return menu.exec(pos) if show else menu
 
+    def _zoom(self, factor):
+        """Zoom In / Zoom Out: the map, or on Monitoring its tiles."""
+        if self._page() == "Monitoring":
+            self.monitoring_page.zoom(factor)
+        else:
+            self.view.zoom(factor)
+
+    def _zoom_to_fit(self):
+        """Zoom to Fit (Ctrl / Cmd 0): the map, or on Monitoring its tiles."""
+        if self._page() == "Monitoring":
+            self.monitoring_page.zoom_to_fit()
+        else:
+            self.view.fit()
+
     def _fill_monitoring(self):
         """The Monitoring page, from the map: the amplifiers' zones and sides from the naming
         profile, their cable tape (as in PA View) and the tape style (Settings → PA View)."""
@@ -4276,14 +4290,12 @@ class MainWindow(QMainWindow):
             return
         profile = self.naming_profile if self.act_use_profile.isChecked() else None
         codes = self._pa_codes()
-        # The switches in the map's colors: in PA View their cable tape (drawn in the map's
-        # style), else the switch color.
+        # The switches in the map's colors: in PA View their cable tape (in the amplifiers'
+        # tape style, Settings → PA View), else the switch color.
         pa = self.view_mode == "pa"
-        self.monitoring_page.set_model(
-            self.model, profile, codes.get("amps") or {},
-            self.prefs.get("monitor_tape") or "split",
-            codes.get("switches") if pa else None,
-            "split" if codes.get("style") == "split" else "edge")
+        style = self.prefs.get("monitor_tape") or "split"
+        self.monitoring_page.set_model(self.model, profile, codes.get("amps") or {}, style,
+                                       codes.get("switches") if pa else None, style)
 
     def _monitoring_activated(self, item_id):
         """A device clicked in Monitoring: its Controls page in Config (a switch: its ports)."""

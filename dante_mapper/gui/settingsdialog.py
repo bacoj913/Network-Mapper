@@ -763,8 +763,8 @@ class SettingsDialog(QDialog):
         self.color = ColorCodePage(self, form, self.prefs.get("color_code") or "", self.prefs)
         from .monitoring import TAPE_STYLES
         self.monitor_tape = _combo(TAPE_STYLES, self.prefs.get("monitor_tape") or "split")
-        self.monitor_tape.setToolTip("How an amplifier's cable tape is drawn on its title bar "
-                                     "in Monitoring")
+        self.monitor_tape.setToolTip("How an amplifier's or switch's cable tape is drawn on "
+                                     "its title bar in Monitoring")
         form.addRow(_heading("Monitoring"))
         form.addRow("Monitoring Tape", self.monitor_tape)
 

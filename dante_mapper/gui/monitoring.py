@@ -23,7 +23,7 @@ Amplifiers and receivers are read live only while their tab is shown."""
 
 import re
 
-from PySide6.QtCore import QObject, QPointF, QRectF, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QObject, QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import (QBrush, QColor, QFont, QLinearGradient, QPainter, QPainterPath,
                            QPen, QPolygonF)
 from PySide6.QtWidgets import (QComboBox, QFrame, QGraphicsScene, QGraphicsView, QGridLayout,
@@ -32,14 +32,14 @@ from PySide6.QtWidgets import (QComboBox, QFrame, QGraphicsScene, QGraphicsView,
 
 from .. import colorcode, comms, lacoustics, layout as L, unica, units, wireless
 from . import switches, theme
-from .glensoundview import Meter, Panel
+from .glensoundview import Meter
 from .widgets import EmptyState, LabelFlash, NewDevices, PageBar, Segmented
 from .wirelessview import RF_FLOOR, RF_TOP, RfMeter
 
 TABS = ("Amplifiers", "Wireless", "Intercom", "Dante", "Switches")
 TAPE_STYLES = (("split", "Split (Diagonal)"), ("edge", "Edge"))
 HEAD = 34  # an amplifier tile's title bar
-TILE_W, TILE_H = 236, 156
+TILE_W, TILE_H = 212, 148
 METER_H = 50
 CENTER_GAP = 40  # px between stage right and stage left
 CHANNEL_W = 64  # a receiver channel's column
@@ -174,17 +174,17 @@ class Tile(QWidget):
         NewDevices.shared().beat.connect(self.update)
         self.setToolTip("Open %s's Controls page in Config" % device["name"])
         self.box = QVBoxLayout(self)
-        self.box.setContentsMargins(10, HEAD + 6, 10, 6)
-        self.box.setSpacing(4)
+        self.box.setContentsMargins(8, HEAD + 4, 8, 4)
+        self.box.setSpacing(3)
         self.info = QLabel()
         self.info.setWordWrap(True)  # (a long note on more lines, not cut off at the edge)
         self.info.setMinimumWidth(1)
 
     def subtitle(self):
-        """The title bar's second line."""
+        """The title bar's second line: its cable tape label and address (the model is in
+        the Details panel: here it would push the address off the end)."""
         address = (self.device.get("ips") or [""])[0]
-        return "  ·  ".join(x for x in (self.label, self.device.get("model") or "", address)
-                            if x)
+        return "  ·  ".join(x for x in (self.label, address) if x)
 
     def show_state(self, problems, parts, read):
         """The bottom line: the worst problem (its own and the scan's, without the device's
@@ -475,9 +475,12 @@ class ReceiverTile(Tile):
 
 class FitView(QGraphicsView):
     """A page scaled to fill the window, as the map is zoomed to fit: larger in a large
-    window (up to MAX_SCALE), smaller in a small one (down to MIN_SCALE, then scrolled)."""
+    window (up to MAX_SCALE), smaller in a small one (down to MIN_SCALE, then scrolled).
+    Zoom as on the map: Ctrl / Cmd + scroll or a pinch, around the pointer (View → Zoom In,
+    Zoom Out and Zoom to Fit too)."""
 
     MIN_SCALE, MAX_SCALE = 0.6, 2.0
+    ZOOM_MIN, ZOOM_MAX = 0.5, 4.0  # (the user's zoom, times the fitted scale)
 
     def __init__(self, widget, max_scale=None):
         super().__init__()
@@ -490,6 +493,8 @@ class FitView(QGraphicsView):
         self.widget = widget
         self.proxy = self.scene().addWidget(widget)
         self.scale_now = 1.0
+        self.zoom = 1.0  # the user's zoom on top of the fitted scale (1: fitted)
+        self.setTransformationAnchor(QGraphicsView.AnchorUnderMouse)
         self.timer = QTimer(self)
         self.timer.setSingleShot(True)
         self.timer.timeout.connect(self.fit)
@@ -524,8 +529,33 @@ class FitView(QGraphicsView):
         self.scene().setSceneRect(QRectF(0, 0, size.width(), size.height()))
         self.scale_now = max(self.MIN_SCALE, min(self.MAX_SCALE, self._scale_for(size)))
         self.resetTransform()
-        self.scale(self.scale_now, self.scale_now)
+        self.scale(self.scale_now * self.zoom, self.scale_now * self.zoom)
         self.viewport().update()  # (all of it: the gaps between tiles too, not only the tiles)
+
+    def zoom_by(self, factor):
+        """Zoom in (factor > 1) or out, around the pointer, within ZOOM_MIN to ZOOM_MAX."""
+        zoom = max(self.ZOOM_MIN, min(self.ZOOM_MAX, self.zoom * factor))
+        if abs(zoom - self.zoom) < 1e-4:
+            return
+        step = zoom / self.zoom
+        self.zoom = zoom
+        self.scale(step, step)
+
+    def wheelEvent(self, event):
+        """Scroll to move; with Ctrl / Cmd held (or a Windows trackpad pinch), zoom."""
+        if event.modifiers() & (Qt.ControlModifier | Qt.MetaModifier):
+            delta = event.angleDelta().y() or event.angleDelta().x()
+            self.zoom_by(1.0015 ** delta)
+            return
+        super().wheelEvent(event)
+
+    def viewportEvent(self, event):
+        """A pinch on a Mac trackpad: zoom."""
+        if event.type() == QEvent.NativeGesture and \
+                event.gestureType() == Qt.ZoomNativeGesture:
+            self.zoom_by(1 + event.value())
+            return True
+        return super().viewportEvent(event)
 
     def _shade(self):
         """The page's shade under its bar (theme alt) behind the page and around it: a
@@ -680,7 +710,7 @@ class AmpsView(QWidget):
                 line = lines.get((side, r))
                 if line is None:
                     line = lines[side, r] = QHBoxLayout()
-                    line.setSpacing(10)
+                    line.setSpacing(16)  # (between zones: wider than between tiles)
                     if side != "SL":  # (stage right and center: against the center)
                         line.addStretch(1)
                     self.sides[side].layout().addLayout(line)
@@ -928,14 +958,14 @@ def place_tiles(grid, tiles, column_max):
 
 
 def _group(title, tiles, column_max=COLUMN_MAX):
-    """A zone's amplifiers under its title, in columns of `column_max`; returns (the panel,
-    its grid)."""
-    panel = Panel()
+    """A zone's amplifiers under its title (a section heading, no box around them: the tiles
+    are boxes already), in columns of `column_max`; returns (the group, its grid)."""
+    panel = QWidget()
     box = QVBoxLayout(panel)
-    box.setContentsMargins(10, 8, 10, 10)
-    box.setSpacing(6)
-    heading = QLabel(title)
-    heading.setStyleSheet("font-weight: 600;")
+    box.setContentsMargins(0, 0, 0, 0)
+    box.setSpacing(4)
+    heading = QLabel(title.upper())
+    heading.setStyleSheet("color: %s; font-weight: 600;" % _colors()["muted"].name())
     box.addWidget(heading)
     grid = QGridLayout()
     grid.setSpacing(6)
@@ -1272,6 +1302,19 @@ class MonitoringPage(QWidget):
         else:
             self.stack.setCurrentIndex(4 + TABS.index(name) - 2)
         self._start()
+
+    def zoom(self, factor):
+        """Zoom In / Zoom Out on the tab's tiles."""
+        view = self.stack.currentWidget()
+        if isinstance(view, FitView):
+            view.zoom_by(factor)
+
+    def zoom_to_fit(self):
+        """Zoom to Fit: the tab's tiles fitted to the window again (the user's zoom undone)."""
+        view = self.stack.currentWidget()
+        if isinstance(view, FitView):
+            view.zoom = 1.0
+            view.fit()
 
     def show_tab(self, name):
         """Show a tab by name ("Wireless")."""
