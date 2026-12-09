@@ -123,11 +123,11 @@ text (contrast 4.5 or more); error and warning are kept as they are.
   them ("model · firmware · address · counts"), then the section.
 - **Config and Monitoring:** their top row in the page bar strip (window color, a 1 px border
   line under it), the tabs in the middle; the page under it in `alt`, a shade apart.
-- **Monitoring tiles:** drawn as the map's switch cards (a title bar, one box, the outline
-  in the worst problem's color). A switch tile shows its ports as in Config, without a
-  panel of its own (no box in a box), one key for the page, and no problem text: that goes
-  in the tooltip and, for a port clicked, the Details panel. Its outline stays plain: the
-  port shows the problem.
+- **Monitoring tiles:** drawn as the map's switch cards (a title bar, one box). The outline
+  is always plain: a problem shows as colored text (the bottom line), never as a colored
+  box. A switch tile shows its ports as in Config, without a panel of its own (no box in a
+  box), one key for the page, and no problem text: that goes in the tooltip and, for a
+  port clicked, the Details panel; the port shows the problem.
 - **List and detail** (Clear-Com Roles, Assignments, Ports; `ccmview.ListDetail`): a grouped
   list on the left (muted bold group headings, a short muted note per item, red for Offline),
   the selected item on the right: a bold title (1.15 × the text size), a muted subtitle, then UPPERCASE

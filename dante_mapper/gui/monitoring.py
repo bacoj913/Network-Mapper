@@ -163,7 +163,7 @@ class MeterGroup(QWidget):
 
 class Tile(QWidget):
     """A device as a tile, drawn as the map's switches are: a title bar (its name, then its
-    cable tape label, model and address), the outline in the color of its worst problem, a
+    address and cable tape label), a plain outline (a problem: the bottom line in its color), a
     flash when just found. Click: `clicked(device id)`."""
 
     clicked = Signal(str)
@@ -207,7 +207,7 @@ class Tile(QWidget):
 
     def show_state(self, problems, parts, read):
         """The bottom line: the worst problem (its own and the scan's, without the device's
-        name) or OK / Not read, then `parts`; the outline in that problem's color."""
+        name) or OK / Not read, in that problem's color, then `parts`."""
         severity, text = _worst(list(problems) + self.issues)
         self.key = severity if severity in ("error", "warning") else None
         state = without_name(text, self.device["name"]) or ("OK" if read else "Not read")
@@ -277,7 +277,7 @@ class Tile(QWidget):
                 p.fillRect(QRectF(head_rect.x(), head_rect.y() + i * band, 14, band), color)
             p.restore()
             x += 12
-        p.setPen(QPen(c[self.key] if self.key else c["node_border"], 2 if self.key else 1))
+        p.setPen(QPen(c["node_border"], 1))  # (plain: a problem is in the bottom line's color)
         p.setBrush(Qt.NoBrush)
         p.drawPath(path)
         p.setPen(QPen(c["node_border"], 1))
