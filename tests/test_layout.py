@@ -1632,6 +1632,24 @@ class SnapTest(unittest.TestCase):
         self.assertEqual(scene.snap(line["parent"], 40, 10), (40, 10))
 
 
+class DragGroupTest(unittest.TestCase):
+    """Dragging a switch moves the same switches the layout moves on the drop: those below it
+    and those beside it in line (PA View: the stage right rack beside stage left)."""
+
+    def test_in_line_switch_moves_with_it(self):
+        from PySide6.QtWidgets import QApplication
+        QApplication.instance() or QApplication([])
+        from dante_mapper.gui import mapview, theme
+        scene = mapview.MapScene()
+        scene.show_model(topology.build(demo.raw_for("pa")), theme.colors(True),
+                         pa={"switches": {}, "amps": {}})
+        line = next(x for x in scene.layout.lines if x.get("in_line"))
+        ids, _items = scene.group(line["parent"])
+        self.assertIn(line["child"], ids)
+        moved = layout.shifts(scene.layout.hubs, {line["parent"]: (50, 20)})
+        self.assertEqual(ids, {k for k, d in moved.items() if d != (0, 0)})
+
+
 class InLineLabelTest(unittest.TestCase):
     """The label of a link between switches side by side stays on the link when one is
     dragged, wherever it goes."""

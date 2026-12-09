@@ -1024,7 +1024,8 @@ class MapScene(QGraphicsScene):
 
     def group(self, hub_id):
         """What moves when a switch is dragged: its node and everything under it (its devices,
-        and the switches below it with theirs), as (their ids, their items)."""
+        the switches below it and beside it in line, with theirs), as (their ids, their
+        items): the same switches the layout moves (layout.shifts)."""
         lay = self.layout
         top = next((h for h in (lay.hubs if lay else []) if h.id == hub_id), None)
         if top is None:
@@ -1033,7 +1034,7 @@ class MapScene(QGraphicsScene):
         while todo:
             hub = todo.pop()
             hubs.append(hub)
-            todo.extend(hub.children)
+            todo.extend(hub.children + getattr(hub, "left", []) + getattr(hub, "right", []))
         items = [self.hubs[h.id] for h in hubs if h.id in self.hubs]
         items += [self.rows[d["id"]] for h in hubs for d, _ in h.devices if d["id"] in self.rows]
         return {h.id for h in hubs}, items
