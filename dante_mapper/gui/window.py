@@ -2385,6 +2385,7 @@ class MainWindow(QMainWindow):
                 profile.get("name") or source, company.summary(profile)))])
         if self.model:
             self._redraw()
+            self._fill_monitoring()  # (the amplifiers' cable tape from the new profile)
 
     def remove_profile(self):
         """File → Remove Company Profile: forget the imported profile and its key."""
@@ -2394,6 +2395,7 @@ class MainWindow(QMainWindow):
         self.log_page.add([eventlog.entry("info", "Settings", "Company profile removed")])
         if self.model:
             self._redraw()
+            self._fill_monitoring()
 
     def _amp_tapes(self):
         """The cable colors set by hand (Set Cable Tape…): {amplifier MAC: {"tape": [color
