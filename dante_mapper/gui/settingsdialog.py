@@ -74,7 +74,7 @@ TOOLTIP_DELAYS = (("quick", "Short (0.5 s)", 500), ("normal", "Normal (1.5 s)", 
 NETWORKS = (("primary", "Primary"), ("secondary", "Secondary"), ("both", "Both"))
 CARD_WIDTHS = (("standard", "Standard"),
                ("wide", "Wide"),
-               ("fit", "Fit contents"))
+               ("fit", "Fit Contents"))
 # The actions that Beta → Change routing on the network enables.
 ROUTING_CHANGES = (
     "Flows: click to subscribe or clear a Dante channel, or connect a Milan / AVB stream",

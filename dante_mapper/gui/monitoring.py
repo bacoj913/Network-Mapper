@@ -32,7 +32,7 @@ from PySide6.QtWidgets import (QComboBox, QFrame, QGraphicsScene, QGraphicsView,
 from .. import colorcode, comms, lacoustics, layout as L, unica, units, wireless
 from . import theme
 from .glensoundview import Meter, Panel
-from .widgets import EmptyState, LabelFlash, NewDevices, Segmented
+from .widgets import Divider, EmptyState, LabelFlash, NewDevices, Segmented
 from .wirelessview import RF_FLOOR, RF_TOP, RfMeter
 
 TABS = ("Amplifiers", "Wireless", "Intercom", "Dante", "Switches")
@@ -932,6 +932,7 @@ class MonitoringPage(QWidget):
         top.setColumnMinimumWidth(0, side)
         top.setColumnMinimumWidth(2, side)
         box.addLayout(top)
+        box.addWidget(Divider())
         self.stack = QStackedWidget()
         self.amps = AmpsView()
         self.amps.clicked.connect(self.deviceActivated)

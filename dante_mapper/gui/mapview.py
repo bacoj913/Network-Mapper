@@ -416,7 +416,7 @@ class RowItem(QGraphicsItem):
 
     def needed_width(self):
         """The width this row needs to show everything with its full name (for Settings →
-        Map → Card width: Fit contents). Traffic is measured at its widest, so the cards
+        Map → Card Width: Fit Contents). Traffic is measured at its widest, so the cards
         do not change size as the numbers change."""
         d = self.device
         f = QFont()
@@ -595,7 +595,7 @@ class RowItem(QGraphicsItem):
         p.setFont(f)
         fm = QFontMetrics(f)
         # Everything is drawn; a long name is shortened to fit the remaining space (Settings →
-        # Map → Card width: Fit contents makes the cards wide enough for all of it).
+        # Map → Card Width: Fit Contents makes the cards wide enough for all of it).
         small = QFont(f)
         small.setPixelSize(10)
         tags = self.tags()

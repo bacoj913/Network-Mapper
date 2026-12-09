@@ -880,7 +880,7 @@ def _try_overlays(app, win, report, png):
 
 def _try_card_width(app, win, report, png):
     """Settings > Map > Card width: Standard shortens long names and keeps every extra;
-    Fit contents widens the cards to the fullest row."""
+    Fit Contents widens the cards to the fullest row."""
     from .. import layout as L
     problems = []
     tags = {t for row in win.view.map.rows.values() for t, *_ in row.tags()}

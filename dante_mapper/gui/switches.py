@@ -30,7 +30,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QAbstractScrollArea, QCheckBox
 
 from .. import ccm as ccm_, colorcode, comms, intercomedit, layout as L, topology
 from . import ccmview, tablefit, theme
-from .widgets import EmptyState, Segmented, empty_model
+from .widgets import Divider, EmptyState, Segmented, empty_model
 
 PORT_COLUMNS = ["Port", "Connected To", "Link", "Mode", "Native", "Tagged", "LAG", "PoE",
                 "Cable", "Flow Control", "EEE", "QoS Trust", "Errors", "Drops"]
@@ -291,15 +291,21 @@ class SwitchesPage(QWidget):
         self.picked_port = None  # (switch id, ifIndex) selected, kept across scans
         box = QVBoxLayout(self)
         box.setContentsMargins(8, 8, 8, 8)
+        # The section tabs in the middle of the page (as Monitoring's and the window's page
+        # bar); the Device list at the left, an empty column as wide at the right.
         top = QHBoxLayout()
+        left = QWidget()
+        left_row = QHBoxLayout(left)
+        left_row.setContentsMargins(0, 0, 0, 0)
         self.picker_label = QLabel("Device")
-        top.addWidget(self.picker_label)
+        left_row.addWidget(self.picker_label)
         self.picker = _ShrinkingComboBox()
         self.picker.setMinimumContentsLength(24)
         self.picker.setPlaceholderText("Select a device")
         self.picker.currentIndexChanged.connect(self._picked)
         self.picker.activated.connect(self._chosen)  # (by the user, not by an update)
-        top.addWidget(self.picker, 1)  # (it gives up its width first: the names shorten)
+        left_row.addWidget(self.picker, 1)  # (it gives up its width first: names shorten)
+        top.addWidget(left, 1)
         top.addSpacing(10)
         self.sections = Segmented(SECTIONS)
         self.sections.set_overflow()  # (those that do not fit: in its » menu)
@@ -316,7 +322,9 @@ class SwitchesPage(QWidget):
         self.sections_end.setFixedWidth(0)
         top.addWidget(self.sections_end)
         top.addSpacing(10)
-        top.addStretch(1)
+        balance = QWidget()  # (as wide as the Device list's column: the tabs centered)
+        balance.setMinimumWidth(left.minimumSizeHint().width())
+        top.addWidget(balance, 1)
         top.setContentsMargins(0, 0, 0, 0)
         # The sections that do not fit go into a » menu at the end of their row (a device
         # with many sections): the row never scrolls, nor makes the page wider.
@@ -324,6 +332,7 @@ class SwitchesPage(QWidget):
         row.setLayout(top)
         self.top_row = row
         box.addWidget(self.top_row)
+        box.addWidget(Divider())
         self.summary = QLabel()  # the switch: model, firmware, address, uptime, … (on its own line)
         self.summary.setTextFormat(Qt.RichText)
         self.summary.setWordWrap(True)

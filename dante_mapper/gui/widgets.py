@@ -23,6 +23,21 @@ class PageBar(QWidget):
         self.row.setSpacing(0)
 
 
+class Divider(QWidget):
+    """A 1 px line across a page in the border color (design language: borders and
+    separators), under its top bar."""
+
+    def __init__(self):
+        super().__init__()
+        self.setFixedHeight(1)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+
+    def paintEvent(self, _):
+        from . import theme
+        p = QPainter(self)
+        p.fillRect(self.rect(), theme.colors(theme.is_dark())["border"])
+
+
 def table_text(view):
     """A table's selected rows (else its current row) as text: a line per row, its columns
     separated by tabs, as a spreadsheet pastes them."""

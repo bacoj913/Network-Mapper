@@ -2047,7 +2047,7 @@ class MainWindow(QMainWindow):
             self.rates = rates
             self.monitoring_page.set_rates(rates)
             self._apply_overlays()
-            # Card width "Fit contents": traffic appearing on a row can make it the widest.
+            # Card Width "Fit Contents": traffic appearing on a row can make it the widest.
             if had != {k for k, ports in rates.items() for p in ports} and \
                     self.prefs.get("card_width") == "fit" and self._fit_cards():
                 self._redraw()
@@ -2065,7 +2065,7 @@ class MainWindow(QMainWindow):
             self._redraw()  # the rows now need another width
 
     def _fit_cards(self):
-        """Card width "Fit contents": True if the cards need another width (set here) for
+        """Card Width "Fit Contents": True if the cards need another width (set here) for
         the widest row to be shown in full."""
         rows = getattr(self.view.map, "rows", {}).values()
         need = max((row.needed_width() for row in rows if hasattr(row, "needed_width")),
