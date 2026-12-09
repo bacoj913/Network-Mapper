@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (QFrame, QGraphicsItem, QGraphicsScene, QGraphicsS
 
 from .. import health, layout as L, roles, topology
 from . import theme
-from .widgets import Blinker, issue_lines
+from .widgets import Blinker, NewDevices, issue_lines
 
 GIGABIT = 1000
 SNAP = 24  # px: a switch dropped this close to the header line of the switch beside it snaps
@@ -531,6 +531,8 @@ class RowItem(QGraphicsItem):
             p.fillRect(r.adjusted(1, 0, -1, 0), tint)
         if self.severity in ("error", "warning") and self.state != "selected":
             p.fillRect(r.adjusted(1, 0, -1, 0), self._flash())  # the whole row flashes
+        elif NewDevices.shared().has(d.get("copy_of", d["id"])) and self.state != "selected":
+            p.fillRect(r.adjusted(1, 0, -1, 0), NewDevices.tint(c["info"]))  # just found
         if self.state == "selected":
             p.fillRect(r.adjusted(1, 0, -1, 0), c["row_selected"])
         elif self.state == "related":
@@ -816,6 +818,15 @@ class MapScene(QGraphicsScene):
         self.rows = {}
         self.hubs = {}
         self.layout = None
+        NewDevices.shared().beat.connect(self._new_beat)
+
+    def _new_beat(self):
+        """The rows of devices just found flash (NewDevices): redraw them."""
+        try:
+            for row in self.rows.values():
+                row.update()
+        except RuntimeError:  # (a map being replaced)
+            pass
 
     def show_model(self, model, colors, show_other=True, show_labels=True,
                    aspect=L.TARGET_ASPECT, moved=None, pa=None):

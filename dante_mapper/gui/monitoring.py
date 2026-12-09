@@ -25,7 +25,7 @@ from PySide6.QtWidgets import (QComboBox, QGridLayout, QHBoxLayout, QLabel, QScr
 from .. import colorcode, comms, lacoustics, layout as L, unica, units
 from . import theme
 from .glensoundview import Meter, Panel
-from .widgets import EmptyState, Segmented
+from .widgets import EmptyState, LabelFlash, NewDevices, Segmented
 
 TABS = ("Amplifiers", "Wireless", "Intercom", "Dante", "Switches")
 TAPE_STYLES = (("split", "Split (Diagonal)"), ("edge", "Edge"))
@@ -73,6 +73,7 @@ class AmpTile(QWidget):
         self.key = None
         self.setFixedSize(TILE_W, TILE_H)
         self.setCursor(Qt.PointingHandCursor)
+        NewDevices.shared().beat.connect(self.update)
         self.setToolTip("Open %s's Controls page in Config" % device["name"])
         box = QVBoxLayout(self)
         box.setContentsMargins(10, HEAD + 6, 10, 6)
@@ -139,6 +140,8 @@ class AmpTile(QWidget):
         path = QPainterPath()
         path.addRoundedRect(r, 6, 6)
         p.fillPath(path, c["node_body"])
+        if NewDevices.shared().has(self.device["id"]):  # just found: the tile flashes
+            p.fillPath(path, NewDevices.tint(c["info"]))
         head_rect = QRectF(r.x(), r.y(), r.width(), HEAD)
         head = QPainterPath()
         head.addRoundedRect(head_rect, 6, 6)
@@ -298,6 +301,7 @@ class Table(QWidget):
         self.box = QVBoxLayout(self)
         self.box.setContentsMargins(0, 6, 0, 0)
         self.grid = None
+        self.flash = LabelFlash(lambda: _colors()["info"], self)
 
     def show_rows(self, headers, rows):
         """rows: [(device id, [cell text], {column: severity})]."""
@@ -313,6 +317,7 @@ class Table(QWidget):
             label = QLabel(text)
             label.setStyleSheet("color: %s; font-weight: 600;" % c["muted"].name())
             self.grid.addWidget(label, 0, i)
+        flashing = {}
         for r, (item_id, cells, marks) in enumerate(rows, 1):
             for i, text in enumerate(cells):
                 label = QLabel(text if len(text) <= STATUS_MAX else
@@ -331,8 +336,10 @@ class Table(QWidget):
                     style.append("color: %s;" % c[marks[i]].name())
                 label.setStyleSheet(" ".join(style))
                 self.grid.addWidget(label, r, i)
+                flashing.setdefault(item_id, []).append(label)
         self.grid.setColumnStretch(len(headers), 1)
         self.box.addLayout(self.grid)
+        self.flash.set(flashing)  # (a device just found: its row flashes)
         self.box.addStretch(1)
 
 

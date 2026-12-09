@@ -21,7 +21,7 @@ from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPainterPath, Q
 from PySide6.QtWidgets import QMenu, QScrollArea, QStackedWidget, QVBoxLayout, QWidget
 
 from . import theme
-from .widgets import EmptyState, PageBar, Segmented
+from .widgets import EmptyState, NewDevices, PageBar, Segmented
 
 CARD_W = 270
 HEAD_H = 46
@@ -64,6 +64,7 @@ class ConnectionsCanvas(QWidget):
         """An empty canvas, in the Streams view."""
         super().__init__()
         self.setMouseTracking(True)
+        NewDevices.shared().beat.connect(self.update)  # (a card just found flashes)
         self.model = None
         self.channels_mode = False
         self.filter = ""
@@ -239,6 +240,8 @@ class ConnectionsCanvas(QWidget):
         path = QPainterPath()
         path.addRoundedRect(card.rect, 6, 6)
         p.fillPath(path, c["node_body"])
+        if NewDevices.shared().has(d["id"]):  # just found: the card flashes
+            p.fillPath(path, NewDevices.tint(c["info"]))
         p.setPen(QPen(c["accent"] if hovered else c["node_border"], 1.5 if hovered else 1))
         p.setBrush(Qt.NoBrush)
         p.drawPath(path)

@@ -1,7 +1,10 @@
 """Small components shared by the pages: the narrow bar above a page, its segmented control,
 and the empty state a page shows when it has no content."""
 
-from PySide6.QtCore import QEvent, QObject, QSize, Qt, QTimer, Signal
+import time
+
+from PySide6.QtCore import QEvent, QObject, QRect, QSize, Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QPainter
 from PySide6.QtWidgets import (QApplication, QButtonGroup, QHBoxLayout, QLabel, QMenu,
                                QSizePolicy, QToolButton, QVBoxLayout, QWidget)
 
@@ -256,6 +259,152 @@ class Blinker(QObject):
         if cls._one is None:
             cls._one = cls()
         return cls._one
+
+
+class NewDevices(QObject):
+    """The devices that came onto the network a moment ago (not in the previous scan, or back
+    from offline): their rows flash on every page for SECONDS, on the shared beat.
+    `beat()`: redraw (only while one is new)."""
+
+    SECONDS = 10
+    beat = Signal()
+    _one = None
+
+    def __init__(self):
+        super().__init__()
+        self.until = {}  # device id → time.monotonic() when it stops flashing
+        Blinker.shared().tick.connect(self._tick)
+
+    @classmethod
+    def shared(cls):
+        """The single list the whole app shares."""
+        if cls._one is None:
+            cls._one = cls()
+        return cls._one
+
+    def add(self, ids):
+        """Devices just found: flash their rows."""
+        end = time.monotonic() + self.SECONDS
+        for i in ids:
+            self.until[i] = end
+        if ids:
+            self.beat.emit()
+            QTimer.singleShot(int(self.SECONDS * 1000) + 50, self._tick)
+
+    def has(self, device_id):
+        """Whether `device_id` is flashing now."""
+        end = self.until.get(device_id)
+        return end is not None and time.monotonic() < end
+
+    def any(self):
+        return any(time.monotonic() < end for end in self.until.values())
+
+    def _tick(self, *_):
+        if not self.until:
+            return
+        now = time.monotonic()
+        done = [i for i, end in self.until.items() if now >= end]
+        for i in done:
+            del self.until[i]
+        self.beat.emit()  # (also the last time: the rows drawn without it)
+
+    @staticmethod
+    def tint(color):
+        """The flash over a row: `color` (the info color), strong then faint on the beat."""
+        tint = QColor(color)
+        tint.setAlpha(95 if Blinker.shared().on else 30)
+        return tint
+
+
+class LabelFlash(QObject):
+    """Labels that flash with their device when it is new (NewDevices): a list's row of
+    labels, or a heading. `set({device id: [QLabel]})` after each fill."""
+
+    def __init__(self, color, parent=None):
+        super().__init__(parent)
+        self.color, self.labels = color, {}
+        NewDevices.shared().beat.connect(self._beat)
+
+    def set(self, labels):
+        self.labels = {i: [(label, label.styleSheet()) for label in ls]
+                       for i, ls in labels.items() if i}
+        self._beat()
+
+    def _beat(self):
+        new = NewDevices.shared()
+        color = self.color() if callable(self.color) else self.color
+        for device_id, labels in self.labels.items():
+            tint = new.tint(color) if new.has(device_id) else None
+            for label, base in labels:
+                try:
+                    label.setStyleSheet(base + (" background: rgba(%d, %d, %d, %d);" % (
+                        tint.red(), tint.green(), tint.blue(), tint.alpha()) if tint else ""))
+                except RuntimeError:  # (the label was replaced)
+                    pass
+
+
+class RowFlash(QWidget):
+    """Over a table's rows: the new devices' rows flashing (NewDevices). `ids_of(row)`: the
+    device ids of a row; `ids_of_column(column)`, if given, a column's (the Flows grid)."""
+
+    def __init__(self, view, ids_of, color, ids_of_column=None):
+        super().__init__(view.viewport())
+        self.view, self.ids_of, self.color = view, ids_of, color
+        self.ids_of_column = ids_of_column
+        self.setAttribute(Qt.WA_TransparentForMouseEvents)
+        self.setAttribute(Qt.WA_NoSystemBackground)
+        view.viewport().installEventFilter(self)
+        self.resize(view.viewport().size())
+        NewDevices.shared().beat.connect(self._beat)
+        self.hide()
+
+    def eventFilter(self, watched, event):
+        if event.type() == QEvent.Resize:
+            self.resize(watched.size())
+        return False
+
+    def _beat(self):
+        try:
+            on = NewDevices.shared().any()
+            self.setVisible(on)
+            if on:
+                self.raise_()
+                self.update()
+        except RuntimeError:  # (the table was closed)
+            pass
+
+    def paintEvent(self, _):
+        new = NewDevices.shared()
+        model = self.view.model()
+        if model is None:
+            return
+        p = QPainter(self)
+        tint = new.tint(self.color() if callable(self.color) else self.color)
+        width, height = self.width(), self.height()
+        for row in range(model.rowCount()):
+            y = self._row_y(row)
+            if y is None or y[0] > height or y[0] + y[1] < 0:
+                continue
+            if any(new.has(i) for i in self.ids_of(row) if i):
+                p.fillRect(QRect(0, y[0], width, y[1]), tint)
+        if self.ids_of_column is not None:
+            for col in range(model.columnCount()):
+                x = self.view.columnViewportPosition(col)
+                w = self.view.columnWidth(col)
+                if x > width or x + w < 0:
+                    continue
+                if any(new.has(i) for i in self.ids_of_column(col) if i):
+                    p.fillRect(QRect(x, 0, w, height), tint)
+
+    def _row_y(self, row):
+        """A row's (y, height) in the viewport, or None when it is not shown."""
+        view = self.view
+        if hasattr(view, "rowViewportPosition"):  # a table
+            if view.isRowHidden(row):
+                return None
+            return view.rowViewportPosition(row), view.rowHeight(row)
+        rect = view.visualRect(view.model().index(row, 0))  # a list or tree (top level)
+        return (rect.y(), rect.height()) if rect.isValid() else None
 
 
 def number_box(box, width=None):

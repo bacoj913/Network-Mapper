@@ -16,7 +16,7 @@ from PySide6.QtWidgets import (QCheckBox, QHBoxLayout, QLabel, QMessageBox, QPus
 
 from .. import wireless
 from . import theme
-from .widgets import EmptyState
+from .widgets import EmptyState, LabelFlash
 from .wirelessview import WirelessPage
 
 
@@ -46,6 +46,7 @@ class MonitorPage(QWidget):
         self.bridge = _Bridge()
         self.bridge.reading.connect(self._reading)
         self.bridge.sent.connect(self._sent)
+        self.flash = LabelFlash(lambda: theme.colors(theme.is_dark())["info"], self)
         box = QVBoxLayout(self)
         box.setContentsMargins(14, 10, 14, 10)
         box.setSpacing(8)
@@ -98,9 +99,11 @@ class MonitorPage(QWidget):
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(6)
         self.pages = {}
+        headings = {}
         for device_id, name, ip, reading in receivers:
-            lay.addWidget(heading("  ·  ".join(x for x in (name, reading.get("model"), ip)
-                                               if x)))
+            headings[device_id] = [heading("  ·  ".join(
+                x for x in (name, reading.get("model"), ip) if x))]
+            lay.addWidget(headings[device_id][0])
             page = WirelessPage(reading, editable=self.allow, panel=False)
             page.changed.connect(lambda label, value, device_id=device_id: self._send(
                 device_id, label, value))
@@ -109,6 +112,7 @@ class MonitorPage(QWidget):
             lay.addSpacing(8)
         lay.addStretch(1)
         self.scroll.setWidget(body)
+        self.flash.set(headings)  # (a receiver just found: its heading flashes)
         self.empty.setVisible(not receivers)
         self.scroll.setVisible(bool(receivers))
         self.identify_all.setEnabled(bool(receivers) and self.allow)

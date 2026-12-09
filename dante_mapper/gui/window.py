@@ -46,7 +46,7 @@ from . import (bridgewindow, clockpage, connections, errorswindow, gcguard, icon
                switches, theme, tablefit, toolswindow)
 from .switches import OWN_COLOR_ROLE, paint_vlan
 from .settingsdialog import SettingsDialog
-from .widgets import Blinker, empty_model, issue_lines, table_text
+from .widgets import Blinker, NewDevices, RowFlash, empty_model, issue_lines, table_text
 
 APP_NAME = "Network Mapper"
 # The pages, in the order of the toolbar's segmented control (and Ctrl/⌘+1 to 8). These names
@@ -519,6 +519,7 @@ class MainWindow(QMainWindow):
         self.resize(1440, 900)
         self._build()
         self._click_off_everywhere()
+        self._flash_new_devices()
         Blinker.shared().tick.connect(self._blink_rows)
         self.engineReady.connect(self._engine_ready)
         self.flashDone.connect(self._flash_done)
@@ -2150,6 +2151,8 @@ class MainWindow(QMainWindow):
             if not device or e.get("state") not in ("offline", "online"):
                 continue
             self.live_reported[device] = e["state"]
+            if e["state"] == "online":
+                NewDevices.shared().add([device])
             if e["state"] == "offline":
                 self.live_issues[device] = {"severity": e.get("severity") or "error",
                                             ref: device, "live": True,
@@ -3426,6 +3429,9 @@ class MainWindow(QMainWindow):
                     (heard[e["device"]] == "offline" and e["text"].startswith("Went offline")) or
                     (heard[e["device"]] == "online" and e["text"].startswith("Online"))))]
         self.live_reported = {}
+        if before is not None:  # (devices new since the last scan, or back: their rows flash)
+            NewDevices.shared().add([e["device"] for e in new if e.get("device") and
+                                     e["text"].startswith("Online")])
         self._track_offline(before, model)
         self.log_last = model
         if not self.source:  # a live scan: what the next session compares with
@@ -4676,6 +4682,33 @@ class MainWindow(QMainWindow):
                 self._highlight()
             return
         self._find(text)
+
+    def _flash_new_devices(self):
+        """A device just found (not in the previous scan, or back online) flashes for
+        NewDevices.SECONDS on every page: its row in Devices, Config, Clock, Flows (its rows
+        and columns) and its entry in the Log; on the map, its row (mapview); in
+        Connections and Monitoring, its card."""
+        def info():
+            """The info color of the theme shown."""
+            return self.colors["info"]
+
+        def first(view):
+            """A table's device id: its first cell's."""
+            return lambda row: [view.model().index(row, 0).data(Qt.UserRole)]
+
+        def logged(row):
+            """A Log entry: a device's "Online" entry."""
+            e = self.log_page.table.model().index(row, 0).data(Qt.UserRole + 4) or {}
+            return [e.get("device")] if (e.get("text") or "").startswith("Online") else []
+        routing = self.routing_view.routing
+        self.row_flashes = [
+            RowFlash(self.devices_table, first(self.devices_table), info),
+            RowFlash(self.switches_page.ports_table, first(self.switches_page.ports_table),
+                     info),
+            RowFlash(self.clock_page.table, first(self.clock_page.table), info),
+            RowFlash(self.log_page.table, logged, info),
+            RowFlash(self.routing_view, lambda row: [routing.rows[row][0]], info,
+                     lambda col: [routing.cols[col][0]])]
 
     def _click_off_everywhere(self):
         """A click on an empty area (of a table, the grid or Connections) hides the Details
