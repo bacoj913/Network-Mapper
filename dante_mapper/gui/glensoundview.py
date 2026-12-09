@@ -119,7 +119,7 @@ class Scale(QWidget):
         p.setFont(font)
         for db, text in self.marks or [(db, self.text(db)) for db in SCALE]:
             y = _y(db, self.height())
-            p.drawText(QRectF(0, y - 6, self.width() - 4, 12), Qt.AlignRight | Qt.AlignVCenter,
+            p.drawText(QRectF(0, y - 6, self.width() - 1, 12), Qt.AlignRight | Qt.AlignVCenter,
                        text)
 
 

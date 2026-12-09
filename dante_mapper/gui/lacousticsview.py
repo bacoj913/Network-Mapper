@@ -16,7 +16,7 @@ from PySide6.QtWidgets import (QCheckBox, QFrame, QGridLayout, QHBoxLayout, QLab
 from .. import units
 from .. import lacoustics
 from . import theme
-from .glensoundview import Meter, Panel, Scale, choice_box
+from .glensoundview import INSET, Meter, Panel, Scale, choice_box
 from .settingsdialog import _heading
 from .widgets import number_box
 
@@ -248,7 +248,7 @@ class LAcousticsPage(QWidget):
         self.controls[label] = combo
         fader = Fader()
         fader.setRange(0, len(GAINS) - 1)
-        fader.setFixedHeight(Meter().height())
+        fader.setFixedHeight(Meter().height() - 2 * INSET + 2)  # (as tall as the meter's well)
         fader.setToolTip(label)
         fader.valueChanged.connect(lambda v, combo=combo: combo.setEditText(GAINS[v]))
         fader.sliderReleased.connect(lambda label=label, fader=fader: self.changed.emit(
@@ -333,12 +333,13 @@ class LAcousticsPage(QWidget):
             self.meters["outputs"].append(meter)
             combo, fader = self._gain("Output %d Gain" % n)
             pair = QHBoxLayout()
-            pair.setSpacing(8)
+            pair.setSpacing(2)
             pair.addStretch(1)
             scale = Scale()
             self.scales["outputs"].append(scale)
             pair.addWidget(scale)  # (its own dB marks, beside its meter)
             pair.addWidget(meter)
+            pair.addSpacing(6)
             pair.addWidget(fader)
             pair.addWidget(FaderScale(fader))
             pair.addStretch(1)
