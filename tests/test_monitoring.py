@@ -231,6 +231,24 @@ class PageTest(unittest.TestCase):
         tile.clicked.emit("sw1")  # (a double-click on its title bar)
         self.assertEqual(opened, ["sw1"])
 
+    def test_switch_rows(self):
+        """Switch tiles fill rows left to right, a new row when the next would not fit."""
+        view = self.page.switches
+        choices = list(view.column_choices())
+        self.assertEqual(choices, sorted(choices, reverse=True))
+        view.set_column_max(min(choices))  # (the narrowest: the widest tile alone)
+        self.assertGreaterEqual(view.rows.count(), 1)
+        for i in range(view.rows.count()):
+            row = view.rows.itemAt(i).layout()
+            tiles = [row.itemAt(j).widget() for j in range(row.count())
+                     if row.itemAt(j).widget()]
+            used = sum(t.sizeHint().width() for t in tiles) + 10 * (len(tiles) - 1)
+            self.assertTrue(len(tiles) == 1 or used <= min(choices))
+
+    def test_amp_address_first(self):
+        tile = self.page.amps.tiles["id-A.L1.1-2"]
+        self.assertTrue(tile.subtitle().startswith((tile.device.get("ips") or ["?"])[0]))
+
     def test_click_opens_config(self):
         seen = []
         self.page.deviceActivated.connect(seen.append)

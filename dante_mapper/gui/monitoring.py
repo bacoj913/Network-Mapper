@@ -46,6 +46,7 @@ NOTES = {  # the hint under each tab (hidden a few seconds after the page is sho
 TAPE_STYLES = (("split", "Split (Diagonal)"), ("edge", "Edge"))
 HEAD = 34  # an amplifier tile's title bar
 TILE_W, TILE_H = 212, 148
+GAP = 10  # between switch tiles
 METER_H = 50
 CENTER_GAP = 40  # px between stage right and stage left
 CHANNEL_W = 64  # a receiver channel's column
@@ -197,10 +198,10 @@ class Tile(QWidget):
         foot.addWidget(self.parts[1], 0, 2, Qt.AlignRight | Qt.AlignVCenter)
 
     def subtitle(self):
-        """The title bar's second line: its cable tape label and address (the model is in
-        the Details panel: here it would push the address off the end)."""
+        """The title bar's second line: its address, then its cable tape label (the address
+        first, on the tape's first color; the model is in the Details panel)."""
         address = (self.device.get("ips") or [""])[0]
-        return " · ".join(x for x in (self.label, address) if x)
+        return " · ".join(x for x in (address, self.label) if x)
 
     def show_state(self, problems, parts, read):
         """The bottom line: the worst problem (its own and the scan's, without the device's
@@ -821,7 +822,6 @@ class ReceiversView(QWidget):
                 return False
         self.layout_key = key
         for tile in self.tiles.values():
-            self.grid.removeWidget(tile)
             tile.hide()
             tile.deleteLater()
         self.tiles, self.shown = {}, []
@@ -895,14 +895,15 @@ class SwitchesView(QWidget):
         self.tiles = {}
         self.shown = []
         self.layout_key = None
-        self.per_row = 3
+        self.row_width = None
         box = QVBoxLayout(self)
         box.setContentsMargins(0, 6, 0, 0)
         box.setSpacing(10)
-        self.grid = QGridLayout()
-        self.grid.setSpacing(10)
-        self.grid.setAlignment(Qt.AlignLeft | Qt.AlignTop)
-        box.addLayout(self.grid)
+        # The tiles in rows, left to right, a new row when the next would pass row_width
+        # (switches differ in width: a grid's columns would all take the widest's).
+        self.rows = QVBoxLayout()
+        self.rows.setSpacing(GAP)
+        box.addLayout(self.rows)
         self.key = switches.FaceplateKey()
         box.addWidget(self.key)
         if table is not None:
@@ -910,15 +911,36 @@ class SwitchesView(QWidget):
         box.addStretch(1)
 
     def column_choices(self):
-        return range(max(len(self.shown), 1), 0, -1)
+        """The row widths to try (FitView.fit): each run of tiles side by side, widest
+        first."""
+        widths = [t.sizeHint().width() for t in self.shown]
+        if not widths:
+            return [0]
+        runs = {sum(widths[i:j]) + GAP * (j - i - 1)
+                for i in range(len(widths)) for j in range(i + 1, len(widths) + 1)}
+        return sorted((w for w in runs if w >= max(widths)), reverse=True)
 
-    def set_column_max(self, per_row):
-        self.per_row = per_row
+    def set_column_max(self, width):
+        """Lay the tiles out in rows no wider than `width` (px)."""
+        self.row_width = width
+        while self.rows.count():
+            row = self.rows.takeAt(0).layout()
+            while row is not None and row.count():
+                row.takeAt(0)
+        row, used = None, 0
         for tile in self.shown:
-            self.grid.removeWidget(tile)
-        for i, tile in enumerate(self.shown):
-            self.grid.addWidget(tile, i // per_row, i % per_row, Qt.AlignLeft | Qt.AlignTop)
-        self.grid.invalidate()
+            w = tile.sizeHint().width()
+            if row is None or (used and used + GAP + w > width):
+                row = QHBoxLayout()
+                row.setSpacing(GAP)
+                row.setAlignment(Qt.AlignLeft | Qt.AlignTop)
+                self.rows.addLayout(row)
+                used = 0
+            row.addWidget(tile, 0, Qt.AlignTop)
+            used += (GAP if used else 0) + w
+        for i in range(self.rows.count()):
+            self.rows.itemAt(i).layout().addStretch(1)
+        self.rows.invalidate()
 
     def show_switches(self, model, colors, problems_only, issues=None, codes=None,
                       style="split"):
@@ -936,7 +958,6 @@ class SwitchesView(QWidget):
             return False
         self.layout_key = key
         for tile in self.tiles.values():
-            self.grid.removeWidget(tile)
             tile.hide()
             tile.deleteLater()
         self.tiles, self.shown = {}, []
@@ -952,7 +973,7 @@ class SwitchesView(QWidget):
             else:
                 tile.hide()
         self.key.show_key(found, colors)
-        self.set_column_max(self.per_row)
+        self.set_column_max(self.row_width or max(self.column_choices()))
         return True
 
 
