@@ -14,7 +14,7 @@ from PySide6.QtWidgets import (QGridLayout, QHBoxLayout, QLabel, QLineEdit, QPus
                                QVBoxLayout, QWidget)
 
 from . import theme
-from .glensoundview import INSET, Meter, Panel, Scale, Strips, choice_box
+from .glensoundview import INSET, RADIUS, Meter, Panel, Scale, Strips, choice_box
 from .settingsdialog import _heading
 
 STRIP = 132  # px
@@ -23,9 +23,9 @@ RF_TOP, RF_FLOOR = -30, -100  # dBm: the RF meter's range
 RF_MARKS = (-30, -50, -70, -90)
 
 
-def _rf_y(dbm, height):
+def _rf_y(dbm, height, inset=INSET):
     frac = max(0.0, min(1.0, (dbm - RF_FLOOR) / float(RF_TOP - RF_FLOOR)))
-    return INSET + (height - 2 * INSET) * (1 - frac)
+    return inset + (height - 2 * inset) * (1 - frac)
 
 
 class RfMeter(QWidget):
@@ -34,6 +34,7 @@ class RfMeter(QWidget):
     def __init__(self, height=150):
         super().__init__()
         self.level = None
+        self.inset = INSET  # (px above and below its travel: 1 where no scale is beside it)
         self.setFixedSize(12, height)
 
     def set_level(self, dbm):
@@ -46,18 +47,18 @@ class RfMeter(QWidget):
         p.setRenderHint(QPainter.Antialiasing)
         c = theme.colors(theme.is_dark())
         h = self.height()
-        well = QRectF(self.rect()).adjusted(0.5, INSET - 0.5, -0.5, -INSET + 0.5)
+        well = QRectF(self.rect()).adjusted(0.5, self.inset - 0.5, -0.5, -self.inset + 0.5)
         path = QPainterPath()
-        path.addRoundedRect(well, 3, 3)
+        path.addRoundedRect(well, RADIUS, RADIUS)
         p.fillPath(path, c["base"])
         p.save()
         p.setClipPath(path)
         if self.level is not None and self.level > RF_FLOOR:
-            top = _rf_y(self.level, h)
-            p.fillRect(QRectF(2, top, self.width() - 4, h - INSET - top), c["info"])
+            top = _rf_y(self.level, h, self.inset)
+            p.fillRect(QRectF(2, top, self.width() - 4, h - self.inset - top), c["info"])
         p.setPen(QPen(c["border"], 1))
         for dbm in RF_MARKS:
-            y = round(_rf_y(dbm, h)) + 0.5
+            y = round(_rf_y(dbm, h, self.inset)) + 0.5
             p.drawLine(2, int(y), self.width() - 2, int(y))
         p.restore()
         p.setPen(QPen(c["border"], 1))

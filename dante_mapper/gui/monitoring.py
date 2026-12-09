@@ -115,6 +115,7 @@ class MeterBar(QWidget):
         box.setSpacing(2)
         self.meter = Meter(METER_H)
         self.meter.setFixedSize(7, METER_H)
+        self.meter.inset = 1  # (no scale beside it: its travel the whole height)
         box.addWidget(self.meter, 0, Qt.AlignHCenter)
         self.label = NameTag(number)
         box.addWidget(self.label)
@@ -157,7 +158,7 @@ class NameTag(QWidget):
             return
         metrics = p.fontMetrics()
         text = metrics.elidedText(self.name, Qt.ElideRight, self.HEIGHT - 2)
-        p.translate(self.width() / 2.0 + metrics.ascent() / 2.0 - 1, 1)
+        p.translate(self.width() / 2.0 + metrics.height() / 2.0, 1)  # (turned: centered)
         p.rotate(90)
         p.drawText(QRectF(0, 0, self.HEIGHT - 2, metrics.height()),
                    Qt.AlignLeft | Qt.AlignVCenter, text)
@@ -176,7 +177,7 @@ class MeterGroup(QWidget):
         title.setStyleSheet("color: %s; font-size: 9px;" % _colors()["muted"].name())
         box.addWidget(title)
         self.row = QHBoxLayout()
-        self.row.setSpacing(2)
+        self.row.setSpacing(1)
         box.addLayout(self.row)
 
     def set_count(self, count):
@@ -477,8 +478,10 @@ class Channel(QWidget):
         row = QHBoxLayout()
         row.setSpacing(3)
         self.rf = RfMeter(METER_H)
+        self.rf.inset = 1
         self.rf.setFixedSize(7, METER_H)
         self.audio = Meter(METER_H)
+        self.audio.inset = 1
         self.audio.setFixedSize(7, METER_H)
         self.battery = Battery()
         for widget in (self.rf, self.audio, self.battery):

@@ -285,8 +285,11 @@ QGroupBox { border: 1px solid %(border)s; border-radius: 8px; margin-top: 14px;
 QGroupBox::title { subcontrol-origin: margin; left: 10px; color: %(muted)s; }
 QSlider::groove:vertical { width: 4px; background: %(border)s; border-radius: 2px; }
 QSlider::add-page:vertical { width: 4px; background: %(accent)s; border-radius: 2px; }
-QSlider::handle:vertical { height: 12px; margin: 0px -8px; background: %(panel)s;
-                           border: 1px solid %(faint)s; border-radius: 4px; }
+QSlider::handle:vertical { height: 14px; margin: 0px -8px; border-radius: 2px;
+                           border: 1px solid %(border)s;
+                           background: qlineargradient(x1: 0, y1: 0, x2: 0, y2: 1,
+                               stop: 0 %(faint)s, stop: 0.44 %(faint)s, stop: 0.45 %(text)s,
+                               stop: 0.55 %(text)s, stop: 0.56 %(faint)s, stop: 1 %(faint)s); }
 QDockWidget { border: none; }
 
 QWidget#pagebar { background: %(window)s; border-bottom: 1px solid %(border)s; }

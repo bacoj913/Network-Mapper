@@ -21,12 +21,13 @@ HOT, LINEUP = -3.0, -18.0  # red from -3 dBFS, amber from the lineup level
 
 
 INSET = 7  # px above and below a meter's travel (room for the scale's end marks)
+RADIUS = 1.5  # px: a meter's corners (nearly square, as a console's meters)
 
 
-def _y(db, height):
+def _y(db, height, inset=INSET):
     """Where a level is on a meter of this height: the top 24 dB get most of the travel."""
     frac = max(0.0, min(1.0, (db - FLOOR) / -FLOOR))
-    return INSET + (height - 2 * INSET) * (1 - frac ** 1.6)
+    return inset + (height - 2 * inset) * (1 - frac ** 1.6)
 
 
 class Meter(QWidget):
@@ -37,6 +38,7 @@ class Meter(QWidget):
         self.level = None
         self.heat = None  # (dB under clip that sets the color, when the height is another unit)
         self.marks = SCALE  # (the dB levels marked on it)
+        self.inset = INSET  # (px above and below its travel: 1 where no scale is beside it)
         self.setFixedSize(12, height)
 
     def set_level(self, db, heat=None):
@@ -53,34 +55,34 @@ class Meter(QWidget):
 
     def paintEvent(self, _):
         # As a progress bar is drawn (the design language): its well in base with a 1 px
-        # border, 3 px corners, the level inside it; a mark at each level of the scale.
+        # border, nearly square corners, the level inside it; a mark at each level of the scale.
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
         c = theme.colors(theme.is_dark())
         h = self.height()
-        well = QRectF(self.rect()).adjusted(0.5, INSET - 0.5, -0.5, -INSET + 0.5)
+        well = QRectF(self.rect()).adjusted(0.5, self.inset - 0.5, -0.5, -self.inset + 0.5)
         path = QPainterPath()
-        path.addRoundedRect(well, 3, 3)
+        path.addRoundedRect(well, RADIUS, RADIUS)
         p.fillPath(path, c["base"])
         p.save()
         p.setClipPath(path)
         if self.level is not None and self.heat is not None:  # (one color, from the heat)
             key = "error" if self.heat > HOT else "warning" if self.heat > LINEUP else "ok"
-            top = _y(self.level, h)
-            p.fillRect(QRectF(2, top, self.width() - 4, _y(FLOOR, h) - top), c[key])
+            top = _y(self.level, h, self.inset)
+            p.fillRect(QRectF(2, top, self.width() - 4, _y(FLOOR, h, self.inset) - top), c[key])
         elif self.level is not None:
-            top = _y(self.level, h)
+            top = _y(self.level, h, self.inset)
             for low, high, key in ((FLOOR, LINEUP, "ok"), (LINEUP, HOT, "warning"),
                                    (HOT, 0.0, "error")):
                 if self.level <= low:
                     continue
-                y1, y2 = _y(min(self.level, high), h), _y(low, h)
+                y1, y2 = _y(min(self.level, high), h, self.inset), _y(low, h, self.inset)
                 p.fillRect(QRectF(2, max(top, y1), self.width() - 4, y2 - max(top, y1)),
                            c[key])
         p.setPen(QPen(c["border"], 1))
         for db in self.marks:  # (over the level, so that they show with signal too)
-            y = round(_y(db, h)) + 0.5
-            if INSET < y < h - INSET:
+            y = round(_y(db, h, self.inset)) + 0.5
+            if self.inset < y < h - self.inset:
                 p.drawLine(QPointF(1, y), QPointF(self.width() - 1, y))
         p.restore()
         p.setPen(QPen(c["border"], 1))

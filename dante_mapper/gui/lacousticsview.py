@@ -167,7 +167,7 @@ class InputNames(QWidget):
             x = self._x(meter)
             text = metrics.elidedText(name or "", Qt.ElideRight, self.HEIGHT - 4)
             p.save()
-            p.translate(x + metrics.ascent() / 2.0 - 1, 2)
+            p.translate(x + metrics.height() / 2.0, 2)  # (turned: its middle on x)
             p.rotate(90)
             p.drawText(QRectF(0, 0, self.HEIGHT - 4, metrics.height()),
                        Qt.AlignLeft | Qt.AlignVCenter, text)
@@ -299,7 +299,7 @@ class LAcousticsPage(QWidget):
             grid.addWidget(QLabel("<b>In</b>"), 0, col, Qt.AlignHCenter)
             grid.addWidget(self._in_header(), 2, col, Qt.AlignHCenter)
             row = QHBoxLayout()
-            row.setSpacing(4)
+            row.setSpacing(2)
             row.addStretch(1)
             self.scales["inputs"] = Scale()
             row.addWidget(self.scales["inputs"])  # (the dB scale in the strip, by its meters)
