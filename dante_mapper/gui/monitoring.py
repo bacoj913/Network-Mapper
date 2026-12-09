@@ -543,6 +543,7 @@ class FitView(QGraphicsView):
         self.proxy = self.scene().addWidget(widget)
         self.scale_now = 1.0
         self.zoom = 1.0  # the user's zoom on top of the fitted scale (1: fitted)
+        self.covered = 0  # the width the Details panel takes from it: fitted without it
         self.setTransformationAnchor(QGraphicsView.AnchorUnderMouse)
         self.timer = QTimer(self)
         self.timer.setSingleShot(True)
@@ -556,7 +557,7 @@ class FitView(QGraphicsView):
         room = self.viewport().size()
         if size.width() <= 0 or size.height() <= 0:
             return 1.0
-        return min(room.width() / size.width(), room.height() / size.height())
+        return min((room.width() + self.covered) / size.width(), room.height() / size.height())
 
     def fit(self):
         """Scale the page to fill the window; a page that can arrange itself
@@ -1232,6 +1233,8 @@ class MonitoringPage(QWidget):
         self.count.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
         top.addWidget(self.count)
         self.top, self.page_bar = top, bar
+        # The width of the Details panel beside the page (the window sets it; 0: closed).
+        self.covered_width = lambda: 0
         # Too narrow for one row (Details open on a small screen): the tabs on a row of their
         # own under it, centered.
         lines = QVBoxLayout()
@@ -1441,7 +1444,16 @@ class MonitoringPage(QWidget):
         if watched is self.body and event.type() == QEvent.Resize:
             self._place_buttons()
             self._place_tabs()
+            self.set_covered(self.covered_width())
         return super().eventFilter(watched, event)
+
+    def set_covered(self, width):
+        """The Details panel is open beside the page, `width` wide (0: closed): the tiles keep
+        the size they have without it, and scroll under it."""
+        for view in (self.amps_view, self.receivers_view, self.switches_view):
+            if view.covered != width:
+                view.covered = width
+                view.changed()
 
     def _place_tabs(self):
         """The tabs at their full width, centered on the window where the page leaves room

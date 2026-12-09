@@ -696,6 +696,8 @@ class MainWindow(QMainWindow):
         self.tabs.setDocumentMode(True)
         self.tabs.tabBar().hide()
         self.tabs.currentChanged.connect(self._page_changed)
+        self.tabs.currentChanged.connect(lambda _=None: self.monitoring_page.set_covered(
+            self.monitoring_page.covered_width()))
         self.tabs.addTab(self.view, "Network")  # (in the order of PAGES)
         self.tabs.addTab(self.monitoring_page, "Monitoring")
         self.tabs.addTab(self.switches_page, "Config")
@@ -752,6 +754,11 @@ class MainWindow(QMainWindow):
         self.addDockWidget(Qt.RightDockWidgetArea, dock)
         self.details_dock = dock
         self.details.setMinimumWidth(PANEL_MIN[1])
+        # Monitoring's tiles keep their size when the panel opens (they scroll under it).
+        self.monitoring_page.covered_width = lambda: (
+            dock.width() if dock.isVisible() and self._page() == "Monitoring" else 0)
+        dock.visibilityChanged.connect(lambda _=None: self.monitoring_page.set_covered(
+            self.monitoring_page.covered_width()))
         self.narrow_hidden = []  # the side panels hidden because the window is too narrow
         self.panel_widths = {self.status_dock: DOCK_WIDTHS[0], self.details_dock: DOCK_WIDTHS[1]}
         self.details_user_hidden = False  # the user closed the panel (View → Details, Map Only)
