@@ -1026,6 +1026,10 @@ class SwitchesView(QWidget):
         self.shown = []
         self.layout_key = None
         self.row_width = None
+        self.rates = {}  # {switch id: {ifIndex: [in, out]}} (bits/s)
+        self.blink = QTimer(self)  # (the ports' activity lights: Settings → Port lights blink)
+        self.blink.setInterval(70)
+        self.blink.timeout.connect(self._flicker)
         box = QVBoxLayout(self)
         box.setContentsMargins(0, 6, 0, 0)
         box.setSpacing(10)
@@ -1039,6 +1043,32 @@ class SwitchesView(QWidget):
         if table is not None:
             box.addWidget(table)
         box.addStretch(1)
+
+    def set_blink(self, on):
+        """The ports' lights blink with their traffic, as on a switch (Settings)."""
+        if on:
+            self.blink.start()
+        else:
+            self.blink.stop()
+            for tile in self.tiles.values():
+                tile.faceplate.dark = set()
+                tile.faceplate.update()
+
+    def set_rates(self, rates):
+        self.rates = rates or {}
+        self._activity()
+
+    def _activity(self):
+        for sid, tile in self.tiles.items():
+            tile.faceplate.activity = {port: sum(v or 0 for v in rx_tx)
+                                       for port, rx_tx in (self.rates.get(sid) or {}).items()}
+
+    def _flicker(self):
+        if not self.isVisible():
+            return
+        for tile in self.shown:
+            if tile.isVisible():
+                tile.faceplate.flicker()
 
     def mousePressEvent(self, event):
         if event.button() == Qt.LeftButton:
@@ -1120,6 +1150,7 @@ class SwitchesView(QWidget):
             else:
                 tile.hide()
         self.key.show_key(found, colors)
+        self._activity()
         self.set_column_max(self.row_width or max(self.column_choices()))
         return True
 
@@ -1418,6 +1449,7 @@ class MonitoringPage(QWidget):
     def set_rates(self, rates):
         """The switches' current traffic ({switch id: {port: [in, out]}}, bits/s)."""
         self.rates = rates
+        self.switches.set_rates(rates)
 
     def wireless_receivers(self):
         return sorted((d for d in (self.model or {}).get("devices") or [] if d.get("wireless")),

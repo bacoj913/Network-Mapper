@@ -666,6 +666,7 @@ class MainWindow(QMainWindow):
         # Monitoring: amplifiers, wireless, intercom, Dante and switches at a glance.
         from .monitoring import MonitoringPage
         self.monitoring_page = MonitoringPage()
+        self.monitoring_page.switches.set_blink(bool(self.prefs.get("switch_blink")))
         self.monitoring_page.ps_login = self._powersoft_login
         self.monitoring_page.la_logins = self._lacoustics_logins
         self.monitoring_page.deviceActivated.connect(self._monitoring_activated)
@@ -5254,7 +5255,7 @@ class MainWindow(QMainWindow):
                     "beta_routing", "beta_device", "beta_intercom", "beta_ps_channel",
                     "beta_bridge", "confirm_changes", "round_corners", "vlan_labels",
                     "port_tags", "join_stations", "earlier_names", "monitor_tape",
-                    "meter_style"):
+                    "meter_style", "switch_blink"):
             self.settings.setValue("pref_" + key, p[key])
         app = QApplication.instance()
         if old.get("card_width") != p["card_width"] or p["card_width"] != "fit":
@@ -5271,6 +5272,8 @@ class MainWindow(QMainWindow):
         set_meter_style(p["meter_style"])
         from .. import unica
         unica.set_channel_controls(bool(p["beta"] and p["beta_ps_channel"]))
+        if hasattr(self, "monitoring_page"):
+            self.monitoring_page.switches.set_blink(bool(p["switch_blink"]))
         if not initial and old.get("units") != p["units"] and self.model:
             self._redraw()  # (temperatures and cable lengths in the new units)
         if not initial and hasattr(self, "monitoring_page") and \

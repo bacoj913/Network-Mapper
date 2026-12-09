@@ -2180,6 +2180,25 @@ class Faceplate(QWidget):
         self.colors = theme.colors(True)
         self.hover = None
         self.selected = None
+        self.activity = {}  # {ifIndex: bits/s, in and out}: the traffic its light blinks with
+        self.dark = set()  # (the ports whose light is off this instant: flicker)
+
+    def flicker(self, chance=None):
+        """One instant of the ports' activity lights, as on a switch's front: a port with
+        traffic is dark now and then, more often the more traffic it carries. `chance(p)`:
+        True with probability p (for tests)."""
+        import math
+        import random
+        chance = chance or (lambda p: random.random() < p)
+        dark = set()
+        for index, bits in self.activity.items():
+            if bits > 1000:
+                load = min(1.0, math.log10(bits) / 9.0)  # (1 kb/s to 1 Gb/s)
+                if chance(0.15 + 0.6 * load):
+                    dark.add(index)
+        if dark != self.dark:
+            self.dark = dark
+            self.update()
 
     def show_switch(self, sw, connected, colors):
         """Lay out this switch's ports; connected is _connected()'s ifIndex -> [(name, id)]."""
@@ -2275,6 +2294,8 @@ class Faceplate(QWidget):
             color = QColor(fill[state])
             if state in ("down", "off"):
                 color.setAlpha(140)
+            elif index in self.dark:  # (its activity light off this instant)
+                color = color.darker(230)
             shape = QPainterPath()
             shape.addRoundedRect(rect, 4, 4)
             p.setPen(Qt.NoPen)

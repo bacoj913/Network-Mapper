@@ -57,7 +57,7 @@ PREFS = {
     "dark": True,
     "vibrant": True, "colorblind": False, "workspace": "Default",
     "pa_view": False, "use_naming_profile": True, "color_code": "",
-    "monitor_tape": "split",
+    "monitor_tape": "split", "switch_blink": False,
     # VLAN labels ({"4000": "Management"} as JSON), shown wherever a VLAN is.
     "vlan_labels": "",
 }
@@ -771,6 +771,11 @@ class SettingsDialog(QDialog):
                                      "its title bar in Monitoring")
         form.addRow(_heading("Monitoring"))
         form.addRow("Monitoring Tape", self.monitor_tape)
+        self.switch_blink = QCheckBox("Port lights blink with traffic")
+        self.switch_blink.setToolTip("Monitoring → Switches: each port's light flickers with "
+                                     "its traffic, as on a switch's front")
+        self.switch_blink.setChecked(bool(self.prefs.get("switch_blink")))
+        form.addRow("", self.switch_blink)
 
     def _beta(self, form):
         """The Beta page: the main Beta setting, then routing, device settings, cable tests,
@@ -1004,6 +1009,7 @@ class SettingsDialog(QDialog):
         elif page == "PA View":
             self.color.restore()
             set_combo(self.monitor_tape, d["monitor_tape"])
+            self.switch_blink.setChecked(d["switch_blink"])
         elif page == "Beta":
             self.beta.setChecked(d["beta"])
             self.beta_routing.setChecked(d["beta_routing"])
@@ -1084,6 +1090,7 @@ class SettingsDialog(QDialog):
             "colorblind": self.colorblind.isChecked(), "workspace": self.workspace_chosen(),
             "pa_view": self.color.pa_view.isChecked(),
             "monitor_tape": self.monitor_tape.currentData(),
+            "switch_blink": self.switch_blink.isChecked(),
             "use_naming_profile": self.use_profile.isChecked(),
             "color_code": json.dumps(self.color.values()),
             "vlan_labels": json.dumps(self.vlan_labels(), sort_keys=True),

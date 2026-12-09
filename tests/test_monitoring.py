@@ -274,3 +274,19 @@ class SettingsTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PortBlinkTest(unittest.TestCase):
+    """Switches: a port's light flickers with its traffic, as on a switch's front."""
+
+    def test_flicker(self):
+        from dante_mapper.gui import switches
+        face = switches.Faceplate(key=False, body=False)
+        face.activity = {"1": 5e8, "2": 0.0}
+        face.flicker(chance=lambda p: True)
+        self.assertEqual(face.dark, {"1"})  # (a port with no traffic stays lit)
+        face.flicker(chance=lambda p: False)
+        self.assertEqual(face.dark, set())
+        seen = []
+        face.flicker(chance=lambda p: seen.append(p) or False)
+        self.assertTrue(0.15 < seen[0] <= 0.75)  # (busier: more often dark)
