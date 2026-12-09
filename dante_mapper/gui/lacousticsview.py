@@ -7,14 +7,16 @@ Values come from a reading (lacoustics.amp_reading); each change is emitted as
 changed(label, value): "Output 2 Gain" -> "-3 dB", "Output 2 Mute" -> "On", "Standby" ->
 "On", "Identify" -> "On"."""
 
-from PySide6.QtCore import QSize, Qt, Signal
-from PySide6.QtWidgets import (QCheckBox, QGridLayout, QHBoxLayout, QLabel, QPushButton,
-                               QSlider, QSpinBox, QVBoxLayout, QWidget)
+from PySide6.QtCore import QRectF, QSize, Qt, Signal
+from PySide6.QtGui import QPainter, QPen
+from PySide6.QtWidgets import (QCheckBox, QFrame, QGridLayout, QHBoxLayout, QLabel,
+                               QPushButton, QSlider, QSpinBox, QVBoxLayout,
+                               QWidget)
 
 from .. import units
 from .. import lacoustics
 from . import theme
-from .glensoundview import Meter, Panel, Scale, Strips, choice_box
+from .glensoundview import Meter, Panel, Scale, choice_box
 from .settingsdialog import _heading
 from .widgets import number_box
 
@@ -38,6 +40,61 @@ def polarity_button(tip="Polarity: inverted when lit"):
 
 def gain_text(value):
     return "%g dB" % (round(float(value) * 2) / 2) if value is not None else ""
+
+
+class StripBoxes(QFrame):
+    """The strips' grid (column 1 on), each strip on a rounded panel like a console strip."""
+
+    def paintEvent(self, event):
+        grid = self.layout()
+        if grid is None:
+            return
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        c = theme.colors(theme.is_dark())
+        p.setBrush(c["alt"])
+        p.setPen(QPen(c["border"], 1))
+        last = grid.rowCount() - 1
+        for col in range(1, grid.columnCount() - 1):  # (the last: the spare width)
+            rect = grid.cellRect(0, col).united(grid.cellRect(last, col))
+            if rect.isValid():
+                p.drawRoundedRect(QRectF(rect).adjusted(-3, -5, 3, 5), 8, 8)
+
+
+class InputNames(QWidget):
+    """The input names, turned on their side, each under its meter (`meters`), as on a
+    console's scribble strip; the whole names in the tooltip."""
+
+    HEIGHT = 64
+
+    def __init__(self):
+        super().__init__()
+        self.names, self.meters = [], []
+        self.setFixedHeight(self.HEIGHT)
+
+    def set_names(self, names):
+        self.names = list(names)
+        self.setToolTip("\n".join("%d: %s" % (i, n) for i, n in enumerate(self.names, 1)
+                                  if n))
+        self.update()
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.TextAntialiasing)
+        font = self.font()
+        font.setPixelSize(10)
+        p.setFont(font)
+        p.setPen(theme.colors(theme.is_dark())["muted"])
+        metrics = p.fontMetrics()
+        for name, meter in zip(self.names, self.meters):
+            x = meter.mapTo(self.parentWidget(), meter.rect().center()).x() - self.x()
+            text = metrics.elidedText(name or "", Qt.ElideRight, self.HEIGHT - 4)
+            p.save()
+            p.translate(x + metrics.ascent() / 2.0 - 1, 2)
+            p.rotate(90)
+            p.drawText(QRectF(0, 0, self.HEIGHT - 4, metrics.height()),
+                       Qt.AlignLeft | Qt.AlignVCenter, text)
+            p.restore()
 
 
 class LAcousticsPage(QWidget):
@@ -134,18 +191,23 @@ class LAcousticsPage(QWidget):
             fader.blockSignals(False)
 
     def _strips(self, box):
+        """The In strip and a strip per output, side by side (no row names: each control's
+        tooltip names it). Rows: 0 the title, 1 the name, 2 the state, 3 the meters, 4 the
+        readout, 5 the gain, then ROWS; the input names under the In strip's meters."""
         r = self.reading
         inputs = len((r.get("meters") or {}).get("inputs") or [])
         outputs = r.get("outputs") or []
-        frame = Strips()
+        frame = StripBoxes()
         grid = QGridLayout(frame)
         grid.setContentsMargins(6, 6, 4, 6)  # (room for the first strip's rounded edge)
         grid.setHorizontalSpacing(12)
         grid.setVerticalSpacing(4)
         col = 1
+        self.input_names = None
+        self.names = {}  # {output index: QLabel} (its name)
         if inputs:  # (one strip for the input meters, side by side)
             grid.addWidget(QLabel("<b>In</b>"), 0, col, Qt.AlignHCenter)
-            grid.addWidget(self._in_header(), 1, col, Qt.AlignHCenter)
+            grid.addWidget(self._in_header(), 2, col, Qt.AlignHCenter)
             row = QHBoxLayout()
             row.setSpacing(4)
             row.addStretch(1)
@@ -157,18 +219,23 @@ class LAcousticsPage(QWidget):
                 self.meters["inputs"].append(meter)
                 row.addWidget(meter)
             row.addStretch(1)
-            grid.addLayout(row, 2, col)
+            grid.addLayout(row, 3, col)
+            self.input_names = InputNames()
+            grid.addWidget(self.input_names, 4, col, 2 + len(self.ROWS), 1, Qt.AlignTop)
             col += 1
-        # The rows' names: in the In strip, under its meters (else beside the scale).
-        labels = col - 1 if inputs else 0
         for o in outputs:
             n = o["index"]
             grid.addWidget(QLabel("<b>Out %d</b>" % n), 0, col, Qt.AlignHCenter)
+            name = QLabel()
+            name.setAlignment(Qt.AlignCenter)
+            name.setFixedWidth(STRIP)
+            self.names[n] = name
+            grid.addWidget(name, 1, col, Qt.AlignHCenter)
             mark = QLabel()
             mark.setAlignment(Qt.AlignCenter)
             mark.setFixedWidth(STRIP)
             self.marks[n] = mark
-            grid.addWidget(mark, 1, col, Qt.AlignHCenter)
+            grid.addWidget(mark, 2, col, Qt.AlignHCenter)
             meter = Meter()
             self.meters["outputs"].append(meter)
             combo, fader = self._gain("Output %d Gain" % n)
@@ -181,27 +248,39 @@ class LAcousticsPage(QWidget):
             pair.addWidget(meter)
             pair.addWidget(fader)
             pair.addStretch(1)
-            grid.addLayout(pair, 2, col)
+            grid.addLayout(pair, 3, col)
             readout = QLabel()
             readout.setObjectName("emptyDetail")
             readout.setAlignment(Qt.AlignCenter)
             readout.hide()
             self.readouts.append(readout)
-            grid.addWidget(readout, 3, col, Qt.AlignHCenter)
-            grid.addWidget(combo, 4, col, Qt.AlignHCenter)
-            for r_, (label, _, kind, top, suffix) in enumerate(self.ROWS, 5):
+            grid.addWidget(readout, 4, col, Qt.AlignHCenter | Qt.AlignTop)
+            grid.addWidget(combo, 5, col, Qt.AlignHCenter)
+            combo.setToolTip("Gain")
+            for r_, (label, title, kind, top, suffix) in enumerate(self.ROWS, 6):
                 label = "Output %d %s" % (n, label)
                 widget = self._check(label) if kind == "check" else \
                     self._check(label, box=polarity_button()) if kind == "polarity" else \
                     self._number(label, top, suffix)
+                if kind != "polarity":  # (its own tooltip says what it is)
+                    widget.setToolTip(title)
                 grid.addWidget(widget, r_, col, Qt.AlignHCenter)
             col += 1
-        for r_, title in enumerate(["Gain"] + [row[1] for row in self.ROWS], 4):
-            text = QLabel(title)
-            text.setObjectName("emptyDetail")
-            grid.addWidget(text, r_, labels, Qt.AlignRight | Qt.AlignVCenter)
         grid.setColumnStretch(col, 1)
         box.addWidget(frame)
+
+    def _show_names(self, reading):
+        """Each output's name under its title, and the input names under their meters
+        (reading "input_names"), as the amplifier (or Dante) has them."""
+        for o in reading.get("outputs") or []:
+            label = self.names.get(o["index"])
+            if label is not None:
+                name = o.get("name") or ""
+                label.setText(label.fontMetrics().elidedText(name, Qt.ElideRight, STRIP - 4))
+                label.setToolTip(name if label.text() != name else "")
+        if self.input_names is not None:
+            self.input_names.meters = self.meters["inputs"]
+            self.input_names.set_names(reading.get("input_names") or [])
 
     def _in_header(self):
         """Under "In": what the strip holds."""
@@ -256,6 +335,7 @@ class LAcousticsPage(QWidget):
     def refresh(self, reading):
         """A newer reading: meters, values and states, except a control being changed."""
         self.reading = reading
+        self._show_names(reading)
         meters = reading.get("meters") or {}
         for kind in ("inputs", "outputs"):
             for meter, level in zip(self.meters[kind], meters.get(kind) or []):

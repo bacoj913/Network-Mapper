@@ -2770,7 +2770,8 @@ def device_sections(d, model=None, editor=None, changed=()):
                 "rows": [[(k, None), (v, None)] for k, v in
                          lacoustics_.values(amp).items()],
                 "note": "", "edit": [],
-                "view": lambda _, amp=amp: LAcousticsPage(amp, editable=False)})
+                "view": lambda _, amp=amp, names=_input_names(d): LAcousticsPage(
+                    dict(amp, input_names=names), editable=False)})
         from .lacousticssettings import (CACHE, LAcousticsActionsPage, LAcousticsSettingsPage,
                                          LAcousticsStripsPage)
         ip = amp.get("ip") or (d.get("ips") or [None])[0]
@@ -2800,8 +2801,8 @@ def device_sections(d, model=None, editor=None, changed=()):
         section("Controls", "Meters and output settings; each change is sent at once (Allow "
                 "changes)", ["Setting", "Value"],
                 [[k, v] for k, v in unica_.values(_powersoft_reading(amp)).items()],
-                view=lambda _, amp=amp: PowersoftPage(_powersoft_reading(amp),
-                                                      editable=False))
+                view=lambda _, amp=amp, names=_input_names(d): PowersoftPage(
+                    dict(_powersoft_reading(amp), input_names=names), editable=False))
         sections.insert(0, sections.pop())  # (first: before SNMP)
     if health:  # a Powersoft amplifier: its temperatures, fan, mains and outputs
         from .. import unica as unica_
@@ -2851,6 +2852,14 @@ def _powersoft_read(d):
     """Whether a device is a Powersoft amplifier that answered its HTTPS API (its standby was
     read): its Controls page can be shown and its values changed."""
     return ((d or {}).get("unica") or {}).get("standby") is not None
+
+
+def _input_names(d):
+    """An amplifier's input names, from the amplifier: its Dante receive channels' names, in
+    channel order."""
+    channels = sorted((ch for ch in d.get("rx_channels") or [] if ch.get("number")),
+                      key=lambda ch: ch["number"])
+    return [str(ch.get("name") or "") for ch in channels]
 
 
 def _powersoft_reading(amp):
