@@ -184,7 +184,7 @@ class Tile(QWidget):
         """The title bar's second line: its cable tape label and address (the model is in
         the Details panel: here it would push the address off the end)."""
         address = (self.device.get("ips") or [""])[0]
-        return "  ·  ".join(x for x in (self.label, address) if x)
+        return " · ".join(x for x in (self.label, address) if x)
 
     def show_state(self, problems, parts, read):
         """The bottom line: the worst problem (its own and the scan's, without the device's
@@ -448,8 +448,8 @@ class ReceiverTile(Tile):
     def subtitle(self):
         reading = self.device.get("wireless") or {}
         address = (self.device.get("ips") or [""])[0]
-        return "  ·  ".join(x for x in (self.device.get("model") or reading.get("model") or "",
-                                        reading.get("band") or "", address) if x)
+        return " · ".join(x for x in (self.device.get("model") or reading.get("model") or "",
+                                      reading.get("band") or "", address) if x)
 
     def set_reading(self, reading):
         """Show a reading (wireless.py); None: the scan's."""
@@ -834,8 +834,8 @@ class SwitchTile(Tile):
         self.set_switch(switch, issues)
 
     def subtitle(self):
-        return "  ·  ".join(x for x in (self.device.get("model") or "",
-                                        self.device.get("ip") or "") if x)
+        return " · ".join(x for x in (self.device.get("model") or "",
+                                      self.device.get("ip") or "") if x)
 
     def set_switch(self, switch, issues=()):
         """Its problems again (a new scan): in the tooltip, not on the tile."""

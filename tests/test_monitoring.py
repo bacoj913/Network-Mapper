@@ -184,7 +184,7 @@ class PageTest(unittest.TestCase):
         self.assertEqual(tile.channels[0].battery.bars, 4)
         self.assertEqual(tile.key, "warning")  # (VOX 2's battery is low)
         self.assertIn("VOX 2: battery low", tile.info.text())
-        self.assertEqual(tile.subtitle(), "ULXD4Q  ·  G50  ·  192.0.2.40")
+        self.assertEqual(tile.subtitle(), "ULXD4Q · G50 · 192.0.2.40")
         self.assertEqual(self.page.tabs.buttons[1].text(), "Wireless (1)")
         self.page.show_tab("Wireless")
         self.assertEqual(self.page.stack.currentIndex(), 2)
