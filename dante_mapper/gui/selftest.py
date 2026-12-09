@@ -880,7 +880,7 @@ def _try_overlays(app, win, report, png):
 
 def _try_card_width(app, win, report, png):
     """Settings > Map > Card width: Standard shortens long names and keeps every extra;
-    Fit Contents widens the cards to the fullest row."""
+    Fit Contents makes each card as wide as its own fullest row."""
     from .. import layout as L
     problems = []
     tags = {t for row in win.view.map.rows.values() for t, *_ in row.tags()}
@@ -888,15 +888,20 @@ def _try_card_width(app, win, report, png):
         problems.append("Map tags: %s (no Dante or Milan tag)" % sorted(tags))
     win.apply_prefs({"card_width": "fit"})
     app.processEvents()
-    widest = max(row.needed_width() for row in win.view.map.rows.values())
-    report["card_width_fit"] = [L.NODE_W, round(widest)]
-    if L.NODE_W < min(widest, 520):
-        problems.append("Card width Fit: cards %d wide, fullest row needs %d"
-                        % (L.NODE_W, widest))
+    need = win.view.map.needed_widths()
+    cards = {h.id: h.rect.w for h in win.view.map.layout.hubs}
+    report["card_width_fit"] = sorted({round(w) for w in cards.values()})
+    for hub_id, w in cards.items():
+        if w < min(need.get(hub_id, 0), L.FIT_MAX) - 1:
+            problems.append("Card width Fit: card %d wide, its fullest row needs %d"
+                            % (w, need[hub_id]))
+        elif w > max(need.get(hub_id, 0), L.CARD_WIDTHS["standard"]) + 1:
+            problems.append("Card width Fit: card %d wide, its fullest row needs only %d"
+                            % (w, need.get(hub_id, 0)))
     win.grab().save(png.replace(".png", "-fit.png"))
     win.apply_prefs({"card_width": "standard"})
     app.processEvents()
-    if L.NODE_W != 230:
+    if L.NODE_W != 230 or L.FIT_W:
         problems.append("Card width Standard: %d" % L.NODE_W)
     return problems
 

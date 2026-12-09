@@ -1017,6 +1017,10 @@ class MainWindow(QMainWindow):
         # Traffic and link load from the switches' counters: links amber past half full,
         # red past 80%.
         self.act_traffic = overlay("Traffic (Up / Down)", "overlay_traffic", True)
+        # Off: traffic on the links between switches only, not on each device's row.
+        self.act_device_traffic = overlay("Device Traffic", "overlay_device_traffic", True)
+        self.act_device_traffic.setEnabled(self.act_traffic.isChecked())
+        self.act_traffic.toggled.connect(self.act_device_traffic.setEnabled)
         self.act_load = overlay("Link Load Colors", "overlay_load", True)
         # Cable lengths from the switches' cable tests (Beta).
         self.act_cable = overlay("Cable Lengths", "overlay_cable", True)
@@ -1230,7 +1234,8 @@ class MainWindow(QMainWindow):
         m.addAction(self.act_addresses)
         overlays = m.addMenu("Map Overlays")
         for act in (self.act_health, self.act_ports, self.act_vlans, self.act_traffic,
-                    self.act_load, self.act_ping, self.act_cable, self.act_labels):
+                    self.act_device_traffic, self.act_load, self.act_ping, self.act_cable,
+                    self.act_labels):
             overlays.addAction(act)
         m.addSeparator()
         for act in (self.act_zoom_in, self.act_zoom_out, self.act_fit, self.act_reset_moved):
@@ -2054,7 +2059,9 @@ class MainWindow(QMainWindow):
 
     def _overlays_changed(self, *_args):
         """A Map Overlays item was turned on or off: remember them all and redraw them."""
-        for key, act in (("overlay_traffic", self.act_traffic), ("overlay_load", self.act_load),
+        for key, act in (("overlay_traffic", self.act_traffic),
+                         ("overlay_device_traffic", self.act_device_traffic),
+                         ("overlay_load", self.act_load),
                          ("overlay_cable", self.act_cable), ("overlay_ping", self.act_ping),
                          ("overlay_ports", self.act_ports), ("overlay_vlans", self.act_vlans),
                          ("overlay_health", self.act_health)):
@@ -2065,14 +2072,11 @@ class MainWindow(QMainWindow):
             self._redraw()  # the rows now need another width
 
     def _fit_cards(self):
-        """Card Width "Fit Contents": True if the cards need another width (set here) for
-        the widest row to be shown in full."""
-        rows = getattr(self.view.map, "rows", {}).values()
-        need = max((row.needed_width() for row in rows if hasattr(row, "needed_width")),
-                   default=0)
-        before = L.NODE_W
-        L.set_card_width("fit", need)
-        return abs(L.NODE_W - before) > 1
+        """Card Width "Fit Contents": True if a card needs another width (set here) for its
+        fullest row to be shown in full. Each card fits its own rows."""
+        before = dict(L.FIT_W)
+        L.set_card_width("fit", self.view.map.needed_widths())
+        return L.FIT_W != before
 
     def _apply_overlays(self):
         """Draw the overlays that are on (traffic, link load, cables, pings, ports) onto the
@@ -2084,7 +2088,8 @@ class MainWindow(QMainWindow):
                                self.act_cable.isChecked() and bool(self.prefs.get("beta")),
                                self.pings if self.act_ping.isChecked() else None,
                                self.act_ports.isChecked(), self.act_vlans.isChecked(),
-                               self.act_addresses.isChecked(), self.act_health.isChecked())
+                               self.act_addresses.isChecked(), self.act_health.isChecked(),
+                               self.act_device_traffic.isChecked())
             if self.path:  # the traced path remains highlighted through new traffic
                 scene.show_path(self.path)
 
@@ -5139,7 +5144,8 @@ class MainWindow(QMainWindow):
                     "port_tags", "join_stations", "earlier_names", "monitor_tape"):
             self.settings.setValue("pref_" + key, p[key])
         app = QApplication.instance()
-        L.set_card_width(p["card_width"])
+        if old.get("card_width") != p["card_width"] or p["card_width"] != "fit":
+            L.set_card_width(p["card_width"])  # (Fit Contents: kept until the map is measured)
         # Text size: the app's font, scaled from the size it started with.
         if not hasattr(MainWindow, "_base_font_size"):
             MainWindow._base_font_size = app.font().pointSizeF()

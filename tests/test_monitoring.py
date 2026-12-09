@@ -155,6 +155,13 @@ class PageTest(unittest.TestCase):
         self.assertEqual(sides["SR"].minimumWidth(), sides["SL"].minimumWidth())
         self.assertGreater(sides["SR"].minimumWidth(), 0)
 
+    def test_note_hides(self):
+        page = self.page
+        page.show()
+        self.assertTrue(page.note_timer.isActive())
+        page.note_timer.timeout.emit()
+        self.assertTrue(page.note.isHidden())
+
     def test_tab_counts(self):
         texts = [b.text() for b in self.page.tabs.buttons]
         self.assertEqual(texts, ["Amplifiers (7)", "Wireless", "Intercom (1)", "Dante (1)",

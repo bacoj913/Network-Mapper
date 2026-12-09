@@ -24,7 +24,8 @@ Amplifiers and receivers are read live only while their tab is shown."""
 import re
 
 from PySide6.QtCore import QObject, QPointF, QRectF, Qt, QTimer, Signal
-from PySide6.QtGui import QBrush, QColor, QFont, QLinearGradient, QPainter, QPainterPath, QPen
+from PySide6.QtGui import (QBrush, QColor, QFont, QLinearGradient, QPainter, QPainterPath,
+                           QPen, QPolygonF)
 from PySide6.QtWidgets import (QComboBox, QFrame, QGraphicsScene, QGraphicsView, QGridLayout,
                                QHBoxLayout, QLabel, QScrollArea, QStackedWidget, QVBoxLayout,
                                QWidget)
@@ -45,6 +46,7 @@ CHANNEL_W = 64  # a receiver channel's column
 OTHER_ROW = 8  # amplifiers in a row of the group the naming convention does not read
 COLUMN_MAX = 6  # amplifiers in a column before a zone's group takes a second column
 SEVERITY = {"error": 3, "warning": 2, "info": 1}
+NOTE_SECONDS = 8  # the "Click a device" note, after the page is first shown
 STATUS_MAX = 90  # characters of a table cell before it is cut short (the rest in its tooltip)
 
 
@@ -56,6 +58,27 @@ def _ink(color):
     """White or near-black text, whichever reads better on `color`."""
     white, black = QColor("#ffffff"), QColor("#111111")
     return white if theme.contrast(white, color) >= theme.contrast(black, color) else black
+
+
+def _split_side(start, end, at):
+    """The part of the plane past `at` (0 to 1) along the line from `start` to `end`, as a
+    path: where a two-color gradient split at `at` shows its second color."""
+    dx, dy = end.x() - start.x(), end.y() - start.y()
+    mid = QPointF(start.x() + dx * at, start.y() + dy * at)
+    big = 4000.0 / max(1.0, (dx * dx + dy * dy) ** 0.5)
+    across = QPointF(-dy * big, dx * big)  # (along the split line)
+    ahead = QPointF(dx * big, dy * big)
+    path = QPainterPath()
+    path.addPolygon(QPolygonF([mid + across, mid + across + ahead, mid - across + ahead,
+                               mid - across]))
+    return path
+
+
+def _outside(part, rect):
+    """`rect` without `part`, as a path."""
+    whole = QPainterPath()
+    whole.addRect(rect)
+    return whole.subtracted(part)
 
 
 def _worst(problems):
@@ -153,6 +176,8 @@ class Tile(QWidget):
         self.box.setContentsMargins(10, HEAD + 6, 10, 6)
         self.box.setSpacing(4)
         self.info = QLabel()
+        self.info.setWordWrap(True)  # (a long note on more lines, not cut off at the edge)
+        self.info.setMinimumWidth(1)
 
     def subtitle(self):
         """The title bar's second line."""
@@ -191,16 +216,19 @@ class Tile(QWidget):
         head = QPainterPath()
         head.addRoundedRect(head_rect, 6, 6)
         fill, ink = QBrush(c["node_head"]), _ink(c["node_head"])
+        second = None  # (split tape: the second color's part of the bar, and its ink)
         x = head_rect.x() + 10
         if self.tape and self.style == "split":
             # The cable tape across the title bar, split on the diagonal (as on the map).
-            grad = QLinearGradient(head_rect.topLeft(),
-                                   QPointF(head_rect.right(), head_rect.bottom() + 30))
+            start = head_rect.topLeft()
+            end = QPointF(head_rect.right(), head_rect.bottom() + 30)
+            grad = QLinearGradient(start, end)
             grad.setColorAt(0, self.tape[0])
             grad.setColorAt(0.64, self.tape[0])
             grad.setColorAt(0.6401, self.tape[-1])
             grad.setColorAt(1, self.tape[-1])
             fill, ink = QBrush(grad), _ink(self.tape[0])
+            second = (_split_side(start, end, 0.64), _ink(self.tape[-1]))
         p.fillPath(head, fill)
         p.fillRect(QRectF(head_rect.x(), head_rect.bottom() - 8, head_rect.width(), 8), fill)
         if self.tape and self.style == "edge":
@@ -220,17 +248,27 @@ class Tile(QWidget):
         font = QFont(self.font())
         font.setPixelSize(12)
         font.setBold(True)
-        p.setFont(font)
-        p.setPen(ink)
         width = head_rect.right() - x - 6
-        p.drawText(QRectF(x, head_rect.y() + 3, width, 15), Qt.AlignLeft | Qt.AlignVCenter,
-                   p.fontMetrics().elidedText(self.device["name"], Qt.ElideRight, int(width)))
-        font.setPixelSize(10)
-        font.setBold(False)
-        p.setFont(font)
-        sub = self.subtitle()
-        p.drawText(QRectF(x, head_rect.y() + 17, width, 13), Qt.AlignLeft | Qt.AlignVCenter,
-                   p.fontMetrics().elidedText(sub, Qt.ElideRight, int(width)))
+        # The text in the ink that reads on the color under it: across a split tape, the part
+        # over the second color in that color's ink.
+        for clip, pen in ((None, ink),) if not second else (
+                (second[0], second[1]), (_outside(second[0], head_rect), ink)):
+            p.save()
+            if clip is not None:
+                p.setClipPath(clip)
+            p.setPen(pen)
+            font.setPixelSize(12)
+            font.setBold(True)
+            p.setFont(font)
+            p.drawText(QRectF(x, head_rect.y() + 3, width, 15), Qt.AlignLeft | Qt.AlignVCenter,
+                       p.fontMetrics().elidedText(self.device["name"], Qt.ElideRight,
+                                                  int(width)))
+            font.setPixelSize(10)
+            font.setBold(False)
+            p.setFont(font)
+            p.drawText(QRectF(x, head_rect.y() + 17, width, 13), Qt.AlignLeft | Qt.AlignVCenter,
+                       p.fontMetrics().elidedText(self.subtitle(), Qt.ElideRight, int(width)))
+            p.restore()
 
 
 class AmpTile(Tile):
@@ -980,6 +1018,10 @@ class MonitoringPage(QWidget):
         self.note = QLabel("Click a device to open its Controls page in Config")
         self.note.setStyleSheet("color: %s;" % _colors()["muted"].name())
         box.addWidget(self.note)
+        # (Hidden a few seconds after the page is first shown: the room goes to the tiles.)
+        self.note_timer = QTimer(self)
+        self.note_timer.setSingleShot(True)
+        self.note_timer.timeout.connect(self.note.hide)
         self._tab(0)
 
     def _scroll(self, widget):
@@ -1151,6 +1193,8 @@ class MonitoringPage(QWidget):
 
     def showEvent(self, event):
         super().showEvent(event)
+        if not self.note.isHidden() and not self.note_timer.isActive():
+            self.note_timer.start(NOTE_SECONDS * 1000)
         self._start()
 
     def hideEvent(self, event):

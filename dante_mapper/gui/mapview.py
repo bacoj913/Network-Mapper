@@ -1012,6 +1012,16 @@ class MapScene(QGraphicsScene):
             path.quadTo(x, y, x + (nx - x) / after * r, y + (ny - y) / after * r)
         return path
 
+    def needed_widths(self):
+        """Each switch card's width to show its fullest row in full: {switch id: width}
+        (for Settings → Map → Card Width: Fit Contents)."""
+        widths = {}
+        for hub in (self.layout.hubs if self.layout else ()):
+            rows = [self.rows.get(d["id"]) or self.copies.get(d["id"]) for d, _ in hub.devices]
+            widths[hub.id] = max((r.needed_width() for r in rows
+                                  if hasattr(r, "needed_width")), default=0)
+        return widths
+
     def group(self, hub_id):
         """What moves when a switch is dragged: its node and everything under it (its devices,
         and the switches below it with theirs), as (their ids, their items)."""
@@ -1095,11 +1105,13 @@ class MapScene(QGraphicsScene):
         return "<br>".join(lines)
 
     def set_overlays(self, rates, traffic=True, load=True, cable=False, pings=None,
-                     ports=False, vlans=True, addresses=False, health_on=False):
+                     ports=False, vlans=True, addresses=False, health_on=False,
+                     device_traffic=True):
         """Apply Map Overlays to the map as drawn (without a new layout): each device's
         traffic, cable and ping time, and each switch link's traffic (in its label) and load (its
         color). `rates`: {switch id: {port: [in bit/s, out bit/s]}}, as the switches count
-        them; `pings`: {device id: (text, level)}, or None with Ping Times off."""
+        them; `pings`: {device id: (text, level)}, or None with Ping Times off;
+        `device_traffic` False: traffic on the links between switches only, not on the rows."""
         for hub_id, hub in getattr(self, "hubs", {}).items():
             hub.show_vlan = vlans
             sw = getattr(self, "switch_data", {}).get(hub_id)
@@ -1112,7 +1124,8 @@ class MapScene(QGraphicsScene):
             row.show_address = addresses  # (Show IP Addresses: its address for its name)
             a = row.attachment or {}
             r = (rates.get(a.get("switch")) or {}).get(str(a.get("if")))
-            row.traffic = (r[1], r[0]) if traffic and r else None  # out of the switch: downstream
+            # (out of the switch: downstream)
+            row.traffic = (r[1], r[0]) if traffic and device_traffic and r else None
             port = getattr(self, "ports", {}).get((a.get("switch"), str(a.get("if"))))
             row.cable = cable_text(port) if cable and port else None
             row.ping = (pings or {}).get(row.device["id"]) or (

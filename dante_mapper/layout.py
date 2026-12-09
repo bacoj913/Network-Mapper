@@ -41,6 +41,8 @@ import math
 
 NODE_W = 230  # a switch card's width (Settings → Map → Card width: Wide sets 290)
 CARD_WIDTHS = {"standard": 230, "wide": 290}
+FIT_W = {}  # Card width Fit Contents: {switch id: its card's width}
+FIT_MAX = 520  # the widest a card is made
 # Sizes, in map units (pixels at 100% zoom).
 HEAD_H = 42  # a switch card's header height (name and address)
 ROW_H = 24  # the height of one device row
@@ -87,13 +89,18 @@ def port_row_name(port):
 
 def set_card_width(name, fit=None):
     """Settings → Map → Card width: "standard", "wide" (names shortened to fit, if necessary),
-    or "fit": as wide as the widest row requires (`fit`, calculated by the map), the same for
-    every card. The next build() uses this width."""
+    or "fit": each card as wide as its own fullest row requires (`fit`: {switch id: width},
+    calculated by the map), at least Standard. The next build() uses these widths."""
     global NODE_W
+    NODE_W = CARD_WIDTHS.get(name, CARD_WIDTHS["standard"])
+    FIT_W.clear()
     if name == "fit" and fit:
-        NODE_W = max(CARD_WIDTHS["standard"], min(int(fit), 520))
-    else:
-        NODE_W = CARD_WIDTHS.get(name, CARD_WIDTHS["standard"])
+        FIT_W.update({k: max(NODE_W, min(int(w), FIT_MAX)) for k, w in fit.items()})
+
+
+def card_w(hub):
+    """A switch card's width: its own (Fit Contents), else the width for every card."""
+    return FIT_W.get(hub.id, NODE_W)
 
 
 class Rect:
@@ -639,7 +646,7 @@ def build(model, show_other=True, aspect=TARGET_ASPECT, moved=None, pa=False, ta
         lane = LANE if len(hub.child_rows) > 1 else 0
         hub.rows_w = max(widths) if widths else 0
         # Room beside the node for the line out of its side, when it has switches under it.
-        own = NODE_W + (2 * SIDE if hub.children else 0)
+        own = card_w(hub) + (2 * SIDE if hub.children else 0)
         hub.main_w = max(own, hub.rows_w + lane)
         hub.tree_h = node_h(hub) + sum(V_GAP + max(c.tree_h for c in r) for r in hub.child_rows)
         # The amp racks beside it (PA System), each with its own subtree.
@@ -658,17 +665,17 @@ def build(model, show_other=True, aspect=TARGET_ASPECT, moved=None, pa=False, ta
         x0 = hub.left_w
         rows_x = x0 + lane + (hub.main_w - lane - hub.rows_w) / 2
         if hub.children:
-            node_x = rows_x + hub.rows_w / 2 - NODE_W / 2
+            node_x = rows_x + hub.rows_w / 2 - card_w(hub) / 2
             node_x = min(max(node_x, x0 + (LANE if many else SIDE)),
-                         x0 + hub.main_w - NODE_W - SIDE)
+                         x0 + hub.main_w - card_w(hub) - SIDE)
         else:
-            node_x = x0 + (hub.main_w - NODE_W) / 2
+            node_x = x0 + (hub.main_w - card_w(hub)) / 2
         h = node_h(hub)
         side = SIDE if hub.children else 0
         # (Several rows: the line out of its left side runs to the lane at the subtree's left
         # edge, so the band reaches that far.)
         band_x = x0 if many else node_x - side
-        rects = [(band_x, 0, node_x + NODE_W + side - band_x, h)]
+        rects = [(band_x, 0, node_x + card_w(hub) + side - band_x, h)]
         if hub.children:
             rects.append((x0, h, hub.main_w, hub.tree_h - h))
         x = 0
@@ -695,7 +702,7 @@ def build(model, show_other=True, aspect=TARGET_ASPECT, moved=None, pa=False, ta
             at = 0.0 if at is None else at
             if offsets:  # (never to the left of the one before it: the order is kept)
                 before = row[len(offsets) - 1]
-                at = max(at, offsets[-1] + _node_left(before) + NODE_W + H_GAP -
+                at = max(at, offsets[-1] + _node_left(before) + card_w(before) + H_GAP -
                          _node_left(child))
             offsets.append(at)
             placed += [(at + x, y, w, h) for x, y, w, h in child.outline]
@@ -706,7 +713,7 @@ def build(model, show_other=True, aspect=TARGET_ASPECT, moved=None, pa=False, ta
     def _node_left(hub):
         """Where a hub's node is, from its subtree's left edge."""
         x, _, w, _ = hub.outline[0]
-        return x + w - NODE_W - (SIDE if hub.children else 0)
+        return x + w - card_w(hub) - (SIDE if hub.children else 0)
 
     def place(hub, x0, y, out):
         """Place `hub`'s subtree with its left edge at x0 and top at y, adding its node,
@@ -728,20 +735,20 @@ def build(model, show_other=True, aspect=TARGET_ASPECT, moved=None, pa=False, ta
         if hub.children:
             # Centered over its rows, but kept clear of the lane (or the side run) and inside
             # its own subtree.
-            node_x = rows_x + hub.rows_w / 2 - NODE_W / 2
+            node_x = rows_x + hub.rows_w / 2 - card_w(hub) / 2
             node_x = min(max(node_x, x0 + (LANE if many else SIDE)),
-                         x0 + hub.main_w - NODE_W - SIDE)
+                         x0 + hub.main_w - card_w(hub) - SIDE)
         else:
-            node_x = x0 + (hub.main_w - NODE_W) / 2
-        hub.rect = Rect(node_x, y, NODE_W, node_h(hub))
-        hub.head = Rect(node_x, y, NODE_W, HEAD_H)
+            node_x = x0 + (hub.main_w - card_w(hub)) / 2
+        hub.rect = Rect(node_x, y, card_w(hub), node_h(hub))
+        hub.head = Rect(node_x, y, card_w(hub), HEAD_H)
         out.hubs.append(hub)
         row_y = y + HEAD_H
         out.indented |= hub.indent
         for d, port in hub.devices:
             if d["id"] in hub.gap_before:
                 row_y += GROUP_GAP
-            out.rows[d["id"]] = Rect(node_x, row_y, NODE_W, row_h(d))
+            out.rows[d["id"]] = Rect(node_x, row_y, card_w(hub), row_h(d))
             out.row_hub[d["id"]] = hub
             out.row_port[d["id"]] = port
             row_y += row_h(d)
