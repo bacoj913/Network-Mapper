@@ -7,7 +7,7 @@ Values come from a reading (lacoustics.amp_reading); each change is emitted as
 changed(label, value): "Output 2 Gain" -> "-3 dB", "Output 2 Mute" -> "On", "Standby" ->
 "On", "Identify" -> "On"."""
 
-from PySide6.QtCore import QRectF, QSize, Qt, Signal
+from PySide6.QtCore import QPointF, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QPainter, QPen
 from PySide6.QtWidgets import (QCheckBox, QFrame, QGridLayout, QHBoxLayout, QLabel,
                                QPushButton, QSlider, QSpinBox, QVBoxLayout,
@@ -73,6 +73,59 @@ class StripBoxes(QFrame):
             rect = grid.cellRect(0, col).united(grid.cellRect(last, col))
             if rect.isValid():
                 p.drawRoundedRect(QRectF(rect).adjusted(-3, -5, 3, 5), 8, 8)
+
+
+MARKS = (10, 0, -10, -20, -30, -40, -60)  # (dB: the gain marks of each fader)
+
+
+def _mark_y(fader, db):
+    """Where the fader's handle is centered at `db` (in the fader)."""
+    from PySide6.QtWidgets import QStyle, QStyleOptionSlider
+    opt = QStyleOptionSlider()
+    fader.initStyleOption(opt)
+    opt.sliderPosition = opt.sliderValue = GAINS.index("%g dB" % db)
+    return fader.style().subControlRect(QStyle.CC_Slider, opt, QStyle.SC_SliderHandle,
+                                        fader).center().y()
+
+
+class Fader(QSlider):
+    """A gain fader with short marks across its track (under the handle), as on a console."""
+
+    def __init__(self):
+        super().__init__(Qt.Vertical)
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        c = theme.colors(theme.is_dark())
+        mid = self.width() / 2.0
+        for db in MARKS:
+            p.setPen(QPen(c["text"] if db == 0 else c["muted"], 1))
+            y = _mark_y(self, db) + 0.5
+            p.drawLine(QPointF(mid - 5, y), QPointF(mid + 5, y))
+        p.end()
+        super().paintEvent(event)
+
+
+class FaderScale(QWidget):
+    """The gain marks' numbers beside a fader, each level with its mark."""
+
+    def __init__(self, fader):
+        super().__init__()
+        self.fader = fader
+        self.setFixedSize(20, fader.height())
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        c = theme.colors(theme.is_dark())
+        font = p.font()
+        font.setPixelSize(9)
+        p.setFont(font)
+        top = self.fader.y() - self.y()
+        for db in MARKS:
+            y = top + _mark_y(self.fader, db)
+            p.setPen(c["text"] if db == 0 else c["muted"])
+            p.drawText(QRectF(0, y - 6, self.width(), 12), Qt.AlignLeft | Qt.AlignVCenter,
+                       "%+d" % db if db else "0")
 
 
 class InputNames(QWidget):
@@ -173,7 +226,7 @@ class LAcousticsPage(QWidget):
         combo.activated.connect(chosen)
         combo.lineEdit().editingFinished.connect(chosen)
         self.controls[label] = combo
-        fader = QSlider(Qt.Vertical)
+        fader = Fader()
         fader.setRange(0, len(GAINS) - 1)
         fader.setFixedHeight(Meter().height())
         fader.setToolTip(label)
@@ -264,6 +317,7 @@ class LAcousticsPage(QWidget):
             pair.addWidget(scale)  # (its own dB marks, beside its meter)
             pair.addWidget(meter)
             pair.addWidget(fader)
+            pair.addWidget(FaderScale(fader))
             pair.addStretch(1)
             grid.addLayout(pair, 3, col)
             readout = QLabel()
