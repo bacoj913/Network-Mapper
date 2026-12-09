@@ -594,6 +594,9 @@ def build(model, show_other=True, aspect=TARGET_ASPECT, moved=None, pa=False, ta
                 child_side, child_rack = _pa_side(child)
                 if rack and child_rack and side and child_side and side != child_side:
                     (hub.left if child_side == "SR" else hub.right).append(child)
+                    # (straight across between their headers: a link along a rail above
+                    # would run on top of the rail of the switch that feeds them both)
+                    child.in_line = True
                 else:
                     keep.append(child)
             hub.children = _pa_sorted(keep)

@@ -1521,18 +1521,31 @@ class PaSystemLayoutTest(unittest.TestCase):
         self.assertEqual(at["SR-AMP-PRI"].y, at["SL-AMP-PRI"].y)
         self.assertLess(at["SR-AMP-PRI"].right, at["SL-AMP-PRI"].x)
         self.assertGreater(at["DELAY-RACK-PRI"].y, at["SL-AMP-PRI"].bottom)
-        across = [line for line in lay.lines if line.get("across")]
+        across = [line for line in lay.lines if line.get("in_line")]
         self.assertEqual(len(across), 1)
-        # As every link: out of the side of SL-AMP's header, and down into the top of SR-AMP.
+        # Straight across between the headers: from the side of SL-AMP's header to the side
+        # of SR-AMP's (a line along a rail ran over the rail of the switch that feeds both).
         start, end = across[0]["points"][0], across[0]["points"][-1]
         self.assertEqual(start, (at["SL-AMP-PRI"].x, at["SL-AMP-PRI"].y + L.HEAD_H / 2))
-        self.assertEqual(end, (at["SR-AMP-PRI"].x + L.DROP_X, at["SR-AMP-PRI"].y))
+        self.assertEqual(end, (at["SR-AMP-PRI"].right, at["SR-AMP-PRI"].y + L.HEAD_H / 2))
+        self.assertEqual(len(across[0]["points"]), 2)
         self.assertEqual(L.check(lay), [])
-        # Dragged lower, it still drops into the top of the rack.
+        # No two lines run over each other.
+        segments = []
+        for line in lay.lines:
+            pts = line["points"]
+            segments += [(a, b) for a, b in zip(pts, pts[1:])]
+        for i, (a, b) in enumerate(segments):
+            for c, d in segments[i + 1:]:
+                if a[1] == b[1] == c[1] == d[1]:  # (level, at one height)
+                    overlap = min(max(a[0], b[0]), max(c[0], d[0])) - \
+                        max(min(a[0], b[0]), min(c[0], d[0]))
+                    self.assertLessEqual(overlap, 0, (a, b, c, d))
+        # Dragged lower, it still reaches the rack's header.
         sr = next(h.id for h in lay.hubs if h.data["name"] == "SR-AMP-PRI")
         moved = L.build(model, pa=True, moved={sr: (0, 60)})
-        line = next(line for line in moved.lines if line.get("across"))
-        self.assertEqual(line["points"][-1][1], at["SR-AMP-PRI"].y + 60)
+        line = next(line for line in moved.lines if line.get("in_line"))
+        self.assertEqual(line["points"][-1][1], at["SR-AMP-PRI"].y + 60 + L.HEAD_H / 2)
 
     def test_copies_and_tall_rows(self):
         """A device listed again under another switch (keyed device@switch), and a tall row
