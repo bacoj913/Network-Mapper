@@ -119,6 +119,8 @@ text (contrast 4.5 or more); error and warning are kept as they are.
   out; actions as links (Rename…); Issues at the bottom.
 - **Config pages:** a Device menu and section buttons on one row, a muted summary line under
   them ("model · firmware · address · counts"), then the section.
+- **Config and Monitoring:** their top row in the page bar strip (window color, a 1 px border
+  line under it), the tabs in the middle; the page under it in `alt`, a shade apart.
 - **List and detail** (Clear-Com Roles, Assignments, Ports; `ccmview.ListDetail`): a grouped
   list on the left (muted bold group headings, a short muted note per item, red for Offline),
   the selected item on the right: a bold title (1.15 × the text size), a muted subtitle, then UPPERCASE

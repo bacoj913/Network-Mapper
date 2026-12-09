@@ -30,7 +30,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QAbstractScrollArea, QCheckBox
 
 from .. import ccm as ccm_, colorcode, comms, intercomedit, layout as L, topology
 from . import ccmview, tablefit, theme
-from .widgets import Divider, EmptyState, Segmented, empty_model
+from .widgets import EmptyState, PageBar, Segmented, empty_model
 
 PORT_COLUMNS = ["Port", "Connected To", "Link", "Mode", "Native", "Tagged", "LAG", "PoE",
                 "Cable", "Flow Control", "EEE", "QoS Trust", "Errors", "Drops"]
@@ -289,7 +289,18 @@ class SwitchesPage(QWidget):
         self.model = None
         self.colors = None
         self.picked_port = None  # (switch id, ifIndex) selected, kept across scans
-        box = QVBoxLayout(self)
+        # The top bar (the page bar strip, a line under it), then the page in the shade
+        # under a bar (#pagebody).
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
+        self.bar = PageBar()
+        outer.addWidget(self.bar)
+        body = QWidget()
+        body.setObjectName("pagebody")
+        body.setAttribute(Qt.WA_StyledBackground, True)
+        outer.addWidget(body, 1)
+        box = QVBoxLayout(body)
         box.setContentsMargins(8, 8, 8, 8)
         # The section tabs in the middle of the page (as Monitoring's and the window's page
         # bar); the Device list at the left, an empty column as wide at the right.
@@ -331,8 +342,7 @@ class SwitchesPage(QWidget):
         row = QWidget()
         row.setLayout(top)
         self.top_row = row
-        box.addWidget(self.top_row)
-        box.addWidget(Divider())
+        self.bar.row.addWidget(self.top_row)
         self.summary = QLabel()  # the switch: model, firmware, address, uptime, … (on its own line)
         self.summary.setTextFormat(Qt.RichText)
         self.summary.setWordWrap(True)

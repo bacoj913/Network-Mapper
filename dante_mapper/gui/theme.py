@@ -290,6 +290,10 @@ QSlider::handle:vertical { height: 12px; margin: 0px -8px; background: %(panel)s
 QDockWidget { border: none; }
 
 QWidget#pagebar { background: %(window)s; border-bottom: 1px solid %(border)s; }
+QWidget#pagebody { background: %(alt)s; }
+QWidget#pagebody QScrollArea, QWidget#pagebody QScrollArea > QWidget > QWidget,
+QWidget#pagebody QStackedWidget { background: transparent; }
+QWidget#pagebody QGraphicsView { background: %(alt)s; border: none; }
 QToolButton[segment="true"] { border: 1px solid %(border)s; background: %(panel)s;
     color: %(text)s; padding: 2px 12px; border-left-width: 0; }
 QToolButton[segment="true"]#first { border-left-width: 1px; border-top-left-radius: 5px;

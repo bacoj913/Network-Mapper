@@ -32,7 +32,7 @@ from PySide6.QtWidgets import (QComboBox, QFrame, QGraphicsScene, QGraphicsView,
 from .. import colorcode, comms, lacoustics, layout as L, unica, units, wireless
 from . import theme
 from .glensoundview import Meter, Panel
-from .widgets import Divider, EmptyState, LabelFlash, NewDevices, Segmented
+from .widgets import EmptyState, LabelFlash, NewDevices, PageBar, Segmented
 from .wirelessview import RF_FLOOR, RF_TOP, RfMeter
 
 TABS = ("Amplifiers", "Wireless", "Intercom", "Dante", "Switches")
@@ -446,7 +446,6 @@ class FitView(QGraphicsView):
         self.setAlignment(Qt.AlignHCenter | Qt.AlignTop)
         self.setScene(QGraphicsScene(self))
         self.widget = widget
-        widget.setAutoFillBackground(True)  # (its gaps drawn over what was there before)
         self.proxy = self.scene().addWidget(widget)
         self.scale_now = 1.0
         self.timer = QTimer(self)
@@ -476,6 +475,7 @@ class FitView(QGraphicsView):
                     best = (scale, n)
             if best is not None:
                 self.widget.set_column_max(best[1])
+        self._shade()
         self.widget.layout().activate()
         size = self.widget.layout().sizeHint()
         self.widget.resize(size)
@@ -484,6 +484,20 @@ class FitView(QGraphicsView):
         self.resetTransform()
         self.scale(self.scale_now, self.scale_now)
         self.viewport().update()  # (all of it: the gaps between tiles too, not only the tiles)
+
+    def _shade(self):
+        """The page's shade under its bar (theme alt) behind the page and around it: a
+        widget in a graphics scene does not take the window's style sheet."""
+        alt = _colors()["alt"]
+        self.setBackgroundBrush(alt)
+        palette = self.widget.palette()
+        palette.setColor(self.widget.backgroundRole(), alt)
+        self.widget.setPalette(palette)
+        self.widget.setAutoFillBackground(True)
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self._shade()  # (the theme may have changed while it was hidden)
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
@@ -903,7 +917,18 @@ class MonitoringPage(QWidget):
         self.la_logins = lambda ip: []
         self.bridge = _Bridge()
         self.bridge.reading.connect(self._reading)
-        box = QVBoxLayout(self)
+        # The top bar (the page bar strip, a line under it), then the tabs' contents in the
+        # shade under a bar (#pagebody).
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
+        bar = PageBar()
+        outer.addWidget(bar)
+        body = QWidget()
+        body.setObjectName("pagebody")
+        body.setAttribute(Qt.WA_StyledBackground, True)
+        outer.addWidget(body, 1)
+        box = QVBoxLayout(body)
         box.setContentsMargins(14, 10, 14, 10)
         box.setSpacing(8)
         # The tabs in the middle of the page (as the window's page bar is); the Show list at
@@ -911,6 +936,7 @@ class MonitoringPage(QWidget):
         top = QGridLayout()
         top.setHorizontalSpacing(10)
         left = QHBoxLayout()
+        left.setSpacing(8)
         left.addWidget(QLabel("Show"))
         self.show_box = QComboBox()
         self.show_box.addItem("All Devices", False)
@@ -931,8 +957,7 @@ class MonitoringPage(QWidget):
                    self.count.fontMetrics().horizontalAdvance("999 problems"))
         top.setColumnMinimumWidth(0, side)
         top.setColumnMinimumWidth(2, side)
-        box.addLayout(top)
-        box.addWidget(Divider())
+        bar.row.addLayout(top)
         self.stack = QStackedWidget()
         self.amps = AmpsView()
         self.amps.clicked.connect(self.deviceActivated)
