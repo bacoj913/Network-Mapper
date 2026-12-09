@@ -224,8 +224,7 @@ class MeterGroup(QWidget):
         for n, bar in enumerate(self.bars, 1):
             bar.label.set_warned(n in warned)
             if n in warned:
-                note = ": " + warned[n] if warned[n] else ""
-                bar.setToolTip("%s %d on backup%s" % (self.kind, n, note))
+                bar.setToolTip("%s %d %s" % (self.kind, n, warned[n]))
 
     def set_room(self, height):
         for bar in self.bars:
@@ -466,8 +465,11 @@ class AmpTile(Tile):
             for src in unica.input_sources({"inputs": kept.get("inputs"),
                                             "meters": kept_meters}):
                 if src["backup"]:  # (an input on a lower priority than its first source)
-                    backup[src["index"]] = src["source"] or ""
-                    problems = list(problems) + [("warning", "In %d on backup" % src["index"])]
+                    where = "on priority %d" % src["rank"] if src["rank"] else "on a backup"
+                    backup[src["index"]] = where + (": " + src["source"] if src["source"]
+                                                    else "")
+                    problems = list(problems) + [("warning", "In %d %s" % (src["index"],
+                                                                           where))]
             self.inputs.set_warned(backup)  # (its number amber; the source in its tooltip)
             temps = [t for t in (health.get("temps") or []) + [health.get("psu_temp")]
                      if isinstance(t, (int, float))]
