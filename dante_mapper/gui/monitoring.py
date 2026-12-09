@@ -32,7 +32,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QFrame, QGraphicsSc
                                QVBoxLayout, QWidget)
 
 from .. import colorcode, comms, lacoustics, layout as L, unica, units, wireless
-from . import switches, tablefit, theme
+from . import channelnames, switches, tablefit, theme
 from .glensoundview import Meter
 from .widgets import EmptyState, NewDevices, PageBar, Segmented, empty_model
 from .wirelessview import RF_FLOOR, RF_TOP, RfMeter
@@ -116,9 +116,7 @@ class MeterBar(QWidget):
         self.meter = Meter(METER_H)
         self.meter.setFixedSize(7, METER_H)
         box.addWidget(self.meter, 0, Qt.AlignHCenter)
-        self.label = QLabel(str(number))
-        self.label.setAlignment(Qt.AlignCenter)
-        self.label.setStyleSheet("color: %s; font-size: 9px;" % _colors()["muted"].name())
+        self.label = NameTag(number)
         box.addWidget(self.label)
         self.setFixedWidth(11)
         self.set_name("")
@@ -128,6 +126,41 @@ class MeterBar(QWidget):
 
     def set_name(self, name):
         self.setToolTip("%s %d%s" % (self.kind, self.number, " (%s)" % name if name else ""))
+        self.label.set_name(name)
+
+
+class NameTag(QWidget):
+    """Under a channel's meter: its name turned on its side (as on a scribble strip), else its
+    number."""
+
+    HEIGHT = 34
+
+    def __init__(self, number):
+        super().__init__()
+        self.number, self.name = number, ""
+        self.setFixedSize(11, self.HEIGHT)
+
+    def set_name(self, name):
+        if name != self.name:
+            self.name = name
+            self.update()
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.TextAntialiasing)
+        font = QFont(self.font())
+        font.setPixelSize(9)
+        p.setFont(font)
+        p.setPen(_colors()["muted"])
+        if not self.name:
+            p.drawText(QRectF(0, 0, self.width(), 12), Qt.AlignCenter, str(self.number))
+            return
+        metrics = p.fontMetrics()
+        text = metrics.elidedText(self.name, Qt.ElideRight, self.HEIGHT - 2)
+        p.translate(self.width() / 2.0 + metrics.ascent() / 2.0 - 1, 1)
+        p.rotate(90)
+        p.drawText(QRectF(0, 0, self.HEIGHT - 2, metrics.height()),
+                   Qt.AlignLeft | Qt.AlignVCenter, text)
 
 
 class MeterGroup(QWidget):
@@ -328,7 +361,7 @@ class AmpTile(Tile):
 
     def __init__(self, device, code, style, issues=()):
         super().__init__(device, code, style, issues)
-        self.setFixedSize(TILE_W, TILE_H)
+        self.setFixedSize(TILE_W, TILE_H + NameTag.HEIGHT - 12)  # (room for the names)
         box = self.box
         row = QHBoxLayout()
         row.setSpacing(10)
@@ -370,8 +403,14 @@ class AmpTile(Tile):
         if meters:
             self.inputs.set_levels(meters.get("inputs") or [])
             self.outputs.set_levels(meters.get("outputs") or [])
-        self.outputs.set_names({o.get("index"): o.get("name") or ""
-                                for o in kept.get("outputs") or [] if isinstance(o, dict)})
+        # The names: edited in Config, else the amplifier's (its outputs' as just read).
+        shown = channelnames.names(d)
+        outs_named = {**shown["out"], **{
+            o.get("index"): o["name"] for o in kept.get("outputs") or []
+            if isinstance(o, dict) and o.get("name")}}
+        outs_named.update(channelnames.edited(d)["out"])
+        self.inputs.set_names(shown["in"])
+        self.outputs.set_names(outs_named)
         mains = None
         if d.get("unica") is not None or "health" in kept:
             health = kept.get("health") or {}
@@ -1245,6 +1284,7 @@ class MonitoringPage(QWidget):
         bar.row.addLayout(lines)
         self.stack = QStackedWidget()
         self.amps = AmpsView()
+        channelnames.notifier.changed.connect(self._names_changed)
         self.amps.clicked.connect(self.deviceActivated)
         self.amps_empty = EmptyState("No amplifiers", "Powersoft and L-Acoustics amplifiers "
                                      "show here after a scan finds them.")
@@ -1446,6 +1486,11 @@ class MonitoringPage(QWidget):
             self._place_tabs()
             self.set_covered(self.covered_width())
         return super().eventFilter(watched, event)
+
+    def _names_changed(self):
+        """A channel name edited in Config: the amplifiers' tiles show it."""
+        for tile in self.amps.tiles.values():
+            tile.set_reading({})
 
     def set_covered(self, width):
         """The Details panel is open beside the page, `width` wide (0: closed): the tiles keep

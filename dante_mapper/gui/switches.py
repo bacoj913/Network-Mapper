@@ -29,7 +29,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QAbstractScrollArea, QCheckBox
                                QWidget)
 
 from .. import ccm as ccm_, colorcode, comms, intercomedit, layout as L, topology
-from . import ccmview, tablefit, theme
+from . import ccmview, channelnames, tablefit, theme
 from .widgets import EmptyState, PageBar, Segmented, empty_model
 
 PORT_COLUMNS = ["Port", "Connected To", "Link", "Mode", "Native", "Tagged", "LAG", "PoE",
@@ -1062,11 +1062,18 @@ class SwitchesPage(QWidget):
         if wire:
             view.set_editable(self.allow_changes)
             view.changed.connect(lambda label, value, d=d: self._la_send(d, label, value))
+            view.nameChanged.connect(lambda kind, n, name, d=d: self._rename(d, kind, n, name))
         ip = (d.get("lacoustics") or {}).get("ip") or (d.get("ips") or [None])[0]
         if ip and self.isVisible() and self.live is None:
             self.live = lacoustics.Live(ip, self.lacoustics_logins(ip),
                                         lambda r, ip=ip: self.gs_bridge.la_reading.emit((ip, r)))
             self.live.start()
+
+    def _rename(self, d, kind, number, name):
+        """An amplifier's input or output renamed on its Controls page: kept on this computer
+        (by its MAC address) and shown at once."""
+        if channelnames.rename(d, kind, number, name) and hasattr(self.view, "nameChanged"):
+            self.view.refresh(channelnames.apply(self.shown_device or d, self.view.reading))
 
     def _la_reading(self, item):
         """A newer reading from the amplifier shown: kept on the device, shown on its page (a
@@ -1084,7 +1091,7 @@ class SwitchesPage(QWidget):
                 ip != ((d.get("lacoustics") or {}).get("ip") or (d.get("ips") or [None])[0]):
             return
         d["lacoustics"] = reading
-        self.view.refresh(reading)
+        self.view.refresh(channelnames.apply(d, reading))
 
     def _la_send(self, d, label, value):
         """Send one change to an amplifier (on a thread); the result in the changes row, the
@@ -1140,6 +1147,7 @@ class SwitchesPage(QWidget):
         if wire:
             view.set_editable(self.allow_changes)
             view.changed.connect(lambda label, value, d=d: self._ps_send(d, label, value))
+            view.nameChanged.connect(lambda kind, n, name, d=d: self._rename(d, kind, n, name))
         ip = self._ps_ip(d)
         if ip and self.isVisible() and self.live is None:
             self.live = unica.Live(ip, self.powersoft_login(ip), len(view.meters["outputs"]),
@@ -1161,7 +1169,7 @@ class SwitchesPage(QWidget):
             amp["health"] = reading["health"]
         if reading.get("standby") is not None:
             amp["standby"] = reading["standby"]
-        self.view.refresh(dict(self.view.reading, **reading))
+        self.view.refresh(channelnames.apply(d, dict(self.view.reading, **reading)))
 
     def _ps_send(self, d, label, value):
         """Send one change to an amplifier (on a thread); the result in the changes row, the
@@ -2770,8 +2778,8 @@ def device_sections(d, model=None, editor=None, changed=()):
                 "rows": [[(k, None), (v, None)] for k, v in
                          lacoustics_.values(amp).items()],
                 "note": "", "edit": [],
-                "view": lambda _, amp=amp, names=_input_names(d): LAcousticsPage(
-                    dict(amp, input_names=names), editable=False)})
+                "view": lambda _, amp=amp, d=d: LAcousticsPage(
+                    channelnames.apply(d, amp), editable=False)})
         from .lacousticssettings import (CACHE, LAcousticsActionsPage, LAcousticsSettingsPage,
                                          LAcousticsStripsPage)
         ip = amp.get("ip") or (d.get("ips") or [None])[0]
@@ -2801,8 +2809,8 @@ def device_sections(d, model=None, editor=None, changed=()):
         section("Controls", "Meters and output settings; each change is sent at once (Allow "
                 "changes)", ["Setting", "Value"],
                 [[k, v] for k, v in unica_.values(_powersoft_reading(amp)).items()],
-                view=lambda _, amp=amp, names=_input_names(d): PowersoftPage(
-                    dict(_powersoft_reading(amp), input_names=names), editable=False))
+                view=lambda _, amp=amp, d=d: PowersoftPage(
+                    channelnames.apply(d, _powersoft_reading(amp)), editable=False))
         sections.insert(0, sections.pop())  # (first: before SNMP)
     if health:  # a Powersoft amplifier: its temperatures, fan, mains and outputs
         from .. import unica as unica_
@@ -2852,14 +2860,6 @@ def _powersoft_read(d):
     """Whether a device is a Powersoft amplifier that answered its HTTPS API (its standby was
     read): its Controls page can be shown and its values changed."""
     return ((d or {}).get("unica") or {}).get("standby") is not None
-
-
-def _input_names(d):
-    """An amplifier's input names, from the amplifier: its Dante receive channels' names, in
-    channel order."""
-    channels = sorted((ch for ch in d.get("rx_channels") or [] if ch.get("number")),
-                      key=lambda ch: ch["number"])
-    return [str(ch.get("name") or "") for ch in channels]
 
 
 def _powersoft_reading(amp):

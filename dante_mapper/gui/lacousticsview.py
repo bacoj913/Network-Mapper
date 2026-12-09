@@ -133,16 +133,26 @@ class InputNames(QWidget):
     console's scribble strip; the whole names in the tooltip."""
 
     HEIGHT = 64
+    edit = Signal(int)  # double-click: edit the name of input n (from 1)
 
     def __init__(self):
         super().__init__()
         self.names, self.meters = [], []
         self.setFixedHeight(self.HEIGHT)
 
+    def _x(self, meter):
+        return meter.mapTo(self.parentWidget(), meter.rect().center()).x() - self.x()
+
+    def mouseDoubleClickEvent(self, event):
+        if self.meters:
+            x = event.position().x()
+            n = min(range(len(self.meters)), key=lambda i: abs(self._x(self.meters[i]) - x))
+            self.edit.emit(n + 1)
+
     def set_names(self, names):
         self.names = list(names)
-        self.setToolTip("\n".join("%d: %s" % (i, n) for i, n in enumerate(self.names, 1)
-                                  if n))
+        self.setToolTip("\n".join(["%d: %s" % (i, n) for i, n in enumerate(self.names, 1)
+                                   if n] + ["Double-click a name to change it"]))
         self.update()
 
     def paintEvent(self, event):
@@ -154,7 +164,7 @@ class InputNames(QWidget):
         p.setPen(theme.colors(theme.is_dark())["muted"])
         metrics = p.fontMetrics()
         for name, meter in zip(self.names, self.meters):
-            x = meter.mapTo(self.parentWidget(), meter.rect().center()).x() - self.x()
+            x = self._x(meter)
             text = metrics.elidedText(name or "", Qt.ElideRight, self.HEIGHT - 4)
             p.save()
             p.translate(x + metrics.ascent() / 2.0 - 1, 2)
@@ -164,10 +174,20 @@ class InputNames(QWidget):
             p.restore()
 
 
+class NameLabel(QLabel):
+    """An output's name; double-click to change it."""
+
+    edit = Signal()
+
+    def mouseDoubleClickEvent(self, event):
+        self.edit.emit()
+
+
 class LAcousticsPage(QWidget):
     """One amplifier: its meters, output strips and panel."""
 
     changed = Signal(str, str)
+    nameChanged = Signal(str, int, str)  # ("in" / "out", number, name): kept in the app
     selectedChanged = Signal(str)  # (a section view's signal: nothing is selected here)
     # Each output's rows under its gain: (label, row name, kind, top, suffix).
     ROWS = [("Mute", "Mute", "check", 0, ""), ("Polarity", "Invert", "polarity", 0, ""),
@@ -291,12 +311,14 @@ class LAcousticsPage(QWidget):
             row.addStretch(1)
             grid.addLayout(row, 3, col)
             self.input_names = InputNames()
+            self.input_names.edit.connect(lambda n: self._edit_name("in", n))
             grid.addWidget(self.input_names, 4, col, 2 + len(self.ROWS), 1, Qt.AlignTop)
             col += 1
         for o in outputs:
             n = o["index"]
             grid.addWidget(QLabel("<b>Out %d</b>" % n), 0, col, Qt.AlignHCenter)
-            name = QLabel()
+            name = NameLabel()
+            name.edit.connect(lambda n=n: self._edit_name("out", n))
             name.setAlignment(Qt.AlignCenter)
             name.setFixedWidth(STRIP)
             self.names[n] = name
@@ -342,6 +364,22 @@ class LAcousticsPage(QWidget):
         grid.setColumnStretch(col, 1)
         box.addWidget(frame)
 
+    def _edit_name(self, kind, number):
+        """Change an input's or output's name (kept on this computer: nameChanged); an empty
+        name goes back to the amplifier's own."""
+        from PySide6.QtWidgets import QInputDialog
+        if kind == "out":
+            now = next((o.get("name") or "" for o in self.reading.get("outputs") or []
+                        if o.get("index") == number), "")
+        else:
+            names = self.reading.get("input_names") or []
+            now = names[number - 1] if number - 1 < len(names) else ""
+        title = "%s %d Name" % ("Input" if kind == "in" else "Output", number)
+        name, ok = QInputDialog.getText(self, title, "Name (empty: the amplifier's own):",
+                                        text=now)
+        if ok:
+            self.nameChanged.emit(kind, number, name)
+
     def _show_names(self, reading):
         """Each output's name under its title, and the input names under their meters
         (reading "input_names"), as the amplifier (or Dante) has them."""
@@ -350,7 +388,8 @@ class LAcousticsPage(QWidget):
             if label is not None:
                 name = o.get("name") or ""
                 label.setText(label.fontMetrics().elidedText(name, Qt.ElideRight, STRIP - 4))
-                label.setToolTip(name if label.text() != name else "")
+                label.setToolTip((name + "\n" if label.text() != name else "") +
+                                 "Double-click to change the name")
         if self.input_names is not None:
             self.input_names.meters = self.meters["inputs"]
             self.input_names.set_names(reading.get("input_names") or [])
