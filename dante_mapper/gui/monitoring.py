@@ -24,8 +24,8 @@ Amplifiers and receivers are read live only while their tab is shown."""
 import re
 
 from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, QRectF, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import (QBrush, QColor, QFont, QLinearGradient, QPainter, QPainterPath,
-                           QPen, QPolygonF, QStandardItem, QStandardItemModel)
+from PySide6.QtGui import (QBrush, QColor, QFont, QFontMetrics, QLinearGradient, QPainter,
+                           QPainterPath, QPen, QPolygonF, QStandardItem, QStandardItemModel)
 from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QFrame, QGraphicsScene,
                                QGraphicsView, QGridLayout, QHBoxLayout, QLabel, QSizePolicy,
                                QSpacerItem, QStackedWidget, QTableView, QToolButton,
@@ -142,9 +142,9 @@ class NameTag(QWidget):
         self.number, self.name = number, ""
         self.setFixedSize(11, self.SHORT)
 
-    def set_tall(self, tall):
-        """Room for a turned name (tall) or only a number."""
-        self.setFixedHeight(self.HEIGHT if tall else self.SHORT)
+    def set_room(self, height):
+        """Its height: room for the longest turned name on its tile, or only a number."""
+        self.setFixedHeight(height)
 
     def set_name(self, name):
         if name != self.name:
@@ -162,10 +162,10 @@ class NameTag(QWidget):
             p.drawText(QRectF(0, 0, self.width(), 12), Qt.AlignCenter, str(self.number))
             return
         metrics = p.fontMetrics()
-        text = metrics.elidedText(self.name, Qt.ElideRight, self.HEIGHT - 2)
+        text = metrics.elidedText(self.name, Qt.ElideRight, self.height() - 2)
         p.translate(self.width() / 2.0 + metrics.height() / 2.0, 1)  # (turned: centered)
         p.rotate(90)
-        p.drawText(QRectF(0, 0, self.HEIGHT - 2, metrics.height()),
+        p.drawText(QRectF(0, 0, self.height() - 2, metrics.height()),
                    Qt.AlignLeft | Qt.AlignVCenter, text)
 
 
@@ -203,9 +203,9 @@ class MeterGroup(QWidget):
         for n, bar in enumerate(self.bars):
             bar.set_name(names.get(n + 1, ""))
 
-    def set_tall(self, tall):
+    def set_room(self, height):
         for bar in self.bars:
-            bar.label.set_tall(tall)
+            bar.label.set_room(height)
 
 
 class Tile(QWidget):
@@ -421,9 +421,14 @@ class AmpTile(Tile):
         outs_named.update(channelnames.edited(d)["out"])
         self.inputs.set_names(shown["in"])
         self.outputs.set_names(outs_named)
-        named = any(shown["in"].values()) or any(outs_named.values())
-        self.inputs.set_tall(named)
-        self.outputs.set_tall(named)
+        # The names' room: as tall as the longest name turned (up to NameTag.HEIGHT).
+        font = QFont(self.font())
+        font.setPixelSize(9)
+        longest = max([QFontMetrics(font).horizontalAdvance(n) + 3 for n in
+                       list(shown["in"].values()) + list(outs_named.values()) if n] or [0])
+        room = max(NameTag.SHORT, min(NameTag.HEIGHT, longest))
+        self.inputs.set_room(room)
+        self.outputs.set_room(room)
         self.box.activate()
         self.setFixedHeight(self.box.sizeHint().height())  # (no gap over the state line)
         mains = None
