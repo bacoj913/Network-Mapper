@@ -51,7 +51,7 @@ from .widgets import Blinker, NewDevices, RowFlash, empty_model, issue_lines, ta
 APP_NAME = "Network Mapper"
 # The pages, in the order of the toolbar's segmented control (and Ctrl/⌘+1 to 8). These names
 # are also keys (workspaces, the search field's placeholders): change them everywhere at once.
-PAGES = ("Network", "Config", "Devices", "Flows", "Connections", "Clock", "Monitoring",
+PAGES = ("Network", "Monitoring", "Config", "Devices", "Flows", "Connections", "Clock",
          "Log")
 # (saved workspaces and settings use the old names)
 RENAMED_PAGES = {"Switches": "Config", "Wireless": "Monitoring"}
@@ -696,12 +696,12 @@ class MainWindow(QMainWindow):
         self.tabs.tabBar().hide()
         self.tabs.currentChanged.connect(self._page_changed)
         self.tabs.addTab(self.view, "Network")  # (in the order of PAGES)
+        self.tabs.addTab(self.monitoring_page, "Monitoring")
         self.tabs.addTab(self.switches_page, "Config")
         self.tabs.addTab(self.devices_table, "Devices")
         self.tabs.addTab(routing.RoutingPage(self.routing_view), "Flows")
         self.tabs.addTab(self.connections_page, "Connections")
         self.tabs.addTab(self.clock_page, "Clock")
-        self.tabs.addTab(self.monitoring_page, "Monitoring")
         self.tabs.addTab(self.log_page, "Log")
         self.setCentralWidget(self.tabs)
         # The smallest window: set here only, never by what is in it.

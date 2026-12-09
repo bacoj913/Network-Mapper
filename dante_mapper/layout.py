@@ -255,11 +255,15 @@ def _pa_side(hub):
 
 
 def _pa_order(hub):
-    """PA System, seen from FOH: stage right on the left, then the switches on neither side,
-    then stage left; on each side the first zone (A) nearest the center, the others outward."""
+    """PA System, seen from FOH: stage right on the left, then the switches on neither side
+    (a center sub rack), then stage left; on each side the first zone (A) nearest the
+    center, the others outward. A switch with no amps on it (an access point, other network
+    equipment) goes at the right end, so it does not split the stage."""
     from . import colorcode
     side = _pa_side(hub)[0]
     zone = (getattr(hub, "place", None) or {}).get("zone")
+    if side is None and not zone:
+        return len(PA_SIDES), (True, "~")
     return PA_SIDES[side], colorcode.zone_rank(zone) if zone else (True, "~")
 
 

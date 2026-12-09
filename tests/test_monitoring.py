@@ -71,6 +71,13 @@ class PageTest(unittest.TestCase):
         codes = {"id-A.L1.1-2": {"tape": ["#8b4513"], "label": "BRN 1&2"}}
         self.page.set_model(model(), PROFILE, codes)
 
+    def tearDown(self):
+        """Delete the page now (left to the interpreter's exit, Qt can crash there)."""
+        from PySide6.QtCore import QCoreApplication, QEvent
+        self.page._stop()
+        self.page.deleteLater()
+        QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+
     def test_amplifiers(self):
         self.assertEqual(len(self.page.amps.tiles), 7)
         tile = self.page.amps.tiles["id-A.L1.1-2"]
@@ -95,6 +102,41 @@ class PageTest(unittest.TestCase):
         self.page.show_box.setCurrentIndex(1)  # Problems Only
         self.assertEqual(len(self.page.amps.tiles), 7)  # (read, but only problems shown)
         self.assertEqual(self.page.stack.currentIndex(), 4)  # (the tab is kept)
+
+    def test_temperature_kept_between_readings(self):
+        """Meters come several times a second, health every few seconds: the temperature
+        stays shown between them."""
+        tile = self.page.amps.tiles["id-A.L1.1-2"]
+        tile.set_reading({"health": {"temps": [52.0], "mains": 0}})
+        self.assertIn("52", tile.info.text())
+        self.assertIn("Mains OK", tile.info.text())
+        tile.set_reading({"meters": {"outputs": [-20.0, -18.0, -60.0, -60.0]}})
+        self.assertIn("52", tile.info.text())
+
+    def test_meters_in_and_out(self):
+        tile = self.page.amps.tiles["id-A.L1.1-2"]
+        tile.set_reading({"meters": {"inputs": [-20.0, -30.0],
+                                     "outputs": [-10.0, -12.0, -60.0, -60.0]}})
+        self.assertEqual((len(tile.inputs.bars), len(tile.outputs.bars)), (2, 4))
+        tile.set_reading({"outputs": [{"index": 1, "name": "Main L"}]})
+        self.assertEqual(tile.outputs.bars[0].toolTip(), "Out 1 (Main L)")
+
+    def test_same_amps_not_laid_out_again(self):
+        """A new reading of the network with the same amplifiers keeps the tiles (and their
+        readings): the page is not rebuilt, scaled again or its live readings restarted."""
+        tile = self.page.amps.tiles["id-A.L1.1-2"]
+        tile.set_reading({"health": {"temps": [52.0]}})
+        fits, starts = [], []
+        self.page.amps_view.changed = lambda: fits.append(1)
+        self.page._start = lambda: starts.append(1)
+        codes = {"id-A.L1.1-2": {"tape": ["#8b4513"], "label": "BRN 1&2"}}
+        self.page.set_model(model(), PROFILE, codes)
+        self.assertIs(self.page.amps.tiles["id-A.L1.1-2"], tile)
+        self.assertIn("52", tile.info.text())
+        self.assertEqual((fits, starts), ([], []))
+        self.page.set_model(model(), PROFILE, {}, "edge")  # (a change: laid out again)
+        self.assertEqual(fits, [1])
+        self.assertIsNot(self.page.amps.tiles["id-A.L1.1-2"], tile)
 
     def test_click_opens_config(self):
         seen = []
