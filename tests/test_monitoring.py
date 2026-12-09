@@ -105,7 +105,7 @@ class PageTest(unittest.TestCase):
     def test_amp_problem(self):
         tile = self.page.amps.tiles["id-A.L1.1-2"]
         tile.set_reading({"health": {"temps": [95.0], "faults": ["Thermal protection"]}})
-        self.assertIn("95", tile.info.text())
+        self.assertIn("95", tile.info_text())
 
     def test_tables_and_count(self):
         self.page.show_tab("Dante")
@@ -120,10 +120,10 @@ class PageTest(unittest.TestCase):
         stays shown between them."""
         tile = self.page.amps.tiles["id-A.L1.1-2"]
         tile.set_reading({"health": {"temps": [52.0], "mains": 0}})
-        self.assertIn("52", tile.info.text())
-        self.assertIn("Mains OK", tile.info.text())
+        self.assertIn("52", tile.info_text())
+        self.assertIn("Mains OK", tile.info_text())
         tile.set_reading({"meters": {"outputs": [-20.0, -18.0, -60.0, -60.0]}})
-        self.assertIn("52", tile.info.text())
+        self.assertIn("52", tile.info_text())
 
     def test_meters_in_and_out(self):
         tile = self.page.amps.tiles["id-A.L1.1-2"]
@@ -144,7 +144,7 @@ class PageTest(unittest.TestCase):
         codes = {"id-A.L1.1-2": {"tape": ["#8b4513"], "label": "BRN 1&2"}}
         self.page.set_model(model(), PROFILE, codes)
         self.assertIs(self.page.amps.tiles["id-A.L1.1-2"], tile)
-        self.assertIn("52", tile.info.text())
+        self.assertIn("52", tile.info_text())
         self.assertEqual((fits, starts), ([], []))
         self.page.set_model(model(), PROFILE, {}, "edge")  # (a change: laid out again)
         self.assertEqual(fits, [1])
@@ -183,7 +183,7 @@ class PageTest(unittest.TestCase):
         self.assertEqual(tile.channels[0].time.text(), "5 h 10 min")
         self.assertEqual(tile.channels[0].battery.bars, 4)
         self.assertEqual(tile.key, "warning")  # (VOX 2's battery is low)
-        self.assertIn("VOX 2: battery low", tile.info.text())
+        self.assertIn("VOX 2: battery low", tile.info_text())
         self.assertEqual(tile.subtitle(), "ULXD4Q · G50 · 192.0.2.40")
         self.assertEqual(self.page.tabs.buttons[1].text(), "Wireless (1)")
         self.page.show_tab("Wireless")

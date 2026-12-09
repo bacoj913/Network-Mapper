@@ -23,20 +23,26 @@ Amplifiers and receivers are read live only while their tab is shown."""
 
 import re
 
-from PySide6.QtCore import QEvent, QObject, QPointF, QRectF, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QObject, QPointF, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import (QBrush, QColor, QFont, QLinearGradient, QPainter, QPainterPath,
-                           QPen, QPolygonF)
-from PySide6.QtWidgets import (QComboBox, QFrame, QGraphicsScene, QGraphicsView, QGridLayout,
-                               QHBoxLayout, QLabel, QScrollArea, QStackedWidget, QVBoxLayout,
-                               QWidget)
+                           QPen, QPolygonF, QStandardItem, QStandardItemModel)
+from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QFrame, QGraphicsScene,
+                               QGraphicsView, QGridLayout, QHBoxLayout, QLabel, QStackedWidget,
+                               QTableView, QToolButton, QVBoxLayout, QWidget)
 
 from .. import colorcode, comms, lacoustics, layout as L, unica, units, wireless
-from . import switches, theme
+from . import switches, tablefit, theme
 from .glensoundview import Meter
-from .widgets import EmptyState, LabelFlash, NewDevices, PageBar, Segmented
+from .widgets import EmptyState, NewDevices, PageBar, Segmented, empty_model
 from .wirelessview import RF_FLOOR, RF_TOP, RfMeter
 
 TABS = ("Amplifiers", "Wireless", "Intercom", "Dante", "Switches")
+NOTES = {  # the hint under each tab (hidden a few seconds after the page is shown)
+    "Amplifiers": "Click a device to open its Controls page in Config",
+    "Wireless": "Click a device to open its Controls page in Config",
+    "Intercom": "Double-click a device to open its page in Config",
+    "Dante": "Double-click a device to open its page in Config",
+    "Switches": "Click a port to show it in Details. Double-click a title bar to open Config"}
 TAPE_STYLES = (("split", "Split (Diagonal)"), ("edge", "Edge"))
 HEAD = 34  # an amplifier tile's title bar
 TILE_W, TILE_H = 212, 148
@@ -176,9 +182,19 @@ class Tile(QWidget):
         self.box = QVBoxLayout(self)
         self.box.setContentsMargins(8, HEAD + 4, 8, 4)
         self.box.setSpacing(3)
+        # The bottom line: the state on the left, then up to two readings, one in the center
+        # and one on the right (an amplifier: its temperature and its mains).
         self.info = QLabel()
         self.info.setWordWrap(True)  # (a long note on more lines, not cut off at the edge)
         self.info.setMinimumWidth(1)
+        self.parts = [QLabel(), QLabel()]
+        self.foot = QWidget()
+        foot = QGridLayout(self.foot)
+        foot.setContentsMargins(0, 0, 0, 0)
+        foot.setHorizontalSpacing(6)
+        foot.addWidget(self.info, 0, 0, Qt.AlignLeft | Qt.AlignVCenter)
+        foot.addWidget(self.parts[0], 0, 1, Qt.AlignHCenter | Qt.AlignVCenter)
+        foot.addWidget(self.parts[1], 0, 2, Qt.AlignRight | Qt.AlignVCenter)
 
     def subtitle(self):
         """The title bar's second line: its cable tape label and address (the model is in
@@ -192,12 +208,25 @@ class Tile(QWidget):
         severity, text = _worst(list(problems) + self.issues)
         self.key = severity if severity in ("error", "warning") else None
         state = without_name(text, self.device["name"]) or ("OK" if read else "Not read")
-        self.info.setText("  ·  ".join(x for x in [state] + list(parts) if x))
+        self.info.setText(state)
         self.info.setToolTip(text)
         c = _colors()
         self.info.setStyleSheet("color: %s; font-size: 11px;" % (
             c[self.key] if self.key else c["muted"]).name())
+        parts = (list(parts) + ["", ""])[:2]
+        foot = self.foot.layout()
+        for n, (label, part) in enumerate(zip(self.parts, parts)):
+            label.setText(part)
+            label.setVisible(bool(part))
+            label.setStyleSheet("color: %s; font-size: 11px;" % c["muted"].name())
+            foot.setColumnStretch(n + 1, 1 if any(parts) else 0)
+        foot.setColumnStretch(0, 1)
         self.update()
+
+    def info_text(self):
+        """The bottom line as text: the state, then the readings."""
+        return "  ·  ".join(x for x in [self.info.text()] + [p.text() for p in self.parts]
+                            if x)
 
     def mousePressEvent(self, event):
         if event.button() == Qt.LeftButton:
@@ -291,7 +320,7 @@ class AmpTile(Tile):
         row.addWidget(self.outputs)
         row.addStretch(1)
         box.addLayout(row)
-        box.addWidget(self.info)
+        box.addWidget(self.foot)
         self.set_reading(None)
 
     def set_reading(self, reading):
@@ -442,7 +471,7 @@ class ReceiverTile(Tile):
         self.row.setSpacing(10)
         self.row.addStretch(1)
         self.box.addLayout(self.row)
-        self.box.addWidget(self.info)
+        self.box.addWidget(self.foot)
         self.set_reading(None)
 
     def subtitle(self):
@@ -975,72 +1004,79 @@ def _group(title, tiles, column_max=COLUMN_MAX):
     return panel, grid
 
 
-class Table(QWidget):
-    """A list of devices as a grid: a header row, then a row each, the first column bold;
-    a problem cell in its severity's color. Click a row's name: `clicked(device id)`."""
+class Table(QTableView):
+    """A list of devices as a table, in the window's style (alternate rows, no grid): the
+    first column bold; a problem cell in its severity's color; a device just found flashes.
+    Double-click a row: `clicked(device id)`."""
 
     clicked = Signal(str)
 
     def __init__(self):
         super().__init__()
-        self.box = QVBoxLayout(self)
-        self.box.setContentsMargins(0, 6, 0, 0)
-        self.grid = None
-        self.flash = LabelFlash(lambda: _colors()["info"], self)
+        self.data = QStandardItemModel(self)
+        self.setModel(self.data)
+        self.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.setSelectionMode(QAbstractItemView.SingleSelection)
+        self.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.setAlternatingRowColors(True)
+        self.setShowGrid(False)
+        self.setWordWrap(False)
+        self.setFrameShape(QFrame.NoFrame)
+        self.verticalHeader().hide()
+        self.verticalHeader().setDefaultSectionSize(24)
+        self.horizontalHeader().setDefaultAlignment(Qt.AlignLeft | Qt.AlignVCenter)
+        tablefit.fit(self)
+        self.doubleClicked.connect(self._open)
+        self.ids = []
+        NewDevices.shared().beat.connect(self._beat)
+
+    def _open(self, index):
+        item_id = self.ids[index.row()] if 0 <= index.row() < len(self.ids) else None
+        if item_id:
+            self.clicked.emit(item_id)
 
     def show_rows(self, headers, rows):
         """rows: [(device id, [cell text], {column: severity})]. The same devices again: the
-        cells are changed in place (no rebuild)."""
+        cells are changed in place (the selection and scroll position kept)."""
         shape = (list(headers), [r[0] for r in rows], [len(r[1]) for r in rows])
-        if shape == getattr(self, "shape", None):
-            for r, (_item_id, cells, marks) in enumerate(rows):
-                for i, text in enumerate(cells):
-                    self._cell(self.labels[r][i], i, text, marks)
-            return
-        self.shape = shape
-        if self.grid is not None:
-            _clear(self.grid)
-            self.box.removeItem(self.grid)
-        _clear(self.box)
-        c = _colors()
-        self.grid = QGridLayout()
-        self.grid.setHorizontalSpacing(28)
-        self.grid.setVerticalSpacing(8)
-        for i, text in enumerate(headers):
-            label = QLabel(text)
-            label.setStyleSheet("color: %s; font-weight: 600;" % c["muted"].name())
-            self.grid.addWidget(label, 0, i)
-        flashing = {}
-        self.labels = []
-        for r, (item_id, cells, marks) in enumerate(rows, 1):
-            row = []
+        if shape != getattr(self, "shape", None):
+            self.shape = shape
+            empty_model(self.data)
+            self.data.setHorizontalHeaderLabels(list(headers))
+            for _item_id, cells, _marks in rows:
+                self.data.appendRow([QStandardItem() for _ in cells])
+            self.ids = [r[0] for r in rows]
+        for r, (_item_id, cells, marks) in enumerate(rows):
             for i, text in enumerate(cells):
-                label = QLabel()
-                if i == 0 and item_id:
-                    label.setCursor(Qt.PointingHandCursor)
-                    label.mousePressEvent = (lambda _e, item_id=item_id:
-                                             self.clicked.emit(item_id))
-                self._cell(label, i, text, marks)
-                self.grid.addWidget(label, r, i)
-                row.append(label)
-                flashing.setdefault(item_id, []).append(label)
-            self.labels.append(row)
-        self.grid.setColumnStretch(len(headers), 1)
-        self.box.addLayout(self.grid)
-        self.flash.set(flashing)  # (a device just found: its row flashes)
-        self.box.addStretch(1)
+                self._cell(self.data.item(r, i), i, text, marks)
+        self._beat()
+        if getattr(self, "fitter", None) is not None:
+            self.fitter.schedule()
 
-    def _cell(self, label, column, text, marks):
+    def _cell(self, item, column, text, marks):
         """One cell: cut short at STATUS_MAX (the rest in its tooltip), the name bold, a
         problem in its severity's color."""
-        label.setText(text if len(text) <= STATUS_MAX else
-                      text[:STATUS_MAX - 1].rstrip() + "…")
-        label.setToolTip(text if len(text) > STATUS_MAX else
-                         "Open its page in Config" if column == 0 else "")
-        style = ["font-weight: 600;"] if column == 0 else []
-        if marks.get(column) in ("error", "warning"):
-            style.append("color: %s;" % _colors()[marks[column]].name())
-        label.setStyleSheet(" ".join(style))
+        item.setText(text if len(text) <= STATUS_MAX else
+                     text[:STATUS_MAX - 1].rstrip() + "…")
+        item.setToolTip(text if len(text) > STATUS_MAX else
+                        "Double-click to open its page in Config" if column == 0 else "")
+        font = QFont()
+        font.setBold(column == 0)
+        item.setFont(font)
+        severity = marks.get(column)
+        item.setData(QBrush(_colors()[severity]) if severity in ("error", "warning") else None,
+                     Qt.ForegroundRole)
+
+    def _beat(self):
+        """The rows of devices just found tinted (NewDevices), on the shared beat."""
+        new = NewDevices.shared()
+        tint = QBrush(NewDevices.tint(_colors()["info"]))
+        for r, item_id in enumerate(self.ids):
+            brush = tint if item_id and new.has(item_id) else None
+            for i in range(self.data.columnCount()):
+                item = self.data.item(r, i)
+                if item is not None and item.data(Qt.BackgroundRole) != brush:
+                    item.setData(brush, Qt.BackgroundRole)
 
 
 def without_name(text, name):
@@ -1147,10 +1183,33 @@ class MonitoringPage(QWidget):
         self.receivers_view = FitView(self.receivers, max_scale=1.5)
         self.switches_view = FitView(self.switches, max_scale=1.5)
         for widget in (self.amps_view, self.amps_empty, self.receivers_view,
-                       self.receivers_empty, *[self._scroll(t) for t in self.tables.values()],
+                       self.receivers_empty, *self.tables.values(),
                        self.switches_view):
             self.stack.addWidget(widget)
         box.addWidget(self.stack, 1)
+        # Zoom Out, Zoom In and Zoom to Fit at the top right of the tiles, as on the map (the
+        # window draws the icons in its theme).
+        self.buttons = QFrame(self.stack)
+        self.buttons.setObjectName("zoom")  # (the name the style sheet uses)
+        row = QHBoxLayout(self.buttons)
+        row.setContentsMargins(2, 2, 2, 2)
+        row.setSpacing(0)
+        self.zoom_buttons = {}  # icon name -> button
+        for icon, tip, slot in (("minus", "Zoom Out (Ctrl/⌘ −)", lambda: self.zoom(0.8)),
+                                ("plus", "Zoom In (Ctrl/⌘ +)", lambda: self.zoom(1.25)),
+                                ("fit", "Zoom to Fit (Ctrl/⌘ 0)", self.zoom_to_fit)):
+            button = QToolButton(self.buttons)
+            button.setToolTip(tip)
+            button.setAccessibleName(tip.split(" (")[0])
+            button.setAutoRaise(True)
+            button.setFocusPolicy(Qt.NoFocus)
+            button.setFixedSize(26, 22)
+            button.setIconSize(QSize(16, 16))
+            button.clicked.connect(slot)
+            row.addWidget(button)
+            self.zoom_buttons[icon] = button
+        self.stack.installEventFilter(self)
+        self.stack.currentChanged.connect(self._place_buttons)
         self.note = QLabel("Click a device to open its Controls page in Config")
         self.note.setStyleSheet("color: %s;" % _colors()["muted"].name())
         box.addWidget(self.note)
@@ -1159,13 +1218,6 @@ class MonitoringPage(QWidget):
         self.note_timer.setSingleShot(True)
         self.note_timer.timeout.connect(self.note.hide)
         self._tab(0)
-
-    def _scroll(self, widget):
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        scroll.setFrameShape(QScrollArea.NoFrame)
-        scroll.setWidget(widget)
-        return scroll
 
     # --- the model -------------------------------------------------------------------------
 
@@ -1301,7 +1353,20 @@ class MonitoringPage(QWidget):
             self.stack.setCurrentIndex(2 if self.receivers.tiles else 3)
         else:
             self.stack.setCurrentIndex(4 + TABS.index(name) - 2)
+        self.note.setText(NOTES.get(name, NOTES["Amplifiers"]))
         self._start()
+
+    def eventFilter(self, watched, event):
+        if watched is self.stack and event.type() == QEvent.Resize:
+            self._place_buttons()
+        return super().eventFilter(watched, event)
+
+    def _place_buttons(self, *_args):
+        """The zoom buttons at the top right of the tiles; hidden on a table."""
+        self.buttons.setVisible(isinstance(self.stack.currentWidget(), FitView))
+        self.buttons.adjustSize()
+        self.buttons.move(self.stack.width() - self.buttons.width() - 12, 12)
+        self.buttons.raise_()
 
     def zoom(self, factor):
         """Zoom In / Zoom Out on the tab's tiles."""

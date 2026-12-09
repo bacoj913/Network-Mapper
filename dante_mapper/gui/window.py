@@ -491,6 +491,7 @@ class MainWindow(QMainWindow):
         self.model = self.raw_model = None
         self.generation = -1
         self.selected = None  # ("device"|"hub"|"flow", id)
+        self.port_shown = None  # (switch id, ifIndex): a port clicked in Monitoring
         self.source = None  # the path of an opened map, while one is shown
         # Events heard between scans (the scanner keeps listening: see monitor.py), and the
         # live errors they cause: a device offline, until it is heard again.
@@ -1443,7 +1444,8 @@ class MainWindow(QMainWindow):
         self.act_pa.setIcon(icons.icon("pa", text))
         self.act_internet.setVisible(self.view.map.gear_nodes)  # (not in the original style)
         self.act_sidebar.setIcon(icons.icon("sidebar", text))
-        for name, button in self.view.zoom_buttons.items():
+        for name, button in [*self.view.zoom_buttons.items(),
+                             *self.monitoring_page.zoom_buttons.items()]:
             button.setIcon(icons.icon(name, text))
         for button in self.tool_buttons:
             button.setStyleSheet(
@@ -1471,13 +1473,15 @@ class MainWindow(QMainWindow):
             "QLineEdit#search:focus { border-color: %(accent)s; }" % c)
         self.search_count.setStyleSheet("color: %(muted)s; padding-right: 6px;" % c)
         # The map's zoom buttons: one rounded group, like the Primary / Secondary / Both control.
-        self.view.buttons.setStyleSheet(
+        zoom_style = (
             "QFrame#zoom { border: 1px solid %(border)s; border-radius: 6px;"
             " background: %(panel)s; }"
             "QToolButton { border: none; color: %(text)s; padding: 0; }"
             "QToolButton:hover { background: %(row_hover)s; border-radius: 4px; }"
             "QToolButton:checked { background: %(accent)s; border-radius: 4px; }"
             "QFrame#zoomDivider { background: %(border)s; }" % c)
+        self.view.buttons.setStyleSheet(zoom_style)
+        self.monitoring_page.buttons.setStyleSheet(zoom_style)  # (the same on Monitoring)
         for dock in (self.status_dock, self.details_dock):
             dock.titleBarWidget().setStyleSheet(
                 "color: %(muted)s; font-weight: 600; padding: 8px 10px 4px 10px;" % c)
@@ -2715,6 +2719,8 @@ class MainWindow(QMainWindow):
         if not self._keep_picked or kind != "device" or item_id not in self.picked:
             self.picked = []
             self._anchor = item_id if kind == "device" else None
+        if not self._keep_picked or (kind, item_id) != self.selected:
+            self.port_shown = None  # (kept only while the same switch is shown again)
         self.selected = (kind, item_id) if kind else None
         if kind in ("device", "hub") and switches.config_has(self.model, item_id):
             self.switches_page.show_switch(item_id)  # the Config page follows the selection
@@ -2749,7 +2755,9 @@ class MainWindow(QMainWindow):
             if not item_id.startswith("__net") and \
                     not any(s["id"] == item_id for s in self.model["switches"]):
                 return self.select(None, None)  # gone since the last scan
-            self.details.show_html(*self._hub_html(item_id))
+            port = self._shown_port(item_id)
+            self.details.show_html(*(self._port_html(*port) if port else
+                                     self._hub_html(item_id)))
         elif kind == "flow":
             f = self.model["flows"][int(item_id)]
             self.details.show_html("%s → %s" % (f["tx_name"], f["rx_name"]), self._flow_html(f))
@@ -5091,10 +5099,22 @@ class MainWindow(QMainWindow):
         if not port:
             return
         self.selected = ("hub", switch_id)
+        self.port_shown = (switch_id, str(index))  # (shown again when the model is updated)
         if self.details_dock.widget() is not self.details:
             self.details_dock.setWidget(self.details)
         self.details_dock.show()
         self.details.show_html(*self._port_html(sw, str(index), port))
+
+    def _shown_port(self, switch_id):
+        """(switch, ifIndex, port) for the port clicked in Monitoring on this switch, while it
+        is still the one in the Details panel; else None."""
+        shown = getattr(self, "port_shown", None)
+        if not shown or shown[0] != switch_id:
+            return None
+        sw = next((x for x in (self.model or {}).get("switches") or []
+                   if x["id"] == switch_id), None)
+        port = (sw or {}).get("ports", {}).get(shown[1])
+        return (sw, shown[1], port) if port else None
 
     def _port_html(self, sw, index, port):
         """The Details panel for one switch port: (title, HTML)."""
