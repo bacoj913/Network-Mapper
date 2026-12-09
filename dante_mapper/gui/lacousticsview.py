@@ -308,6 +308,7 @@ class LAcousticsPage(QWidget):
                 meter = Meter()
                 self.meters["inputs"].append(meter)
                 row.addWidget(meter)
+            row.addSpacing(8)  # (as much room after the meters as before the dB marks)
             row.addStretch(1)
             grid.addLayout(row, 3, col)
             self.input_names = InputNames()
