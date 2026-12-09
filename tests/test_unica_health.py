@@ -218,3 +218,35 @@ class VoltsScaleTest(unittest.TestCase):
         self.assertIsNone(meter.heat)
         page.deleteLater()
         P.PowersoftPage.unit_volts = False
+
+
+@unittest.skipUnless(importlib.util.find_spec("PySide6"), "needs PySide6")
+class GainFollowsTest(unittest.TestCase):
+    """Config → Controls: a gain changed elsewhere (ArmoníaPlus) shows even while its box has
+    the focus; a value the user is typing there is kept."""
+
+    @classmethod
+    def setUpClass(cls):
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PySide6.QtWidgets import QApplication
+        cls.app = QApplication.instance() or QApplication([])
+
+    def test_focused_box_follows(self):
+        from dante_mapper.gui import powersoftview as P
+
+        def reading(gain):
+            return {"outputs": [{"index": 1, "name": "", "gain": gain, "mute": False,
+                                 "invert": False, "delay": 0}], "meters": {}}
+        page = P.PowersoftPage(reading(0.0), editable=True)
+        page.refresh(reading(0.0))
+        combo = page.controls["Output 1 Gain"]
+        combo.lineEdit().hasFocus = lambda: True  # (clicked: it keeps the focus)
+        page.refresh(reading(-6.0))
+        self.assertEqual(combo.currentText(), "-6 dB")
+        combo.setEditText("-9")  # (being typed, not sent yet)
+        page.refresh(reading(-3.0))
+        self.assertEqual(combo.currentText(), "-9")
+        combo.lineEdit().hasFocus = lambda: False
+        page.refresh(reading(-0.1))
+        self.assertEqual(combo.currentText(), "0 dB")
+        page.deleteLater()

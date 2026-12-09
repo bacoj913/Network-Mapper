@@ -55,6 +55,7 @@ class LAcousticsPage(QWidget):
         self.reading = reading
         self.controls = {}  # {label: widget}
         self.faders = {}  # {label: QSlider}
+        self.shown = {}  # {label: the value last read into its control}
         self.meters = {"inputs": [], "outputs": []}
         self.scales = {"inputs": None, "outputs": []}
         self.readouts = []  # (under each output meter: shown by a page that has values)
@@ -108,12 +109,25 @@ class LAcousticsPage(QWidget):
         self.faders[label] = fader
         return combo, fader
 
+    def _may_show(self, label, now, value):
+        """Whether a value read from the device may replace what its control shows: not while
+        the user is typing a change there (focused, with a value not yet read back). A control
+        that only keeps the focus (clicked, or a change already sent) still follows changes
+        made elsewhere (ArmoníaPlus, LA Network Manager)."""
+        widget = self.controls.get(label)
+        if widget is None or now == value or now == self.shown.get(label):
+            return True
+        edit = widget.lineEdit() if hasattr(widget, "lineEdit") else None
+        return not (widget.hasFocus() or (edit is not None and edit.hasFocus()))
+
     def _show_gain(self, label, text):
         combo, fader = self.controls.get(label), self.faders.get(label)
-        if combo is not None and not combo.lineEdit().hasFocus():
+        text = "0 dB" if text == "-0 dB" else text
+        if combo is not None and self._may_show(label, combo.currentText(), text):
             combo.blockSignals(True)
             combo.setEditText(text)
             combo.blockSignals(False)
+            self.shown[label] = text
         if fader is not None and text in GAINS and not fader.isSliderDown():
             fader.blockSignals(True)
             fader.setValue(GAINS.index(text))
@@ -260,10 +274,12 @@ class LAcousticsPage(QWidget):
                     box.blockSignals(False)
             for key, field in (("Delay", "delay"), ("Volume", "volume")):  # (where shown)
                 box = self.controls.get(label + key)
-                if box is not None and o.get(field) is not None and not box.hasFocus():
+                if box is not None and o.get(field) is not None and \
+                        self._may_show(label + key, box.value(), int(o[field])):
                     box.blockSignals(True)
                     box.setValue(int(o[field]))
                     box.blockSignals(False)
+                    self.shown[label + key] = int(o[field])
             words, key = [], None
             if o.get("errors"):
                 words, key = [", ".join(o["errors"])], "error"
