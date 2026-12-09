@@ -238,6 +238,20 @@ SPEAKER = "/Device/Audio/Presets/Live/PreOutputProcess/Channels/Channel-{n}/"
 CONTROL_KEYS = {"Name": OUT + "Name", "Gain": CHANNEL + "Gain/Value",
                 "Speaker Gain": SPEAKER + "Gain/Value", "Mute": OUT + "Mute/Value",
                 "Polarity": OUT + "OutPolarity/Value", "Delay": OUT + "OutDelay/Value"}
+WAY_CONTROLS = {k: CONTROL_KEYS[k] for k in ("Mute", "Polarity", "Delay")}
+CHANNEL_CONTROLS = {"Mute": CHANNEL + "Mute/Value", "Polarity": CHANNEL + "InPolarity/Value",
+                    "Delay": CHANNEL + "InDelay/Value"}
+DELAY_MS = {"way": 100.0, "channel": 2000.0}  # (OutDelay: up to 0.1 s; InDelay: up to 2 s)
+
+
+def set_channel_controls(on):
+    """Mute, polarity and delay read and changed on the channel (System Processing, as the
+    channel gain), or on the way (Way Processing): Settings → Beta."""
+    global MAX_DELAY_MS
+    CONTROL_KEYS.update(CHANNEL_CONTROLS if on else WAY_CONTROLS)
+    MAX_DELAY_MS = DELAY_MS["channel" if on else "way"]
+
+
 # Each input's source selection: its four sources (SOURCES) and their priority order.
 SRC = "/Device/Audio/Presets/Live/SourceSelection/RoutingChannel-{n}/Src-{k}/Value"
 PRIORITY = "/Device/Audio/Presets/Live/SourceSelection/BackupStrategy/BackupStrategy-{n}/" \

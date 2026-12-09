@@ -5251,7 +5251,7 @@ class MainWindow(QMainWindow):
         for key in ("startup", "start_default", "auto_rescan", "card_width", "text_size",
                     "units", "blink", "tooltip_delay",
                     "track_offline", "keep_log", "log_limit", "show_notes", "beta",
-                    "beta_routing", "beta_device", "beta_intercom",
+                    "beta_routing", "beta_device", "beta_intercom", "beta_ps_channel",
                     "beta_bridge", "confirm_changes", "round_corners", "vlan_labels",
                     "port_tags", "join_stations", "earlier_names", "monitor_tape",
                     "meter_style"):
@@ -5269,6 +5269,8 @@ class MainWindow(QMainWindow):
         units.set_system(p["units"])
         from .glensoundview import set_meter_style
         set_meter_style(p["meter_style"])
+        from .. import unica
+        unica.set_channel_controls(bool(p["beta"] and p["beta_ps_channel"]))
         if not initial and old.get("units") != p["units"] and self.model:
             self._redraw()  # (temperatures and cable lengths in the new units)
         if not initial and hasattr(self, "monitoring_page") and \

@@ -182,6 +182,22 @@ class ControlsTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 unica.write_payload(label, value)
 
+    def test_channel_controls(self):
+        """Beta: mute, polarity and delay on the channel (System Processing), up to 2 s."""
+        unica.set_channel_controls(True)
+        try:
+            (mute,) = unica.write_payload("Output 1 Mute", "On")
+            self.assertIn("InputProcess", mute["id"])
+            (delay,) = unica.write_payload("Output 1 Delay", "500 ms")
+            self.assertTrue(delay["id"].endswith("InDelay/Value"))
+            self.assertAlmostEqual(delay["data"]["floatValue"], 0.5)
+        finally:
+            unica.set_channel_controls(False)
+        (mute,) = unica.write_payload("Output 1 Mute", "On")
+        self.assertIn("/OutputProcess/", mute["id"])
+        with self.assertRaises(ValueError):
+            unica.write_payload("Output 1 Delay", "500 ms")
+
     def test_live_meters(self):
         readings = []
 

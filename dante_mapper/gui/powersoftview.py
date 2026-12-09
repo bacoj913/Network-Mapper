@@ -48,6 +48,8 @@ class PowersoftPage(LAcousticsPage):
 
     def __init__(self, reading, editable=True):
         self.volts = PowersoftPage.unit_volts  # (the scales in dB, or volts: dB | V)
+        self.ROWS = [row if row[0] != "Delay" else row[:3] + (int(unica.MAX_DELAY_MS),) +
+                     row[4:] for row in PowersoftPage.ROWS]  # (the delay's range: the block's)
         super().__init__(reading, editable)
 
     def _in_header(self):
