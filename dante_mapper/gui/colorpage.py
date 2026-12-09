@@ -289,6 +289,7 @@ class ColorCodePage:
         main.settings.remove("amp_tapes")
         if main.model:
             main._redraw()
+            main._fill_monitoring()
         self._show_tapes()
 
     # --- the palette ------------------------------------------------------------------------

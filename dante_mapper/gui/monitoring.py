@@ -46,6 +46,9 @@ NOTES = {  # the hint under each tab (hidden a few seconds after the page is sho
 TAPE_STYLES = (("split", "Split (Diagonal)"), ("edge", "Edge"))
 HEAD = 34  # an amplifier tile's title bar
 TILE_W, TILE_H = 212, 148
+# Split tape: where the first color ends and the last begins, along the slant (0 to 1; about
+# 0.96 is the bar's far corner).
+SPLIT, SPLIT_END = 0.64, 0.9
 GAP = 10  # between switch tiles
 EDGE = 12  # the zoom buttons from the page's top right corner (as on the map)
 METER_H = 50
@@ -252,21 +255,27 @@ class Tile(QWidget):
         if self.kind:  # (a switch: the bar in its kind's color, as on the map)
             bar, ink = theme.bar_colors(self.kind, c)
             fill = QBrush(bar)
-        second = None  # (split tape: the second color's part of the bar, and its ink)
+        parts = []  # (split tape: each later color's part of the bar, and its ink)
         x = head_rect.x() + 10
         if self.tape and self.style == "split":
             # The cable tape across the title bar, split on the diagonal (as on the map): the
             # same slant on every tile, whatever its width (that of a TILE_W wide one), the
-            # split at the same share of the width.
+            # first split at the same share of the width; the later colors share the rest.
             start = QPointF(head_rect.x() + 0.64 * (head_rect.width() - TILE_W), head_rect.y())
             end = start + QPointF(TILE_W, HEAD + 30)
             grad = QLinearGradient(start, end)
             grad.setColorAt(0, self.tape[0])
-            grad.setColorAt(0.64, self.tape[0])
-            grad.setColorAt(0.6401, self.tape[-1])
+            step = (SPLIT_END - SPLIT) / max(1, len(self.tape) - 1)
+            ats = [SPLIT + i * step for i in range(len(self.tape) - 1)]
+            for i, (at, color) in enumerate(zip(ats, self.tape[1:])):
+                grad.setColorAt(at, self.tape[i])
+                grad.setColorAt(at + 0.0001, color)
+                part = _split_side(start, end, at)
+                if i + 1 < len(ats):
+                    part = part.subtracted(_split_side(start, end, ats[i + 1]))
+                parts.append((part, _ink(color)))
             grad.setColorAt(1, self.tape[-1])
             fill, ink = QBrush(grad), _ink(self.tape[0])
-            second = (_split_side(start, end, 0.64), _ink(self.tape[-1]))
         p.fillPath(head, fill)
         p.fillRect(QRectF(head_rect.x(), head_rect.bottom() - 8, head_rect.width(), 8), fill)
         if self.tape and self.style == "edge":
@@ -289,8 +298,11 @@ class Tile(QWidget):
         width = head_rect.right() - x - 6
         # The text in the ink that reads on the color under it: across a split tape, the part
         # over the second color in that color's ink.
-        for clip, pen in ((None, ink),) if not second else (
-                (second[0], second[1]), (_outside(second[0], head_rect), ink)):
+        later = QPainterPath()
+        for part, _ in parts:
+            later = later.united(part)
+        for clip, pen in ((None, ink),) if not parts else (
+                parts + [(_outside(later, head_rect), ink)]):
             p.save()
             if clip is not None:
                 p.setClipPath(clip)
@@ -1268,11 +1280,6 @@ class MonitoringPage(QWidget):
             self.zoom_buttons[icon] = button
         body.installEventFilter(self)
         self.stack.currentChanged.connect(self._place_buttons)
-        # The tiles start under the buttons (as the map's nodes keep clear of them).
-        self.buttons.adjustSize()
-        clear = EDGE + self.buttons.height() + 8 - box.contentsMargins().top()
-        for view in (self.amps_view, self.receivers_view, self.switches_view):
-            view.setViewportMargins(0, clear, 0, 0)
         self.note = QLabel("Click a device to open its Controls page in Config")
         self.note.setStyleSheet("color: %s;" % _colors()["muted"].name())
         box.addWidget(self.note)

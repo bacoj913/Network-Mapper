@@ -2514,6 +2514,7 @@ class MainWindow(QMainWindow):
         self.settings.setValue("amp_tapes", json.dumps(tapes))
         if self.model:
             self._redraw()
+            self._fill_monitoring()
 
     def _fill_devices(self):
         """Fill the Devices table from the map: a row per device shown, its problems in the
