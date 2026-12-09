@@ -23,12 +23,13 @@ Amplifiers and receivers are read live only while their tab is shown."""
 
 import re
 
-from PySide6.QtCore import QEvent, QObject, QPointF, QRectF, QSize, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import (QBrush, QColor, QFont, QLinearGradient, QPainter, QPainterPath,
                            QPen, QPolygonF, QStandardItem, QStandardItemModel)
 from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QFrame, QGraphicsScene,
-                               QGraphicsView, QGridLayout, QHBoxLayout, QLabel, QStackedWidget,
-                               QTableView, QToolButton, QVBoxLayout, QWidget)
+                               QGraphicsView, QGridLayout, QHBoxLayout, QLabel, QSizePolicy,
+                               QSpacerItem, QStackedWidget, QTableView, QToolButton,
+                               QVBoxLayout, QWidget)
 
 from .. import colorcode, comms, lacoustics, layout as L, unica, units, wireless
 from . import switches, tablefit, theme
@@ -1203,11 +1204,14 @@ class MonitoringPage(QWidget):
         box = QVBoxLayout(body)
         box.setContentsMargins(14, 10, 14, 10)
         box.setSpacing(8)
-        # The tabs in the middle of the page (as the window's page bar is); the Show list at
-        # the left and the problem count at the right, in columns as wide as each other.
-        top = QGridLayout()
-        top.setHorizontalSpacing(10)
-        left = QHBoxLayout()
+        # The tabs centered on the window (as the window's page bar is), so opening Details
+        # neither squeezes nor moves them; the Show list at the left and the problem count at
+        # the right. Only when the page is too narrow do they move off center.
+        top = QHBoxLayout()
+        top.setSpacing(10)
+        self.show_side = QWidget()
+        left = QHBoxLayout(self.show_side)
+        left.setContentsMargins(0, 0, 0, 0)
         left.setSpacing(8)
         left.addWidget(QLabel("Show"))
         self.show_box = QComboBox()
@@ -1215,21 +1219,27 @@ class MonitoringPage(QWidget):
         self.show_box.addItem("Problems Only", True)
         self.show_box.currentIndexChanged.connect(lambda _=None: self.refresh())
         left.addWidget(self.show_box)
-        left.addStretch(1)
-        top.addLayout(left, 0, 0)
+        top.addWidget(self.show_side)
+        self.tabs_pad = QSpacerItem(0, 0, QSizePolicy.Fixed, QSizePolicy.Minimum)
+        top.addItem(self.tabs_pad)
         self.tabs = Segmented([(t, "") for t in TABS], 0)
         self.tabs.set_ring()
         self.tabs.changed.connect(self._tab)
-        top.addWidget(self.tabs, 0, 1, Qt.AlignHCenter)
+        top.addWidget(self.tabs)
+        top.addStretch(1)
         self.count = QLabel()
-        top.addWidget(self.count, 0, 2, Qt.AlignRight | Qt.AlignVCenter)
-        top.setColumnStretch(0, 1)
-        top.setColumnStretch(2, 1)
-        side = max(left.sizeHint().width(),
-                   self.count.fontMetrics().horizontalAdvance("999 problems"))
-        top.setColumnMinimumWidth(0, side)
-        top.setColumnMinimumWidth(2, side)
-        bar.row.addLayout(top)
+        self.count.setMinimumWidth(self.count.fontMetrics().horizontalAdvance("999 problems"))
+        self.count.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        top.addWidget(self.count)
+        self.top, self.page_bar = top, bar
+        # Too narrow for one row (Details open on a small screen): the tabs on a row of their
+        # own under it, centered.
+        lines = QVBoxLayout()
+        lines.setSpacing(6)
+        lines.addLayout(top)
+        self.tabs_line = QHBoxLayout()
+        lines.addLayout(self.tabs_line)
+        bar.row.addLayout(lines)
         self.stack = QStackedWidget()
         self.amps = AmpsView()
         self.amps.clicked.connect(self.deviceActivated)
@@ -1349,6 +1359,7 @@ class MonitoringPage(QWidget):
         counts.append(self._total["Switches"])
         for button, name, n in zip(self.tabs.buttons, TABS, counts):
             button.setText("%s (%d)" % (name, n) if n else name)
+        self._place_tabs()
         tiles = list(self.amps.tiles.values()) + list(self.receivers.tiles.values()) + \
             list(self.switches.tiles.values())
         tile_ids = {t.id for t in tiles}
@@ -1429,7 +1440,43 @@ class MonitoringPage(QWidget):
     def eventFilter(self, watched, event):
         if watched is self.body and event.type() == QEvent.Resize:
             self._place_buttons()
+            self._place_tabs()
         return super().eventFilter(watched, event)
+
+    def _place_tabs(self):
+        """The tabs at their full width, centered on the window where the page leaves room
+        for that, else as near it as the Show list and the problem count allow; on a row of
+        their own when the page is too narrow for them beside the two."""
+        tabs_w = self.tabs.sizeHint().width()
+        self.tabs.setMinimumWidth(tabs_w)
+        gap = self.top.spacing()
+        side = self.show_side.sizeHint().width() + self.count.minimumWidth()
+        # (From the bar's own width: in its resize the layouts still have the old one.)
+        margins = self.page_bar.row.contentsMargins()
+        room = self.page_bar.width() - margins.left() - margins.right()
+        wrap = side + tabs_w + 3 * gap > room
+        if wrap != (self.tabs_line.indexOf(self.tabs) >= 0):
+            if wrap:
+                self.top.removeWidget(self.tabs)
+                self.tabs_line.addStretch(1)
+                self.tabs_line.addWidget(self.tabs)
+                self.tabs_line.addStretch(1)
+            else:
+                while self.tabs_line.count():
+                    self.tabs_line.takeAt(0)
+                self.top.insertWidget(self.top.indexOf(self.show_side) + 2, self.tabs)
+        pad = 0
+        if not wrap:
+            win = self.window()
+            center = self.page_bar.mapFrom(win, QPoint(win.width() // 2, 0)).x()
+            left_end = margins.left() + self.show_side.sizeHint().width() + gap  # (no spacing
+            # beside a spacer item)
+            right_end = margins.left() + room - self.count.minimumWidth() - gap
+            pad = max(0, min(int(center - tabs_w / 2 - left_end),
+                             right_end - tabs_w - left_end))
+        if pad != self.tabs_pad.sizeHint().width():
+            self.tabs_pad.changeSize(pad, 0, QSizePolicy.Fixed, QSizePolicy.Minimum)
+            self.top.invalidate()
 
     def _place_buttons(self, *_args):
         """The zoom buttons EDGE from the top right of the page body, as on the map; hidden
