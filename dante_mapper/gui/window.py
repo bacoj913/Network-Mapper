@@ -5464,10 +5464,13 @@ class MainWindow(QMainWindow):
 
     def _trunk_prefs_changed(self, old, new):
         """Settings → OK: apply the list again, or remove it, when Trunk Mode changed."""
+        # (compared with what is applied now, not with the old settings: the Trunk Addresses
+        # window may have applied the list already, before Settings → OK)
         before, after = self._trunk_wanted(old), self._trunk_wanted(new)
-        if after is not None and (after != before or not self.trunk.applied):
-            self.trunk.apply(*after)
-        elif after is None and before is not None:
+        if after is not None:
+            if not self.trunk.is_applied(*after):
+                self.trunk.apply(*after)
+        elif before is not None or self.trunk.applied:
             self.trunk.clear()
 
     def trunk_apply(self, interfaces, rows):

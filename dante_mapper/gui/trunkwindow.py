@@ -1154,7 +1154,9 @@ class TrunkController(QObject):
         self.arp = {}
         self.physical = []
         self.applied = False
+        self.last = None  # (interfaces, rows) of the last change applied
         self.busy = False
+        self._thread = None
         self._reading = False
         self._lock = threading.Lock()
 
@@ -1218,10 +1220,17 @@ class TrunkController(QObject):
             self.placed = {trunk.row_key(rows[i]): v for i, v in placed.items()}
             self.rows = rows
             self.applied = ok
+            self.last = ([dict(p) for p in interfaces], rows) if ok else None
             self.busy = False
             self.finished.emit(ok, entries)
             self.refresh()
-        threading.Thread(target=run, daemon=True).start()
+        self._thread = threading.Thread(target=run, daemon=True)
+        self._thread.start()
+
+    def is_applied(self, interfaces, rows):
+        """Whether this list is the one applied now (no second change, no second prompt)."""
+        return self.applied and self.last == ([dict(p) for p in interfaces],
+                                              [dict(r) for r in trunk.clean(rows)])
 
     def has_changes(self):
         """Whether Trunk Mode's addresses (this session's or an earlier one's) are on this
@@ -1236,11 +1245,19 @@ class TrunkController(QObject):
     def clear_now(self):
         """Remove everything Trunk Mode added and wait for it (the app is quitting). Returns
         True when removed or when there was nothing to remove."""
+        if self._thread is not None:  # (a change still running: it ends first)
+            self._thread.join(120)
         if not self.has_changes():
             return True
+        if self.applied:
+            try:
+                if trunk.cleanup_running():
+                    return True  # (it removes them as the app ends: no password prompt)
+            except Exception:  # noqa: BLE001 (not known: remove them here)
+                pass
         ok = trunk.clear(log=lambda s, t: self.logged.emit(s, t))
         if ok:
-            self.placed, self.applied = {}, False
+            self.placed, self.applied, self.last = {}, False, None
         return ok
 
     def clear(self):
@@ -1251,7 +1268,7 @@ class TrunkController(QObject):
         def run():
             ok = trunk.clear(log=lambda s, t: self.logged.emit(s, t))
             if ok:
-                self.placed, self.applied = {}, False
+                self.placed, self.applied, self.last = {}, False, None
             self.refresh()
         threading.Thread(target=run, daemon=True).start()
 

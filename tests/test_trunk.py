@@ -250,7 +250,19 @@ class Plans(unittest.TestCase):
                 f.write('#!/bin/sh\necho "route $*" >> %s\n'
                         '[ "$2" = get ] && echo "  interface: en0"; true\n' % log)
             os.chmod(os.path.join(folder, "route"), 0o755)
+            ifconfig = os.path.join(folder, "ifconfig")
             env = dict(os.environ, PATH=folder + os.pathsep + os.environ["PATH"])
+            # A DHCP address on the VLAN: the route is left as it is.
+            with open(ifconfig, "w") as f:
+                f.write("#!/bin/sh\necho '\tinet 192.0.2.40 netmask 0xffffff00'\n")
+            os.chmod(ifconfig, 0o755)
+            out = subprocess.run(["sh", "-c", route_up.cmd], env=env, timeout=10,
+                                 capture_output=True, text=True).stdout
+            self.assertIn("169.254 route left as it is", out)
+            self.assertFalse(os.path.exists(log))
+            # A self-assigned address: the route moves there, and back afterward.
+            with open(ifconfig, "w") as f:
+                f.write("#!/bin/sh\necho '\tinet 169.254.9.9 netmask 0xffff0000'\n")
             for step in (route_up, down[0]):
                 subprocess.run(["sh", "-c", step.cmd], env=env, timeout=10)
             with open(log) as f:
@@ -509,6 +521,89 @@ class LinkLocalRoute(unittest.TestCase):
             issues = []
             topology.linklocal_route_issue(raw, devs, issues)
             self.assertEqual(issues, [], raw)
+
+
+class Review(unittest.TestCase):
+    """Problems found in the Dec 10 review of Trunk Mode."""
+
+    def test_dhcp_status_ignores_a_manual_rows_address(self):
+        """A DHCP row is not "Connected" by another row's manual address on its interface."""
+        rows = [row(vlan=1301, configure="dhcp"),
+                row(vlan=1301, configure="manual", ip="192.0.2.254", mask="255.255.255.0")]
+        links = {"vlan0": {"up": True, "mac": "02:00:00:00:00:01",
+                           "ips": [("169.254.9.9", "255.255.0.0"),
+                                   ("192.0.2.254", "255.255.255.0")]}}
+        got = trunk.status(rows, {0: "vlan0", 1: "vlan0"}, links)
+        self.assertEqual(got, [("warning", "Self-assigned (no DHCP)"), ("ok", "Connected")])
+
+    def prefs_changed(self, old, new, applied=None):
+        """MainWindow._trunk_prefs_changed on a stand-in window; returns the calls made."""
+        from dante_mapper.gui import trunkwindow as tw
+        from dante_mapper.gui.window import MainWindow
+        calls = []
+
+        class Controller:
+            def __init__(self):
+                self.applied = applied is not None
+                self.last = applied
+
+            def is_applied(self, interfaces, rows):
+                return tw.TrunkController.is_applied(self, interfaces, rows)
+
+            def apply(self, *args):
+                calls.append("apply")
+
+            def clear(self):
+                calls.append("clear")
+
+        class Fake:
+            trunk = Controller()
+
+            def _trunk_wanted(self, p=None):
+                return MainWindow._trunk_wanted(self, p)
+        Fake.prefs = new
+        MainWindow._trunk_prefs_changed(Fake(), old, new)
+        return calls
+
+    def test_settings_ok_after_the_window_applied(self):
+        """Use trunk mode turned on, the list applied from Trunk Addresses, then Settings →
+        OK: applied once (one password prompt), not twice; turned off again: removed."""
+        import json
+        rows = [row(vlan=1301, configure="dhcp")]
+        on = {"beta": True, "trunk": True, "trunk_interfaces": json.dumps(IFACES),
+              "trunk_addresses": json.dumps(rows)}
+        off = dict(on, trunk=False)
+        applied = (IFACES, trunk.clean(rows))
+        self.assertEqual(self.prefs_changed(off, on, applied), [])
+        self.assertEqual(self.prefs_changed(off, on), ["apply"])
+        self.assertEqual(self.prefs_changed(off, off, applied), ["clear"])
+        self.assertEqual(self.prefs_changed(off, off), [])
+
+    def test_quit_leaves_removal_to_the_cleanup_task(self):
+        """Quit with the cleanup task waiting: no password prompt (it removes them)."""
+        from unittest import mock
+        from dante_mapper.gui import trunkwindow as tw
+        controller = tw.TrunkController()
+        controller.applied = True
+        with mock.patch.object(tw.trunk, "cleanup_running", return_value=True), \
+                mock.patch.object(tw.trunk, "clear") as clear:
+            self.assertTrue(controller.clear_now())
+            clear.assert_not_called()
+        with mock.patch.object(tw.trunk, "cleanup_running", return_value=False), \
+                mock.patch.object(tw.trunk, "clear", return_value=True) as clear:
+            self.assertTrue(controller.clear_now())
+            clear.assert_called_once()
+
+    def test_cleanup_running(self):
+        from unittest import mock
+        with mock.patch.object(trunk, "_run", return_value="/bin/sh /s/watch.sh Thu Dec\n"):
+            self.assertTrue(trunk.cleanup_running("darwin", "/s"))
+            self.assertFalse(trunk.cleanup_running("darwin", "/other"))
+
+    def test_start_time_in_one_language(self):
+        script = trunk.shell_script([], [], "/tmp/x", 1)
+        self.assertIn("nm_start=$(LC_ALL=C ps -o lstart=", script)
+        self.assertIn("$(LC_ALL=C ps -o lstart= -p 1 ", script)
 
 
 class Window(unittest.TestCase):

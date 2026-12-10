@@ -749,16 +749,20 @@ def linklocal_route_steps(rows, placed, platform, state_dir):
         return None
     if platform.startswith("linux"):
         return (Step("169.254 traffic out %s" % iface,
-                     "ip route replace 169.254.0.0/16 dev %s metric 0" % _q(iface),
+                     "if ip -4 -o addr show dev %(if)s | grep -q ' 169\\.254\\.'; then "
+                     "ip route replace 169.254.0.0/16 dev %(if)s metric 0; else echo '%(if)s "
+                     "has a DHCP address: 169.254 route left as it is'; fi" % {"if": _q(iface)},
                      optional=True),
                 Step("169.254 route back", "ip route del 169.254.0.0/16 dev %s metric 0 "
                      "2>/dev/null; true" % _q(iface), optional=True))
     saved = _q(os.path.join(state_dir, "ll_route"))
     return (Step("169.254 traffic out %s" % iface, (
+        "if ! ifconfig %(if)s | grep -q 'inet 169\\.254\\.'; then echo '%(if)s has a DHCP "
+        "address: 169.254 route left as it is'; else "
         "o=$(route -n get 169.254.1.1 2>/dev/null | awk '/interface:/{print $2}'); "
         "if [ \"$o\" = %(if)s ]; then echo \"169.254 already on $o\"; else "
         "echo \"$o\" > %(saved)s; route -n delete -net 169.254.0.0/16 >/dev/null 2>&1; "
-        "route -n add -net 169.254.0.0/16 -interface %(if)s; fi") % {
+        "route -n add -net 169.254.0.0/16 -interface %(if)s; fi; fi") % {
             "if": _q(iface), "saved": saved},
         optional=True),
         Step("169.254 route back", (
@@ -975,7 +979,8 @@ WATCH_LABEL = "network-mapper.trunk-cleanup"
 # them. A launchd job is started again when it ends, so it removes itself.
 _WATCH = ("#!/bin/sh\n# Network Mapper Trunk Mode: remove the VLAN addresses when the app "
           "ends.\n"
-          "while [ -n \"$1\" ] && [ \"$(ps -o lstart= -p %(pid)d 2>/dev/null)\" = \"$1\" ]; do "
+          "while [ -n \"$1\" ] && [ \"$(LC_ALL=C ps -o lstart= -p %(pid)d 2>/dev/null)\" = "
+          "\"$1\" ]; do "
           "sleep 2; done\n"
           "[ -f %(d)s/down.sh ] && sh %(d)s/down.sh >/dev/null 2>&1\n"
           "rm -f %(d)s/watch.pid\n"
@@ -1017,7 +1022,8 @@ def shell_script(up, down, state_dir, app_pid):
             _q(state_dir), _q(state_dir), MARK),
         "cat > %s/down.sh <<'NM_DOWN'\n%sNM_DOWN" % (_q(state_dir), down_text),
         body(up, True),
-        "nm_start=$(ps -o lstart= -p %d 2>/dev/null)" % app_pid,
+        # (in one language: the cleanup task compares it with what ps says there)
+        "nm_start=$(LC_ALL=C ps -o lstart= -p %d 2>/dev/null)" % app_pid,
         "cat > %s/watch.sh <<'NM_WATCH'\n%sNM_WATCH" % (_q(state_dir), _WATCH % {
             "pid": app_pid, "d": _q(state_dir), "label": WATCH_LABEL}),
         # macOS: a launchd job, so that it outlives however the app and this script end
@@ -1258,6 +1264,19 @@ def clear(platform=None, log=None, run=None):
     return True
 
 
+def cleanup_running(platform=None, state_dir=None):
+    """Whether the cleanup task of this session's change is waiting (it removes the addresses
+    when the app ends, with no password prompt)."""
+    platform = platform or sys.platform
+    if platform == "win32":
+        ps = ["powershell", "-NoProfile", "-NonInteractive", "-Command",
+              "(Get-CimInstance Win32_Process -Filter \"Name='powershell.exe'\" | Where-Object "
+              "{ $_.CommandLine -like '*down.ps1*-WaitPid*' } | Measure-Object).Count"]
+        return _run(ps, 20).strip() not in ("", "0")
+    path = os.path.join(state_dir or STATE_DIR[_family(platform)], "watch.sh")
+    return path in _run(["ps", "ax", "-o", "command"])
+
+
 def leftovers(platform=None, links=None, state_dir=None):
     """What an earlier session left on this computer: Windows keeps Hyper-V cards across a
     restart; on macOS and Linux, the cleanup script is still there when its cleanup task did
@@ -1303,6 +1322,7 @@ def status(rows, placed, links, arp=None, applied=True):
     out = []
     arp = arp or {}
     linklocal = []
+    manual = {r.get("ip") for r in rows if r.get("configure") in MANUAL_KINDS and r.get("ip")}
     for i, r in enumerate(rows):
         if not r.get("on") or r["configure"] == "off":
             out.append(("info", "Off"))
@@ -1333,7 +1353,8 @@ def status(rows, placed, links, arp=None, applied=True):
                 out.append(("ok", "Connected"))
             continue
         ll = [ip for ip in ips if ip.startswith("169.254.")]
-        other = [ip for ip in ips if not ip.startswith("169.254.")]
+        # (another row's manual address on the same interface is not this row's DHCP answer)
+        other = [ip for ip in ips if not ip.startswith("169.254.") and ip not in manual]
         if other:
             out.append(("ok", "Connected"))
         elif ll:
