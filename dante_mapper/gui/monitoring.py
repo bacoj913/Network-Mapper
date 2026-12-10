@@ -189,7 +189,8 @@ class NameTag(QWidget):
             p.drawText(QRectF(0, 0, self.width(), self.SHORT), Qt.AlignCenter, str(self.number))
             return
         metrics = p.fontMetrics()
-        text = metrics.elidedText(self.name, Qt.ElideRight, self.height() - 2)
+        # (cut in the middle: the end, often the side or number, stays: "FR…L")
+        text = metrics.elidedText(self.name, Qt.ElideMiddle, self.height() - 2)
         # (turned as the Flows page's names: read upwards, its end against the meter)
         p.translate(self.width() / 2.0, self.height() - 1)
         p.rotate(-90)
