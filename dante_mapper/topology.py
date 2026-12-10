@@ -622,7 +622,8 @@ def scan(interface_ip=None, switches=(), duration=4.0, unica_user="powersoft",
            # Every card of this computer, scanned or not: its own addresses are never
            # another device.
            "own": [i.to_dict() for i in netif.interfaces()],
-           "gateways": netif.default_gateways(), "secondary_interface": secondary}
+           "gateways": netif.default_gateways(), "secondary_interface": secondary,
+           "linklocal_route": netif.linklocal_route()}
     # Each card's own router and DHCP server (a show network's router, when the default route
     # goes out another card): routers too.
     served = netif.card_routers([i.name for i in ifaces if i.name != "default"])
@@ -1077,6 +1078,24 @@ def _routed_dante(raw, away, log, ask=None, workers=32):
 
 
 # --- Building the model ----------------------------------------------------------------
+
+def linklocal_route_issue(raw, devices, issues):
+    """169.254 traffic leaving through a card with no 169.254 address (macOS puts the route
+    on its first network service, often Wi-Fi) while other cards have one: devices on
+    169.254 do not answer."""
+    card = raw.get("linklocal_route")
+    own = raw.get("own") or []
+    linklocal = [i["name"] for i in own if str(i.get("ip") or "").startswith("169.254.")]
+    if not card or not linklocal or card in linklocal:
+        return
+    if not any(str(ip).startswith("169.254.") for d in devices for ip in d.get("ips") or []):
+        return
+    wifi = any(i["name"] == card and i.get("wifi") for i in own)
+    _issue(issues, "warning", "169.254 traffic leaves through %s%s, not %s: devices on 169.254 "
+           "do not answer. Put the wired network above Wi-Fi in the network service order, "
+           "or use Trunk Mode" % (card, " (Wi-Fi)" if wifi else "",
+                                  " or ".join(dict.fromkeys(linklocal))))
+
 
 def _issue(issues, severity, text, **refs):
     """Add an issue: severity ("error", "warning", "info"), text, and its subject (device=,
@@ -2555,6 +2574,7 @@ def build(raw):
         d = by_ip.get(ip)
         _issue(issues, "warning", "DirectOut %s: not read (%s)" % (
             d["name"] if d else ip, error), device=d["id"] if d else None)
+    linklocal_route_issue(raw, devices, issues)
     # Powersoft amplifiers' health: temperatures, fans, mains, protection (unica.py).
     for d in devices:
         for severity, text in unica.problems(d["name"], (d.get("unica") or {}).get("health")):

@@ -999,8 +999,8 @@ class SettingsDialog(QDialog):
         self._trunk_fill()
 
     def _trunk_edit(self):
-        """Edit Addresses…: the Trunk Addresses window. Done keeps the list here and, with
-        Trunk Mode on, applies it at once."""
+        """Edit Addresses…: the Trunk Addresses window. Apply and OK keep the list here and,
+        with Trunk Mode on, apply it at once."""
         from . import trunkwindow
         main = self._main()
         if not self.trunk_interfaces:
@@ -1020,6 +1020,7 @@ class SettingsDialog(QDialog):
             if main is not None and self.beta.isChecked() and self.trunk.isChecked():
                 main.trunk_apply(interfaces, rows)
         window.done.connect(done)
+        window.set_live(self.beta.isChecked() and self.trunk.isChecked())
         window.exec()
 
     def trunk_values(self):

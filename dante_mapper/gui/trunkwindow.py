@@ -11,22 +11,25 @@ import ipaddress
 import json
 import threading
 
-from PySide6.QtCore import QObject, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QIcon, QKeySequence, QPainter, QPixmap, QShortcut
+from PySide6.QtCore import QObject, QRect, QSize, Qt, QTimer, Signal
+from PySide6.QtGui import (QColor, QCursor, QIcon, QKeySequence, QPainter, QPixmap,
+                           QShortcut)
 from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QDialog, QFileDialog, QFrame,
                                QHBoxLayout, QHeaderView, QLabel, QLineEdit, QListWidget,
                                QListWidgetItem, QMenu, QMessageBox, QPushButton, QSpinBox,
-                               QStackedWidget, QStyledItemDelegate, QTableWidget,
-                               QTableWidgetItem, QVBoxLayout, QWidget)
+                               QStackedWidget, QStyle, QStyledItemDelegate,
+                               QStyleOptionViewItem, QTableWidget, QTableWidgetItem,
+                               QToolTip, QVBoxLayout, QWidget)
 
 from .. import company, trunk
 from . import tablefit, theme
 from .settingsdialog import _note
 
-(C_ON, C_IP, C_VLAN, C_NAME, C_TYPE, C_IF, C_VIF, C_CONF, C_MASK, C_ROUTER, C_STATUS, C_INFO,
- C_REMOVE) = range(13)
+(C_ON, C_IP, C_VLAN, C_NAME, C_TYPE, C_IF, C_VIF, C_CONF, C_MASK, C_ROUTER,
+ C_STATUS) = range(11)
 COLUMNS = ("On", "IP Address", "VLAN", "Name", "Type", "Physical Interface", "VLAN Interface",
-           "Configure IPv4", "Subnet Mask", "Router", "Status", "", "")
+           "Configure IPv4", "Subnet Mask", "Router", "Status")
+STATUS_BUTTONS = (("info", "ⓘ", "Details"), ("remove", "⊗", "Remove"))  # (at its right end)
 _COMBO_SPACE = []  # (measured once: combo_space)
 
 
@@ -194,6 +197,70 @@ class ComboDelegate(QStyledItemDelegate):
         editor.setGeometry(option.rect.adjusted(2, 2, -2, -2))
 
 
+class StatusDelegate(QStyledItemDelegate):
+    """The Status cell: its text, then ⓘ (Details) and ⊗ (Remove) at its right end."""
+
+    def __init__(self, window):
+        super().__init__(window.table)
+        self.window = window
+
+    @staticmethod
+    def button_width(metrics):
+        return max(metrics.horizontalAdvance(g) for _k, g, _t in STATUS_BUTTONS) + 10
+
+    def buttons(self, rect, metrics):
+        """[(key, glyph, tooltip, QRect)], right to left from the cell's right end."""
+        w = self.button_width(metrics)
+        out, right = [], rect.right() - 2
+        for key, glyph, tip in reversed(STATUS_BUTTONS):
+            out.insert(0, (key, glyph, tip, QRect(right - w + 1, rect.top(), w, rect.height())))
+            right -= w
+        return out
+
+    def hit(self, rect, metrics, x):
+        """The button at x in a cell drawn in `rect` ("info", "remove"), or None."""
+        for key, _g, _t, area in self.buttons(rect, metrics):
+            if area.left() <= x <= area.right():
+                return key
+        return None
+
+    def sizeHint(self, option, index):
+        size = super().sizeHint(option, index)
+        return QSize(size.width() + 2 * self.button_width(option.fontMetrics) + 4,
+                     size.height())
+
+    def paint(self, painter, option, index):
+        opt = QStyleOptionViewItem(option)
+        self.initStyleOption(opt, index)
+        text = opt.text
+        opt.text = ""
+        style = opt.widget.style() if opt.widget else None
+        if style is not None:
+            style.drawControl(QStyle.CE_ItemViewItem, opt, painter, opt.widget)
+        metrics = opt.fontMetrics
+        buttons = self.buttons(opt.rect, metrics)
+        room = opt.rect.adjusted(4, 0, -(opt.rect.right() - buttons[0][3].left() + 4), 0)
+        painter.save()
+        painter.setFont(opt.font)
+        fg = index.data(Qt.ForegroundRole)
+        painter.setPen(fg.color() if hasattr(fg, "color") else opt.palette.text().color())
+        painter.drawText(room, Qt.AlignLeft | Qt.AlignVCenter,
+                         metrics.elidedText(text, Qt.ElideRight, room.width()))
+        painter.setPen(self.window.colors["text"])
+        for _key, glyph, _tip, area in buttons:
+            painter.drawText(area, Qt.AlignCenter, glyph)
+        painter.restore()
+
+    def helpEvent(self, event, view, option, index):
+        """Over ⓘ or ⊗: what it does; elsewhere: the status in full."""
+        key = self.hit(option.rect, option.fontMetrics, event.pos().x())
+        tip = next((t for k, _g, t in STATUS_BUTTONS if k == key), None)
+        if tip is not None:
+            QToolTip.showText(event.globalPos(), tip, view)
+            return True
+        return super().helpEvent(event, view, option, index)
+
+
 class TypeDelegate(QStyledItemDelegate):
     """The Type cell: a button with a menu grouped like QLab's (Audio, Lighting …)."""
 
@@ -213,7 +280,7 @@ class TypeDelegate(QStyledItemDelegate):
 
     def createEditor(self, parent, option, index):
         button = QPushButton(parent)
-        button.setAutoDefault(False)  # (Return presses Done, not the focused cell's button)
+        button.setAutoDefault(False)  # (Return presses OK, not the focused cell's button)
         button.setObjectName("trunkType")
         button.setStyleSheet("text-align: left; padding: 2px 8px;")
         menu = QMenu(button)
@@ -503,8 +570,8 @@ def _vlan_number(text):
 # --- The Trunk Addresses window ---------------------------------------------------------------
 
 class AddressesWindow(QDialog):
-    """The address list, as a table like QLab's Network Outputs. Done checks the list (errors
-    stop it, warnings are confirmed) and emits `done(interfaces, rows)`."""
+    """The address list, as a table like QLab's Network Outputs. Apply and OK check the list
+    (errors stop it, warnings are confirmed) and emit `done(interfaces, rows)`."""
 
     done = Signal(object, object)
 
@@ -559,13 +626,14 @@ class AddressesWindow(QDialog):
         self.table.setItemDelegateForColumn(C_IF, ComboDelegate(self, self._if_choices))
         self.table.setItemDelegateForColumn(C_CONF, ComboDelegate(
             self, lambda _r: [(t, k, None) for k, t in trunk.CONFIGURE]))
+        self.status_delegate = StatusDelegate(self)
+        self.table.setItemDelegateForColumn(C_STATUS, self.status_delegate)
         self.table.itemChanged.connect(self._item_changed)
         self.table.cellClicked.connect(self._clicked)
         self.table.cellDoubleClicked.connect(self._double_clicked)
         for c, tip in ((C_IP, "Type 192.0.2.250/24 to set the mask too"),
                        (C_MASK, "255.255.255.0, /24 or 24"),
-                       (C_ROUTER, "Kept for this VLAN; never the default route"),
-                       (C_INFO, "Details"), (C_REMOVE, "Remove")):
+                       (C_ROUTER, "Kept for this VLAN; never the default route")):
             self.table.model().setHeaderData(c, Qt.Horizontal, tip, Qt.ToolTipRole)
         self.table.setWordWrap(False)  # (text that does not fit is elided, as in other tables)
         tablefit.fit(self.table, floors=self._floor)
@@ -579,11 +647,14 @@ class AddressesWindow(QDialog):
         self.summary = _note("Gray values come from DHCP or the scan. Status in red is a "
                              "problem.")
         bottom.addWidget(self.summary, 1)
-        cancel, ok = QPushButton("Cancel"), QPushButton("Done")
+        cancel, self.apply_button, ok = (QPushButton("Cancel"), QPushButton("Apply"),
+                                         QPushButton("OK"))
         ok.setDefault(True)
         cancel.clicked.connect(self.reject)
+        self.apply_button.clicked.connect(lambda: self.finish(close=False))
         ok.clicked.connect(self.finish)
         bottom.addWidget(cancel)
+        bottom.addWidget(self.apply_button)
         bottom.addWidget(ok)
         outer.addLayout(bottom)
         only_default(self, ok)
@@ -606,8 +677,7 @@ class AddressesWindow(QDialog):
 
     # The least width that keeps each drop-down readable: its usual text and its arrow.
     FLOOR_TEXT = {C_VLAN: "000000", C_TYPE: "Dante Sec", C_IF: "en00", C_CONF: "Using DHCP",
-                  C_IP: "000.000.000.000", C_STATUS: "Not applied", C_INFO: "ⓘ",
-                  C_REMOVE: "⊗"}
+                  C_IP: "000.000.000.000", C_STATUS: "Not applied ⓘ ⊗"}
 
     def _floor(self, column):
         text = self.FLOOR_TEXT.get(column)
@@ -741,10 +811,6 @@ class AddressesWindow(QDialog):
                    gray=not manual)
         self._item(i, C_ROUTER, r.get("router") or "", editable=r["configure"] != "off",
                    gray=not manual)
-        self._item(i, C_INFO, "ⓘ").setToolTip("Details")
-        remove = self._item(i, C_REMOVE, "⊗")
-        remove.setToolTip("Remove")
-        remove.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
         for c in (C_VLAN, C_TYPE, C_IF, C_CONF):
             self.table.openPersistentEditor(self.table.item(i, c))
         if self.table.item(i, C_STATUS) is None:
@@ -821,13 +887,28 @@ class AddressesWindow(QDialog):
             self.filling = False
         self._check()
 
-    def _clicked(self, i, c):
-        if c == C_INFO:
+    def _clicked(self, i, c, x=None):
+        """A click on ⓘ (Details) or ⊗ (Remove) in the Status cell; `x` in the cell's
+        coordinates (the pointer's when not given)."""
+        if c != C_STATUS:
+            return
+        rect = self.table.visualRect(self.table.model().index(i, c))
+        if x is None:
+            x = self.table.viewport().mapFromGlobal(QCursor.pos()).x()
+        else:
+            x += rect.left()
+        key = self.status_delegate.hit(rect, self.table.fontMetrics(), x)
+        if key == "info":
             self.details(i)
-        elif c == C_REMOVE:
+        elif key == "remove":
             self.remove(i)
 
     def _double_clicked(self, i, c):
+        if c == C_STATUS:
+            rect = self.table.visualRect(self.table.model().index(i, c))
+            x = self.table.viewport().mapFromGlobal(QCursor.pos()).x()
+            if self.status_delegate.hit(rect, self.table.fontMetrics(), x):
+                return  # (ⓘ and ⊗ act on one click)
         if c not in (C_NAME, C_IP, C_MASK, C_ROUTER, C_ON):
             self.details(i)
 
@@ -924,9 +1005,17 @@ class AddressesWindow(QDialog):
         self.summary.setStyleSheet("color: %s;" % self.colors["warning"].name()
                                    if general else "")
 
-    def finish(self):
-        """Done: stop on errors, confirm warnings, fill "Automatically from scan" rows, then
-        hand the list back."""
+    def set_live(self, live):
+        """Whether Apply and OK change this computer now (Trunk Mode on), or only keep the
+        list (Trunk Mode off)."""
+        self.apply_button.setToolTip("Add these addresses now; the window stays open" if live
+                                     else "Trunk Mode is off: the list is kept, and applied "
+                                     "when Use trunk mode is on")
+
+    def finish(self, close=True):
+        """OK and Apply: stop on errors, confirm warnings, fill "Automatically from scan"
+        rows, then hand the list back (it is applied when Trunk Mode is on). Apply keeps the
+        window open, so Status shows the result."""
         self.table.setFocus()  # (a cell being typed in: its text is kept)
         rows = list(self.rows)
         for r in rows:
@@ -958,7 +1047,10 @@ class AddressesWindow(QDialog):
             return
         self.rows = rows
         self.done.emit([dict(p) for p in self.interfaces], [dict(r) for r in rows])
-        self.accept()
+        if close:
+            self.accept()
+        else:
+            self.fill()
 
     # Import / Export -------------------------------------------------------------------------
 

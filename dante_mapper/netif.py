@@ -599,6 +599,24 @@ def card_routers(cards):
     return {k: list(dict.fromkeys(v)) for k, v in found.items()}
 
 
+def parse_route_get(text):
+    """The interface in `route -n get` (macOS) or `ip route get` (Linux) output, or None."""
+    m = re.search(r"^\s*interface:\s*(\S+)", text or "", re.M) or \
+        re.search(r"\bdev\s+(\S+)", text or "")
+    return m.group(1) if m else None
+
+
+def linklocal_route():
+    """The card that 169.254 traffic leaves through by the routing table, or None (Windows,
+    or not known). A computer sends all of it out of one card; macOS puts it on its first
+    network service, often Wi-Fi."""
+    if sys.platform == "darwin":
+        return parse_route_get(run_command(["route", "-n", "get", "169.254.1.1"]))
+    if sys.platform.startswith("linux"):
+        return parse_route_get(run_command(["ip", "route", "get", "169.254.1.1"]))
+    return None
+
+
 def default_gateways():
     """This computer's default gateways (its routers), IPv4."""
     if sys.platform.startswith("linux"):

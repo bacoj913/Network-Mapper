@@ -194,6 +194,8 @@ def check(rows, interfaces, known=None, cards=None, platform=None):
     def add(severity, index, text):
         out.append((severity, index, text))
     names = [p.get("name") for p in interfaces or []]
+    # (the list's own addresses, on this computer once applied, are not another card)
+    own = {(r.get("ip") or "").split("/")[0].strip() for r in rows if r.get("ip")}
     for name in sorted({n for n in names if names.count(n) > 1}):
         add("error", None, "%s is in the interface list twice" % name)
     active = [(i, r) for i, r in enumerate(rows) if r.get("on") and r["configure"] != "off"]
@@ -266,7 +268,8 @@ def check(rows, interfaces, known=None, cards=None, platform=None):
                 theirs = card.network
             except ValueError:
                 continue
-            if card.name not in names and not ip.is_link_local and net.overlaps(theirs):
+            if card.name not in names and card.ip not in own and not ip.is_link_local and \
+                    net.overlaps(theirs):
                 add("warning", i, "%s: %s is also on %s (%s). Traffic can leave the wrong "
                                   "interface" % (label, net, card.name, theirs))
     linklocal_vlans.discard(None)
@@ -714,8 +717,56 @@ def plan(rows, interfaces, platform=None, links=None, state_dir=None):
             if r.get("dns") or r.get("search"):
                 up.append(_dns_step(platform, iface, r))
                 down.append(_dns_remove(platform, iface))
+    route = linklocal_route_steps(rows, placed, platform, state_dir)
+    if route:
+        up.append(route[0])
+        down.append(route[1])  # (runs first: down is reversed)
     down.reverse()
     return up, down, placed, notes
+
+
+def dante_linklocal_row(rows):
+    """The index of the row whose VLAN interface should carry 169.254 traffic: the first row
+    that is on, of type Dante Primary, with a self-assigned address (DHCP, or a manual
+    169.254 address). None when there is none."""
+    for i, r in enumerate(rows):
+        if not r.get("on") or r.get("type") != "Dante Primary":
+            continue
+        ip = _ip((r.get("ip") or "").split("/")[0])
+        if r["configure"] == "dhcp" or ip is not None and ip.is_link_local:
+            return i
+    return None
+
+
+def linklocal_route_steps(rows, placed, platform, state_dir):
+    """(up Step, down Step) that send 169.254 traffic out the Dante Primary row's VLAN
+    interface, and put the route back where it was afterward. A computer reaches 169.254
+    devices on one interface only, and macOS puts that route on its first network service
+    (often Wi-Fi). None when no row needs it."""
+    i = dante_linklocal_row(rows)
+    iface = placed.get(i) if i is not None else None
+    if not iface:
+        return None
+    if platform.startswith("linux"):
+        return (Step("169.254 traffic out %s" % iface,
+                     "ip route replace 169.254.0.0/16 dev %s metric 0" % _q(iface),
+                     optional=True),
+                Step("169.254 route back", "ip route del 169.254.0.0/16 dev %s metric 0 "
+                     "2>/dev/null; true" % _q(iface), optional=True))
+    saved = _q(os.path.join(state_dir, "ll_route"))
+    return (Step("169.254 traffic out %s" % iface, (
+        "o=$(route -n get 169.254.1.1 2>/dev/null | awk '/interface:/{print $2}'); "
+        "if [ \"$o\" = %(if)s ]; then echo \"169.254 already on $o\"; else "
+        "echo \"$o\" > %(saved)s; route -n delete -net 169.254.0.0/16 >/dev/null 2>&1; "
+        "route -n add -net 169.254.0.0/16 -interface %(if)s; fi") % {
+            "if": _q(iface), "saved": saved},
+        optional=True),
+        Step("169.254 route back", (
+            "if [ -f %(saved)s ]; then o=$(cat %(saved)s); rm -f %(saved)s; "
+            "route -n delete -net 169.254.0.0/16 >/dev/null 2>&1; "
+            "[ -n \"$o\" ] && route -n add -net 169.254.0.0/16 -interface \"$o\" "
+            ">/dev/null 2>&1; "
+            "fi; true") % {"saved": saved}, optional=True))
 
 
 _LINUX_DHCP = (

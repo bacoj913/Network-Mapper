@@ -109,6 +109,12 @@ class Checks(unittest.TestCase):
         self.assertIn("also on en0", warnings)
         self.assertFalse([t for s, _i, t in found if s == "error"])
 
+    def test_own_address_is_not_another_card(self):
+        """Once applied, a row's address is on its VLAN interface: not an overlap."""
+        rows = [row(vlan=20, configure="manual", ip="203.0.113.9", mask="255.255.255.0")]
+        card = netif.Interface("vlan0", "203.0.113.9", "255.255.255.0")
+        self.assertEqual(self.problems(rows, cards=[card]), [])
+
     def test_interface_problems(self):
         found = self.problems([row(vlan=10, interface="en9")],
                               interfaces=IFACES + [{"name": "en7"}])
@@ -225,6 +231,41 @@ class Plans(unittest.TestCase):
                     calls = f.read()
             self.assertIn(expect, out)
             self.assertEqual("alias" in calls, not answer)
+
+    def test_mac_linklocal_route(self):
+        """The Dante Primary row's VLAN interface gets the 169.254 route (macOS had it on
+        Wi-Fi); removing puts it back on the interface it was on."""
+        import shutil
+        if not shutil.which("sh") or not shutil.which("awk"):
+            self.skipTest("no sh")
+        rows = [row(vlan=1301, configure="dhcp", type="Dante Primary"),
+                row(vlan=20, configure="dhcp", type="Management")]
+        with tempfile.TemporaryDirectory() as folder:
+            up, down, placed, _n = trunk.plan(rows, IFACES, "darwin", {}, folder)
+            route_up = next(s for s in up if s.text.startswith("169.254 traffic"))
+            self.assertEqual(route_up.text, "169.254 traffic out vlan1301")
+            self.assertTrue(down[0].text.startswith("169.254 route back"))
+            log = os.path.join(folder, "calls")
+            with open(os.path.join(folder, "route"), "w") as f:
+                f.write('#!/bin/sh\necho "route $*" >> %s\n'
+                        '[ "$2" = get ] && echo "  interface: en0"; true\n' % log)
+            os.chmod(os.path.join(folder, "route"), 0o755)
+            env = dict(os.environ, PATH=folder + os.pathsep + os.environ["PATH"])
+            for step in (route_up, down[0]):
+                subprocess.run(["sh", "-c", step.cmd], env=env, timeout=10)
+            with open(log) as f:
+                calls = f.read().splitlines()
+        self.assertEqual(calls, [
+            "route -n get 169.254.1.1",
+            "route -n delete -net 169.254.0.0/16",
+            "route -n add -net 169.254.0.0/16 -interface vlan1301",
+            "route -n delete -net 169.254.0.0/16",
+            "route -n add -net 169.254.0.0/16 -interface en0"])
+        # No Dante Primary row on a self-assigned address: the route is left alone.
+        up, _d, _p, _n = trunk.plan([row(vlan=20, configure="manual", ip="192.0.2.9",
+                                         mask="255.255.255.0", type="Dante Primary")],
+                                    IFACES, "darwin", {}, "/state")
+        self.assertFalse([s for s in up if s.text.startswith("169.254")])
 
     def test_linux(self):
         links = trunk.parse_ip_addr(LINUX_IP)
@@ -414,6 +455,35 @@ class Status(unittest.TestCase):
             trunk.import_text('{"format": "other"}')
 
 
+class LinkLocalRoute(unittest.TestCase):
+    """The scan warns when 169.254 traffic leaves through a card with no 169.254 address."""
+
+    def test_parse(self):
+        mac = "   route to: 169.254.1.1\ndestination: 169.254.0.0\n  interface: en0\n"
+        self.assertEqual(netif.parse_route_get(mac), "en0")
+        linux = "169.254.1.1 dev eth0.1301 src 169.254.9.9 uid 1000\n    cache\n"
+        self.assertEqual(netif.parse_route_get(linux), "eth0.1301")
+        self.assertIsNone(netif.parse_route_get(""))
+
+    def test_issue(self):
+        from dante_mapper import topology
+        own = [{"name": "en0", "ip": "198.51.100.20", "wifi": True},
+               {"name": "vlan0", "ip": "169.254.9.9", "wifi": False}]
+        devices = [{"id": "d1", "ips": ["169.254.65.10"]}]
+        issues = []
+        topology.linklocal_route_issue({"linklocal_route": "en0", "own": own}, devices, issues)
+        self.assertEqual(len(issues), 1)
+        self.assertIn("169.254 traffic leaves through en0 (Wi-Fi), not vlan0", issues[0]["text"])
+        for raw, devs in (({"linklocal_route": "vlan0", "own": own}, devices),
+                          ({"linklocal_route": "en0", "own": own[:1]}, devices),
+                          ({"linklocal_route": "en0", "own": own},
+                           [{"id": "d2", "ips": ["192.0.2.5"]}]),
+                          ({"linklocal_route": None, "own": own}, devices)):
+            issues = []
+            topology.linklocal_route_issue(raw, devs, issues)
+            self.assertEqual(issues, [], raw)
+
+
 class Window(unittest.TestCase):
 
     @classmethod
@@ -479,6 +549,35 @@ class Window(unittest.TestCase):
         window.finish()
         self.assertEqual([r["vlan"] for r in got[0]], [20, 30, 40])  # (added rows are kept)
         self.assertFalse([k for r in got[0] for k in r if k.startswith("_")])
+        window.deleteLater()
+
+    def test_status_buttons_and_apply(self):
+        """ⓘ and ⊗ sit at the Status cell's right end; Apply keeps the window open, OK
+        closes it."""
+        from unittest import mock
+        from dante_mapper.gui import trunkwindow as tw
+        rows = [row(vlan=v, configure="dhcp") for v in (1301, 1302)]
+        window = tw.AddressesWindow(None, IFACES, rows, None, None, {}, [])
+        window.show()
+        self.app.processEvents()
+        self.assertEqual(window.table.columnCount(), len(tw.COLUMNS))
+        self.assertEqual(tw.COLUMNS[-1], "Status")
+        width = window.table.visualRect(window.table.model().index(0, tw.C_STATUS)).width()
+        button = tw.StatusDelegate.button_width(window.table.fontMetrics())
+        with mock.patch.object(window, "details") as details:
+            window._clicked(0, tw.C_STATUS, x=width - button - button // 2)
+            details.assert_called_once_with(0)
+        window._clicked(0, tw.C_STATUS, x=2)  # (the text: nothing)
+        self.assertEqual(len(window.rows), 2)
+        window._clicked(0, tw.C_STATUS, x=width - button // 2)
+        self.assertEqual([r["vlan"] for r in window.rows], [1302])
+        got = []
+        window.done.connect(lambda i, r: got.append(r))
+        window.apply_button.click()
+        self.assertEqual(len(got), 1)
+        self.assertTrue(window.isVisible())
+        window.finish()
+        self.assertFalse(window.isVisible())
         window.deleteLater()
 
     def test_columns_fit_a_narrow_window(self):
