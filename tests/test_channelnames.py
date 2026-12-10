@@ -43,6 +43,19 @@ class ChannelNamesTest(unittest.TestCase):
         shown = C.apply(self.d, reading, self.settings)
         self.assertEqual([o["name"] for o in shown["outputs"]], ["LF A", ""])
         self.assertEqual(shown["input_names"], ["IN 1", "IN 2", "", ""])
+        self.assertEqual(shown["inputs_shown"], [1, 2])  # (no subscriptions read: named ones)
+
+    def test_shown_inputs(self):
+        from dante_mapper.gui import channelnames as C
+        self.d["rx_channels"] = [{"number": 1, "name": "IN 1", "tx_channel": "L"},
+                                 {"number": 2, "name": "IN 2", "tx_channel": None},
+                                 {"number": 3, "name": "", "tx_channel": "R"}]
+        self.assertEqual(C.used_inputs(self.d), {1, 3})
+        self.assertEqual(C.shown_inputs(self.d, self.settings), {1})  # (2 unused, 3 unnamed)
+        C.rename(self.d, "in", 3, "SUB FEED", self.settings)
+        self.assertEqual(C.shown_inputs(self.d, self.settings), {1, 3})
+        self.d["rx_channels"] = []
+        self.assertIsNone(C.used_inputs(self.d))
 
 
 if __name__ == "__main__":

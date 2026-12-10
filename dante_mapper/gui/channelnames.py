@@ -61,6 +61,23 @@ def dante_inputs(d):
             if isinstance(ch.get("number"), int) and ch.get("name")}
 
 
+def used_inputs(d):
+    """The inputs in use: those whose Dante receive channel is subscribed ({n}), or None
+    when Dante has not read the amplifier's subscriptions."""
+    channels = [ch for ch in d.get("rx_channels") or [] if isinstance(ch.get("number"), int)]
+    if not any("tx_channel" in ch for ch in channels):  # (subscriptions not read)
+        return None
+    return {ch["number"] for ch in channels if ch.get("tx_channel")}
+
+
+def shown_inputs(d, settings=None):
+    """The inputs whose source and priority are shown: named, and in use (used_inputs; all
+    the named ones when Dante has not read the amplifier)."""
+    named = {n for n, name in names(d, settings)["in"].items() if name}
+    used = used_inputs(d)
+    return named if used is None else named & used
+
+
 def names(d, settings=None):
     """{"in": {n: name}, "out": {n: name}}: edited first, else the amplifier's own."""
     mine = edited(d, settings)
@@ -69,15 +86,17 @@ def names(d, settings=None):
 
 
 def apply(d, reading, settings=None):
-    """A Controls page's reading with the names to show: each output's "name", and
-    "input_names" (a list, input 1 first)."""
+    """A Controls page's reading with the names to show: each output's "name",
+    "input_names" (a list, input 1 first) and "inputs_shown" (the inputs whose priority is
+    shown: shown_inputs)."""
     shown = names(d, settings)
     outputs = [dict(o, name=shown["out"].get(o.get("index"), o.get("name") or ""))
                for o in reading.get("outputs") or [] if isinstance(o, dict)]
     count = max([len((reading.get("meters") or {}).get("inputs") or [])] +
                 list(shown["in"]))
     return dict(reading, outputs=outputs,
-                input_names=[shown["in"].get(n, "") for n in range(1, count + 1)])
+                input_names=[shown["in"].get(n, "") for n in range(1, count + 1)],
+                inputs_shown=sorted(shown_inputs(d, settings)))
 
 
 def rename(d, kind, number, name, settings=None):

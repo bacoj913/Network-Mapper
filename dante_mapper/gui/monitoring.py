@@ -462,9 +462,11 @@ class AmpTile(Tile):
             health = kept.get("health") or {}
             problems = unica.problems(name, health) if health else []
             backup = {}
+            # An input on a lower priority than its first source: named inputs in use only.
+            used = channelnames.shown_inputs(d)
             for src in unica.input_sources({"inputs": kept.get("inputs"),
                                             "meters": kept_meters}):
-                if src["backup"]:  # (an input on a lower priority than its first source)
+                if src["backup"] and src["index"] in used:
                     where = "on priority %d" % src["rank"] if src["rank"] else "on a backup"
                     backup[src["index"]] = where + (": " + src["source"] if src["source"]
                                                     else "")
