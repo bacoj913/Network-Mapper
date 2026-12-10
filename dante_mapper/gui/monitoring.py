@@ -27,12 +27,11 @@ import time
 
 from PySide6.QtCore import QEvent, QObject, QPointF, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import (QBrush, QColor, QFont, QFontMetrics, QLinearGradient, QPainter,
-                           QPainterPath, QPen, QPixmap, QPolygonF, QStandardItem,
+                           QPainterPath, QPen, QPixmap, QPolygonF, QRegion, QStandardItem,
                            QStandardItemModel)
 from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QFrame, QGraphicsItem,
-                               QGraphicsScene,
-                               QGraphicsView, QGridLayout, QHBoxLayout, QLabel, QPushButton,
-                               QSizePolicy,
+                               QGraphicsProxyWidget, QGraphicsScene, QGraphicsView,
+                               QGridLayout, QHBoxLayout, QLabel, QPushButton, QSizePolicy,
                                QSpacerItem, QStackedWidget, QTableView, QToolButton,
                                QVBoxLayout, QWidget)
 
@@ -71,7 +70,7 @@ NOTE_SECONDS = 8  # the "Click a device" note, after the page is first shown
 NOTE_STYLE = ("QLabel#floatNote { color: %(muted)s; background: %(panel)s;"
               " border: none; border-top: 1px solid %(border)s; padding: 4px 8px; }")
 STATUS_MAX = 90  # characters of a table cell before it is cut short (the rest in its tooltip)
-FRAME_MS = 40  # live readings are drawn at most this often (25 frames a second)
+FRAME_MS = 33  # live readings are drawn at most this often (30 frames a second)
 SETTLE_MS = 300  # a tile resized by a reading: the page fitted again this long after
 WIDEST = 3.0  # an amplifier tile widened to fill the page: up to this many times TILE_W
 
@@ -385,15 +384,22 @@ class Tile(QWidget):
         if event.button() == Qt.LeftButton:
             self.clicked.emit(self.device["id"])
 
-    def paintEvent(self, _):
+    def paintEvent(self, event):
         c = _colors()
         p = QPainter(self)
+        flash = NewDevices.shared().has(self.device["id"])  # just found: the tile flashes
+        if self.rect().adjusted(6, self.head_height() + 1, -6, -6).contains(event.rect()):
+            # (only inside the body, behind a meter that moved: its fill, not the title bar)
+            p.fillRect(event.rect(), c["node_body"])
+            if flash:
+                p.fillRect(event.rect(), NewDevices.tint(c["info"]))
+            return
         p.setRenderHint(QPainter.Antialiasing)
         r = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
         path = QPainterPath()
         path.addRoundedRect(r, 6, 6)
         p.fillPath(path, c["node_body"])
-        if NewDevices.shared().has(self.device["id"]):  # just found: the tile flashes
+        if flash:
             p.fillPath(path, NewDevices.tint(c["info"]))
         head_rect = QRectF(r.x(), r.y(), r.width(), self.head_height())
         head = QPainterPath()
@@ -880,6 +886,24 @@ class ReceiverTile(Tile):
                         bool(channels))
 
 
+class PageProxy(QGraphicsProxyWidget):
+    """The page in the view: only the parts that changed are drawn again. (Qt draws the one
+    rectangle around every change: most of the page when meters on all sides move.)"""
+
+    def paint(self, painter, option, widget=None):
+        page = self.widget()
+        if page is None or not painter.hasClipping():
+            super().paint(painter, option, widget)
+            return
+        # (each part a pixel larger: the page is scaled, a part may come back a pixel short)
+        region = QRegion()
+        for rect in painter.clipRegion():
+            region |= rect.adjusted(-1, -1, 1, 1)
+        region &= page.rect()
+        if not region.isEmpty():
+            page.render(painter, region.boundingRect().topLeft(), region)
+
+
 class FitView(QGraphicsView):
     """A page scaled to fill the window, as the map is zoomed to fit: larger in a large
     window (up to MAX_SCALE), smaller in a small one (down to MIN_SCALE, then scrolled).
@@ -900,7 +924,9 @@ class FitView(QGraphicsView):
         self.setAlignment(Qt.AlignHCenter | Qt.AlignTop)
         self.setScene(QGraphicsScene(self))
         self.widget = widget
-        self.proxy = self.scene().addWidget(widget)
+        self.proxy = PageProxy()
+        self.proxy.setWidget(widget)
+        self.scene().addItem(self.proxy)
         # (only the part that changed is drawn again, not the whole page: a meter moving
         # redraws that meter)
         self.proxy.setFlag(QGraphicsItem.ItemUsesExtendedStyleOption)
