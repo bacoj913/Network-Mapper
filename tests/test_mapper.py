@@ -1092,6 +1092,19 @@ class TopologyTest(unittest.TestCase):
         console = {d["name"]: d for d in model["devices"]}["FOH-CONSOLE"]
         self.assertEqual([a["if"] for a in console["attachments"]], [1, 1])
 
+    def test_second_interface_on_same_port(self):
+        """A MAC with no address on an audio device's switch port, from the same maker, is that
+        device's other interface (a console's control port), not a device of its own."""
+        raw = demo.raw()
+        stage = next(s for s in raw["switches"] if s["name"] == "SW-STAGE-B")
+        stage["fdb"]["00:1d:c1:99:00:01"] = 3  # (same maker as the amp on port 3)
+        stage["fdb"]["02:00:00:00:00:01"] = 4  # (another maker: its own device)
+        model = topology.build(raw)
+        owner = [d for d in model["devices"] if "00:1d:c1:99:00:01" in d["macs"]]
+        self.assertEqual(len(owner), 1)
+        self.assertIn("00:1d:c1:31:01:01", owner[0]["macs"])
+        self.assertTrue(any(d["macs"] == ["02:00:00:00:00:01"] for d in model["devices"]))
+
 
 class RolesTest(unittest.TestCase):
     """What other devices are (router, switch, printer...) and the network gear they need."""

@@ -2025,6 +2025,11 @@ def build(raw):
             known_macs.add(mac)
             heard = lldp_of.get(mac) or {}
             ip = ip_of_mac.get(mac) or next(iter(heard.get("addresses") or []), None)
+            owner = None if heard or ip else _port_sibling(sw, port, mac, by_mac)
+            if owner is not None:  # (another interface of the unit on that port)
+                owner["macs"].append(mac)
+                by_mac[mac] = owner
+                continue
             label = hosts.vendor(mac)
             device = _blank("mac-" + mac.replace(":", ""),
                             (heard.get("sys_name") or "").strip() or dns.get(ip) or
@@ -2613,6 +2618,21 @@ def _vlan_by_subnet(devices, switches):
                 nums = [(p.get("name") or str(i)).replace("Port ", "") for i, p in sorted(up)]
                 a["port"] = "Port %s or %s" % (", ".join(nums[:-1]), nums[-1])
                 a["port_candidates"] = [i for i, _ in sorted(up)]
+
+
+def _port_sibling(sw, port, mac, by_mac):
+    """The audio device that `mac` (no address, no name) is another interface of: the one
+    device on the same switch port with a MAC from the same maker (the first three bytes): a
+    Yamaha console's or an NTP AXCore's control port next to its Dante port. None when there is
+    none or more than one."""
+    owners = {}
+    for other, there in sw["_raw"]["fdb"].items():
+        if there != port or other == mac or other[:8] != mac[:8]:
+            continue
+        device = by_mac.get(other)
+        if device is not None and device["kind"] not in ("other", "self", "group", "network"):
+            owners[device["id"]] = device
+    return next(iter(owners.values())) if len(owners) == 1 else None
 
 
 def _nearest_mac_owner(mac, devices):
