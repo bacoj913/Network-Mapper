@@ -322,8 +322,8 @@ class VoltsScaleTest(unittest.TestCase):
         self.assertAlmostEqual(meter.level, P.volts_db(90.0))
         self.assertAlmostEqual(meter.heat, 0.0)  # (at clip: its color is red)
         page._unit(0)  # back to dB: outputs in dBu, from the same voltage
-        self.assertEqual([t for _, t in scale.marks], ["+40", "+30", "+20", "+10", "-12"])
-        self.assertAlmostEqual(dict((t, db) for db, t in scale.marks)["+10"],
+        self.assertEqual([m[1] for m in scale.marks], ["+40", "+30", "+20", "+10", "0", "-12"])
+        self.assertAlmostEqual(dict((m[1], m[0]) for m in scale.marks)["+10"],
                                P.volts_db(0.7746 * 10 ** 0.5))
         self.assertAlmostEqual(meter.level, P.volts_db(90.0))
         page.deleteLater()
