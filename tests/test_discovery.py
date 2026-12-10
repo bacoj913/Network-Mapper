@@ -542,7 +542,7 @@ class HelperTest(unittest.TestCase):
         """The helper answers, scans the demo, and counts it as the first map."""
         self.assertTrue(self.helper.alive())
         status = self.scanned()
-        self.assertEqual(len(status["model"]["devices"]), 35)
+        self.assertEqual(len(status["model"]["devices"]), 36)  # (with the RMP-D8)
         self.assertEqual(status["generation"], 1)
 
     def test_settings_reach_the_scanner(self):
