@@ -11,10 +11,16 @@ Values come from a reading: {"meters": unica.parse_meters, "outputs": [{"index",
 from .. import units
 import math
 
-from PySide6.QtWidgets import QHBoxLayout, QWidget
+from PySide6.QtCore import QEvent, QRectF, QSize, Qt, Signal
+from PySide6.QtGui import QFont, QPainter
+from PySide6.QtWidgets import (QHBoxLayout, QInputDialog, QLabel, QToolTip, QVBoxLayout,
+                               QWidget)
 
 from .. import unica
+from . import theme
+from .glensoundview import Panel
 from .lacousticsview import LAcousticsPage
+from .settingsdialog import _heading
 from .widgets import Segmented
 
 
@@ -35,6 +41,139 @@ def volts_text(volts):
     """A voltage for a scale mark or readout: 0.05, 2.2, 35."""
     return "%.2f" % volts if volts < 1 else "%.1f" % volts if volts < 10 else \
         "%d" % round(volts)
+
+
+class MatrixGrid(QWidget):
+    """The input matrix: a row for each output, a column for each input; a crosspoint on
+    shows its gain (dB), off a dot, muted "M". Click: on (0 dB) / muted / on again;
+    double-click: its gain. Each change: changed(label, value), as the strips'."""
+
+    changed = Signal(str, str)
+    CELL_W, CELL_H, LABEL_W, HEAD_H = 34, 22, 96, 20
+
+    def __init__(self):
+        super().__init__()
+        self.matrix = None
+        self.outs, self.ins = [], []  # (names, output 1 / input 1 first)
+        self.setMouseTracking(True)
+
+    def set_matrix(self, matrix, out_names, in_names):
+        if (matrix, out_names, in_names) != (self.matrix, self.outs, self.ins):
+            self.matrix, self.outs, self.ins = matrix, list(out_names), list(in_names)
+            self.updateGeometry()
+            self.update()
+
+    def _size(self):
+        rows = len((self.matrix or {}).get("gains") or [])
+        cols = len(((self.matrix or {}).get("gains") or [[]])[0])
+        return rows, cols
+
+    def sizeHint(self):
+        rows, cols = self._size()
+        return QSize(self.LABEL_W + cols * self.CELL_W + 1, self.HEAD_H + rows * self.CELL_H + 1)
+
+    minimumSizeHint = sizeHint
+
+    def _cell(self, pos):
+        """(output, input) from 0 under `pos`, or None."""
+        rows, cols = self._size()
+        x, y = pos.x() - self.LABEL_W, pos.y() - self.HEAD_H
+        if x < 0 or y < 0:
+            return None
+        n, k = int(y // self.CELL_H), int(x // self.CELL_W)
+        return (n, k) if n < rows and k < cols else None
+
+    def _text(self, n, k):
+        m = self.matrix
+        gain, muted = m["gains"][n][k], m["mutes"][n][k]
+        if gain is None:
+            return "Off"
+        return "%g dB%s" % (round(gain, 1), ", muted" if muted else "")
+
+    def event(self, event):
+        if event.type() == QEvent.ToolTip:
+            cell = self._cell(event.position().toPoint() if hasattr(event, "position")
+                              else event.pos())
+            if cell is not None:
+                n, k = cell
+                name_in = self.ins[k] if k < len(self.ins) and self.ins[k] else ""
+                name_out = self.outs[n] if n < len(self.outs) and self.outs[n] else ""
+                QToolTip.showText(event.globalPos(), "In %d%s → Out %d%s: %s" % (
+                    k + 1, " (%s)" % name_in if name_in else "", n + 1,
+                    " (%s)" % name_out if name_out else "", self._text(n, k)), self)
+            else:
+                QToolTip.hideText()
+            return True
+        return super().event(event)
+
+    def mousePressEvent(self, event):
+        cell = self._cell(event.position().toPoint())
+        if cell is None or not self.isEnabled() or event.button() != Qt.LeftButton:
+            return
+        n, k = cell
+        label = "Matrix Out %d In %d " % (n + 1, k + 1)
+        if self.matrix["gains"][n][k] is None:  # (off: on at 0 dB, not muted)
+            self.changed.emit(label + "Gain", "0 dB")
+            if self.matrix["mutes"][n][k]:
+                self.changed.emit(label + "Mute", "Off")
+        else:
+            self.changed.emit(label + "Mute", "Off" if self.matrix["mutes"][n][k] else "On")
+
+    def mouseDoubleClickEvent(self, event):
+        cell = self._cell(event.position().toPoint())
+        if cell is None or not self.isEnabled():
+            return
+        n, k = cell
+        now = self.matrix["gains"][n][k]
+        db, ok = QInputDialog.getDouble(
+            self, "In %d → Out %d Gain" % (k + 1, n + 1), "Gain (dB; -60: off):",
+            0.0 if now is None else now, -60.0, 0.0, 1)
+        if ok:
+            self.changed.emit("Matrix Out %d In %d Gain" % (n + 1, k + 1),
+                              "Off" if db <= -60.0 else "%g dB" % db)
+
+    def paintEvent(self, _):
+        if not self.matrix:
+            return
+        c = theme.colors(theme.is_dark())
+        p = QPainter(self)
+        font = QFont(self.font())
+        font.setPixelSize(11)
+        p.setFont(font)
+        rows, cols = self._size()
+        w, h = self.CELL_W, self.CELL_H
+        mutes_in = self.matrix.get("input_mutes") or []
+        for k in range(cols):  # (the inputs across the top; a muted input amber)
+            p.setPen(c["warning"] if k < len(mutes_in) and mutes_in[k] else c["text"])
+            p.drawText(QRectF(self.LABEL_W + k * w, 0, w, self.HEAD_H), Qt.AlignCenter,
+                       "In %d" % (k + 1))
+        for n in range(rows):
+            y = self.HEAD_H + n * h
+            if n % 2:  # (alternating rows)
+                p.fillRect(QRectF(0, y, self.LABEL_W + cols * w, h), c["base"])
+            name = self.outs[n] if n < len(self.outs) else ""
+            p.setPen(c["text"])
+            label = "Out %d" % (n + 1) + ("  " + name if name else "")
+            p.drawText(QRectF(4, y, self.LABEL_W - 8, h), Qt.AlignLeft | Qt.AlignVCenter,
+                       p.fontMetrics().elidedText(label, Qt.ElideRight, self.LABEL_W - 8))
+            for k in range(cols):
+                cell = QRectF(self.LABEL_W + k * w, y, w, h)
+                gain, muted = self.matrix["gains"][n][k], self.matrix["mutes"][n][k]
+                if gain is None:
+                    p.setPen(c["faint"])
+                    p.drawText(cell, Qt.AlignCenter, "·")
+                    continue
+                if not muted:  # (on: the cell filled, so the routing reads at a glance)
+                    p.fillRect(cell.adjusted(2, 2, -2, -2), c["info"].darker(170))
+                p.setPen(c["muted"] if muted else c["text"])
+                p.drawText(cell, Qt.AlignCenter, "M" if muted else "%g" % round(gain, 1))
+        p.setPen(c["border"])
+        for k in range(cols + 1):
+            x = self.LABEL_W + k * w + 0.5
+            p.drawLine(int(x), self.HEAD_H, int(x), self.HEAD_H + rows * h)
+        for n in range(rows + 1):
+            y = self.HEAD_H + n * h + 0.5
+            p.drawLine(self.LABEL_W, int(y), self.LABEL_W + cols * w, int(y))
 
 
 class PowersoftPage(LAcousticsPage):
@@ -65,6 +204,25 @@ class PowersoftPage(LAcousticsPage):
         self.unit_switch = switch
         return holder
 
+    def _panel(self, box):
+        """The Amplifier and Status panels, then the input matrix."""
+        super()._panel(box)
+        row = box.itemAt(box.count() - 1).layout()
+        group = Panel()
+        lay = QVBoxLayout(group)
+        lay.setContentsMargins(12, 8, 12, 12)
+        lay.setSpacing(6)
+        lay.addWidget(_heading("Matrix"))
+        self.matrix = MatrixGrid()
+        self.matrix.changed.connect(self.changed)
+        self.controls["Matrix"] = self.matrix  # (Allow changes: as the other controls)
+        lay.addWidget(self.matrix)
+        self.matrix_note = QLabel("Not read")
+        self.matrix_note.setObjectName("emptyDetail")
+        lay.addWidget(self.matrix_note)
+        lay.addStretch(1)
+        row.insertWidget(row.count() - 1, group)  # (before the row's stretch)
+
     def _unit(self, index):
         self.volts = PowersoftPage.unit_volts = index == 1
         self.refresh(self.reading)
@@ -87,8 +245,12 @@ class PowersoftPage(LAcousticsPage):
             outputs.append(o)
         super().refresh(dict(reading, outputs=outputs))
         self.reading = reading
-        for o in reading.get("outputs") or []:  # (the inputs the matrix sends to each)
-            self.set_fed(o["index"], o.get("sources"), reading.get("input_names") or [])
+        matrix = reading.get("matrix")
+        self.matrix.set_matrix(matrix, [o.get("name") or "" for o in
+                                        reading.get("outputs") or []],
+                               reading.get("input_names") or [])
+        self.matrix.setVisible(bool(matrix))
+        self.matrix_note.setVisible(not matrix)
         if self.input_names is not None:  # (the source each input is on: P1, P2..)
             self.input_names.set_sources(unica.input_sources(reading))
         self._scales(states)

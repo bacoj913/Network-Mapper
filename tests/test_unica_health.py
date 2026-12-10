@@ -182,6 +182,20 @@ class ControlsTest(unittest.TestCase):
         self.assertEqual([s["index"] for s in unica.input_sources(dict(reading, meters=meters))],
                          [1])
         self.assertIsNone(unica.parse_controls({}, 2)["outputs"][0]["sources"])
+        matrix = reading["matrix"]
+        self.assertEqual(matrix["gains"], [[0.0, None], [-6.0, 0.0]])  # (2, 2: muted)
+        self.assertEqual(matrix["mutes"], [[False, False], [False, True]])
+        self.assertIsNone(unica.parse_controls({}, 2)["matrix"])
+        self.assertEqual(unica.write_payload("Matrix Out 2 In 1 Mute", "On"), [
+            {"id": unica.MATRIX_MUTE.format(n=1, k=0),
+             "data": {"type": "BOOL", "boolValue": True}}])
+        sent = unica.write_payload("Matrix Out 1 In 2 Gain", "-6 dB")[0]
+        self.assertEqual(sent["id"], unica.MATRIX_GAIN.format(n=0, k=1))
+        self.assertAlmostEqual(sent["data"]["floatValue"], 0.501, places=3)
+        self.assertLess(unica.write_payload("Matrix Out 1 In 2 Gain", "Off")[0]["data"][
+            "floatValue"], unica.MATRIX_OFF)
+        with self.assertRaises(ValueError):
+            unica.write_payload("Matrix Out 1 In 2 Gain", "+6 dB")
 
     def test_write_payload(self):
         (gain,) = unica.write_payload("Output 2 Gain", "-6 dB")

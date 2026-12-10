@@ -251,7 +251,6 @@ class LAcousticsPage(QWidget):
         self.scales = {"inputs": None, "outputs": []}
         self.readouts = []  # (under each output meter: shown by a page that has values)
         self.marks = {}  # {output index: QLabel} (its state)
-        self.fed = {}  # {output index: QLabel} (the inputs sent to it)
         box = QVBoxLayout(self)
         box.setContentsMargins(0, 4, 0, 0)
         box.setSpacing(10)
@@ -401,16 +400,7 @@ class LAcousticsPage(QWidget):
             mark.setAlignment(Qt.AlignCenter)
             mark.setFixedWidth(STRIP)
             self.marks[n] = mark
-            fed = QLabel()  # (the inputs sent to it: set_fed; hidden while not known)
-            fed.setAlignment(Qt.AlignCenter)
-            fed.setFixedWidth(STRIP)
-            fed.hide()
-            self.fed[n] = fed
-            pair = QVBoxLayout()
-            pair.setSpacing(0)
-            pair.addWidget(mark)
-            pair.addWidget(fed)
-            grid.addLayout(pair, 2, col, Qt.AlignHCenter)
+            grid.addWidget(mark, 2, col, Qt.AlignHCenter)
             meter = Meter()
             meter.clipped.connect(name.set_clip)  # (its name red while it clips)
             self.meters["outputs"].append(meter)
@@ -467,22 +457,6 @@ class LAcousticsPage(QWidget):
                                         text=now)
         if ok:
             self.nameChanged.emit(kind, number, name)
-
-    def set_fed(self, n, inputs, names=()):
-        """Output n's inputs (from 1; None: not known): "In 1", "In 1 + 2", "No input", the
-        inputs' names in its tooltip."""
-        label = self.fed.get(n)
-        if label is None:
-            return
-        label.setVisible(inputs is not None)
-        if inputs is None:
-            return
-        text = "In " + " + ".join(str(k) for k in inputs) if inputs else "No input"
-        label.setText(label.fontMetrics().elidedText(text, Qt.ElideRight, STRIP - 4))
-        named = [k for k in inputs if k - 1 < len(names) and names[k - 1]]
-        label.setToolTip("\n".join("In %d: %s" % (k, names[k - 1]) for k in named))
-        label.setStyleSheet("color: %s;" % theme.colors(theme.is_dark())[
-            "warning" if not inputs else "text"].name())
 
     def _show_names(self, reading):
         """Each output's name under its title, and the input names under their meters

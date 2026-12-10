@@ -344,9 +344,25 @@ def parse_controls(values, outputs):
                        "priority": [v if v in (0, 1, 2, 3) else None for v in order],
                        "backup": values.get(BACKUP_ON.format(n=n))})
     standby, gpi = values.get(STANDBY_ID), values.get(GPI_STANDBY)
-    return {"outputs": out, "inputs": inputs, "standby": None if standby is None else bool(standby),
+    return {"outputs": out, "inputs": inputs, "matrix": parse_matrix(values, outputs),
+            "standby": None if standby is None else bool(standby),
             "standby_gpi": gpi if isinstance(gpi, int) and not isinstance(gpi, bool)
             else None}
+
+
+def parse_matrix(values, outputs):
+    """The input matrix: {"gains": [[dB, or None: off] for each input] for each output],
+    "mutes": [[bool]] the same way, "input_mutes": [bool]}, or None when it was not read."""
+    gains = [[values.get(MATRIX_GAIN.format(n=n, k=k)) for k in range(outputs)]
+             for n in range(outputs)]
+    if all(g is None for row in gains for g in row):
+        return None
+    return {"gains": [[round(_db(g), 1) if isinstance(g, (int, float)) and g > MATRIX_OFF
+                       else None for g in row] for row in gains],
+            "mutes": [[bool(values.get(MATRIX_MUTE.format(n=n, k=k)))
+                       for k in range(outputs)] for n in range(outputs)],
+            "input_mutes": [bool(values.get(MATRIX_IN_MUTE.format(k=k)))
+                            for k in range(outputs)]}
 
 
 def _matrix_sources(values, n, inputs):
@@ -435,6 +451,23 @@ def write_payload(label, value):
     text = str(value).strip()
     if label == "Standby":
         return [{"id": STANDBY_ID, "data": {"type": "BOOL", "boolValue": text == "On"}}]
+    match = re.match(r"Matrix Out (\d+) In (\d+) (Gain|Mute)$", label)
+    if match:  # (a crosspoint of the input matrix)
+        n, k, name = int(match.group(1)) - 1, int(match.group(2)) - 1, match.group(3)
+        if not (0 <= n < 8 and 0 <= k < 8):
+            raise ValueError("%s cannot be changed from here" % label)
+        if name == "Mute":
+            return [{"id": MATRIX_MUTE.format(n=n, k=k),
+                     "data": {"type": "BOOL", "boolValue": text == "On"}}]
+        if text == "Off":
+            gain = 0.000988553094656939  # (the crosspoint's minimum: off)
+        else:
+            number = re.match(r"^[-+]?\d+(\.\d+)?", text)
+            if not number or not -60.0 <= float(number.group(0)) <= 0.0:
+                raise ValueError("%s: from -60 to 0 dB, or Off" % label)
+            gain = 10 ** (float(number.group(0)) / 20.0)
+        return [{"id": MATRIX_GAIN.format(n=n, k=k),
+                 "data": {"type": "FLOAT", "floatValue": gain}}]
     match = re.match(r"Output (\d+) (Gain|Speaker Gain|Mute|Polarity|Delay)$", label)
     if not match or not 1 <= int(match.group(1)) <= 8:
         raise ValueError("%s cannot be changed from here" % label)
