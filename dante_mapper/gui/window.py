@@ -4371,6 +4371,9 @@ class MainWindow(QMainWindow):
         if any(s["id"] == item_id for s in (self.model or {}).get("switches") or []):
             self.show_switch(item_id)
             return
+        # (selected too: a map update shows the selection in Config, so the one selected
+        # before would come back)
+        self.select("device", item_id)
         self.switches_page.show_device_section(item_id, "Controls")
         self.tabs.setCurrentWidget(self.switches_page)
 

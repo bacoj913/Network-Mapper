@@ -159,6 +159,7 @@ files = [
     "tests/test_mapper.py",
     "tests/test_monitor.py",
     "tests/test_monitoring.py",
+    "tests/test_monitoring_click.py",
     "tests/test_nettools.py",
     "tests/test_newdevices.py",
     "tests/test_optics.py",
