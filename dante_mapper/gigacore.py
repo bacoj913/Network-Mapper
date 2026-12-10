@@ -40,7 +40,6 @@ that change nothing; the GET config/group_port page changes a port's group and i
 names or record counts (never values), to find its MAC address table and LLDP neighbors."""
 
 import base64
-import functools
 import json
 import re
 import urllib.parse
@@ -74,7 +73,6 @@ class GigaCoreError(Exception):
     """The switch did not answer its API, or refused every login."""
 
 
-@functools.lru_cache(maxsize=None)  # (made once: making one takes 20 ms)
 def _tls():
     context = ssl.create_default_context()
     context.check_hostname = False

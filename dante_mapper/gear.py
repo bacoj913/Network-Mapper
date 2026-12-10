@@ -18,7 +18,6 @@ None of this changes anything on a device. It is enabled in Settings → Switche
 """
 
 import concurrent.futures
-import functools
 import re
 import select
 import socket
@@ -369,14 +368,6 @@ def _connect(ip, port):
     return netif.connect(ip, port, WEB_TIMEOUT)
 
 
-@functools.lru_cache(maxsize=None)  # (made once: making one takes 20 ms)
-def _tls():
-    context = ssl.create_default_context()
-    context.check_hostname = False
-    context.verify_mode = ssl.CERT_NONE  # (the devices' own certificates)
-    return context
-
-
 def _get(ip, port, secure, headers=b"", path="/"):
     """GET a page from a device's web server: (title, Server header, status, the login it
     asks for: its WWW-Authenticate header or None). HTTPS certificates are not verified (only
@@ -385,7 +376,10 @@ def _get(ip, port, secure, headers=b"", path="/"):
     try:
         sock = raw
         if secure:
-            sock = _tls().wrap_socket(raw, server_hostname=ip)
+            context = ssl.create_default_context()
+            context.check_hostname = False
+            context.verify_mode = ssl.CERT_NONE
+            sock = context.wrap_socket(raw, server_hostname=ip)
         sock.settimeout(WEB_TIMEOUT)
         sock.sendall(b"GET %s HTTP/1.0\r\nHost: %s\r\nUser-Agent: Network Mapper\r\n%s\r\n"
                      % (path.encode(), ip.encode(), headers))
