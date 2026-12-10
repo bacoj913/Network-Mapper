@@ -287,6 +287,34 @@ class ControlsTest(unittest.TestCase):
         self.assertEqual(readings[-1]["health"]["temps"], [70.0, 72.5])
 
 
+class DumpSourcesTest(unittest.TestCase):
+    def test_settings_and_source_selection(self):
+        from unittest import mock
+
+        class FakeSocket:
+            def __init__(self):
+                self.messages = ["0{}", "40", '42["status-update", {"payload": {"readings": '
+                                 '{"meters": {"source_selection": [{"selected_backup": 0}]}}}}]']
+
+            def settimeout(self, _):
+                pass
+
+            def receive(self):
+                return self.messages.pop(0)
+
+            def send(self, _):
+                pass
+
+            def close(self):
+                pass
+
+        with mock.patch.object(unica, "read_values", return_value={"k": 2}), \
+                mock.patch.object(unica, "_status_socket", return_value=FakeSocket()):
+            out = unica.dump_sources("192.0.2.10", channels=1)
+        self.assertEqual(out["settings"], {"k": 2})
+        self.assertEqual(out["source_selection"], [{"selected_backup": 0}])
+
+
 if __name__ == "__main__":
     unittest.main()
 

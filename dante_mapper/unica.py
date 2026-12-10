@@ -766,3 +766,42 @@ def blink(ip, on=True, user="powersoft", password="powersoft", timeout=3.0):
     _post(ip, {"type": "SPECIALACTION", "specialAction": {
         "type": "DEVICE_MANAGEMENT",
         "deviceManagement": {"type": "BLINK" if on else "BLINK_OFF"}}}, user, password, timeout)
+
+
+def dump_sources(ip, user="powersoft", password="powersoft", channels=8, timeout=5.0):
+    """What the amplifier holds for its inputs' sources, as it gives it: each routing
+    channel's Src-0..3 and priority order, the backup setting, and the meters'
+    source_selection (the source in use). For checking SOURCES and input_sources."""
+    keys = []
+    for n in range(channels):
+        keys += [SRC.format(n=n, k=k) for k in range(4)]
+        keys += [PRIORITY.format(n=n, k=k) for k in range(4)] + [BACKUP_ON.format(n=n)]
+    out = {"settings": read_values(ip, keys, user, password, timeout)}
+    ws = _status_socket(ip, user, password, timeout)
+    try:
+        end = time.monotonic() + timeout
+        while time.monotonic() < end:
+            ws.settimeout(timeout)
+            message = ws.receive()
+            if message.startswith("0"):
+                ws.send("40")
+            elif message == "2":
+                ws.send("3")
+            elif message.startswith("42"):
+                kind, body = json.loads(message[2:])
+                meters = (((body or {}).get("payload") or {}).get("readings") or {}).get(
+                    "meters")
+                if kind == "status-update" and isinstance(meters, dict) and \
+                        meters.get("source_selection"):
+                    out["source_selection"] = meters["source_selection"]
+                    break
+    finally:
+        ws.close()
+    return out
+
+
+if __name__ == "__main__":
+    import sys
+    if len(sys.argv) < 3 or sys.argv[1] != "sources":
+        sys.exit("usage: python -m dante_mapper.unica sources IP [USER PASSWORD]")
+    print(json.dumps(dump_sources(sys.argv[2], *sys.argv[3:5]), indent=1, sort_keys=True))
