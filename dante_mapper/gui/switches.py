@@ -335,12 +335,6 @@ class SwitchesPage(QWidget):
         self.picker.currentIndexChanged.connect(self._picked)
         self.picker.activated.connect(self._chosen)  # (by the user, not by an update)
         left_row.addWidget(self.picker, 1)  # (it gives up its width first: names shorten)
-        # An amplifier's cable tape, so the amp shown is known at a glance (PA View's colors).
-        self.tapes = {}
-        self.tape_chip = TapeChip()
-        self.tape_chip.clicked.connect(lambda: self.tapeClicked.emit(self.picker.currentData()))
-        self.tape_chip.hide()
-        left_row.addWidget(self.tape_chip)
         top.addWidget(left, 1)
         top.addSpacing(10)
         self.sections = Segmented(SECTIONS)
@@ -360,6 +354,16 @@ class SwitchesPage(QWidget):
         top.addSpacing(10)
         balance = QWidget()  # (as wide as the Device list's column: the tabs centered)
         balance.setMinimumWidth(left.minimumSizeHint().width())
+        # At the right: an amplifier's cable tape, so the amp shown is known at a glance (PA
+        # View's colors).
+        right_row = QHBoxLayout(balance)
+        right_row.setContentsMargins(0, 0, 0, 0)
+        right_row.addStretch(1)
+        self.tapes = {}
+        self.tape_chip = TapeChip()
+        self.tape_chip.clicked.connect(lambda: self.tapeClicked.emit(self.picker.currentData()))
+        self.tape_chip.hide()
+        right_row.addWidget(self.tape_chip)
         top.addWidget(balance, 1)
         top.setContentsMargins(0, 0, 0, 0)
         # The sections that do not fit go into a » menu at the end of their row (a device
