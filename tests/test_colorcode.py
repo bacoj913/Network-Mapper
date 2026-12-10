@@ -203,6 +203,18 @@ if __name__ == "__main__":
     unittest.main()
 
 
+class SideTest(unittest.TestCase):
+    def test_left_right_in_names(self):
+        """L or R as a part of the name, with a number after it or between dots: the
+        audience's left is stage right."""
+        for name in ("AMP-MAIN-L", "MAIN.L.2", "AMP_L1", "FILL-L3"):
+            self.assertEqual(colorcode.side_of(name)[0], "SR", name)
+        for name in ("SUB.R", "AMP-R2"):
+            self.assertEqual(colorcode.side_of(name)[0], "SL", name)
+        for name in ("LR-MIX", "AMP 12", "DELAY-TOWER"):
+            self.assertIsNone(colorcode.side_of(name), name)
+
+
 class NameExamplesTest(unittest.TestCase):
     """An amplifier name that follows no name format: examples of the formats for its zone."""
 

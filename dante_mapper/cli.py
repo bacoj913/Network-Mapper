@@ -662,7 +662,7 @@ class State:
         panel, an Armonia button or ArmoniaPlus between scans): a change is logged and the
         map published again. Returns the names of the amplifiers that changed. `read(ip, user,
         password)`, `read_health(ip, user, password)`, `read_sources(ip, outputs, user,
-        password)`: for tests."""
+        password, heard)`: for tests."""
         raw = self.raw
         self._amp_reads = getattr(self, "_amp_reads", -1) + 1
         if not raw or self.scanning or self.args.demo or self.args.load:
@@ -713,8 +713,13 @@ class State:
                 # The source each input is on: an input that goes to a backup (or back).
                 if "sources" in info:
                     try:
+                        # (the source slots heard since the first read: a drop from one is
+                        # a backup)
+                        self.unica_heard = getattr(self, "unica_heard", {})
+                        heard = self.unica_heard.setdefault(ip, {})
                         sources = (read_sources or unica.read_sources)(
-                            ip, unica.model_outputs(info.get("model")) or 8, user, password)
+                            ip, unica.model_outputs(info.get("model")) or 8, user, password,
+                            heard=heard)
                     except Exception:  # (busy: read again next time)
                         continue
                     notes = unica.changes(name, info.get("sources"), sources,

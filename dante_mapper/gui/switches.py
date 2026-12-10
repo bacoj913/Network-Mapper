@@ -2318,9 +2318,9 @@ class FaceplateKey(QWidget):
         self._fit()
 
     def paintEvent(self, _event):
-        p = QPainter(self)
-        p.setRenderHint(QPainter.Antialiasing)
-        paint_key(p, key_rows(self.entries, self.width()), 0, self.colors)
+        with QPainter(self) as p:
+            p.setRenderHint(QPainter.Antialiasing)
+            paint_key(p, key_rows(self.entries, self.width()), 0, self.colors)
 
 
 def bolt(rect):
@@ -2452,78 +2452,78 @@ class Faceplate(QWidget):
     def paintEvent(self, _event):
         """Draw the panel, each port in its color with its marks, and the key underneath."""
         c = self.colors
-        p = QPainter(self)
-        p.setRenderHint(QPainter.Antialiasing)
-        if not self.ports:
-            return
-        scale = self.scale()
-        p.scale(scale, scale)
-        right = max(r.right() for *_, r in self.ports) + 14
-        body = QRectF(2, PANEL_TOP, right, 2 * PORT_H + PORT_GAP + 26)
-        if self.body:
-            p.setPen(QPen(c["node_border"], 1))
-            p.setBrush(c["node_head"])
-            p.drawRoundedRect(body, 6, 6)
-        number_font = QFont()
-        number_font.setPixelSize(14)
-        number_font.setBold(True)
-        small = QFont()
-        small.setPixelSize(12)
-        fill = {"up": c["ok"], "slow": c["warning"], "down": c["faint"], "off": c["base"]}
-        for index, port, on, rect in self.ports:
-            state = self._state(port)
-            color = QColor(fill[state])
-            if state in ("down", "off"):
-                color.setAlpha(140)
-            elif index in self.dark:  # (its activity light off this instant)
-                color = color.darker(230)
-            shape = QPainterPath()
-            shape.addRoundedRect(rect, 4, 4)
-            p.setPen(Qt.NoPen)
-            p.setBrush(color)
-            p.drawPath(shape)
-            p.save()
-            p.setClipPath(shape)  # (the bands follow the port's rounded corners)
-            # Its untagged VLAN's color (when the VLAN has one): a band across the whole top,
-            # set off from the port by a dark line so that it shows on any port color.
-            vid = topology.native_vlan(port)
-            vlan = QColor(vlan_color(self.switch, vid or ""))
-            if vid and vlan.isValid():
-                p.fillRect(QRectF(rect.x(), rect.y(), rect.width(), VLAN_BAND), vlan)
-                p.fillRect(QRectF(rect.x(), rect.y() + VLAN_BAND, rect.width(), DIVIDER),
-                           c["node_head"])
-            # Mode: a band across the bottom.
-            mode = port.get("mode")
-            bottom = c["multicast"] if port.get("lag") or mode == "lag" else \
-                c["info"] if mode == "trunk" else None
-            if bottom is not None:  # (with the same dark line above it as under the top band)
-                p.fillRect(QRectF(rect.x(), rect.bottom() - BAND, rect.width(), BAND), bottom)
-                p.fillRect(QRectF(rect.x(), rect.bottom() - BAND - DIVIDER, rect.width(),
-                                  DIVIDER), c["node_head"])
-            p.restore()
-            # Errors: a red frame. Selected or under the pointer: the accent color.
-            if port.get("in_errors"):
-                p.setPen(QPen(c["error"], 2))
-                p.setBrush(Qt.NoBrush)
-                p.drawRoundedRect(rect.adjusted(1, 1, -1, -1), 3, 3)
-            if index in (self.selected, self.hover):
-                p.setPen(QPen(c["accent"] if index == self.selected else c["text"], 2))
-                p.setBrush(Qt.NoBrush)
-                p.drawRoundedRect(rect.adjusted(-2, -2, 2, 2), 4, 4)
-            p.setFont(number_font)
-            p.setPen(QColor("#ffffff") if state in ("up", "slow") else c["text"])
-            number = port.get("name", "").replace("Port ", "")
-            p.drawText(QRectF(rect.x(), rect.y() + BAND, rect.width(),
-                              rect.height() - 2 * BAND), Qt.AlignCenter, number)
-            if (port.get("poe") or {}).get("status") == "delivering power":
-                # (bottom right, clear of the VLAN band and above the mode band)
+        with QPainter(self) as p:
+            p.setRenderHint(QPainter.Antialiasing)
+            if not self.ports:
+                return
+            scale = self.scale()
+            p.scale(scale, scale)
+            right = max(r.right() for *_, r in self.ports) + 14
+            body = QRectF(2, PANEL_TOP, right, 2 * PORT_H + PORT_GAP + 26)
+            if self.body:
+                p.setPen(QPen(c["node_border"], 1))
+                p.setBrush(c["node_head"])
+                p.drawRoundedRect(body, 6, 6)
+            number_font = QFont()
+            number_font.setPixelSize(14)
+            number_font.setBold(True)
+            small = QFont()
+            small.setPixelSize(12)
+            fill = {"up": c["ok"], "slow": c["warning"], "down": c["faint"], "off": c["base"]}
+            for index, port, on, rect in self.ports:
+                state = self._state(port)
+                color = QColor(fill[state])
+                if state in ("down", "off"):
+                    color.setAlpha(140)
+                elif index in self.dark:  # (its activity light off this instant)
+                    color = color.darker(230)
+                shape = QPainterPath()
+                shape.addRoundedRect(rect, 4, 4)
                 p.setPen(Qt.NoPen)
-                p.setBrush(QColor("#ffffff") if state in ("up", "slow") else c["text"])
-                p.drawPath(bolt(QRectF(rect.right() - 11, rect.bottom() - BAND - 13, 8, 11)))
-        # The key, below the panel, wrapped onto as many rows as the width needs.
-        if self.key:
-            paint_key(p, self._key_rows(max(self.width() / scale, self.panel_width)),
-                      body.bottom() + 8, c)
+                p.setBrush(color)
+                p.drawPath(shape)
+                p.save()
+                p.setClipPath(shape)  # (the bands follow the port's rounded corners)
+                # Its untagged VLAN's color (when the VLAN has one): a band across the whole top,
+                # set off from the port by a dark line so that it shows on any port color.
+                vid = topology.native_vlan(port)
+                vlan = QColor(vlan_color(self.switch, vid or ""))
+                if vid and vlan.isValid():
+                    p.fillRect(QRectF(rect.x(), rect.y(), rect.width(), VLAN_BAND), vlan)
+                    p.fillRect(QRectF(rect.x(), rect.y() + VLAN_BAND, rect.width(), DIVIDER),
+                               c["node_head"])
+                # Mode: a band across the bottom.
+                mode = port.get("mode")
+                bottom = c["multicast"] if port.get("lag") or mode == "lag" else \
+                    c["info"] if mode == "trunk" else None
+                if bottom is not None:  # (with the same dark line above it as under the top band)
+                    p.fillRect(QRectF(rect.x(), rect.bottom() - BAND, rect.width(), BAND), bottom)
+                    p.fillRect(QRectF(rect.x(), rect.bottom() - BAND - DIVIDER, rect.width(),
+                                      DIVIDER), c["node_head"])
+                p.restore()
+                # Errors: a red frame. Selected or under the pointer: the accent color.
+                if port.get("in_errors"):
+                    p.setPen(QPen(c["error"], 2))
+                    p.setBrush(Qt.NoBrush)
+                    p.drawRoundedRect(rect.adjusted(1, 1, -1, -1), 3, 3)
+                if index in (self.selected, self.hover):
+                    p.setPen(QPen(c["accent"] if index == self.selected else c["text"], 2))
+                    p.setBrush(Qt.NoBrush)
+                    p.drawRoundedRect(rect.adjusted(-2, -2, 2, 2), 4, 4)
+                p.setFont(number_font)
+                p.setPen(QColor("#ffffff") if state in ("up", "slow") else c["text"])
+                number = port.get("name", "").replace("Port ", "")
+                p.drawText(QRectF(rect.x(), rect.y() + BAND, rect.width(),
+                                  rect.height() - 2 * BAND), Qt.AlignCenter, number)
+                if (port.get("poe") or {}).get("status") == "delivering power":
+                    # (bottom right, clear of the VLAN band and above the mode band)
+                    p.setPen(Qt.NoPen)
+                    p.setBrush(QColor("#ffffff") if state in ("up", "slow") else c["text"])
+                    p.drawPath(bolt(QRectF(rect.right() - 11, rect.bottom() - BAND - 13, 8, 11)))
+            # The key, below the panel, wrapped onto as many rows as the width needs.
+            if self.key:
+                paint_key(p, self._key_rows(max(self.width() / scale, self.panel_width)),
+                          body.bottom() + 8, c)
 
     def _key_rows(self, width):
         """The key's entries [(label, color)], in rows that fit `width`."""
@@ -3402,51 +3402,51 @@ class TapeChip(QWidget):
             self.clicked.emit()
 
     def paintEvent(self, _):
-        p = QPainter(self)
-        p.setRenderHint(QPainter.Antialiasing)
-        rect = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
-        c = theme.colors(theme.is_dark())
-        font = QFont(self.font())
-        font.setBold(True)
-        p.setFont(font)
-        if self.outlined or not self.colors:
-            p.setPen(QPen(c["border"], 1))
-            p.setBrush(Qt.NoBrush)
-            p.drawRoundedRect(rect, 6, 6)
-            p.setPen(c["faint"])
-            p.drawText(rect, Qt.AlignCenter, self.text)
-            return
-        # As a Monitoring tile's title bar (split tape): the first color, then the later ones
-        # on the same diagonal; the text in the ink that reads on the color under it.
-        from .monitoring import HEAD, SPLIT, SPLIT_END, TILE_W, _ink, _outside, _split_side
-        path = QPainterPath()
-        path.addRoundedRect(rect, 6, 6)
-        tape = [QColor(x) for x in self.colors]
-        start = rect.topLeft()
-        end = start + QPointF(rect.width(), rect.width() * (HEAD + 30) / TILE_W)
-        grad = QLinearGradient(start, end)
-        grad.setColorAt(0, tape[0])
-        step = (SPLIT_END - SPLIT) / max(1, len(tape) - 1)
-        ats = [SPLIT + i * step for i in range(len(tape) - 1)]
-        parts = []
-        for i, (at, color) in enumerate(zip(ats, tape[1:])):
-            grad.setColorAt(at, tape[i])
-            grad.setColorAt(at + 0.0001, color)
-            part = _split_side(start, end, at)
-            if i + 1 < len(ats):
-                part = part.subtracted(_split_side(start, end, ats[i + 1]))
-            parts.append((part, _ink(color)))
-        grad.setColorAt(1, tape[-1])
-        p.fillPath(path, QBrush(grad))
-        later = QPainterPath()
-        for part, _ in parts:
-            later = later.united(part)
-        for clip, pen in parts + [(_outside(later, rect), _ink(tape[0]))]:
-            p.save()
-            p.setClipPath(clip)
-            p.setPen(pen)
-            p.drawText(rect.adjusted(10, 0, -10, 0), Qt.AlignVCenter | Qt.AlignLeft, self.text)
-            p.restore()
+        with QPainter(self) as p:
+            p.setRenderHint(QPainter.Antialiasing)
+            rect = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+            c = theme.colors(theme.is_dark())
+            font = QFont(self.font())
+            font.setBold(True)
+            p.setFont(font)
+            if self.outlined or not self.colors:
+                p.setPen(QPen(c["border"], 1))
+                p.setBrush(Qt.NoBrush)
+                p.drawRoundedRect(rect, 6, 6)
+                p.setPen(c["faint"])
+                p.drawText(rect, Qt.AlignCenter, self.text)
+                return
+            # As a Monitoring tile's title bar (split tape): the first color, then the later ones
+            # on the same diagonal; the text in the ink that reads on the color under it.
+            from .monitoring import HEAD, SPLIT, SPLIT_END, TILE_W, _ink, _outside, _split_side
+            path = QPainterPath()
+            path.addRoundedRect(rect, 6, 6)
+            tape = [QColor(x) for x in self.colors]
+            start = rect.topLeft()
+            end = start + QPointF(rect.width(), rect.width() * (HEAD + 30) / TILE_W)
+            grad = QLinearGradient(start, end)
+            grad.setColorAt(0, tape[0])
+            step = (SPLIT_END - SPLIT) / max(1, len(tape) - 1)
+            ats = [SPLIT + i * step for i in range(len(tape) - 1)]
+            parts = []
+            for i, (at, color) in enumerate(zip(ats, tape[1:])):
+                grad.setColorAt(at, tape[i])
+                grad.setColorAt(at + 0.0001, color)
+                part = _split_side(start, end, at)
+                if i + 1 < len(ats):
+                    part = part.subtracted(_split_side(start, end, ats[i + 1]))
+                parts.append((part, _ink(color)))
+            grad.setColorAt(1, tape[-1])
+            p.fillPath(path, QBrush(grad))
+            later = QPainterPath()
+            for part, _ in parts:
+                later = later.united(part)
+            for clip, pen in parts + [(_outside(later, rect), _ink(tape[0]))]:
+                p.save()
+                p.setClipPath(clip)
+                p.setPen(pen)
+                p.drawText(rect.adjusted(10, 0, -10, 0), Qt.AlignVCenter | Qt.AlignLeft, self.text)
+                p.restore()
 
 
 class _ShrinkingComboBox(QComboBox):

@@ -156,13 +156,15 @@ class ControlsTest(unittest.TestCase):
         values = {unica.SRC.format(n=0, k=k): v for k, v in enumerate((2, 0, -1, -1))}
         values.update({unica.PRIORITY.format(n=0, k=k): v for k, v in enumerate((0, 1, 2, 3))})
         values[unica.BACKUP_ON.format(n=0)] = True
+        values[unica.MATRIX_GAIN.format(n=0, k=0)] = 1.0  # (In 1 to Out 1, In 2 to Out 2)
+        values[unica.MATRIX_GAIN.format(n=1, k=1)] = 1.0
         reading = unica.parse_controls(values, 2)
         self.assertEqual(reading["inputs"], [{"index": 1,
                                               "sources": ["Dante 1", "Analog 1", None, None],
                                               "priority": [0, 1, 2, 3], "backup": True}])
         meters = unica.parse_meters({"source_selection": [{"selected_backup": 1}]})
         self.assertEqual(meters["selected"], [1])
-        self.assertEqual(unica.input_sources(dict(reading, meters=meters)), [
+        self.assertEqual(unica.input_sources(dict(reading, meters=meters), {1: {0}}), [
             {"index": 1, "source": "Analog 1", "rank": 2, "backup": True}])
         meters = unica.parse_meters({"source_selection": [{"selected_backup": 0}]})
         self.assertEqual(unica.input_sources(dict(reading, meters=meters)), [
@@ -173,6 +175,8 @@ class ControlsTest(unittest.TestCase):
         # is the slot: 2 is Dante 1 on priority 1; 0 is Analog 2 on priority 4, a backup.
         values = {unica.SRC.format(n=0, k=k): v for k, v in enumerate((4, -1, 2, -1))}
         values.update({unica.PRIORITY.format(n=0, k=k): v for k, v in enumerate((2, 3, 1, 0))})
+        values[unica.MATRIX_GAIN.format(n=0, k=0)] = 1.0
+        values[unica.MATRIX_GAIN.format(n=1, k=1)] = 1.0
         reading = unica.parse_controls(values, 2)
         meters = unica.parse_meters({"source_selection": [
             {"selected_backup": 2, "signal_presence_active": True}]})
@@ -181,7 +185,7 @@ class ControlsTest(unittest.TestCase):
             {"index": 1, "source": "Dante 1", "rank": 1, "backup": False}])
         meters = unica.parse_meters({"source_selection": [
             {"selected_backup": 0, "signal_presence_active": True}]})
-        self.assertEqual(unica.input_sources(dict(reading, meters=meters)), [
+        self.assertEqual(unica.input_sources(dict(reading, meters=meters), {1: {2}}), [
             {"index": 1, "source": "Analog 2", "rank": 4, "backup": True}])
         # No signal on any source (it reports slot 0): no source in use, not a backup.
         meters = unica.parse_meters({"source_selection": [
@@ -292,6 +296,26 @@ class ControlsTest(unittest.TestCase):
         self.assertTrue(readings)
         self.assertAlmostEqual(readings[0]["meters"]["outputs"][0], -6.02, places=2)
         self.assertEqual(readings[-1]["health"]["temps"], [70.0, 72.5])
+
+    def test_meters_between_readings_skipped(self):
+        """Meters that come before the next reading is due are not parsed; health always is."""
+        readings = []
+
+        def connect(*args):
+            sock = FakeSocket(*args)
+            sock.queue[2:3] = ['42["status-update",{"payload":{"readings":{"meters":'
+                               '{"output_process":[{"meter_headroom":%s}]}}}}]' % room
+                               for room in (2.0, 4.0)]
+            return sock
+        live = unica.Live("192.0.2.31", ("powersoft", "pw"), 1, readings.append,
+                          every=60.0, connect=connect)
+        live.threads = live.threads[:1]
+        live.start()
+        live.threads[0].join(0.5)
+        live.stop()
+        self.assertEqual(len(readings), 1)  # (the second meters skipped; health not yet due)
+        self.assertAlmostEqual(live.reading["meters"]["outputs"][0], -6.02, places=2)
+        self.assertEqual(live.reading["health"]["temps"], [70.0, 72.5])
 
 
 class DumpSourcesTest(unittest.TestCase):
@@ -470,9 +494,13 @@ class SourcesTest(unittest.TestCase):
                              '"signal_presence_active":true}]}}}}]')
             return sock
         with mock.patch.object(unica, "read_values", return_value=values):
-            sources = unica.read_sources("192.0.2.31", 1, connect=connect)
+            # (Dante 1, slot 2, heard before: a drop from it)
+            sources = unica.read_sources("192.0.2.31", 1, connect=connect, heard={1: {2}})
+            # (never heard: an analog-only rig, no warning)
+            quiet = unica.read_sources("192.0.2.31", 1, connect=connect, heard={})
         self.assertEqual(sources, [{"index": 1, "source": "Analog 2", "rank": 4,
                                     "backup": True}])
+        self.assertFalse(quiet[0]["backup"])
         self.assertEqual(unica.source_problems("AMP-1", sources), [
             ("warning", "AMP-1: In 1 on priority 4: Analog 2")])
         back = [dict(sources[0], source="Dante 1", rank=1, backup=False)]
@@ -481,6 +509,24 @@ class SourcesTest(unittest.TestCase):
             ("warning", "AMP-1: In 1 on priority 4: Analog 2")])
         self.assertEqual(unica.changes("AMP-1", sources, back, unica.source_problems), [
             ("info", "AMP-1: cleared: In 1 on priority 4: Analog 2")])
+
+    def test_routing(self):
+        """No backup while the routing is not read; an input the matrix does not use is left
+        out."""
+        reading = {"inputs": [{"index": 1, "sources": ["Analog 1", None, "Dante 1", None],
+                               "priority": [2, 3, 1, 0]},
+                              {"index": 2, "sources": ["Analog 2", None, "Dante 2", None],
+                               "priority": [2, 3, 1, 0]}],
+                   "meters": unica.parse_meters({"source_selection": [
+                       {"selected_backup": 0, "signal_presence_active": True,
+                        "meter_peak_0": 0.5}] * 2})}
+        heard = {1: {2}, 2: {2}}
+        self.assertEqual([s["backup"] for s in unica.input_sources(reading, heard)],
+                         [False, False])  # (routing not read)
+        reading["outputs"] = [{"sources": [1]}]
+        self.assertEqual([(s["index"], s["backup"]) for s in
+                          unica.input_sources(reading, heard)], [(1, True)])
+        self.assertEqual(unica.hear({}, reading["meters"]), {1: {0}, 2: {0}})
 
     def test_errors_list(self):
         from dante_mapper import demo, topology

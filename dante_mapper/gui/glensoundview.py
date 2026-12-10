@@ -86,18 +86,27 @@ class Meter(QWidget):
         self.marks = SCALE  # (the dB levels marked on it)
         self.inset = INSET  # (px above and below its travel: 1 where no scale is beside it)
         self.joined = (False, False)  # (left, right): joined to its neighbors, as one block
+        self.backdrop = None  # (a function giving the colors behind it: set_backdrop)
         self.setFixedSize(12, height)
 
-    def set_level(self, db, heat=None):
+    def set_backdrop(self, colors):
+        """Fill its own background with `colors()` (drawn in order): an opaque meter, so a new
+        level redraws the meter only, not the widget behind it (Monitoring's tiles)."""
+        self.backdrop = colors
+        self.setAttribute(Qt.WA_OpaquePaintEvent, colors is not None)
+
+    def set_level(self, db, heat=None, clip=None):
         """The level shown; `heat`: dB under clip that sets its color instead (a meter in
-        volts: its height is the voltage, its color how close the output is to clip)."""
+        volts: its height is the voltage, its color how close the output is to clip); `clip`:
+        the device's own clip flag, in place of CLIP (None: the device sends none)."""
         now = time.monotonic()
         peak = self.peak
         if db is None:
             peak = None
         elif peak is None or db >= peak[0] or (not Meter.hold and now - peak[1] > HOLD):
             peak = (db, now)  # (the highest level of the last HOLD seconds, and when)
-        if db is not None and (db if heat is None else heat) >= CLIP:  # (volts: from heat)
+        if clip if clip is not None else \
+                db is not None and (db if heat is None else heat) >= CLIP:  # (volts: heat)
             self.clip_at = now
             if not self.latched:
                 self.latched = True
@@ -176,54 +185,56 @@ class Meter(QWidget):
     def paintEvent(self, _):
         # As a progress bar is drawn (the design language): its well in base with a 1 px
         # border, nearly square corners, the level inside it; a mark at each level of the scale.
-        p = QPainter(self)
-        p.setRenderHint(QPainter.Antialiasing)
-        c = theme.shared_colors()
-        geo = self._geometry()
-        h, path, x0, x1 = geo["h"], geo["path"], geo["x0"], geo["x1"]
-        border = QPen(c["border"], 1)
-        p.translate(0, geo["room"])
-        p.fillPath(path, c["base"])
-        p.save()
-        p.setClipPath(path)
-        if geo["ext"]:  # (the clip light: the top of the meter, a line under it)
-            light = QColor(c["error"])
-            if not self.latched:
-                light.setAlphaF(0.16)
-            p.fillRect(geo["light"], light)
+        with QPainter(self) as p:
+            for color in self.backdrop() if self.backdrop else ():
+                p.fillRect(self.rect(), color)
+            p.setRenderHint(QPainter.Antialiasing)
+            c = theme.shared_colors()
+            geo = self._geometry()
+            h, path, x0, x1 = geo["h"], geo["path"], geo["x0"], geo["x1"]
+            border = QPen(c["border"], 1)
+            p.translate(0, geo["room"])
+            p.fillPath(path, c["base"])
+            p.save()
+            p.setClipPath(path)
+            if geo["ext"]:  # (the clip light: the top of the meter, a line under it)
+                light = QColor(c["error"])
+                if not self.latched:
+                    light.setAlphaF(0.16)
+                p.fillRect(geo["light"], light)
+                p.setPen(border)
+                p.drawLine(*geo["light_line"])
+            if STYLE["meters"] == "segmented":
+                self._segments(p, c, x0, x1, h)
+                p.restore()
+                p.setPen(border)
+                p.setBrush(Qt.NoBrush)
+                p.drawPath(path)
+                return
+            level = self.level
+            if level is not None:
+                top = round(_y(level, h, self.inset))  # (on whole pixels: crisp edges)
+                if self.heat is not None:  # (one color, from the heat)
+                    key = "error" if self.heat > HOT else "warning" if self.heat > LINEUP else "ok"
+                    p.fillRect(QRectF(x0, top, x1 - x0, geo["floor"] - top), c[key])
+                else:
+                    for low, high, y_low, y_high, key in geo["zones"]:
+                        if level <= low:
+                            continue
+                        y1 = max(top, y_high) if level > high else top
+                        p.fillRect(QRectF(x0, y1, x1 - x0, y_low - y1), c[key])
+            peak = self.peak
+            if peak is not None and peak[0] > (level or FLOOR) and peak[0] > FLOOR:
+                # (the peak hold: a 2 px line in its level's color)
+                heat = peak[0] if self.heat is None else self.heat
+                key = "error" if heat > HOT else "warning" if heat > LINEUP else "ok"
+                p.fillRect(QRectF(x0, round(_y(peak[0], h, self.inset)), x1 - x0, 2), c[key])
             p.setPen(border)
-            p.drawLine(*geo["light_line"])
-        if STYLE["meters"] == "segmented":
-            self._segments(p, c, x0, x1, h)
+            p.drawLines(geo["marks"])  # (over the level, so that they show with signal too)
             p.restore()
             p.setPen(border)
             p.setBrush(Qt.NoBrush)
             p.drawPath(path)
-            return
-        level = self.level
-        if level is not None:
-            top = round(_y(level, h, self.inset))  # (on whole pixels: crisp edges)
-            if self.heat is not None:  # (one color, from the heat)
-                key = "error" if self.heat > HOT else "warning" if self.heat > LINEUP else "ok"
-                p.fillRect(QRectF(x0, top, x1 - x0, geo["floor"] - top), c[key])
-            else:
-                for low, high, y_low, y_high, key in geo["zones"]:
-                    if level <= low:
-                        continue
-                    y1 = max(top, y_high) if level > high else top
-                    p.fillRect(QRectF(x0, y1, x1 - x0, y_low - y1), c[key])
-        peak = self.peak
-        if peak is not None and peak[0] > (level or FLOOR) and peak[0] > FLOOR:
-            # (the peak hold: a 2 px line in its level's color)
-            heat = peak[0] if self.heat is None else self.heat
-            key = "error" if heat > HOT else "warning" if heat > LINEUP else "ok"
-            p.fillRect(QRectF(x0, round(_y(peak[0], h, self.inset)), x1 - x0, 2), c[key])
-        p.setPen(border)
-        p.drawLines(geo["marks"])  # (over the level, so that they show with signal too)
-        p.restore()
-        p.setPen(border)
-        p.setBrush(Qt.NoBrush)
-        p.drawPath(path)
 
     def _segments(self, p, c, x0, x1, h):
         """Segmented style: the travel as a column of LED segments, lit up to the level (and
@@ -274,19 +285,19 @@ class Scale(QWidget):
         self.update()
 
     def paintEvent(self, _):
-        p = QPainter(self)
-        c = theme.colors(theme.is_dark())
-        p.setPen(c["muted"])
-        font = p.font()
-        font.setPixelSize(9)
-        p.setFont(font)
-        h = self.height()
-        self.setToolTip(self.unit_tip or "Levels in %s" % STYLE["unit"])
-        for db, text in self.marks or [(db, (self.text or mark_text)(db)) for db in SCALE]:
-            # (the top mark kept within the meter's well; the bottom one centered on its line)
-            top = max(INSET - 0.5, min(_y(db, h) - 5.5, h - 11))
-            p.drawText(QRectF(0, top, self.width() - 1, 11), Qt.AlignRight | Qt.AlignVCenter,
-                       text)
+        with QPainter(self) as p:
+            c = theme.colors(theme.is_dark())
+            p.setPen(c["muted"])
+            font = p.font()
+            font.setPixelSize(9)
+            p.setFont(font)
+            h = self.height()
+            self.setToolTip(self.unit_tip or "Levels in %s" % STYLE["unit"])
+            for db, text in self.marks or [(db, (self.text or mark_text)(db)) for db in SCALE]:
+                # (the top mark kept within the meter's well; the bottom one centered on its line)
+                top = max(INSET - 0.5, min(_y(db, h) - 5.5, h - 11))
+                p.drawText(QRectF(0, top, self.width() - 1, 11), Qt.AlignRight | Qt.AlignVCenter,
+                           text)
 
 
 def choice_box(options, value, width=None):
@@ -315,29 +326,29 @@ class Strips(QFrame):
         grid = self.layout()
         if grid is None:
             return
-        p = QPainter(self)
-        p.setRenderHint(QPainter.Antialiasing)
-        c = theme.colors(theme.is_dark())
-        p.setBrush(c["alt"])
-        last = grid.rowCount() - 1
-        marks = getattr(self, "marks", {})  # (column -> "error" / "warning": its edge's color)
-        for col in range(1, grid.columnCount() - 1):
-            rect = grid.cellRect(0, col).united(grid.cellRect(last, col))
-            if rect.isValid():
-                p.setPen(QPen(c[marks[col]], 2) if col in marks else QPen(c["border"], 1))
-                p.drawRoundedRect(QRectF(rect).adjusted(-3, -5, 3, 5), 8, 8)
+        with QPainter(self) as p:
+            p.setRenderHint(QPainter.Antialiasing)
+            c = theme.colors(theme.is_dark())
+            p.setBrush(c["alt"])
+            last = grid.rowCount() - 1
+            marks = getattr(self, "marks", {})  # (column -> "error" / "warning": its edge's color)
+            for col in range(1, grid.columnCount() - 1):
+                rect = grid.cellRect(0, col).united(grid.cellRect(last, col))
+                if rect.isValid():
+                    p.setPen(QPen(c[marks[col]], 2) if col in marks else QPen(c["border"], 1))
+                    p.drawRoundedRect(QRectF(rect).adjusted(-3, -5, 3, 5), 8, 8)
 
 
 class Panel(QFrame):
     """A group of settings on a rounded panel, as the strips are drawn."""
 
     def paintEvent(self, event):
-        p = QPainter(self)
-        p.setRenderHint(QPainter.Antialiasing)
-        c = theme.colors(theme.is_dark())
-        p.setPen(c["border"])
-        p.setBrush(c["alt"])
-        p.drawRoundedRect(QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5), 8, 8)
+        with QPainter(self) as p:
+            p.setRenderHint(QPainter.Antialiasing)
+            c = theme.colors(theme.is_dark())
+            p.setPen(c["border"])
+            p.setBrush(c["alt"])
+            p.drawRoundedRect(QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5), 8, 8)
 
 
 class GlensoundPage(QWidget):

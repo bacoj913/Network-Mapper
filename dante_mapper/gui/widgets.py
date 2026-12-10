@@ -378,23 +378,23 @@ class RowFlash(QWidget):
         model = self.view.model()
         if model is None:
             return
-        p = QPainter(self)
-        tint = new.tint(self.color() if callable(self.color) else self.color)
-        width, height = self.width(), self.height()
-        for row in range(model.rowCount()):
-            y = self._row_y(row)
-            if y is None or y[0] > height or y[0] + y[1] < 0:
-                continue
-            if any(new.has(i) for i in self.ids_of(row) if i):
-                p.fillRect(QRect(0, y[0], width, y[1]), tint)
-        if self.ids_of_column is not None:
-            for col in range(model.columnCount()):
-                x = self.view.columnViewportPosition(col)
-                w = self.view.columnWidth(col)
-                if x > width or x + w < 0:
+        with QPainter(self) as p:
+            tint = new.tint(self.color() if callable(self.color) else self.color)
+            width, height = self.width(), self.height()
+            for row in range(model.rowCount()):
+                y = self._row_y(row)
+                if y is None or y[0] > height or y[0] + y[1] < 0:
                     continue
-                if any(new.has(i) for i in self.ids_of_column(col) if i):
-                    p.fillRect(QRect(x, 0, w, height), tint)
+                if any(new.has(i) for i in self.ids_of(row) if i):
+                    p.fillRect(QRect(0, y[0], width, y[1]), tint)
+            if self.ids_of_column is not None:
+                for col in range(model.columnCount()):
+                    x = self.view.columnViewportPosition(col)
+                    w = self.view.columnWidth(col)
+                    if x > width or x + w < 0:
+                        continue
+                    if any(new.has(i) for i in self.ids_of_column(col) if i):
+                        p.fillRect(QRect(x, 0, w, height), tint)
 
     def _row_y(self, row):
         """A row's (y, height) in the viewport, or None when it is not shown."""

@@ -541,21 +541,21 @@ class CornerLabels(QWidget):
     def paintEvent(self, _event):
         """Draw the corner: "Transmitters →" at the top right, "↓ Receivers" at the bottom
         left."""
-        p = QPainter(self)
-        p.setRenderHint(QPainter.Antialiasing)
-        palette = self.view.palette()
-        p.fillRect(self.rect(), palette.window())
-        p.setPen(palette.mid().color())
-        p.drawLine(self.rect().topRight(), self.rect().bottomRight())
-        p.drawLine(self.rect().bottomLeft(), self.rect().bottomRight())
-        out, into = "Transmitters  →", "↓  Receivers"
-        f = QFont()
-        f.setBold(True)
-        p.setFont(f)
-        p.setPen(palette.windowText().color())
-        r = self.rect().adjusted(10, 8, -10, -8)
-        p.drawText(r, Qt.AlignRight | Qt.AlignTop, out)
-        p.drawText(r, Qt.AlignLeft | Qt.AlignBottom, into)
+        with QPainter(self) as p:
+            p.setRenderHint(QPainter.Antialiasing)
+            palette = self.view.palette()
+            p.fillRect(self.rect(), palette.window())
+            p.setPen(palette.mid().color())
+            p.drawLine(self.rect().topRight(), self.rect().bottomRight())
+            p.drawLine(self.rect().bottomLeft(), self.rect().bottomRight())
+            out, into = "Transmitters  →", "↓  Receivers"
+            f = QFont()
+            f.setBold(True)
+            p.setFont(f)
+            p.setPen(palette.windowText().color())
+            r = self.rect().adjusted(10, 8, -10, -8)
+            p.drawText(r, Qt.AlignRight | Qt.AlignTop, out)
+            p.drawText(r, Qt.AlignLeft | Qt.AlignBottom, into)
 
 
 class RoutingView(QTableView):

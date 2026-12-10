@@ -31,77 +31,77 @@ class ChannelTimeline(QWidget):
         self.setMinimumHeight(sum(h for _, h in LANES) + LANE_GAP * len(LANES) + 38)
 
     def paintEvent(self, _):
-        p = QPainter(self)
-        p.setRenderHint(QPainter.Antialiasing)
-        c = theme.colors(theme.is_dark())
-        font = p.font()
-        font.setPointSizeF(max(7.0, font.pointSizeF() * 0.85))
-        p.setFont(font)
-        now = time.time()
-        start = now - self.span
-        rows = wireless.HISTORY.get(self.key, since=start)
-        w = self.width() - LABEL_W - 4
-        p.setPen(c["text"])
-        p.drawText(QRectF(0, 0, self.width(), 16), Qt.AlignLeft | Qt.AlignVCenter,
-                   wireless.HISTORY.names.get(self.key, "Channel %d" % self.key[1]))
-        y = 20
+        with QPainter(self) as p:
+            p.setRenderHint(QPainter.Antialiasing)
+            c = theme.colors(theme.is_dark())
+            font = p.font()
+            font.setPointSizeF(max(7.0, font.pointSizeF() * 0.85))
+            p.setFont(font)
+            now = time.time()
+            start = now - self.span
+            rows = wireless.HISTORY.get(self.key, since=start)
+            w = self.width() - LABEL_W - 4
+            p.setPen(c["text"])
+            p.drawText(QRectF(0, 0, self.width(), 16), Qt.AlignLeft | Qt.AlignVCenter,
+                       wireless.HISTORY.names.get(self.key, "Channel %d" % self.key[1]))
+            y = 20
 
-        def x_of(t):
-            return LABEL_W + w * (t - start) / float(self.span)
-        for name, h in LANES:
-            lane = QRectF(LABEL_W, y, w, h)
-            p.setPen(c["muted"])
-            p.drawText(QRectF(0, y, LABEL_W - 6, h), Qt.AlignRight | Qt.AlignVCenter, name)
-            path = QPainterPath()
-            path.addRoundedRect(lane, 3, 3)
-            p.fillPath(path, c["base"])
-            p.save()
-            p.setClipPath(path)
-            if name == "Antenna":
-                for (t, _rf, _a, _b, ant, tx), nxt in zip(rows, rows[1:] + [None]):
-                    if not tx or ant not in ("A", "B"):
-                        continue
-                    x1, x2 = x_of(t), x_of(nxt[0] if nxt else now)
-                    p.fillRect(QRectF(x1, y + 2, max(1.0, x2 - x1), h - 4),
-                               c["info"] if ant == "A" else c["faint"])
-            else:
-                index, low, high, key = {"RF": (1, -100.0, -30.0, "info"),
-                                         "Audio": (2, -50.0, 0.0, "ok"),
-                                         "Battery": (3, 0.0, 100.0, "ok")}[name]
-                pen = QPen(c[key], 2 if name == "Battery" else 1.5)
-                p.setPen(pen)
-                last = None
-                for row in rows:
-                    value = row[index]
-                    if value is None:
-                        last = None
-                        continue
-                    frac = max(0.0, min(1.0, (value - low) / (high - low)))
-                    point = QPointF(x_of(row[0]), y + h - 2 - (h - 4) * frac)
-                    if last is not None:
-                        p.drawLine(last, point)
-                        if name != "Battery":  # (RF and audio: filled below the line)
-                            fill = c[key]
-                            fill.setAlpha(70)
-                            p.fillRect(QRectF(last.x(), point.y(), point.x() - last.x(),
-                                              y + h - point.y()), fill)
-                    last = point
-            p.restore()
-            p.setPen(QPen(c["border"], 1))
-            p.setBrush(Qt.NoBrush)
-            p.drawPath(path)
-            y += h + LANE_GAP
-        p.setPen(c["muted"])  # (the time along the bottom: the span's start to now)
-        steps = {300: 5, 1800: 6, 7200: 4, 14400: 4}.get(self.span, 4)  # (round marks)
-        for i in range(steps + 1):
-            ago = self.span * (steps - i) / float(steps)
-            text = "Now" if not ago else "-%d min" % round(ago / 60) if ago < 3600 else \
-                "-%g h" % round(ago / 3600.0, 1)
-            x = LABEL_W + w * i / float(steps)
-            last = i == steps
-            align = Qt.AlignLeft if i == 0 else Qt.AlignRight if last else Qt.AlignHCenter
-            box = QRectF(x - (0 if i == 0 else 60 if last else 30), y, 60, 14)
-            p.drawText(box, align | Qt.AlignVCenter, text)
+            def x_of(t):
+                return LABEL_W + w * (t - start) / float(self.span)
+            for name, h in LANES:
+                lane = QRectF(LABEL_W, y, w, h)
+                p.setPen(c["muted"])
+                p.drawText(QRectF(0, y, LABEL_W - 6, h), Qt.AlignRight | Qt.AlignVCenter, name)
+                path = QPainterPath()
+                path.addRoundedRect(lane, 3, 3)
+                p.fillPath(path, c["base"])
+                p.save()
+                p.setClipPath(path)
+                if name == "Antenna":
+                    for (t, _rf, _a, _b, ant, tx), nxt in zip(rows, rows[1:] + [None]):
+                        if not tx or ant not in ("A", "B"):
+                            continue
+                        x1, x2 = x_of(t), x_of(nxt[0] if nxt else now)
+                        p.fillRect(QRectF(x1, y + 2, max(1.0, x2 - x1), h - 4),
+                                   c["info"] if ant == "A" else c["faint"])
+                else:
+                    index, low, high, key = {"RF": (1, -100.0, -30.0, "info"),
+                                             "Audio": (2, -50.0, 0.0, "ok"),
+                                             "Battery": (3, 0.0, 100.0, "ok")}[name]
+                    pen = QPen(c[key], 2 if name == "Battery" else 1.5)
+                    p.setPen(pen)
+                    last = None
+                    for row in rows:
+                        value = row[index]
+                        if value is None:
+                            last = None
+                            continue
+                        frac = max(0.0, min(1.0, (value - low) / (high - low)))
+                        point = QPointF(x_of(row[0]), y + h - 2 - (h - 4) * frac)
+                        if last is not None:
+                            p.drawLine(last, point)
+                            if name != "Battery":  # (RF and audio: filled below the line)
+                                fill = c[key]
+                                fill.setAlpha(70)
+                                p.fillRect(QRectF(last.x(), point.y(), point.x() - last.x(),
+                                                  y + h - point.y()), fill)
+                        last = point
+                p.restore()
+                p.setPen(QPen(c["border"], 1))
+                p.setBrush(Qt.NoBrush)
+                p.drawPath(path)
+                y += h + LANE_GAP
+            p.setPen(c["muted"])  # (the time along the bottom: the span's start to now)
+            steps = {300: 5, 1800: 6, 7200: 4, 14400: 4}.get(self.span, 4)  # (round marks)
+            for i in range(steps + 1):
+                ago = self.span * (steps - i) / float(steps)
+                text = "Now" if not ago else "-%d min" % round(ago / 60) if ago < 3600 else \
+                    "-%g h" % round(ago / 3600.0, 1)
+                x = LABEL_W + w * i / float(steps)
+                last = i == steps
+                align = Qt.AlignLeft if i == 0 else Qt.AlignRight if last else Qt.AlignHCenter
+                box = QRectF(x - (0 if i == 0 else 60 if last else 30), y, 60, 14)
+                p.drawText(box, align | Qt.AlignVCenter, text)
 
 
 class TimelinePage(QWidget):
@@ -184,44 +184,44 @@ class BandPlot(QWidget):
         self.setMinimumHeight(110)
 
     def paintEvent(self, _):
-        p = QPainter(self)
-        p.setRenderHint(QPainter.Antialiasing)
-        c = theme.colors(theme.is_dark())
-        rect = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -20.5)
-        path = QPainterPath()
-        path.addRoundedRect(rect, 3, 3)
-        p.fillPath(path, c["base"])
-        freqs = [r["frequency"] for r in self.rows]
-        if freqs:
-            low = min(freqs) - 2
-            high = max(freqs) + 2
-            if high - low < 12:
-                mid = (high + low) / 2
-                low, high = mid - 6, mid + 6
+        with QPainter(self) as p:
+            p.setRenderHint(QPainter.Antialiasing)
+            c = theme.colors(theme.is_dark())
+            rect = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -20.5)
+            path = QPainterPath()
+            path.addRoundedRect(rect, 3, 3)
+            p.fillPath(path, c["base"])
+            freqs = [r["frequency"] for r in self.rows]
+            if freqs:
+                low = min(freqs) - 2
+                high = max(freqs) + 2
+                if high - low < 12:
+                    mid = (high + low) / 2
+                    low, high = mid - 6, mid + 6
 
-            def x_of(mhz):
-                return rect.left() + rect.width() * (mhz - low) / (high - low)
-            font = p.font()
-            font.setPointSizeF(max(7.0, font.pointSizeF() * 0.8))
-            p.setFont(font)
-            first = 470 + 6 * max(0, int((low - 470) // 6))
-            for edge in range(int(first), int(high) + 6, 6):  # TV channel edges
-                if 470 <= edge < 698 and low <= edge <= high:
-                    p.setPen(QPen(c["border"], 1))
-                    x = x_of(edge)
-                    p.drawLine(QPointF(x, rect.top()), QPointF(x, rect.bottom()))
-                ch = wireless.tv_channel(edge + 3)
-                if ch and low <= edge + 3 <= high:
-                    p.setPen(c["muted"])
-                    p.drawText(QRectF(x_of(edge + 3) - 20, rect.bottom() + 2, 40, 16),
-                               Qt.AlignCenter, str(ch))
-            for r in self.rows:
-                bad = r["result"] != "Compatible"
-                p.setPen(QPen(c["error"] if bad else c["ok"], 2))
-                x = x_of(r["frequency"])
-                p.drawLine(QPointF(x, rect.top() + 8), QPointF(x, rect.bottom()))
-        p.setPen(QPen(c["border"], 1))
-        p.drawPath(path)
+                def x_of(mhz):
+                    return rect.left() + rect.width() * (mhz - low) / (high - low)
+                font = p.font()
+                font.setPointSizeF(max(7.0, font.pointSizeF() * 0.8))
+                p.setFont(font)
+                first = 470 + 6 * max(0, int((low - 470) // 6))
+                for edge in range(int(first), int(high) + 6, 6):  # TV channel edges
+                    if 470 <= edge < 698 and low <= edge <= high:
+                        p.setPen(QPen(c["border"], 1))
+                        x = x_of(edge)
+                        p.drawLine(QPointF(x, rect.top()), QPointF(x, rect.bottom()))
+                    ch = wireless.tv_channel(edge + 3)
+                    if ch and low <= edge + 3 <= high:
+                        p.setPen(c["muted"])
+                        p.drawText(QRectF(x_of(edge + 3) - 20, rect.bottom() + 2, 40, 16),
+                                   Qt.AlignCenter, str(ch))
+                for r in self.rows:
+                    bad = r["result"] != "Compatible"
+                    p.setPen(QPen(c["error"] if bad else c["ok"], 2))
+                    x = x_of(r["frequency"])
+                    p.drawLine(QPointF(x, rect.top() + 8), QPointF(x, rect.bottom()))
+            p.setPen(QPen(c["border"], 1))
+            p.drawPath(path)
 
 
 class FrequenciesPage(QWidget):

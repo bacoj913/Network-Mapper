@@ -420,6 +420,20 @@ class PeakHold(unittest.TestCase):
             meter.set_level(-30.0)  # (hold off: the old peak drops)
             self.assertEqual(meter.peak[0], -30.0)
 
+    def test_device_clip_flag(self):
+        """A device's own clip flag decides the clip light, not the meter's clip level."""
+        from PySide6.QtWidgets import QApplication
+        from dante_mapper.gui import glensoundview as G
+        QApplication.instance() or QApplication([])
+        meter = G.Meter(100)
+        meter.set_level(-0.5, clip=False)  # (over CLIP, the amplifier not clipping)
+        self.assertFalse(meter.latched)
+        meter.set_level(-6.0, clip=True)
+        self.assertTrue(meter.latched)
+        other = G.Meter(100)
+        other.set_level(-0.5)  # (no flag: from the level)
+        self.assertTrue(other.latched)
+
 
 if __name__ == "__main__":
     unittest.main()

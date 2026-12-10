@@ -44,6 +44,7 @@ def volts_text(volts):
         "%d" % round(volts)
 
 
+HEARD = {}  # {amplifier ip or serial: unica.hear's slots}, kept while the app runs
 MATRIX_CACHE = {}  # {amplifier IP: its matrix last read}, kept while the app runs
 
 
@@ -150,46 +151,46 @@ class MatrixGrid(QWidget):
         if not self.matrix:
             return
         c = theme.colors(theme.is_dark())
-        p = QPainter(self)
-        font = QFont(self.font())
-        font.setPixelSize(11)
-        p.setFont(font)
-        rows, cols = self._size()
-        w, h = self.CELL_W, self.CELL_H
-        mutes_in = self.matrix.get("input_mutes") or []
-        for k in range(cols):  # (the inputs across the top; a muted input amber)
-            p.setPen(c["warning"] if k < len(mutes_in) and mutes_in[k] else c["text"])
-            p.drawText(QRectF(self.LABEL_W + k * w, 0, w, self.HEAD_H), Qt.AlignCenter,
-                       "In %d" % (k + 1))
-        for n in range(rows):
-            y = self.HEAD_H + n * h
-            if n % 2:  # (alternating rows)
-                p.fillRect(QRectF(0, y, self.LABEL_W + cols * w, h), c["base"])
-            name = self.outs[n] if n < len(self.outs) else ""
-            p.setPen(c["text"])
-            label = "Out %d" % (n + 1) + ("  " + name if name else "")
-            p.drawText(QRectF(4, y, self.LABEL_W - 8, h), Qt.AlignLeft | Qt.AlignVCenter,
-                       p.fontMetrics().elidedText(label, Qt.ElideRight, self.LABEL_W - 8))
-            for k in range(cols):
-                cell = QRectF(self.LABEL_W + k * w, y, w, h)
-                gain, muted = self.matrix["gains"][n][k], self.matrix["mutes"][n][k]
-                if self.matrix.get("unread"):
-                    continue  # (not read yet: an empty cell)
-                if gain is None:
-                    p.setPen(c["faint"])
-                    p.drawText(cell, Qt.AlignCenter, "·")
-                    continue
-                if not muted:  # (on: the cell filled, so the routing reads at a glance)
-                    p.fillRect(cell.adjusted(2, 2, -2, -2), c["info"].darker(170))
-                p.setPen(c["muted"] if muted else c["text"])
-                p.drawText(cell, Qt.AlignCenter, "M" if muted else "%g" % round(gain, 1))
-        p.setPen(c["border"])
-        for k in range(cols + 1):
-            x = self.LABEL_W + k * w + 0.5
-            p.drawLine(int(x), self.HEAD_H, int(x), self.HEAD_H + rows * h)
-        for n in range(rows + 1):
-            y = self.HEAD_H + n * h + 0.5
-            p.drawLine(self.LABEL_W, int(y), self.LABEL_W + cols * w, int(y))
+        with QPainter(self) as p:
+            font = QFont(self.font())
+            font.setPixelSize(11)
+            p.setFont(font)
+            rows, cols = self._size()
+            w, h = self.CELL_W, self.CELL_H
+            mutes_in = self.matrix.get("input_mutes") or []
+            for k in range(cols):  # (the inputs across the top; a muted input amber)
+                p.setPen(c["warning"] if k < len(mutes_in) and mutes_in[k] else c["text"])
+                p.drawText(QRectF(self.LABEL_W + k * w, 0, w, self.HEAD_H), Qt.AlignCenter,
+                           "In %d" % (k + 1))
+            for n in range(rows):
+                y = self.HEAD_H + n * h
+                if n % 2:  # (alternating rows)
+                    p.fillRect(QRectF(0, y, self.LABEL_W + cols * w, h), c["base"])
+                name = self.outs[n] if n < len(self.outs) else ""
+                p.setPen(c["text"])
+                label = "Out %d" % (n + 1) + ("  " + name if name else "")
+                p.drawText(QRectF(4, y, self.LABEL_W - 8, h), Qt.AlignLeft | Qt.AlignVCenter,
+                           p.fontMetrics().elidedText(label, Qt.ElideRight, self.LABEL_W - 8))
+                for k in range(cols):
+                    cell = QRectF(self.LABEL_W + k * w, y, w, h)
+                    gain, muted = self.matrix["gains"][n][k], self.matrix["mutes"][n][k]
+                    if self.matrix.get("unread"):
+                        continue  # (not read yet: an empty cell)
+                    if gain is None:
+                        p.setPen(c["faint"])
+                        p.drawText(cell, Qt.AlignCenter, "·")
+                        continue
+                    if not muted:  # (on: the cell filled, so the routing reads at a glance)
+                        p.fillRect(cell.adjusted(2, 2, -2, -2), c["info"].darker(170))
+                    p.setPen(c["muted"] if muted else c["text"])
+                    p.drawText(cell, Qt.AlignCenter, "M" if muted else "%g" % round(gain, 1))
+            p.setPen(c["border"])
+            for k in range(cols + 1):
+                x = self.LABEL_W + k * w + 0.5
+                p.drawLine(int(x), self.HEAD_H, int(x), self.HEAD_H + rows * h)
+            for n in range(rows + 1):
+                y = self.HEAD_H + n * h + 0.5
+                p.drawLine(self.LABEL_W, int(y), self.LABEL_W + cols * w, int(y))
 
 
 class SourceGrid(QWidget):
@@ -276,46 +277,46 @@ class SourceGrid(QWidget):
         if not self.inputs:
             return
         c = theme.colors(theme.is_dark())
-        p = QPainter(self)
-        font = QFont(self.font())
-        font.setPixelSize(11)
-        p.setFont(font)
-        w, h = self.CELL_W, self.CELL_H
-        for k in range(4):
-            p.setPen(c["text"])
-            p.drawText(QRectF(self.LABEL_W + k * w, 0, w, self.HEAD_H), Qt.AlignCenter,
-                       "P%d" % (k + 1))
-        for n, i in enumerate(self.inputs):
-            y = self.HEAD_H + n * h
-            if n % 2:  # (alternating rows)
-                p.fillRect(QRectF(0, y, self.LABEL_W + 4 * w, h), c["base"])
-            p.setPen(c["text"])
-            p.drawText(QRectF(4, y, self.LABEL_W - 8, h), Qt.AlignLeft | Qt.AlignVCenter,
-                       "In %d" % i["index"])
-            use = self.used.get(i["index"]) or {}
-            for k, slot in enumerate(self._slots(i)):
-                cell = QRectF(self.LABEL_W + k * w, y, w, h)
-                name = self._name(i, slot)
-                if not name:
-                    p.setPen(c["faint"])
-                    p.drawText(cell, Qt.AlignCenter, "·")
-                    continue
-                if use.get("rank") == k + 1:  # (in use: blue, amber on a backup)
-                    p.fillRect(cell.adjusted(2, 2, -2, -2),
-                               c["warning"] if use.get("backup") else c["accent"])
-                    p.setPen(c["accent_text"])
-                else:
-                    p.setPen(c["text"])
-                p.drawText(cell, Qt.AlignCenter, p.fontMetrics().elidedText(
-                    name, Qt.ElideRight, w - 6))
-        p.setPen(c["border"])
-        rows = len(self.inputs)
-        for k in range(5):
-            x = self.LABEL_W + k * w + 0.5
-            p.drawLine(int(x), self.HEAD_H, int(x), self.HEAD_H + rows * h)
-        for n in range(rows + 1):
-            y = self.HEAD_H + n * h + 0.5
-            p.drawLine(self.LABEL_W, int(y), self.LABEL_W + 4 * w, int(y))
+        with QPainter(self) as p:
+            font = QFont(self.font())
+            font.setPixelSize(11)
+            p.setFont(font)
+            w, h = self.CELL_W, self.CELL_H
+            for k in range(4):
+                p.setPen(c["text"])
+                p.drawText(QRectF(self.LABEL_W + k * w, 0, w, self.HEAD_H), Qt.AlignCenter,
+                           "P%d" % (k + 1))
+            for n, i in enumerate(self.inputs):
+                y = self.HEAD_H + n * h
+                if n % 2:  # (alternating rows)
+                    p.fillRect(QRectF(0, y, self.LABEL_W + 4 * w, h), c["base"])
+                p.setPen(c["text"])
+                p.drawText(QRectF(4, y, self.LABEL_W - 8, h), Qt.AlignLeft | Qt.AlignVCenter,
+                           "In %d" % i["index"])
+                use = self.used.get(i["index"]) or {}
+                for k, slot in enumerate(self._slots(i)):
+                    cell = QRectF(self.LABEL_W + k * w, y, w, h)
+                    name = self._name(i, slot)
+                    if not name:
+                        p.setPen(c["faint"])
+                        p.drawText(cell, Qt.AlignCenter, "·")
+                        continue
+                    if use.get("rank") == k + 1:  # (in use: blue, amber on a backup)
+                        p.fillRect(cell.adjusted(2, 2, -2, -2),
+                                   c["warning"] if use.get("backup") else c["accent"])
+                        p.setPen(c["accent_text"])
+                    else:
+                        p.setPen(c["text"])
+                    p.drawText(cell, Qt.AlignCenter, p.fontMetrics().elidedText(
+                        name, Qt.ElideRight, w - 6))
+            p.setPen(c["border"])
+            rows = len(self.inputs)
+            for k in range(5):
+                x = self.LABEL_W + k * w + 0.5
+                p.drawLine(int(x), self.HEAD_H, int(x), self.HEAD_H + rows * h)
+            for n in range(rows + 1):
+                y = self.HEAD_H + n * h + 0.5
+                p.drawLine(self.LABEL_W, int(y), self.LABEL_W + 4 * w, int(y))
 
 
 class PowersoftPage(LAcousticsPage):
@@ -347,23 +348,9 @@ class PowersoftPage(LAcousticsPage):
         return holder
 
     def _panel(self, box):
-        """The Amplifier and Status panels, then the input matrix."""
+        """The Amplifier and Status panels, then Sources and the matrix."""
         super()._panel(box)
         row = box.itemAt(box.count() - 1).layout()
-        group = Panel()
-        lay = QVBoxLayout(group)
-        lay.setContentsMargins(12, 8, 12, 12)
-        lay.setSpacing(6)
-        lay.addWidget(_heading("Matrix"))
-        self.matrix = MatrixGrid()
-        self.matrix.changed.connect(self.changed)
-        self.controls["Matrix"] = self.matrix  # (Allow changes: as the other controls)
-        lay.addWidget(self.matrix)
-        self.matrix_note = QLabel("Not read")
-        self.matrix_note.setObjectName("emptyDetail")
-        lay.addWidget(self.matrix_note)
-        lay.addStretch(1)
-        row.insertWidget(row.count() - 1, group)  # (before the row's stretch)
         # Each input's sources by priority, the one in use filled (unica.input_sources).
         group = Panel()
         lay = QVBoxLayout(group)
@@ -379,6 +366,20 @@ class PowersoftPage(LAcousticsPage):
         lay.addWidget(self.sources_note)
         lay.addStretch(1)
         row.insertWidget(row.count() - 1, group)
+        group = Panel()
+        lay = QVBoxLayout(group)
+        lay.setContentsMargins(12, 8, 12, 12)
+        lay.setSpacing(6)
+        lay.addWidget(_heading("Matrix"))
+        self.matrix = MatrixGrid()
+        self.matrix.changed.connect(self.changed)
+        self.controls["Matrix"] = self.matrix  # (Allow changes: as the other controls)
+        lay.addWidget(self.matrix)
+        self.matrix_note = QLabel("Not read")
+        self.matrix_note.setObjectName("emptyDetail")
+        lay.addWidget(self.matrix_note)
+        lay.addStretch(1)
+        row.insertWidget(row.count() - 1, group)  # (before the row's stretch)
 
     def _unit(self, index):
         self.volts = PowersoftPage.unit_volts = index == 1
@@ -418,10 +419,14 @@ class PowersoftPage(LAcousticsPage):
         self.matrix.setVisible(bool(shown))
         self.matrix_note.setText("Reading…" if shown and not matrix else "Not read")
         self.matrix_note.setVisible(not matrix)
+        # (the source slots that have had signal on this amplifier: a drop from one is a
+        # backup)
+        heard = HEARD.setdefault(key, {}) if key else {}
+        unica.hear(heard, reading.get("meters"))
         if self.input_names is not None:  # (the source each input is on: P1, P2..)
-            self.input_names.set_sources(unica.input_sources(reading))
+            self.input_names.set_sources(unica.input_sources(reading, heard))
         inputs = [i for i in reading.get("inputs") or [] if i["index"] <= count]
-        used = {s["index"]: s for s in unica.input_sources(dict(reading, outputs=[]))}
+        used = {s["index"]: s for s in unica.input_sources(reading, heard, routed_only=False)}
         self.sources.set_inputs(inputs, used, count)
         self.sources.setVisible(bool(inputs))
         self.sources_note.setVisible(not inputs)
@@ -447,7 +452,8 @@ class PowersoftPage(LAcousticsPage):
             meter.set_marks([db for db, _ in marks])
             readout.setVisible(self.volts)
             v, a = state.get("volts"), state.get("amps")
-            meter.set_level(volts_db(v), heat=levels[n] if n < len(levels) else None)
+            meter.set_level(volts_db(v), heat=levels[n] if n < len(levels) else None,
+                            clip=state.get("clip"))
             if self.volts:
                 readout.setText("%s V · %.1f A" % (volts_text(v or 0.0), a or 0.0)
                                 if v is not None else "—")

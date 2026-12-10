@@ -404,7 +404,7 @@ class AmpPowerTest(unittest.TestCase):
         now[0].update(source="Analog 1", rank=4, backup=True)
         reads = iter([now, info["sources"]])
 
-        def read_sources(ip, outputs, user, password):
+        def read_sources(ip, outputs, user, password, heard=None):
             if ip != "192.168.10.31":
                 raise OSError("no answer")
             return next(reads)

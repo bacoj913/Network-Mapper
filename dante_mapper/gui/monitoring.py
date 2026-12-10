@@ -27,7 +27,7 @@ import time
 
 from PySide6.QtCore import QEvent, QObject, QPointF, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import (QBrush, QColor, QFont, QFontMetrics, QLinearGradient, QPainter,
-                           QPainterPath, QPen, QPixmap, QPolygonF, QRegion, QStandardItem,
+                           QPainterPath, QPen, QPixmap, QPolygonF, QStandardItem,
                            QStandardItemModel)
 from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QFrame, QGraphicsItem,
                                QGraphicsProxyWidget, QGraphicsScene, QGraphicsView,
@@ -123,6 +123,14 @@ class _Bridge(QObject):
     reading = Signal(object)  # (device id, reading)
 
 
+def _tile_colors(widget):
+    """The fill of the tile a widget is on (Tile.body_colors): an opaque meter's background."""
+    tile = widget.parentWidget()
+    while tile is not None and not isinstance(tile, Tile):
+        tile = tile.parentWidget()
+    return tile.body_colors() if tile is not None else [_colors()["node_body"]]
+
+
 class MeterBar(QWidget):
     """One channel of an amplifier: its meter and its number; its name in the tooltip."""
 
@@ -136,6 +144,7 @@ class MeterBar(QWidget):
         self.meter.inset = 1  # (no scale beside it: its travel the whole height)
         self.meter.light_room = LIGHT_H + 1  # (its clip light, the top of the meter)
         self.meter.setFixedSize(BAR_W, METER_H + self.meter.light_room)
+        self.meter.set_backdrop(lambda: _tile_colors(self))  # (opaque: redraws the meter only)
         box.addWidget(self.meter)
         self.label = NameTag(number)
         self.meter.clipped.connect(self.label.set_clip)
@@ -152,8 +161,8 @@ class MeterBar(QWidget):
         self.label.setFixedWidth(width)
         self.setFixedWidth(width)
 
-    def set_level(self, db):
-        self.meter.set_level(db)
+    def set_level(self, db, clip=None):
+        self.meter.set_level(db, clip=clip)
 
     def set_name(self, name):
         self.setToolTip("%s %d%s" % (self.kind, self.number, " (%s)" % name if name else ""))
@@ -195,19 +204,20 @@ class NameTag(QWidget):
     def paintEvent(self, _):
         # Drawn once into a picture at the size it is shown (the page is scaled), then copied:
         # the page is drawn again with each meter reading, the names seldom change.
-        p = QPainter(self)
-        scale = max(1.0, abs(p.deviceTransform().m11()))
-        c = theme.shared_colors()
-        color = c["error"] if self.clip else c["warning"] if self.warned else c["text"]
-        key = (self.name, self.hidden, self.number, self.width(), self.height(), color.rgba(),
-               self.font().key(), scale)
-        if getattr(self, "picture", (None,))[0] != key:
-            picture = QPixmap(math.ceil(self.width() * scale), math.ceil(self.height() * scale))
-            picture.setDevicePixelRatio(scale)
-            picture.fill(Qt.transparent)
-            self._draw(QPainter(picture), color)
-            self.picture = (key, picture)
-        p.drawPixmap(0, 0, self.picture[1])
+        with QPainter(self) as p:
+            scale = max(1.0, abs(p.deviceTransform().m11()))
+            c = theme.shared_colors()
+            color = c["error"] if self.clip else c["warning"] if self.warned else c["text"]
+            key = (self.name, self.hidden, self.number, self.width(), self.height(), color.rgba(),
+                   self.font().key(), scale)
+            if getattr(self, "picture", (None,))[0] != key:
+                picture = QPixmap(math.ceil(self.width() * scale), math.ceil(self.height() * scale))
+                picture.setDevicePixelRatio(scale)
+                picture.fill(Qt.transparent)
+                with QPainter(picture) as painter:
+                    self._draw(painter, color)
+                self.picture = (key, picture)
+            p.drawPixmap(0, 0, self.picture[1])
 
     def _draw(self, p, color):
         p.setRenderHint(QPainter.TextAntialiasing)
@@ -217,7 +227,6 @@ class NameTag(QWidget):
         p.setPen(color)
         if not self.name or self.hidden:
             p.drawText(QRectF(0, 0, self.width(), self.SHORT), Qt.AlignCenter, str(self.number))
-            p.end()
             return
         metrics = p.fontMetrics()
         # (cut in the middle: the end, often the side or number, stays: "FR…L")
@@ -230,7 +239,14 @@ class NameTag(QWidget):
         p.rotate(-90)
         p.drawText(QRectF(0, -metrics.height() / 2.0, self.height() - 2, metrics.height()),
                    Qt.AlignRight | Qt.AlignVCenter, text)
-        p.end()
+
+
+def _clips(meters, kind):
+    """A Powersoft amplifier's own clip flags for its "inputs" or "outputs" (unica
+    parse_meters; none from other amplifiers)."""
+    if kind == "inputs":
+        return meters.get("input_clip") or []
+    return [s.get("clip") for s in meters.get("output") or []]
 
 
 class MeterGroup(QWidget):
@@ -273,9 +289,12 @@ class MeterGroup(QWidget):
         for bar, width in zip(self.bars, widths):
             bar.set_bar_width(width)
 
-    def set_levels(self, levels):
+    def set_levels(self, levels, clips=()):
+        """Levels in dB; `clips`: the device's own clip flags (a Powersoft amplifier's), in
+        place of the meter's clip level."""
         for n, bar in enumerate(self.bars):
-            bar.set_level(levels[n] if n < len(levels) else None)
+            bar.set_level(levels[n] if n < len(levels) else None,
+                          clips[n] if n < len(clips) else None)
 
     def set_names(self, names):
         for n, bar in enumerate(self.bars):
@@ -384,99 +403,106 @@ class Tile(QWidget):
         if event.button() == Qt.LeftButton:
             self.clicked.emit(self.device["id"])
 
+    def body_colors(self):
+        """The fill of its body, in order: the tile's color, then the tint while it flashes
+        (just found)."""
+        c = _colors()
+        if NewDevices.shared().has(self.device["id"]):
+            return [c["node_body"], NewDevices.tint(c["info"])]
+        return [c["node_body"]]
+
     def paintEvent(self, event):
         c = _colors()
-        p = QPainter(self)
-        flash = NewDevices.shared().has(self.device["id"])  # just found: the tile flashes
-        if self.rect().adjusted(6, self.head_height() + 1, -6, -6).contains(event.rect()):
-            # (only inside the body, behind a meter that moved: its fill, not the title bar)
-            p.fillRect(event.rect(), c["node_body"])
+        with QPainter(self) as p:
+            flash = NewDevices.shared().has(self.device["id"])  # just found: the tile flashes
+            if self.rect().adjusted(6, self.head_height() + 1, -6, -6).contains(event.rect()):
+                # (only inside the body: its fill, not the title bar)
+                for color in self.body_colors():
+                    p.fillRect(event.rect(), color)
+                return
+            p.setRenderHint(QPainter.Antialiasing)
+            r = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+            path = QPainterPath()
+            path.addRoundedRect(r, 6, 6)
+            p.fillPath(path, c["node_body"])
             if flash:
-                p.fillRect(event.rect(), NewDevices.tint(c["info"]))
-            return
-        p.setRenderHint(QPainter.Antialiasing)
-        r = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
-        path = QPainterPath()
-        path.addRoundedRect(r, 6, 6)
-        p.fillPath(path, c["node_body"])
-        if flash:
-            p.fillPath(path, NewDevices.tint(c["info"]))
-        head_rect = QRectF(r.x(), r.y(), r.width(), self.head_height())
-        head = QPainterPath()
-        head.addRoundedRect(head_rect, 6, 6)
-        fill, ink = QBrush(c["node_head"]), _ink(c["node_head"])
-        if self.kind:  # (a switch: the bar in its kind's color, as on the map)
-            bar, ink = theme.bar_colors(self.kind, c)
-            fill = QBrush(bar)
-        parts = []  # (split tape: each later color's part of the bar, and its ink)
-        x = head_rect.x() + 10
-        if self.tape and self.style == "split":
-            # The cable tape across the title bar, split on the diagonal (as on the map): the
-            # same slant on every tile, whatever its width (that of a TILE_W wide one), the
-            # first split at the same share of the width; the later colors share the rest.
-            start = QPointF(head_rect.x() + 0.64 * (head_rect.width() - TILE_W), head_rect.y())
-            end = start + QPointF(TILE_W, HEAD + 30)
-            grad = QLinearGradient(start, end)
-            grad.setColorAt(0, self.tape[0])
-            step = (SPLIT_END - SPLIT) / max(1, len(self.tape) - 1)
-            ats = [SPLIT + i * step for i in range(len(self.tape) - 1)]
-            for i, (at, color) in enumerate(zip(ats, self.tape[1:])):
-                grad.setColorAt(at, self.tape[i])
-                grad.setColorAt(at + 0.0001, color)
-                part = _split_side(start, end, at)
-                if i + 1 < len(ats):
-                    part = part.subtracted(_split_side(start, end, ats[i + 1]))
-                parts.append((part, _ink(color)))
-            grad.setColorAt(1, self.tape[-1])
-            fill, ink = QBrush(grad), _ink(self.tape[0])
-        p.fillPath(head, fill)
-        p.fillRect(QRectF(head_rect.x(), head_rect.bottom() - 8, head_rect.width(), 8), fill)
-        if self.tape and self.style == "edge":
-            p.save()
-            p.setClipPath(path)
-            band = head_rect.height() / len(self.tape)
-            for i, color in enumerate(self.tape):
-                p.fillRect(QRectF(head_rect.x(), head_rect.y() + i * band, 14, band), color)
-            p.restore()
-            x += 12
-        p.setPen(QPen(c["node_border"], 1))  # (plain: a problem is in the bottom line's color)
-        p.setBrush(Qt.NoBrush)
-        p.drawPath(path)
-        p.setPen(QPen(c["node_border"], 1))
-        p.drawLine(QPointF(head_rect.x(), head_rect.bottom()),
-                   QPointF(head_rect.right(), head_rect.bottom()))
-        font = QFont(self.font())
-        font.setPixelSize(12)
-        font.setBold(True)
-        width = head_rect.right() - x - 6
-        # The text in the ink that reads on the color under it: across a split tape, the part
-        # over the second color in that color's ink.
-        later = QPainterPath()
-        for part, _ in parts:
-            later = later.united(part)
-        for clip, pen in ((None, ink),) if not parts else (
-                parts + [(_outside(later, head_rect), ink)]):
-            p.save()
-            if clip is not None:
-                p.setClipPath(clip)
-            p.setPen(pen)
+                p.fillPath(path, NewDevices.tint(c["info"]))
+            head_rect = QRectF(r.x(), r.y(), r.width(), self.head_height())
+            head = QPainterPath()
+            head.addRoundedRect(head_rect, 6, 6)
+            fill, ink = QBrush(c["node_head"]), _ink(c["node_head"])
+            if self.kind:  # (a switch: the bar in its kind's color, as on the map)
+                bar, ink = theme.bar_colors(self.kind, c)
+                fill = QBrush(bar)
+            parts = []  # (split tape: each later color's part of the bar, and its ink)
+            x = head_rect.x() + 10
+            if self.tape and self.style == "split":
+                # The cable tape across the title bar, split on the diagonal (as on the map): the
+                # same slant on every tile, whatever its width (that of a TILE_W wide one), the
+                # first split at the same share of the width; the later colors share the rest.
+                start = QPointF(head_rect.x() + 0.64 * (head_rect.width() - TILE_W), head_rect.y())
+                end = start + QPointF(TILE_W, HEAD + 30)
+                grad = QLinearGradient(start, end)
+                grad.setColorAt(0, self.tape[0])
+                step = (SPLIT_END - SPLIT) / max(1, len(self.tape) - 1)
+                ats = [SPLIT + i * step for i in range(len(self.tape) - 1)]
+                for i, (at, color) in enumerate(zip(ats, self.tape[1:])):
+                    grad.setColorAt(at, self.tape[i])
+                    grad.setColorAt(at + 0.0001, color)
+                    part = _split_side(start, end, at)
+                    if i + 1 < len(ats):
+                        part = part.subtracted(_split_side(start, end, ats[i + 1]))
+                    parts.append((part, _ink(color)))
+                grad.setColorAt(1, self.tape[-1])
+                fill, ink = QBrush(grad), _ink(self.tape[0])
+            p.fillPath(head, fill)
+            p.fillRect(QRectF(head_rect.x(), head_rect.bottom() - 8, head_rect.width(), 8), fill)
+            if self.tape and self.style == "edge":
+                p.save()
+                p.setClipPath(path)
+                band = head_rect.height() / len(self.tape)
+                for i, color in enumerate(self.tape):
+                    p.fillRect(QRectF(head_rect.x(), head_rect.y() + i * band, 14, band), color)
+                p.restore()
+                x += 12
+            p.setPen(QPen(c["node_border"], 1))  # (plain: a problem is in the bottom line's color)
+            p.setBrush(Qt.NoBrush)
+            p.drawPath(path)
+            p.setPen(QPen(c["node_border"], 1))
+            p.drawLine(QPointF(head_rect.x(), head_rect.bottom()),
+                       QPointF(head_rect.right(), head_rect.bottom()))
+            font = QFont(self.font())
             font.setPixelSize(12)
             font.setBold(True)
-            p.setFont(font)
-            one = head_rect.height() < HEAD  # (Hide Names: the name, then the rest after it)
-            name = p.fontMetrics().elidedText(self.device["name"], Qt.ElideRight, int(width))
-            p.drawText(QRectF(x, head_rect.y() + (1 if one else 2), width, 17),
-                       Qt.AlignLeft | Qt.AlignVCenter, name)
-            after = p.fontMetrics().horizontalAdvance(name) + 8 if one else 0
-            font.setPixelSize(10)
-            font.setBold(False)
-            p.setFont(font)
-            if not one or width - after > 20:
-                p.drawText(QRectF(x + after, head_rect.y() + (1 if one else 18), width - after,
-                                  17 if one else 14), Qt.AlignLeft | Qt.AlignVCenter,
-                           p.fontMetrics().elidedText(self.subtitle(), Qt.ElideRight,
-                                                      int(width - after)))
-            p.restore()
+            width = head_rect.right() - x - 6
+            # The text in the ink that reads on the color under it: across a split tape, the part
+            # over the second color in that color's ink.
+            later = QPainterPath()
+            for part, _ in parts:
+                later = later.united(part)
+            for clip, pen in ((None, ink),) if not parts else (
+                    parts + [(_outside(later, head_rect), ink)]):
+                p.save()
+                if clip is not None:
+                    p.setClipPath(clip)
+                p.setPen(pen)
+                font.setPixelSize(12)
+                font.setBold(True)
+                p.setFont(font)
+                one = head_rect.height() < HEAD  # (Hide Names: the name, then the rest after it)
+                name = p.fontMetrics().elidedText(self.device["name"], Qt.ElideRight, int(width))
+                p.drawText(QRectF(x, head_rect.y() + (1 if one else 2), width, 17),
+                           Qt.AlignLeft | Qt.AlignVCenter, name)
+                after = p.fontMetrics().horizontalAdvance(name) + 8 if one else 0
+                font.setPixelSize(10)
+                font.setBold(False)
+                p.setFont(font)
+                if not one or width - after > 20:
+                    p.drawText(QRectF(x + after, head_rect.y() + (1 if one else 18), width - after,
+                                      17 if one else 14), Qt.AlignLeft | Qt.AlignVCenter,
+                               p.fontMetrics().elidedText(self.subtitle(), Qt.ElideRight,
+                                                          int(width - after)))
+                p.restore()
 
 
 class AmpTile(Tile):
@@ -488,6 +514,7 @@ class AmpTile(Tile):
 
     def __init__(self, device, code, style, issues=()):
         super().__init__(device, code, style, issues)
+        self.heard = {}  # {input: {slot}}: the source slots that have had signal (unica.hear)
         self.setFixedSize(TILE_W, TILE_H)  # (taller when it has names: set_reading)
         box = self.box
         row = QHBoxLayout()
@@ -512,6 +539,9 @@ class AmpTile(Tile):
         name = d["name"]
         if reading:
             self.live = True
+            if d.get("unica") is not None and reading.get("meters"):
+                # (the slots that have had signal: a later drop from one is a backup)
+                unica.hear(self.heard, reading["meters"])
             if self._meters_only(reading):
                 return
         if reading is None:  # (what the scan found)
@@ -535,8 +565,8 @@ class AmpTile(Tile):
             if self.width() != TILE_W:  # (widened: the meters share the room again)
                 self.set_tile_width(self.width())
         if meters:
-            self.inputs.set_levels(meters.get("inputs") or [])
-            self.outputs.set_levels(meters.get("outputs") or [])
+            self.inputs.set_levels(meters.get("inputs") or [], _clips(meters, "inputs"))
+            self.outputs.set_levels(meters.get("outputs") or [], _clips(meters, "outputs"))
         # The names: edited in Config, else the amplifier's (its outputs' as just read).
         shown = channelnames.names(d)
         outs_named = {**shown["out"], **{
@@ -561,7 +591,7 @@ class AmpTile(Tile):
             backup = {}
             for src in unica.input_sources({"inputs": kept.get("inputs"),  # (routed only)
                                             "outputs": kept.get("outputs"),
-                                            "meters": kept_meters}):
+                                            "meters": kept_meters}, self.heard):
                 if src["backup"]:  # (an input on a lower priority than its first source)
                     where = "on priority %d" % src["rank"] if src["rank"] else "on a backup"
                     backup[src["index"]] = where + (": " + src["source"] if src["source"]
@@ -599,13 +629,14 @@ class AmpTile(Tile):
         meters = reading.get("meters") or {}
         rest = (tuple(sorted((k, id(v)) for k, v in reading.items() if k != "meters")),
                 len(meters.get("inputs") or []), len(meters.get("outputs") or []),
-                tuple(meters.get("selected") or ()))
+                tuple(meters.get("selected") or ()),
+                sum(len(slots) for slots in self.heard.values()))
         if rest != getattr(self, "rest", None):
             self.rest = rest
             return False
         self.kept_meters = meters
-        self.inputs.set_levels(meters["inputs"])
-        self.outputs.set_levels(meters["outputs"])
+        self.inputs.set_levels(meters["inputs"], _clips(meters, "inputs"))
+        self.outputs.set_levels(meters["outputs"], _clips(meters, "outputs"))
         return True
 
     def set_tile_width(self, width):
@@ -772,17 +803,17 @@ class Battery(QWidget):
 
     def paintEvent(self, _):
         c = _colors()
-        p = QPainter(self)
-        gap, n = 2, 5
-        h = (self.height() - 2 * 4 - gap * (n - 1)) / float(n)
-        color = c["error"] if self.bars is not None and self.bars <= 1 else \
-            c["warning"] if self.bars == 2 else c["ok"]
-        for i in range(n):  # (bar 1 at the bottom)
-            y = self.height() - 4 - (i + 1) * h - i * gap
-            on = self.bars is not None and i < self.bars
-            p.fillRect(QRectF(0, y, self.width(), h), color if on else c["base"])
-            p.setPen(QPen(c["border"], 1))
-            p.drawRect(QRectF(0.5, y + 0.5, self.width() - 1, h - 1))
+        with QPainter(self) as p:
+            gap, n = 2, 5
+            h = (self.height() - 2 * 4 - gap * (n - 1)) / float(n)
+            color = c["error"] if self.bars is not None and self.bars <= 1 else \
+                c["warning"] if self.bars == 2 else c["ok"]
+            for i in range(n):  # (bar 1 at the bottom)
+                y = self.height() - 4 - (i + 1) * h - i * gap
+                on = self.bars is not None and i < self.bars
+                p.fillRect(QRectF(0, y, self.width(), h), color if on else c["base"])
+                p.setPen(QPen(c["border"], 1))
+                p.drawRect(QRectF(0.5, y + 0.5, self.width() - 1, h - 1))
 
 
 class Channel(QWidget):
@@ -807,6 +838,7 @@ class Channel(QWidget):
         self.audio = Meter(METER_H)
         self.audio.inset = 1
         self.audio.setFixedSize(7, METER_H)
+        self.audio.set_backdrop(lambda: _tile_colors(self.audio))
         self.battery = Battery()
         for widget in (self.rf, self.audio, self.battery):
             row.addWidget(widget)
@@ -895,11 +927,8 @@ class PageProxy(QGraphicsProxyWidget):
         if page is None or not painter.hasClipping():
             super().paint(painter, option, widget)
             return
-        # (each part a pixel larger: the page is scaled, a part may come back a pixel short)
-        region = QRegion()
-        for rect in painter.clipRegion():
-            region |= rect.adjusted(-1, -1, 1, 1)
-        region &= page.rect()
+        # (the meters are opaque: a part is the meter alone, not the meters or names beside it)
+        region = painter.clipRegion() & page.rect()
         if not region.isEmpty():
             page.render(painter, region.boundingRect().topLeft(), region)
 

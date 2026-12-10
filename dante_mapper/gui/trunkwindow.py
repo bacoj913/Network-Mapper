@@ -93,12 +93,11 @@ def _swatch(color, size):
     pix.fill(Qt.transparent)
     c = QColor(color or "")
     if c.isValid():
-        p = QPainter(pix)
-        p.setRenderHint(QPainter.Antialiasing)
-        p.setPen(QColor(0, 0, 0, 90))
-        p.setBrush(c)
-        p.drawRoundedRect(1, 1, size - 2, size - 2, 2, 2)
-        p.end()
+        with QPainter(pix) as p:
+            p.setRenderHint(QPainter.Antialiasing)
+            p.setPen(QColor(0, 0, 0, 90))
+            p.setBrush(c)
+            p.drawRoundedRect(1, 1, size - 2, size - 2, 2, 2)
     return QIcon(pix)
 
 

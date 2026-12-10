@@ -93,16 +93,16 @@ class StripBoxes(QFrame):
         grid = self.layout()
         if grid is None:
             return
-        p = QPainter(self)
-        p.setRenderHint(QPainter.Antialiasing)
-        c = theme.colors(theme.is_dark())
-        p.setBrush(c["alt"])
-        p.setPen(QPen(c["border"], 1))
-        last = grid.rowCount() - 1
-        for col in range(1, grid.columnCount() - 1):  # (the last: the spare width)
-            rect = grid.cellRect(0, col).united(grid.cellRect(last, col))
-            if rect.isValid():
-                p.drawRoundedRect(QRectF(rect).adjusted(-3, -5, 3, 5), 8, 8)
+        with QPainter(self) as p:
+            p.setRenderHint(QPainter.Antialiasing)
+            c = theme.colors(theme.is_dark())
+            p.setBrush(c["alt"])
+            p.setPen(QPen(c["border"], 1))
+            last = grid.rowCount() - 1
+            for col in range(1, grid.columnCount() - 1):  # (the last: the spare width)
+                rect = grid.cellRect(0, col).united(grid.cellRect(last, col))
+                if rect.isValid():
+                    p.drawRoundedRect(QRectF(rect).adjusted(-3, -5, 3, 5), 8, 8)
 
 
 MARKS = (10, 0, -10, -20, -30, -40, -60)  # (dB: the gain marks of each fader)
@@ -125,15 +125,14 @@ class Fader(QSlider):
         super().__init__(Qt.Vertical)
 
     def paintEvent(self, event):
-        p = QPainter(self)
-        c = theme.colors(theme.is_dark())
-        mid = self.width() / 2.0
-        for db in MARKS:
-            p.setPen(QPen(c["text"] if db == 0 else c["muted"], 1))
-            y = _mark_y(self, db) + 0.5
-            p.drawLine(QPointF(mid - 5, y), QPointF(mid + 5, y))
-        p.end()
-        super().paintEvent(event)
+        with QPainter(self) as p:
+            c = theme.colors(theme.is_dark())
+            mid = self.width() / 2.0
+            for db in MARKS:
+                p.setPen(QPen(c["text"] if db == 0 else c["muted"], 1))
+                y = _mark_y(self, db) + 0.5
+                p.drawLine(QPointF(mid - 5, y), QPointF(mid + 5, y))
+            super().paintEvent(event)
 
 
 class FaderScale(QWidget):
@@ -145,17 +144,17 @@ class FaderScale(QWidget):
         self.setFixedSize(20, fader.height())
 
     def paintEvent(self, _):
-        p = QPainter(self)
-        c = theme.colors(theme.is_dark())
-        font = p.font()
-        font.setPixelSize(9)
-        p.setFont(font)
-        top = self.fader.y() - self.y()
-        for db in MARKS:
-            y = top + _mark_y(self.fader, db)
-            p.setPen(c["text"] if db == 0 else c["muted"])
-            p.drawText(QRectF(0, y - 6, self.width(), 12), Qt.AlignLeft | Qt.AlignVCenter,
-                       "%+d" % db if db else "0")
+        with QPainter(self) as p:
+            c = theme.colors(theme.is_dark())
+            font = p.font()
+            font.setPixelSize(9)
+            p.setFont(font)
+            top = self.fader.y() - self.y()
+            for db in MARKS:
+                y = top + _mark_y(self.fader, db)
+                p.setPen(c["text"] if db == 0 else c["muted"])
+                p.drawText(QRectF(0, y - 6, self.width(), 12), Qt.AlignLeft | Qt.AlignVCenter,
+                           "%+d" % db if db else "0")
 
 
 class InputNames(QWidget):
@@ -207,43 +206,43 @@ class InputNames(QWidget):
         self.setToolTip("\n".join(lines + ["Double-click a name to change it"]))
 
     def paintEvent(self, event):
-        p = QPainter(self)
-        p.setRenderHint(QPainter.TextAntialiasing)
-        font = self.font()
-        font.setPixelSize(10)
-        p.setFont(font)
-        c = theme.colors(theme.is_dark())
-        metrics = p.fontMetrics()
-        top = 0
-        if self.sources:  # (each input's priority in use, over its name)
-            top = 14
-            small = QFont(font)
-            small.setPixelSize(9)
-            p.setFont(small)
-            for n, meter in enumerate(self.meters, 1):
-                src = self.sources.get(n)
-                if not src or not src.get("rank"):
-                    continue
-                p.setPen(c["warning" if src.get("backup") else "muted"])
-                x = self._x(meter)
-                p.drawText(QRectF(x - 10, 0, 20, 12), Qt.AlignCenter, "P%d" % src["rank"])
+        with QPainter(self) as p:
+            p.setRenderHint(QPainter.TextAntialiasing)
+            font = self.font()
+            font.setPixelSize(10)
             p.setFont(font)
-            p.setPen(c["muted"])
-        for name, meter in zip(self.names, self.meters):
-            p.setPen(c["error" if meter.clipping else "muted"])  # (red while it clips)
-            x = self._x(meter)
-            room = self.HEIGHT - 4 - top
-            text = channelnames.short_name(name)  # (the whole name in the tooltip)
-            if metrics.horizontalAdvance(text) > room:
-                text = channelnames.initials(text)
-            text = metrics.elidedText(text, Qt.ElideMiddle, room)
-            p.save()
-            # (turned as the Flows page's names: read upwards, its end against the meter)
-            p.translate(x, self.HEIGHT - 2)
-            p.rotate(-90)
-            p.drawText(QRectF(0, -metrics.height() / 2.0, room, metrics.height()),
-                       Qt.AlignRight | Qt.AlignVCenter, text)
-            p.restore()
+            c = theme.colors(theme.is_dark())
+            metrics = p.fontMetrics()
+            top = 0
+            if self.sources:  # (each input's priority in use, over its name)
+                top = 14
+                small = QFont(font)
+                small.setPixelSize(9)
+                p.setFont(small)
+                for n, meter in enumerate(self.meters, 1):
+                    src = self.sources.get(n)
+                    if not src or not src.get("rank"):
+                        continue
+                    p.setPen(c["warning" if src.get("backup") else "muted"])
+                    x = self._x(meter)
+                    p.drawText(QRectF(x - 10, 0, 20, 12), Qt.AlignCenter, "P%d" % src["rank"])
+                p.setFont(font)
+                p.setPen(c["muted"])
+            for name, meter in zip(self.names, self.meters):
+                p.setPen(c["error" if meter.clipping else "muted"])  # (red while it clips)
+                x = self._x(meter)
+                room = self.HEIGHT - 4 - top
+                text = channelnames.short_name(name)  # (the whole name in the tooltip)
+                if metrics.horizontalAdvance(text) > room:
+                    text = channelnames.initials(text)
+                text = metrics.elidedText(text, Qt.ElideMiddle, room)
+                p.save()
+                # (turned as the Flows page's names: read upwards, its end against the meter)
+                p.translate(x, self.HEIGHT - 2)
+                p.rotate(-90)
+                p.drawText(QRectF(0, -metrics.height() / 2.0, room, metrics.height()),
+                           Qt.AlignRight | Qt.AlignVCenter, text)
+                p.restore()
 
 
 class NameLabel(QLabel):
@@ -556,9 +555,11 @@ class LAcousticsPage(QWidget):
         self.reading = reading
         self._show_names(reading)
         meters = reading.get("meters") or {}
+        clips = {"inputs": meters.get("input_clip") or [],  # (the amplifier's own flags)
+                 "outputs": [s.get("clip") for s in meters.get("output") or []]}
         for kind in ("inputs", "outputs"):
-            for meter, level in zip(self.meters[kind], meters.get(kind) or []):
-                meter.set_level(level)
+            for n, (meter, level) in enumerate(zip(self.meters[kind], meters.get(kind) or [])):
+                meter.set_level(level, clip=clips[kind][n] if n < len(clips[kind]) else None)
         c = theme.colors(theme.is_dark())
         for o in reading.get("outputs") or []:
             n = o["index"]

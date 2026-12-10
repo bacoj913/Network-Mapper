@@ -6452,11 +6452,10 @@ def render_scene(scene, scale=1.0):
     image = QImage(max(1, int(rect.width() * scale)), max(1, int(rect.height() * scale)),
                    QImage.Format_ARGB32)
     image.fill(scene.backgroundBrush().color())
-    p = QPainter(image)
-    p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing)
-    scene.render(p)
-    p.end()
-    return image
+    with QPainter(image) as p:
+        p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing)
+        scene.render(p)
+        return image
 
 
 def _start_engine(window, options):

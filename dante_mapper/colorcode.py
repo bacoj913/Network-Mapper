@@ -102,13 +102,15 @@ def side_of(name, rules=DEFAULTS):
             return point, zones[COMPASS.index(point) % len(zones)]
     # Short compass points. "SW" is left out: it is the usual short form of "switch" (written
     # out, SOUTHWEST counts).
-    words = up.replace("-", " ").split()
+    words = re.split(r"[-. /]+", up.strip())
     for point in COMPASS:
         if point != "SW" and point in words:
             return point, zones[COMPASS.index(point) % len(zones)]
     # Left or right ("MAIN-L-HANG"): the audience's, unless Settings says the stage's.
-    left = "L" in words or "LEFT" in words
-    if left or "R" in words or "RIGHT" in words:
+    # (L or R alone, or with a number after it: MAIN-L1, MAIN.R.2)
+    sides = {re.sub(r"\d+$", "", w) for w in words}
+    left = "L" in sides or "LEFT" in words
+    if left or "R" in sides or "RIGHT" in words:
         stage_left = left != (rules.get("left_right", "audience") == "audience")
         return ("SL", rules["stage_left"]) if stage_left else ("SR", rules["stage_right"])
     return None
@@ -311,13 +313,16 @@ def amp_sides(model, profile=None, rules=DEFAULTS):
     for d in model.get("devices", []):
         if not d.get("attachments"):
             continue
-        if not (amp_label(d.get("original_name") or d.get("name"), profile, rules)
-                if profile else _is_amp(d)):
+        read = amp_label(d.get("original_name") or d.get("name"), profile, rules) \
+            if profile else None
+        if not (read if profile else _is_amp(d)):
             continue
-        side = side_of(d.get("original_name") or d.get("name"), rules)
+        # (the profile's reading of its side, else the name's)
+        side = read["side"] if read and read["side"] else \
+            (side_of(d.get("original_name") or d.get("name"), rules) or (None,))[0]
         for a in d["attachments"]:
             if a.get("switch"):
-                found.setdefault(a["switch"], set()).add(side[0] if side else None)
+                found.setdefault(a["switch"], set()).add(side)
     out = {}
     for switch_id, sides in found.items():
         side = (places.get(switch_id) or {}).get("side")

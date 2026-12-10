@@ -196,40 +196,40 @@ class ConnectionsCanvas(QWidget):
         """Draw the column titles, the lines (the hovered device's on top), the cards and any
         line being dragged."""
         c = self.colors
-        p = QPainter(self)
-        p.setRenderHint(QPainter.Antialiasing)
-        p.fillRect(self.rect(), c["map_bg"])
-        title = QFont()
-        title.setPixelSize(11)
-        title.setBold(True)
-        p.setFont(title)
-        p.setPen(c["muted"])
-        right_x = self.width() - MARGIN - CARD_W
-        p.drawText(QRectF(MARGIN, 8, CARD_W, 20), Qt.AlignLeft | Qt.AlignVCenter,
-                   "TALKERS (%d)" % len(self.talkers))
-        p.drawText(QRectF(right_x, 8, CARD_W, 20), Qt.AlignLeft | Qt.AlignVCenter,
-                   "LISTENERS (%d)" % len(self.listeners))
-        if not self.talkers and not self.listeners:
-            p.drawText(self.rect().adjusted(0, TITLE_H, 0, 0), Qt.AlignHCenter | Qt.AlignTop,
-                       "No devices match the filter")
-            return
-        # Lines beneath the cards; the hovered device's on top (sorted last), the others faded.
-        for path, _, _, severity, tx, rx in sorted(
-                self.lines, key=lambda line: self.hover in (line[4], line[5])):
-            color = QColor(theme.STATUS.get({"none": "ok", "progress": "warning"}.get(
-                severity, severity), theme.STATUS["warning"]))
-            if self.hover and self.hover not in (tx, rx):
-                color.setAlpha(50)
-            p.setPen(QPen(color, 2.2 if self.hover in (tx, rx) else 1.6))
-            p.setBrush(Qt.NoBrush)
-            p.drawPath(path)
-        for card in self.talkers + self.listeners:
-            self._paint_card(p, card)
-        if self.drag and self.drag_to:
-            card, channel = self.drag
-            start = QPointF(card.rect.right(), card.channel_y(channel, True))
-            p.setPen(QPen(c["accent"], 2, Qt.DashLine))
-            p.drawLine(start, self.drag_to)
+        with QPainter(self) as p:
+            p.setRenderHint(QPainter.Antialiasing)
+            p.fillRect(self.rect(), c["map_bg"])
+            title = QFont()
+            title.setPixelSize(11)
+            title.setBold(True)
+            p.setFont(title)
+            p.setPen(c["muted"])
+            right_x = self.width() - MARGIN - CARD_W
+            p.drawText(QRectF(MARGIN, 8, CARD_W, 20), Qt.AlignLeft | Qt.AlignVCenter,
+                       "TALKERS (%d)" % len(self.talkers))
+            p.drawText(QRectF(right_x, 8, CARD_W, 20), Qt.AlignLeft | Qt.AlignVCenter,
+                       "LISTENERS (%d)" % len(self.listeners))
+            if not self.talkers and not self.listeners:
+                p.drawText(self.rect().adjusted(0, TITLE_H, 0, 0), Qt.AlignHCenter | Qt.AlignTop,
+                           "No devices match the filter")
+                return
+            # Lines beneath the cards; the hovered device's on top (sorted last), the others faded.
+            for path, _, _, severity, tx, rx in sorted(
+                    self.lines, key=lambda line: self.hover in (line[4], line[5])):
+                color = QColor(theme.STATUS.get({"none": "ok", "progress": "warning"}.get(
+                    severity, severity), theme.STATUS["warning"]))
+                if self.hover and self.hover not in (tx, rx):
+                    color.setAlpha(50)
+                p.setPen(QPen(color, 2.2 if self.hover in (tx, rx) else 1.6))
+                p.setBrush(Qt.NoBrush)
+                p.drawPath(path)
+            for card in self.talkers + self.listeners:
+                self._paint_card(p, card)
+            if self.drag and self.drag_to:
+                card, channel = self.drag
+                start = QPointF(card.rect.right(), card.channel_y(channel, True))
+                p.setPen(QPen(c["accent"], 2, Qt.DashLine))
+                p.drawLine(start, self.drag_to)
 
     def _paint_card(self, p, card):
         """Draw one card: its name, make and model, its two network dots and, when expanded,

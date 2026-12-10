@@ -190,19 +190,19 @@ class Tour(QWidget):
         return False
 
     def paintEvent(self, event):
-        p = QPainter(self)
-        p.setRenderHint(QPainter.Antialiasing)
-        dim = QPainterPath()
-        dim.addRect(self.rect())
-        target = self.target_rect()
-        if not target.isNull():
-            hole = QPainterPath()
-            hole.addRoundedRect(target, 6, 6)
-            dim = dim.subtracted(hole)
-        p.fillPath(dim, QColor(0, 0, 0, 150))
-        if not target.isNull():
-            p.setPen(self.palette().highlight().color())
-            p.drawRoundedRect(target, 6, 6)
+        with QPainter(self) as p:
+            p.setRenderHint(QPainter.Antialiasing)
+            dim = QPainterPath()
+            dim.addRect(self.rect())
+            target = self.target_rect()
+            if not target.isNull():
+                hole = QPainterPath()
+                hole.addRoundedRect(target, 6, 6)
+                dim = dim.subtracted(hole)
+            p.fillPath(dim, QColor(0, 0, 0, 150))
+            if not target.isNull():
+                p.setPen(self.palette().highlight().color())
+                p.drawRoundedRect(target, 6, 6)
 
 
 def window_rect(window):

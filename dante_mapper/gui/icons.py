@@ -50,11 +50,10 @@ class VectorEngine(QIconEngine):
                             max(1, round(size.height() * scale))))
         pix.setDevicePixelRatio(scale)
         pix.fill(Qt.transparent)
-        painter = QPainter(pix)
-        self.paint(painter, QRectF(0, 0, size.width(), size.height()).toRect(), mode, state)
-        # (paint keeps it square and centered, whatever the size asked for)
-        painter.end()
-        return pix
+        with QPainter(pix) as painter:
+            self.paint(painter, QRectF(0, 0, size.width(), size.height()).toRect(), mode, state)
+            # (paint keeps it square and centered, whatever the size asked for)
+            return pix
 
     def clone(self):
         """A copy (Qt requests one when an icon is copied and changed)."""
@@ -205,11 +204,10 @@ def image_file(name, color, size=12):
             continue  # kept, so that each is drawn only once per color and size
         pix = QPixmap(size * scale, size * scale)
         pix.fill(Qt.transparent)
-        painter = QPainter(pix)
-        painter.setRenderHint(QPainter.Antialiasing)
-        painter.scale(size * scale / 24, size * scale / 24)
-        painter.setPen(QPen(QColor(color), 2.4, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
-        painter.drawPath(_paths(name))
-        painter.end()
-        pix.save(target)
+        with QPainter(pix) as painter:
+            painter.setRenderHint(QPainter.Antialiasing)
+            painter.scale(size * scale / 24, size * scale / 24)
+            painter.setPen(QPen(QColor(color), 2.4, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+            painter.drawPath(_paths(name))
+            pix.save(target)
     return path.replace("\\", "/")

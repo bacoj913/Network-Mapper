@@ -43,42 +43,42 @@ class RfMeter(QWidget):
             self.update()
 
     def paintEvent(self, _):
-        p = QPainter(self)
-        p.setRenderHint(QPainter.Antialiasing)
-        c = theme.colors(theme.is_dark())
-        h = self.height()
-        well = QRectF(self.rect()).adjusted(0.5, self.inset - 0.5, -0.5, -self.inset + 0.5)
-        path = QPainterPath()
-        path.addRoundedRect(well, RADIUS, RADIUS)
-        p.fillPath(path, c["base"])
-        p.save()
-        p.setClipPath(path)
-        if self.level is not None and self.level > RF_FLOOR:
-            top = _rf_y(self.level, h, self.inset)
-            p.fillRect(QRectF(2, top, self.width() - 4, h - self.inset - top), c["info"])
-        p.setPen(QPen(c["border"], 1))
-        for dbm in RF_MARKS:
-            y = round(_rf_y(dbm, h, self.inset)) + 0.5
-            p.drawLine(2, int(y), self.width() - 2, int(y))
-        p.restore()
-        p.setPen(QPen(c["border"], 1))
-        p.drawPath(path)
+        with QPainter(self) as p:
+            p.setRenderHint(QPainter.Antialiasing)
+            c = theme.colors(theme.is_dark())
+            h = self.height()
+            well = QRectF(self.rect()).adjusted(0.5, self.inset - 0.5, -0.5, -self.inset + 0.5)
+            path = QPainterPath()
+            path.addRoundedRect(well, RADIUS, RADIUS)
+            p.fillPath(path, c["base"])
+            p.save()
+            p.setClipPath(path)
+            if self.level is not None and self.level > RF_FLOOR:
+                top = _rf_y(self.level, h, self.inset)
+                p.fillRect(QRectF(2, top, self.width() - 4, h - self.inset - top), c["info"])
+            p.setPen(QPen(c["border"], 1))
+            for dbm in RF_MARKS:
+                y = round(_rf_y(dbm, h, self.inset)) + 0.5
+                p.drawLine(2, int(y), self.width() - 2, int(y))
+            p.restore()
+            p.setPen(QPen(c["border"], 1))
+            p.drawPath(path)
 
 
 class RfScale(Scale):
     """The dBm marks beside an RF meter."""
 
     def paintEvent(self, _):
-        p = QPainter(self)
-        c = theme.colors(theme.is_dark())
-        p.setPen(c["muted"])
-        font = p.font()
-        font.setPointSizeF(max(7.0, font.pointSizeF() * 0.8))
-        p.setFont(font)
-        for dbm in RF_MARKS:
-            y = _rf_y(dbm, self.height())
-            p.drawText(QRectF(0, y - 6, self.width() - 4, 12), Qt.AlignRight | Qt.AlignVCenter,
-                       str(dbm))
+        with QPainter(self) as p:
+            c = theme.colors(theme.is_dark())
+            p.setPen(c["muted"])
+            font = p.font()
+            font.setPointSizeF(max(7.0, font.pointSizeF() * 0.8))
+            p.setFont(font)
+            for dbm in RF_MARKS:
+                y = _rf_y(dbm, self.height())
+                p.drawText(QRectF(0, y - 6, self.width() - 4, 12), Qt.AlignRight | Qt.AlignVCenter,
+                           str(dbm))
 
 
 class Battery(QWidget):
@@ -95,15 +95,15 @@ class Battery(QWidget):
             self.update()
 
     def paintEvent(self, _):
-        p = QPainter(self)
-        p.setRenderHint(QPainter.Antialiasing)
-        c = theme.colors(theme.is_dark())
-        fill = c["error"] if self.bars is not None and self.bars <= 1 else c["ok"]
-        for i in range(5):
-            rect = QRectF(i * 9 + 0.5, 1.5, 7, self.height() - 3)
-            p.setPen(QPen(c["border"], 1))
-            p.setBrush(fill if self.bars is not None and i < self.bars else c["base"])
-            p.drawRoundedRect(rect, 2, 2)
+        with QPainter(self) as p:
+            p.setRenderHint(QPainter.Antialiasing)
+            c = theme.colors(theme.is_dark())
+            fill = c["error"] if self.bars is not None and self.bars <= 1 else c["ok"]
+            for i in range(5):
+                rect = QRectF(i * 9 + 0.5, 1.5, 7, self.height() - 3)
+                p.setPen(QPen(c["border"], 1))
+                p.setBrush(fill if self.bars is not None and i < self.bars else c["base"])
+                p.drawRoundedRect(rect, 2, 2)
 
 
 def mute_button():

@@ -219,8 +219,9 @@ def parse_meters(meters):
     "input_clip": [bool], "output": [{"clip", "limit", "reduction" (dB), "signal"}],
     "volts", "amps"}], "input_volts": [peak V], "selected": [the source in use of each input,
     0-3: its slot (Src-n) in the input's source list (None: not read)], "present": [a source
-    of the input has signal (None: not read)], "dsp_load": %}."""
-    inputs, clips, volts, selected, present = [], [], [], [], []
+    of the input has signal (None: not read)], "slot_volts": [[peak V of each slot, 0-3]],
+    "dsp_load": %}."""
+    inputs, clips, volts, selected, present, slots = [], [], [], [], [], []
     for ch in meters.get("source_selection") or []:
         if not isinstance(ch, dict):
             continue
@@ -234,6 +235,8 @@ def parse_meters(meters):
         clips.append(bool(ch.get("signal_clipping_active")))
         on = ch.get("signal_presence_active")
         present.append(bool(on) if isinstance(on, (bool, int, float)) else None)
+        slots.append([float(v) if isinstance(v, (int, float)) and not isinstance(v, bool)
+                      else None for v in (ch.get("meter_peak_%d" % k) for k in range(4))])
     outputs, states = [], []
     for ch in meters.get("output_process") or []:
         if not isinstance(ch, dict):
@@ -253,6 +256,7 @@ def parse_meters(meters):
     load = (meters.get("dsp_tskmgr") or {}).get("dsp_load_avg")
     return {"inputs": inputs, "outputs": outputs, "input_clip": clips, "output": states,
             "input_volts": volts, "selected": selected, "present": present,
+            "slot_volts": slots,
             "dsp_load": round(float(load)) if isinstance(load, (int, float)) else None}
 
 
@@ -425,20 +429,39 @@ def routed_inputs(reading):
     return {k for s in lists for k in s}
 
 
-def input_sources(reading):
+SIGNAL_V = 0.7746 * 10 ** (-60 / 20.0)  # (a slot over -60 dBu has signal)
+
+
+def hear(heard, meters):
+    """Add to `heard` ({input from 1: {slot}}) each slot that has signal in `meters`
+    (parse_meters). Returns `heard`."""
+    for n, levels in enumerate((meters or {}).get("slot_volts") or []):
+        for slot, volts in enumerate(levels or []):
+            if volts is not None and volts > SIGNAL_V:
+                heard.setdefault(n + 1, set()).add(slot)
+    return heard
+
+
+def input_sources(reading, heard=None, routed_only=True):
     """Each input's source in use: [{"index", "source" (its name), "rank" (1: the first
-    priority), "backup" (on a lower priority than the first with a source)}], from the source
-    lists (read_controls "inputs") and the meters' "selected" and "present". "selected" is the
-    slot in use (Src-n; meter_peak_n is its level), and its priority is the place of that slot
-    in the priority order (Priority-k). An input with no signal on any source (it reports slot
-    0) is left out. Only the inputs the matrix sends to an output (routed_inputs), when read,
-    and on a slot with a source."""
+    priority), "backup"}], from the source lists (read_controls "inputs") and the meters'
+    "selected" and "present". "selected" is the slot in use (Src-n; meter_peak_n is its
+    level), and its priority is the place of that slot in the priority order (Priority-k).
+    An input with no signal on any source (it reports slot 0) is left out, and one on a slot
+    with no source. `routed_only`: only the inputs the matrix sends to an output
+    (routed_inputs), when read.
+    "backup": the input went down from a higher priority: one with a source, which has had
+    signal (`heard`, from hear(): since the amplifier was first read; None: has signal now).
+    Never while the routing is not read, nor for an input the matrix does not use."""
     meters = reading.get("meters") or {}
+    if heard is None:
+        heard = hear({}, meters)
     selected, present = meters.get("selected") or [], meters.get("present") or []
     routed = routed_inputs(reading)
     out = []
     for i in reading.get("inputs") or []:
-        if routed is not None and i["index"] not in routed:
+        used = routed is not None and i["index"] in routed
+        if routed_only and routed is not None and not used:
             continue
         n = i["index"] - 1
         slot = selected[n] if n < len(selected) else None
@@ -447,13 +470,13 @@ def input_sources(reading):
         sources, order = i.get("sources") or [], i.get("priority") or []
         if sources and not (slot < len(sources) and sources[slot]):
             continue  # (on a slot with no source)
-        named = [p for p, k in enumerate(order)
-                 if k is not None and k < len(sources) and sources[k]]
         place = order.index(slot) if slot in order else None
+        higher = {k for k in order[:place or 0]
+                  if k is not None and k < len(sources) and sources[k]}
         out.append({"index": i["index"],
                     "source": sources[slot] if slot < len(sources) else None,
                     "rank": None if place is None else place + 1,
-                    "backup": bool(named) and place is not None and place != named[0]
+                    "backup": used and bool(higher & heard.get(i["index"], set()))
                     and i.get("backup") is not False})
     return out
 
@@ -621,6 +644,12 @@ class Live:
                     elif message == "2":
                         ws.send("3")
                     elif message.startswith("42"):
+                        # (meters well before the next reading is due: not parsed. With many
+                        # amplifiers read at once, parsing every update takes the time the
+                        # window needs to draw.)
+                        if time.monotonic() - self.last < 0.8 * self.every and \
+                                '"slows"' not in message:
+                            continue
                         try:
                             kind, body = json.loads(message[2:])
                         except ValueError:
@@ -690,14 +719,18 @@ def source_keys(outputs):
 
 
 def read_sources(ip, outputs, user="powersoft", password="powersoft", timeout=5.0,
-                 connect=None):
+                 connect=None, heard=None):
     """Each routed input's source in use now (input_sources): its source lists (HTTPS READ)
-    and one meter status update (socket.io)."""
+    and one meter status update (socket.io). `heard`: the slots heard before (hear), added
+    to."""
     reading = parse_controls(read_values(ip, source_keys(outputs), user, password, timeout),
                              outputs)
     meters = _first_update(ip, "meters", user, password, timeout, connect,
                            need="source_selection")
-    return input_sources(dict(reading, meters=parse_meters(meters)))
+    meters = parse_meters(meters)
+    if heard is not None:
+        hear(heard, meters)
+    return input_sources(dict(reading, meters=meters), heard)
 
 
 def source_problems(name, sources):
