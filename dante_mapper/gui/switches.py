@@ -2841,14 +2841,18 @@ def device_sections(d, model=None, editor=None, changed=()):
         if health.get("psu_temp") is not None:
             rows.append(["Power Supply", units.temp(health["psu_temp"]),
                          ("Thermal limiter on", "warn") if health.get("psu_limiter") else hot])
+        # Its amplifier modules' temperatures, two sides each (A, B), as it reports them (not
+        # one per output: 4 modules whatever the model), then each output's state.
+        for n, temp in enumerate(health.get("temps") or []):
+            rows.append(["Module %d %s" % (n // 2 + 1, "AB"[n % 2]), units.temp(temp), hot])
         outputs = health.get("outputs") or []
-        for n, temp in enumerate(health.get("temps") or [], 1):
-            o = outputs[n - 1] if n <= len(outputs) else {}
+        count = unica_.model_outputs((d.get("unica") or {}).get("model"))
+        for n, o in enumerate(outputs[:count] if count else outputs, 1):
             state = ("Critical fault", "bad") if o.get("unrecoverable") else \
                 ("Protection", "bad") if o.get("protection") else \
                 ("Thermal limiter on", "warn") if o.get("thermal") else \
-                ("Load alarm", "warn") if o.get("load_alarm") else hot
-            rows.append(["Out %d" % n, units.temp(temp), state])
+                ("Load alarm", "warn") if o.get("load_alarm") else "OK"
+            rows.append(["Out %d" % n, "", state])
         rows.append(["Fan", "", (unica_.FANS[health["fan"]].capitalize(), "bad")
                      if health.get("fan") in unica_.FANS else "OK"])
         mains = unica_.MAINS.get(health.get("mains"))

@@ -178,7 +178,8 @@ def model_outputs(model):
 
 
 def parse_slows(slows):
-    """A slow meter's health: {"psu_temp", "temps": [°C for each output channel], "moderate",
+    """A slow meter's health: {"psu_temp", "temps": [°C of each amplifier module's side A and
+    B, module by module: 4 modules on every model, not one per output], "moderate",
     "high", "fan", "mains", "psu_limiter", "hw_fault", "outputs": [{"protection", "thermal",
     "unrecoverable", "load_alarm"}]}."""
     ext = slows.get("ext_state") or {}

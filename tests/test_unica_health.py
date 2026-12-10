@@ -87,6 +87,12 @@ class HealthTest(unittest.TestCase):
         health = next(s for s in switches.device_sections(amp, model) if s["name"] == "Health")
         self.assertEqual(health["rows"][0][0][0], "Power Supply")
         self.assertIn(("Thermal limiter on", "warn"), [r[2] for r in health["rows"]])
+        # Temperatures by module (A and B sides), then each output's state.
+        labels = [r[0][0] for r in health["rows"]]
+        self.assertEqual(labels[1:3], ["Module 1 A", "Module 1 B"])
+        self.assertEqual([x for x in labels if x.startswith("Out ")],
+                         ["Out %d" % n for n in range(1, unica.model_outputs(
+                             amp["unica"]["model"]) + 1)])
 
 
 class MetersTest(unittest.TestCase):
