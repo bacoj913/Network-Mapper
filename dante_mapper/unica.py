@@ -287,6 +287,19 @@ SOURCES = {-1: None}  # (Source Routing's values: 0 Analog 1, 1 AES3 1, 2 Dante 
 for _i in range(8):
     SOURCES.update({4 * _i: "Analog %d" % (_i + 1), 4 * _i + 1: "AES3 %d" % (_i + 1),
                     4 * _i + 2: "Dante %d" % (_i + 1), 4 * _i + 3: "Dante %d" % (_i + 9)})
+SOURCE_VALUES = {name: v for v, name in SOURCES.items() if name}
+
+
+def source_choices(count, current=()):
+    """The sources an input can take on an amplifier of `count` channels: "None", then
+    Dante, Analog and AES3 1..count (and any source in `current`)."""
+    names = ["Dante %d" % (i + 1) for i in range(count)] + \
+        ["Analog %d" % (i + 1) for i in range(count)] + \
+        ["AES3 %d" % (i + 1) for i in range(count)]
+    names += [n for n in current if n and n not in names and n in SOURCE_VALUES]
+    return ["None"] + names
+
+
 # The input matrix: each output's mix of the inputs (Channel-{n}: output n; Gain-{k} and
 # Mute-{k}: input k's crosspoint), and each input's mute in it.
 MATRIX = "/Device/Audio/Presets/Live/InputMatrix/"
@@ -464,6 +477,9 @@ def values(reading):
                 out[label + key] = "On" if o[field] else "Off"
         if o.get("delay") is not None:
             out[label + "Delay"] = "%d ms" % o["delay"]
+    for i in reading.get("inputs") or []:  # (each input's sources: "In 1 Source 3")
+        for slot, name in enumerate(i.get("sources") or []):
+            out["In %d Source %d" % (i["index"], slot + 1)] = name or "None"
     if reading.get("standby") is not None:
         out["Standby"] = "On" if reading["standby"] else "Off"
     return out
@@ -481,6 +497,13 @@ def write_payload(label, value):
     text = str(value).strip()
     if label == "Standby":
         return [{"id": STANDBY_ID, "data": {"type": "BOOL", "boolValue": text == "On"}}]
+    match = re.match(r"In (\d+) Source ([1-4])$", label)
+    if match:  # (one of an input's four sources, by its slot: Src-0..3)
+        n, k = int(match.group(1)) - 1, int(match.group(2)) - 1
+        value = -1 if text == "None" else SOURCE_VALUES.get(text)
+        if not 0 <= n < 8 or value is None:
+            raise ValueError("%s: not a source: %s" % (label, text))
+        return [{"id": SRC.format(n=n, k=k), "data": {"type": "INT", "intValue": value}}]
     match = re.match(r"Matrix Out (\d+) In (\d+) (Gain|Mute)$", label)
     if match:  # (a crosspoint of the input matrix)
         n, k, name = int(match.group(1)) - 1, int(match.group(2)) - 1, match.group(3)

@@ -13,8 +13,8 @@ import math
 
 from PySide6.QtCore import QEvent, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QFont, QPainter
-from PySide6.QtWidgets import (QHBoxLayout, QInputDialog, QLabel, QToolTip, QVBoxLayout,
-                               QWidget)
+from PySide6.QtWidgets import (QHBoxLayout, QInputDialog, QLabel, QMenu, QToolTip,
+                               QVBoxLayout, QWidget)
 
 from .. import unica
 from . import theme
@@ -192,6 +192,132 @@ class MatrixGrid(QWidget):
             p.drawLine(self.LABEL_W, int(y), self.LABEL_W + cols * w, int(y))
 
 
+class SourceGrid(QWidget):
+    """Each input's sources by priority: a row for each input, a column for each priority
+    (P1 first); the source in use filled, blue on its first priority, amber on a backup.
+    Click (with Allow changes): that priority's source. Each change: changed(label, value),
+    "In 1 Source 3" (its slot, Src-2) -> "Dante 1"."""
+
+    changed = Signal(str, str)
+    CELL_W, CELL_H, LABEL_W, HEAD_H = 68, 22, 44, 20
+
+    def __init__(self):
+        super().__init__()
+        self.inputs, self.used, self.count = [], {}, 0
+        self.setMouseTracking(True)
+
+    def set_inputs(self, inputs, used, count):
+        """`inputs`: read_controls "inputs"; `used`: {input: unica.input_sources entry}."""
+        if (inputs, used, count) != (self.inputs, self.used, self.count):
+            self.inputs, self.used, self.count = list(inputs or []), dict(used), count
+            self.updateGeometry()
+            self.update()
+
+    def sizeHint(self):
+        return QSize(self.LABEL_W + 4 * self.CELL_W + 1,
+                     self.HEAD_H + len(self.inputs) * self.CELL_H + 1)
+
+    minimumSizeHint = sizeHint
+
+    @staticmethod
+    def _slots(i):
+        """Its four slots in priority order (P1 first): the slot of each priority."""
+        order = [k for k in i.get("priority") or [] if k in (0, 1, 2, 3)]
+        return order + [k for k in range(4) if k not in order]
+
+    def _cell(self, pos):
+        x, y = pos.x() - self.LABEL_W, pos.y() - self.HEAD_H
+        if x < 0 or y < 0:
+            return None
+        n, p = int(y // self.CELL_H), int(x // self.CELL_W)
+        return (n, p) if n < len(self.inputs) and p < 4 else None
+
+    def _name(self, i, slot):
+        sources = i.get("sources") or []
+        return sources[slot] if slot < len(sources) else None
+
+    def event(self, event):
+        if event.type() == QEvent.ToolTip:
+            cell = self._cell(event.position().toPoint() if hasattr(event, "position")
+                              else event.pos())
+            if cell is not None:
+                n, p = cell
+                i = self.inputs[n]
+                slot = self._slots(i)[p]
+                use = self.used.get(i["index"]) or {}
+                in_use = use.get("rank") == p + 1
+                QToolTip.showText(event.globalPos(), "In %d priority %d: %s%s" % (
+                    i["index"], p + 1, self._name(i, slot) or "no source",
+                    (" (in use, a backup)" if use.get("backup") else " (in use)")
+                    if in_use else ""), self)
+            else:
+                QToolTip.hideText()
+            return True
+        return super().event(event)
+
+    def mousePressEvent(self, event):
+        cell = self._cell(event.position().toPoint())
+        if cell is None or not self.isEnabled() or event.button() != Qt.LeftButton:
+            return
+        n, p = cell
+        i = self.inputs[n]
+        slot = self._slots(i)[p]
+        now = self._name(i, slot) or "None"
+        menu = QMenu(self)
+        for name in unica.source_choices(self.count, i.get("sources") or []):
+            action = menu.addAction(name)
+            action.setCheckable(True)
+            action.setChecked(name == now)
+        chosen = menu.exec(event.globalPosition().toPoint())
+        if chosen is not None and chosen.text() != now:
+            self.changed.emit("In %d Source %d" % (i["index"], slot + 1), chosen.text())
+
+    def paintEvent(self, _):
+        if not self.inputs:
+            return
+        c = theme.colors(theme.is_dark())
+        p = QPainter(self)
+        font = QFont(self.font())
+        font.setPixelSize(11)
+        p.setFont(font)
+        w, h = self.CELL_W, self.CELL_H
+        for k in range(4):
+            p.setPen(c["text"])
+            p.drawText(QRectF(self.LABEL_W + k * w, 0, w, self.HEAD_H), Qt.AlignCenter,
+                       "P%d" % (k + 1))
+        for n, i in enumerate(self.inputs):
+            y = self.HEAD_H + n * h
+            if n % 2:  # (alternating rows)
+                p.fillRect(QRectF(0, y, self.LABEL_W + 4 * w, h), c["base"])
+            p.setPen(c["text"])
+            p.drawText(QRectF(4, y, self.LABEL_W - 8, h), Qt.AlignLeft | Qt.AlignVCenter,
+                       "In %d" % i["index"])
+            use = self.used.get(i["index"]) or {}
+            for k, slot in enumerate(self._slots(i)):
+                cell = QRectF(self.LABEL_W + k * w, y, w, h)
+                name = self._name(i, slot)
+                if not name:
+                    p.setPen(c["faint"])
+                    p.drawText(cell, Qt.AlignCenter, "·")
+                    continue
+                if use.get("rank") == k + 1:  # (in use: blue, amber on a backup)
+                    p.fillRect(cell.adjusted(2, 2, -2, -2),
+                               c["warning"] if use.get("backup") else c["accent"])
+                    p.setPen(c["accent_text"])
+                else:
+                    p.setPen(c["text"])
+                p.drawText(cell, Qt.AlignCenter, p.fontMetrics().elidedText(
+                    name, Qt.ElideRight, w - 6))
+        p.setPen(c["border"])
+        rows = len(self.inputs)
+        for k in range(5):
+            x = self.LABEL_W + k * w + 0.5
+            p.drawLine(int(x), self.HEAD_H, int(x), self.HEAD_H + rows * h)
+        for n in range(rows + 1):
+            y = self.HEAD_H + n * h + 0.5
+            p.drawLine(self.LABEL_W, int(y), self.LABEL_W + 4 * w, int(y))
+
+
 class PowersoftPage(LAcousticsPage):
     """One Unica amplifier: its meters, output strips and panel."""
 
@@ -238,6 +364,21 @@ class PowersoftPage(LAcousticsPage):
         lay.addWidget(self.matrix_note)
         lay.addStretch(1)
         row.insertWidget(row.count() - 1, group)  # (before the row's stretch)
+        # Each input's sources by priority, the one in use filled (unica.input_sources).
+        group = Panel()
+        lay = QVBoxLayout(group)
+        lay.setContentsMargins(12, 8, 12, 8)
+        lay.setSpacing(6)
+        lay.addWidget(_heading("Sources"))
+        self.sources = SourceGrid()
+        self.sources.changed.connect(self.changed)
+        self.controls["Sources"] = self.sources  # (Allow changes: as the other controls)
+        lay.addWidget(self.sources)
+        self.sources_note = QLabel("Not read")
+        self.sources_note.setObjectName("emptyDetail")
+        lay.addWidget(self.sources_note)
+        lay.addStretch(1)
+        row.insertWidget(row.count() - 1, group)
 
     def _unit(self, index):
         self.volts = PowersoftPage.unit_volts = index == 1
@@ -279,6 +420,11 @@ class PowersoftPage(LAcousticsPage):
         self.matrix_note.setVisible(not matrix)
         if self.input_names is not None:  # (the source each input is on: P1, P2..)
             self.input_names.set_sources(unica.input_sources(reading))
+        inputs = [i for i in reading.get("inputs") or [] if i["index"] <= count]
+        used = {s["index"]: s for s in unica.input_sources(dict(reading, outputs=[]))}
+        self.sources.set_inputs(inputs, used, count)
+        self.sources.setVisible(bool(inputs))
+        self.sources_note.setVisible(not inputs)
         self._scales(states)
 
     def _scales(self, states):

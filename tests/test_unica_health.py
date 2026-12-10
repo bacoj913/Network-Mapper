@@ -487,3 +487,36 @@ class SourcesTest(unittest.TestCase):
         texts = [i["text"] for i in topology.build(demo.raw())["issues"]]
         self.assertIn("AMP-MAIN-R: In 1 on priority 4: Analog 1", texts)
         self.assertFalse([t for t in texts if t.startswith("AMP-MAIN-L: In ")])
+
+
+class SourceWriteTest(unittest.TestCase):
+    """A source changed from the Sources panel: its slot written as an INT."""
+
+    def test_payload_and_values(self):
+        self.assertEqual(unica.write_payload("In 1 Source 3", "Dante 1"), [
+            {"id": unica.SRC.format(n=0, k=2), "data": {"type": "INT", "intValue": 2}}])
+        self.assertEqual(unica.write_payload("In 2 Source 1", "None")[0]["data"]["intValue"],
+                         -1)
+        self.assertEqual(unica.write_payload("In 1 Source 1", "Analog 2")[0]["data"]
+                         ["intValue"], 4)
+        with self.assertRaises(ValueError):
+            unica.write_payload("In 1 Source 1", "Radio 1")
+        reading = {"inputs": [{"index": 1, "sources": ["Analog 2", None, "Dante 1", None]}]}
+        self.assertEqual(unica.values(reading)["In 1 Source 3"], "Dante 1")
+        self.assertEqual(unica.values(reading)["In 1 Source 2"], "None")
+        self.assertEqual(unica.source_choices(2)[:3], ["None", "Dante 1", "Dante 2"])
+
+    def test_grid(self):
+        import os
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PySide6.QtWidgets import QApplication
+        QApplication.instance() or QApplication([])
+        from dante_mapper.gui.powersoftview import SourceGrid
+        grid = SourceGrid()
+        inputs = [{"index": 1, "sources": ["Analog 2", None, "Dante 1", None],
+                   "priority": [2, 3, 1, 0]}]
+        grid.set_inputs(inputs, {1: {"index": 1, "rank": 1, "backup": False}}, 4)
+        self.assertEqual(grid._slots(inputs[0]), [2, 3, 1, 0])  # (P1 is slot 2: Dante 1)
+        self.assertEqual(grid._name(inputs[0], grid._slots(inputs[0])[3]), "Analog 2")
+        self.assertEqual(grid.sizeHint().height(), grid.HEAD_H + grid.CELL_H + 1)
+        grid.grab()  # (drawn without error)
