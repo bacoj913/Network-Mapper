@@ -47,6 +47,9 @@ DEFAULTS = {
     # scans; the RRCS gateways of Riedel Artist ("10.0.0.5, 10.0.0.6:8193"); Green-GO's OSC
     # script port.
     "comms": False, "rrcs_servers": "", "greengo_port": 8000,
+    # DirectOut processors (directout.py): control addresses to read besides the ones found
+    # by name ("192.0.2.30, 192.0.2.31").
+    "directout_hosts": "",
 }
 
 
@@ -98,7 +101,8 @@ def args_from(options):
         link_delay=bool(o.get("link_delay")),
         switch_cli=switch_cli(o),
         no_comms=not o.get("comms", False), rrcs=o.get("rrcs_servers") or "",
-        greengo_port=int(o.get("greengo_port") or 8000))
+        greengo_port=int(o.get("greengo_port") or 8000),
+        directout=o.get("directout_hosts") or "")
 
 
 def switch_cli(options):

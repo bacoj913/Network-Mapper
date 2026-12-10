@@ -955,7 +955,8 @@ class State:
                     prune=bool(getattr(self.args, "prune_missing", False)),
                     switch_cli=getattr(self.args, "switch_cli", None),
                     progress=self._partial, powersoft_standard=self._standard("powersoft"),
-                    lacoustics_known=self._lacoustics_known())
+                    lacoustics_known=self._lacoustics_known(),
+                    directout_hosts=getattr(self.args, "directout", "") or "")
             if getattr(self.args, "no_comms", False):  # (a demo's intercom readings too)
                 raw.pop("comms", None)
                 raw.pop("sap", None)
@@ -1186,7 +1187,8 @@ def options_from(args):
             "read_community": args.read_community, "snmp_v3": _snmp_v3(args),
             "switch_cli": not args.no_switch_cli, "switch_telnet": args.telnet,
             "switch_login": _switch_login(args), "comms": not args.no_comms,
-            "rrcs_servers": args.rrcs, "greengo_port": args.greengo_port}
+            "rrcs_servers": args.rrcs, "greengo_port": args.greengo_port,
+            "directout_hosts": args.directout}
 
 
 def _switch_login(args):
@@ -1294,6 +1296,9 @@ def main(argv=None):
     parser.add_argument("--rrcs", default="", metavar="HOST[:PORT],...",
                         help="Riedel Artist: the RRCS gateways to read (default port %d)"
                         % 8193)
+    parser.add_argument("--directout", default="", metavar="HOST,...",
+                        help="DirectOut PRODIGY / MAVEN: control addresses to read, besides "
+                        "the ones found by name")
     parser.add_argument("--greengo-port", type=int, default=8000,
                         help="Green-GO: the port of the OSC remote script (default 8000)")
     parser.add_argument("--no-avb", action="store_true",

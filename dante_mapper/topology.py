@@ -340,6 +340,55 @@ def _read_rcp(raw, log, read=None):
                                            reading.get("inputs") or 0))
 
 
+def directout_hosts(text):
+    """The DirectOut addresses typed in Settings ("192.0.2.30, 192.0.2.31"): valid IPv4 ones."""
+    out = []
+    for part in re.split(r"[,\s;]+", text or ""):
+        try:
+            out.append(str(ipaddress.IPv4Address(part.strip())))
+        except ValueError:
+            continue
+    return out
+
+
+def _read_directout(raw, log, hosts="", read=None):
+    """DirectOut processors (PRODIGY, MAVEN): the addresses typed in Settings, and the
+    devices whose Dante model, name or host name says DirectOut, each asked on TCP 5003.
+    One found by name that does not answer is left out quietly (its Dante card's address is
+    often not its control address); one typed in that does not answer is logged."""
+    from concurrent.futures import ThreadPoolExecutor
+    from . import directout
+    read = read or (lambda ip: directout.read(ip))
+    typed = directout_hosts(hosts)
+    found = {ip: True for ip in typed}
+    for d in (raw.get("devices") or {}).values():
+        txt = {}
+        for service in ("chan", "dbc", "cmc", "arc"):
+            txt.update(((d.get("services") or {}).get(service) or {}).get("txt") or {})
+        if directout.is_directout(txt.get("model"), txt.get("mf"), d.get("name"),
+                                  d.get("host")) and d.get("ips"):
+            for ip in d["ips"]:
+                found.setdefault(ip, False)
+    for h in (raw.get("mdns_hosts") or {}).values():
+        if directout.is_directout(h.get("host"), h.get("name")):
+            for ip in h.get("ips") or []:
+                found.setdefault(ip, False)
+    if not found:
+        return
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        futures = {ip: pool.submit(read, ip) for ip in found}
+    for ip, future in sorted(futures.items()):
+        try:
+            reading = future.result()
+        except directout.DirectOutError as err:
+            if found[ip]:
+                log("  DirectOut %s: %s" % (ip, err))
+                raw.setdefault("directout_errors", {})[ip] = str(err)
+            continue
+        raw.setdefault("directout", {})[ip] = reading
+        log("  %s (%s): read" % (reading.get("model") or "DirectOut", ip))
+
+
 def _read_lacoustics(raw, device_logins, log, standard=(), read=None, known=()):
     """L-Acoustics LS10 switches (no SNMP) and amplifiers: each candidate address
     (_lacoustics_candidates) not already read, asked over the HTTP API; an LS10 is read as a
@@ -533,7 +582,7 @@ def scan(interface_ip=None, switches=(), duration=4.0, unica_user="powersoft",
          log=print, secondary=None, cable_test="off", write_community="private",
          device_logins=(), find_switches=True, read_community="public", link_delay=False,
          snmp_v3=None, prune=False, switch_cli=None, progress=None, powersoft_standard=(),
-         lacoustics_known=()):
+         lacoustics_known=(), directout_hosts=""):
     """Discover everything and return the raw results for build(). `progress(raw)`: called
     with the results so far as devices answer (at most twice a second), so that each device
     is shown as soon as it is found, as Dante Controller does. `device_logins`: logins for
@@ -542,7 +591,8 @@ def scan(interface_ip=None, switches=(), duration=4.0, unica_user="powersoft",
     `snmp_v3`: the default SNMPv3 user (see logins.v3_user). `prune`: the computer's ARP cache
     keeps unplugged devices for minutes; ping those known only from it, and leave out the ones
     that do not answer. `switch_cli`: read a switch that does not answer SNMP over its command
-    line (engine.switch_cli), or None."""
+    line (engine.switch_cli), or None. `directout_hosts`: DirectOut control addresses to read
+    ("192.0.2.30, 192.0.2.31"), besides those found by name."""
     started = time.time()
     ifaces = pick_interfaces(interface_ip)
     if interface_ip and not ifaces:
@@ -789,6 +839,7 @@ def scan(interface_ip=None, switches=(), duration=4.0, unica_user="powersoft",
         _read_lacoustics(raw, device_logins, log, known=lacoustics_known)
     _read_wireless(raw, log)
     _read_rcp(raw, log)
+    _read_directout(raw, log, directout_hosts)
     stages.mark("GigaCore, L-Acoustics")
     if prune:
         # Present: whatever answered something itself in this scan (and this computer). The
@@ -2487,6 +2538,23 @@ def build(raw):
             d["protocols"] = list(d.get("protocols") or []) + ["Yamaha RCP"]
         for severity, text in yamaharcp.problems(d["name"], reading):
             _issue(issues, severity, text, device=d["id"])
+    # DirectOut processors (PRODIGY, MAVEN) read on TCP 5003: the reading on its device.
+    from . import directout
+    for ip, reading in (raw.get("directout") or {}).items():
+        d = by_ip.get(ip)
+        if d is None:
+            continue
+        d["directout"] = reading
+        if "DirectOut" not in (d.get("protocols") or []):
+            d["protocols"] = list(d.get("protocols") or []) + ["DirectOut"]
+        if reading.get("model") and not d.get("model"):
+            d["model"] = reading["model"]
+        for severity, text in directout.problems(d["name"], reading):
+            _issue(issues, severity, text, device=d["id"])
+    for ip, error in (raw.get("directout_errors") or {}).items():
+        d = by_ip.get(ip)
+        _issue(issues, "warning", "DirectOut %s: not read (%s)" % (
+            d["name"] if d else ip, error), device=d["id"] if d else None)
     # Powersoft amplifiers' health: temperatures, fans, mains, protection (unica.py).
     for d in devices:
         for severity, text in unica.problems(d["name"], (d.get("unica") or {}).get("health")):
