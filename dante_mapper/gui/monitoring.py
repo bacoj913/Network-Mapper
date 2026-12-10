@@ -31,7 +31,8 @@ from PySide6.QtGui import (QBrush, QColor, QFont, QFontMetrics, QLinearGradient,
                            QStandardItemModel)
 from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QFrame, QGraphicsItem,
                                QGraphicsScene,
-                               QGraphicsView, QGridLayout, QHBoxLayout, QLabel, QSizePolicy,
+                               QGraphicsView, QGridLayout, QHBoxLayout, QLabel, QPushButton,
+                               QSizePolicy,
                                QSpacerItem, QStackedWidget, QTableView, QToolButton,
                                QVBoxLayout, QWidget)
 
@@ -1627,6 +1628,13 @@ class MonitoringPage(QWidget):
         self.show_box.addItem("Problems Only", True)
         self.show_box.currentIndexChanged.connect(lambda _=None: self.refresh())
         left.addWidget(self.show_box)
+        self.hold = QPushButton("Peak Hold")
+        self.hold.setCheckable(True)
+        self.hold.setToolTip("Keep the highest peak on every meter until turned off")
+        self.hold.toggled.connect(self._peak_hold)
+        self.hold.setStyleSheet("QPushButton:checked { background: palette(highlight); "
+                                "border-color: palette(highlight); color: #ffffff; }")
+        left.addWidget(self.hold)
         top.addWidget(self.show_side)
         self.tabs_pad = QSpacerItem(0, 0, QSizePolicy.Fixed, QSizePolicy.Minimum)
         top.addItem(self.tabs_pad)
@@ -2026,6 +2034,9 @@ class MonitoringPage(QWidget):
         self.pending[device_id] = dict(self.pending.get(device_id) or {}, **reading)
         if not self.frame.isActive():
             self.frame.start()
+
+    def _peak_hold(self, on):
+        Meter.hold = on
 
     def _apply_readings(self):
         pending, self.pending = self.pending, {}
