@@ -23,7 +23,7 @@ Amplifiers and receivers are read live only while their tab is shown."""
 
 import re
 
-from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, QRectF, QSize, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QObject, QPointF, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import (QBrush, QColor, QFont, QFontMetrics, QLinearGradient, QPainter,
                            QPainterPath, QPen, QPolygonF, QStandardItem, QStandardItemModel)
 from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QFrame, QGraphicsScene,
@@ -643,6 +643,10 @@ class PreampsView(QWidget):
                 tile.hide()
         self._place()
         self.setVisible(any(t.isVisibleTo(self) for t in self.tiles.values()))
+
+    def minimumSizeHint(self):
+        """As narrow as one tile: the rows follow the page's width (not the other way)."""
+        return QSize(TILE_W, super().minimumSizeHint().height())
 
     def _place(self):
         shown = [t for t in self.tiles.values() if not (self.layout_key[1] and not t.key)]
@@ -1550,9 +1554,9 @@ class MonitoringPage(QWidget):
         box = QVBoxLayout(body)
         box.setContentsMargins(14, 10, 14, 10)
         box.setSpacing(8)
-        # The tabs centered on the window (as the window's page bar is), so opening Details
-        # neither squeezes nor moves them; the Show list at the left and the problem count at
-        # the right. Only when the page is too narrow do they move off center.
+        # The tabs centered on the page (between the device list and Details when they are
+        # open); the Show list at the left and the problem count at the right. Only when the
+        # page is too narrow do they move off center.
         top = QHBoxLayout()
         top.setSpacing(10)
         self.show_side = QWidget()
@@ -1807,6 +1811,7 @@ class MonitoringPage(QWidget):
         if watched is self.body and event.type() == QEvent.Resize:
             self._place_buttons()
             self._place_tabs()
+            QTimer.singleShot(0, self, self._place_tabs)  # (again once the layouts have settled)
             self.set_covered(self.covered_width())
         return super().eventFilter(watched, event)
 
@@ -1824,16 +1829,16 @@ class MonitoringPage(QWidget):
                 view.changed()
 
     def _place_tabs(self):
-        """The tabs at their full width, centered on the window where the page leaves room
-        for that, else as near it as the Show list and the problem count allow; on a row of
-        their own when the page is too narrow for them beside the two."""
+        """The tabs at their full width, centered on the page where it leaves room for that,
+        else as near it as the Show list and the problem count allow; on a row of their own
+        when the page is too narrow for them beside the two."""
         tabs_w = self.tabs.sizeHint().width()
         self.tabs.setMinimumWidth(tabs_w)
         gap = self.top.spacing()
         side = self.show_side.sizeHint().width() + self.count.minimumWidth()
-        # (From the bar's own width: in its resize the layouts still have the old one.)
+        # (From the page's own width: in a resize the layouts still have the old one.)
         margins = self.page_bar.row.contentsMargins()
-        room = self.page_bar.width() - margins.left() - margins.right()
+        room = self.width() - margins.left() - margins.right()
         wrap = side + tabs_w + 3 * gap > room
         if wrap != (self.tabs_line.indexOf(self.tabs) >= 0):
             if wrap:
@@ -1847,8 +1852,7 @@ class MonitoringPage(QWidget):
                 self.top.insertWidget(self.top.indexOf(self.show_side) + 2, self.tabs)
         pad = 0
         if not wrap:
-            win = self.window()
-            center = self.page_bar.mapFrom(win, QPoint(win.width() // 2, 0)).x()
+            center = self.width() / 2.0
             left_end = margins.left() + self.show_side.sizeHint().width() + gap  # (no spacing
             # beside a spacer item)
             right_end = margins.left() + room - self.count.minimumWidth() - gap
@@ -1886,6 +1890,7 @@ class MonitoringPage(QWidget):
 
     def showEvent(self, event):
         super().showEvent(event)
+        QTimer.singleShot(0, self, self._place_tabs)  # (resized while hidden: placed again)
         if not self.note.isHidden() and not self.note_timer.isActive():
             self.note_timer.start(NOTE_SECONDS * 1000)
         self._start()
