@@ -1673,6 +1673,8 @@ class MonitoringPage(QWidget):
                                    "each name stays in its tooltip")
         self.hide_names.toggled.connect(self._hide_names)
         self.hide_names.setStyleSheet(self.hold.styleSheet())
+        for button in (self.hold, self.hide_names):  # (no focus ring: toggles, as the tabs)
+            button.setFocusPolicy(Qt.NoFocus)
         left.addWidget(self.hide_names)
         top.addWidget(self.show_side)
         self.tabs_pad = QSpacerItem(0, 0, QSizePolicy.Fixed, QSizePolicy.Minimum)
