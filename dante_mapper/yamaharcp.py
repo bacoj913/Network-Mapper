@@ -217,10 +217,16 @@ def apply(reading, words):
 
 
 class _Link:
-    """One TCP connection: lines sent, lines read."""
+    """One TCP connection: lines sent, lines read. Opened from each card on the device's
+    subnet in turn (netif.connect: two VLANs can use one subnet, as a link-local and a
+    static network on one card do with a second address)."""
 
     def __init__(self, ip, port=PORT, timeout=2.0, connect=None):
-        self.sock = (connect or socket.create_connection)((ip, port), timeout)
+        if connect is None:
+            from . import netif
+            self.sock = netif.connect(ip, port, timeout)
+        else:
+            self.sock = connect((ip, port), timeout)
         self.sock.settimeout(timeout)
         self.buffer = b""
 
