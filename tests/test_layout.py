@@ -708,7 +708,7 @@ class VlanOverlayTest(unittest.TestCase):
             win = window.MainWindow({"demo": True})
             win.set_model(topology.build(demo.raw()))
             row = next(iter(win.view.map.rows.values()))
-            row.vlan_tag, row.control = ("1301", "#8B5A2B", "Program"), True
+            row.vlan_tag, row.control = ("1301", "#3366CC", "Show Audio"), True
 
             def texts():
                 return [t[0] for t in row.tags()]

@@ -73,6 +73,42 @@ class LoadTest(unittest.TestCase):
         self.assertEqual(company.clean(data), {"company_profile": 1, "name": "X"})
 
 
+SUBNETS = [
+    {"name": "Control Devices", "subnet": "198.51.100.0/22", "gateway": "198.51.100.1",
+     "vlans": [20], "computer": "198.51.101.1 - 198.51.101.20",
+     "reserved": ["198.51.100.2 – 198.51.100.254"]},
+    {"name": "Dante Primary", "subnet": "169.254.0.0/16", "vlans": [20],
+     "types": ["Dante Primary"], "computer": "169.254.0.1 - 169.254.0.254"},
+    {"name": "Amp Control", "subnet": "203.0.113.0/24", "types": ["Amplifier Control"],
+     "computer": "203.0.113.200 - 203.0.113.210"}]
+
+
+class SubnetsTest(unittest.TestCase):
+    """The profile's subnets: each VLAN's subnet and this computer's range in it."""
+
+    def test_read(self):
+        got = company.subnets({"subnets": SUBNETS + [{"subnet": "not a subnet"}]})
+        self.assertEqual([e["name"] for e in got],
+                         ["Control Devices", "Dante Primary", "Amp Control"])
+        self.assertEqual(str(got[0]["subnet"]), "198.51.100.0/22")
+        self.assertEqual([str(a) for a in got[0]["computer"][0]], ["198.51.101.1",
+                                                                   "198.51.101.20"])
+        self.assertEqual([str(a) for a in got[0]["reserved"][0]], ["198.51.100.2",
+                                                                   "198.51.100.254"])
+        loaded = company.load(json.dumps({"company_profile": 1, "subnets": SUBNETS}))
+        self.assertEqual(loaded["subnets"][1]["types"], ["Dante Primary"])
+
+    def test_check(self):
+        self.assertEqual(company.check({"subnets": SUBNETS}), [])
+        problems = company.check({"subnets": [
+            {"name": "A", "subnet": "198.51.100.0/24", "computer": "198.51.101.1"},
+            {"name": "B", "subnet": "nope"},
+            {"name": "C", "subnet": "192.0.2.0/24", "reserved": ["192.0.2.9 - 192.0.2.1"],
+             "vlans": [5000]}]})
+        self.assertEqual(len(problems), 4, problems)
+        self.assertIn("outside 198.51.100.0/24", problems[0])
+
+
 class ContentsTest(unittest.TestCase):
     """Settings → General → Company Profile → Show Contents…: every part as a tab, passwords
     hidden."""

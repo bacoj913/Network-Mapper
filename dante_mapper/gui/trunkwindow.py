@@ -434,6 +434,15 @@ class DetailsDialog(QDialog):
         v.addWidget(_group([("Configure IPv4", self.configure), ("IP Address", self.ip),
                             ("Subnet Mask", self.mask), ("Router", self.router)], self.colors))
         v.addSpacing(6)
+        sub = self.context.get("company")
+        if sub is not None:  # (the company profile's subnet for this VLAN and type)
+            rows = [("Company Subnet", "%s · %s" % (sub["name"], sub["subnet"]))]
+            if sub["gateway"]:
+                rows.append(("Gateway", sub["gateway"]))
+            rows.append(("Range for This Computer", ", ".join(
+                "%s – %s" % r for r in sub["computer"]) or "None: set the address Manually"))
+            v.addWidget(_group(rows, self.colors))
+            v.addSpacing(6)
         seen = self.context.get("networks") or []
         v.addWidget(_group([
             ("Free Addresses Seen", self.context.get("free") or "None known"),
@@ -582,9 +591,10 @@ class AddressesWindow(QDialog):
     done = Signal(object, object)
 
     def __init__(self, parent, interfaces, rows, controller=None, model=None, vlans=None,
-                 physical=None):
+                 physical=None, subnets=None):
         super().__init__(parent)
         self.setWindowTitle("Trunk Addresses")
+        self.subnets = subnets or []  # (the company profile's: company.subnets)
         self.interfaces = [dict(p) for p in interfaces or []]
         self.rows = [dict(r) for r in trunk.clean(rows)]
         self.controller = controller
@@ -988,7 +998,8 @@ class AddressesWindow(QDialog):
                 "devices": len(trunk.vlan_devices(self.model, trunk.vlan_of(r) or -1)),
                 "interfaces": [(p["name"], (self.physical.get(p["name"]) or {}).get("label") or
                                 p["name"]) for p in self.interfaces],
-                "vlans": self.vlans, "mac": mac}
+                "vlans": self.vlans, "mac": mac,
+                "company": trunk.company_subnet(r, self.subnets)}
 
     def details(self, i):
         sheet = DetailsDialog(self, self.rows[i], self.context(i))
@@ -1009,7 +1020,8 @@ class AddressesWindow(QDialog):
         otherwise its status now."""
         known = trunk.used_addresses(self.model)
         cards = self.controller.cards() if self.controller else []
-        self.problems = trunk.check(self.rows, self.interfaces, known, cards)
+        self.problems = trunk.check(self.rows, self.interfaces, known, cards,
+                                    subnets=self.subnets)
         self._show_status()
 
     def _refresh_status(self):
@@ -1066,7 +1078,7 @@ class AddressesWindow(QDialog):
         taken = [r.get("ip") for r in rows if r.get("ip")]
         for n, r in enumerate(rows):
             if r.get("on") and r["configure"] == "auto":
-                filled, why = trunk.choose(r, self.model, taken)
+                filled, why = trunk.choose(r, self.model, taken, self.subnets)
                 if why and not r.get("ip"):
                     QMessageBox.warning(self, "Trunk Addresses", "VLAN %s: %s" % (
                         r.get("vlan"), why))
@@ -1076,7 +1088,7 @@ class AddressesWindow(QDialog):
                     taken.append(filled["ip"])
         known = trunk.used_addresses(self.model)
         cards = self.controller.cards() if self.controller else []
-        problems = trunk.check(rows, self.interfaces, known, cards)
+        problems = trunk.check(rows, self.interfaces, known, cards, subnets=self.subnets)
         errors = [t for s, _i, t in problems if s == "error"]
         warnings = [t for s, _i, t in problems if s == "warning"]
         if errors:

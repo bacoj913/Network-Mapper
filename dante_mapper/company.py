@@ -17,7 +17,9 @@ A plain naming profile (a file with only "shapes") is a company profile with nam
 The format is documented in docs/company-profiles.md; the Manager is profilemanager.py.
 """
 
+import ipaddress
 import json
+import re
 
 from . import colorcode
 
@@ -46,8 +48,8 @@ def parse(text):
 def load(text):
     """A company profile, checked and ready to use: {"name", "naming" (colorcode.load_profile,
     or None), "switches", "logins", "powersoft", "ccm", "color_code", "standard_logins" (the
-    standard device logins, standards.device_logins.logins)}. Raises ValueError with the first
-    problem found."""
+    standard device logins, standards.device_logins.logins), "subnets" (subnets())}. Raises
+    ValueError with the first problem found."""
     data = parse(text)
     problems = check(data)
     if problems:
@@ -71,6 +73,7 @@ def load(text):
             "ccm": dict(data.get("ccm") or {}),
             "vlans": {vid: v["label"] for vid, v in vlan_info(data).items() if v.get("label")},
             "vlan_info": vlan_info(data),
+            "subnets": subnets(data),
             "color_code": colorcode.canonical(dict(data.get("color_code") or {}))}
 
 
@@ -91,6 +94,49 @@ def vlan_info(data):
     for vid, value in (data.get("vlans") or {}).items():
         out.setdefault(str(vid), {}).update(vlan_entry(value))
     return {k: v for k, v in out.items() if v}
+
+
+def address_range(text):
+    """"192.0.2.10 - 192.0.2.40" (or with an en dash, or one address) → (first, last) as
+    ipaddress.IPv4Address. Raises ValueError."""
+    parts = [p.strip() for p in re.split(r"\s*[-–]\s*", str(text or "").strip()) if p.strip()]
+    if not 1 <= len(parts) <= 2:
+        raise ValueError("%s is not an address range" % text)
+    first = ipaddress.IPv4Address(parts[0])
+    last = ipaddress.IPv4Address(parts[-1])
+    if last < first:
+        raise ValueError("%s ends before it starts" % text)
+    return first, last
+
+
+def _ranges(value):
+    """A range or a list of ranges, as a list (none: [])."""
+    if not value:
+        return []
+    return [value] if isinstance(value, str) else list(value)
+
+
+def subnets(data):
+    """The profile's "subnets": [{"name", "subnet" (IPv4Network), "gateway", "vlans" [int],
+    "types" [Trunk Mode row types], "computer" [(first, last)]: the ranges for this computer's
+    own static addresses, in order, "reserved" [(first, last)]: never chosen}]. Entries that
+    cannot be read are left out (check() names them)."""
+    out = []
+    for entry in data.get("subnets") or [] if isinstance(data.get("subnets"), list) else []:
+        if not isinstance(entry, dict):
+            continue
+        try:
+            net = ipaddress.IPv4Network(str(entry.get("subnet")), strict=False)
+            computer = [address_range(r) for r in _ranges(entry.get("computer"))]
+            reserved = [address_range(r) for r in entry.get("reserved") or []]
+        except (ValueError, TypeError):
+            continue
+        out.append({"name": str(entry.get("name") or net), "subnet": net,
+                    "gateway": str(entry.get("gateway") or ""),
+                    "vlans": [int(v) for v in entry.get("vlans") or [] if str(v).isdigit()],
+                    "types": [str(t) for t in entry.get("types") or []],
+                    "computer": computer, "reserved": reserved})
+    return out
 
 
 def check(data):
@@ -139,6 +185,32 @@ def check(data):
         problems.append("vlans must be VLAN numbers (1-4094) with labels")
     if not isinstance(data.get("color_code") or {}, dict):
         problems.append("color_code must be an object")
+    entries = data.get("subnets") or []
+    if not isinstance(entries, list):
+        problems.append("subnets must be a list")
+        entries = []
+    for i, entry in enumerate(entries, 1):
+        if not isinstance(entry, dict):
+            problems.append("subnet %d must be an object" % i)
+            continue
+        name = "subnet %d (%s)" % (i, entry.get("name") or entry.get("subnet") or "?")
+        try:
+            net = ipaddress.IPv4Network(str(entry.get("subnet")), strict=False)
+        except ValueError:
+            problems.append("%s: %s is not a subnet" % (name, entry.get("subnet")))
+            continue
+        ranges = [("computer", r) for r in _ranges(entry.get("computer"))] + [
+            ("reserved", r) for r in entry.get("reserved") or []]
+        for key, text in ranges:
+            try:
+                first, last = address_range(text)
+            except ValueError as err:
+                problems.append("%s: %s" % (name, err))
+                continue
+            if first not in net or last not in net:
+                problems.append("%s: %s range %s is outside %s" % (name, key, text, net))
+        if not all(str(v).isdigit() and 1 <= int(v) <= 4094 for v in entry.get("vlans") or []):
+            problems.append("%s: vlans must be VLAN numbers (1-4094)" % name)
     return problems
 
 

@@ -34,5 +34,12 @@
   {"device": "192.168.10.40", "kind": "powersoft", "user": "admin", "password": "example"}
  ],
  "powersoft": {"user": "powersoft", "password": "example"},
- "color_code": {"stage_left": "blue", "stage_right": "red"}
+ "color_code": {"stage_left": "blue", "stage_right": "red"},
+ "subnets": [
+  {"name": "Control Devices", "subnet": "198.51.100.0/22", "gateway": "198.51.100.1",
+   "vlans": [20], "computer": "198.51.101.1 - 198.51.101.20",
+   "reserved": ["198.51.100.2 - 198.51.100.254"]},
+  {"name": "Dante Primary", "subnet": "169.254.0.0/16", "vlans": [20],
+   "types": ["Dante Primary"], "computer": "169.254.0.1 - 169.254.0.254"}
+ ]
 }

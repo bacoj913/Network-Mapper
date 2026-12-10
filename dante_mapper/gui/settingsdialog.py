@@ -1007,12 +1007,13 @@ class SettingsDialog(QDialog):
             QMessageBox.information(self, "Trunk Addresses", "Add the physical interface on "
                                     "the trunk port first (Add Interface…).")
             return
-        vlans = trunkwindow.known_vlans(json.dumps(self.vlan_labels()), getattr(
-            main, "company", None) if main is not None and
-            main.act_use_profile.isChecked() else None)
+        profile = getattr(main, "company", None) if main is not None and \
+            main.act_use_profile.isChecked() else None
+        vlans = trunkwindow.known_vlans(json.dumps(self.vlan_labels()), profile)
         window = trunkwindow.AddressesWindow(
             self, self.trunk_interfaces, self.trunk_rows, self.trunk_controller,
-            getattr(main, "model", None), vlans, self._trunk_physical())
+            getattr(main, "model", None), vlans, self._trunk_physical(),
+            subnets=(profile or {}).get("subnets"))
 
         def done(interfaces, rows):
             self.trunk_interfaces, self.trunk_rows = interfaces, rows

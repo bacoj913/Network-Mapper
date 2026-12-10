@@ -606,6 +606,64 @@ class Review(unittest.TestCase):
         self.assertIn("$(LC_ALL=C ps -o lstart= -p 1 ", script)
 
 
+class CompanySubnets(unittest.TestCase):
+    """The company profile's subnets: the row's subnet, this computer's range, the check."""
+
+    def setUp(self):
+        from dante_mapper import company
+        self.subnets = company.subnets({"subnets": [
+            {"name": "Control Devices", "subnet": "198.51.100.0/22", "gateway": "198.51.100.1",
+             "vlans": [20], "computer": "198.51.101.1 - 198.51.101.20",
+             "reserved": ["198.51.101.19 - 198.51.101.19"]},
+            {"name": "Dante Primary", "subnet": "169.254.0.0/16", "vlans": [20],
+             "types": ["Dante Primary"],
+             "computer": ["169.254.0.1 - 169.254.0.2", "169.254.200.1 - 169.254.200.9"]},
+            {"name": "Endpoints", "subnet": "192.0.2.0/24", "vlans": [40]},
+            {"name": "Amp Control", "subnet": "203.0.113.0/24",
+             "types": ["Amplifier Control"], "computer": "203.0.113.200 - 203.0.113.210"}]})
+
+    def test_the_rows_subnet(self):
+        def name(r):
+            return (trunk.company_subnet(r, self.subnets) or {}).get("name")
+        self.assertEqual(name(row(vlan=20, type="Management")), "Control Devices")
+        self.assertEqual(name(row(vlan=20, type="Dante Primary")), "Dante Primary")
+        self.assertEqual(name(row(vlan=30, type="Amplifier Control")), "Amp Control")
+        self.assertIsNone(name(row(vlan=30, type="Management")))
+
+    def test_automatically_from_the_profile(self):
+        """The top free address of this computer's range: none on the map, none reserved,
+        none taken by another row; before any device was seen on the VLAN."""
+        model = {"devices": [{"id": "a", "name": "AMP-1", "ips": ["198.51.101.20"]}]}
+        got, why = trunk.choose(row(vlan=20, configure="auto", type="Management"), model,
+                                taken=["198.51.101.18"], subnets=self.subnets)
+        self.assertIsNone(why)
+        self.assertEqual((got["ip"], got["mask"]), ("198.51.101.17", "255.255.252.0"))
+        # The first range full (on the map): the next range.
+        model = {"devices": [{"id": n, "ips": [ip]} for n, ip in enumerate(
+            ("169.254.0.1", "169.254.0.2"))]}
+        got, why = trunk.choose(row(vlan=20, configure="auto", type="Dante Primary"), model,
+                                subnets=self.subnets)
+        self.assertEqual((got["ip"], got["mask"]), ("169.254.200.9", "255.255.0.0"))
+        # No range for this computer in the subnet: set it by hand.
+        _got, why = trunk.choose(row(vlan=40, configure="auto"), {}, subnets=self.subnets)
+        self.assertIn("gives this computer no range in Endpoints", why)
+        # Without the profile: from the map, as before.
+        _got, why = trunk.choose(row(vlan=20, configure="auto"), {})
+        self.assertIn("No devices seen", why)
+
+    def test_check_against_the_profile(self):
+        rows = [row(vlan=20, configure="manual", ip="192.0.2.9", mask="255.255.255.0",
+                    type="Management"),
+                row(vlan=20, configure="manual", ip="198.51.101.19", mask="255.255.252.0",
+                    type="Management")]
+        problems = trunk.check(rows, IFACES, platform="darwin", subnets=self.subnets)
+        found = [t for s, _i, t in problems if s == "warning"]
+        self.assertIn("VLAN 20: 192.0.2.9 is outside the company subnet Control Devices "
+                      "(198.51.100.0/22)", found)
+        self.assertIn("VLAN 20: 198.51.101.19 is in a range the company profile reserves",
+                      found)
+
+
 class Window(unittest.TestCase):
 
     @classmethod

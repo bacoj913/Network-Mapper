@@ -180,9 +180,9 @@ def vlan_of(row):
     return v if 1 <= v <= 4094 else None
 
 
-def check(rows, interfaces, known=None, cards=None, platform=None):
+def check(rows, interfaces, known=None, cards=None, platform=None, subnets=None):
     """Problems with the list before it is applied: [(severity, row index or None, text)].
-    Errors ("error") stop Done; warnings ("warning") are confirmed first.
+    Errors ("error") stop Apply and OK; warnings ("warning") are confirmed first.
 
     interfaces: the physical interfaces in use ([{"name", "network"}]); known: {ip: (device
     name, MAC)} from the map; cards: this computer's other cards ([netif.Interface]);
@@ -241,6 +241,13 @@ def check(rows, interfaces, known=None, cards=None, platform=None):
                 label, ip, "network" if ip == net.network_address else "broadcast", net))
         if ip.is_loopback or ip.is_multicast or ip.is_unspecified:
             add("error", i, "%s: %s cannot be a computer's address" % (label, ip))
+        sub = company_subnet(r, subnets)
+        if sub is not None and ip not in sub["subnet"]:
+            add("warning", i, "%s: %s is outside the company subnet %s (%s)" % (
+                label, ip, sub["name"], sub["subnet"]))
+        elif sub is not None and any(a <= ip <= b for a, b in sub["reserved"]):
+            add("warning", i, "%s: %s is in a range the company profile reserves" % (
+                label, ip))
         if str(ip) in seen_ip:
             add("error", i, "%s: %s is also on row %d" % (label, ip, seen_ip[str(ip)] + 1))
         seen_ip[str(ip)] = i
@@ -362,15 +369,63 @@ def free_range(network, used):
     return run[0] if len(run) == 1 else "%s – %s" % (run[-1], run[0])
 
 
-def choose(row, model, taken=()):
-    """Fill an "Automatically from scan" row's address from the map: the top free address of
-    the subnet with the most devices on its VLAN. Returns (row copy, None) or (row, reason)."""
+def company_subnet(row, subnets):
+    """The company profile's subnet for a row (company.subnets entries), or None: one on the
+    row's VLAN for its type first, then one on its VLAN for any type, then one for its type
+    on any VLAN."""
+    vid, kind = vlan_of(row), row.get("type") or ""
+    ranked = []
+    for n, e in enumerate(subnets or []):
+        on_vlan, for_type = vid in e["vlans"], kind in e["types"]
+        if on_vlan and for_type:
+            rank = 0
+        elif on_vlan and not e["types"]:
+            rank = 1
+        elif for_type and not e["vlans"]:
+            rank = 2
+        else:
+            continue
+        ranked.append((rank, n, e))
+    return min(ranked, key=lambda x: x[:2])[2] if ranked else None
+
+
+def _top_free(first, last, used, reserved=(), limit=65536):
+    """The highest address from `last` down to `first` that is not used, not reserved, and
+    not its subnet's network or broadcast address (checked by the caller): or None."""
+    n, low = int(last), max(int(first), int(last) - limit)
+    while n >= low:
+        ip = ipaddress.IPv4Address(n)
+        if str(ip) not in used and not any(a <= ip <= b for a, b in reserved):
+            return ip
+        n -= 1
+    return None
+
+
+def choose(row, model, taken=(), subnets=None):
+    """Fill an "Automatically" row's address: from the company profile's range for this
+    computer on the row's VLAN (the top free address, none reserved or seen on the map),
+    else from the map: the top free address of the subnet with the most devices on its
+    VLAN. Returns (row copy, None) or (row, reason)."""
+    used = set(used_addresses(model)) | set(taken)
+    sub = company_subnet(row, subnets)
+    if sub is not None:
+        net = sub["subnet"]
+        if not sub["computer"]:
+            return row, "The company profile gives this computer no range in %s (%s): set " \
+                        "the address Manually" % (sub["name"], net)
+        used |= {str(net.network_address), str(net.broadcast_address)}
+        for first, last in sub["computer"]:
+            ip = _top_free(first, last, used, sub["reserved"])
+            if ip is not None:
+                out = dict(row)
+                out["ip"], out["mask"] = str(ip), str(net.netmask)
+                return out, None
+        return row, "No free address in %s's range for this computer" % sub["name"]
     seen = [net for net, _n in networks_seen(model, row.get("vlan"))
             if not net.is_link_local]
     if not seen:
         return row, "No devices seen on VLAN %s yet: scan first, or set the address " \
                     "Manually" % row.get("vlan")
-    used = set(used_addresses(model)) | set(taken)
     free = free_addresses(seen[0], used, 1)
     if not free:
         return row, "No free address on %s" % seen[0]
