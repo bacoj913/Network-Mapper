@@ -437,7 +437,8 @@ class PcapTransport:
     def send(self, frame):
         """Send one raw Ethernet frame."""
         if self.lib.pcap_sendpacket(self.handle, frame, len(frame)) != 0:
-            raise AvbError("pcap: send failed")
+            message = (self.lib.pcap_geterr(self.handle) or b"").decode(errors="replace")
+            raise AvbError("pcap: send failed%s" % (": " + message if message else ""))
 
     def recv(self, timeout):
         """The next frame received, or None if none came within `timeout` seconds."""
@@ -813,9 +814,16 @@ def scan(interface, duration=3.0, log=None, link_delay=False, as_path=False):
         return {"entities": [], "error": str(err)}
     try:
         controller = Controller(transport)
-        found = controller.discover(duration)
-        entities = [read_full(controller, entity, link_delay, as_path)
-                    for entity in found.values()]
+        try:
+            found = controller.discover(duration)
+        except (AvbError, OSError) as err:  # (the card cannot send: down, or no link)
+            return {"entities": [], "error": str(err)}
+        entities = []
+        for entity in found.values():
+            try:
+                entities.append(read_full(controller, entity, link_delay, as_path))
+            except (AvbError, OSError):
+                entities.append(entity)  # (as it announced itself; not read)
         if log:
             log("  AVB entities: %d (%d Milan)" % (
                 len(entities), sum(1 for e in entities if e.get("milan"))))

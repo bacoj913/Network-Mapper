@@ -10,6 +10,7 @@ import sys
 import threading
 import time
 import unittest
+from unittest import mock
 import urllib.error
 import urllib.request
 from http.server import ThreadingHTTPServer
@@ -97,6 +98,30 @@ class FakeEntityStub:
 
 
 @unittest.skipUnless(CAN_RAW, "needs Linux and root for raw sockets on the loopback interface")
+class AvbSendFailsTest(unittest.TestCase):
+    def test_send_failure_is_an_error_not_a_crash(self):
+        """A card pcap cannot send on (down, no link): that card's AVB error, and the scan
+        goes on."""
+        class Dead:
+            mac = bytes.fromhex("020000000001")
+            closed = False
+
+            def send(self, frame):
+                raise avb.AvbError("pcap: send failed: Network is down")
+
+            def recv(self, timeout):
+                return None
+
+            def close(self):
+                Dead.closed = True
+        card = netif.Interface("en9", "192.0.2.9", "255.255.255.0", "02:00:00:00:00:01")
+        with mock.patch.object(avb, "open_transport", lambda *a, **k: Dead()):
+            result = avb.scan(card, duration=0.1)
+        self.assertEqual(result, {"entities": [],
+                                  "error": "pcap: send failed: Network is down"})
+        self.assertTrue(Dead.closed)
+
+
 class AvbLoopbackTest(unittest.TestCase):
     """The real controller against fake entities, over raw frames on 'lo'."""
 
