@@ -656,11 +656,13 @@ class State:
         finally:
             self.reading_amps = False
 
-    def read_amps(self, read=None, read_health=None, read_lacoustics=None):
+    def read_amps(self, read=None, read_health=None, read_lacoustics=None,
+                  read_sources=None):
         """Read each Powersoft amplifier's power state again (it can be changed from its front
         panel, an Armonia button or ArmoniaPlus between scans): a change is logged and the
         map published again. Returns the names of the amplifiers that changed. `read(ip, user,
-        password)`, `read_health(ip, user, password)`: for tests."""
+        password)`, `read_health(ip, user, password)`, `read_sources(ip, outputs, user,
+        password)`: for tests."""
         raw = self.raw
         self._amp_reads = getattr(self, "_amp_reads", -1) + 1
         if not raw or self.scanning or self.args.demo or self.args.load:
@@ -708,6 +710,23 @@ class State:
                 with self.monitor.lock:
                     for severity, text in notes:
                         self.monitor.tracker._add(severity, name, text, device=ids.get(ip))
+                # The source each input is on: an input that goes to a backup (or back).
+                if "sources" in info:
+                    try:
+                        sources = (read_sources or unica.read_sources)(
+                            ip, unica.model_outputs(info.get("model")) or 8, user, password)
+                    except Exception:  # (busy: read again next time)
+                        continue
+                    notes = unica.changes(name, info.get("sources"), sources,
+                                          unica.source_problems)
+                    if sources != info.get("sources"):
+                        info["sources"] = sources
+                        if notes:
+                            changed.append(name)
+                    with self.monitor.lock:
+                        for severity, text in notes:
+                            self.monitor.tracker._add(severity, name, text,
+                                                      device=ids.get(ip))
         changed += self.read_lacoustics_amps(names, ids, read_lacoustics)
         changed += self.read_receivers(names, ids)
         if changed and not self.scanning:

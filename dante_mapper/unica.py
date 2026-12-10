@@ -218,8 +218,9 @@ def parse_meters(meters):
     the selected source of each input], "outputs": [dB under clip, from its headroom],
     "input_clip": [bool], "output": [{"clip", "limit", "reduction" (dB), "signal"}],
     "volts", "amps"}], "input_volts": [peak V], "selected": [the source in use of each input,
-    0-3: its place in the input's source list (None: not read)], "dsp_load": %}."""
-    inputs, clips, volts, selected = [], [], [], []
+    0-3: its slot (Src-n) in the input's source list (None: not read)], "present": [a source
+    of the input has signal (None: not read)], "dsp_load": %}."""
+    inputs, clips, volts, selected, present = [], [], [], [], []
     for ch in meters.get("source_selection") or []:
         if not isinstance(ch, dict):
             continue
@@ -231,6 +232,8 @@ def parse_meters(meters):
         dbu = _db((peak or 0) / 0.7746)
         inputs.append(None if dbu is None else dbu - INPUT_FULL_DBU)
         clips.append(bool(ch.get("signal_clipping_active")))
+        on = ch.get("signal_presence_active")
+        present.append(bool(on) if isinstance(on, (bool, int, float)) else None)
     outputs, states = [], []
     for ch in meters.get("output_process") or []:
         if not isinstance(ch, dict):
@@ -249,7 +252,7 @@ def parse_meters(meters):
                        "signal": bool(ch.get("signal_presence"))})
     load = (meters.get("dsp_tskmgr") or {}).get("dsp_load_avg")
     return {"inputs": inputs, "outputs": outputs, "input_clip": clips, "output": states,
-            "input_volts": volts, "selected": selected,
+            "input_volts": volts, "selected": selected, "present": present,
             "dsp_load": round(float(load)) if isinstance(load, (int, float)) else None}
 
 
@@ -286,6 +289,19 @@ SOURCES = {-1: None}  # (Source Routing's values: 0 Analog 1, 1 AES3 1, 2 Dante 
 for _i in range(8):
     SOURCES.update({4 * _i: "Analog %d" % (_i + 1), 4 * _i + 1: "AES3 %d" % (_i + 1),
                     4 * _i + 2: "Dante %d" % (_i + 1), 4 * _i + 3: "Dante %d" % (_i + 9)})
+SOURCE_VALUES = {name: v for v, name in SOURCES.items() if name}
+
+
+def source_choices(count, current=()):
+    """The sources an input can take on an amplifier of `count` channels: "None", then
+    Dante, Analog and AES3 1..count (and any source in `current`)."""
+    names = ["Dante %d" % (i + 1) for i in range(count)] + \
+        ["Analog %d" % (i + 1) for i in range(count)] + \
+        ["AES3 %d" % (i + 1) for i in range(count)]
+    names += [n for n in current if n and n not in names and n in SOURCE_VALUES]
+    return ["None"] + names
+
+
 # The input matrix: each output's mix of the inputs (Channel-{n}: output n; Gain-{k} and
 # Mute-{k}: input k's crosspoint), and each input's mute in it.
 MATRIX = "/Device/Audio/Presets/Live/InputMatrix/"
@@ -412,31 +428,33 @@ def routed_inputs(reading):
 def input_sources(reading):
     """Each input's source in use: [{"index", "source" (its name), "rank" (1: the first
     priority), "backup" (on a lower priority than the first with a source)}], from the source
-    lists (read_controls "inputs") and the meters' "selected". "selected" is the priority in
-    use (0: the first), not a slot: every amplifier on Dante first and Analog as backup read
-    "on priority 4" when it was taken as a slot. Its slot is the priority's (Priority-n).
-    Only the inputs the matrix sends to an output (routed_inputs), when read, and on a slot
-    with a source."""
-    selected = (reading.get("meters") or {}).get("selected") or []
+    lists (read_controls "inputs") and the meters' "selected" and "present". "selected" is the
+    slot in use (Src-n; meter_peak_n is its level), and its priority is the place of that slot
+    in the priority order (Priority-k). An input with no signal on any source (it reports slot
+    0) is left out. Only the inputs the matrix sends to an output (routed_inputs), when read,
+    and on a slot with a source."""
+    meters = reading.get("meters") or {}
+    selected, present = meters.get("selected") or [], meters.get("present") or []
     routed = routed_inputs(reading)
     out = []
     for i in reading.get("inputs") or []:
         if routed is not None and i["index"] not in routed:
             continue
         n = i["index"] - 1
-        place = selected[n] if n < len(selected) else None
-        if place is None:
+        slot = selected[n] if n < len(selected) else None
+        if slot is None or (n < len(present) and present[n] is False):
             continue
         sources, order = i.get("sources") or [], i.get("priority") or []
-        slot = order[place] if place < len(order) and order[place] is not None else place
         if sources and not (slot < len(sources) and sources[slot]):
-            continue  # (on a slot with no source: no source has signal, not a backup)
+            continue  # (on a slot with no source)
         named = [p for p, k in enumerate(order)
                  if k is not None and k < len(sources) and sources[k]]
+        place = order.index(slot) if slot in order else None
         out.append({"index": i["index"],
                     "source": sources[slot] if slot < len(sources) else None,
-                    "rank": place + 1,
-                    "backup": bool(named) and place != named[0] and i.get("backup") is not False})
+                    "rank": None if place is None else place + 1,
+                    "backup": bool(named) and place is not None and place != named[0]
+                    and i.get("backup") is not False})
     return out
 
 
@@ -461,6 +479,9 @@ def values(reading):
                 out[label + key] = "On" if o[field] else "Off"
         if o.get("delay") is not None:
             out[label + "Delay"] = "%d ms" % o["delay"]
+    for i in reading.get("inputs") or []:  # (each input's sources: "In 1 Source 3")
+        for slot, name in enumerate(i.get("sources") or []):
+            out["In %d Source %d" % (i["index"], slot + 1)] = name or "None"
     if reading.get("standby") is not None:
         out["Standby"] = "On" if reading["standby"] else "Off"
     return out
@@ -478,6 +499,13 @@ def write_payload(label, value):
     text = str(value).strip()
     if label == "Standby":
         return [{"id": STANDBY_ID, "data": {"type": "BOOL", "boolValue": text == "On"}}]
+    match = re.match(r"In (\d+) Source ([1-4])$", label)
+    if match:  # (one of an input's four sources, by its slot: Src-0..3)
+        n, k = int(match.group(1)) - 1, int(match.group(2)) - 1
+        value = -1 if text == "None" else SOURCE_VALUES.get(text)
+        if not 0 <= n < 8 or value is None:
+            raise ValueError("%s: not a source: %s" % (label, text))
+        return [{"id": SRC.format(n=n, k=k), "data": {"type": "INT", "intValue": value}}]
     match = re.match(r"Matrix Out (\d+) In (\d+) (Gain|Mute)$", label)
     if match:  # (a crosspoint of the input matrix)
         n, k, name = int(match.group(1)) - 1, int(match.group(2)) - 1, match.group(3)
@@ -613,19 +641,11 @@ class Live:
                 ws.close()
 
 
-def read_health(ip, user="powersoft", password="powersoft", timeout=5.0, connect=None):
-    """The amplifier's health from its first slow status update (parse_slows). Raises
-    OSError (or smartpanel.SmartPanelError) if it does not answer in `timeout`.
-    `connect(host, port, timeout, path, headers)`: for tests."""
-    from . import smartpanel
-    login = base64.b64encode(("%s:%s" % (user, password)).encode()).decode()
-    headers = (("Authorization", "Basic " + login),)
-    path = "/socket.io/?EIO=4&transport=websocket"
-    if connect is None:
-        ws = smartpanel._Socket(ip, PORT, timeout, path, headers,
-                                lambda sock: _context().wrap_socket(sock))
-    else:
-        ws = connect(ip, PORT, timeout, path, headers)
+def _first_update(ip, part, user, password, timeout, connect=None, need=None):
+    """The `part` ("slows" or "meters") of the amplifier's first status update (socket.io)
+    that has it (and its `need` key, when given). Raises OSError (or
+    smartpanel.SmartPanelError) if it does not come in `timeout`."""
+    ws = _status_socket(ip, user, password, timeout, connect)
     deadline = time.monotonic() + timeout
     try:
         while time.monotonic() < deadline:
@@ -640,12 +660,51 @@ def read_health(ip, user="powersoft", password="powersoft", timeout=5.0, connect
                     kind, body = json.loads(message[2:])
                 except ValueError:
                     continue
-                slows = (((body or {}).get("payload") or {}).get("readings") or {}).get("slows")
-                if kind == "status-update" and isinstance(slows, dict):
-                    return parse_slows(slows)
+                found = (((body or {}).get("payload") or {}).get("readings") or {}).get(part)
+                if kind == "status-update" and isinstance(found, dict) and \
+                        (need is None or found.get(need)):
+                    return found
     finally:
         ws.close()
     raise TimeoutError("%s: no status update in %g s" % (ip, timeout))
+
+
+def read_health(ip, user="powersoft", password="powersoft", timeout=5.0, connect=None):
+    """The amplifier's health from its first slow status update (parse_slows). Raises
+    OSError (or smartpanel.SmartPanelError) if it does not answer in `timeout`.
+    `connect(host, port, timeout, path, headers)`: for tests."""
+    return parse_slows(_first_update(ip, "slows", user, password, timeout, connect))
+
+
+def source_keys(outputs):
+    """The keys read for input_sources: the source lists, priorities, backup settings and
+    the input matrix."""
+    keys = []
+    for n in range(outputs):
+        keys += [SRC.format(n=n, k=k) for k in range(4)]
+        keys += [PRIORITY.format(n=n, k=k) for k in range(4)] + [BACKUP_ON.format(n=n)]
+        keys += [MATRIX_GAIN.format(n=n, k=k) for k in range(outputs)]
+        keys += [MATRIX_MUTE.format(n=n, k=k) for k in range(outputs)]
+        keys.append(MATRIX_IN_MUTE.format(k=n))
+    return keys
+
+
+def read_sources(ip, outputs, user="powersoft", password="powersoft", timeout=5.0,
+                 connect=None):
+    """Each routed input's source in use now (input_sources): its source lists (HTTPS READ)
+    and one meter status update (socket.io)."""
+    reading = parse_controls(read_values(ip, source_keys(outputs), user, password, timeout),
+                             outputs)
+    meters = _first_update(ip, "meters", user, password, timeout, connect,
+                           need="source_selection")
+    return input_sources(dict(reading, meters=parse_meters(meters)))
+
+
+def source_problems(name, sources):
+    """[(severity, text)]: each input on a backup source (a lower priority than its first)."""
+    return [("warning", "%s: In %d on priority %d%s" % (
+        name, s["index"], s["rank"], ": " + s["source"] if s.get("source") else ""))
+        for s in sources or [] if s.get("backup") and s.get("rank")]
 
 
 def problems(name, health):
@@ -681,10 +740,12 @@ def problems(name, health):
     return out
 
 
-def changes(name, old, new):
-    """[(severity, text)] for the Log: each health problem that started or cleared."""
-    before = [text for _, text in problems(name, old)]  # (in order: the Log reads the same)
-    now = problems(name, new)
+def changes(name, old, new, check=None):
+    """[(severity, text)] for the Log: each health problem (or each `check(name, reading)`
+    problem: source_problems) that started or cleared."""
+    check = check or problems
+    before = [text for _, text in check(name, old)]  # (in order: the Log reads the same)
+    now = check(name, new)
     out = [(severity, text) for severity, text in now if text not in before]
     still = {text for _, text in now}
     out += [("info", text.replace(name + ": ", name + ": cleared: ", 1)) for text in before
@@ -768,3 +829,24 @@ def blink(ip, on=True, user="powersoft", password="powersoft", timeout=3.0):
     _post(ip, {"type": "SPECIALACTION", "specialAction": {
         "type": "DEVICE_MANAGEMENT",
         "deviceManagement": {"type": "BLINK" if on else "BLINK_OFF"}}}, user, password, timeout)
+
+
+def dump_sources(ip, user="powersoft", password="powersoft", channels=8, timeout=5.0):
+    """What the amplifier holds for its inputs' sources, as it gives it: each routing
+    channel's Src-0..3 and priority order, the backup setting, and the meters'
+    source_selection (the source in use). For checking SOURCES and input_sources."""
+    keys = []
+    for n in range(channels):
+        keys += [SRC.format(n=n, k=k) for k in range(4)]
+        keys += [PRIORITY.format(n=n, k=k) for k in range(4)] + [BACKUP_ON.format(n=n)]
+    out = {"settings": read_values(ip, keys, user, password, timeout)}
+    out["source_selection"] = _first_update(ip, "meters", user, password, timeout,
+                                            need="source_selection")["source_selection"]
+    return out
+
+
+if __name__ == "__main__":
+    import sys
+    if len(sys.argv) < 3 or sys.argv[1] != "sources":
+        sys.exit("usage: python -m dante_mapper.unica sources IP [USER PASSWORD]")
+    print(json.dumps(dump_sources(sys.argv[2], *sys.argv[3:5]), indent=1, sort_keys=True))

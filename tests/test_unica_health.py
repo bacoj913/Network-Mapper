@@ -169,17 +169,24 @@ class ControlsTest(unittest.TestCase):
             {"index": 1, "source": "Dante 1", "rank": 1, "backup": False}])
         meters = unica.parse_meters({"source_selection": [{"selected_backup": 3}]})
         self.assertEqual(unica.input_sources(dict(reading, meters=meters)), [])  # (no source)
-        # Analog 1 in slot 0, Dante 1 in slot 1; Dante first (Priority-0 -> slot 1). On its
-        # first priority (selected_backup 0): Dante 1, not a backup.
-        values = {unica.SRC.format(n=0, k=k): v for k, v in enumerate((0, 2, -1, -1))}
-        values.update({unica.PRIORITY.format(n=0, k=k): v for k, v in enumerate((1, 0, 2, 3))})
+        # Analog 2 in slot 0, Dante 1 in slot 2; slot 2 first, then 3, 1, 0. selected_backup
+        # is the slot: 2 is Dante 1 on priority 1; 0 is Analog 2 on priority 4, a backup.
+        values = {unica.SRC.format(n=0, k=k): v for k, v in enumerate((4, -1, 2, -1))}
+        values.update({unica.PRIORITY.format(n=0, k=k): v for k, v in enumerate((2, 3, 1, 0))})
         reading = unica.parse_controls(values, 2)
-        meters = unica.parse_meters({"source_selection": [{"selected_backup": 0}]})
+        meters = unica.parse_meters({"source_selection": [
+            {"selected_backup": 2, "signal_presence_active": True}]})
+        self.assertEqual(meters["present"], [True])
         self.assertEqual(unica.input_sources(dict(reading, meters=meters)), [
             {"index": 1, "source": "Dante 1", "rank": 1, "backup": False}])
-        meters = unica.parse_meters({"source_selection": [{"selected_backup": 1}]})
+        meters = unica.parse_meters({"source_selection": [
+            {"selected_backup": 0, "signal_presence_active": True}]})
         self.assertEqual(unica.input_sources(dict(reading, meters=meters)), [
-            {"index": 1, "source": "Analog 1", "rank": 2, "backup": True}])
+            {"index": 1, "source": "Analog 2", "rank": 4, "backup": True}])
+        # No signal on any source (it reports slot 0): no source in use, not a backup.
+        meters = unica.parse_meters({"source_selection": [
+            {"selected_backup": 0, "signal_presence_active": False}]})
+        self.assertEqual(unica.input_sources(dict(reading, meters=meters)), [])
 
     def test_model_outputs(self):
         """The output count by the model's name; None when not known (then what the amplifier
@@ -287,6 +294,34 @@ class ControlsTest(unittest.TestCase):
         self.assertEqual(readings[-1]["health"]["temps"], [70.0, 72.5])
 
 
+class DumpSourcesTest(unittest.TestCase):
+    def test_settings_and_source_selection(self):
+        from unittest import mock
+
+        class FakeSocket:
+            def __init__(self):
+                self.messages = ["0{}", "40", '42["status-update", {"payload": {"readings": '
+                                 '{"meters": {"source_selection": [{"selected_backup": 0}]}}}}]']
+
+            def settimeout(self, _):
+                pass
+
+            def receive(self):
+                return self.messages.pop(0)
+
+            def send(self, _):
+                pass
+
+            def close(self):
+                pass
+
+        with mock.patch.object(unica, "read_values", return_value={"k": 2}), \
+                mock.patch.object(unica, "_status_socket", return_value=FakeSocket()):
+            out = unica.dump_sources("192.0.2.10", channels=1)
+        self.assertEqual(out["settings"], {"k": 2})
+        self.assertEqual(out["source_selection"], [{"selected_backup": 0}])
+
+
 if __name__ == "__main__":
     unittest.main()
 
@@ -321,11 +356,23 @@ class VoltsScaleTest(unittest.TestCase):
             self.assertEqual(scale.marks, marks)  # (never moves)
         self.assertAlmostEqual(meter.level, P.volts_db(90.0))
         self.assertAlmostEqual(meter.heat, 0.0)  # (at clip: its color is red)
-        page._unit(0)  # back to dB: the dB scale, the level under clip
-        self.assertIsNone(scale.marks)
-        self.assertIsNone(meter.heat)
+        page._unit(0)  # back to dB: outputs in dBu, from the same voltage
+        self.assertEqual([t for _, t in scale.marks], ["+40", "+30", "+20", "+10", "0", "-12"])
+        self.assertAlmostEqual(dict((t, db) for db, t in scale.marks)["+10"],
+                               P.volts_db(0.7746 * 10 ** 0.5))
+        self.assertAlmostEqual(meter.level, P.volts_db(90.0))
         page.deleteLater()
         P.PowersoftPage.unit_volts = False
+
+    def test_input_marks_in_dbu(self):
+        from dante_mapper.gui import glensoundview as G
+        G.set_meter_unit("dBu")
+        try:
+            self.assertEqual(G.mark_text(-24), "0")
+            self.assertEqual(G.mark_text(0), "24")
+        finally:
+            G.set_meter_unit("dBFS")
+        self.assertEqual(G.mark_text(-24), "-24")
 
 
 @unittest.skipUnless(importlib.util.find_spec("PySide6"), "needs PySide6")
@@ -405,3 +452,71 @@ class OnButtonTest(unittest.TestCase):
         self.assertTrue(again.matrix_note.isHidden())
         again.deleteLater()
         P.MATRIX_CACHE.clear()
+
+
+class SourcesTest(unittest.TestCase):
+    """An input on a backup source is a warning, logged when it starts and when it clears."""
+
+    def test_read_sources(self):
+        from unittest import mock
+        values = {unica.SRC.format(n=0, k=k): v for k, v in enumerate((4, -1, 2, -1))}
+        values.update({unica.PRIORITY.format(n=0, k=k): v for k, v in enumerate((2, 3, 1, 0))})
+        values[unica.MATRIX_GAIN.format(n=0, k=0)] = 1.0
+
+        def connect(*args):
+            sock = FakeSocket(*args)
+            sock.queue[2] = ('42["status-update",{"payload":{"readings":{"meters":'
+                             '{"source_selection":[{"selected_backup":0,'
+                             '"signal_presence_active":true}]}}}}]')
+            return sock
+        with mock.patch.object(unica, "read_values", return_value=values):
+            sources = unica.read_sources("192.0.2.31", 1, connect=connect)
+        self.assertEqual(sources, [{"index": 1, "source": "Analog 2", "rank": 4,
+                                    "backup": True}])
+        self.assertEqual(unica.source_problems("AMP-1", sources), [
+            ("warning", "AMP-1: In 1 on priority 4: Analog 2")])
+        back = [dict(sources[0], source="Dante 1", rank=1, backup=False)]
+        self.assertEqual(unica.source_problems("AMP-1", back), [])
+        self.assertEqual(unica.changes("AMP-1", back, sources, unica.source_problems), [
+            ("warning", "AMP-1: In 1 on priority 4: Analog 2")])
+        self.assertEqual(unica.changes("AMP-1", sources, back, unica.source_problems), [
+            ("info", "AMP-1: cleared: In 1 on priority 4: Analog 2")])
+
+    def test_errors_list(self):
+        from dante_mapper import demo, topology
+        texts = [i["text"] for i in topology.build(demo.raw())["issues"]]
+        self.assertIn("AMP-MAIN-R: In 1 on priority 4: Analog 1", texts)
+        self.assertFalse([t for t in texts if t.startswith("AMP-MAIN-L: In ")])
+
+
+class SourceWriteTest(unittest.TestCase):
+    """A source changed from the Sources panel: its slot written as an INT."""
+
+    def test_payload_and_values(self):
+        self.assertEqual(unica.write_payload("In 1 Source 3", "Dante 1"), [
+            {"id": unica.SRC.format(n=0, k=2), "data": {"type": "INT", "intValue": 2}}])
+        self.assertEqual(unica.write_payload("In 2 Source 1", "None")[0]["data"]["intValue"],
+                         -1)
+        self.assertEqual(unica.write_payload("In 1 Source 1", "Analog 2")[0]["data"]
+                         ["intValue"], 4)
+        with self.assertRaises(ValueError):
+            unica.write_payload("In 1 Source 1", "Radio 1")
+        reading = {"inputs": [{"index": 1, "sources": ["Analog 2", None, "Dante 1", None]}]}
+        self.assertEqual(unica.values(reading)["In 1 Source 3"], "Dante 1")
+        self.assertEqual(unica.values(reading)["In 1 Source 2"], "None")
+        self.assertEqual(unica.source_choices(2)[:3], ["None", "Dante 1", "Dante 2"])
+
+    def test_grid(self):
+        import os
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PySide6.QtWidgets import QApplication
+        QApplication.instance() or QApplication([])
+        from dante_mapper.gui.powersoftview import SourceGrid
+        grid = SourceGrid()
+        inputs = [{"index": 1, "sources": ["Analog 2", None, "Dante 1", None],
+                   "priority": [2, 3, 1, 0]}]
+        grid.set_inputs(inputs, {1: {"index": 1, "rank": 1, "backup": False}}, 4)
+        self.assertEqual(grid._slots(inputs[0]), [2, 3, 1, 0])  # (P1 is slot 2: Dante 1)
+        self.assertEqual(grid._name(inputs[0], grid._slots(inputs[0])[3]), "Analog 2")
+        self.assertEqual(grid.sizeHint().height(), grid.HEAD_H + grid.CELL_H + 1)
+        grid.grab()  # (drawn without error)

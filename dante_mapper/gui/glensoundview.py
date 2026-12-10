@@ -24,7 +24,23 @@ HOLD = 2.0  # s a peak (and a clip) is held before it drops to the level
 CLIP = -1.0  # dBFS: a channel at or over it clips (its name red for HOLD seconds)
 
 
-STYLE = {"meters": "solid"}  # (Settings → Meter Style: "solid" or "segmented")
+STYLE = {"meters": "solid", "unit": "dBFS"}  # (Settings → Meter Style, Meter Unit)
+DBU_AT_FULL_SCALE = 24.0  # dBu at 0 dBFS (a Dante channel's full scale, as on most consoles)
+
+
+def set_meter_unit(unit):
+    """The meters' marks in dBFS or dBu (Settings → Meter Unit)."""
+    if unit != STYLE["unit"]:
+        STYLE["unit"] = unit
+        from PySide6.QtWidgets import QApplication
+        for widget in QApplication.allWidgets():
+            if isinstance(widget, Scale):
+                widget.update()
+
+
+def mark_text(db):
+    """A scale mark's text for a level in dBFS, in the unit chosen."""
+    return "%g" % (db + DBU_AT_FULL_SCALE) if STYLE["unit"] == "dBu" else "%g" % db
 
 
 def set_meter_style(style):
@@ -53,7 +69,7 @@ class Meter(QWidget):
     from the first clip until clicked. `clipped(bool)`: the channel reached CLIP, or HOLD
     seconds after it last did, it no longer has."""
 
-    hold = False  # Peak Hold: every meter keeps its highest peak until turned off
+    hold = False  # Peak (Monitoring): every meter keeps its highest peak until turned off
 
     clipped = Signal(bool)
 
@@ -224,8 +240,8 @@ class Meter(QWidget):
             mid = rect.center().y()
             zone = "error" if mid < hot else "warning" if mid < lineup else "ok"
             lit = level is not None and mid >= level
-            if peak is not None and rect.top() - 1 <= peak <= rect.bottom() + 1:
-                lit = True
+            if peak is not None and y - pitch < peak <= y:  # (its band, gap included:
+                lit = True  # one segment for the peak, never two)
             if self.heat is not None and lit:
                 zone = "error" if self.heat > HOT else "warning" if self.heat > LINEUP \
                     else "ok"
@@ -243,11 +259,12 @@ class Scale(QWidget):
         super().__init__()
         self.setFixedHeight(height)
         self.setMinimumWidth(20)
-        self.text = str  # (each mark's text from its dB: set_text for another unit)
+        self.text = None  # (each mark's text from its dB: set_text for another unit)
         self.marks = None  # [(dB, text)] in place of the dB scale's marks (set_marks)
+        self.unit_tip = ""  # (its tooltip, for marks in another unit)
 
     def set_text(self, text):
-        """Each mark's text from its dB level (volts, for one)."""
+        """Each mark's text from its dB level (volts, for one; None: the meter unit's)."""
         self.text = text
         self.update()
 
@@ -264,9 +281,10 @@ class Scale(QWidget):
         font.setPixelSize(9)
         p.setFont(font)
         h = self.height()
-        for db, text in self.marks or [(db, self.text(db)) for db in SCALE]:
-            # (kept within the meter's well: the end marks do not stand above or below it)
-            top = max(INSET - 0.5, min(_y(db, h) - 5.5, h - INSET + 0.5 - 11))
+        self.setToolTip(self.unit_tip or "Levels in %s" % STYLE["unit"])
+        for db, text in self.marks or [(db, (self.text or mark_text)(db)) for db in SCALE]:
+            # (the top mark kept within the meter's well; the bottom one centered on its line)
+            top = max(INSET - 0.5, min(_y(db, h) - 5.5, h - 11))
             p.drawText(QRectF(0, top, self.width() - 1, 11), Qt.AlignRight | Qt.AlignVCenter,
                        text)
 
@@ -502,7 +520,7 @@ class GlensoundPage(QWidget):
         control rows. `items`: setting labels, or (text, label) to show other text."""
         group = Panel()
         lay = QVBoxLayout(group)
-        lay.setContentsMargins(12, 8, 12, 12)
+        lay.setContentsMargins(12, 8, 12, 8)
         lay.setSpacing(6)
         lay.addWidget(_heading(title))
         grid = QGridLayout()

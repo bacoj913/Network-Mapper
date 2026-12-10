@@ -5310,7 +5310,7 @@ class MainWindow(QMainWindow):
                     "beta_routing", "beta_device", "beta_intercom", "beta_ps_channel",
                     "beta_preamp", "beta_bridge", "confirm_changes", "round_corners",
                     "vlan_labels", "port_tags", "join_stations", "earlier_names", "monitor_tape",
-                    "meter_style", "switch_blink", "trunk", "trunk_interfaces",
+                    "meter_style", "meter_unit", "switch_blink", "trunk", "trunk_interfaces",
                     "trunk_addresses"):
             self.settings.setValue("pref_" + key, p[key])
         app = QApplication.instance()
@@ -5324,8 +5324,9 @@ class MainWindow(QMainWindow):
             p["text_size"]))
         app.setFont(font)
         units.set_system(p["units"])
-        from .glensoundview import set_meter_style
+        from .glensoundview import set_meter_style, set_meter_unit
         set_meter_style(p["meter_style"])
+        set_meter_unit(p["meter_unit"])
         from .. import unica
         unica.set_channel_controls(bool(p["beta"] and p["beta_ps_channel"]))
         switches.set_preamp_control(self.beta_on("preamp"))
