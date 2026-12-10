@@ -305,6 +305,41 @@ def _read_wireless(raw, log, read=None):
                 reading.get("model") or system, ip, len(reading["channels"])))
 
 
+def _read_rcp(raw, log, read=None):
+    """Yamaha preamps (RMP-D8, Rio, Tio), by their Dante model or name or their RCP mDNS
+    service, each asked over Yamaha RCP. `read(ip, model)`: for tests."""
+    from concurrent.futures import ThreadPoolExecutor
+    from . import yamaharcp
+    read = read or (lambda ip, model: yamaharcp.read(ip, model))
+    found = {}
+    for d in (raw.get("devices") or {}).values():
+        txt = {}
+        for service in ("chan", "dbc", "cmc", "arc"):
+            txt.update(((d.get("services") or {}).get(service) or {}).get("txt") or {})
+        name = (d.get("arc") or {}).get("arc_name") or d.get("name") or d.get("host")
+        if yamaharcp.is_preamp(txt.get("model"), name) and d.get("ips"):
+            found[d["ips"][0]] = txt.get("model")
+    for h in (raw.get("mdns_hosts") or {}).values():
+        services = {s.split(".")[0].lower() for s in h.get("services") or []}
+        if "_ypa-scp" in services:
+            for ip in (h.get("ips") or [])[:1]:
+                found.setdefault(ip, None)
+    if not found:
+        return
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        futures = {ip: pool.submit(read, ip, model) for ip, model in found.items()}
+    for ip, future in sorted(futures.items()):
+        try:
+            reading = future.result()
+        except yamaharcp.RcpError as err:
+            log("  Yamaha RCP %s: %s" % (ip, err))
+            raw.setdefault("rcp_errors", {})[ip] = str(err)
+            continue
+        raw.setdefault("rcp", {})[ip] = reading
+        log("  %s (%s): %d inputs read" % (reading.get("model") or "Preamp", ip,
+                                           reading.get("inputs") or 0))
+
+
 def _read_lacoustics(raw, device_logins, log, standard=(), read=None, known=()):
     """L-Acoustics LS10 switches (no SNMP) and amplifiers: each candidate address
     (_lacoustics_candidates) not already read, asked over the HTTP API; an LS10 is read as a
@@ -753,6 +788,7 @@ def scan(interface_ip=None, switches=(), duration=4.0, unica_user="powersoft",
         _read_gigacores(raw, mdns_hosts, device_logins, switch_cli, log)
         _read_lacoustics(raw, device_logins, log, known=lacoustics_known)
     _read_wireless(raw, log)
+    _read_rcp(raw, log)
     stages.mark("GigaCore, L-Acoustics")
     if prune:
         # Present: whatever answered something itself in this scan (and this computer). The
@@ -2440,6 +2476,17 @@ def build(raw):
                              "note": wireless.ASTRAL_NOTE}
             _issue(issues, "info", "%s: Astral channels not read: its protocol is not "
                    "published" % d["name"], device=d["id"])
+    # Yamaha preamps (RMP-D8, Rio, Tio) read over RCP: the reading on its device.
+    from . import yamaharcp
+    for ip, reading in (raw.get("rcp") or {}).items():
+        d = by_ip.get(ip)
+        if d is None:
+            continue
+        d["rcp"] = reading
+        if "Yamaha RCP" not in (d.get("protocols") or []):
+            d["protocols"] = list(d.get("protocols") or []) + ["Yamaha RCP"]
+        for severity, text in yamaharcp.problems(d["name"], reading):
+            _issue(issues, severity, text, device=d["id"])
     # Powersoft amplifiers' health: temperatures, fans, mains, protection (unica.py).
     for d in devices:
         for severity, text in unica.problems(d["name"], (d.get("unica") or {}).get("health")):

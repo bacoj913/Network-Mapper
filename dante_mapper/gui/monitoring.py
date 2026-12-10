@@ -31,7 +31,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QFrame, QGraphicsSc
                                QSpacerItem, QStackedWidget, QTableView, QToolButton,
                                QVBoxLayout, QWidget)
 
-from .. import colorcode, comms, lacoustics, layout as L, unica, units, wireless
+from .. import colorcode, comms, lacoustics, layout as L, unica, units, wireless, yamaharcp
 from . import channelnames, switches, tablefit, theme
 from .glensoundview import LIGHT_H, Meter
 from .widgets import EmptyState, NewDevices, PageBar, Segmented, empty_model
@@ -553,6 +553,114 @@ class AmpTile(Tile):
             self.inputs.set_bar_width(bar)
             self.outputs.set_bar_width(bar)
         self.update()
+
+
+class PreampTile(Tile):
+    """One Yamaha preamp (RMP-D8, Rio, Tio) read over RCP: a title bar, a meter per input
+    (its Dante transmit channel's name under it), and its state and +48V count. Click: its
+    Controls page in Config."""
+
+    def __init__(self, device, issues=()):
+        super().__init__(device, issues=issues)
+        self.inputs = MeterGroup("In", "In")
+        row = QHBoxLayout()
+        row.addWidget(self.inputs)
+        row.addStretch(1)
+        self.box.addLayout(row)
+        self.box.addWidget(self.foot)
+        self.set_reading(None)
+
+    def subtitle(self):
+        reading = self.device.get("rcp") or {}
+        address = (self.device.get("ips") or [""])[0]
+        return " · ".join(x for x in (self.device.get("model") or reading.get("model") or "",
+                                      address) if x)
+
+    def set_reading(self, reading):
+        """Show a reading (yamaharcp.py); None: the scan's."""
+        if reading:
+            self.live = True
+            self.device = dict(self.device, rcp=reading)
+        reading = self.device.get("rcp") or {}
+        count = reading.get("inputs") or 8
+        if len(self.inputs.bars) != count:
+            self.inputs.set_count(count)
+            tx = [c.get("name") if isinstance(c, dict) else c
+                  for c in self.device.get("tx_channels") or []]
+            names = {n: tx[n - 1] for n in range(1, min(len(tx), count) + 1) if tx[n - 1]}
+            self.inputs.set_names(names)
+            font = QFont(self.font())
+            font.setPixelSize(9)
+            longest = max([QFontMetrics(font).horizontalAdvance(n) + 3
+                           for n in names.values()] or [0])
+            self.inputs.set_room(max(NameTag.SHORT, min(NameTag.HEIGHT, longest)))
+            self.setFixedWidth(max(TILE_W, 16 + count * BAR_W + 4))
+        self.inputs.set_levels(reading.get("meters") or [])
+        values = yamaharcp.values(reading)
+        phantom = sum(1 for n in range(1, count + 1)
+                      if values.get("Input %d +48V" % n, (None, ""))[1] == "On")
+        self.show_state(yamaharcp.problems(self.device["name"], reading),
+                        ["+48V on %d" % phantom if phantom else ""], bool(values))
+        self.box.activate()
+        self.setFixedHeight(self.box.sizeHint().height())
+
+
+class PreampsView(QWidget):
+    """The Dante tab's preamps: a tile per preamp, in rows as wide as the page."""
+
+    clicked = Signal(str)
+
+    def __init__(self):
+        super().__init__()
+        self.tiles = {}  # {device id: PreampTile}
+        self.layout_key = None
+        self.grid = QGridLayout(self)
+        self.grid.setContentsMargins(0, 0, 0, 0)
+        self.grid.setSpacing(10)
+        self.grid.setAlignment(Qt.AlignLeft | Qt.AlignTop)
+
+    def show_preamps(self, devices, problems_only, issues):
+        key = ([d["id"] for d in devices], problems_only)
+        if key == self.layout_key:
+            for d in devices:
+                tile = self.tiles[d["id"]]
+                tile.issues = list(issues.get(d["id"], ()))
+                if not tile.live:
+                    tile.device = d
+                tile.set_reading(None)
+            return
+        self.layout_key = key
+        for tile in self.tiles.values():
+            tile.hide()
+            tile.deleteLater()
+        self.tiles = {}
+        for d in devices:
+            tile = PreampTile(d, issues.get(d["id"], ()))
+            tile.clicked.connect(self.clicked)
+            tile.setParent(self)
+            self.tiles[d["id"]] = tile
+            if problems_only and not tile.key:
+                tile.hide()
+        self._place()
+        self.setVisible(any(t.isVisibleTo(self) for t in self.tiles.values()))
+
+    def _place(self):
+        shown = [t for t in self.tiles.values() if not (self.layout_key[1] and not t.key)]
+        for tile in shown:
+            self.grid.removeWidget(tile)
+        x, row, col = 0, 0, 0
+        room = max(self.width(), TILE_W)
+        for tile in shown:
+            if col and x + tile.width() > room:
+                row, col, x = row + 1, 0, 0
+            self.grid.addWidget(tile, row, col, Qt.AlignLeft | Qt.AlignTop)
+            x += tile.width() + 10
+            col += 1
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if self.layout_key is not None and event.oldSize().width() != event.size().width():
+            self._place()
 
 
 class Battery(QWidget):
@@ -1495,6 +1603,15 @@ class MonitoringPage(QWidget):
         self.tables = {name: Table() for name in ("Intercom", "Dante")}
         for table in self.tables.values():
             table.clicked.connect(self.deviceActivated)
+        # The Dante tab: the preamps read over Yamaha RCP as tiles, then the table.
+        self.preamps = PreampsView()
+        self.preamps.clicked.connect(self.deviceActivated)
+        self.dante_page = QWidget()
+        dante_box = QVBoxLayout(self.dante_page)
+        dante_box.setContentsMargins(0, 0, 0, 0)
+        dante_box.setSpacing(10)
+        dante_box.addWidget(self.preamps)
+        dante_box.addWidget(self.tables["Dante"], 1)
         self.switches = SwitchesView()
         self.switches.clicked.connect(self.deviceActivated)
         self.switches.portClicked.connect(self.portSelected)
@@ -1504,7 +1621,7 @@ class MonitoringPage(QWidget):
         self.switches_view = FitView(self.switches, max_scale=1.5)
         self.switches_view.background.connect(self.switches.clear_port)
         for widget in (self.amps_view, self.amps_empty, self.receivers_view,
-                       self.receivers_empty, *self.tables.values(),
+                       self.receivers_empty, self.tables["Intercom"], self.dante_page,
                        self.switches_view):
             self.stack.addWidget(widget)
         box.addWidget(self.stack, 1)
@@ -1562,6 +1679,11 @@ class MonitoringPage(QWidget):
         return sorted((d for d in (self.model or {}).get("devices") or [] if d.get("wireless")),
                       key=lambda d: L.natural_key(d["name"]))
 
+    def preamps_found(self):
+        return sorted((d for d in (self.model or {}).get("devices") or []
+                       if (d.get("rcp") or {}).get("settings")),
+                      key=lambda d: L.natural_key(d["name"]))
+
     def _issues(self):
         issues = {}
         for issue in (self.model or {}).get("issues") or []:
@@ -1589,6 +1711,7 @@ class MonitoringPage(QWidget):
         if self.receivers.show_receivers(receivers, problems_only, issues):
             self.receivers_view.changed()
             laid_out = True
+        self.preamps.show_preamps(self.preamps_found(), problems_only, issues)
         counts = [len(amps), len(receivers)]
         for name in ("Intercom", "Dante"):
             headers, rows = self._dante(issues, problems_only) if name == "Dante" else \
@@ -1604,7 +1727,7 @@ class MonitoringPage(QWidget):
             button.setText("%s (%d)" % (name, n) if n else name)
         self._place_tabs()
         tiles = list(self.amps.tiles.values()) + list(self.receivers.tiles.values()) + \
-            list(self.switches.tiles.values())
+            list(self.switches.tiles.values()) + list(self.preamps.tiles.values())
         tile_ids = {t.id for t in tiles}
         bad = sum(1 for tile in tiles if tile.key or getattr(tile, "problem", None))
         bad += sum(1 for k, i in issues.items()
@@ -1773,9 +1896,20 @@ class MonitoringPage(QWidget):
 
     def _start(self):
         """Read the amplifiers live while the Amplifiers tab is shown, the receivers while
-        the Wireless tab is."""
+        the Wireless tab is, the preamps while the Dante tab is."""
         self._stop()
-        if not self.isVisible() or TABS[self._current] not in ("Amplifiers", "Wireless"):
+        live_tabs = ("Amplifiers", "Wireless", "Dante")
+        if not self.isVisible() or TABS[self._current] not in live_tabs:
+            return
+        if TABS[self._current] == "Dante":
+            for device_id, tile in self.preamps.tiles.items():
+                reading = tile.device.get("rcp") or {}
+                ip = reading.get("ip") or (tile.device.get("ips") or [None])[0]
+                if ip and tile.isVisibleTo(self.preamps):
+                    live = yamaharcp.Live(ip, reading, lambda r, device_id=device_id:
+                                          self.bridge.reading.emit((device_id, r)))
+                    live.start()
+                    self.lives.append(live)
             return
         if TABS[self._current] == "Wireless":
             for device_id, tile in self.receivers.tiles.items():
@@ -1812,6 +1946,7 @@ class MonitoringPage(QWidget):
 
     def _reading(self, item):
         device_id, reading = item
-        tile = self.amps.tiles.get(device_id) or self.receivers.tiles.get(device_id)
+        tile = self.amps.tiles.get(device_id) or self.receivers.tiles.get(device_id) or \
+            self.preamps.tiles.get(device_id)
         if tile is not None and self.lives and reading:
             tile.set_reading(reading)

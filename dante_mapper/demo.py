@@ -89,7 +89,25 @@ SHOWCASE_PORTS = {
     13: "00:01:f2:00:00:78",  # MOTU-8A (MOTU, AVB)
     14: "00:1d:c1:42:00:42",  # FS-II-BASE (Clear-Com FreeSpeak II, Comms View)
     15: "00:1d:c1:43:00:43",  # OMNEO-ODIN (RTS / Bosch, Comms View)
+    16: "00:1d:c1:23:00:23",  # RMP-SL (Yamaha RMP-D8, read over RCP)
 }
+
+
+def preamp_reading(ip, model, name):
+    """A Yamaha preamp as read over RCP (yamaharcp.read): gains, +48V and HPF per input, and
+    meters as a show would have them."""
+    from . import yamaharcp
+    inputs = yamaharcp.input_count(model)
+    settings = []
+    for n in range(1, inputs + 1):
+        settings += [["Input %d" % n, "Input %d Gain" % n, "%d dB" % (18 + (n * 7) % 30)],
+                     ["Input %d" % n, "Input %d +48V" % n, "On" if n % 3 else "Off"],
+                     ["Input %d" % n, "Input %d HPF" % n, "On" if n % 4 != 1 else "Off"],
+                     ["Input %d" % n, "Input %d HPF Freq" % n, "%g Hz" % (80 + (n % 3) * 20)]]
+    settings.append(["Device", "Mute", "Off"])
+    return {"system": "rcp", "ip": ip, "model": model, "name": name, "inputs": inputs,
+            "settings": settings, "runmode": "normal", "error": "none",
+            "meters": [None if n % 5 == 4 else -40.0 + (n * 11) % 36 for n in range(inputs)]}
 
 
 def _bound(listener, talker, talker_uid):
@@ -259,6 +277,7 @@ def raw():
          16, 16, _rx([("%02d" % i, "%02d@STAGEBOX-1" % i) for i in range(1, 5)])),
         ("DS10-DELAYS", "192.168.10.35", "00:1d:c1:35:00:35", "d&b audiotechnik", "DS10", 0, 4,
          _rx([("In 1", "L@FOH-CONSOLE"), ("In 2", "R@FOH-CONSOLE")])),
+        ("RMP-SL", "192.168.10.23", "00:1d:c1:23:00:23", "Yamaha", "RMP-D8", 8, 0, ()),
         ("ULXD-RX", "192.168.10.40", "00:1d:c1:40:00:40", "Shure", "ULXD4Q", 4, 0, ()),
         ("EW-DX-RX", "192.168.10.41", "00:1d:c1:41:00:41", "Sennheiser", "EW-DX EM 4 DANTE",
          4, 0, ()),
@@ -324,7 +343,7 @@ def raw():
     _config(stage, "M4250-10G2XF-PoE+", access={10: (1, 2, 3, 4, 5, 6, 7, 8)},
             trunk={9: (10, 20), 10: (10, 20)}, querier=(), poe=(240, 61))
     _config(mon, "M4250-16G2F-PoE+",
-            access={10: (1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 13, 14, 15)},
+            access={10: (1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 13, 14, 15, 16)},
             trunk={10: (10, 20)}, querier=(), poe=(125, 22))
     mon["ports"][10]["alias"] = stage["ports"][10]["alias"] = "Uplink STAGE-MON"
     foh["ports"][10]["alias"] = "Talkback (moved to control VLAN)"
@@ -425,6 +444,9 @@ def raw():
                      "192.168.1.27": "venue-gateway.venue.lan"},
            "gateways": ["192.168.1.27"], "dhcp_servers": ["192.168.1.27"], "heartbeat": []}
     raw["comms"] = {"192.168.10.42": freespeak_reading(), "192.168.10.43": odin_reading()}
+    raw["rcp"] = {"192.168.10.23": preamp_reading("192.168.10.23", "RMP-D8", "RMP-SL"),
+                  "192.168.10.20": preamp_reading("192.168.10.20", "Rio3224-D2", "STAGEBOX-1"),
+                  "192.168.10.21": preamp_reading("192.168.10.21", "Rio1608-D2", "RIO-SR")}
     _add_secondary(raw)
     _empty_ports_down(raw["switches"])
     return raw

@@ -772,7 +772,7 @@ class SwitchesPage(QWidget):
         or a Green-GO device that was read."""
         c = (d or {}).get("comms") or {}
         if (d or {}).get("lacoustics") or (d or {}).get("wireless") or \
-                _powersoft_read(d):  # (sent at once)
+                _powersoft_read(d) or _preamp_read(d):  # (sent at once)
             return True
         return c.get("system") in ("ccm", "rrcs", "greengo", "glensound") and \
             not c.get("error") and not c.get("note")
@@ -791,7 +791,7 @@ class SwitchesPage(QWidget):
         # (a Glensound device, an L-Acoustics amplifier: each change sent at once)
         glensound = ((d or {}).get("comms") or {}).get("system") == "glensound" or \
             bool((d or {}).get("lacoustics")) or bool((d or {}).get("wireless")) or \
-            _powersoft_read(d)
+            _powersoft_read(d) or _preamp_read(d)
         self.review_button.setVisible(not glensound)  # (sent at once: nothing to review)
         self.undo_button.setToolTip(
             "Send the value from before the last change" if glensound else
@@ -939,7 +939,8 @@ class SwitchesPage(QWidget):
                     self.view.show_value(label, value)
                 self._la_send(d, label, value)
             return
-        if (d.get("comms") or {}).get("system") == "glensound":  # (sent at once)
+        if (d.get("comms") or {}).get("system") == "glensound" or \
+                _preamp_read(d):  # (sent at once)
             from .glensoundview import GlensoundPage
             for label, value in self.last_sent.pop(d["id"]).items():
                 if isinstance(self.view, GlensoundPage):
@@ -975,22 +976,23 @@ class SwitchesPage(QWidget):
             self.view.deleteLater()
         self.view = None
 
-    # --- a Glensound page -----------------------------------------------------------------
+    # --- a Glensound page, a Yamaha preamp's page ------------------------------------------
 
     def _gs_start(self, view, wire=True):
-        """Connect a Glensound page: its controls usable with Allow changes, its changes sent,
-        and the device kept connected for live meters while the page is shown."""
-        from .. import glensound
+        """Connect a Glensound or Yamaha preamp page: its controls usable with Allow changes,
+        its changes sent, and the device kept connected for live meters while the page is
+        shown."""
         d = self.shown_device
         if d is None:
             return
+        key, module = _sent_at_once(d)
         if wire:
             view.set_editable(self.allow_changes)
             view.changed.connect(lambda label, value, d=d: self._gs_send(d, label, value))
-        ip = (d.get("ips") or [None])[0]
+        ip = d[key].get("ip") or (d.get("ips") or [None])[0]
         if ip and self.isVisible() and self.live is None:
-            self.live = glensound.Live(ip, d["comms"],
-                                       lambda r, ip=ip: self.gs_bridge.reading.emit((ip, r)))
+            self.live = module.Live(ip, d[key],
+                                    lambda r, ip=ip: self.gs_bridge.reading.emit((ip, r)))
             self.live.start()
 
     def _gs_stop(self):
@@ -1006,45 +1008,45 @@ class SwitchesPage(QWidget):
         if self.live is None or d is None or ip not in (d.get("ips") or []) or \
                 not isinstance(self.view, GlensoundPage):
             return
-        d["comms"] = reading
+        d[_sent_at_once(d)[0]] = reading
         self.view.refresh(reading)
 
     def _gs_send(self, d, label, value):
         """Send one change to a Glensound device (on a thread); the result in the changes
         row, the value before kept for Undo Last Send."""
         import threading
-        from .. import glensound
-        reading = d.get("comms") or {}
-        before = glensound.values(reading).get(label, (None, ""))[1]
-        ip = (d.get("ips") or [None])[0]
+        key, module = _sent_at_once(d)
+        reading = d.get(key) or {}
+        before = module.values(reading).get(label, (None, ""))[1]
+        ip = reading.get("ip") or (d.get("ips") or [None])[0]
         self.gs_note[d["id"]] = ("Sending %s…" % label, None)
         self._update_edit_bar(d)
 
         def run():
             try:
-                glensound.send(ip, reading, label, value)
+                module.send(ip, reading, label, value)
                 error = ""
-            except glensound.GlensoundError as err:
+            except (module.GlensoundError if key == "comms" else module.RcpError) as err:
                 error = str(err)
             self.gs_bridge.sent.emit((d["id"], label, value, before, error))
         threading.Thread(target=run, daemon=True).start()
 
     def _gs_sent(self, result):
-        from .. import glensound
         from .glensoundview import GlensoundPage
         device_id, label, value, before, error = result
         d = self.shown_device
+        key, module = _sent_at_once(d or {})
         if error:
             self.gs_note[device_id] = ("Not sent: %s: %s" % (label, error), "error")
             if d is not None and d["id"] == device_id and isinstance(self.view, GlensoundPage):
                 self.view.values[label] = before
                 self.view._show(label, before)
         else:
-            self.gs_note[device_id] = ("Sent: %s" % glensound.change_text(
+            self.gs_note[device_id] = ("Sent: %s" % module.change_text(
                 label, before, value), "ok")
             self.last_sent[device_id] = {label: before}
             if d is not None and d["id"] == device_id:
-                for row in (d.get("comms") or {}).get("settings") or []:
+                for row in (d.get(key) or {}).get("settings") or []:
                     if row[1] == label:
                         row[2] = value
         if d is not None and d["id"] == device_id:
@@ -2833,6 +2835,16 @@ def device_sections(d, model=None, editor=None, changed=()):
                 view=lambda _, amp=amp, d=d: PowersoftPage(
                     channelnames.apply(d, _powersoft_reading(amp)), editable=False))
         sections.insert(0, sections.pop())  # (first: before SNMP)
+    if _preamp_read(d):  # a Yamaha preamp: its meters and input settings first, as strips
+        from .glensoundview import PreampPage
+        from .. import yamaharcp
+        pre = d["rcp"]
+        section("Controls", "Meters and input settings over Yamaha RCP; each change is sent "
+                "at once (Allow changes)", ["Setting", "Value"],
+                [[k, v[1]] for k, v in yamaharcp.values(pre).items()],
+                view=lambda _, pre=pre, d=d: PreampPage(
+                    d.get("rcp") or pre, _input_names(d, pre), editable=False))
+        sections.insert(0, sections.pop())  # (first: before SNMP)
     if health:  # a Powersoft amplifier: its temperatures, fan, mains and outputs
         from .. import unica as unica_
         hot = ("Over temperature", "bad") if health.get("high") else \
@@ -2879,6 +2891,27 @@ def device_sections(d, model=None, editor=None, changed=()):
     if sections and sections[0]["note"] and sections[0] not in shown:
         shown[0] = dict(shown[0], note=sections[0]["note"])  # (why it was not read)
     return shown
+
+
+def _input_names(d, reading):
+    """{input number: name} for a preamp's strips: its Dante transmit channels' names."""
+    tx = [c.get("name") if isinstance(c, dict) else c for c in d.get("tx_channels") or []]
+    return {n: tx[n - 1] or "" for n in range(1, min(len(tx), reading.get("inputs") or 8) + 1)}
+
+
+def _preamp_read(d):
+    """Whether a device is a Yamaha preamp (RMP-D8, Rio, Tio) read over RCP."""
+    return bool(((d or {}).get("rcp") or {}).get("settings"))
+
+
+def _sent_at_once(d):
+    """(key of its reading, protocol module) of a device whose page sends each change at
+    once: a Yamaha preamp's "rcp", else a Glensound device's "comms"."""
+    if _preamp_read(d):
+        from .. import yamaharcp
+        return "rcp", yamaharcp
+    from .. import glensound
+    return "comms", glensound
 
 
 def _powersoft_read(d):

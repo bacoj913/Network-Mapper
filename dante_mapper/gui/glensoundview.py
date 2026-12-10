@@ -307,6 +307,7 @@ class GlensoundPage(QWidget):
 
     changed = Signal(str, str)
     selectedChanged = Signal(str)  # (a section view's signal: nothing is selected here)
+    module = glensound  # (its choices and values; a subclass for another protocol)
 
     def __init__(self, reading, channel_names=None, editable=True):
         """`channel_names`: {channel number: Dante channel name} for the strips."""
@@ -322,17 +323,20 @@ class GlensoundPage(QWidget):
         box = QVBoxLayout(self)
         box.setContentsMargins(0, 4, 0, 0)
         box.setSpacing(10)
+        self._build(box)
+        box.addStretch(1)
+        self.set_meters(reading.get("meters") or [])
+        self.set_editable(editable)
+
+    def _build(self, box):
         build = {glensound.DIVINE: self._divine, glensound.SPARK: self._spark,
                  glensound.DARK8MAI: self._dark8mai,
-                 glensound.DARK1616M: self._dark1616m}.get(reading.get("product_id"))
+                 glensound.DARK1616M: self._dark1616m}.get(self.reading.get("product_id"))
         if build:
             build(box)
         else:
             box.addWidget(_note("Glensound's protocol has no settings for this model: its "
                                 "status is under Status."))
-        box.addStretch(1)
-        self.set_meters(reading.get("meters") or [])
-        self.set_editable(editable)
 
     @staticmethod
     def has_page(reading):
@@ -346,8 +350,8 @@ class GlensoundPage(QWidget):
         """The control for a setting: a checkbox for On / Off, else a typeable list."""
         if label not in self.values:
             return None
-        options = glensound.choices(self.reading, label)
-        if options == glensound.ON_OFF:
+        options = self.module.choices(self.reading, label)
+        if options == ["Off", "On"]:
             box = QCheckBox()
             box.setChecked(self.values[label] == "On")
             box.toggled.connect(lambda on, label=label: self._emit(label, "On" if on else "Off"))
@@ -399,10 +403,10 @@ class GlensoundPage(QWidget):
         meter; its value box is the setting's control under the strip. Sent on release."""
         if label not in self.values:
             return None
-        options = glensound.choices(self.reading, label)
+        options = self.module.choices(self.reading, label)
         fader = QSlider(Qt.Vertical)
         fader.setRange(0, len(options) - 1)
-        fader.setFixedHeight(Meter().height())
+        fader.setFixedHeight(Meter().height() - 2 * INSET + 2)  # (as tall as the meter's well)
         fader.setValue(options.index(self.values[label]) if self.values[label] in options
                        else 0)
         fader.setToolTip(label)
@@ -444,14 +448,14 @@ class GlensoundPage(QWidget):
             sub.setToolTip(name)
             grid.addWidget(sub, 1, col, Qt.AlignHCenter)
             pair = QHBoxLayout()
-            pair.setSpacing(6)
+            pair.setSpacing(2)
             pair.addStretch(1)
             for index in meters:
                 meter = Meter()
                 self.meters.append((index, meter))
                 pair.addWidget(meter)
             if faders.get(col - 1):
-                pair.addSpacing(2)
+                pair.addSpacing(4)  # (6 px from its meter, as on the amp page)
                 pair.addWidget(faders[col - 1])
             if not meters and not faders.get(col - 1):
                 pair.addSpacing(Meter().height())  # (keeps the rows below in line)
@@ -531,7 +535,7 @@ class GlensoundPage(QWidget):
         meters and values updated, except a control being changed here."""
         self.reading = reading
         self.set_meters(reading.get("meters") or [])
-        for label, (_, value) in glensound.values(reading).items():
+        for label, (_, value) in self.module.values(reading).items():
             if label in self.controls and value != self.values.get(label):
                 self.values[label] = value
                 self._choices_changed(label)
@@ -542,7 +546,7 @@ class GlensoundPage(QWidget):
         if not label.endswith(" Mode"):
             return
         gain = label[:-len(" Mode")] + " Gain"
-        options = glensound.choices(self.reading, gain)
+        options = self.module.choices(self.reading, gain)
         box = self.controls.get(gain)
         if isinstance(box, QComboBox):
             box.blockSignals(True)
@@ -642,3 +646,27 @@ def _mix_heading(mix):
     """A Divine mix as its strip is headed: "Ch 1" -> "In 1", "Ch 1+2" -> "1+2"."""
     rest = mix[3:]
     return "In %s" % rest if rest.isdigit() else rest.replace("-", "–")
+
+
+class PreampPage(GlensoundPage):
+    """A Yamaha preamp (RMP-D8, Rio, Tio) over RCP: a strip per input with its meter and
+    gain fader, +48V, HPF and HPF frequency; the device's mute under the strips."""
+
+    from .. import yamaharcp as module
+
+    def _build(self, box):
+        inputs = self.reading.get("inputs") or 8
+        if inputs > 8:
+            self.strip = 84  # (as the DARK1616M's)
+        columns = [("In %d" % n, self.names.get(n, ""), [n - 1]) for n in range(1, inputs + 1)]
+        self._strips(box, columns, [
+            ("Gain", ["Input %d Gain" % n for n in range(1, inputs + 1)]),
+            ("+48V", ["Input %d +48V" % n for n in range(1, inputs + 1)]),
+            ("HPF", ["Input %d HPF" % n for n in range(1, inputs + 1)]),
+            ("HPF Freq", ["Input %d HPF Freq" % n for n in range(1, inputs + 1)]),
+        ], {n - 1: "Input %d Gain" % n for n in range(1, inputs + 1)})
+        self._forms(box, [("Device", ["Mute"])])
+
+    @staticmethod
+    def has_page(reading):
+        return bool(reading.get("settings"))
