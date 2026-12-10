@@ -555,6 +555,10 @@ HISTORY = History()  # (the app's: Live readings and the re-reads between scans 
 # --- frequency coordination (read only) -------------------------------------------------------
 
 TOO_CLOSE = 0.300  # MHz: two carriers closer than this interfere (a usual minimum spacing)
+# Intermodulation: how near a product may fall to a carrier (MHz), by kind (usual margins).
+IMD_2TX_3RD = 0.100  # 2·f1 − f2
+IMD_2TX_5TH = 0.050  # 3·f1 − 2·f2
+IMD_3TX_3RD = 0.025  # f1 + f2 − f3
 
 
 def tv_channel(mhz):
@@ -591,4 +595,46 @@ def coordination(receivers):
                 break
             if gap < TOO_CLOSE and a["result"] == "Compatible":
                 a["result"] = "Too close to %s (%d kHz)" % (other, round(gap * 1000))
+    for a in rows:
+        if a["result"] == "Compatible":
+            hit = intermod(a, [b for b in rows if b is not a])
+            if hit:
+                a["result"] = hit
     return rows
+
+
+def _label(row):
+    return "%s %s" % (row["receiver"], row["name"] or row["channel"])
+
+
+def intermod(target, others):
+    """The worst intermodulation product of the other carriers that lands on `target`'s
+    frequency, as text ("Intermod 3rd order: 2×A − B, 40 kHz off"), else None. Two
+    transmitters: 3rd order (2·f1 − f2) and 5th order (3·f1 − 2·f2); three: 3rd order
+    (f1 + f2 − f3)."""
+    f = target["frequency"]
+    best = None  # (how far inside its margin, as a share of it; text)
+
+    def check(product, margin, text):
+        nonlocal best
+        off = abs(product - f)
+        if off < margin and (best is None or off / margin < best[0]):
+            best = (off / margin, "%s, %d kHz off" % (text, round(off * 1000)))
+    for a in others:
+        for b in others:
+            if a is b:
+                continue
+            fa, fb = a["frequency"], b["frequency"]
+            check(2 * fa - fb, IMD_2TX_3RD, "Intermod 3rd order: 2×%s − %s" % (
+                _label(a), _label(b)))
+            check(3 * fa - 2 * fb, IMD_2TX_5TH, "Intermod 5th order: 3×%s − 2×%s" % (
+                _label(a), _label(b)))
+    for i, a in enumerate(others):
+        for j in range(i + 1, len(others)):
+            b = others[j]
+            for c in others:
+                if c is a or c is b:
+                    continue
+                check(a["frequency"] + b["frequency"] - c["frequency"], IMD_3TX_3RD,
+                      "Intermod 3rd order: %s + %s − %s" % (_label(a), _label(b), _label(c)))
+    return best[1] if best else None

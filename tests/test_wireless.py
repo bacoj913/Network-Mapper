@@ -146,6 +146,18 @@ class TimelineAndFrequenciesTest(unittest.TestCase):
         self.assertTrue(rows[2]["result"].startswith("Same frequency as RX-B"))
         alone = wireless.coordination([("RX-A", rx([("LEAD", 470.125), ("BV", 472.35)]))])
         self.assertEqual({r["result"] for r in alone}, {"Compatible"})
+        # 2 x 470.500 - 471.000 = 470.000: 3rd order on a carrier 40 kHz away.
+        imd = wireless.coordination([
+            ("RX-A", rx([("A", 470.500), ("B", 471.000), ("C", 470.040)]))])
+        c = next(r for r in imd if r["name"] == "C")
+        self.assertEqual(c["result"], "Intermod 3rd order: 2×RX-A A − RX-A B, 40 kHz off")
+        # 3 transmitters: 470.500 + 473.000 - 471.200 = 472.300, 10 kHz from D.
+        three = wireless.coordination([
+            ("RX-A", rx([("A", 470.500), ("B", 473.000), ("C", 471.200), ("D", 472.310)]))])
+        d = next(r for r in three if r["name"] == "D")
+        self.assertTrue(d["result"].startswith("Intermod 3rd order: RX-A A + RX-A B − RX-A C"),
+                        d["result"])
+        self.assertTrue(d["result"].endswith("10 kHz off"))
 
 
 class ProblemsTest(unittest.TestCase):

@@ -268,8 +268,13 @@ class FrequenciesPage(QWidget):
         table.horizontalHeader().setStretchLastSection(True)
         self.table = table
         box.addWidget(table, 1)
-        note = QLabel("Spacing only: frequencies closer than %d kHz are flagged. Not an "
-                      "intermodulation analysis." % round(wireless.TOO_CLOSE * 1000))
+        note = QLabel("Flagged: carriers closer than %d kHz; intermodulation products "
+                      "within %d kHz (3rd order, 2 transmitters), %d kHz (5th order) or %d "
+                      "kHz (3rd order, 3 transmitters) of a carrier." % tuple(
+                          round(x * 1000) for x in (
+                              wireless.TOO_CLOSE, wireless.IMD_2TX_3RD,
+                              wireless.IMD_2TX_5TH, wireless.IMD_3TX_3RD)))
+        note.setWordWrap(True)
         note.setObjectName("emptyDetail")
         box.addWidget(note)
 

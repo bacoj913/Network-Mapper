@@ -169,6 +169,17 @@ class ControlsTest(unittest.TestCase):
             {"index": 1, "source": "Dante 1", "rank": 1, "backup": False}])
         meters = unica.parse_meters({"source_selection": [{"selected_backup": 3}]})
         self.assertEqual(unica.input_sources(dict(reading, meters=meters)), [])  # (no source)
+        # Analog 1 in slot 0, Dante 1 in slot 1; Dante first (Priority-0 -> slot 1). On its
+        # first priority (selected_backup 0): Dante 1, not a backup.
+        values = {unica.SRC.format(n=0, k=k): v for k, v in enumerate((0, 2, -1, -1))}
+        values.update({unica.PRIORITY.format(n=0, k=k): v for k, v in enumerate((1, 0, 2, 3))})
+        reading = unica.parse_controls(values, 2)
+        meters = unica.parse_meters({"source_selection": [{"selected_backup": 0}]})
+        self.assertEqual(unica.input_sources(dict(reading, meters=meters)), [
+            {"index": 1, "source": "Dante 1", "rank": 1, "backup": False}])
+        meters = unica.parse_meters({"source_selection": [{"selected_backup": 1}]})
+        self.assertEqual(unica.input_sources(dict(reading, meters=meters)), [
+            {"index": 1, "source": "Analog 1", "rank": 2, "backup": True}])
 
     def test_model_outputs(self):
         """The output count by the model's name; None when not known (then what the amplifier

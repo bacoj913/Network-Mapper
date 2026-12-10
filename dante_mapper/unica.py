@@ -409,10 +409,12 @@ def routed_inputs(reading):
 
 def input_sources(reading):
     """Each input's source in use: [{"index", "source" (its name), "rank" (1: the first
-    priority; None: not in the priority order), "backup" (on a lower priority than the first
-    with a source)}], from the source lists (read_controls "inputs") and the meters'
-    "selected". Only the inputs the matrix sends to an output (routed_inputs), when read, and
-    on a slot with a source."""
+    priority), "backup" (on a lower priority than the first with a source)}], from the source
+    lists (read_controls "inputs") and the meters' "selected". "selected" is the priority in
+    use (0: the first), not a slot: every amplifier on Dante first and Analog as backup read
+    "on priority 4" when it was taken as a slot. Its slot is the priority's (Priority-n).
+    Only the inputs the matrix sends to an output (routed_inputs), when read, and on a slot
+    with a source."""
     selected = (reading.get("meters") or {}).get("selected") or []
     routed = routed_inputs(reading)
     out = []
@@ -420,18 +422,19 @@ def input_sources(reading):
         if routed is not None and i["index"] not in routed:
             continue
         n = i["index"] - 1
-        slot = selected[n] if n < len(selected) else None
-        if slot is None:
+        place = selected[n] if n < len(selected) else None
+        if place is None:
             continue
         sources, order = i.get("sources") or [], i.get("priority") or []
+        slot = order[place] if place < len(order) and order[place] is not None else place
         if sources and not (slot < len(sources) and sources[slot]):
             continue  # (on a slot with no source: no source has signal, not a backup)
-        named = [k for k in order if k is not None and k < len(sources) and sources[k]]
-        rank = order.index(slot) + 1 if slot in order else None
+        named = [p for p, k in enumerate(order)
+                 if k is not None and k < len(sources) and sources[k]]
         out.append({"index": i["index"],
                     "source": sources[slot] if slot < len(sources) else None,
-                    "rank": rank,
-                    "backup": bool(named) and slot != named[0] and i.get("backup") is not False})
+                    "rank": place + 1,
+                    "backup": bool(named) and place != named[0] and i.get("backup") is not False})
     return out
 
 
