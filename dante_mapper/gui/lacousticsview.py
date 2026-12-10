@@ -279,7 +279,7 @@ class LAcousticsPage(QWidget):
         self.marks = {}  # {output index: QLabel} (its state)
         box = QVBoxLayout(self)
         box.setContentsMargins(0, 4, 0, 0)
-        box.setSpacing(0)
+        box.setSpacing(4)
         self._strips(box)
         self._panel(box)
         box.addStretch(1)
