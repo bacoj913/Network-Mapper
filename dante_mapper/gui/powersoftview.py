@@ -28,6 +28,7 @@ from .widgets import Segmented
 # the top; the meter's height is the output's peak voltage, its color how close it is to clip.
 TOP_VOLTS = 200.0
 VOLT_MARKS = (200, 100, 50, 20, 10, 3, 1)
+DBU_MARKS = (40, 30, 20, 10, 0)  # (the same scale in dBu: 0 dBu = 0.775 V)
 
 
 def volts_db(volts):
@@ -210,8 +211,8 @@ class PowersoftPage(LAcousticsPage):
         holder = QWidget()
         row = QHBoxLayout(holder)
         row.setContentsMargins(0, 0, 0, 0)
-        switch = Segmented([("dB", "Levels in dB: inputs under full scale, outputs under "
-                                   "clip"),
+        switch = Segmented([("dB", "Levels in dB: inputs in the meter unit (Settings → "
+                                   "Appearance), outputs in dBu"),
                             ("V", "Levels in volts: input and output voltage, output "
                                   "current")], 1 if self.volts else 0)
         switch.changed.connect(self._unit)
@@ -282,22 +283,26 @@ class PowersoftPage(LAcousticsPage):
 
     def _scales(self, states):
         """The scales, meters and readouts in the unit chosen: dB, or volts (an input's from
-        its dB under full scale; an output's a fixed volts scale, its meter the voltage)."""
+        its dB under full scale). The outputs always from their voltage: in dB, marks in dBu
+        (dBFS has no meaning on an amplifier's output); in volts, marks in V and a readout."""
         full = 0.7746 * 10 ** (unica.INPUT_FULL_DBU / 20)
         if self.scales["inputs"] is not None:
             self.scales["inputs"].set_text(
-                (lambda db: volts_text(full * 10 ** (db / 20.0))) if self.volts else str)
-        marks = [(volts_db(v), "%g" % v) for v in VOLT_MARKS] if self.volts else None
+                (lambda db: volts_text(full * 10 ** (db / 20.0))) if self.volts else None)
+            self.scales["inputs"].unit_tip = "Levels in volts" if self.volts else ""
+        marks = [(volts_db(v), "%g" % v) for v in VOLT_MARKS] if self.volts else \
+            [(volts_db(0.7746 * 10 ** (d / 20.0)), "%+d" % d if d else "0") for d in DBU_MARKS]
         levels = (self.reading.get("meters") or {}).get("outputs") or []
         for n, (scale, meter, readout) in enumerate(zip(
                 self.scales["outputs"], self.meters["outputs"], self.readouts)):
             state = states[n] if n < len(states) else {}
             scale.set_marks(marks)
-            meter.set_marks([db for db, _ in marks] if marks else None)
+            scale.unit_tip = "Output in volts" if self.volts else "Output in dBu"
+            meter.set_marks([db for db, _ in marks])
             readout.setVisible(self.volts)
+            v, a = state.get("volts"), state.get("amps")
+            meter.set_level(volts_db(v), heat=levels[n] if n < len(levels) else None)
             if self.volts:
-                v, a = state.get("volts"), state.get("amps")
-                meter.set_level(volts_db(v), heat=levels[n] if n < len(levels) else None)
                 readout.setText("%s V · %.1f A" % (volts_text(v or 0.0), a or 0.0)
                                 if v is not None else "—")
 

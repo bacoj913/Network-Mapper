@@ -44,7 +44,7 @@ BETA_PAGES = {"Trunk Mode": "trunk"}  # (listed only while Beta and that checkbo
 # Every setting that is not a scan option, with its default.
 PREFS = {
     "startup": "scan", "start_default": False, "auto_rescan": 0, "text_size": "default",
-    "units": "metric", "meter_style": "solid",
+    "units": "metric", "meter_style": "solid", "meter_unit": "dBFS",
     "blink": True,
     "tooltip_delay": "normal", "link_labels": False, "audio_only": False, "show_internet": False,
     "round_corners": True, "port_tags": True,
@@ -76,6 +76,7 @@ TEXT_SIZES = (("small", "Small", 0.9), ("default", "Standard", 1.0), ("large", "
               ("larger", "Larger", 1.3))
 UNITS = (("metric", "Metric (°C, m)"), ("imperial", "Imperial (°F, ft)"))
 METER_STYLES = (("solid", "Solid"), ("segmented", "Segmented"))
+METER_UNITS = (("dBFS", "dBFS"), ("dBu", "dBu"))
 TOOLTIP_DELAYS = (("quick", "Short (0.5 s)", 500), ("normal", "Normal (1.5 s)", 1500),
                   ("off", "Never", -1))
 NETWORKS = (("primary", "Primary"), ("secondary", "Secondary"), ("both", "Both"))
@@ -690,6 +691,10 @@ class SettingsDialog(QDialog):
         self.meter_style = _combo(METER_STYLES, self.prefs.get("meter_style") or "solid")
         self.meter_style.setToolTip("Segmented: each meter as a column of LED segments")
         form.addRow("Meter Style", self.meter_style)
+        self.meter_unit = _combo(METER_UNITS, self.prefs.get("meter_unit") or "dBFS")
+        self.meter_unit.setToolTip("The meters' marks. dBu: 0 dBFS = +24 dBu. Amplifier outputs "
+                                   "are always in dBu or volts")
+        form.addRow("Meter Unit", self.meter_unit)
         self.blink = QCheckBox("Flash error and warning lights")
         self.blink.setChecked(bool(self.prefs["blink"]))
         form.addRow("Lights", self.blink)
@@ -1165,6 +1170,7 @@ class SettingsDialog(QDialog):
             set_combo(self.text_size, d["text_size"])
             set_combo(self.units, d["units"])
             set_combo(self.meter_style, d["meter_style"])
+            set_combo(self.meter_unit, d["meter_unit"])
             set_combo(self.tooltip_delay, d["tooltip_delay"])
         elif page == "Map":
             self.link_labels.setChecked(d["link_labels"])
@@ -1244,6 +1250,7 @@ class SettingsDialog(QDialog):
             "text_size": self.text_size.currentData(), "blink": self.blink.isChecked(),
             "units": self.units.currentData(),
             "meter_style": self.meter_style.currentData(),
+            "meter_unit": self.meter_unit.currentData(),
             "tooltip_delay": self.tooltip_delay.currentData(),
             "link_labels": self.link_labels.isChecked(),
             "audio_only": self.audio_only.isChecked(),

@@ -321,11 +321,23 @@ class VoltsScaleTest(unittest.TestCase):
             self.assertEqual(scale.marks, marks)  # (never moves)
         self.assertAlmostEqual(meter.level, P.volts_db(90.0))
         self.assertAlmostEqual(meter.heat, 0.0)  # (at clip: its color is red)
-        page._unit(0)  # back to dB: the dB scale, the level under clip
-        self.assertIsNone(scale.marks)
-        self.assertIsNone(meter.heat)
+        page._unit(0)  # back to dB: outputs in dBu, from the same voltage
+        self.assertEqual([t for _, t in scale.marks], ["+40", "+30", "+20", "+10", "0"])
+        self.assertAlmostEqual(dict((t, db) for db, t in scale.marks)["0"],
+                               P.volts_db(0.7746))
+        self.assertAlmostEqual(meter.level, P.volts_db(90.0))
         page.deleteLater()
         P.PowersoftPage.unit_volts = False
+
+    def test_input_marks_in_dbu(self):
+        from dante_mapper.gui import glensoundview as G
+        G.set_meter_unit("dBu")
+        try:
+            self.assertEqual(G.mark_text(-24), "0")
+            self.assertEqual(G.mark_text(0), "24")
+        finally:
+            G.set_meter_unit("dBFS")
+        self.assertEqual(G.mark_text(-24), "-24")
 
 
 @unittest.skipUnless(importlib.util.find_spec("PySide6"), "needs PySide6")
