@@ -6561,4 +6561,24 @@ def run(options, selftest=None, quit_after=None, files=()):
     _start_engine(window, options)
     if quit_after:
         QTimer.singleShot(int(float(quit_after) * 1000), window.close)
+    _close_on_stop(app, window)
     return app.exec()
+
+
+def _close_on_stop(app, window):
+    """Stopped from outside (Ctrl+C, a terminal or an editor such as VS Code ending the run):
+    close the window as Quit does, so that Trunk Mode's addresses are removed. Python sees a
+    signal only when it runs: a timer gives it the chance while Qt waits."""
+    import signal
+
+    def stop(*_args):
+        QTimer.singleShot(0, window.close)
+    for name in ("SIGTERM", "SIGINT", "SIGHUP"):
+        if hasattr(signal, name):
+            try:
+                signal.signal(getattr(signal, name), stop)
+            except (OSError, ValueError):  # (not the main thread, or not allowed here)
+                pass
+    app.stop_tick = QTimer(app)
+    app.stop_tick.timeout.connect(lambda: None)
+    app.stop_tick.start(500)

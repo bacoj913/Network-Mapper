@@ -607,6 +607,12 @@ class AddressesWindow(QDialog):
                          "interface, that the list does not have yet (added off)")
         found.clicked.connect(self.add_found)
         top.addWidget(found)
+        every = QPushButton("Add All VLANs")
+        every.setToolTip("A row for each VLAN in Settings → Switches → VLANs, the company "
+                         "profile and the scanned switches, that the list does not have yet "
+                         "(added off)")
+        every.clicked.connect(self.add_all)
+        top.addWidget(every)
         top.addWidget(_note("One row per address. A VLAN can have more than one address. "
                             "Double-click a row for its details."), 1)
         for text, on in (("Enable All", True), ("Disable All", False)):
@@ -658,7 +664,7 @@ class AddressesWindow(QDialog):
         ok.setDefault(True)
         cancel.clicked.connect(self.reject)
         self.apply_button.clicked.connect(lambda: self.finish(close=False))
-        ok.clicked.connect(self.finish)
+        ok.clicked.connect(lambda: self.finish(close=True))  # (not clicked's False)
         bottom.addWidget(cancel)
         bottom.addWidget(self.apply_button)
         bottom.addWidget(ok)
@@ -730,6 +736,35 @@ class AddressesWindow(QDialog):
             QMessageBox.information(
                 self, "Add Found VLANs", "No other VLANs were found on the switch port. "
                 "The scan finds them once it has read the switch.")
+            return
+        self.fill()
+
+    def add_all(self):
+        """Add All VLANs: a row for every VLAN the app knows (its settings, the company
+        profile, the scanned switches) that the list lacks, off and on DHCP."""
+        have = {trunk.vlan_of(r) for r in self.rows}
+        first = self.interfaces[0]["name"] if self.interfaces else ""
+        on_trunk = dict(trunk.trunk_vlans(self.model))
+        names = dict(on_trunk)
+        for sw in (self.model or {}).get("switches") or []:
+            for vid, info in (sw.get("vlans") or {}).items():
+                if str(vid).isdigit() and 1 <= int(vid) <= 4094:
+                    names.setdefault(int(vid), (info or {}).get("name") or "")
+        for vid in self.vlans:
+            names.setdefault(vid, "")
+        added = 0
+        for vid in sorted(names):
+            if vid in have or vid == 1:  # (VLAN 1: the switches' default, not a show VLAN)
+                continue
+            info = self.vlans.get(vid) or {}
+            label = info.get("label") or names[vid] or ""
+            self.rows.append(trunk.new_address(
+                on=False, vlan=vid, name=label, interface=first, configure="dhcp",
+                type=trunk.guess_type(label, info.get("usage")),
+                _found=True if vid in on_trunk else "Not on the trunk port"))
+            added += 1
+        if not added:
+            QMessageBox.information(self, "Add All VLANs", "The list has every known VLAN.")
             return
         self.fill()
 
@@ -993,7 +1028,8 @@ class AddressesWindow(QDialog):
         try:
             for i, r in enumerate(self.rows):
                 if r.get("_found"):
-                    severity, text = "info", "Found on the trunk"
+                    severity, text = "info", (r["_found"] if isinstance(r["_found"], str)
+                                              else "Found on the trunk")
                 else:
                     severity, text = first.get(i) or (now[i] if i < len(now) else
                                                       ("info", ""))

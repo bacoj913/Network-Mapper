@@ -969,6 +969,23 @@ STATE_DIR = {"darwin": "/var/run/network-mapper-trunk", "linux": "/run/network-m
 MARK = "@@NM"  # the start of each result line in a script's output
 
 
+WATCH_LABEL = "network-mapper.trunk-cleanup"
+# The cleanup task: wait while the app runs (the same process while its start time is the
+# same: a new process given the same number later does not keep the addresses), then remove
+# them. A launchd job is started again when it ends, so it removes itself.
+_WATCH = ("#!/bin/sh\n# Network Mapper Trunk Mode: remove the VLAN addresses when the app "
+          "ends.\n"
+          "while [ -n \"$1\" ] && [ \"$(ps -o lstart= -p %(pid)d 2>/dev/null)\" = \"$1\" ]; do "
+          "sleep 2; done\n"
+          "[ -f %(d)s/down.sh ] && sh %(d)s/down.sh >/dev/null 2>&1\n"
+          "rm -f %(d)s/watch.pid\n"
+          "command -v launchctl >/dev/null 2>&1 && launchctl remove %(label)s 2>/dev/null\n"
+          "exit 0\n")
+_STOP_WATCH = ("if [ -f %(d)s/watch.pid ]; then w=$(cat %(d)s/watch.pid); "
+               "if [ \"$w\" = launchd ]; then launchctl remove " + WATCH_LABEL +
+               " 2>/dev/null; else kill \"$w\" 2>/dev/null; fi; fi")
+
+
 def shell_script(up, down, state_dir, app_pid):
     """The elevated sh script for macOS and Linux: remove what an earlier change added, write
     the new cleanup script, run each step (stopping at the first failed one and removing what
@@ -995,26 +1012,29 @@ def shell_script(up, down, state_dir, app_pid):
         "umask 022",
         "mkdir -p %s && chmod 755 %s" % (_q(state_dir), _q(state_dir)),
         # (an earlier change: stop its cleanup task and remove what it added)
-        "if [ -f %s/watch.pid ]; then kill $(cat %s/watch.pid) 2>/dev/null; fi" % (
-            _q(state_dir), _q(state_dir)),
+        _STOP_WATCH % {"d": _q(state_dir)},
         "if [ -f %s/down.sh ]; then sh %s/down.sh >/dev/null 2>&1; echo '%s cleared'; fi" % (
             _q(state_dir), _q(state_dir), MARK),
         "cat > %s/down.sh <<'NM_DOWN'\n%sNM_DOWN" % (_q(state_dir), down_text),
         body(up, True),
-        # (the app is the same process while its start time is the same: a new process
-        # given the same number later does not keep the addresses)
         "nm_start=$(ps -o lstart= -p %d 2>/dev/null)" % app_pid,
-        "nohup sh -c 'while [ -n \"$1\" ] && [ \"$(ps -o lstart= -p %d 2>/dev/null)\" = "
-        "\"$1\" ]; do sleep 2; done; sh %s/down.sh' nm-trunk-cleanup \"$nm_start\" "
-        ">/dev/null 2>&1 </dev/null &" % (app_pid, state_dir),
-        "echo $! > %s/watch.pid" % _q(state_dir),
+        "cat > %s/watch.sh <<'NM_WATCH'\n%sNM_WATCH" % (_q(state_dir), _WATCH % {
+            "pid": app_pid, "d": _q(state_dir), "label": WATCH_LABEL}),
+        # macOS: a launchd job, so that it outlives however the app and this script end
+        # (a background process of the administrator prompt's script can be stopped with
+        # it); elsewhere, and if launchd refuses: a background process.
+        "if command -v launchctl >/dev/null 2>&1 && launchctl submit -l %s -- /bin/sh "
+        "%s/watch.sh \"$nm_start\" 2>/dev/null; then echo launchd > %s/watch.pid; else "
+        "nohup sh %s/watch.sh \"$nm_start\" >/dev/null 2>&1 </dev/null & echo $! > "
+        "%s/watch.pid; fi" % (WATCH_LABEL, _q(state_dir), _q(state_dir), _q(state_dir),
+                              _q(state_dir)),
         "echo '%s done'" % MARK,
     )) + "\n"
 
 
 def clear_script(state_dir):
     """The elevated sh script that removes everything now (Trunk Mode turned off)."""
-    return ("if [ -f %(d)s/watch.pid ]; then kill $(cat %(d)s/watch.pid) 2>/dev/null; fi\n"
+    return (_STOP_WATCH % {"d": _q(state_dir)} + "\n"
             "if [ -f %(d)s/down.sh ]; then sh %(d)s/down.sh >/dev/null 2>&1; fi\n"
             "echo '%(m)s done'\n" % {"d": _q(state_dir), "m": MARK})
 

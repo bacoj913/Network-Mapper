@@ -372,6 +372,33 @@ class Script(unittest.TestCase):
         self.assertTrue(os.path.exists(self.undone))
         self.assertFalse(os.path.exists(os.path.join(self.state, "down.sh")))
 
+    def test_cleanup_task_under_launchd(self):
+        """macOS: the cleanup task is a launchd job (it outlives the app however it ends);
+        it removes the addresses, then its own job."""
+        bin_dir = os.path.join(self.folder, "bin")
+        os.makedirs(bin_dir)
+        calls = os.path.join(self.folder, "launchctl-calls")
+        with open(os.path.join(bin_dir, "launchctl"), "w") as f:
+            f.write('#!/bin/sh\necho "$*" >> %s\n'
+                    'if [ "$1" = submit ]; then shift 4; nohup "$@" >/dev/null 2>&1 & fi\n'
+                    % calls)
+        os.chmod(os.path.join(bin_dir, "launchctl"), 0o755)
+        script = trunk.shell_script([trunk.Step("one", "echo hello")], self.down, self.state,
+                                    self.pid)
+        env = dict(os.environ, PATH=bin_dir + os.pathsep + os.environ["PATH"])
+        subprocess.run(["/bin/sh", "-c", script], capture_output=True, env=env, timeout=10)
+        lines = []
+        for _n in range(40):
+            if os.path.exists(calls):
+                with open(calls) as f:
+                    lines = f.read().splitlines()
+                if len(lines) > 1:
+                    break
+            time.sleep(0.1)
+        self.assertTrue(os.path.exists(self.undone))
+        self.assertTrue(lines[0].startswith("submit -l %s -- /bin/sh " % trunk.WATCH_LABEL))
+        self.assertEqual(lines[1], "remove %s" % trunk.WATCH_LABEL)
+
     def test_apply_logs_each_step(self):
         logged = []
         rows = [row(vlan=20, configure="manual", ip="203.0.113.250", mask="255.255.255.0")]
@@ -492,6 +519,32 @@ class Window(unittest.TestCase):
         from PySide6.QtWidgets import QApplication
         cls.app = QApplication.instance() or QApplication([])
 
+    def test_stop_signal_closes_the_window(self):
+        """Stopped from outside (an editor ending the run): the window closes as on Quit."""
+        import signal
+        from dante_mapper.gui import window as main_window
+        if not hasattr(signal, "SIGTERM") or os.name == "nt":
+            self.skipTest("no signals")
+        closed = []
+
+        class FakeWindow:
+            def close(self):
+                closed.append(True)
+        before = signal.getsignal(signal.SIGTERM), signal.getsignal(signal.SIGINT)
+        try:
+            main_window._close_on_stop(self.app, FakeWindow())
+            os.kill(os.getpid(), signal.SIGTERM)
+            for _n in range(20):
+                self.app.processEvents()
+                if closed:
+                    break
+                time.sleep(0.05)
+        finally:
+            signal.signal(signal.SIGTERM, before[0])
+            signal.signal(signal.SIGINT, before[1])
+            self.app.stop_tick.stop()
+        self.assertEqual(closed, [True])
+
     def test_quit_removes_the_addresses(self):
         """Quitting removes what Trunk Mode added, and waits for it; nothing to remove: no
         password prompt."""
@@ -551,6 +604,21 @@ class Window(unittest.TestCase):
         self.assertFalse([k for r in got[0] for k in r if k.startswith("_")])
         window.deleteLater()
 
+    def test_add_all_vlans(self):
+        """Add All VLANs: every known VLAN the list lacks (settings, profile, switches),
+        off and on DHCP; those not on the trunk port say so."""
+        from dante_mapper.gui import trunkwindow as tw
+        vlans = {1301: {"label": "Dante Pri", "color": "#ff0000"}, 30: {"label": "Wireless"}}
+        window = tw.AddressesWindow(None, IFACES, [row(vlan=20, configure="dhcp")], None,
+                                    MODEL, vlans, [])
+        window.add_all()
+        self.assertEqual([(r["vlan"], r["on"], r["configure"]) for r in window.rows],
+                         [(20, True, "dhcp"), (30, False, "dhcp"), (1301, False, "dhcp")])
+        self.assertEqual(window.table.item(1, tw.C_STATUS).text(), "Found on the trunk")
+        self.assertEqual(window.table.item(2, tw.C_STATUS).text(), "Not on the trunk port")
+        self.assertEqual(window.rows[2]["name"], "Dante Pri")
+        window.deleteLater()
+
     def test_status_buttons_and_apply(self):
         """ⓘ and ⊗ sit at the Status cell's right end; Apply keeps the window open, OK
         closes it."""
@@ -576,7 +644,9 @@ class Window(unittest.TestCase):
         window.apply_button.click()
         self.assertEqual(len(got), 1)
         self.assertTrue(window.isVisible())
-        window.finish()
+        from PySide6.QtWidgets import QPushButton
+        ok = next(b for b in window.findChildren(QPushButton) if b.text() == "OK")
+        ok.click()  # (the button itself: its clicked(False) must not keep the window open)
         self.assertFalse(window.isVisible())
         window.deleteLater()
 
