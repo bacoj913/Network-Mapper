@@ -1092,29 +1092,34 @@ class TopologyTest(unittest.TestCase):
         console = {d["name"]: d for d in model["devices"]}["FOH-CONSOLE"]
         self.assertEqual([a["if"] for a in console["attachments"]], [1, 1])
 
-    def test_second_interface_on_same_port(self):
-        """A MAC with no address on an audio device's switch port, from the same maker, is that
-        device's other interface (a console's control port), not a device of its own."""
-        raw = demo.raw()
-        stage = next(s for s in raw["switches"] if s["name"] == "SW-STAGE-B")
-        stage["fdb"]["00:1d:c1:99:00:01"] = 3  # (same maker as the amp on port 3)
-        stage["fdb"]["02:00:00:00:00:01"] = 4  # (another maker: its own device)
-        model = topology.build(raw)
-        owner = [d for d in model["devices"] if "00:1d:c1:99:00:01" in d["macs"]]
-        self.assertEqual(len(owner), 1)
-        self.assertIn("00:1d:c1:31:01:01", owner[0]["macs"])
-        self.assertTrue(any(d["macs"] == ["02:00:00:00:00:01"] for d in model["devices"]))
-
-    def test_second_interface_by_maker_name(self):
-        """A Lynx's own MAC next to its Dante card's (an Audinate MAC) is the same unit: the
-        maker of the MAC is the maker the device reports."""
-        lynx = {"id": "d1", "kind": "dante", "manufacturer": "Lynx Studio Technology"}
-        other = {"id": "d2", "kind": "dante", "manufacturer": "Yamaha"}
-        sw = {"_raw": {"fdb": {"00:1d:c1:00:00:01": 3, "00:19:e5:00:00:01": 3,
-                               "00:1d:c1:00:00:02": 4, "00:19:e5:00:00:02": 4}}}
-        by_mac = {"00:1d:c1:00:00:01": lynx, "00:1d:c1:00:00:02": other}
-        self.assertIs(topology._port_sibling(sw, 3, "00:19:e5:00:00:01", by_mac), lynx)
-        self.assertIsNone(topology._port_sibling(sw, 4, "00:19:e5:00:00:02", by_mac))
+    def test_unit_ports_joined(self):
+        """A device known only by its MAC on a Dante device's switch port, from its maker, is
+        joined to it as another port (a Yamaha console's control port by the same MAC prefix,
+        a Lynx's by the maker the Dante device reports); another maker's MAC is not."""
+        def at(port):
+            return [{"switch": "sw1", "if": port, "port": str(port)}]
+        console = {"id": "c", "name": "CONSOLE", "kind": "dante", "dante": {"x": 1},
+                   "macs": ["00:a0:de:00:00:01"], "manufacturer": "Yamaha",
+                   "attachments": at(1)}
+        lynx = {"id": "l", "name": "LYNX", "kind": "dante", "dante": {"x": 1},
+                "macs": ["00:1d:c1:00:00:02"], "manufacturer": "Lynx Studio Technology",
+                "attachments": at(2)}
+        model = {"devices": [
+            console, lynx,
+            {"id": "m1", "name": "Yamaha device", "kind": "other", "manufacturer": "Yamaha",
+             "macs": ["00:a0:de:00:00:99"], "attachments": at(1)},
+            {"id": "m2", "name": "Lynx Studio Technology (192.0.2.5)", "kind": "other",
+             "manufacturer": "Lynx Studio Technology", "ips": ["192.0.2.5"],
+             "macs": ["00:19:e5:00:00:01"], "attachments": at(2)},
+            {"id": "m3", "name": "Apple device", "kind": "other", "manufacturer": "Apple",
+             "macs": ["00:1b:63:00:00:01"], "attachments": at(1)}]}
+        self.assertIs(topology.join_devices(model), model)  # (off unless asked)
+        joined = {d["id"]: d for d in topology.join_devices(model, units=True)["devices"]}
+        self.assertEqual(sorted(joined), ["c", "l", "m3"])
+        self.assertEqual(joined["c"]["macs"], ["00:a0:de:00:00:01", "00:a0:de:00:00:99"])
+        self.assertEqual([p["what"] for p in joined["c"]["ports"]], ["Dante", "Control"])
+        self.assertEqual(joined["l"]["ips"], ["192.0.2.5"])
+        self.assertEqual(joined["c"]["name"], "CONSOLE")
 
 
 class RolesTest(unittest.TestCase):

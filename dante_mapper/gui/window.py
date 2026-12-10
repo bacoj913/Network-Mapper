@@ -2209,7 +2209,8 @@ class MainWindow(QMainWindow):
         # (Devices that are one device, joined: Same Device As…, or the station option.)
         self.model = self._labeled(topology.join_devices(
             model, self.same_devices(), auto=bool(
-                self.prefs.get("join_stations") and self.prefs.get("beta"))) if model else model)
+                self.prefs.get("join_stations") and self.prefs.get("beta")), units=True)
+            if model else model)
         if self.model:  # (the devices whose ports are shown under them: their row's triangle)
             opened = set(self.ports_open())
             self.model = dict(self.model, ports_open=[

@@ -2025,14 +2025,6 @@ def build(raw):
             known_macs.add(mac)
             heard = lldp_of.get(mac) or {}
             ip = ip_of_mac.get(mac) or next(iter(heard.get("addresses") or []), None)
-            owner = None if heard or dns.get(ip) else _port_sibling(sw, port, mac, by_mac)
-            if owner is not None:  # (another interface of the unit on that port)
-                owner["macs"].append(mac)
-                by_mac[mac] = owner
-                if ip and ip not in owner["ips"] and ip not in by_ip:
-                    owner["ips"].append(ip)
-                    by_ip[ip] = owner
-                continue
             label = hosts.vendor(mac)
             device = _blank("mac-" + mac.replace(":", ""),
                             (heard.get("sys_name") or "").strip() or dns.get(ip) or
@@ -2623,23 +2615,22 @@ def _vlan_by_subnet(devices, switches):
                 a["port_candidates"] = [i for i, _ in sorted(up)]
 
 
-def _port_sibling(sw, port, mac, by_mac):
-    """The audio device that `mac` (no name of its own) is another interface of: the one audio
-    device on the same switch port with a MAC from the same maker (the first three bytes: a
-    Yamaha console's or an NTP AXCore's control port next to its Dante port), or made by the
-    maker of `mac` (a Lynx's own MAC next to its Dante card's Audinate MAC). None when there is
-    none or more than one."""
+def _unit_part(device, unit):
+    """Whether a device known only by its MAC (maybe with an address, no name of its own) is
+    another port of the Dante device `unit` on its switch port: a MAC from the same maker as
+    one of the unit's (the first three bytes: a Yamaha console's or an NTP AXCore's control
+    port), or made by the maker the unit reports (a Lynx's own MAC next to its Dante card's
+    Audinate MAC)."""
+    macs = [str(m).lower() for m in device.get("macs") or []]
+    if len(macs) != 1 or device.get("kind") != "other" or device.get("host") or \
+            device.get("dante") or device.get("comms") or device.get("lldp_name") or \
+            device.get("snmp_name") or not unresolved(device):
+        return False
+    mac = macs[0]
+    if any(str(m).lower()[:8] == mac[:8] for m in unit.get("macs") or []):
+        return True
     maker = _maker_word(hosts.vendor(mac))
-    owners = {}
-    for other, there in sw["_raw"]["fdb"].items():
-        if there != port or other == mac:
-            continue
-        device = by_mac.get(other)
-        if device is None or device["kind"] in ("other", "self", "group", "network"):
-            continue
-        if other[:8] == mac[:8] or (maker and maker == _maker_word(device.get("manufacturer"))):
-            owners[device["id"]] = device
-    return next(iter(owners.values())) if len(owners) == 1 else None
+    return bool(maker) and maker == _maker_word(unit.get("manufacturer"))
 
 
 def _maker_word(name):
@@ -2781,7 +2772,7 @@ def _rts_part(device, dante):
     return any(m is not None and abs(m - plain) <= SAME_UNIT_MACS * 2 for m in theirs)
 
 
-def join_devices(model, pairs=(), auto=False):
+def join_devices(model, pairs=(), auto=False, units=False):
     """The map with devices that are one device shown as one: two network ports of one unit
     (an intercom station's management port and its Dante port). `pairs`: [(MAC, MAC)] the user
     joined (Same Device As…). `auto`: also join, when the map has exactly one of each, a
@@ -2789,8 +2780,14 @@ def join_devices(model, pairs=(), auto=False):
     at another address. The device kept is the Dante one (its name is what flows and
     subscriptions use); it takes the other's addresses, MACs, switch ports, intercom reading
     and model, and names it as its station ("joined": its id, name and MACs, to separate
-    them). Returns a new model; the one given is left as it is."""
+    them). `units`: also join a Dante device's other ports known only by their MAC, on its
+    switch port and from its maker (_unit_part: a Yamaha console's, an AXCore's or a Lynx's
+    control port). Returns a new model; the one given is left as it is."""
     devices = [dict(d) for d in model.get("devices") or []]
+
+    def port_of(device):
+        a = primary_attachment(device) if device.get("attachments") else {}
+        return (a.get("switch"), str(a.get("if"))) if a.get("switch") else None
     by_mac = {mac: d for d in devices for mac in d.get("macs") or []}
     joins = []
     for a, b in pairs or ():
@@ -2822,10 +2819,6 @@ def join_devices(model, pairs=(), auto=False):
                     joins.append((st, d))
         # A station's own Dante card on the station's switch port (an Arcadia's internal
         # switch: both behind one port), when that port has one station.
-
-        def port_of(device):
-            a = primary_attachment(device) if device.get("attachments") else {}
-            return (a.get("switch"), str(a.get("if"))) if a.get("switch") else None
         on_port = {}
         for st in stations:
             if port_of(st):
@@ -2900,6 +2893,19 @@ def join_devices(model, pairs=(), auto=False):
                            for m in map(_mac_value, s_.get("macs") or []))]
             if len(near) == 1:
                 joins.append((near[0], d))
+    if units:
+        # Any Dante unit's other ports (a console's control port): MAC-only devices on the
+        # switch port of one Dante device, from its maker.
+        dante_on = {}
+        for d in devices:
+            if d.get("dante") and port_of(d):
+                dante_on.setdefault(port_of(d), []).append(d)
+        for d in devices:
+            here = dante_on.get(port_of(d)) if port_of(d) else None
+            if here and len(here) == 1 and here[0] is not d and \
+                    not any(d in j for j in joins) and _unit_part(d, here[0]):
+                d["unit_port"] = True
+                joins.append((here[0], d))
     moved, renamed = {}, {}
     by_id = {d["id"]: d for d in devices}
 
@@ -2916,7 +2922,8 @@ def join_devices(model, pairs=(), auto=False):
     def port_entry(device):
         what = "Management" if managed(device) else "Dante" if device.get("dante") else \
             "%s controller" % device["controller"] if device.get("controller") else \
-            "Control" if device.get("lldp_name") or device.get("snmp_name") else \
+            "Control" if device.get("lldp_name") or device.get("snmp_name") or \
+            device.get("unit_port") else \
             "Controller" if device.get("model") == "Artist controller" else \
             "AES67" if (device.get("comms") or {}).get("note") != comms_.DANTE_INTERFACE and \
             _mac_number(device) is not None else "Port"
