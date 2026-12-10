@@ -2025,10 +2025,13 @@ def build(raw):
             known_macs.add(mac)
             heard = lldp_of.get(mac) or {}
             ip = ip_of_mac.get(mac) or next(iter(heard.get("addresses") or []), None)
-            owner = None if heard or ip else _port_sibling(sw, port, mac, by_mac)
+            owner = None if heard or dns.get(ip) else _port_sibling(sw, port, mac, by_mac)
             if owner is not None:  # (another interface of the unit on that port)
                 owner["macs"].append(mac)
                 by_mac[mac] = owner
+                if ip and ip not in owner["ips"] and ip not in by_ip:
+                    owner["ips"].append(ip)
+                    by_ip[ip] = owner
                 continue
             label = hosts.vendor(mac)
             device = _blank("mac-" + mac.replace(":", ""),
@@ -2621,18 +2624,29 @@ def _vlan_by_subnet(devices, switches):
 
 
 def _port_sibling(sw, port, mac, by_mac):
-    """The audio device that `mac` (no address, no name) is another interface of: the one
-    device on the same switch port with a MAC from the same maker (the first three bytes): a
-    Yamaha console's or an NTP AXCore's control port next to its Dante port. None when there is
+    """The audio device that `mac` (no name of its own) is another interface of: the one audio
+    device on the same switch port with a MAC from the same maker (the first three bytes: a
+    Yamaha console's or an NTP AXCore's control port next to its Dante port), or made by the
+    maker of `mac` (a Lynx's own MAC next to its Dante card's Audinate MAC). None when there is
     none or more than one."""
+    maker = _maker_word(hosts.vendor(mac))
     owners = {}
     for other, there in sw["_raw"]["fdb"].items():
-        if there != port or other == mac or other[:8] != mac[:8]:
+        if there != port or other == mac:
             continue
         device = by_mac.get(other)
-        if device is not None and device["kind"] not in ("other", "self", "group", "network"):
+        if device is None or device["kind"] in ("other", "self", "group", "network"):
+            continue
+        if other[:8] == mac[:8] or (maker and maker == _maker_word(device.get("manufacturer"))):
             owners[device["id"]] = device
     return next(iter(owners.values())) if len(owners) == 1 else None
+
+
+def _maker_word(name):
+    """A maker's first word, lower case, to compare names ("Lynx Studio Technology" and
+    "Lynx" -> "lynx"), or None."""
+    words = re.findall(r"[a-z0-9&]+", (name or "").lower())
+    return words[0] if words and len(words[0]) >= 3 else None
 
 
 def _nearest_mac_owner(mac, devices):

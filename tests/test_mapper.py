@@ -1105,6 +1105,17 @@ class TopologyTest(unittest.TestCase):
         self.assertIn("00:1d:c1:31:01:01", owner[0]["macs"])
         self.assertTrue(any(d["macs"] == ["02:00:00:00:00:01"] for d in model["devices"]))
 
+    def test_second_interface_by_maker_name(self):
+        """A Lynx's own MAC next to its Dante card's (an Audinate MAC) is the same unit: the
+        maker of the MAC is the maker the device reports."""
+        lynx = {"id": "d1", "kind": "dante", "manufacturer": "Lynx Studio Technology"}
+        other = {"id": "d2", "kind": "dante", "manufacturer": "Yamaha"}
+        sw = {"_raw": {"fdb": {"00:1d:c1:00:00:01": 3, "00:19:e5:00:00:01": 3,
+                               "00:1d:c1:00:00:02": 4, "00:19:e5:00:00:02": 4}}}
+        by_mac = {"00:1d:c1:00:00:01": lynx, "00:1d:c1:00:00:02": other}
+        self.assertIs(topology._port_sibling(sw, 3, "00:19:e5:00:00:01", by_mac), lynx)
+        self.assertIsNone(topology._port_sibling(sw, 4, "00:19:e5:00:00:02", by_mac))
+
 
 class RolesTest(unittest.TestCase):
     """What other devices are (router, switch, printer...) and the network gear they need."""
