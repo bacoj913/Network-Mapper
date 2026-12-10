@@ -134,7 +134,7 @@ class ControlsTest(unittest.TestCase):
         finally:
             unica._post = original
         self.assertEqual(sent[0]["action"]["type"], "READ")
-        self.assertEqual(len(sent[0]["action"]["values"]), 14 + 2 * 9)  # (+ the sources)
+        self.assertEqual(len(sent[0]["action"]["values"]), 14 + 2 * 9 + 2 * 4 + 2)  # (+ matrix)
         first, second = reading["outputs"]
         self.assertEqual((first["index"], first["name"], first["gain"], first["mute"],
                           first["invert"], first["delay"]), (1, "Low", -6.0, True, False, 4))
@@ -161,6 +161,25 @@ class ControlsTest(unittest.TestCase):
         meters = unica.parse_meters({"source_selection": [{"selected_backup": 0}]})
         self.assertEqual(unica.input_sources(dict(reading, meters=meters)), [
             {"index": 1, "source": "Dante 1", "rank": 1, "backup": False}])
+
+    def test_matrix(self):
+        """The inputs the matrix sends to each output; an input sent nowhere has no priority
+        shown."""
+        values = {unica.SRC.format(n=n, k=0): 2 for n in range(2)}
+        values.update({unica.PRIORITY.format(n=n, k=k): k for n in range(2) for k in range(4)})
+        values.update({unica.MATRIX_GAIN.format(n=n, k=k): 0.00099 for n in range(2)
+                       for k in range(2)})
+        values[unica.MATRIX_GAIN.format(n=0, k=0)] = 1.0
+        values[unica.MATRIX_GAIN.format(n=1, k=0)] = 0.5
+        values[unica.MATRIX_GAIN.format(n=1, k=1)] = 1.0
+        values[unica.MATRIX_MUTE.format(n=1, k=1)] = True  # (a muted crosspoint)
+        reading = unica.parse_controls(values, 2)
+        self.assertEqual([o["sources"] for o in reading["outputs"]], [[1], [1]])
+        self.assertEqual(unica.routed_inputs(reading), {1})
+        meters = unica.parse_meters({"source_selection": [{"selected_backup": 3}] * 2})
+        self.assertEqual([s["index"] for s in unica.input_sources(dict(reading, meters=meters))],
+                         [1])
+        self.assertIsNone(unica.parse_controls({}, 2)["outputs"][0]["sources"])
 
     def test_write_payload(self):
         (gain,) = unica.write_payload("Output 2 Gain", "-6 dB")

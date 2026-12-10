@@ -87,6 +87,8 @@ class PowersoftPage(LAcousticsPage):
             outputs.append(o)
         super().refresh(dict(reading, outputs=outputs))
         self.reading = reading
+        for o in reading.get("outputs") or []:  # (the inputs the matrix sends to each)
+            self.set_fed(o["index"], o.get("sources"), reading.get("input_names") or [])
         if self.input_names is not None:  # (the source each input is on: P1, P2..)
             self.input_names.set_sources(unica.input_sources(reading))
         self._scales(states)

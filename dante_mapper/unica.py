@@ -262,6 +262,13 @@ SOURCES = {-1: None}  # (Source Routing's values: 0 Analog 1, 1 AES3 1, 2 Dante 
 for _i in range(8):
     SOURCES.update({4 * _i: "Analog %d" % (_i + 1), 4 * _i + 1: "AES3 %d" % (_i + 1),
                     4 * _i + 2: "Dante %d" % (_i + 1), 4 * _i + 3: "Dante %d" % (_i + 9)})
+# The input matrix: each output's mix of the inputs (Channel-{n}: output n; Gain-{k} and
+# Mute-{k}: input k's crosspoint), and each input's mute in it.
+MATRIX = "/Device/Audio/Presets/Live/InputMatrix/"
+MATRIX_GAIN = MATRIX + "Channels/Channel-{n}/Gain-{k}/Value"
+MATRIX_MUTE = MATRIX + "Channels/Channel-{n}/Mute-{k}/Value"
+MATRIX_IN_MUTE = MATRIX + "InMute-{k}/Value"
+MATRIX_OFF = 0.0011  # (a crosspoint gain at or under this is off: its minimum is 0.00099)
 GPI_STANDBY = "/Device/Audio/Presets/Live/Generals/Gpi/Standby/Value"
 TYPES = {10: "stringValue", 20: "floatValue", 30: "intValue", 40: "boolValue",
          60: "uintValue"}  # (a read reply's data type: its value's field)
@@ -299,12 +306,16 @@ def control_keys(outputs):
     return [key.format(n=n) for n in range(outputs) for key in CONTROL_KEYS.values()] + \
         [key.format(n=n, k=k) for n in range(outputs) for k in range(4)
          for key in (SRC, PRIORITY)] + \
-        [BACKUP_ON.format(n=n) for n in range(outputs)] + [STANDBY_ID, GPI_STANDBY]
+        [BACKUP_ON.format(n=n) for n in range(outputs)] + \
+        [key.format(n=n, k=k) for n in range(outputs) for k in range(outputs)
+         for key in (MATRIX_GAIN, MATRIX_MUTE)] + \
+        [MATRIX_IN_MUTE.format(k=k) for k in range(outputs)] + [STANDBY_ID, GPI_STANDBY]
 
 
 def parse_controls(values, outputs):
     """The Controls page's values from read_values: {"outputs": [{"index" (from 1), "name",
-    "gain" (the channel gain, dB), "speaker_gain" (dB), "mute", "invert", "delay" (ms)}],
+    "gain" (the channel gain, dB), "speaker_gain" (dB), "mute", "invert", "delay" (ms),
+    "sources" (the inputs the matrix sends to it, from 1; None: the matrix not read)}],
     "inputs": [{"index", "sources" (the names of its four sources, None: none), "priority"
     (the sources' places, first priority first), "backup" (the backup strategy on)}],
     "standby", "standby_gpi"}."""
@@ -319,7 +330,8 @@ def parse_controls(values, outputs):
                     "mute": None if get("Mute") is None else bool(get("Mute")),
                     "invert": None if get("Polarity") is None else bool(get("Polarity")),
                     "delay": None if not isinstance(delay, (int, float)) else
-                    round(delay * 1000.0)})
+                    round(delay * 1000.0),
+                    "sources": _matrix_sources(values, n, outputs)})
     inputs = []
     for n in range(outputs):  # (an input for each output: the matrix's inputs)
         sources = [values.get(SRC.format(n=n, k=k)) for k in range(4)]
@@ -337,14 +349,37 @@ def parse_controls(values, outputs):
             else None}
 
 
+def _matrix_sources(values, n, inputs):
+    """The inputs (from 1) the matrix sends to output n (from 0): a crosspoint not muted, its
+    gain over the minimum, the input not muted. None when the matrix was not read."""
+    gains = [values.get(MATRIX_GAIN.format(n=n, k=k)) for k in range(inputs)]
+    if all(g is None for g in gains):
+        return None
+    return [k + 1 for k, g in enumerate(gains)
+            if isinstance(g, (int, float)) and g > MATRIX_OFF
+            and not values.get(MATRIX_MUTE.format(n=n, k=k))
+            and not values.get(MATRIX_IN_MUTE.format(k=k))]
+
+
+def routed_inputs(reading):
+    """The inputs (from 1) the matrix sends to an output, or None when it was not read."""
+    lists = [o.get("sources") for o in reading.get("outputs") or []]
+    if not lists or any(s is None for s in lists):
+        return None
+    return {k for s in lists for k in s}
+
+
 def input_sources(reading):
     """Each input's source in use: [{"index", "source" (its name), "rank" (1: the first
     priority; None: not in the priority order), "backup" (on a lower priority than the first
     with a source)}], from the source lists (read_controls "inputs") and the meters'
-    "selected"."""
+    "selected". Only the inputs the matrix sends to an output (routed_inputs), when read."""
     selected = (reading.get("meters") or {}).get("selected") or []
+    routed = routed_inputs(reading)
     out = []
     for i in reading.get("inputs") or []:
+        if routed is not None and i["index"] not in routed:
+            continue
         n = i["index"] - 1
         slot = selected[n] if n < len(selected) else None
         if slot is None:
