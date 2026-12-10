@@ -60,6 +60,8 @@ OTHER_ROW = 8  # amplifiers in a row of the group the naming convention does not
 COLUMN_MAX = 6  # amplifiers in a column before a zone's group takes a second column
 SEVERITY = {"error": 3, "warning": 2, "info": 1}
 NOTE_SECONDS = 8  # the "Click a device" note, after the page is first shown
+NOTE_STYLE = ("QLabel#floatNote { color: %(muted)s; background: %(panel)s;"
+              " border: 1px solid %(border)s; border-radius: 6px; padding: 2px 8px; }")
 STATUS_MAX = 90  # characters of a table cell before it is cut short (the rest in its tooltip)
 SETTLE_MS = 300  # a tile resized by a reading: the page fitted again this long after
 WIDEST = 3.0  # an amplifier tile widened to fill the page: up to this many times TILE_W
@@ -1655,9 +1657,12 @@ class MonitoringPage(QWidget):
             self.zoom_buttons[icon] = button
         body.installEventFilter(self)
         self.stack.currentChanged.connect(self._place_buttons)
-        self.note = QLabel("Click a device to open its Controls page in Config")
-        self.note.setStyleSheet("color: %s;" % _colors()["muted"].name())
-        box.addWidget(self.note)
+        # The note floats over the bottom of the page (not in the layout): the tiles keep their
+        # size when it is hidden.
+        self.note = QLabel("Click a device to open its Controls page in Config", body)
+        self.note.setObjectName("floatNote")
+        self.note.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+        self.note.setStyleSheet(NOTE_STYLE % {k: v.name() for k, v in _colors().items()})
         # (Hidden a few seconds after the page is first shown: the room goes to the tiles.)
         self.note_timer = QTimer(self)
         self.note_timer.setSingleShot(True)
@@ -1807,6 +1812,7 @@ class MonitoringPage(QWidget):
         else:
             self.stack.setCurrentIndex(4 + TABS.index(name) - 2)
         self.note.setText(NOTES.get(name, NOTES["Amplifiers"]))
+        self._place_buttons()
         self._start()
 
     def eventFilter(self, watched, event):
@@ -1871,6 +1877,10 @@ class MonitoringPage(QWidget):
         self.buttons.adjustSize()
         self.buttons.move(self.body.width() - self.buttons.width() - EDGE, EDGE)
         self.buttons.raise_()
+        self.note.adjustSize()
+        self.note.move((self.body.width() - self.note.width()) // 2,
+                       self.body.height() - self.note.height() - EDGE)
+        self.note.raise_()
 
     def zoom(self, factor):
         """Zoom In / Zoom Out on the tab's tiles."""

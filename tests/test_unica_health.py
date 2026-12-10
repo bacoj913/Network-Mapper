@@ -384,3 +384,24 @@ class OnButtonTest(unittest.TestCase):
         page.show_value("Output 1 Mute", "On")
         self.assertFalse(button.isChecked())
         page.deleteLater()
+
+    def test_matrix_kept_while_read(self):
+        """Another amplifier chosen: its matrix grid is on the page at once (the last one read
+        from it, else an empty grid of its size), not hidden until the values come."""
+        from dante_mapper.gui import powersoftview as P
+        outputs = [{"index": n, "name": ""} for n in (1, 2)]
+        page = P.PowersoftPage({"outputs": outputs, "meters": {}, "ip": "192.0.2.61"},
+                               editable=False)
+        self.assertFalse(page.matrix.isHidden())
+        self.assertTrue(page.matrix.matrix.get("unread"))
+        self.assertEqual(page.matrix_note.text(), "Reading…")
+        read = {"gains": [[0.0, None], [None, -3.0]], "mutes": [[False] * 2] * 2,
+                "input_mutes": [False] * 2}
+        page.refresh({"outputs": outputs, "meters": {}, "ip": "192.0.2.61", "matrix": read})
+        page.deleteLater()
+        again = P.PowersoftPage({"outputs": outputs, "meters": {}, "ip": "192.0.2.61"},
+                                editable=False)
+        self.assertEqual(again.matrix.matrix, read)
+        self.assertTrue(again.matrix_note.isHidden())
+        again.deleteLater()
+        P.MATRIX_CACHE.clear()

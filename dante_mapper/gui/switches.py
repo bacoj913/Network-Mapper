@@ -1178,8 +1178,8 @@ class SwitchesPage(QWidget):
                 ip != self._ps_ip(d):
             return
         amp = d.setdefault("unica", {})
-        amp["controls"] = {k: reading[k] for k in ("outputs", "standby", "standby_gpi")
-                           if k in reading}
+        amp["controls"] = {k: reading[k] for k in ("outputs", "standby", "standby_gpi",
+                                                   "matrix") if k in reading}
         if reading.get("health"):
             amp["health"] = reading["health"]
         if reading.get("standby") is not None:
@@ -2945,7 +2945,8 @@ def _powersoft_reading(amp):
     count = unica.model_outputs(amp.get("model")) or len(controls.get("outputs") or []) or 4
     outputs = (controls.get("outputs") or [{"index": n} for n in range(1, count + 1)])[:count]
     return {"meters": {"inputs": [None] * count, "outputs": [None] * count},
-            "outputs": outputs, "health": health,
+            "outputs": outputs, "health": health, "ip": amp.get("ip"),
+            "matrix": controls.get("matrix"),
             "standby": controls.get("standby", amp.get("standby")),
             "standby_gpi": controls.get("standby_gpi")}
 

@@ -1537,6 +1537,8 @@ class MainWindow(QMainWindow):
             "QFrame#zoomDivider { background: %(border)s; }" % c)
         self.view.buttons.setStyleSheet(zoom_style)
         self.monitoring_page.buttons.setStyleSheet(zoom_style)  # (the same on Monitoring)
+        from .monitoring import NOTE_STYLE
+        self.monitoring_page.note.setStyleSheet(NOTE_STYLE % c)
         for dock in (self.status_dock, self.details_dock):
             dock.titleBarWidget().setStyleSheet(
                 "color: %(muted)s; font-weight: 600; padding: 8px 10px 4px 10px;" % c)

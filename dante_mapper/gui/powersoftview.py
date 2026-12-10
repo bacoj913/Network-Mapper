@@ -43,6 +43,9 @@ def volts_text(volts):
         "%d" % round(volts)
 
 
+MATRIX_CACHE = {}  # {amplifier IP: its matrix last read}, kept while the app runs
+
+
 class MatrixGrid(QWidget):
     """The input matrix: a row for each output, a column for each input; a crosspoint on
     shows its gain (dB), off a dot, muted "M". Click: on (0 dB) / muted / on again;
@@ -56,6 +59,13 @@ class MatrixGrid(QWidget):
         self.matrix = None
         self.outs, self.ins = [], []  # (names, output 1 / input 1 first)
         self.setMouseTracking(True)
+
+    @staticmethod
+    def unread(size):
+        """A matrix not read yet, `size` outputs and inputs: drawn as an empty grid, so the
+        page keeps its layout until the values come."""
+        return {"gains": [[None] * size for _ in range(size)],
+                "mutes": [[False] * size for _ in range(size)], "unread": True}
 
     def set_matrix(self, matrix, out_names, in_names):
         if (matrix, out_names, in_names) != (self.matrix, self.outs, self.ins):
@@ -85,6 +95,8 @@ class MatrixGrid(QWidget):
 
     def _text(self, n, k):
         m = self.matrix
+        if m.get("unread"):
+            return "Reading…"
         gain, muted = m["gains"][n][k], m["mutes"][n][k]
         if gain is None:
             return "Off"
@@ -108,7 +120,8 @@ class MatrixGrid(QWidget):
 
     def mousePressEvent(self, event):
         cell = self._cell(event.position().toPoint())
-        if cell is None or not self.isEnabled() or event.button() != Qt.LeftButton:
+        if cell is None or not self.isEnabled() or event.button() != Qt.LeftButton or \
+                self.matrix.get("unread"):
             return
         n, k = cell
         label = "Matrix Out %d In %d " % (n + 1, k + 1)
@@ -121,7 +134,7 @@ class MatrixGrid(QWidget):
 
     def mouseDoubleClickEvent(self, event):
         cell = self._cell(event.position().toPoint())
-        if cell is None or not self.isEnabled():
+        if cell is None or not self.isEnabled() or self.matrix.get("unread"):
             return
         n, k = cell
         now = self.matrix["gains"][n][k]
@@ -159,6 +172,8 @@ class MatrixGrid(QWidget):
             for k in range(cols):
                 cell = QRectF(self.LABEL_W + k * w, y, w, h)
                 gain, muted = self.matrix["gains"][n][k], self.matrix["mutes"][n][k]
+                if self.matrix.get("unread"):
+                    continue  # (not read yet: an empty cell)
                 if gain is None:
                     p.setPen(c["faint"])
                     p.drawText(cell, Qt.AlignCenter, "·")
@@ -245,11 +260,21 @@ class PowersoftPage(LAcousticsPage):
             outputs.append(o)
         super().refresh(dict(reading, outputs=outputs))
         self.reading = reading
+        # The matrix stays on the page while it is read (another amplifier chosen): the last
+        # one read from this amplifier, else an empty grid of its size, "Reading…" under it.
         matrix = reading.get("matrix")
-        self.matrix.set_matrix(matrix, [o.get("name") or "" for o in
-                                        reading.get("outputs") or []],
+        key = reading.get("ip") or reading.get("serial")
+        if matrix and key:
+            MATRIX_CACHE[key] = matrix
+        elif key in MATRIX_CACHE:
+            matrix = MATRIX_CACHE[key]
+        count = len(reading.get("outputs") or [])
+        shown = matrix or (MatrixGrid.unread(count) if count else None)
+        self.matrix.set_matrix(shown, [o.get("name") or "" for o in
+                                       reading.get("outputs") or []],
                                reading.get("input_names") or [])
-        self.matrix.setVisible(bool(matrix))
+        self.matrix.setVisible(bool(shown))
+        self.matrix_note.setText("Reading…" if shown and not matrix else "Not read")
         self.matrix_note.setVisible(not matrix)
         if self.input_names is not None:  # (the source each input is on: P1, P2..)
             self.input_names.set_sources(unica.input_sources(reading))

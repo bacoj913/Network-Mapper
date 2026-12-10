@@ -90,6 +90,12 @@ class PageTest(unittest.TestCase):
         self.page.deleteLater()
         QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
 
+    def test_note_floats(self):
+        """The bottom note floats over the page: hiding it does not resize the tiles."""
+        body = self.page.body
+        self.assertIs(self.page.note.parent(), body)
+        self.assertEqual(body.layout().indexOf(self.page.note), -1)
+
     def test_amplifiers(self):
         self.assertEqual(len(self.page.amps.tiles), 7)
         tile = self.page.amps.tiles["id-A.L1.1-2"]
