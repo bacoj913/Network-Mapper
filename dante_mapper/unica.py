@@ -615,7 +615,9 @@ class Live:
             self.reading = dict(self.reading, **parts)
             reading = self.reading
         now = time.monotonic()
-        if "outputs" in parts or now - self.last >= self.every:
+        # (0.8: an amplifier that sends every `every` seconds, a little early at times, is not
+        # cut to half its rate)
+        if "outputs" in parts or now - self.last >= 0.8 * self.every:
             self.last = now
             if not self.stop_event.is_set():
                 self.callback(reading)
