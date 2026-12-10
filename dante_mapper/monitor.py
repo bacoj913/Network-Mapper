@@ -60,7 +60,9 @@ PRESENCE_INTERVAL = 0.3  # seconds between pings to audio devices, switches and 
 PING_WAIT = 0.25  # seconds to wait for the replies (a few milliseconds on a local network)
 OTHER_EVERY = 10  # all other devices are pinged every this many rounds (every 3 s)
 TICK = 0.2  # seconds between evaluations of silence (offline devices, lost clocks)
-MISSES = 3  # consecutive pings missed by a device that was answering: offline
+MISSES = 3  # consecutive pings missed by a device that was answering: offline, when also
+PING_SILENCE = 4.0  # ... no reply for this many seconds (an amplifier busy serving its meters
+#                     drops some pings), and no Dante heartbeat from it in HEARTBEAT_MIN
 AUDIO_KINDS = ("dante", "amplifier", "avb", "network")  # (with "network": routers, APs, …)
 DANTE_NOTICES = ("224.0.0.231", 8702)  # where Dante devices announce their changes
 
@@ -393,15 +395,18 @@ class Tracker:
         changed, self.changed = self.changed, set()
         return changed
 
-    def presence(self, pinged, answered):
-        """A round of pings: `pinged` are the addresses pinged, `answered` those that replied."""
+    def presence(self, pinged, answered, now=None):
+        """A round of pings at `now` (time.monotonic): `pinged` are the addresses pinged,
+        `answered` those that replied. Offline: MISSES in a row and no reply for PING_SILENCE
+        seconds, unless its Dante heartbeat is still heard."""
+        now = time.monotonic() if now is None else now
         for ip in pinged:
             watch = self.watched.get(ip)
             if watch is None:
                 continue
-            seen = self.answers.setdefault(ip, {"ever": False, "misses": 0})
+            seen = self.answers.setdefault(ip, {"ever": False, "misses": 0, "at": now})
             if ip in answered:
-                seen["ever"], seen["misses"] = True, 0
+                seen["ever"], seen["misses"], seen["at"] = True, 0, now
                 if ip in self.offline:
                     self.offline.discard(ip)
                     self._add("ok", watch["name"], "Back online (answering at %s)" % ip,
@@ -410,7 +415,11 @@ class Tracker:
             if not seen["ever"]:
                 continue  # never answered: it may not answer ping at all
             seen["misses"] += 1
-            if seen["misses"] >= MISSES and ip not in self.offline:
+            heard = self.heard.get(ip)
+            if heard and heard[1] and now - heard[0] < HEARTBEAT_MIN:
+                continue  # (its heartbeat is heard: on the network, only not answering ping)
+            if seen["misses"] >= MISSES and now - seen.get("at", now) >= PING_SILENCE and \
+                    ip not in self.offline:
                 self.offline.add(ip)
                 if watch["sleeps"]:
                     self._add("warning", watch["name"], "Not responding at %s (asleep or "
@@ -591,7 +600,7 @@ class Monitor:
                     # card): asked its name over Dante control instead, from its own card.
                     answered |= self._dante_answers(dante - answered)
                     with self.lock:
-                        self.tracker.presence(targets, answered)
+                        self.tracker.presence(targets, answered, time.monotonic())
                 except Exception as err:  # (one bad round must not stop the presence check)
                     if not self.running:
                         break

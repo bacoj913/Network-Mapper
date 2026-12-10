@@ -132,26 +132,39 @@ class PresenceTest(unittest.TestCase):
         """A switch that answered, then misses three in a row: offline (once); answering:
         back."""
         ip = self.ip_of("SW-FOH")
-        self.t.presence([ip], {ip})
-        for _ in range(2):
-            self.t.presence([ip], set())
+        self.t.presence([ip], {ip}, 0.0)
+        for n in range(2):
+            self.t.presence([ip], set(), 0.3 * (n + 1))
         self.assertEqual(self.t.events, [])  # two misses: not yet
-        for _ in range(3):
-            self.t.presence([ip], set())
+        for n in range(3, 13):  # (missed for 3.6 s: not yet; then 4 s)
+            self.t.presence([ip], set(), 0.3 * n)
+        self.assertEqual(self.t.events, [])
+        for n in range(14, 17):
+            self.t.presence([ip], set(), 0.3 * n)
         offline = [e for e in self.t.events if e.get("state") == "offline"]
         self.assertEqual(len(offline), 1)
         self.assertEqual((offline[0]["severity"], offline[0]["switch"]), ("error", ip and
                          next(s["id"] for s in self.model["switches"] if s["ip"] == ip)))
-        self.t.presence([ip], {ip})
+        self.t.presence([ip], {ip}, 6.0)
         self.assertEqual(self.t.events[-1]["state"], "online")
+
+    def test_heard_by_heartbeat_is_not_offline(self):
+        """A Dante device that stops answering ping but whose heartbeat is still heard (an
+        amplifier busy with its meters) is not called offline."""
+        ip = self.ip_of("AMP-SUB")
+        self.t.presence([ip], {ip}, 0.0)
+        for n in range(1, 30):
+            self.t.heartbeat(ip, 0.3 * n)
+            self.t.presence([ip], set(), 0.3 * n)
+        self.assertEqual([e for e in self.t.events if e.get("state") == "offline"], [])
 
     def test_moved_to_another_address_is_back(self):
         """Offline at its old address, then on a new map at another one (a router moved to
         another network): back online, at its new address."""
         ip = self.ip_of("venue-gateway.venue.lan")
-        self.t.presence([ip], {ip})
-        for _ in range(3):
-            self.t.presence([ip], set())
+        self.t.presence([ip], {ip}, 0.0)
+        for n in range(1, 4):
+            self.t.presence([ip], set(), 2.0 * n)
         router = next(d for d in self.model["devices"] if d["name"] == "venue-gateway.venue.lan")
         router["ips"] = ["10.20.0.1"]
         self.t.know(self.model)
@@ -172,9 +185,9 @@ class PresenceTest(unittest.TestCase):
         ip = self.ip_of("AMP-SUB")
         for second in range(4):
             self.t.heartbeat(ip, second)
-        self.t.presence([ip], {ip})
-        for _ in range(3):
-            self.t.presence([ip], set())
+        self.t.presence([ip], {ip}, 4.0)
+        for n in range(1, 4):
+            self.t.presence([ip], set(), 4.0 + 2.0 * n)
         self.t.tick(20)
         self.assertEqual(len([e for e in self.t.events if e.get("state") == "offline"]), 1)
 
