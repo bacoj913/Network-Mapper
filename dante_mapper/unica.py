@@ -21,6 +21,7 @@ a socket.io WebSocket at wss://AMP:4843/socket.io (logged in as the API is), whe
 
 from . import units
 import base64
+import functools
 import http.client
 import json
 import re
@@ -135,7 +136,8 @@ def discover(duration=2.0, interface_ip=None, broadcast=None, card=None):
     return found
 
 
-def _context():
+@functools.lru_cache(maxsize=None)  # (one for every connection: making one loads the
+def _context():  # system's certificates, unused here, 20 ms each time)
     """TLS for the amplifiers: their certificates are self-signed, and their firmware may offer
     only older TLS versions and ciphers, which Python's defaults refuse."""
     context = ssl.create_default_context()

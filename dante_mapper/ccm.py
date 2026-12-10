@@ -59,6 +59,7 @@ class CcmError(Exception):
         self.status = status
 
 
+@functools.lru_cache(maxsize=None)  # (made once: making one takes 20 ms)
 def _tls():
     """For a station's HTTPS: it presents its own certificate, signed by no authority this
     computer knows, so the certificate cannot be checked (as in a browser, which asks)."""
