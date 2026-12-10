@@ -56,9 +56,20 @@ def amp_outputs(d):
 
 
 def dante_inputs(d):
-    """The inputs' names from the amplifier's Dante receive channels: {n: name}."""
-    return {ch["number"]: str(ch.get("name") or "") for ch in d.get("rx_channels") or []
-            if isinstance(ch.get("number"), int) and ch.get("name")}
+    """The inputs' names from the amplifier's Dante receive channels: {n: name}. A subscribed
+    channel shows its source as Dante Controller does ("01@DANTE-TX"); else its own name."""
+    out = {}
+    for ch in d.get("rx_channels") or []:
+        if not isinstance(ch.get("number"), int):
+            continue
+        device = ch.get("tx_device")
+        if device == ".":  # (a channel of the amplifier itself)
+            device = d.get("original_name") or d.get("name")
+        name = "%s@%s" % (ch["tx_channel"], device) if ch.get("tx_channel") and device \
+            else ch.get("name")
+        if name:
+            out[ch["number"]] = str(name)
+    return out
 
 
 def names(d, settings=None):

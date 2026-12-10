@@ -17,9 +17,10 @@ Read-only, like the rest of the app: it shows what each device reported."""
 from .. import units
 import re
 
-from PySide6.QtCore import (QEvent, QObject, QPoint, QRectF, QSize, QSortFilterProxyModel, Qt,
-                            QTimer, Signal)
-from PySide6.QtGui import (QColor, QFont, QFontMetrics, QPainter, QPainterPath, QPen,
+from PySide6.QtCore import (QEvent, QObject, QPoint, QPointF, QRectF, QSize,
+                            QSortFilterProxyModel, Qt, QTimer, Signal)
+from PySide6.QtGui import (QBrush, QColor, QFont, QFontMetrics, QLinearGradient, QPainter,
+                           QPainterPath, QPen,
                            QStandardItem, QStandardItemModel)
 from PySide6.QtWidgets import (QAbstractItemView, QAbstractScrollArea, QCheckBox, QComboBox,
                                QCompleter, QFrame, QHBoxLayout, QLabel, QMessageBox,
@@ -3415,18 +3416,37 @@ class TapeChip(QWidget):
             p.setPen(c["faint"])
             p.drawText(rect, Qt.AlignCenter, self.text)
             return
+        # As a Monitoring tile's title bar (split tape): the first color, then the later ones
+        # on the same diagonal; the text in the ink that reads on the color under it.
+        from .monitoring import HEAD, SPLIT, SPLIT_END, TILE_W, _ink, _outside, _split_side
         path = QPainterPath()
         path.addRoundedRect(rect, 6, 6)
-        p.save()
-        p.setClipPath(path)
-        width = rect.width() / len(self.colors)
-        for n, color in enumerate(self.colors):  # (the colors side by side, in order)
-            p.fillRect(QRectF(rect.x() + n * width, rect.y(), width + 1, rect.height()),
-                       QColor(color))
-        p.restore()
-        first = QColor(self.colors[0])
-        p.setPen(QColor("#ffffff") if first.lightness() < 140 else QColor("#111111"))
-        p.drawText(rect.adjusted(10, 0, -10, 0), Qt.AlignVCenter | Qt.AlignLeft, self.text)
+        tape = [QColor(x) for x in self.colors]
+        start = rect.topLeft()
+        end = start + QPointF(rect.width(), rect.width() * (HEAD + 30) / TILE_W)
+        grad = QLinearGradient(start, end)
+        grad.setColorAt(0, tape[0])
+        step = (SPLIT_END - SPLIT) / max(1, len(tape) - 1)
+        ats = [SPLIT + i * step for i in range(len(tape) - 1)]
+        parts = []
+        for i, (at, color) in enumerate(zip(ats, tape[1:])):
+            grad.setColorAt(at, tape[i])
+            grad.setColorAt(at + 0.0001, color)
+            part = _split_side(start, end, at)
+            if i + 1 < len(ats):
+                part = part.subtracted(_split_side(start, end, ats[i + 1]))
+            parts.append((part, _ink(color)))
+        grad.setColorAt(1, tape[-1])
+        p.fillPath(path, QBrush(grad))
+        later = QPainterPath()
+        for part, _ in parts:
+            later = later.united(part)
+        for clip, pen in parts + [(_outside(later, rect), _ink(tape[0]))]:
+            p.save()
+            p.setClipPath(clip)
+            p.setPen(pen)
+            p.drawText(rect.adjusted(10, 0, -10, 0), Qt.AlignVCenter | Qt.AlignLeft, self.text)
+            p.restore()
 
 
 class _ShrinkingComboBox(QComboBox):
