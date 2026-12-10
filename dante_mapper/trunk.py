@@ -584,8 +584,8 @@ def _ps(text):
 
 
 def linklocal_for(vlan, mac):
-    """A self-assigned address for a VLAN (Linux, when DHCP does not answer): the same each
-    time for this computer and VLAN, in 169.254.1.0 – 169.254.254.255."""
+    """A self-assigned address for a VLAN (macOS and Linux, when DHCP does not answer): the
+    same each time for this computer and VLAN, in 169.254.1.0 – 169.254.254.255."""
     seed = sum((i + 1) * int(b, 16) for i, b in enumerate((mac or "0").split(":"))) + vlan * 7
     return "169.254.%d.%d" % (1 + seed % 254, (seed // 254) % 256)
 
@@ -644,6 +644,21 @@ def plan(rows, interfaces, platform=None, links=None, state_dir=None):
             if kind in DHCP_KINDS and existing:
                 notes.append("%s: DHCP is left to %s's own setting" % (label, iface))
                 if kind == "dhcp":
+                    # No address from its own setting in 15 s: a self-assigned one, removed
+                    # again at the end.
+                    ll = linklocal_for(vlan, mac)
+                    up.append(Step("Self-assigned address on %s if DHCP does not answer" % iface,
+                                   _FALLBACK % {"if": _q(iface), "ll": ll, "check": (
+                                       _LINUX_HAS % _q(iface) if linux else
+                                       "ipconfig getifaddr %s 2>/dev/null" % _q(iface)),
+                                       "add": ("ip addr add %s/16 dev %s" % (ll, _q(iface))
+                                               if linux else "ifconfig %s inet %s netmask "
+                                               "255.255.0.0 alias" % (_q(iface), ll))},
+                                   optional=True))
+                    down.append(Step("Remove %s from %s" % (ll, iface), (
+                        "ip addr del %s/16 dev %s" % (ll, _q(iface)) if linux else
+                        "ifconfig %s -alias %s" % (_q(iface), ll)) + " 2>/dev/null; true",
+                        optional=True))
                     continue
                 kind = "manual"
             prefix = prefix_of(r["mask"]) if kind in MANUAL_KINDS else 0
@@ -673,7 +688,10 @@ def plan(rows, interfaces, platform=None, links=None, state_dir=None):
                         "if": _q(iface), "pid": _q(pid)}, optional=True))
             else:
                 if kind == "dhcp" and first:
-                    up.append(Step("DHCP on %s" % iface, "ipconfig set %s DHCP" % _q(iface)))
+                    # A VLAN card made with ifconfig is not a service in Network Settings:
+                    # macOS gives it no self-assigned address when DHCP does not answer.
+                    up.append(Step("DHCP on %s" % iface, _MAC_DHCP % {
+                        "if": _q(iface), "ll": linklocal_for(vlan, mac)}))
                 elif kind == "dhcp_manual" and first:
                     up.append(Step("DHCP with manual address %s on %s" % (r["ip"], iface),
                                    "ipconfig set %s INFORM %s" % (_q(iface), _q(r["ip"]))))
@@ -706,6 +724,19 @@ _LINUX_DHCP = (
     "elif command -v udhcpc >/dev/null 2>&1; then udhcpc -i %(if)s -n -q -t 4 -p %(pid)s; "
     "else echo 'No DHCP client installed (dhclient, dhcpcd or udhcpc)'; false; fi "
     "|| { echo 'No DHCP answer: self-assigned %(ll)s'; ip addr add %(ll)s/16 dev %(if)s; }")
+_MAC_DHCP = (  # DHCP, then up to 15 s for an answer, else a self-assigned address
+    "ipconfig set %(if)s DHCP; n=0; while [ $n -lt 15 ]; do "
+    "a=$(ipconfig getifaddr %(if)s 2>/dev/null); [ -n \"$a\" ] && break; "
+    "sleep 1; n=$((n+1)); done; "
+    "if [ -n \"$a\" ]; then echo \"DHCP address $a\"; else "
+    "echo 'No DHCP answer: self-assigned %(ll)s'; "
+    "ifconfig %(if)s inet %(ll)s netmask 255.255.0.0 alias; fi")
+_FALLBACK = (  # an interface set up already, on DHCP: its address, else a self-assigned one
+    "n=0; while [ $n -lt 15 ]; do a=$(%(check)s); [ -n \"$a\" ] && break; "
+    "sleep 1; n=$((n+1)); done; "
+    "if [ -n \"$a\" ]; then echo \"Address $a\"; else "
+    "echo 'No DHCP answer: self-assigned %(ll)s'; %(add)s; fi")
+_LINUX_HAS = "ip -4 -o addr show dev %s 2>/dev/null | awk '{print $4}' | head -n 1"
 _LINUX_DHCP_STOP = (
     "if [ -f %(pid)s ]; then kill $(cat %(pid)s) 2>/dev/null; rm -f %(pid)s; fi; "
     "command -v dhcpcd >/dev/null 2>&1 && dhcpcd -k %(if)s >/dev/null 2>&1; true")

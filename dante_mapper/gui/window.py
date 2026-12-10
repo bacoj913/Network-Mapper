@@ -5494,6 +5494,7 @@ class MainWindow(QMainWindow):
             else:
                 self.statusBar().showMessage("Trunk Mode applied", 5000)
             if not self.offline_mode and not self.scanning:
+                self._refresh_interfaces()  # (the new VLAN cards in the card list now)
                 self.rescan()  # (the devices on the new VLANs)
             return
         errors = [t for s, t in entries if s == "error"]

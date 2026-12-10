@@ -38,7 +38,8 @@ from .widgets import finish_editing, number_box
 from .. import company, engine, logins as logins_module, netif, topology, usm
 
 PAGES = ("General", "Appearance", "Workspace", "Map", "PA View", "Scan", "Switches",
-         "Device Logins", "Errors & Log", "Beta")
+         "Device Logins", "Errors & Log", "Beta", "Trunk Mode")
+BETA_PAGES = {"Trunk Mode": "trunk"}  # (listed only while Beta and that checkbox are on)
 
 # Every setting that is not a scan option, with its default.
 PREFS = {
@@ -152,7 +153,7 @@ class SettingsDialog(QDialog):
                     "Workspace": self._workspace, "Map": self._map, "PA View": self._pa_mode,
                     "Scan": self._scan, "Switches": self._switches,
                     "Device Logins": self._logins, "Errors & Log": self._errors,
-                    "Beta": self._beta}
+                    "Beta": self._beta, "Trunk Mode": self._trunk_page}
         for name in PAGES:
             build = builders[name]
             widget = QWidget()
@@ -889,7 +890,8 @@ class SettingsDialog(QDialog):
     # --- Trunk Mode ----------------------------------------------------------------------------
 
     def _trunk_section(self, form):
-        """Beta → Trunk Mode: the physical interfaces on trunk ports, and the address list."""
+        """Beta → Trunk Mode: its checkbox; the interfaces and addresses are on their own page
+        (_trunk_page)."""
         from . import trunkwindow
         main = self._main()
         self.trunk_controller = getattr(main, "trunk", None) if main is not None else None
@@ -900,6 +902,11 @@ class SettingsDialog(QDialog):
         self.trunk.setChecked(bool(self.prefs.get("trunk")))
         self.trunk.toggled.connect(self._beta_toggled)
         form.addRow("", self.trunk)
+        form.addRow("", _note("Interfaces and addresses: the Trunk Mode page."))
+
+    def _trunk_page(self, form):
+        """The Trunk Mode page (listed while Beta → Use trunk mode is on): the physical
+        interfaces on trunk ports, and the address list."""
         self.trunk_table = QTableWidget(0, 3)
         self.trunk_table.setHorizontalHeaderLabels(["Physical Interface", "Network",
                                                     "Addresses"])
@@ -1028,8 +1035,14 @@ class SettingsDialog(QDialog):
                     self.beta_ps_channel, self.beta_preamp, self.cable,
                     self.beta_bridge, self.comms, self.trunk):
             box.setEnabled(on)
-        for box in (self.trunk_table, self.trunk_add, self.trunk_remove, self.trunk_edit):
-            box.setEnabled(on and self.trunk.isChecked())
+        for name, key in BETA_PAGES.items():  # (a Beta feature's own page)
+            hidden = not (on and getattr(self, key).isChecked())
+            row = PAGES.index(name)
+            if row >= self.list.count():
+                continue  # (the list is still being filled)
+            self.list.item(row).setHidden(hidden)
+            if hidden and self.list.currentRow() == row:
+                self.list.setCurrentRow(PAGES.index("Beta"))
         for box in (self.rrcs, self.greengo_port, self.join_stations):
             box.setEnabled(on and self.comms.isChecked())
         self.confirm_changes.setEnabled(on and (self.beta_routing.isChecked() or

@@ -13,12 +13,13 @@ Window. So the columns do not move with every update.
 """
 
 from PySide6.QtCore import QEvent, QObject, QTimer, Qt
-from PySide6.QtGui import QFontMetrics, QGuiApplication
+from PySide6.QtGui import QFont, QFontMetrics, QGuiApplication
 from PySide6.QtWidgets import QHeaderView, QMenu, QToolTip
 
 MIN_COLUMN = 60  # px: a fitted column is never narrowed below this (or its contents' width)
 FIRST_COLUMN = 160  # px: the same for the first column (usually the name)
 CELL_PADDING = 14  # px: the space a cell's text needs beyond its own width
+HEADER_PADDING = 24  # px: a heading's beyond its text (8 px each side, its border, a margin)
 ICON_SPACE = 22  # px: the space taken by a cell's icon
 
 
@@ -53,8 +54,9 @@ def fit_widths(natural, width, floors=None):
 def header_width(table, column):
     """The width the column's heading needs (its text, without room for the sort arrow)."""
     text = table.model().headerData(column, Qt.Horizontal)
-    header = table.horizontalHeader()
-    return QFontMetrics(header.font()).horizontalAdvance(str(text or "")) + CELL_PADDING + 6
+    font = QFont(table.horizontalHeader().font())
+    font.setWeight(QFont.DemiBold)  # (as the style sheet draws headings: font-weight 600)
+    return QFontMetrics(font).horizontalAdvance(str(text or "")) + HEADER_PADDING
 
 
 def cell_overflows(table, index):

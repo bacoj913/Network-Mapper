@@ -304,6 +304,9 @@ VIRTUAL = re.compile(r"^(bridge|utun|tun|tap|gif|stf|awdl|llw|anpi|ap\d|vmnet|vb
                      r"docker|br-|virbr|lo)", re.I)
 
 
+TRUNK_PREFIX = "NM-VLAN"  # (trunk.PREFIX: Trunk Mode's Windows VLAN cards, on a cable: wired)
+
+
 def card_label(card):
     """A card as the Network card menu lists it: "en16  ·  192.0.2.10", with "(Wi-Fi)" or
     "(virtual)" (#92: a bridge, VPN tunnel or virtual machine's card) after it."""
@@ -316,9 +319,10 @@ def _interfaces():
     names = wifi_names()
     for i in found:
         i.wifi = i.wifi or i.name in names
-        i.virtual = bool(VIRTUAL.match(i.name or "")) or "Thunderbolt Bridge" in (
-            _mac_ports or {}).get(i.name, "") or bool(
-            VIRTUAL_WINDOWS.search(getattr(i, "description", "") or ""))
+        i.virtual = not (i.name or "").startswith(TRUNK_PREFIX) and (
+            bool(VIRTUAL.match(i.name or "")) or "Thunderbolt Bridge" in (
+                _mac_ports or {}).get(i.name, "") or bool(
+                VIRTUAL_WINDOWS.search(getattr(i, "description", "") or "")))
     return found
 
 

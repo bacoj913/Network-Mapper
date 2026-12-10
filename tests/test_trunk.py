@@ -168,6 +168,9 @@ class Plans(unittest.TestCase):
         self.assertIn("ifconfig vlan0 inet 192.0.2.250 netmask 255.255.255.0 alias", cmds)
         self.assertTrue(any("vlan0" in n and "kept" in n for n in notes))
         self.assertNotIn("ipconfig set vlan0 DHCP", cmds)
+        # Its DHCP is its own, but with no answer in 15 s a self-assigned address is added.
+        ll = trunk.linklocal_for(1301, links["en7"].get("mac") if "en7" in links else None)
+        self.assertTrue(any("ipconfig getifaddr vlan0" in c and "alias" in c for c in cmds))
         # VLAN 20: created, MTU, a manual address, DNS through scutil.
         self.assertIn("ifconfig vlan20 create && ifconfig vlan20 vlan 20 vlandev en7", cmds)
         self.assertIn("ifconfig vlan20 mtu 1496", cmds)
@@ -178,6 +181,7 @@ class Plans(unittest.TestCase):
         # Removal: the alias on vlan0 (never vlan0 itself) and vlan20 destroyed.
         undo = " | ".join(s.cmd for s in down)
         self.assertIn("ifconfig vlan0 -alias 192.0.2.250", undo)
+        self.assertIn("ifconfig vlan0 -alias %s" % ll, undo)
         self.assertIn("ifconfig vlan20 destroy", undo)
         self.assertNotIn("vlan0 destroy", undo)
         self.assertFalse(any("route" in c for c in cmds))  # (never the default route)
@@ -187,8 +191,40 @@ class Plans(unittest.TestCase):
                 row(vlan=1301, configure="manual", ip="192.0.2.250", mask="255.255.255.0")]
         up, _down, _placed, _notes = trunk.plan(rows, IFACES, "darwin", {}, "/state")
         cmds = [s.cmd for s in up]
-        self.assertIn("ipconfig set vlan1301 DHCP", cmds)
+        dhcp = next(c for c in cmds if c.startswith("ipconfig set vlan1301 DHCP"))
+        ll = trunk.linklocal_for(1301, None)
+        self.assertIn("inet %s netmask 255.255.0.0 alias" % ll, dhcp)  # (no DHCP answer)
         self.assertIn("ifconfig vlan1301 inet 192.0.2.250 netmask 255.255.255.0 alias", cmds)
+
+    def test_mac_dhcp_falls_back_to_self_assigned(self):
+        """macOS: no DHCP answer in 15 s: a self-assigned address is added (macOS gives a VLAN
+        card made with ifconfig none of its own); an answer: nothing more is added."""
+        import shutil
+        import subprocess
+        import tempfile
+        if not shutil.which("sh"):
+            self.skipTest("no sh")
+        up, _d, _p, _n = trunk.plan([row(vlan=1301, configure="dhcp")], IFACES, "darwin",
+                                    {}, "/state")
+        dhcp = next(s.cmd for s in up if s.cmd.startswith("ipconfig set"))
+        for answer, expect in (("", "self-assigned"), ("192.0.2.77", "DHCP address")):
+            with tempfile.TemporaryDirectory() as folder:
+                log = os.path.join(folder, "calls")
+                for name, body in (("ipconfig", 'echo "ipconfig $*" >> %s; [ "$1" = getifaddr ]'
+                                    ' && [ -n "%s" ] && echo %s; true' % (log, answer, answer)),
+                                   ("ifconfig", 'echo "ifconfig $*" >> %s' % log),
+                                   ("sleep", "true")):
+                    path = os.path.join(folder, name)
+                    with open(path, "w") as f:
+                        f.write("#!/bin/sh\n%s\n" % body)
+                    os.chmod(path, 0o755)
+                env = dict(os.environ, PATH=folder + os.pathsep + os.environ["PATH"])
+                out = subprocess.run(["sh", "-c", dhcp], capture_output=True, text=True,
+                                     env=env, timeout=30).stdout
+                with open(log) as f:
+                    calls = f.read()
+            self.assertIn(expect, out)
+            self.assertEqual("alias" in calls, not answer)
 
     def test_linux(self):
         links = trunk.parse_ip_addr(LINUX_IP)
@@ -312,6 +348,25 @@ class Script(unittest.TestCase):
         self.assertIn("canceled", entries[-1][1])
 
 
+class Cards(unittest.TestCase):
+
+    def test_windows_vlan_card_is_wired(self):
+        """A Trunk Mode card on Windows (a Hyper-V virtual adapter) counts as wired: it is in
+        Every card except Wi-Fi, not marked (virtual)."""
+        from unittest import mock
+        from dante_mapper import netif
+        self.assertEqual(netif.TRUNK_PREFIX, trunk.PREFIX)
+        card = netif.Interface("NM-VLAN 1301", "192.0.2.250", "255.255.255.0")
+        card.description = "Hyper-V Virtual Ethernet Adapter #2"
+        other = netif.Interface("vEthernet (Default Switch)", "198.51.100.1",
+                                "255.255.255.0")
+        other.description = "Hyper-V Virtual Ethernet Adapter"
+        with mock.patch.object(netif, "_cards", return_value=[card, other]), \
+                mock.patch.object(netif, "wifi_names", return_value=set()):
+            found = {i.name: i.virtual for i in netif._interfaces()}
+        self.assertEqual(found, {"NM-VLAN 1301": False, "vEthernet (Default Switch)": True})
+
+
 class Status(unittest.TestCase):
 
     def test_status(self):
@@ -397,6 +452,20 @@ class Window(unittest.TestCase):
         self.assertLessEqual(total, window.table.viewport().width() + 1)
         window.close()
         window.deleteLater()
+
+    def test_settings_page_only_when_on(self):
+        """Settings lists the Trunk Mode page only while Beta and Use trunk mode are on."""
+        from dante_mapper.gui import settingsdialog as sd
+        dialog = sd.SettingsDialog({"beta": True, "trunk": False})
+        item = dialog.list.item(sd.PAGES.index("Trunk Mode"))
+        self.assertTrue(item.isHidden())
+        dialog.trunk.setChecked(True)
+        self.assertFalse(item.isHidden())
+        dialog.show_page("Trunk Mode")
+        dialog.beta.setChecked(False)  # (hidden again: back on the Beta page)
+        self.assertTrue(item.isHidden())
+        self.assertEqual(dialog.list.currentRow(), sd.PAGES.index("Beta"))
+        dialog.deleteLater()
 
 
 if __name__ == "__main__":

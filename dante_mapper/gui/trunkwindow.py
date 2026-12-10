@@ -24,11 +24,35 @@ from .. import company, trunk
 from . import tablefit, theme
 from .settingsdialog import _note
 
-(C_ON, C_VLAN, C_NAME, C_TYPE, C_IF, C_VIF, C_CONF, C_IP, C_MASK, C_ROUTER, C_STATUS, C_INFO,
+(C_ON, C_IP, C_VLAN, C_NAME, C_TYPE, C_IF, C_VIF, C_CONF, C_MASK, C_ROUTER, C_STATUS, C_INFO,
  C_REMOVE) = range(13)
-COLUMNS = ("On", "VLAN", "Name", "Type", "Physical Interface", "VLAN Interface",
-           "Configure IPv4", "IP Address", "Subnet Mask", "Router", "Status", "", "")
-COMBO_SPACE = 34  # px: a drop-down's arrow and frame, beyond its text
+COLUMNS = ("On", "IP Address", "VLAN", "Name", "Type", "Physical Interface", "VLAN Interface",
+           "Configure IPv4", "Subnet Mask", "Router", "Status", "", "")
+_COMBO_SPACE = []  # (measured once: combo_space)
+
+
+def combo_space():
+    """The width a drop-down (or a menu button) needs beyond its text: its frame, padding and
+    arrow, measured on a real one in this style, so it is right on macOS, Windows and Linux
+    alike (macOS's drop-downs are wider than the others')."""
+    if not _COMBO_SPACE:
+        sample = "M" * 10
+        widths = []
+        for editable in (False, True):
+            box = QComboBox()
+            box.setEditable(editable)
+            box.addItem(sample)
+            widths.append(box.sizeHint().width() - box.fontMetrics().horizontalAdvance(sample))
+            box.deleteLater()
+        button = QPushButton(sample)
+        button.setMenu(QMenu(button))
+        widths.append(button.sizeHint().width() -
+                      button.fontMetrics().horizontalAdvance(sample))
+        button.deleteLater()
+        _COMBO_SPACE.append(max(34, *widths) + 4)
+    return _COMBO_SPACE[0]
+
+
 SEVERITY_COLOR = {"error": "error", "warning": "warning", "ok": "text", "info": "muted"}
 
 
@@ -73,6 +97,17 @@ def vlan_text(vid, vlans):
 
 # --- Cell editors ----------------------------------------------------------------------------
 
+def fit_list(box):
+    """Make a drop-down's open list as wide as its longest entry (with its color swatch and
+    a scroll bar), however narrow the box is: the entries are never shortened."""
+    metrics = box.view().fontMetrics()
+    widest = max((metrics.horizontalAdvance(box.itemText(n)) for n in range(box.count())),
+                 default=0)
+    icon = box.iconSize().width() + 8 if any(
+        not box.itemIcon(n).isNull() for n in range(box.count())) else 0
+    box.view().setMinimumWidth(widest + icon + 48)  # (margins, check mark, scroll bar)
+
+
 class ComboDelegate(QStyledItemDelegate):
     """A drop-down in a cell, open all the time (a persistent editor). `choices(row)` gives
     [(text, value, icon or None)]; `editable`: text can be typed (the VLAN column)."""
@@ -85,8 +120,8 @@ class ComboDelegate(QStyledItemDelegate):
         size = super().sizeHint(option, index)
         texts = [t for t, _v, _i in self.choices(index.row())] or [index.data() or ""]
         widest = max(option.fontMetrics.horizontalAdvance(t) for t in texts)
-        return QSize(widest + COMBO_SPACE + 18, max(size.height(),
-                                                    option.fontMetrics.height() + 12))
+        return QSize(widest + combo_space() + 18,
+                     max(size.height(), option.fontMetrics.height() + 12))
 
     def createEditor(self, parent, option, index):
         box = QComboBox(parent)
@@ -108,6 +143,7 @@ class ComboDelegate(QStyledItemDelegate):
             box.activated.connect(chosen)
         else:
             box.activated.connect(lambda _n: self.commitData.emit(box))
+        fit_list(box)
         return box
 
     def setEditorData(self, box, index):
@@ -147,7 +183,7 @@ class TypeDelegate(QStyledItemDelegate):
         widest = max(option.fontMetrics.horizontalAdvance(t) for _c, items in trunk.TYPES
                      for t in items)
         return QSize(min(widest, option.fontMetrics.horizontalAdvance("M" * 13)) +
-                     COMBO_SPACE + 18, max(size.height(), option.fontMetrics.height() + 12))
+                     combo_space() + 18, max(size.height(), option.fontMetrics.height() + 12))
 
     def createEditor(self, parent, option, index):
         button = QPushButton(parent)
@@ -176,7 +212,7 @@ class TypeDelegate(QStyledItemDelegate):
     def _label(self, button, text):
         """The button's text, elided to its width (the full text in its tooltip)."""
         button.setProperty("full", text)
-        room = button.width() - COMBO_SPACE - 4
+        room = button.width() - combo_space() - 4
         button.setText(button.fontMetrics().elidedText(text, Qt.ElideRight, max(room, 10)))
         button.setToolTip(text)
 
@@ -539,7 +575,7 @@ class AddressesWindow(QDialog):
         text = self.FLOOR_TEXT.get(column)
         if text is None:
             return None
-        extra = COMBO_SPACE + 14 if column in (C_VLAN, C_TYPE, C_IF, C_CONF) else 14
+        extra = combo_space() + 14 if column in (C_VLAN, C_TYPE, C_IF, C_CONF) else 14
         if column == C_VLAN:
             extra += 18  # (the color swatch)
         return max(self.fontMetrics().horizontalAdvance(text) + extra,
