@@ -232,7 +232,7 @@ class InputNames(QWidget):
             p.setPen(c["error" if meter.clipping else "muted"])  # (red while it clips)
             x = self._x(meter)
             room = self.HEIGHT - 4 - top
-            text = metrics.elidedText(name or "", Qt.ElideRight, room)
+            text = metrics.elidedText(name or "", Qt.ElideMiddle, room)
             p.save()
             # (turned as the Flows page's names: read upwards, its end against the meter)
             p.translate(x, self.HEIGHT - 2)
