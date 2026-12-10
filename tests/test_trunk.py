@@ -580,6 +580,23 @@ class Window(unittest.TestCase):
         self.assertFalse(window.isVisible())
         window.deleteLater()
 
+    def test_details_message_does_not_widen_the_list(self):
+        """A long status wraps across the top: the page list keeps its width."""
+        from dante_mapper.gui import trunkwindow as tw
+        r = row(vlan=1301, configure="manual", ip="192.0.2.254", mask="255.255.255.0")
+        context = {"status": ("warning", "192.0.2.0/24 is also on vlan0 (192.0.2.0/24). "
+                              "Traffic can leave the wrong interface " * 3),
+                   "networks": [], "free": "", "devices": 0, "interfaces": [("en7", "en7")],
+                   "vlans": {}, "mac": None}
+        sheet = tw.DetailsDialog(None, r, context)
+        sheet.show()
+        self.app.processEvents()
+        self.assertTrue(sheet.status_label.wordWrap())
+        self.assertEqual(sheet.list.width(), sheet.list.maximumWidth())
+        self.assertLess(sheet.list.geometry().right(), sheet.stack.geometry().left())
+        sheet.close()
+        sheet.deleteLater()
+
     def test_columns_fit_a_narrow_window(self):
         from dante_mapper.gui import trunkwindow as tw
         rows = [row(vlan=v, configure="dhcp", type="Dante Secondary") for v in (1301, 1302)]

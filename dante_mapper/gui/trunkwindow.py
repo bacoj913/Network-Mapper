@@ -366,16 +366,22 @@ class DetailsDialog(QDialog):
         self.colors = colors
         outer = QVBoxLayout(self)
         outer.setContentsMargins(14, 14, 14, 12)
-        body = QHBoxLayout()
-        side = QVBoxLayout()
+        # The name and status across the top: a long message wraps there, and never widens
+        # the page list (it pushed the settings to the right).
         head = QLabel("VLAN %s · %s" % (row.get("vlan") or "?", row.get("name") or "No Name"))
         head.setStyleSheet("font-weight: 600;")
-        side.addWidget(head)
+        outer.addWidget(head)
         severity, text = context.get("status") or ("info", "")
         state = QLabel(text)
+        state.setWordWrap(True)
         state.setStyleSheet("color: %s;" % (colors["ok"] if severity == "ok" else colors[
             SEVERITY_COLOR.get(severity, "muted")]).name())
-        side.addWidget(state)
+        state.setVisible(bool(text))
+        self.status_label = state
+        outer.addWidget(state)
+        outer.addSpacing(6)
+        body = QHBoxLayout()
+        side = QVBoxLayout()
         self.list = QListWidget()
         self.list.setObjectName("settingsList")
         self.list.addItems(self.PAGES)
