@@ -45,7 +45,7 @@ class ParseTest(unittest.TestCase):
 
     def test_lldp_addresses_per_vlan(self):
         """A Netgear M4250 announces 169.254.100.100 (VLAN 1, no DHCP) and its real management
-        address on VLAN 4000: both are kept, the real one is the address, and the management
+        address on VLAN 99: both are kept, the real one is the address, and the management
         VLAN and port VLAN are read."""
         def tlv(kind, value):
             return struct.pack(">H", (kind << 9) | len(value)) + value
@@ -55,10 +55,10 @@ class ParseTest(unittest.TestCase):
         body = (tlv(1, b"\x04" + bytes(6)) + tlv(2, b"\x05g1") + tlv(3, b"\x00\x78") +
                 tlv(5, b"switch") + mgmt("169.254.100.100") + mgmt("10.21.81.44") +
                 tlv(127, b"\x00\x80\xc2\x01\x00\x01") +
-                tlv(127, b"\x00\x80\xc2\x06\x0f\xa0") + tlv(0, b""))
+                tlv(127, b"\x00\x80\xc2\x06\x00\x63") + tlv(0, b""))
         info = gear.parse_lldp(body)
         self.assertEqual((info["address"], info["addresses"], info["pvid"], info["mgmt_vlan"]),
-                         ("10.21.81.44", ["169.254.100.100", "10.21.81.44"], 1, 4000))
+                         ("10.21.81.44", ["169.254.100.100", "10.21.81.44"], 1, 99))
 
     def test_lldp_reserved_address_family(self):
         """Netgear M4250 firmware that announces its IPv4 management address with address
@@ -478,14 +478,14 @@ class VlanCardTest(unittest.TestCase):
         raw = demo.raw()
         raw["switches"] = []
         raw["interfaces"] = [
-            {"name": "en16", "ip": "10.242.244.10", "netmask": "255.255.255.0",
+            {"name": "en16", "ip": "10.66.244.10", "netmask": "255.255.255.0",
              "mac": "a4:83:e7:00:00:16"},
-            {"name": "vlan5", "ip": "10.240.5.10", "netmask": "255.255.255.0",
+            {"name": "vlan5", "ip": "10.64.5.10", "netmask": "255.255.255.0",
              "mac": "a4:83:e7:00:00:16"},
             {"name": "en17", "ip": "192.0.2.10", "netmask": "255.255.255.0",
              "mac": "a4:83:e7:00:00:17"}]
         raw["neighbors"] = {"en16": {"protocol": "LLDP", "name": "LS10-A", "port": "1",
-                                     "address": "10.242.244.53", "platform": "LS10",
+                                     "address": "10.66.244.53", "platform": "LS10",
                                      "chassis_mac": "00:1b:92:00:ab:c0"}}
         model = topology.build(raw)
         ls10 = next(d for d in model["devices"] if d["name"] == "LS10-A")
@@ -545,7 +545,7 @@ class OneEntryPerSwitchTest(unittest.TestCase):
         raw["switches"] = []
         raw["interfaces"] = [{"name": "en16", "ip": "10.21.0.130", "netmask": "255.252.0.0"},
                              {"name": "en17", "ip": "169.254.28.98", "netmask": "255.255.0.0"}]
-        raw["arp"]["10.21.0.53"] = "28:94:01:00:00:31"  # its VLAN 4000 interface
+        raw["arp"]["10.21.0.53"] = "28:94:01:00:00:31"  # its VLAN 99 interface
         raw["arp_cards"] = {"10.21.0.53": "en16"}
         raw["gear"] = {"192.168.0.239": {"ip": "192.168.0.239", "name": "SW-HOSTNAME-SW",
                                          "model": "M4250-26G4F-PoE+", "maker": "NETGEAR",
@@ -558,7 +558,7 @@ class OneEntryPerSwitchTest(unittest.TestCase):
         if read:
             ports = {i: {"name": "0/%d" % i, "up": i in (2, 25), "speed": 1000}
                      for i in range(1, 27)}
-            ports[1000] = {"name": "vlan 4000", "up": True, "speed": 10}
+            ports[1000] = {"name": "vlan 99", "up": True, "speed": 10}
             raw["switches"] = [{"ip": "10.21.0.53", "name": "SW-A", "descr": "M4250",
                                 "mac": "28:94:01:00:00:2e", "ports": ports, "lldp": [],
                                 "fdb": {"28:94:01:00:00:31": 1000}, "read_by": "cli"}]
@@ -600,9 +600,9 @@ class OneEntryPerSwitchTest(unittest.TestCase):
 
     def test_subnets_listed_once(self):
         nets = topology.Networks({"interfaces": [
-            {"name": "en16", "ip": "10.240.0.5", "netmask": "255.252.0.0"},
-            {"name": "vlan5", "ip": "10.240.0.6", "netmask": "255.252.0.0"}]})
-        self.assertEqual(nets.off_subnet(["192.0.2.1"]), "10.240.0.0/14")
+            {"name": "en16", "ip": "10.64.0.5", "netmask": "255.252.0.0"},
+            {"name": "vlan5", "ip": "10.64.0.6", "netmask": "255.252.0.0"}]})
+        self.assertEqual(nets.off_subnet(["192.0.2.1"]), "10.64.0.0/14")
 
     def test_read_switch_is_the_only_entry(self):
         model = topology.build(self.raw())

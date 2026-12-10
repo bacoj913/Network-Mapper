@@ -59,9 +59,9 @@ class LoadTest(unittest.TestCase):
 
     def test_vlan_labels(self):
         data = json.loads(example())
-        data["vlans"] = {"4000": "Management", "10": "Dante Primary"}
+        data["vlans"] = {"99": "Management", "10": "Dante Primary"}
         profile = company.load(json.dumps(data))
-        self.assertEqual(profile["vlans"]["4000"], "Management")
+        self.assertEqual(profile["vlans"]["99"], "Management")
         self.assertIn("VLAN labels", company.summary(profile))
         data["vlans"] = {"5000": "Too high"}
         self.assertTrue(company.check(data))

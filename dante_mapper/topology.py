@@ -2592,7 +2592,7 @@ def build(raw):
 
 
 def _vlan_card(name):
-    """Whether a card is a VLAN interface on another card (vlan5 on a Mac, eth0.1301)."""
+    """Whether a card is a VLAN interface on another card (vlan5 on a Mac, eth0.101)."""
     return bool(re.match(r"(?i)^vlan\d", name or "")) or "." in (name or "")
 
 
@@ -2644,7 +2644,7 @@ VIRTUAL_PORT = re.compile(r"(?i)^\s*(vlan|cpu|loopback|tunnel|management|mgmt)\b
 
 
 def _virtual_port(sw, port):
-    """Whether a switch's port is not a physical one: its VLAN routing interface ("vlan 4000"),
+    """Whether a switch's port is not a physical one: its VLAN routing interface ("vlan 99"),
     its CPU, a loopback or tunnel. A MAC there is the switch itself, not a device on a port."""
     info = (sw.get("ports") or {}).get(str(port)) or {}
     return bool(VIRTUAL_PORT.match(str(info.get("ifname") or info.get("name") or port)))

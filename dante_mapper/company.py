@@ -7,7 +7,7 @@ company's settings for the whole application.
     logins      logins for particular devices (Powersoft amplifiers, SNMPv2c and SNMPv3
                 switches), as in Settings → Device Logins
     powersoft   the default Powersoft amplifier login
-    vlans       labels for VLAN numbers ({"4000": "Management"}), under the user's own
+    vlans       labels for VLAN numbers ({"99": "Management"}), under the user's own
     color_code  the company's PA View settings (as exported from Settings → PA View)
 
 A company profile fills in what the user has not set: the user's own settings and logins come

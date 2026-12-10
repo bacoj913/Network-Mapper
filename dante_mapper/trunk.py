@@ -6,7 +6,7 @@ app, a browser and every other app reach the devices on each VLAN.
 
 Each row of the list is one address:
 
-    {"on": True, "vlan": 1301, "name": "Dante Primary", "type": "Dante Primary",
+    {"on": True, "vlan": 101, "name": "Dante Primary", "type": "Dante Primary",
      "interface": "en7", "configure": "dhcp" | "dhcp_manual" | "auto" | "manual" | "off",
      "ip": "192.0.2.250", "mask": "255.255.255.0", "router": "", "dns": [], "search": [],
      "mtu": 0}

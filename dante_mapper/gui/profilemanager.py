@@ -248,7 +248,7 @@ class ManagerWindow(QMainWindow):
         form.addRow(self.vlans)
         form.addRow("", _buttons(("Add VLAN", lambda: self._add_vlan("", {})),
                                  ("Remove", lambda: self._remove(self.vlans))))
-        form.addRow("", _note("Labels for VLAN numbers (4000: Management, 10: Dante "
+        form.addRow("", _note("Labels for VLAN numbers (99: Management, 10: Dante "
                               "Primary). Color: a name or #RRGGBB. Each user's own come "
                               "first."))
 

@@ -826,12 +826,12 @@ class SnmpTest(unittest.TestCase):
         self.assertFalse(any("Port 2" in i["text"] for i in issues))
 
     def test_computer_on_two_vlans_is_not_a_split(self):
-        """A computer with Dante on one card (VLAN 1301) and another card on the management
-        VLAN (4000) is counted once, with the other Dante devices: no "Dante devices are on 2
+        """A computer with Dante on one card (VLAN 101) and another card on the management
+        VLAN (99) is counted once, with the other Dante devices: no "Dante devices are on 2
         VLANs". Two Dante devices each on its own VLAN still warn."""
         ports = {str(i): {"name": "Port %d" % i, "mode": "access", "pvid": vid,
                           "untagged": [vid], "tagged": []}
-                 for i, vid in ((2, 1301), (11, 1301), (25, 4000), (5, 20))}
+                 for i, vid in ((2, 101), (11, 101), (25, 99), (5, 20))}
         sw = {"id": "sw-1", "name": "SW-1", "ports": ports, "vlans": {}}
 
         def dante(name, *ports_):
@@ -847,7 +847,7 @@ class SnmpTest(unittest.TestCase):
                                        dante("TALK-1", 5)], issues)
         split = [i["text"] for i in issues if i["text"].startswith("Dante devices are on")]
         self.assertEqual(len(split), 1)
-        self.assertIn("VLAN 1301: AMP-1, MAC-1", split[0])
+        self.assertIn("VLAN 101: AMP-1, MAC-1", split[0])
         self.assertIn("VLAN 20: TALK-1", split[0])
 
     def test_wrong_community_times_out(self):
@@ -2183,27 +2183,27 @@ class MissingMacTest(unittest.TestCase):
 
     def test_ping_then_arp(self):
         from dante_mapper import netif
-        card = netif.Interface("en5", "10.240.3.130", "255.252.0.0")
-        raw = {"arp": {"10.240.3.1": "00:00:5e:00:53:01"},
-               "devices": {"d": {"ips": ["10.240.3.1"]}}}
-        hosts_ = {"Astral-1.local": {"ips": ["10.242.17.17"]},
+        card = netif.Interface("en5", "10.64.3.130", "255.252.0.0")
+        raw = {"arp": {"10.64.3.1": "00:00:5e:00:53:01"},
+               "devices": {"d": {"ips": ["10.64.3.1"]}}}
+        hosts_ = {"Astral-1.local": {"ips": ["10.66.17.17"]},
                   "far.local": {"ips": ["192.0.2.40"]},  # (not on this computer's subnets)
-                  "me.local": {"ips": ["10.240.3.130"]}}
+                  "me.local": {"ips": ["10.64.3.130"]}}
         pinged, lines = [], []
         topology._missing_macs(
             raw, hosts_, [card], None, lambda ip: False, lines.append,
             sweep=pinged.extend,
-            read_arp=lambda: {"10.240.3.1": "00:00:5e:00:53:01",
-                              "10.242.17.17": "00:00:5e:00:53:33"})
-        self.assertEqual(pinged, ["10.242.17.17"])
-        self.assertEqual(raw["arp"]["10.242.17.17"], "00:00:5e:00:53:33")
+            read_arp=lambda: {"10.64.3.1": "00:00:5e:00:53:01",
+                              "10.66.17.17": "00:00:5e:00:53:33"})
+        self.assertEqual(pinged, ["10.66.17.17"])
+        self.assertEqual(raw["arp"]["10.66.17.17"], "00:00:5e:00:53:33")
         self.assertIn("pinged: 1, MAC address found: 1", lines[0])
 
     def test_nothing_missing(self):
         from dante_mapper import netif
-        card = netif.Interface("en5", "10.240.3.130", "255.252.0.0")
-        raw = {"arp": {"10.240.3.1": "00:00:5e:00:53:01"}, "devices": {}}
+        card = netif.Interface("en5", "10.64.3.130", "255.252.0.0")
+        raw = {"arp": {"10.64.3.1": "00:00:5e:00:53:01"}, "devices": {}}
         lines = []
-        topology._missing_macs(raw, {"a.local": {"ips": ["10.240.3.1"]}}, [card], None,
+        topology._missing_macs(raw, {"a.local": {"ips": ["10.64.3.1"]}}, [card], None,
                                lambda ip: False, lines.append, sweep=self.fail)
         self.assertEqual(lines, [])

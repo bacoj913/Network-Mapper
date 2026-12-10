@@ -61,7 +61,7 @@ PREFS = {
     "vibrant": True, "colorblind": False, "workspace": "Default",
     "pa_view": False, "use_naming_profile": True, "color_code": "",
     "monitor_tape": "split", "switch_blink": False,
-    # VLAN labels ({"4000": "Management"} as JSON), shown wherever a VLAN is.
+    # VLAN labels ({"99": "Management"} as JSON), shown wherever a VLAN is.
     "vlan_labels": "",
     # Trunk Mode (Beta): the physical interfaces ([{"name", "network"}]) and the VLAN addresses
     # (trunk.py rows), as JSON.
@@ -397,7 +397,7 @@ class SettingsDialog(QDialog):
         row.addWidget(remove)
         row.addStretch(1)
         form.addRow(row)
-        form.addRow("", _note("Labels for VLAN numbers (4000: Management, 10: Dante Primary), "
+        form.addRow("", _note("Labels for VLAN numbers (99: Management, 10: Dante Primary), "
                               "shown on the map, the Switches page, Details and exports."))
 
         v3 = dict(self.prefs.get("snmp_v3") or {})

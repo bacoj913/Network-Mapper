@@ -103,7 +103,7 @@ def _swatch(color, size):
 
 
 def vlan_text(vid, vlans):
-    """"1301  Dante Primary" for the VLAN menu."""
+    """"101  Dante Primary" for the VLAN menu."""
     label = (vlans.get(vid) or {}).get("label")
     return "%d  %s" % (vid, label) if label else str(vid)
 
@@ -577,7 +577,7 @@ class DetailsDialog(QDialog):
 
 
 def _vlan_number(text):
-    """The VLAN ID at the start of typed text ("1301", "1301  Dante Primary"), else the text."""
+    """The VLAN ID at the start of typed text ("101", "101  Dante Primary"), else the text."""
     first = str(text or "").strip().split(" ")[0]
     return int(first) if first.isdigit() else str(text or "").strip()
 

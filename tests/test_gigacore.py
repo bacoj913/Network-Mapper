@@ -114,8 +114,8 @@ GEN1 = {
         for n in range(1, 15)),
     "config/groups": "0/ISL/ISL/13,14//#999999/0/1/0/0/0/0|"
                      "1/Management/Management///#325197/0/1/1/1/1/0|"
-                     "2/Normal/Dante/1,2,3//#ff0000/0/1331/1/1/1/0|"
-                     "3/Normal/Control/4,5/6/#00ff00/0/1341/1/0/1/0|"
+                     "2/Normal/Dante/1,2,3//#ff0000/0/431/1/1/1/0|"
+                     "3/Normal/Control/4,5/6/#00ff00/0/441/1/0/1/0|"
                      "4/Normal/Group04///#aaaaaa/0/400/1/0/1/0",
     "config/poe_config": "1|x|x|1/x/x/2,2/x/x/0",
     "stat/poe_status": "x1/a/b/c/d/PoE turned ON/f/g|2/a/b/c/d/PoE turned OFF/f/g",
@@ -172,15 +172,15 @@ class Gen1Test(unittest.TestCase):
         self.assertEqual((ports[4]["up"], ports[4]["speed"]), (False, None))
         self.assertFalse(ports[3]["enabled"])
         self.assertEqual((ports[1]["alias"], ports[2]["alias"]), ("Desk", "Amp rack"))
-        # Groups by their VLAN ID (1331), not their number (2).
-        self.assertEqual((ports[1]["group"], ports[1]["untagged"]), ("Dante", [1331]))
+        # Groups by their VLAN ID (431), not their number (2).
+        self.assertEqual((ports[1]["group"], ports[1]["untagged"]), ("Dante", [431]))
         self.assertEqual((ports[13]["trunk"], ports[13]["tagged"]),
-                         ("ISL", [1, 400, 1331, 1341]))
-        self.assertEqual(switch["vlans"]["1331"]["untagged"], [1, 2, 3])
-        self.assertEqual(switch["vlans"]["1341"]["tagged"], [6, 13, 14])
+                         ("ISL", [1, 400, 431, 441]))
+        self.assertEqual(switch["vlans"]["431"]["untagged"], [1, 2, 3])
+        self.assertEqual(switch["vlans"]["441"]["tagged"], [6, 13, 14])
         self.assertEqual(switch["vlans"]["1"]["name"], "Management")
         # IGMP from config/group_igmp, with the querier's address; AVB; PTP clock mode.
-        dante, control = switch["vlans"]["1331"], switch["vlans"]["1341"]
+        dante, control = switch["vlans"]["431"], switch["vlans"]["441"]
         self.assertEqual((dante["igmp"]["snooping"], dante["igmp"]["querier"],
                           dante["igmp"]["querier_address"], dante["avb"], dante["ptp_mode"]),
                          (True, True, "10.0.0.50", False, "transparent"))
@@ -189,7 +189,7 @@ class Gen1Test(unittest.TestCase):
         self.assertEqual(switch["vlans"]["1"]["igmp"]["querier_address"], "10.0.0.8")
         self.assertTrue(switch["igmp"]["querier"])
         # A group's tagged ports (field 4); the ISL settings (fields 6 and 11).
-        self.assertEqual((control["tagged"][0], ports[6]["tagged"]), (6, [1341]))
+        self.assertEqual((control["tagged"][0], ports[6]["tagged"]), (6, [441]))
         self.assertEqual(switch["isl"], {"multilinkx": False, "tagged_management": False})
         # Input errors from stat/ports.
         self.assertEqual((ports[1]["in_errors"], ports[5]["in_errors"]), (0, 7))
@@ -229,11 +229,11 @@ class Gen1Test(unittest.TestCase):
         gc = gigacore.parse_gen1("10.0.0.8", GEN1)
         ports = {i: {"name": "Port %d" % i, "ifname": "0/%d" % i, "up": True, "speed": 1000,
                      "duplex": "full", "alias": "", "in_errors": None,
-                     "untagged": [1331] if i == 2 else [], "tagged": [] if i == 2 else [1331],
-                     "pvid": 1331 if i == 2 else 1} for i in range(1, 6)}
+                     "untagged": [431] if i == 2 else [], "tagged": [] if i == 2 else [431],
+                     "pvid": 431 if i == 2 else 1} for i in range(1, 6)}
         sw = {"ip": "10.0.0.2", "name": "SW-FOH", "descr": "", "mac": "00:00:00:00:30:01",
               "ports": ports, "lldp": [], "read_by": "cli",
-              "vlans": {"1331": {"name": "Dante", "untagged": [2], "tagged": [5]}},
+              "vlans": {"431": {"name": "Dante", "untagged": [2], "tagged": [5]}},
               "fdb": {"00:00:00:00:20:01": 5, "00:00:00:00:40:01": 5,
                       "00:00:00:00:40:02": 2}}
         raw = {"devices": {}, "switches": [sw, gc],
@@ -243,22 +243,22 @@ class Gen1Test(unittest.TestCase):
         model = topology.build(raw)
         on_port = next(d for d in model["devices"] if "00:00:00:00:40:02" in d["macs"])
         behind = next(d for d in model["devices"] if "00:00:00:00:40:01" in d["macs"])
-        self.assertEqual(on_port["attachments"][0]["vlan"], 1331)
+        self.assertEqual(on_port["attachments"][0]["vlan"], 431)
         self.assertEqual((behind["attachments"][0]["vlan"],
-                          behind["attachments"][0].get("vlan_from")), (1331, "subnet"))
-        # Its port: VLAN 1331 is the Dante group (ports 1, 2, 3); 1 and 2 have a link.
+                          behind["attachments"][0].get("vlan_from")), (431, "subnet"))
+        # Its port: VLAN 431 is the Dante group (ports 1, 2, 3); 1 and 2 have a link.
         self.assertEqual((behind["attachments"][0]["if"], behind["attachments"][0]["port"]),
                          (None, "Port 1 or 2"))
         # The VLAN the neighbor learned it on comes first, and the only port with a link in
-        # that VLAN's group (Control, 1341: ports 4 and 5, only 5 up) is its port.
-        sw["fdb_vlan"] = {"00:00:00:00:40:01": 1341}
+        # that VLAN's group (Control, 441: ports 4 and 5, only 5 up) is its port.
+        sw["fdb_vlan"] = {"00:00:00:00:40:01": 441}
         gc["ports"][5]["up"] = True
         gc["ports"][5]["speed"] = 1000
         behind = next(d for d in topology.build(raw)["devices"]
                       if "00:00:00:00:40:01" in d["macs"])
         a = behind["attachments"][0]
         self.assertEqual((a["vlan"], a["vlan_from"], a["if"], a["port"], a["speed"]),
-                         (1341, "learned", 5, "Port 5", 1000))
+                         (441, "learned", 5, "Port 5", 1000))
 
     def test_named_by_lldp(self):
         """A device the map knows only from a switch's MAC table (on a VLAN this computer has
@@ -283,7 +283,7 @@ class Gen1Test(unittest.TestCase):
         texts = [i["text"] for i in topology.build({"devices": {}, "switches": [gc]})["issues"]
                  if "no querier" in i["text"]]
         self.assertEqual(len(texts), 1, texts)
-        self.assertIn("1341", texts[0])
+        self.assertIn("441", texts[0])
 
     def test_refused(self):
         with self.assertRaises(gigacore.GigaCoreError) as caught:

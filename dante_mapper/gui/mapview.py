@@ -906,7 +906,7 @@ class MapScene(QGraphicsScene):
                     info = (model.get("vlan_info") or {}).get(str(vlan)) or {}
                     tag = [(str(vlan), QColor(info["color"]), True)] \
                         if QColor(info.get("color") or "").isValid() else []
-                    # (drawn from the right, as a row's: "4000 CTL", the VLAN first)
+                    # (drawn from the right, as a row's: "99 CTL", the VLAN first)
                     control = CONTROL_VLAN.search(vlan_names.get((a["switch"], str(vlan)), ""))
                     item.tags = ([("CTL", ink, False)] if control else []) + tag
                 mode = port_mode_tag(a)

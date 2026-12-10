@@ -101,7 +101,7 @@ class PlacementTest(unittest.TestCase):
         raw["arp"]["169.254.100.100"] = "00:11:22:33:44:55"
         raw["neighbors"]["en16"].update(address="10.21.81.44",
                                         addresses=["169.254.100.100", "10.21.81.44"],
-                                        mgmt_vlan=4000)
+                                        mgmt_vlan=99)
         model = topology.build(raw)
         switches = [d for d in model["devices"] if "169.254.100.100" in d["ips"] or
                     "10.21.81.44" in d["ips"]]

@@ -708,16 +708,16 @@ class VlanOverlayTest(unittest.TestCase):
             win = window.MainWindow({"demo": True})
             win.set_model(topology.build(demo.raw()))
             row = next(iter(win.view.map.rows.values()))
-            row.vlan_tag, row.control = ("1301", "#3366CC", "Show Audio"), True
+            row.vlan_tag, row.control = ("101", "#3366CC", "Show Audio"), True
 
             def texts():
                 return [t[0] for t in row.tags()]
             self.assertTrue(win.act_vlans.isChecked())  # (on by default)
             win._apply_overlays()
-            self.assertTrue({"1301", "CTL"} <= set(texts()))
+            self.assertTrue({"101", "CTL"} <= set(texts()))
             win.act_vlans.setChecked(False)
-            self.assertFalse({"1301", "CTL"} & set(texts()))
-            self.assertIn("1301", row.full_tip())  # (still on hover)
+            self.assertFalse({"101", "CTL"} & set(texts()))
+            self.assertIn("101", row.full_tip())  # (still on hover)
             win.close()
 
 

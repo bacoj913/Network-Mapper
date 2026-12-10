@@ -15,9 +15,9 @@ en17: flags=8863<UP,BROADCAST,SMART,RUNNING,SIMPLEX,MULTICAST> mtu 1500
 vlan1: flags=8843<UP,BROADCAST,RUNNING,SIMPLEX,MULTICAST> mtu 1500
 \tether 00:00:00:00:00:17
 \tinet 192.168.40.50 netmask 0xfffffc00 broadcast 192.168.43.255
-\tvlan: 1331 parent interface: en17
+\tvlan: 431 parent interface: en17
 vlan2: flags=8843<UP,BROADCAST,RUNNING,SIMPLEX,MULTICAST> mtu 1496
-\tvlan: 1341 parent interface: en17
+\tvlan: 441 parent interface: en17
 """
 
 ROUTE_MAC = """   route to: 192.168.40.1
@@ -36,10 +36,10 @@ class PathCheckTest(unittest.TestCase):
         """A VLAN interface at its parent's MTU leaves no room for the tag; one 4 less does.
         A parent with VLAN_MTU carries the tag on top: no problem."""
         links = pathcheck.parse_ifconfig_links(IFCONFIG)
-        self.assertEqual(links["vlan1"], {"mtu": 1500, "vlan": 1331, "parent": "en17",
+        self.assertEqual(links["vlan1"], {"mtu": 1500, "vlan": 431, "parent": "en17",
                                           "vlan_mtu": False})
         self.assertEqual(pathcheck.mtu_problems(links), [
-            {"card": "vlan1", "mtu": 1500, "vlan": 1331, "parent": "en17",
+            {"card": "vlan1", "mtu": 1500, "vlan": 431, "parent": "en17",
              "parent_mtu": 1500}])
         capable = pathcheck.parse_ifconfig_links(IFCONFIG.replace(
             "\tether 00:00:00:00:00:17\n\tinet 169",
@@ -51,7 +51,7 @@ class PathCheckTest(unittest.TestCase):
         self.assertEqual(pathcheck.mtu_problems(links, in_use={"en17"}), [])
         self.assertEqual(pathcheck.parse_linux_vlans(
             "VLAN Dev name | VLAN ID\nName-Type: VLAN_NAME_TYPE_RAW_PLUS_VID_NO_PAD\n"
-            "eth0.1331      | 1331  | eth0\n"), {"eth0.1331": (1331, "eth0")})
+            "eth0.431      | 431  | eth0\n"), {"eth0.431": (431, "eth0")})
 
     def test_routes(self):
         """The card the routing table uses for a card's own network; another card is a
@@ -101,7 +101,7 @@ class PathCheckTest(unittest.TestCase):
         raw = demo.raw()
         name = topology.build(demo.raw())["devices"][0]["name"]
         raw["path_check"] = {
-            "mtu": [{"card": "vlan1", "mtu": 1500, "vlan": 1331, "parent": "en17",
+            "mtu": [{"card": "vlan1", "mtu": 1500, "vlan": 431, "parent": "en17",
                      "parent_mtu": 1500}],
             "routes": [{"card": "vlan1", "subnet": "192.168.40.0/22", "used": "en0"}],
             "full_size": [{"device": name, "ip": "x", "card": "en0", "tagged": True}]}
@@ -121,7 +121,7 @@ class PathCheckTest(unittest.TestCase):
         state.say = lambda line: None
         state.raw = demo.raw()
         state.model = topology.build(state.raw)
-        found = {"mtu": [{"card": "vlan1", "mtu": 1500, "vlan": 1331, "parent": "en17",
+        found = {"mtu": [{"card": "vlan1", "mtu": 1500, "vlan": 431, "parent": "en17",
                           "parent_mtu": 1500}], "routes": [], "full_size": []}
         self.assertEqual(state.check_paths(check=lambda model, cards: found), found)
         self.assertEqual(state.raw["path_check"], found)

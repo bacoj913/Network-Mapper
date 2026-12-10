@@ -110,10 +110,10 @@ CONFIG = """!Current Configuration:
 !System Software Version "13.0.6.8"
 !
 vlan database
-vlan 10,20,4000
+vlan 10,20,99
 vlan name 10 "Dante Primary"
 vlan name 20 "Control"
-vlan name 4000 "Management"
+vlan name 99 "Management"
 set igmp 10
 set igmp querier 10
 exit
@@ -132,8 +132,8 @@ vlan participation include 10
 exit
 
 interface 0/9
-vlan participation include 10,20,4000
-vlan tagging 10,20,4000
+vlan participation include 10,20,99
+vlan tagging 10,20,99
 exit
 
 exit
@@ -261,10 +261,10 @@ class ParseTest(unittest.TestCase):
     def test_running_config(self):
         names, ports, igmp = switchcli.running_config(CONFIG)
         self.assertEqual(names, {1: "default", 10: "Dante Primary", 20: "Control",
-                                 4000: "Management"})
+                                 99: "Management"})
         self.assertEqual(ports["0/1"], {"pvid": 10, "include": [10], "exclude": [1],
                                         "tagged": []})
-        self.assertEqual(ports["0/9"]["tagged"], [10, 20, 4000])
+        self.assertEqual(ports["0/9"]["tagged"], [10, 20, 99])
         self.assertTrue(igmp["snooping"])
         self.assertEqual(igmp["vlans"], {10: {"snooping": True, "querier": True}})
 
@@ -328,7 +328,7 @@ class SessionTest(unittest.TestCase):
             "sys_name": "SW-STAGE", "addresses": ["10.21.81.44"]}])
         self.assertEqual((ports[1]["pvid"], ports[1]["untagged"], ports[1]["tagged"]),
                          (10, [10], []))
-        self.assertEqual((ports[9]["untagged"], ports[9]["tagged"]), ([1], [10, 20, 4000]))
+        self.assertEqual((ports[9]["untagged"], ports[9]["tagged"]), ([1], [10, 20, 99]))
         self.assertEqual(ports[3]["untagged"], [1])
         self.assertEqual(switch["vlans"]["10"]["untagged"], [1, 2])
         self.assertEqual(switch["vlans"]["10"]["name"], "Dante Primary")
