@@ -412,6 +412,12 @@ def raw():
             "hw_fault": False,
             "outputs": [{"protection": False, "thermal": hot and n == 2, "unrecoverable": False,
                          "load_alarm": False} for n in range(8)]}
+    # The source each input is on: AMP-MAIN-R's In 1 lost Dante, on its Analog backup.
+    unica["192.168.10.31"]["sources"] = [
+        {"index": n, "source": "Dante %d" % n, "rank": 1, "backup": False} for n in (1, 2)]
+    unica["192.168.10.32"]["sources"] = [
+        {"index": 1, "source": "Analog 1", "rank": 4, "backup": True},
+        {"index": 2, "source": "Dante 2", "rank": 1, "backup": False}]
     # One Dante clock: the FOH console leads, and every other device follows.
     clock = {
         "leaders": [{"version": 1, "domain": "_DFLT", "mac": "00:1d:c1:10:00:10",

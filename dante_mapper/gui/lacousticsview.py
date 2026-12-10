@@ -15,7 +15,7 @@ from PySide6.QtWidgets import (QCheckBox, QFrame, QGridLayout, QHBoxLayout, QLab
 
 from .. import units
 from .. import lacoustics
-from . import theme
+from . import channelnames, theme
 from .glensoundview import INSET, Meter, Panel, Scale, choice_box
 from .settingsdialog import _heading
 from .widgets import number_box
@@ -162,7 +162,7 @@ class InputNames(QWidget):
     """The input names, turned on their side, each under its meter (`meters`), as on a
     console's scribble strip; the whole names in the tooltip."""
 
-    HEIGHT = 78  # (the priorities in use, then the names)
+    HEIGHT = 50  # (the priorities in use, then the names)
     edit = Signal(int)  # double-click: edit the name of input n (from 1)
 
     def __init__(self):
@@ -233,7 +233,10 @@ class InputNames(QWidget):
             p.setPen(c["error" if meter.clipping else "muted"])  # (red while it clips)
             x = self._x(meter)
             room = self.HEIGHT - 4 - top
-            text = metrics.elidedText(name or "", Qt.ElideMiddle, room)
+            text = channelnames.short_name(name)  # (the whole name in the tooltip)
+            if metrics.horizontalAdvance(text) > room:
+                text = channelnames.initials(text)
+            text = metrics.elidedText(text, Qt.ElideMiddle, room)
             p.save()
             # (turned as the Flows page's names: read upwards, its end against the meter)
             p.translate(x, self.HEIGHT - 2)
@@ -278,7 +281,7 @@ class LAcousticsPage(QWidget):
         self.readouts = []  # (under each output meter: shown by a page that has values)
         self.marks = {}  # {output index: QLabel} (its state)
         box = QVBoxLayout(self)
-        box.setContentsMargins(0, 4, 0, 0)
+        box.setContentsMargins(0, 0, 0, 0)
         box.setSpacing(4)
         self._strips(box)
         self._panel(box)

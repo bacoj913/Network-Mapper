@@ -5,6 +5,7 @@ its Dante receive channels).
 Saved in QSettings "channel_names" as JSON: {MAC: {"in": {"1": name}, "out": {"1": name}}}."""
 
 import json
+import re
 
 from PySide6.QtCore import QObject, QSettings, Signal
 
@@ -112,3 +113,20 @@ def rename(d, kind, number, name, settings=None):
     _cache.clear()
     notifier.changed.emit()
     return True
+
+
+def short_name(name):
+    """A channel's name as drawn under its meter: a subscribed input's transmit channel,
+    without its device ("PA LEFT@NET1" -> "PA LEFT"). The full name is in the tooltip."""
+    return (name or "").split("@")[0].strip() or name or ""
+
+
+def initials(name):
+    """A name too long for its label: its first word, then the first letter of each other
+    word, a word's digits kept ("PA LEFT" -> "PAL", "SUB ARRAY L2" -> "SUBAL2")."""
+    words = [w for w in re.split(r"[\s_\-./]+", name) if w]
+    if len(words) < 2:
+        return name
+    rest = [w if w.isdigit() else w[0] + "".join(ch for ch in w[1:] if ch.isdigit())
+            for w in words[1:]]
+    return words[0] + "".join(rest)

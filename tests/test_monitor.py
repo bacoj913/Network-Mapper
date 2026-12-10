@@ -392,6 +392,32 @@ class AmpPowerTest(unittest.TestCase):
         self.assertEqual(state.monitor.tracker.events[-1]["text"], "In standby")
         self.assertEqual(state.read_amps(read), [])  # (no change: nothing published)
 
+    def test_source_swap_logged(self):
+        """An input that goes to a backup source (Dante lost, on Analog) is logged, and again
+        when it is back on its first priority."""
+        state = cli.State(engine.args_from({}))
+        state.raw = demo.raw()
+        state.model = topology.build(state.raw)
+        state._publish = lambda why: setattr(state, "published", why)
+        info = state.raw["unica"]["192.168.10.31"]
+        now = [dict(s) for s in info["sources"]]
+        now[0].update(source="Analog 1", rank=4, backup=True)
+        reads = iter([now, info["sources"]])
+
+        def read_sources(ip, outputs, user, password):
+            if ip != "192.168.10.31":
+                raise OSError("no answer")
+            return next(reads)
+        for expect in ("warning", "info"):
+            state._amp_reads = -1  # (the health read this time)
+            self.assertIn("AMP-MAIN-L", state.read_amps(
+                lambda ip, *a: state.raw["unica"][ip]["standby"],
+                lambda ip, *a: state.raw["unica"][ip]["health"],
+                read_sources=read_sources))
+            event = state.monitor.tracker.events[-1]
+            self.assertEqual(event["severity"], expect)
+            self.assertTrue(event["text"].endswith("In 1 on priority 4: Analog 1"))
+
 
 class DiscoverTest(unittest.TestCase):
     """Between scans: a device that joins goes onto the map, without scanning again."""

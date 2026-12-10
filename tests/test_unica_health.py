@@ -452,3 +452,38 @@ class OnButtonTest(unittest.TestCase):
         self.assertTrue(again.matrix_note.isHidden())
         again.deleteLater()
         P.MATRIX_CACHE.clear()
+
+
+class SourcesTest(unittest.TestCase):
+    """An input on a backup source is a warning, logged when it starts and when it clears."""
+
+    def test_read_sources(self):
+        from unittest import mock
+        values = {unica.SRC.format(n=0, k=k): v for k, v in enumerate((4, -1, 2, -1))}
+        values.update({unica.PRIORITY.format(n=0, k=k): v for k, v in enumerate((2, 3, 1, 0))})
+        values[unica.MATRIX_GAIN.format(n=0, k=0)] = 1.0
+
+        def connect(*args):
+            sock = FakeSocket(*args)
+            sock.queue[2] = ('42["status-update",{"payload":{"readings":{"meters":'
+                             '{"source_selection":[{"selected_backup":0,'
+                             '"signal_presence_active":true}]}}}}]')
+            return sock
+        with mock.patch.object(unica, "read_values", return_value=values):
+            sources = unica.read_sources("192.0.2.31", 1, connect=connect)
+        self.assertEqual(sources, [{"index": 1, "source": "Analog 2", "rank": 4,
+                                    "backup": True}])
+        self.assertEqual(unica.source_problems("AMP-1", sources), [
+            ("warning", "AMP-1: In 1 on priority 4: Analog 2")])
+        back = [dict(sources[0], source="Dante 1", rank=1, backup=False)]
+        self.assertEqual(unica.source_problems("AMP-1", back), [])
+        self.assertEqual(unica.changes("AMP-1", back, sources, unica.source_problems), [
+            ("warning", "AMP-1: In 1 on priority 4: Analog 2")])
+        self.assertEqual(unica.changes("AMP-1", sources, back, unica.source_problems), [
+            ("info", "AMP-1: cleared: In 1 on priority 4: Analog 2")])
+
+    def test_errors_list(self):
+        from dante_mapper import demo, topology
+        texts = [i["text"] for i in topology.build(demo.raw())["issues"]]
+        self.assertIn("AMP-MAIN-R: In 1 on priority 4: Analog 1", texts)
+        self.assertFalse([t for t in texts if t.startswith("AMP-MAIN-L: In ")])

@@ -616,19 +616,11 @@ class Live:
                 ws.close()
 
 
-def read_health(ip, user="powersoft", password="powersoft", timeout=5.0, connect=None):
-    """The amplifier's health from its first slow status update (parse_slows). Raises
-    OSError (or smartpanel.SmartPanelError) if it does not answer in `timeout`.
-    `connect(host, port, timeout, path, headers)`: for tests."""
-    from . import smartpanel
-    login = base64.b64encode(("%s:%s" % (user, password)).encode()).decode()
-    headers = (("Authorization", "Basic " + login),)
-    path = "/socket.io/?EIO=4&transport=websocket"
-    if connect is None:
-        ws = smartpanel._Socket(ip, PORT, timeout, path, headers,
-                                lambda sock: _context().wrap_socket(sock))
-    else:
-        ws = connect(ip, PORT, timeout, path, headers)
+def _first_update(ip, part, user, password, timeout, connect=None, need=None):
+    """The `part` ("slows" or "meters") of the amplifier's first status update (socket.io)
+    that has it (and its `need` key, when given). Raises OSError (or
+    smartpanel.SmartPanelError) if it does not come in `timeout`."""
+    ws = _status_socket(ip, user, password, timeout, connect)
     deadline = time.monotonic() + timeout
     try:
         while time.monotonic() < deadline:
@@ -643,12 +635,51 @@ def read_health(ip, user="powersoft", password="powersoft", timeout=5.0, connect
                     kind, body = json.loads(message[2:])
                 except ValueError:
                     continue
-                slows = (((body or {}).get("payload") or {}).get("readings") or {}).get("slows")
-                if kind == "status-update" and isinstance(slows, dict):
-                    return parse_slows(slows)
+                found = (((body or {}).get("payload") or {}).get("readings") or {}).get(part)
+                if kind == "status-update" and isinstance(found, dict) and \
+                        (need is None or found.get(need)):
+                    return found
     finally:
         ws.close()
     raise TimeoutError("%s: no status update in %g s" % (ip, timeout))
+
+
+def read_health(ip, user="powersoft", password="powersoft", timeout=5.0, connect=None):
+    """The amplifier's health from its first slow status update (parse_slows). Raises
+    OSError (or smartpanel.SmartPanelError) if it does not answer in `timeout`.
+    `connect(host, port, timeout, path, headers)`: for tests."""
+    return parse_slows(_first_update(ip, "slows", user, password, timeout, connect))
+
+
+def source_keys(outputs):
+    """The keys read for input_sources: the source lists, priorities, backup settings and
+    the input matrix."""
+    keys = []
+    for n in range(outputs):
+        keys += [SRC.format(n=n, k=k) for k in range(4)]
+        keys += [PRIORITY.format(n=n, k=k) for k in range(4)] + [BACKUP_ON.format(n=n)]
+        keys += [MATRIX_GAIN.format(n=n, k=k) for k in range(outputs)]
+        keys += [MATRIX_MUTE.format(n=n, k=k) for k in range(outputs)]
+        keys.append(MATRIX_IN_MUTE.format(k=n))
+    return keys
+
+
+def read_sources(ip, outputs, user="powersoft", password="powersoft", timeout=5.0,
+                 connect=None):
+    """Each routed input's source in use now (input_sources): its source lists (HTTPS READ)
+    and one meter status update (socket.io)."""
+    reading = parse_controls(read_values(ip, source_keys(outputs), user, password, timeout),
+                             outputs)
+    meters = _first_update(ip, "meters", user, password, timeout, connect,
+                           need="source_selection")
+    return input_sources(dict(reading, meters=parse_meters(meters)))
+
+
+def source_problems(name, sources):
+    """[(severity, text)]: each input on a backup source (a lower priority than its first)."""
+    return [("warning", "%s: In %d on priority %d%s" % (
+        name, s["index"], s["rank"], ": " + s["source"] if s.get("source") else ""))
+        for s in sources or [] if s.get("backup") and s.get("rank")]
 
 
 def problems(name, health):
@@ -684,10 +715,12 @@ def problems(name, health):
     return out
 
 
-def changes(name, old, new):
-    """[(severity, text)] for the Log: each health problem that started or cleared."""
-    before = [text for _, text in problems(name, old)]  # (in order: the Log reads the same)
-    now = problems(name, new)
+def changes(name, old, new, check=None):
+    """[(severity, text)] for the Log: each health problem (or each `check(name, reading)`
+    problem: source_problems) that started or cleared."""
+    check = check or problems
+    before = [text for _, text in check(name, old)]  # (in order: the Log reads the same)
+    now = check(name, new)
     out = [(severity, text) for severity, text in now if text not in before]
     still = {text for _, text in now}
     out += [("info", text.replace(name + ": ", name + ": cleared: ", 1)) for text in before
@@ -782,26 +815,8 @@ def dump_sources(ip, user="powersoft", password="powersoft", channels=8, timeout
         keys += [SRC.format(n=n, k=k) for k in range(4)]
         keys += [PRIORITY.format(n=n, k=k) for k in range(4)] + [BACKUP_ON.format(n=n)]
     out = {"settings": read_values(ip, keys, user, password, timeout)}
-    ws = _status_socket(ip, user, password, timeout)
-    try:
-        end = time.monotonic() + timeout
-        while time.monotonic() < end:
-            ws.settimeout(timeout)
-            message = ws.receive()
-            if message.startswith("0"):
-                ws.send("40")
-            elif message == "2":
-                ws.send("3")
-            elif message.startswith("42"):
-                kind, body = json.loads(message[2:])
-                meters = (((body or {}).get("payload") or {}).get("readings") or {}).get(
-                    "meters")
-                if kind == "status-update" and isinstance(meters, dict) and \
-                        meters.get("source_selection"):
-                    out["source_selection"] = meters["source_selection"]
-                    break
-    finally:
-        ws.close()
+    out["source_selection"] = _first_update(ip, "meters", user, password, timeout,
+                                            need="source_selection")["source_selection"]
     return out
 
 

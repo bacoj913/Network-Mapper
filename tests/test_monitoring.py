@@ -319,3 +319,32 @@ class AmpTileTest(unittest.TestCase):
         self.assertEqual(tile.inputs.bars[0].meter.level, -3.0)
         reading = dict(reading, meters=dict(reading["meters"], selected=[1, 0, 0, 0]))
         self.assertFalse(tile._meters_only(reading))  # (a source changed: the whole tile)
+
+
+class NameLabelTest(unittest.TestCase):
+    """Names under the meters: a subscribed input without its device, initials when too long;
+    Hide Names leaves the numbers and gives their room to the meters."""
+
+    def test_short_names(self):
+        from dante_mapper.gui import channelnames
+        self.assertEqual(channelnames.short_name("PA LEFT@CONSOLE-A"), "PA LEFT")
+        self.assertEqual(channelnames.initials("PA LEFT"), "PAL")
+        self.assertEqual(channelnames.initials("SUB ARRAY L2"), "SUBAL2")
+        self.assertEqual(channelnames.initials("02"), "02")
+
+    def test_hide_names(self):
+        group = monitoring.MeterGroup("In", "In")
+        group.set_count(2)
+        group.set_names({1: "PA LEFT@CONSOLE-A"})
+        group.set_room(20)
+        bar = group.bars[0]
+        self.assertEqual(bar.label.height(), 20)
+        self.assertIn("PA LEFT@CONSOLE-A", bar.toolTip())
+        try:
+            monitoring.NameTag.hidden = True
+            group.set_room(group.room)
+            self.assertEqual(bar.label.height(), monitoring.NameTag.SHORT)
+            self.assertEqual(bar.meter.height(), monitoring.METER_H + bar.meter.light_room +
+                             monitoring.NameTag.HEIGHT - monitoring.NameTag.SHORT)
+        finally:
+            monitoring.NameTag.hidden = False

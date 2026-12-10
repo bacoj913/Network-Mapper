@@ -69,7 +69,7 @@ class Meter(QWidget):
     from the first clip until clicked. `clipped(bool)`: the channel reached CLIP, or HOLD
     seconds after it last did, it no longer has."""
 
-    hold = False  # Peak Hold: every meter keeps its highest peak until turned off
+    hold = False  # Peak (Monitoring): every meter keeps its highest peak until turned off
 
     clipped = Signal(bool)
 
@@ -520,7 +520,7 @@ class GlensoundPage(QWidget):
         control rows. `items`: setting labels, or (text, label) to show other text."""
         group = Panel()
         lay = QVBoxLayout(group)
-        lay.setContentsMargins(12, 8, 12, 12)
+        lay.setContentsMargins(12, 8, 12, 8)
         lay.setSpacing(6)
         lay.addWidget(_heading(title))
         grid = QGridLayout()

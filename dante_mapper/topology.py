@@ -774,6 +774,16 @@ def scan(interface_ip=None, switches=(), duration=4.0, unica_user="powersoft",
                     raw["unica"][ip]["health"] = future.result()
                 except Exception as err:  # (an older firmware without its events: no health)
                     raw["unica"][ip]["health_error"] = str(err)
+            # The source each input is on (an input on a backup: Dante lost, on Analog).
+            f_sources = {ip: pool.submit(unica.read_sources, ip, unica.model_outputs(
+                info.get("model")) or 8, *logins.credentials(
+                    device_logins, "powersoft", ip, unica_user, unica_password))
+                for ip, info in raw["unica"].items() if "health" in info}
+            for ip, future in f_sources.items():
+                try:
+                    raw["unica"][ip]["sources"] = future.result()
+                except Exception as err:  # (not read: no source shown)
+                    raw["unica"][ip]["sources_error"] = str(err)
 
         stages.mark("Dante and Unica devices")
         raw["avb"] = {"entities": [], "errors": []}
@@ -2578,7 +2588,9 @@ def build(raw):
     linklocal_route_issue(raw, devices, issues)
     # Powersoft amplifiers' health: temperatures, fans, mains, protection (unica.py).
     for d in devices:
-        for severity, text in unica.problems(d["name"], (d.get("unica") or {}).get("health")):
+        info = d.get("unica") or {}
+        for severity, text in unica.problems(d["name"], info.get("health")) + \
+                unica.source_problems(d["name"], info.get("sources")):
             _issue(issues, severity, text, device=d["id"])
     # Intercom systems: their readings on their devices, and their problems (comms.py).
     comms.attach(model, raw, lambda severity, text, **refs: _issue(issues, severity, text,

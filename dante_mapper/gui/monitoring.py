@@ -143,6 +143,10 @@ class MeterBar(QWidget):
         self.setFixedWidth(BAR_W)
         self.set_name("")
 
+    def set_meter_height(self, height):
+        if self.meter.height() != height + self.meter.light_room:
+            self.meter.setFixedHeight(height + self.meter.light_room)
+
     def set_bar_width(self, width):
         self.meter.setFixedWidth(width)
         self.label.setFixedWidth(width)
@@ -160,8 +164,9 @@ class NameTag(QWidget):
     """Under a channel's meter: its name turned on its side (as on a scribble strip), else its
     number."""
 
-    HEIGHT = 34  # (with names; SHORT: numbers only)
+    HEIGHT = 24  # (with names; SHORT: numbers only)
     SHORT = 12
+    hidden = False  # (Hide Names: the numbers only, the meters taller)
 
     def __init__(self, number):
         super().__init__()
@@ -194,7 +199,7 @@ class NameTag(QWidget):
         scale = max(1.0, abs(p.deviceTransform().m11()))
         c = theme.shared_colors()
         color = c["error"] if self.clip else c["warning"] if self.warned else c["text"]
-        key = (self.name, self.number, self.width(), self.height(), color.rgba(),
+        key = (self.name, self.hidden, self.number, self.width(), self.height(), color.rgba(),
                self.font().key(), scale)
         if getattr(self, "picture", (None,))[0] != key:
             picture = QPixmap(math.ceil(self.width() * scale), math.ceil(self.height() * scale))
@@ -210,13 +215,16 @@ class NameTag(QWidget):
         font.setPixelSize(8)
         p.setFont(font)
         p.setPen(color)
-        if not self.name:
+        if not self.name or self.hidden:
             p.drawText(QRectF(0, 0, self.width(), self.SHORT), Qt.AlignCenter, str(self.number))
             p.end()
             return
         metrics = p.fontMetrics()
         # (cut in the middle: the end, often the side or number, stays: "FR…L")
-        text = metrics.elidedText(self.name, Qt.ElideMiddle, self.height() - 2)
+        text = channelnames.short_name(self.name)
+        if metrics.horizontalAdvance(text) > self.height() - 2:
+            text = channelnames.initials(text)
+        text = metrics.elidedText(text, Qt.ElideMiddle, self.height() - 2)
         # (turned as the Flows page's names: read upwards, its end against the meter)
         p.translate(self.width() / 2.0, self.height() - 1)
         p.rotate(-90)
@@ -278,11 +286,18 @@ class MeterGroup(QWidget):
         for n, bar in enumerate(self.bars, 1):
             bar.label.set_warned(n in warned)
             if n in warned:
-                bar.setToolTip("%s %d %s" % (self.kind, n, warned[n]))
+                name = bar.label.name
+                bar.setToolTip("%s %d%s %s" % (self.kind, n, " (%s)" % name if name else "",
+                                               warned[n]))
 
     def set_room(self, height):
+        """The names' room under the meters; with Hide Names, the numbers only and the
+        names' room given to the meters."""
+        self.room = height
+        extra = NameTag.HEIGHT - NameTag.SHORT if NameTag.hidden else 0
         for bar in self.bars:
-            bar.label.set_room(height)
+            bar.label.set_room(NameTag.SHORT if NameTag.hidden else height)
+            bar.set_meter_height(METER_H + extra)
 
 
 class Tile(QWidget):
@@ -517,8 +532,9 @@ class AmpTile(Tile):
         # The names' room: as tall as the longest name turned (up to NameTag.HEIGHT).
         font = QFont(self.font())
         font.setPixelSize(9)
-        longest = max([QFontMetrics(font).horizontalAdvance(n) + 3 for n in
-                       list(shown["in"].values()) + list(outs_named.values()) if n] or [0])
+        longest = max([QFontMetrics(font).horizontalAdvance(channelnames.short_name(n)) + 3
+                       for n in list(shown["in"].values()) + list(outs_named.values()) if n]
+                      or [0])
         room = max(NameTag.SHORT, min(NameTag.HEIGHT, longest))
         self.inputs.set_room(room)
         self.outputs.set_room(room)
@@ -630,7 +646,7 @@ class PreampTile(Tile):
             self.inputs.set_names(names)
             font = QFont(self.font())
             font.setPixelSize(9)
-            longest = max([QFontMetrics(font).horizontalAdvance(n) + 3
+            longest = max([QFontMetrics(font).horizontalAdvance(channelnames.short_name(n)) + 3
                            for n in names.values()] or [0])
             self.inputs.set_room(max(NameTag.SHORT, min(NameTag.HEIGHT, longest)))
             self.setFixedWidth(max(TILE_W, 16 + count * BAR_W + 4))
@@ -642,6 +658,22 @@ class PreampTile(Tile):
                         ["+48V on %d" % phantom if phantom else ""], bool(values))
         self.box.activate()
         self.setFixedHeight(self.box.sizeHint().height())
+
+
+def refit_names(tile):
+    """A tile laid out again after Hide Names is turned on or off: its meters, its names'
+    room and its height."""
+    for group in (getattr(tile, "inputs", None), getattr(tile, "outputs", None)):
+        if isinstance(group, MeterGroup) and hasattr(group, "room"):
+            group.set_room(group.room)
+            for bar in group.bars:  # (the inner layouts first: their new heights)
+                bar.layout().activate()
+            group.layout().activate()
+    tile.box.activate()
+    tile.setFixedHeight(max(tile.box.sizeHint().height(), tile.box.heightForWidth(
+        tile.width()) if tile.box.hasHeightForWidth() else 0))
+    if hasattr(tile, "resized"):
+        tile.resized.emit()  # (the page laid out again: its tiles' places)
 
 
 class PreampsView(QWidget):
@@ -1628,13 +1660,20 @@ class MonitoringPage(QWidget):
         self.show_box.addItem("Problems Only", True)
         self.show_box.currentIndexChanged.connect(lambda _=None: self.refresh())
         left.addWidget(self.show_box)
-        self.hold = QPushButton("Peak Hold")
+        self.hold = QPushButton("Peak")
         self.hold.setCheckable(True)
         self.hold.setToolTip("Keep the highest peak on every meter until turned off")
         self.hold.toggled.connect(self._peak_hold)
         self.hold.setStyleSheet("QPushButton:checked { background: palette(highlight); "
                                 "border-color: palette(highlight); color: #ffffff; }")
         left.addWidget(self.hold)
+        self.hide_names = QPushButton("Hide Names")
+        self.hide_names.setCheckable(True)
+        self.hide_names.setToolTip("Channel numbers only under the meters, the meters taller; "
+                                   "each name stays in its tooltip")
+        self.hide_names.toggled.connect(self._hide_names)
+        self.hide_names.setStyleSheet(self.hold.styleSheet())
+        left.addWidget(self.hide_names)
         top.addWidget(self.show_side)
         self.tabs_pad = QSpacerItem(0, 0, QSizePolicy.Fixed, QSizePolicy.Minimum)
         top.addItem(self.tabs_pad)
@@ -2037,6 +2076,13 @@ class MonitoringPage(QWidget):
 
     def _peak_hold(self, on):
         Meter.hold = on
+
+    def _hide_names(self, on):
+        NameTag.hidden = on
+        for view in (self.amps, self.preamps):
+            for tile in view.tiles.values():
+                refit_names(tile)
+        self.refresh()
 
     def _apply_readings(self):
         pending, self.pending = self.pending, {}
