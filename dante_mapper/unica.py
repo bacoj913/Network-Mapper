@@ -216,8 +216,9 @@ def parse_meters(meters):
     the selected source of each input], "outputs": [dB under clip, from its headroom],
     "input_clip": [bool], "output": [{"clip", "limit", "reduction" (dB), "signal"}],
     "volts", "amps"}], "input_volts": [peak V], "selected": [the source in use of each input,
-    0-3: its place in the input's source list (None: not read)], "dsp_load": %}."""
-    inputs, clips, volts, selected = [], [], [], []
+    0-3: its slot (Src-n) in the input's source list (None: not read)], "present": [a source
+    of the input has signal (None: not read)], "dsp_load": %}."""
+    inputs, clips, volts, selected, present = [], [], [], [], []
     for ch in meters.get("source_selection") or []:
         if not isinstance(ch, dict):
             continue
@@ -229,6 +230,8 @@ def parse_meters(meters):
         dbu = _db((peak or 0) / 0.7746)
         inputs.append(None if dbu is None else dbu - INPUT_FULL_DBU)
         clips.append(bool(ch.get("signal_clipping_active")))
+        on = ch.get("signal_presence_active")
+        present.append(bool(on) if isinstance(on, (bool, int, float)) else None)
     outputs, states = [], []
     for ch in meters.get("output_process") or []:
         if not isinstance(ch, dict):
@@ -247,7 +250,7 @@ def parse_meters(meters):
                        "signal": bool(ch.get("signal_presence"))})
     load = (meters.get("dsp_tskmgr") or {}).get("dsp_load_avg")
     return {"inputs": inputs, "outputs": outputs, "input_clip": clips, "output": states,
-            "input_volts": volts, "selected": selected,
+            "input_volts": volts, "selected": selected, "present": present,
             "dsp_load": round(float(load)) if isinstance(load, (int, float)) else None}
 
 
@@ -410,31 +413,33 @@ def routed_inputs(reading):
 def input_sources(reading):
     """Each input's source in use: [{"index", "source" (its name), "rank" (1: the first
     priority), "backup" (on a lower priority than the first with a source)}], from the source
-    lists (read_controls "inputs") and the meters' "selected". "selected" is the priority in
-    use (0: the first), not a slot: every amplifier on Dante first and Analog as backup read
-    "on priority 4" when it was taken as a slot. Its slot is the priority's (Priority-n).
-    Only the inputs the matrix sends to an output (routed_inputs), when read, and on a slot
-    with a source."""
-    selected = (reading.get("meters") or {}).get("selected") or []
+    lists (read_controls "inputs") and the meters' "selected" and "present". "selected" is the
+    slot in use (Src-n; meter_peak_n is its level), and its priority is the place of that slot
+    in the priority order (Priority-k). An input with no signal on any source (it reports slot
+    0) is left out. Only the inputs the matrix sends to an output (routed_inputs), when read,
+    and on a slot with a source."""
+    meters = reading.get("meters") or {}
+    selected, present = meters.get("selected") or [], meters.get("present") or []
     routed = routed_inputs(reading)
     out = []
     for i in reading.get("inputs") or []:
         if routed is not None and i["index"] not in routed:
             continue
         n = i["index"] - 1
-        place = selected[n] if n < len(selected) else None
-        if place is None:
+        slot = selected[n] if n < len(selected) else None
+        if slot is None or (n < len(present) and present[n] is False):
             continue
         sources, order = i.get("sources") or [], i.get("priority") or []
-        slot = order[place] if place < len(order) and order[place] is not None else place
         if sources and not (slot < len(sources) and sources[slot]):
-            continue  # (on a slot with no source: no source has signal, not a backup)
+            continue  # (on a slot with no source)
         named = [p for p, k in enumerate(order)
                  if k is not None and k < len(sources) and sources[k]]
+        place = order.index(slot) if slot in order else None
         out.append({"index": i["index"],
                     "source": sources[slot] if slot < len(sources) else None,
-                    "rank": place + 1,
-                    "backup": bool(named) and place != named[0] and i.get("backup") is not False})
+                    "rank": None if place is None else place + 1,
+                    "backup": bool(named) and place is not None and place != named[0]
+                    and i.get("backup") is not False})
     return out
 
 
