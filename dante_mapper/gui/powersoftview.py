@@ -88,9 +88,7 @@ class PowersoftPage(LAcousticsPage):
         super().refresh(dict(reading, outputs=outputs))
         self.reading = reading
         if self.input_names is not None:  # (the source each input is on: P1, P2..)
-            shown = reading.get("inputs_shown")  # (named and in use only)
-            self.input_names.set_sources([s for s in unica.input_sources(reading)
-                                          if shown is None or s["index"] in shown])
+            self.input_names.set_sources(unica.input_sources(reading))
         self._scales(states)
 
     def _scales(self, states):
