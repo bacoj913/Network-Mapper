@@ -825,7 +825,14 @@ class FitView(QGraphicsView):
         self.setTransformationAnchor(QGraphicsView.AnchorUnderMouse)
         self.timer = QTimer(self)
         self.timer.setSingleShot(True)
-        self.timer.timeout.connect(self.fit)
+        self.timer.timeout.connect(self._fit_shown)
+        self.stale = False  # changed while hidden: fitted when shown
+
+    def _fit_shown(self):
+        """Fit now, or once shown: a hidden page is not laid out for nothing."""
+        self.stale = not self.isVisible()
+        if not self.stale:
+            self.fit()
 
     def changed(self, delay=0):
         """Its contents changed: fit them again (once the layout has settled; `delay` ms
@@ -866,26 +873,36 @@ class FitView(QGraphicsView):
 
     def _widen(self):
         """The amplifier tiles as wide as fills the page's width at the scale its height
-        allows (up to WIDEST times TILE_W): the page's empty sides used."""
-        width = TILE_W
-        self.widget.set_tile_width(width)
-        self.widget.layout().activate()
-        size = self.widget.layout().sizeHint()
+        allows (up to WIDEST times TILE_W): the page's empty sides used. The page's width
+        grows in straight lines with the tiles' width, so a few tries find it (each try lays
+        every tile out again)."""
+        def page(width):
+            self.widget.set_tile_width(width)
+            self.widget.layout().activate()
+            return self.widget.layout().sizeHint()
+        low, high = TILE_W, int(TILE_W * WIDEST)
+        size = page(low)
         room = self.viewport().size()
         scale = max(self.MIN_SCALE, min(  # (the scale fit() will take)
             self.MAX_SCALE, (room.width() + self.covered) / max(1, size.width()),
             room.height() / max(1, size.height())))
         across = (room.width() + self.covered - 4) / scale  # (the width the page may take:
         # a little short of the edge, so no scroll bar comes and goes)
-        low, high = TILE_W, int(TILE_W * WIDEST)  # (low fits; a few tries between)
-        while high - low > 4:
-            mid = (low + high) // 2
-            self.widget.set_tile_width(mid)
-            self.widget.layout().activate()
-            if self.widget.layout().sizeHint().width() > across:
-                high = mid
+        low_w, high_w = size.width(), page(high).width()
+        if high_w <= across:
+            return  # (the widest fits)
+        for _ in range(8):
+            if high - low <= 4 or high_w <= low_w:
+                break
+            guess = low + int((across - low_w) * (high - low) / (high_w - low_w))
+            guess = max(low + 1, min(high - 1, guess))
+            width = page(guess).width()
+            if width > across:
+                high, high_w = guess, width
             else:
-                low = mid
+                low, low_w = guess, width
+                if across - width < 4:
+                    break
         self.widget.set_tile_width(low)
 
     def mousePressEvent(self, event):
@@ -932,6 +949,8 @@ class FitView(QGraphicsView):
     def showEvent(self, event):
         super().showEvent(event)
         self._shade()  # (the theme may have changed while it was hidden)
+        if self.stale:
+            self.changed()
 
     def resizeEvent(self, event):
         super().resizeEvent(event)

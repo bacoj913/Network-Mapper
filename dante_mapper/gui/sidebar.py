@@ -11,6 +11,8 @@ Sidebar or the toolbar's sidebar button hides the whole sidebar.
 
 import json
 
+import shiboken6
+
 from PySide6.QtCore import QSettings, Qt, Signal
 from PySide6.QtGui import QBrush, QColor, QFont, QPalette
 from PySide6.QtWidgets import QAbstractItemView, QMenu, QTreeWidget, QTreeWidgetItem
@@ -104,7 +106,9 @@ class Sidebar(QTreeWidget):
         to leave out (Audio Devices Only), and `groups` is {name: [device ids on this map]}."""
         self.setUpdatesEnabled(False)
         for item in self.sections.values():
-            item.takeChildren()
+            for child in item.takeChildren():
+                # (a taken item and its children hold each other: deleted here, else kept)
+                shiboken6.delete(child)
         self._fill_problems(model["issues"])
         self._fill_groups(groups)
         self.issues = {}
