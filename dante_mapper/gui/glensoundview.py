@@ -53,6 +53,8 @@ class Meter(QWidget):
     from the first clip until clicked. `clipped(bool)`: the channel reached CLIP, or HOLD
     seconds after it last did, it no longer has."""
 
+    hold = False  # Peak Hold: every meter keeps its highest peak until turned off
+
     clipped = Signal(bool)
 
     def __init__(self, height=150):
@@ -77,7 +79,7 @@ class Meter(QWidget):
         peak = self.peak
         if db is None:
             peak = None
-        elif peak is None or db >= peak[0] or now - peak[1] > HOLD:
+        elif peak is None or db >= peak[0] or (not Meter.hold and now - peak[1] > HOLD):
             peak = (db, now)  # (the highest level of the last HOLD seconds, and when)
         if db is not None and (db if heat is None else heat) >= CLIP:  # (volts: from heat)
             self.clip_at = now

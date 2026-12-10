@@ -402,5 +402,24 @@ class LiveTest(unittest.TestCase):
         self.assertEqual(out["settings"][0][1], "Volume")
 
 
+class PeakHold(unittest.TestCase):
+    def test_hold_keeps_the_highest_peak(self):
+        from unittest import mock
+        from PySide6.QtWidgets import QApplication
+        from dante_mapper.gui import glensoundview as G
+        QApplication.instance() or QApplication([])
+        meter = G.Meter(100)
+        with mock.patch.object(G.time, "monotonic", side_effect=[0.0, 10.0, 20.0]):
+            meter.set_level(-6.0)
+            G.Meter.hold = True
+            try:
+                meter.set_level(-30.0)
+            finally:
+                G.Meter.hold = False
+            self.assertEqual(meter.peak[0], -6.0)
+            meter.set_level(-30.0)  # (hold off: the old peak drops)
+            self.assertEqual(meter.peak[0], -30.0)
+
+
 if __name__ == "__main__":
     unittest.main()

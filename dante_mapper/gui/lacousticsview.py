@@ -56,6 +56,31 @@ def on_button(tip="Output on when lit (off: muted)"):
     return button
 
 
+class PowerButton(QPushButton):
+    """The amplifier's power: checked in standby. Shows "On" (green) or "Standby" (amber);
+    a click changes it."""
+
+    def __init__(self):
+        super().__init__("On")
+        self.setCheckable(True)
+        self.setFixedSize(88, 24)
+        self.toggled.connect(self._show)
+        self._show(False)
+
+    def _show(self, standby):
+        c = theme.colors(theme.is_dark())
+        color = c["warning" if standby else "ok"].name()
+        self.setText("Standby" if standby else "On")
+        self.setToolTip("In standby. Click to turn on" if standby else
+                        "On. Click for standby")
+        self.setStyleSheet("QPushButton { padding: 0px; font-weight: 600; background: %s; "
+                           "border-color: %s; color: #1a1a1a; }" % (color, color))
+
+    def setChecked(self, on):
+        super().setChecked(on)
+        self._show(on)  # (also with signals blocked)
+
+
 def gain_text(value):
     return "%g dB" % (round(float(value) * 2) / 2) if value is not None else ""
 
@@ -490,8 +515,8 @@ class LAcousticsPage(QWidget):
         grid = QGridLayout()
         grid.setHorizontalSpacing(14)
         grid.setVerticalSpacing(6)
-        grid.addWidget(QLabel("Standby"), 0, 0)
-        grid.addWidget(self._check("Standby"), 0, 1, Qt.AlignLeft)
+        grid.addWidget(QLabel("Power"), 0, 0)
+        grid.addWidget(self._check("Standby", box=PowerButton()), 0, 1, Qt.AlignLeft)
         identify = QPushButton("Identify")
         identify.setToolTip("Flash the amplifier's front panel")
         identify.clicked.connect(lambda: self.changed.emit("Identify", "On"))

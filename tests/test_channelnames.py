@@ -45,5 +45,17 @@ class ChannelNamesTest(unittest.TestCase):
         self.assertEqual(shown["input_names"], ["IN 1", "IN 2", "", ""])
 
 
+@unittest.skipUnless(importlib.util.find_spec("PySide6"), "needs PySide6")
+class SubscribedInputs(unittest.TestCase):
+    def test_source_shown_as_channel_at_device(self):
+        from dante_mapper.gui import channelnames
+        d = {"name": "AMP-1", "rx_channels": [
+            {"number": 1, "name": "IN 1", "tx_channel": "01", "tx_device": "DANTE-TX"},
+            {"number": 2, "name": "IN 2"},
+            {"number": 3, "name": "IN 3", "tx_channel": "05", "tx_device": "."}]}
+        self.assertEqual(channelnames.dante_inputs(d),
+                         {1: "01@DANTE-TX", 2: "IN 2", 3: "05@AMP-1"})
+
+
 if __name__ == "__main__":
     unittest.main()
