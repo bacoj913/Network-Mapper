@@ -1080,9 +1080,10 @@ def _routed_dante(raw, away, log, ask=None, workers=32):
 # --- Building the model ----------------------------------------------------------------
 
 def linklocal_route_issue(raw, devices, issues):
-    """169.254 traffic leaving through a card with no 169.254 address (macOS puts the route
-    on its first network service, often Wi-Fi) while other cards have one: devices on
-    169.254 do not answer."""
+    """A note: 169.254 traffic leaves through a card with no 169.254 address (macOS puts the
+    route on its first network service, often Wi-Fi) while other cards have one. Network
+    Mapper sends from each device's card and still reaches them; other apps (a web browser,
+    ping, the maker's software) follow the route and do not."""
     card = raw.get("linklocal_route")
     own = raw.get("own") or []
     linklocal = [i["name"] for i in own if str(i.get("ip") or "").startswith("169.254.")]
@@ -1091,10 +1092,10 @@ def linklocal_route_issue(raw, devices, issues):
     if not any(str(ip).startswith("169.254.") for d in devices for ip in d.get("ips") or []):
         return
     wifi = any(i["name"] == card and i.get("wifi") for i in own)
-    _issue(issues, "warning", "169.254 traffic leaves through %s%s, not %s: devices on 169.254 "
-           "do not answer. Put the wired network above Wi-Fi in the network service order, "
-           "or use Trunk Mode" % (card, " (Wi-Fi)" if wifi else "",
-                                  " or ".join(dict.fromkeys(linklocal))))
+    _issue(issues, "info", "Other apps send 169.254 traffic through %s%s, not %s: a web browser, "
+           "ping or the maker's software may not reach devices on 169.254 (Network Mapper is "
+           "not affected). Put the wired network above Wi-Fi in the network service order"
+           % (card, " (Wi-Fi)" if wifi else "", " or ".join(dict.fromkeys(linklocal))))
 
 
 def _issue(issues, severity, text, **refs):

@@ -495,7 +495,7 @@ class Status(unittest.TestCase):
 
 
 class LinkLocalRoute(unittest.TestCase):
-    """The scan warns when 169.254 traffic leaves through a card with no 169.254 address."""
+    """The scan notes when 169.254 traffic leaves through a card with no 169.254 address."""
 
     def test_parse(self):
         mac = "   route to: 169.254.1.1\ndestination: 169.254.0.0\n  interface: en0\n"
@@ -512,7 +512,9 @@ class LinkLocalRoute(unittest.TestCase):
         issues = []
         topology.linklocal_route_issue({"linklocal_route": "en0", "own": own}, devices, issues)
         self.assertEqual(len(issues), 1)
-        self.assertIn("169.254 traffic leaves through en0 (Wi-Fi), not vlan0", issues[0]["text"])
+        self.assertIn("169.254 traffic through en0 (Wi-Fi), not vlan0", issues[0]["text"])
+        self.assertIn("Network Mapper is not affected", issues[0]["text"])
+        self.assertEqual(issues[0]["severity"], "info")
         for raw, devs in (({"linklocal_route": "vlan0", "own": own}, devices),
                           ({"linklocal_route": "en0", "own": own[:1]}, devices),
                           ({"linklocal_route": "en0", "own": own},
