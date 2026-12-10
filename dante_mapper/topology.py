@@ -834,6 +834,43 @@ def _drop_foreign_mdns(raw, devices):
             devices.remove(d)
 
 
+def _merge_same_dante(devices):
+    """Dante devices with a MAC in common, as one: the one with the most it reports (a model,
+    services, a host name that is not an address) kept, with the other's addresses, MACs and
+    whatever it lacks. Returns {removed id: kept device}."""
+    def score(d):
+        host = str(d.get("host") or "")
+        return (bool(d.get("model")), not d.get("errors"), bool(d.get("services")),
+                bool(host) and not re.match(r"^\d+\.\d+\.\d+\.\d+$", host),
+                len(d.get("tx_channels") or []) + len(d.get("rx_channels") or []))
+    gone = {}
+    by_mac = {}
+    for d in list(devices):
+        if not d.get("dante"):
+            continue
+        other = next((by_mac[m] for m in d["macs"] if m in by_mac), None)
+        if other is None:
+            for m in d["macs"]:
+                by_mac[m] = d
+            continue
+        keep, drop = (other, d) if score(other) >= score(d) else (d, other)
+        for key in ("ips", "macs"):
+            keep[key] = keep[key] + [x for x in drop[key] if x not in keep[key]]
+        for key, value in drop.items():
+            if value and not keep.get(key):
+                keep[key] = value
+        if not drop.get("errors"):
+            keep["errors"] = []  # (it answered at one of its addresses)
+        devices.remove(drop)
+        gone[drop["id"]] = keep
+        for gid, kept in gone.items():
+            if kept is drop:
+                gone[gid] = keep
+        for m in keep["macs"]:
+            by_mac[m] = keep
+    return gone
+
+
 def _same_by_mac_suffix(devices):
     """A device known only by name (mDNS, at an address with no MAC: a link-local address)
     whose name ends in the last three bytes of a MAC ("Riedel-NSA-002A-14-4A-13") and a device
@@ -1273,6 +1310,17 @@ def build(raw):
             else:
                 _issue(issues, "warning", "%s does not answer Dante control: %s"
                        % (name, "; ".join(device["errors"])), device=device_id)
+
+    # One Dante device found twice (at two addresses: its mDNS name at one, an address alone
+    # at another): the same MAC is one device.
+    gone = _merge_same_dante(devices)
+    if gone:
+        answered = {d["id"] for d in gone.values() if not d.get("errors")}
+        issues[:] = [i for i in issues if i.get("device") not in gone and not (
+            i.get("device") in answered and "does not answer Dante control" in i["text"])]
+        for key, device in list(by_name.items()):
+            if device["id"] in gone:
+                by_name[key] = gone[device["id"]]
 
     # Unica amplifiers that answered discovery but not Dante mDNS (for example, Dante on another
     # interface or VLAN, or a model without Dante).

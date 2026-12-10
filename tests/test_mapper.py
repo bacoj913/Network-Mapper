@@ -1092,6 +1092,24 @@ class TopologyTest(unittest.TestCase):
         console = {d["name"]: d for d in model["devices"]}["FOH-CONSOLE"]
         self.assertEqual([a["if"] for a in console["attachments"]], [1, 1])
 
+    def test_same_dante_device_at_two_addresses(self):
+        """A Dante device found twice, by its name at one address and by an address alone at
+        another (the same MAC), is one device with both addresses."""
+        raw = demo.raw()
+        box = next(d for d in raw["devices"].values() if d["name"] == "STAGEBOX-1")
+        mac = next(d for d in topology.build(demo.raw())["devices"]
+                   if d["name"] == "STAGEBOX-1")["macs"][0]
+        raw["arp"]["192.0.2.15"] = mac
+        raw["devices"]["192.0.2.15"] = {
+            "host": "192.0.2.15", "name": None, "ips": ["192.0.2.15"], "services": {},
+            "tx_channels": [], "arc": {"arc_name": "STAGEBOX-1", "tx_count": 16,
+                                       "rx_count": 0}}
+        model = topology.build(raw)
+        boxes = [d for d in model["devices"] if d["name"] == "STAGEBOX-1"]
+        self.assertEqual(len(boxes), 1)
+        self.assertIn("192.0.2.15", boxes[0]["ips"])
+        self.assertEqual(boxes[0]["host"], box["host"])
+
     def test_unit_ports_joined(self):
         """A device known only by its MAC on a Dante device's switch port, from its maker, is
         joined to it as another port (a Yamaha console's control port by the same MAC prefix,

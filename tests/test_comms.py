@@ -1294,6 +1294,7 @@ class StateTest(unittest.TestCase):
         new = copy.deepcopy(last["devices"]["foh-console.local"])
         new.update(name="NEW-STAGEBOX", host="new-stagebox.local", ips=["192.168.1.250"])
         new["arc"].update(name="NEW-STAGEBOX", arc_name="NEW-STAGEBOX")
+        new["services"]["cmc"]["txt"]["id"] = "001dc1fffe109999"  # (its own MAC)
         state._partial({"devices": {"new-stagebox.local": new}})  # (found by this scan)
         found = {d["name"] for d in state.model["devices"]}
         self.assertIn("NEW-STAGEBOX", found)
