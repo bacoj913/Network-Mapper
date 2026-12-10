@@ -1065,7 +1065,8 @@ class AmpsView(QWidget):
                 if side == "other":  # (in a row under the stage, not in columns)
                     other, grid = _group(title, [], self.column_max)
                     for i, tile in enumerate(tiles):
-                        grid.addWidget(tile, i // OTHER_ROW, i % OTHER_ROW)
+                        grid.addWidget(tile, i // OTHER_ROW, i % OTHER_ROW,
+                                       Qt.AlignTop | Qt.AlignLeft)
                     continue
                 panel, grid = _group(title, tiles, self.column_max)
                 self.grids.append((grid, tiles))
@@ -1400,7 +1401,8 @@ def place_tiles(grid, tiles, column_max):
     for tile in tiles:
         grid.removeWidget(tile)
     for i, tile in enumerate(tiles):
-        grid.addWidget(tile, i % column_max, i // column_max)
+        grid.addWidget(tile, i % column_max, i // column_max,
+                       Qt.AlignTop | Qt.AlignLeft)  # (tops in line across a row)
 
 
 def _group(title, tiles, column_max=COLUMN_MAX):
