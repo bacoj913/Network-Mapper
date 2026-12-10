@@ -318,6 +318,17 @@ class TypeDelegate(QStyledItemDelegate):
         self._label(editor, editor.property("full") or index.data(Qt.UserRole) or "None")
 
 
+def _pair(*widgets):
+    """Controls side by side in one row of a group."""
+    box = QWidget()
+    h = QHBoxLayout(box)
+    h.setContentsMargins(0, 0, 0, 0)
+    h.setSpacing(6)
+    for w in widgets:
+        h.addWidget(w)
+    return box
+
+
 def _group(rows, colors):
     """A rounded group of label / value rows, as macOS's settings sheets show them. `rows`:
     [(label, widget or text)]."""
@@ -365,36 +376,68 @@ class DetailsDialog(QDialog):
         colors = theme.colors(theme.is_dark())
         self.colors = colors
         outer = QVBoxLayout(self)
-        outer.setContentsMargins(14, 14, 14, 12)
-        # The name and status across the top: a long message wraps there, and never widens
-        # the page list (it pushed the settings to the right).
-        head = QLabel("VLAN %s · %s" % (row.get("vlan") or "?", row.get("name") or "No Name"))
-        head.setStyleSheet("font-weight: 600;")
-        outer.addWidget(head)
+        outer.setContentsMargins(14, 10, 14, 12)
+        body = QHBoxLayout()
+        body.setSpacing(16)
+        # The sidebar, as macOS's: the VLAN and its state at the top, then the pages.
+        side = QFrame()
+        side.setObjectName("trunkSide")
+        side.setStyleSheet("#trunkSide { background: %s; border-radius: 8px; }"
+                           % colors["panel"].name())
+        side.setFixedWidth(max(200, self.fontMetrics().horizontalAdvance("M" * 13)))
+        sv = QVBoxLayout(side)
+        sv.setContentsMargins(10, 12, 10, 10)
+        sv.setSpacing(2)
+        title = QLabel("VLAN %s" % (row.get("vlan") or "?"))
+        font = title.font()
+        font.setPointSizeF(font.pointSizeF() * 1.15)
+        font.setBold(True)
+        title.setFont(font)
+        sv.addWidget(title)
+        parts = (row.get("name") or "No Name", row.get("interface") or "")
+        sub = QLabel(" · ".join(x for x in parts if x))
+        sub.setStyleSheet("color: %s;" % colors["muted"].name())
+        sv.addWidget(sub)
         severity, text = context.get("status") or ("info", "")
+        color = (colors["ok"] if severity == "ok" else
+                 colors[SEVERITY_COLOR.get(severity, "muted")]).name()
+        word = {"ok": "No problems", "warning": "Warning", "error": "Problem"}.get(severity)
+        dot = QLabel("<span style='color: %s'>●</span> %s" % (color, word or "Not checked"))
+        dot.setStyleSheet("color: %s;" % colors["muted"].name())
+        sv.addWidget(dot)
+        sv.addSpacing(10)
+        self.list = QListWidget()
+        self.list.setObjectName("trunkPages")
+        self.list.setStyleSheet(
+            "QListWidget#trunkPages { background: transparent; border: none; outline: none; }"
+            " QListWidget#trunkPages::item { padding: 0 8px; border-radius: 6px; }"
+            " QListWidget#trunkPages::item:selected { background: %s; color: %s; }"
+            % (colors["accent"].name(), colors["accent_text"].name()))
+        for name in self.PAGES:
+            item = QListWidgetItem(name)
+            item.setSizeHint(QSize(0, self.fontMetrics().height() + 12))
+            self.list.addItem(item)
+        sv.addWidget(self.list, 1)
+        body.addWidget(side)
+        right = QVBoxLayout()
+        right.setSpacing(6)
+        # A problem: the whole message above the page, word-wrapped (never widening it).
         state = QLabel(text)
         state.setWordWrap(True)
-        state.setStyleSheet("color: %s;" % (colors["ok"] if severity == "ok" else colors[
-            SEVERITY_COLOR.get(severity, "muted")]).name())
-        state.setVisible(bool(text))
+        state.setStyleSheet("color: %s;" % color)
+        state.setVisible(bool(text) and severity in ("warning", "error"))
         self.status_label = state
-        outer.addWidget(state)
-        outer.addSpacing(6)
-        body = QHBoxLayout()
-        side = QVBoxLayout()
-        self.list = QListWidget()
-        self.list.setObjectName("settingsList")
-        self.list.addItems(self.PAGES)
-        self.list.setFixedWidth(max(160, self.fontMetrics().horizontalAdvance("M" * 12)))
-        side.addWidget(self.list, 1)
-        body.addLayout(side)
-        body.addSpacing(10)
+        right.addWidget(state)
+        if text and severity in ("warning", "error"):
+            right.addSpacing(4)
         self.stack = QStackedWidget()
         self.stack.addWidget(self._tcpip())
         self.stack.addWidget(self._dns())
         self.stack.addWidget(self._hardware())
-        body.addWidget(self.stack, 1)
+        right.addWidget(self.stack, 1)
+        body.addLayout(right, 1)
         outer.addLayout(body, 1)
+        outer.addSpacing(6)
         buttons = QHBoxLayout()
         buttons.addStretch(1)
         cancel = QPushButton("Cancel")
@@ -408,7 +451,16 @@ class DetailsDialog(QDialog):
         only_default(self, ok)
         self.list.currentRowChanged.connect(self.stack.setCurrentIndex)
         self.list.setCurrentRow(0)
-        self.resize(max(720, self.sizeHint().width()), max(420, self.sizeHint().height()))
+        self.resize(max(720, self.sizeHint().width()), max(460, self.sizeHint().height()))
+
+    def _section(self, layout, text, first=False):
+        """An UPPERCASE section heading (the design language's), above a group."""
+        if not first:
+            layout.addSpacing(8)
+        label = QLabel(text.upper())
+        label.setStyleSheet("color: %s; font-weight: 600;" % self.colors["muted"].name())
+        layout.addWidget(label)
+        layout.addSpacing(2)
 
     def _field(self, text, placeholder=""):
         edit = QLineEdit(text or "")
@@ -431,25 +483,27 @@ class DetailsDialog(QDialog):
         self.router = self._field(self.row.get("router"), "None")
         self.ip.editingFinished.connect(self._split)
         self.configure.currentIndexChanged.connect(self._configure_changed)
+        self.configure.setSizeAdjustPolicy(QComboBox.AdjustToContents)
+        self._section(v, "IPv4", first=True)
         v.addWidget(_group([("Configure IPv4", self.configure), ("IP Address", self.ip),
                             ("Subnet Mask", self.mask), ("Router", self.router)], self.colors))
-        v.addSpacing(6)
+        self.hint = _note("")
+        v.addWidget(self.hint)
         sub = self.context.get("company")
         if sub is not None:  # (the company profile's subnet for this VLAN and type)
-            rows = [("Company Subnet", "%s · %s" % (sub["name"], sub["subnet"]))]
+            rows = [("Subnet", "%s · %s" % (sub["name"], sub["subnet"]))]
             if sub["gateway"]:
                 rows.append(("Gateway", sub["gateway"]))
             rows.append(("Range for This Computer", ", ".join(
                 "%s – %s" % r for r in sub["computer"]) or "None: set the address Manually"))
+            self._section(v, "Company Profile")
             v.addWidget(_group(rows, self.colors))
-            v.addSpacing(6)
         seen = self.context.get("networks") or []
+        self._section(v, "Seen on This VLAN")
         v.addWidget(_group([
-            ("Free Addresses Seen", self.context.get("free") or "None known"),
-            ("Networks Seen", ", ".join(str(n) for n, _c in seen) or "None yet"),
-            ("Devices on This VLAN", str(self.context.get("devices", 0)))], self.colors))
-        self.hint = _note("")
-        v.addWidget(self.hint)
+            ("Free Addresses", self.context.get("free") or "None known"),
+            ("Networks", ", ".join(str(n) for n, _c in seen) or "None yet"),
+            ("Devices", str(self.context.get("devices", 0)))], self.colors))
         v.addStretch(1)
         self._configure_changed()
         return page
@@ -481,24 +535,52 @@ class DetailsDialog(QDialog):
         box = QWidget()
         v = QVBoxLayout(box)
         v.setContentsMargins(0, 0, 0, 0)
-        head = QLabel(title)
-        head.setStyleSheet("font-weight: 600;")
-        v.addWidget(head)
+        v.setSpacing(0)
+        self._section(v, title, first=True)
+        # As macOS's: the list in a rounded group, + and − at its foot.
+        frame = QFrame()
+        frame.setObjectName("trunkGroup")
+        frame.setStyleSheet("#trunkGroup { background: %s; border-radius: 8px; }"
+                            % self.colors["panel"].name())
+        fv = QVBoxLayout(frame)
+        fv.setContentsMargins(4, 4, 4, 4)
+        fv.setSpacing(2)
         items = QListWidget()
-        items.setAlternatingRowColors(True)
+        items.setStyleSheet("QListWidget { background: transparent; border: none; }")
         for value in values or []:
             item = QListWidgetItem(value)
             item.setFlags(item.flags() | Qt.ItemIsEditable)
             items.addItem(item)
-        items.setMaximumHeight(self.fontMetrics().height() * 6)
-        v.addWidget(items)
+        items.setFixedHeight(self.fontMetrics().height() * 6)
+        fv.addWidget(items)
+        empty = QLabel("None: from DHCP" if title == "DNS Servers" else "None")
+        empty.setStyleSheet("color: %s; padding: 4px 6px;" % self.colors["muted"].name())
+        line = QFrame()
+        line.setFixedHeight(1)
+        line.setStyleSheet("background: %s;" % self.colors["border"].name())
+        fv.addWidget(line)
         row = QHBoxLayout()
+        row.setSpacing(2)
         add, remove = QPushButton("+"), QPushButton("−")
         for b in (add, remove):
-            b.setFixedWidth(b.sizeHint().height() + 8)
+            b.setFlat(True)
+            b.setFixedSize(28, 24)
+            b.setStyleSheet("QPushButton { padding: 0px; border: none; background: "
+                            "transparent; font-weight: 600; } QPushButton:hover { "
+                            "background: %s; border-radius: 6px; }"
+                            % self.colors["row_hover"].name())
             row.addWidget(b)
         row.addStretch(1)
-        v.addLayout(row)
+        fv.addLayout(row)
+        v.addWidget(frame)
+
+        def shown():  # (an empty list says so)
+            empty.setVisible(items.count() == 0)
+            items.setVisible(items.count() > 0)
+        fv.insertWidget(1, empty)
+        items.model().rowsInserted.connect(shown)
+        items.model().rowsRemoved.connect(shown)
+        shown()
 
         def added():
             item = QListWidgetItem(placeholder)
@@ -517,6 +599,7 @@ class DetailsDialog(QDialog):
         v.addWidget(box)
         v.addSpacing(8)
         box, self.search = self._list("Search Domains", self.row.get("search"), "show.lan")
+        v.addSpacing(8)
         v.addWidget(box)
         v.addWidget(_note("Used only for names in these domains, on this VLAN."))
         v.addStretch(1)
@@ -546,9 +629,10 @@ class DetailsDialog(QDialog):
         self.mtu_mode.setCurrentIndex(1 if self.row.get("mtu") else 0)
         self.mtu.setEnabled(bool(self.row.get("mtu")))
         self.mtu_mode.currentIndexChanged.connect(lambda n: self.mtu.setEnabled(n == 1))
+        self._section(v, "Interface", first=True)
         v.addWidget(_group([("Physical Interface", self.parent_box), ("VLAN", self.vlan),
                             ("MAC Address", self.context.get("mac") or "Unknown"),
-                            ("MTU", self.mtu_mode), ("", self.mtu)], self.colors))
+                            ("MTU", _pair(self.mtu_mode, self.mtu))], self.colors))
         v.addStretch(1)
         return page
 

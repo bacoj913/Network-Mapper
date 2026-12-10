@@ -815,8 +815,9 @@ class Window(unittest.TestCase):
         sheet.show()
         self.app.processEvents()
         self.assertTrue(sheet.status_label.wordWrap())
-        self.assertEqual(sheet.list.width(), sheet.list.maximumWidth())
-        self.assertLess(sheet.list.geometry().right(), sheet.stack.geometry().left())
+        side = sheet.list.parentWidget()  # (the sidebar: a fixed width)
+        self.assertEqual(side.width(), side.maximumWidth())
+        self.assertLess(side.geometry().right(), sheet.stack.geometry().left())
         sheet.close()
         sheet.deleteLater()
 
