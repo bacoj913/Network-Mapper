@@ -290,3 +290,26 @@ class PortBlinkTest(unittest.TestCase):
         seen = []
         face.flicker(chance=lambda p: seen.append(p) or False)
         self.assertTrue(0.15 < seen[0] <= 0.75)  # (busier: more often dark)
+
+
+class AmpTileTest(unittest.TestCase):
+    """An amplifier tile: a reading that changes only the meters moves only the meters."""
+
+    def test_meters_only(self):
+        d = {"id": "a1", "name": "AMP-1", "kind": "amplifier", "ips": ["192.0.2.10"],
+             "unica": {"health": {"temps": [40.0] * 4}}}
+        tile = monitoring.AmpTile(d, None, "split")
+        health = {"temps": [40.0] * 4}
+        tile.set_reading({"health": health, "meters": {"inputs": [-20.0] * 4,
+                                                       "outputs": [-20.0] * 4}})
+        self.assertFalse(tile._meters_only({"health": {"temps": [41.0] * 4},
+                                            "meters": {"inputs": [-10.0] * 4,
+                                                       "outputs": [-10.0] * 4}}))
+        reading = {"health": {"temps": [41.0] * 4}, "meters": {"inputs": [-6.0] * 4,
+                                                               "outputs": [-6.0] * 4}}
+        self.assertFalse(tile._meters_only(reading))  # (the same health again: the meters)
+        reading = dict(reading, meters={"inputs": [-3.0] * 4, "outputs": [-3.0] * 4})
+        self.assertTrue(tile._meters_only(reading))
+        self.assertEqual(tile.inputs.bars[0].meter.level, -3.0)
+        reading = dict(reading, meters=dict(reading["meters"], selected=[1, 0, 0, 0]))
+        self.assertFalse(tile._meters_only(reading))  # (a source changed: the whole tile)

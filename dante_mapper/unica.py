@@ -373,7 +373,8 @@ def input_sources(reading):
     """Each input's source in use: [{"index", "source" (its name), "rank" (1: the first
     priority; None: not in the priority order), "backup" (on a lower priority than the first
     with a source)}], from the source lists (read_controls "inputs") and the meters'
-    "selected". Only the inputs the matrix sends to an output (routed_inputs), when read."""
+    "selected". Only the inputs the matrix sends to an output (routed_inputs), when read, and
+    on a slot with a source."""
     selected = (reading.get("meters") or {}).get("selected") or []
     routed = routed_inputs(reading)
     out = []
@@ -385,6 +386,8 @@ def input_sources(reading):
         if slot is None:
             continue
         sources, order = i.get("sources") or [], i.get("priority") or []
+        if sources and not (slot < len(sources) and sources[slot]):
+            continue  # (on a slot with no source: no source has signal, not a backup)
         named = [k for k in order if k is not None and k < len(sources) and sources[k]]
         rank = order.index(slot) + 1 if slot in order else None
         out.append({"index": i["index"],

@@ -61,6 +61,7 @@ COLUMN_MAX = 6  # amplifiers in a column before a zone's group takes a second co
 SEVERITY = {"error": 3, "warning": 2, "info": 1}
 NOTE_SECONDS = 8  # the "Click a device" note, after the page is first shown
 STATUS_MAX = 90  # characters of a table cell before it is cut short (the rest in its tooltip)
+SETTLE_MS = 300  # a tile resized by a reading: the page fitted again this long after
 WIDEST = 3.0  # an amplifier tile widened to fill the page: up to this many times TILE_W
 
 
@@ -216,6 +217,7 @@ class MeterGroup(QWidget):
         while len(self.bars) > count:
             bar = self.bars.pop()
             self.row.removeWidget(bar)
+            bar.hide()  # (not drawn over the others until it is deleted)
             bar.deleteLater()
         while len(self.bars) < count:
             bar = MeterBar(self.kind, len(self.bars) + 1)
@@ -416,7 +418,10 @@ class Tile(QWidget):
 
 class AmpTile(Tile):
     """One amplifier: a title bar (its name, cable tape label and model), its input and
-    output meters, and its state and temperature. Click: its Controls page in Config."""
+    output meters, and its state and temperature. Click: its Controls page in Config.
+    `resized`: its meters or height changed with a reading."""
+
+    resized = Signal()
 
     def __init__(self, device, code, style, issues=()):
         super().__init__(device, code, style, issues)
@@ -442,6 +447,8 @@ class AmpTile(Tile):
         name = d["name"]
         if reading:
             self.live = True
+            if self._meters_only(reading):
+                return
         if reading is None:  # (what the scan found)
             ps = d.get("unica") or {}
             reading = {"health": ps.get("health") or {}, "standby": ps.get("standby")} \
@@ -457,8 +464,11 @@ class AmpTile(Tile):
         outs = len(kept_meters.get("outputs") or []) or len(health.get("temps") or []) \
             or len(self.outputs.bars) or 4
         ins = len(kept_meters.get("inputs") or []) or len(self.inputs.bars) or outs
-        self.inputs.set_count(ins)
-        self.outputs.set_count(outs)
+        if (ins, outs) != (len(self.inputs.bars), len(self.outputs.bars)):
+            self.inputs.set_count(ins)
+            self.outputs.set_count(outs)
+            if self.width() != TILE_W:  # (widened: the meters share the room again)
+                self.set_tile_width(self.width())
         if meters:
             self.inputs.set_levels(meters.get("inputs") or [])
             self.outputs.set_levels(meters.get("outputs") or [])
@@ -511,6 +521,26 @@ class AmpTile(Tile):
         self.box.activate()  # (its height: what it holds, the state line as filled in)
         self.setFixedHeight(max(self.box.sizeHint().height(), self.box.heightForWidth(
             self.width()) if self.box.hasHeightForWidth() else 0))
+        if (ins, outs, self.height()) != getattr(self, "shape", None):
+            if getattr(self, "shape", None) is not None:
+                self.resized.emit()  # (the page fitted again, once the readings settle)
+            self.shape = (ins, outs, self.height())
+
+    def _meters_only(self, reading):
+        """A reading that changes only the levels (its health, settings, channel counts and
+        the sources in use as last time): the meters moved, nothing else. The rest of the
+        tile is filled in again only when one of those changes."""
+        meters = reading.get("meters") or {}
+        rest = (tuple(sorted((k, id(v)) for k, v in reading.items() if k != "meters")),
+                len(meters.get("inputs") or []), len(meters.get("outputs") or []),
+                tuple(meters.get("selected") or ()))
+        if rest != getattr(self, "rest", None):
+            self.rest = rest
+            return False
+        self.kept_meters = meters
+        self.inputs.set_levels(meters["inputs"])
+        self.outputs.set_levels(meters["outputs"])
+        return True
 
     def set_tile_width(self, width):
         """Wider, to fill the page (FitView._widen): the meters share the room."""
@@ -682,9 +712,11 @@ class FitView(QGraphicsView):
         self.timer.setSingleShot(True)
         self.timer.timeout.connect(self.fit)
 
-    def changed(self):
-        """Its contents changed: fit them again (once the layout has settled)."""
-        self.timer.start(0)
+    def changed(self, delay=0):
+        """Its contents changed: fit them again (once the layout has settled; `delay` ms
+        later, so several changes in a row are fitted once)."""
+        if not self.timer.isActive() or delay == 0:
+            self.timer.start(delay)
 
     def _scale_for(self, size):
         room = self.viewport().size()
@@ -728,7 +760,8 @@ class FitView(QGraphicsView):
         scale = max(self.MIN_SCALE, min(  # (the scale fit() will take)
             self.MAX_SCALE, (room.width() + self.covered) / max(1, size.width()),
             room.height() / max(1, size.height())))
-        across = (room.width() + self.covered) / scale  # (the width the page may take)
+        across = (room.width() + self.covered - 4) / scale  # (the width the page may take:
+        # a little short of the edge, so no scroll bar comes and goes)
         low, high = TILE_W, int(TILE_W * WIDEST)  # (low fits; a few tries between)
         while high - low > 4:
             mid = (low + high) // 2
@@ -829,9 +862,10 @@ def amp_groups(amps, profile):
 
 
 class AmpsView(QWidget):
-    """The Amplifiers tab."""
+    """The Amplifiers tab. `resized`: a tile's size changed with a reading."""
 
     clicked = Signal(str)
+    resized = Signal()
 
     def __init__(self):
         super().__init__()
@@ -905,6 +939,7 @@ class AmpsView(QWidget):
                 for d in devices:
                     tile = AmpTile(d, codes.get(d["id"]), style, issues.get(d["id"], ()))
                     tile.clicked.connect(self.clicked)
+                    tile.resized.connect(self.resized)
                     self.tiles[d["id"]] = tile
                     if not problems_only or tile.key:
                         tiles.append(tile)
@@ -1448,6 +1483,7 @@ class MonitoringPage(QWidget):
         self.amps = AmpsView()
         channelnames.notifier.changed.connect(self._names_changed)
         self.amps.clicked.connect(self.deviceActivated)
+        self.amps.resized.connect(lambda: self.amps_view.changed(SETTLE_MS))
         self.amps_empty = EmptyState("No amplifiers", "Powersoft and L-Acoustics amplifiers "
                                      "show here after a scan finds them.")
         self.receivers = ReceiversView()
@@ -1758,7 +1794,7 @@ class MonitoringPage(QWidget):
                 ip = d["unica"].get("ip") or (d.get("ips") or [None])[0]
                 if ip:
                     live = unica.Live(ip, self.ps_login(ip), len(tile.outputs.bars), emit,
-                                      every=0.2, full=10.0)
+                                      every=0.1, full=10.0)
                     live.start()
                     self.lives.append(live)
             elif d.get("lacoustics"):

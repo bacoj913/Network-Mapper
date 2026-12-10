@@ -161,6 +161,8 @@ class ControlsTest(unittest.TestCase):
         meters = unica.parse_meters({"source_selection": [{"selected_backup": 0}]})
         self.assertEqual(unica.input_sources(dict(reading, meters=meters)), [
             {"index": 1, "source": "Dante 1", "rank": 1, "backup": False}])
+        meters = unica.parse_meters({"source_selection": [{"selected_backup": 3}]})
+        self.assertEqual(unica.input_sources(dict(reading, meters=meters)), [])  # (no source)
 
     def test_matrix(self):
         """The inputs the matrix sends to each output; an input sent nowhere has no priority
@@ -176,7 +178,7 @@ class ControlsTest(unittest.TestCase):
         reading = unica.parse_controls(values, 2)
         self.assertEqual([o["sources"] for o in reading["outputs"]], [[1], [1]])
         self.assertEqual(unica.routed_inputs(reading), {1})
-        meters = unica.parse_meters({"source_selection": [{"selected_backup": 3}] * 2})
+        meters = unica.parse_meters({"source_selection": [{"selected_backup": 0}] * 2})
         self.assertEqual([s["index"] for s in unica.input_sources(dict(reading, meters=meters))],
                          [1])
         self.assertIsNone(unica.parse_controls({}, 2)["outputs"][0]["sources"])
