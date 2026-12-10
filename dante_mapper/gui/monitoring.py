@@ -125,10 +125,13 @@ class _Bridge(QObject):
 
 def _tile_colors(widget):
     """The fill of the tile a widget is on (Tile.body_colors): an opaque meter's background."""
-    tile = widget.parentWidget()
-    while tile is not None and not isinstance(tile, Tile):
-        tile = tile.parentWidget()
-    return tile.body_colors() if tile is not None else [_colors()["node_body"]]
+    tile = getattr(widget, "tile", None)
+    if tile is None:
+        tile = widget.parentWidget()
+        while tile is not None and not isinstance(tile, Tile):
+            tile = tile.parentWidget()
+        widget.tile = tile  # (looked up once: it is drawn many times a second)
+    return tile.body_colors() if tile is not None else [theme.shared_colors()["node_body"]]
 
 
 class MeterBar(QWidget):
@@ -406,7 +409,7 @@ class Tile(QWidget):
     def body_colors(self):
         """The fill of its body, in order: the tile's color, then the tint while it flashes
         (just found)."""
-        c = _colors()
+        c = theme.shared_colors()  # (not _colors(): called for each meter drawn)
         if NewDevices.shared().has(self.device["id"]):
             return [c["node_body"], NewDevices.tint(c["info"])]
         return [c["node_body"]]
