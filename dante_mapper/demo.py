@@ -90,6 +90,7 @@ SHOWCASE_PORTS = {
     14: "00:1d:c1:42:00:42",  # FS-II-BASE (Clear-Com FreeSpeak II, Comms View)
     15: "00:1d:c1:43:00:43",  # OMNEO-ODIN (RTS / Bosch, Comms View)
     16: "00:1d:c1:23:00:23",  # RMP-SL (Yamaha RMP-D8, read over RCP)
+    17: "00:1d:c1:24:00:24",  # PRODIGY-MP (DirectOut, read on TCP 5003)
 }
 
 
@@ -108,6 +109,34 @@ def preamp_reading(ip, model, name):
     return {"system": "rcp", "ip": ip, "model": model, "name": name, "inputs": inputs,
             "settings": settings, "runmode": "normal", "error": "none",
             "meters": [None if n % 5 == 4 else -40.0 + (n * 11) % 36 for n in range(inputs)]}
+
+
+def directout_reading(ip, name):
+    """A DirectOut PRODIGY.MP as read on TCP 5003 (directout.read): 16 inputs (MADI and
+    analog), 16 outputs (Dante), its routing, snapshots and status."""
+    from . import directout
+    inputs = ["MADI %d" % n for n in range(1, 9)] + ["AN IN %d" % n for n in range(1, 9)]
+    outputs = ["Dante %d" % n for n in range(1, 17)]
+    sources = ["madi_%d" % n for n in range(1, 9)] + ["analog_%d" % n for n in range(1, 9)]
+    state = {
+        "device_info": {"model": "PRODIGY.MP", "name": name, "serial_number": "DO-0001",
+                        "image_build": [3, 2]},
+        "settings": {
+            "input_labels": inputs, "input_mute": [0] * 15 + [1],
+            "input_polarity": [0, 0, 1] + [0] * 13,
+            "input_trim": [0.0, 0.0, -3.0, 2.5] + [0.0] * 12,
+            "output_labels": outputs, "mute": [0] * 14 + [1, 1],
+            "output_polarity": [0] * 16, "output_trim": [0.0] * 16,
+            "output_gain": [0.0] * 8 + [-6.0] * 6 + [-144.0, -144.0],
+            "easy_routing": sources[:14] + [None, None]},
+        "status": {"ref_frequency": 48000, "warnings": {"active": False, "message": ""},
+                   "ears_status": [{"active": 0}, {"active": 1}], "gpi": [False, False]},
+        "snapshots": [{"name": "Show", "valid": True, "position": 0},
+                      {"name": "Rehearsal", "valid": True, "position": 1},
+                      {"name": "Line Check", "valid": True, "position": 2},
+                      {"name": "", "valid": False}],
+        "last_snapshot_recalled_name": "Show"}
+    return directout.reading_from(ip, state)
 
 
 def _bound(listener, talker, talker_uid):
@@ -278,6 +307,8 @@ def raw():
         ("DS10-DELAYS", "192.168.10.35", "00:1d:c1:35:00:35", "d&b audiotechnik", "DS10", 0, 4,
          _rx([("In 1", "L@FOH-CONSOLE"), ("In 2", "R@FOH-CONSOLE")])),
         ("RMP-SL", "192.168.10.23", "00:1d:c1:23:00:23", "Yamaha", "RMP-D8", 8, 0, ()),
+        ("PRODIGY-MP", "192.168.10.24", "00:1d:c1:24:00:24", "DirectOut", "PRODIGY.MP", 64,
+         64, _rx([("Dante %d" % i, "%02d@STAGEBOX-1" % i) for i in range(1, 5)])),
         ("ULXD-RX", "192.168.10.40", "00:1d:c1:40:00:40", "Shure", "ULXD4Q", 4, 0, ()),
         ("EW-DX-RX", "192.168.10.41", "00:1d:c1:41:00:41", "Sennheiser", "EW-DX EM 4 DANTE",
          4, 0, ()),
@@ -323,7 +354,7 @@ def raw():
     }
     mon = {
         "ip": "192.168.10.4", "name": "SW-MON", "descr": "Managed gigabit switch",
-        "mac": "00:11:22:00:00:04", "ports": ports(16), "fdb": {
+        "mac": "00:11:22:00:00:04", "ports": ports(18), "fdb": {
             **{mac: port for port, mac in SHOWCASE_PORTS.items()},
             "00:11:22:00:00:03": 10, "00:11:22:00:00:02": 10, SELF_MAC: 10,
             "00:1d:c1:10:00:10": 10, "00:1d:c1:20:00:20": 10,
@@ -343,7 +374,7 @@ def raw():
     _config(stage, "M4250-10G2XF-PoE+", access={10: (1, 2, 3, 4, 5, 6, 7, 8)},
             trunk={9: (10, 20), 10: (10, 20)}, querier=(), poe=(240, 61))
     _config(mon, "M4250-16G2F-PoE+",
-            access={10: (1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 13, 14, 15, 16)},
+            access={10: (1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 13, 14, 15, 16, 17)},
             trunk={10: (10, 20)}, querier=(), poe=(125, 22))
     mon["ports"][10]["alias"] = stage["ports"][10]["alias"] = "Uplink STAGE-MON"
     foh["ports"][10]["alias"] = "Talkback (moved to control VLAN)"
@@ -447,6 +478,7 @@ def raw():
     raw["rcp"] = {"192.168.10.23": preamp_reading("192.168.10.23", "RMP-D8", "RMP-SL"),
                   "192.168.10.20": preamp_reading("192.168.10.20", "Rio3224-D2", "STAGEBOX-1"),
                   "192.168.10.21": preamp_reading("192.168.10.21", "Rio1608-D2", "RIO-SR")}
+    raw["directout"] = {"192.168.10.24": directout_reading("192.168.10.24", "PRODIGY-MP")}
     _add_secondary(raw)
     _empty_ports_down(raw["switches"])
     return raw

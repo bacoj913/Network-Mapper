@@ -61,6 +61,14 @@ def set_preamp_control(on):
     PREAMP_CONTROL[0] = bool(on)
 
 
+DIRECTOUT_CONTROL = [False]  # Settings → Beta → DirectOut control
+
+
+def set_directout_control(on):
+    """Allow changes on a DirectOut processor's pages (Settings → Beta)."""
+    DIRECTOUT_CONTROL[0] = bool(on)
+
+
 # A Dante device's settings in Config (devicesettings.DeviceSettingsPanel's pages).
 DANTE_PAGES = (("Device", "Name, sample rate, encoding, latency, clock, AES67, reboot"),
                ("Channels", "Transmit and receive channel names"),
@@ -280,6 +288,8 @@ class _GlensoundBridge(QObject):
     wl_reading = Signal(object)  # (ip, reading) from wireless.Live
     wl_sent = Signal(object)  # (device id, label, value, value before, error or "")
     la_done = Signal(object)  # (kind, target id, path, value, value before, error or "")
+    do_reading = Signal(object)  # (ip, reading) from directout.Live
+    do_sent = Signal(object)  # (device id, path, value, label, before (raw, text), error)
 
 
 class SwitchesPage(QWidget):
@@ -537,6 +547,7 @@ class SwitchesPage(QWidget):
         # A Glensound page: kept connected (live meters) while shown; changes sent at once.
         self.live = None  # glensound.Live
         self.gs_note = {}  # device id -> (text, color key) of the last send
+        self.do_labels = {}  # (device id, path) -> (label, value as shown) of a DirectOut send
         self.gs_bridge = _GlensoundBridge()
         self.gs_bridge.reading.connect(self._gs_reading)
         self.gs_bridge.sent.connect(self._gs_sent)
@@ -548,6 +559,8 @@ class SwitchesPage(QWidget):
         self.gs_bridge.la_done.connect(self._la_done)
         self.gs_bridge.wl_reading.connect(self._wl_reading)
         self.gs_bridge.wl_sent.connect(self._wl_sent)
+        self.gs_bridge.do_reading.connect(self._do_reading)
+        self.gs_bridge.do_sent.connect(self._do_sent)
         self.la_switch = None  # an LS10 shown: its target for changes {"id", "ips", …}
         self.la_pages = {}  # "Settings" / "Actions" -> an LS10's page
         self.la_reading_ips = set()  # (data models being read)
@@ -784,6 +797,8 @@ class SwitchesPage(QWidget):
             return True
         if _preamp_read(d):  # (sent at once; with Settings → Beta → Yamaha preamp control)
             return PREAMP_CONTROL[0]
+        if (d or {}).get("directout"):  # (sent at once; Settings → Beta → DirectOut control)
+            return DIRECTOUT_CONTROL[0]
         return c.get("system") in ("ccm", "rrcs", "greengo", "glensound") and \
             not c.get("error") and not c.get("note")
 
@@ -801,7 +816,7 @@ class SwitchesPage(QWidget):
         # (a Glensound device, an L-Acoustics amplifier: each change sent at once)
         glensound = ((d or {}).get("comms") or {}).get("system") == "glensound" or \
             bool((d or {}).get("lacoustics")) or bool((d or {}).get("wireless")) or \
-            _powersoft_read(d) or _preamp_read(d)
+            _powersoft_read(d) or _preamp_read(d) or bool((d or {}).get("directout"))
         self.review_button.setVisible(not glensound)  # (sent at once: nothing to review)
         self.undo_button.setToolTip(
             "Send the value from before the last change" if glensound else
@@ -904,6 +919,11 @@ class SwitchesPage(QWidget):
             return
         from .lacousticssettings import LAcousticsStripsPage
         from .wirelessview import WirelessPage
+        from .directoutview import DirectOutPage
+        if isinstance(self.view, DirectOutPage):  # (kept open)
+            self.view.set_editable(on and DIRECTOUT_CONTROL[0])
+            self._update_edit_bar(self.shown_device)
+            return
         if isinstance(self.view, (GlensoundPage, LAcousticsPage, LAcousticsSettingsPage,
                                   LAcousticsActionsPage, LAcousticsStripsPage,
                                   WirelessPage)):  # (kept open)
@@ -921,6 +941,11 @@ class SwitchesPage(QWidget):
         """The values from before the last send, as changes to review and send."""
         d = self._edit_target()
         if d is None or not self.last_sent.get(d["id"]):
+            return
+        if d.get("directout"):  # (sent at once: the value before, by its path)
+            for path, (value, text) in self.last_sent.pop(d["id"]).items():
+                label, now = self.do_labels.get((d["id"], path), (path, ""))
+                self._do_send(d, path, value, label, now)
             return
         if d.get("wireless"):  # (a receiver: sent at once)
             from .wirelessview import WirelessPage
@@ -1063,6 +1088,112 @@ class SwitchesPage(QWidget):
                     if row[1] == label:
                         row[2] = value
         if d is not None and d["id"] == device_id:
+            self._update_edit_bar(d)
+
+    # --- a DirectOut processor's pages (#102) ------------------------------------------------
+
+    def _do_ip(self, d):
+        ips = (d or {}).get("ips") or [None]
+        return ((d or {}).get("directout") or {}).get("ip") or ips[0]
+
+    def _do_start(self, view):
+        """Connect a DirectOut page: its controls usable with Allow changes (and Settings →
+        Beta → DirectOut control), each change sent at once, and the device kept connected
+        while the page is shown (its changes, made here or elsewhere, shown as they come)."""
+        from .. import directout
+        d = self.shown_device
+        if d is None:
+            return
+        view.set_editable(self.allow_changes and DIRECTOUT_CONTROL[0])
+        view.changed.connect(lambda path, value, label, before, d=d:
+                             self._do_send(d, path, value, label, before))
+        view.command.connect(lambda payload, label, d=d: self._do_command(d, payload, label))
+        ip = self._do_ip(d)
+        if ip and self.isVisible() and self.live is None:
+            self.live = directout.Live(ip, d["directout"], lambda r, ip=ip:
+                                       self.gs_bridge.do_reading.emit((ip, r)))
+            self.live.start()
+
+    def _do_reading(self, item):
+        """A newer reading from the processor shown: kept on the device, shown on its page."""
+        from .directoutview import DirectOutPage
+        ip, reading = item
+        d = self.shown_device
+        if self.live is None or d is None or not isinstance(self.view, DirectOutPage) or \
+                ip != self._do_ip(d):
+            return
+        d["directout"] = reading
+        self.view.refresh(reading)
+
+    def _do_send(self, d, path, value, label, before_text):
+        """Send one change to a DirectOut processor (on a thread); the result in the changes
+        row, the value before kept for Undo Last Send."""
+        import threading
+        from .. import directout
+        if not DIRECTOUT_CONTROL[0]:
+            return  # (Settings → Beta → DirectOut control is off)
+        reading = d.get("directout") or {}
+        before = directout.get(reading.get("state") or {}, path)
+        ip = self._do_ip(d)
+        self.gs_note[d["id"]] = ("Sending %s…" % label, None)
+        self._update_edit_bar(d)
+
+        def run():
+            try:
+                directout.send(ip, path, value)
+                error = ""
+            except directout.DirectOutError as err:
+                error = str(err)
+            self.gs_bridge.do_sent.emit((d["id"], path, value, label, (before, before_text),
+                                         error))
+        threading.Thread(target=run, daemon=True).start()
+
+    def _do_command(self, d, payload, label):
+        """Send a command (recall a snapshot, Identify); a recall asks first."""
+        import threading
+        from .. import directout
+        if not DIRECTOUT_CONTROL[0]:
+            return
+        if payload.startswith("recall_snapshot_") and not self._confirm(
+                label, "Every setting on the device changes to the snapshot's."):
+            return
+        ip = self._do_ip(d)
+        self.gs_note[d["id"]] = ("Sending %s…" % label, None)
+        self._update_edit_bar(d)
+
+        def run():
+            try:
+                directout.command(ip, payload)
+                error = ""
+            except directout.DirectOutError as err:
+                error = str(err)
+            self.gs_bridge.do_sent.emit((d["id"], None, payload, label, None, error))
+        threading.Thread(target=run, daemon=True).start()
+
+    def _do_sent(self, result):
+        from .. import directout
+        from .directoutview import DirectOutPage
+        device_id, path, value, label, before, error = result
+        d = self.shown_device
+        shown = d is not None and d["id"] == device_id
+        if error:
+            self.gs_note[device_id] = ("Not sent: %s: %s" % (label, error), "error")
+            if shown and isinstance(self.view, DirectOutPage):
+                self.view.fill()  # (its value as the device has it)
+        elif path is None:  # (a command)
+            self.gs_note[device_id] = ("Sent: %s" % label, "ok")
+        else:
+            setting = path.split("/")[-2].split("_")[-1]
+            after = directout.value_text(
+                "source" if "routing" in path else setting, value)
+            self.gs_note[device_id] = ("Sent: %s" % directout.change_text(
+                label, before[1], after), "ok")
+            self.last_sent[device_id] = {path: before}
+            self.do_labels[(device_id, path)] = (label, after)
+            if shown:
+                directout.merge(d["directout"].setdefault("state", {}),
+                                directout.patch_for(path, value))
+        if shown:
             self._update_edit_bar(d)
 
     # --- an L-Acoustics amplifier's Controls page --------------------------------------------
@@ -1592,7 +1723,10 @@ class SwitchesPage(QWidget):
             from .lacousticssettings import (LAcousticsActionsPage, LAcousticsSettingsPage,
                                              LAcousticsStripsPage)
             from .powersoftview import PowersoftPage
-            if isinstance(self.view, GlensoundPage):
+            from .directoutview import DirectOutPage
+            if isinstance(self.view, DirectOutPage):
+                self._do_start(self.view)
+            elif isinstance(self.view, GlensoundPage):
                 self._gs_start(self.view)
             elif isinstance(self.view, PowersoftPage):
                 self._ps_start(self.view)
@@ -2860,6 +2994,25 @@ def device_sections(d, model=None, editor=None, changed=()):
                 view=lambda _, pre=pre, d=d: PreampPage(
                     d.get("rcp") or pre, _input_names(d, pre), editable=False))
         sections.insert(0, sections.pop())  # (first: before SNMP)
+    if (d.get("directout") or {}).get("state"):  # a DirectOut processor (#102): its pages
+        from .directoutview import COLUMNS, DirectOutPage, page_rows
+        do = d["directout"]
+        sent = "; each change is sent at once (Allow changes)" if DIRECTOUT_CONTROL[0] else \
+            ". To change them: Settings → Beta → DirectOut control"
+        tips = {"Status": "Sample rate, snapshot, warnings, EARS inputs, GPIs; Identify",
+                "Inputs": "Each input's name, trim, polarity and on / mute" + sent,
+                "Outputs": "Each output's name, gain, trim, polarity and on / mute" + sent,
+                "Routing": "Each output's source" + sent,
+                "Snapshots": "The snapshots stored on the device; Recall" + sent}
+        first = len(sections)
+        for kind in ("Status", "Inputs", "Outputs", "Routing", "Snapshots"):
+            rows = [[c if isinstance(c, tuple) else (c, None) for c in cells]
+                    for cells, _ in page_rows(do, kind)]  # (for search and tests)
+            section(kind, tips[kind], [c or "Recall" for c in COLUMNS[kind]], rows,
+                    view=lambda _, kind=kind, do=do, d=d: DirectOutPage(
+                        d.get("directout") or do, kind))
+        for n in range(len(sections) - first):  # (first: before SNMP)
+            sections.insert(n, sections.pop(first + n))
     if health:  # a Powersoft amplifier: its temperatures, fan, mains and outputs
         from .. import unica as unica_
         hot = ("Over temperature", "bad") if health.get("high") else \
@@ -3110,6 +3263,10 @@ def config_devices(model):
             if d.get("lacoustics") and d["id"] not in seen]
     out += [(d, "L-Acoustics") for d in amps]
     seen |= {d["id"] for d in amps}
+    processors = [d for d in sorted(devices, key=lambda d: L.natural_key(d["name"]))
+                  if d.get("directout") and not d.get("dante") and d["id"] not in seen]
+    out += [(d, "DirectOut") for d in processors]  # (one with Dante: in the Dante group)
+    seen |= {d["id"] for d in processors}
     receivers = [d for d in sorted(devices, key=lambda d: L.natural_key(d["name"]))
                  if d.get("wireless") and d["id"] not in seen]  # (#68)
     out += [(d, "Wireless") for d in receivers]

@@ -149,3 +149,100 @@ class Scan(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Texts(unittest.TestCase):
+
+    def test_values_and_patch(self):
+        self.assertEqual([directout.source_text(x) for x in ("madi_1", "analog_3", None)],
+                         ["MADI 1", "Analog 3", "None"])
+        self.assertEqual(directout.value_text("gain", -6), "-6.0 dB")
+        self.assertEqual((directout.value_text("mute", 1), directout.value_text("mute", 0)),
+                         ("Off", "On"))  # (as a console's ON key)
+        self.assertEqual(directout.value_text("polarity", 1), "Inverted")
+        self.assertEqual(directout.patch_for("/settings/output_gain/3", -6.0),
+                         {"settings": {"output_gain": [[3, -6.0]]}})
+        r = directout.reading_from("192.0.2.30", state())
+        self.assertEqual(directout.sources(r), ["madi_1", "madi_2", None])
+        directout.merge(r["state"], directout.patch_for("/settings/output_gain/1", -3.0))
+        self.assertEqual(directout.channels(r, "output")[1]["gain"], -3.0)
+        self.assertEqual(directout.change_text("Output 2 Gain", "-6.0 dB", "-3.0 dB"),
+                         "Output 2 Gain: -6.0 dB → -3.0 dB")
+
+    def test_no_source_can_be_sent(self):
+        fake = FakeDevice()
+        directout.send("192.0.2.30", "/settings/easy_routing/2", None, connect=fake,
+                       timeout=0.5)
+        self.assertEqual(fake.got[-1]["payload"], None)
+
+
+class Pages(unittest.TestCase):
+    """The Config tab's DirectOut pages (gui/directoutview.py)."""
+
+    @classmethod
+    def setUpClass(cls):
+        import os
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PySide6.QtWidgets import QApplication
+        cls.app = QApplication.instance() or QApplication([])
+
+    def reading(self):
+        return directout.reading_from("192.0.2.30", state())
+
+    def test_rows(self):
+        from dante_mapper.gui import directoutview as dv
+        r = self.reading()
+        status = dict((c[0], c[1]) for c, _ in dv.page_rows(r, "Status"))
+        self.assertEqual(status["Model"], "PRODIGY.MP")
+        self.assertEqual(status["EARS 2"], ("Backup", "warn"))
+        outputs = dv.page_rows(r, "Outputs")
+        self.assertEqual(outputs[2][0], ["3", "Dante 3", "-144.0 dB", "0.0 dB", "Normal", "Off"])
+        self.assertEqual(outputs[1][1]["Gain"], ("gain", "/settings/output_gain/1", -6.0))
+        routing = dv.page_rows(r, "Routing")
+        self.assertEqual(routing[2][0], ["3", "Dante 3", "None"])
+        snaps = dv.page_rows(r, "Snapshots")
+        self.assertEqual([c[1] for c, _ in snaps], ["Show", "Rehearsal"])
+        self.assertEqual(snaps[1][1][""][1], "recall_snapshot_2")
+
+    def test_controls_send_their_values(self):
+        from dante_mapper.gui import directoutview as dv
+        got, commands = [], []
+        page = dv.DirectOutPage(self.reading(), "Outputs", editable=False)
+        self.assertEqual(page.widgets, {})  # (values only)
+        page.set_editable(True)
+        page.changed.connect(lambda *a: got.append(a))
+        gain = page.widgets[(1, "Gain")].findChildren(dv.QDoubleSpinBox)[0]
+        gain.setValue(-3.0)
+        on = page.widgets[(2, "On")].findChildren(dv.QPushButton)[0]
+        self.assertFalse(on.isChecked())  # (output 3 is muted: its ON key dark)
+        on.click()
+        polarity = page.widgets[(0, "Polarity")].findChildren(dv.QPushButton)[0]
+        polarity.click()
+        self.assertEqual(got, [("/settings/output_gain/1", -3.0, "Output 2 Gain", "-6.0 dB"),
+                               ("/settings/mute/2", 0, "Output 3 On", "Off"),
+                               ("/settings/output_polarity/0", 1, "Output 1 Polarity",
+                                "Normal")])
+        routing = dv.DirectOutPage(self.reading(), "Routing", editable=True)
+        routing.changed.connect(lambda *a: got.append(a))
+        combo = routing.widgets[(2, "Source")].findChildren(dv.QComboBox)[0]
+        combo.activated.emit(combo.findData("madi_1"))
+        self.assertEqual(got[-1], ("/settings/easy_routing/2", "madi_1", "Output 3 Source",
+                                   "None"))
+        snaps = dv.DirectOutPage(self.reading(), "Snapshots", editable=True)
+        snaps.command.connect(lambda *a: commands.append(a))
+        snaps.widgets[(1, "")].findChildren(dv.QPushButton)[0].click()
+        self.assertEqual(commands, [("recall_snapshot_2", "Recall Snapshot Rehearsal")])
+        status = dv.DirectOutPage(self.reading(), "Status", editable=True)
+        status.command.connect(lambda *a: commands.append(a))
+        status.identify.click()
+        self.assertEqual(commands[-1], ("flash", "Identify"))
+
+    def test_config_sections_and_list(self):
+        from dante_mapper.gui import switches
+        d = {"id": "d1", "name": "PRODIGY-TEST", "ips": ["192.0.2.30"],
+             "directout": self.reading()}
+        names = [x["name"] for x in switches.device_sections(d)]
+        self.assertEqual(names[:5], ["Status", "Inputs", "Outputs", "Routing", "Snapshots"])
+        model = {"devices": [d, {"id": "d2", "name": "AMP", "dante": {"tx": 2}}]}
+        self.assertEqual([(x["id"], g) for x, g in switches.config_devices(model)],
+                         [("d1", "DirectOut"), ("d2", "Dante")])

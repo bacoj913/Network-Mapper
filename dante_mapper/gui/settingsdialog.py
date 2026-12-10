@@ -52,7 +52,7 @@ PREFS = {
     "keep_log": False, "log_limit": 1000,
     "show_notes": True,
     "beta": False, "beta_routing": False, "beta_device": False, "beta_intercom": False,
-    "beta_preamp": False,
+    "beta_preamp": False, "beta_directout": False,
     "beta_bridge": False, "beta_ps_channel": False,
     "join_stations": True, "earlier_names": False,
     "check_updates": True, "beta_updates": False,
@@ -341,6 +341,11 @@ class SettingsDialog(QDialog):
                                "again only when it reports a change.")
         self.reread.setChecked(bool(self.prefs.get("reread_audio", False)))
         form.addRow("", self.reread)
+        self.directout = QLineEdit(self.prefs.get("directout_hosts") or "")
+        self.directout.setPlaceholderText("192.0.2.30, 192.0.2.31")
+        self.directout.setToolTip("PRODIGY and MAVEN control addresses to read on TCP 5003, "
+                                  "comma separated, besides the ones found by name")
+        form.addRow("DirectOut Processors", self.directout)
 
     def _switches(self, form):
         """The Switches page: switch discovery, the SNMP read community and additional switches."""
@@ -827,6 +832,12 @@ class SettingsDialog(QDialog):
                                     "meters and values only")
         self.beta_preamp.setChecked(bool(self.prefs.get("beta_preamp")))
         form.addRow("", self.beta_preamp)
+        self.beta_directout = QCheckBox("DirectOut control")
+        self.beta_directout.setToolTip("PRODIGY and MAVEN: trim, gain, polarity, mute, routing "
+                                       "and snapshot recall in Config, sent at once with Allow "
+                                       "changes. Off: values only")
+        self.beta_directout.setChecked(bool(self.prefs.get("beta_directout")))
+        form.addRow("", self.beta_directout)
         self.confirm_changes = QCheckBox("Ask before each change")
         self.confirm_changes.setChecked(bool(self.prefs["confirm_changes"]))
         form.addRow("", self.confirm_changes)
@@ -1034,7 +1045,7 @@ class SettingsDialog(QDialog):
         """Enable each Beta feature only while Beta is on, and its options only while it is on."""
         on = self.beta.isChecked()
         for box in (self.beta_routing, self.beta_device, self.beta_intercom,
-                    self.beta_ps_channel, self.beta_preamp, self.cable,
+                    self.beta_ps_channel, self.beta_preamp, self.beta_directout, self.cable,
                     self.beta_bridge, self.comms, self.trunk):
             box.setEnabled(on)
         for name, key in BETA_PAGES.items():  # (a Beta feature's own page)
@@ -1125,6 +1136,7 @@ class SettingsDialog(QDialog):
             self.duration.setValue(d["duration"])
             self.avb.setChecked(d["avb"])
             self.sweep.setChecked(d["sweep"])
+            self.directout.setText(d["directout_hosts"])
             self.unica_state.setChecked(d["unica_state"])
             self.prune.setChecked(d["prune_missing"])
             self.reread.setChecked(d["reread_audio"])
@@ -1181,6 +1193,7 @@ class SettingsDialog(QDialog):
             self.beta_intercom.setChecked(d["beta_intercom"])
             self.beta_ps_channel.setChecked(d["beta_ps_channel"])
             self.beta_preamp.setChecked(d["beta_preamp"])
+            self.beta_directout.setChecked(d["beta_directout"])
             self.beta_bridge.setChecked(d["beta_bridge"])
             self.confirm_changes.setChecked(d["confirm_changes"])
             self.cable.setChecked(False)
@@ -1215,6 +1228,7 @@ class SettingsDialog(QDialog):
                 "reread_audio": self.reread.isChecked(),
                 "comms": self.comms.isChecked(), "rrcs_servers": self.rrcs.text().strip(),
                 "greengo_port": self.greengo_port.value(),
+                "directout_hosts": self.directout.text().strip(),
                 "unica_user": self.unica_user.text(),
                 "unica_password": self.unica_password.text(),
                 "ccm_user": self.ccm_user.text().strip(),
@@ -1246,6 +1260,7 @@ class SettingsDialog(QDialog):
             "beta_device": self.beta_device.isChecked(),
             "beta_ps_channel": self.beta_ps_channel.isChecked(),
             "beta_preamp": self.beta_preamp.isChecked(),
+            "beta_directout": self.beta_directout.isChecked(),
             "beta_intercom": self.beta_intercom.isChecked(),
             "join_stations": self.join_stations.isChecked(),
             "earlier_names": self.earlier_names.isChecked(),

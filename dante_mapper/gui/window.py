@@ -5323,6 +5323,7 @@ class MainWindow(QMainWindow):
         from .. import unica
         unica.set_channel_controls(bool(p["beta"] and p["beta_ps_channel"]))
         switches.set_preamp_control(self.beta_on("preamp"))
+        switches.set_directout_control(self.beta_on("directout"))
         if hasattr(self, "monitoring_page"):
             self.monitoring_page.switches.set_blink(bool(p["switch_blink"]))
         if not initial and old.get("units") != p["units"] and self.model:

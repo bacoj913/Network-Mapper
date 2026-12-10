@@ -59,6 +59,15 @@ def path_parts(path):
     return [int(p) if p.isdigit() else p for p in str(path).strip("/").split("/") if p]
 
 
+def patch_for(path, value):
+    """An update's payload that sets one value: "/settings/output_gain/3", -6.0 ->
+    {"settings": {"output_gain": [[3, -6.0]]}} (for merge)."""
+    out = value
+    for part in reversed(path_parts(path)):
+        out = [[part, out]] if isinstance(part, int) else {part: out}
+    return out
+
+
 def merge(state, patch):
     """Apply an update's payload to a state (in place): objects merged key by key; a list
     of [index, value] pairs sets those items; anything else replaces the value."""
@@ -142,6 +151,51 @@ def routing(reading):
         out.append({"index": n + 1, "label": labels[n] if n < len(labels) else "",
                     "source": source, "path": "%s/%d" % (path, n)})
     return out
+
+
+_ACRONYMS = {"madi", "aes", "adat", "src", "dsp", "rav", "smpte"}
+
+
+def source_text(source):
+    """A routing source as shown: "madi_1" -> "MADI 1", "analog_3" -> "Analog 3", None ->
+    "None"."""
+    if source in (None, ""):
+        return "None"
+    words = str(source).replace("_", " ").split()
+    return " ".join(w.upper() if w.lower() in _ACRONYMS else w.capitalize() if w.isalpha()
+                    else w for w in words)
+
+
+def sources(reading):
+    """The routing sources to choose from: each source the device's routing uses now, in its
+    order, then None (no source)."""
+    out = []
+    for r in routing(reading):
+        if r["source"] not in (None, "") and r["source"] not in out:
+            out.append(r["source"])
+    return out + [None]
+
+
+def value_text(setting, value):
+    """A channel setting's value as shown: "-6.0 dB"; mute as "On" / "Off" (muted);
+    polarity "Normal" / "Inverted"."""
+    if setting == "source":
+        return source_text(value)
+    if value is None:
+        return ""
+    if setting in ("trim", "gain"):
+        return "%.1f dB" % float(value)
+    if setting == "mute":  # (as a console's ON key: "Off" while muted)
+        return "Off" if value else "On"
+    if setting == "polarity":
+        return "Inverted" if value else "Normal"
+    return str(value)
+
+
+def change_text(label, before, after):
+    """"Output 2 Gain: -6.0 dB -> -3.0 dB" for the changes row."""
+    return "%s: %s → %s" % (label, before, after) if before not in (None, "") else \
+        "%s: %s" % (label, after)
 
 
 def snapshots(reading):
@@ -286,8 +340,8 @@ def _wait_ack(link, seq, timeout):
 
 def send(ip, path, value, port=PORT, timeout=3.0, connect=None):
     """Set one value (`path` as "/settings/output_gain/3"). Raises DirectOutError."""
-    if not isinstance(value, (str, int, float, bool)):
-        raise DirectOutError("%s: not a value it takes" % path)
+    if value is not None and not isinstance(value, (str, int, float, bool)):
+        raise DirectOutError("%s: not a value it takes" % path)  # (None: no routing source)
     link = _open(ip, port, timeout, connect)
     try:
         seq = link.send({"type": "set", "obj": path_parts(path), "payload": value})
