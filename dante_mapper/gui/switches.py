@@ -2885,11 +2885,13 @@ def _powersoft_read(d):
 
 def _powersoft_reading(amp):
     """The Controls page's first reading for an amplifier: its last values and health; a
-    strip for each output channel (its temperatures: one each), 4 when not known."""
+    strip for each output channel (by its model, unica.model_outputs, else the outputs read;
+    4 when not known). Not by its temperatures: 4 modules × 2 sides, whatever the model."""
     health = amp.get("health") or {}
     controls = amp.get("controls") or {}
-    count = len(controls.get("outputs") or []) or len(health.get("temps") or []) or 4
-    outputs = controls.get("outputs") or [{"index": n} for n in range(1, count + 1)]
+    from .. import unica
+    count = unica.model_outputs(amp.get("model")) or len(controls.get("outputs") or []) or 4
+    outputs = (controls.get("outputs") or [{"index": n} for n in range(1, count + 1)])[:count]
     return {"meters": {"inputs": [None] * count, "outputs": [None] * count},
             "outputs": outputs, "health": health,
             "standby": controls.get("standby", amp.get("standby")),

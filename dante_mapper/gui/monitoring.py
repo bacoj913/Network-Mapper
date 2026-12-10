@@ -462,8 +462,8 @@ class AmpTile(Tile):
         meters = reading.get("meters") or {}
         kept_meters = getattr(self, "kept_meters", None) or {}
         health = (d.get("unica") or {}).get("health") or {}
-        outs = len(kept_meters.get("outputs") or []) or len(health.get("temps") or []) \
-            or len(self.outputs.bars) or 4
+        outs = unica.model_outputs((d.get("unica") or {}).get("model")) or \
+            len(kept_meters.get("outputs") or []) or len(self.outputs.bars) or 4
         ins = len(kept_meters.get("inputs") or []) or len(self.inputs.bars) or outs
         if (ins, outs) != (len(self.inputs.bars), len(self.outputs.bars)):
             self.inputs.set_count(ins)

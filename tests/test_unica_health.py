@@ -164,6 +164,24 @@ class ControlsTest(unittest.TestCase):
         meters = unica.parse_meters({"source_selection": [{"selected_backup": 3}]})
         self.assertEqual(unica.input_sources(dict(reading, meters=meters)), [])  # (no source)
 
+    def test_model_outputs(self):
+        """The output count by the model's name; None when not known (then what the amplifier
+        reports is used)."""
+        for model, count in (("8L-4K", 8), ("4XL-12K", 4),
+                             ("X4", 4), ("X8", 8), ("X4L", 4), ("Quattrocanali 4804", 4),
+                             ("Ottocanali 12K4", 8), ("Duecanali 4804", 2),
+                             ("Mezzo 604 A", 4), ("T302", 2), ("Other", None), (None, None)):
+            self.assertEqual(unica.model_outputs(model), count, model)
+
+    def test_controls_page_count_by_model(self):
+        """An X4 that reports eight temperatures still gets four strips."""
+        from dante_mapper.gui import switches
+        reading = switches._powersoft_reading(
+            {"model": "X4", "health": {"temps": [40.0] * 8},
+             "controls": {"outputs": [{"index": n} for n in range(1, 9)]}})
+        self.assertEqual([o["index"] for o in reading["outputs"]], [1, 2, 3, 4])
+        self.assertEqual(len(reading["meters"]["outputs"]), 4)
+
     def test_matrix(self):
         """The inputs the matrix sends to each output; an input sent nowhere has no priority
         shown."""

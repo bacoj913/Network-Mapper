@@ -23,6 +23,7 @@ from . import units
 import base64
 import http.client
 import json
+import re
 import socket
 import ssl
 import time
@@ -154,6 +155,26 @@ FANS = {1: "fan control short-circuited", 2: "fan stuck", 3: "fan broken"}
 MAINS = {1: ("warning", "mains near overvoltage"), 2: ("error", "mains undervoltage"),
          3: ("error", "mains overvoltage"), 4: ("error", "mains fuse blown"),
          5: ("error", "mains fault"), 6: ("error", "no mains")}
+
+
+def model_outputs(model):
+    """The number of output channels of a Powersoft model: by the identifier discovery reports
+    (its first digit: "8L-4K" a Unica 4K8, 8; "4XL-12K" a Unica 12K4, 4), or by its name: X4 4,
+    X8 8, Quattrocanali 4, Ottocanali 8, Duecanali 2, Mezzo and T series by their last digit
+    (Mezzo 604 4, T302 2); None when not known. (Not from the amplifier's keys: they are 8
+    wide, Channel-{0:7}, on every model.)"""
+    name = str(model or "").strip().lower()
+    found = re.match(r"^([248])x?l-", name)
+    if found:
+        return int(found.group(1))
+    found = re.search(r"\bx(4|8)l?\b", name)  # (X4L, X8L too)
+    if found:
+        return int(found.group(1))
+    for word, count in (("quattrocanali", 4), ("ottocanali", 8), ("duecanali", 2)):
+        if word in name:
+            return count
+    found = re.search(r"\b(?:mezzo\s*|t)\d{2}([24])\b", name)
+    return int(found.group(1)) if found else None
 
 
 def parse_slows(slows):
