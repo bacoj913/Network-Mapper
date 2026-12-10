@@ -296,6 +296,38 @@ def amp_places(model, profile, rules=DEFAULTS):
     return out
 
 
+def _is_amp(device):
+    """Whether a device is an amplifier."""
+    return device.get("kind") == "amplifier" or device.get("unica") is not None or \
+        bool(device.get("lacoustics"))
+
+
+def amp_sides(model, profile=None, rules=DEFAULTS):
+    """{switch id: "SL" / "SR"}: the side all the amplifiers on a switch share, read with the
+    naming profile, else from each amplifier's name. Switches with amplifiers on both sides,
+    or none, are left out."""
+    places = amp_places(model, profile, rules)
+    found = {}
+    for d in model.get("devices", []):
+        if not d.get("attachments"):
+            continue
+        if not (amp_label(d.get("original_name") or d.get("name"), profile, rules)
+                if profile else _is_amp(d)):
+            continue
+        side = side_of(d.get("original_name") or d.get("name"), rules)
+        for a in d["attachments"]:
+            if a.get("switch"):
+                found.setdefault(a["switch"], set()).add(side[0] if side else None)
+    out = {}
+    for switch_id, sides in found.items():
+        side = (places.get(switch_id) or {}).get("side")
+        if side is None and len(sides) == 1:
+            side = next(iter(sides))
+        if side in ("SL", "SR"):
+            out[switch_id] = side
+    return out
+
+
 def assign(model, rules=DEFAULTS, profile=None):
     """Every switch's colors: {switch id: {"base", "stripe" (or None), "side", "side_color",
     "text" ("Brown / Blue")}}. The second color ("stripe"): one set by hand (the rules'
@@ -314,6 +346,7 @@ def assign(model, rules=DEFAULTS, profile=None):
             links.setdefault(b, set()).add(a)
     out = {}
     from_amps = amp_zone_stripes(model, profile) if rules.get("stripe_from_amps") else {}
+    amp_side = amp_sides(model, profile, rules)
     for fam in ("primary", "secondary"):
         members = sorted((s for s in switches.values() if family(s, rules) == fam),
                          key=lambda s: _natural(s.get("name")))
@@ -340,6 +373,9 @@ def assign(model, rules=DEFAULTS, profile=None):
         for i, switch_id in enumerate(order):
             name = switches[switch_id].get("name") or ""
             side = side_of(name, rules)
+            if not side and switch_id in amp_side:  # no side in the name: the amps' side
+                tag = amp_side[switch_id]
+                side = tag, rules["stage_left" if tag == "SL" else "stage_right"]
             if name.upper() in by_hand:
                 stripe = by_hand[name.upper()] or None
             elif switch_id in from_amps:
