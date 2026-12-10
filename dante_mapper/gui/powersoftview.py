@@ -28,7 +28,7 @@ from .widgets import Segmented
 # the top; the meter's height is the output's peak voltage, its color how close it is to clip.
 TOP_VOLTS = 200.0
 VOLT_MARKS = (200, 100, 50, 20, 10, 3, 1)
-DBU_MARKS = (40, 30, 20, 10, 0)  # (the same scale in dBu: 0 dBu = 0.775 V)
+DBU_MARKS = (40, 30, 20, 10, -12)  # (the same scale in dBu: 0 dBu = 0.775 V)
 
 
 def volts_db(volts):
