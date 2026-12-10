@@ -269,8 +269,7 @@ class Scale(QWidget):
         self.update()
 
     def set_marks(self, marks):
-        """Marks of another unit at their own levels, [(dB, text)] or [(dB, text, small)]
-        (None: the dB scale)."""
+        """Marks of another unit at their own levels, [(dB, text)] (None: the dB scale)."""
         self.marks = marks
         self.update()
 
@@ -283,18 +282,11 @@ class Scale(QWidget):
         p.setFont(font)
         h = self.height()
         self.setToolTip(self.unit_tip or "Levels in %s" % STYLE["unit"])
-        for db, text, *small in self.marks or [(db, (self.text or mark_text)(db))
-                                               for db in SCALE]:
-            # (kept within the meter's well: the end marks do not stand above or below it;
-            # `small`: a mark drawn smaller, at the bottom edge, below the one above it)
-            size = 7 if small and small[0] else 9
-            if size != font.pixelSize():
-                font.setPixelSize(size)
-                p.setFont(font)
-            top = max(INSET - 0.5, min(_y(db, h) - 5.5, h - INSET + 0.5 - 11)) if size == 9 \
-                else h - size - 2
-            p.drawText(QRectF(0, top, self.width() - 1, size + 2),
-                       Qt.AlignRight | Qt.AlignVCenter, text)
+        for db, text in self.marks or [(db, (self.text or mark_text)(db)) for db in SCALE]:
+            # (the top mark kept within the meter's well; the bottom one centered on its line)
+            top = max(INSET - 0.5, min(_y(db, h) - 5.5, h - 11))
+            p.drawText(QRectF(0, top, self.width() - 1, 11), Qt.AlignRight | Qt.AlignVCenter,
+                       text)
 
 
 def choice_box(options, value, width=None):

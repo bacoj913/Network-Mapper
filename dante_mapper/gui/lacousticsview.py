@@ -22,6 +22,7 @@ from .widgets import number_box
 
 GAINS = ["%g dB" % (x / 2) for x in range(-120, 31)]  # -60 to +15 dB, 0.5 dB steps
 STRIP = 96  # px
+METER_H = 170  # px: the strips' meters and their scales
 
 
 def polarity_button(tip="Polarity: inverted when lit"):
@@ -278,7 +279,7 @@ class LAcousticsPage(QWidget):
         self.marks = {}  # {output index: QLabel} (its state)
         box = QVBoxLayout(self)
         box.setContentsMargins(0, 4, 0, 0)
-        box.setSpacing(10)
+        box.setSpacing(4)
         self._strips(box)
         self._panel(box)
         box.addStretch(1)
@@ -338,7 +339,7 @@ class LAcousticsPage(QWidget):
             return combo, None
         fader = Fader()
         fader.setRange(0, len(GAINS) - 1)
-        fader.setFixedHeight(Meter().height() - 2 * INSET + 2)  # (as tall as the meter's well)
+        fader.setFixedHeight(METER_H - 2 * INSET + 2)  # (as tall as the meter's well)
         fader.setToolTip(label)
         fader.valueChanged.connect(lambda v, combo=combo: combo.setEditText(GAINS[v]))
         fader.sliderReleased.connect(lambda label=label, fader=fader: self.changed.emit(
@@ -391,13 +392,13 @@ class LAcousticsPage(QWidget):
             row = QHBoxLayout()
             row.setSpacing(2)
             row.addStretch(1)
-            self.scales["inputs"] = Scale()
+            self.scales["inputs"] = Scale(METER_H)
             row.addWidget(self.scales["inputs"])  # (the dB scale in the strip, by its meters)
             row.addSpacing(2)
             block = QHBoxLayout()  # (the meters as one block: no gap, a line between them)
             block.setSpacing(0)
             for i in range(inputs):
-                meter = Meter()
+                meter = Meter(METER_H)
                 meter.joined = (i > 0, i < inputs - 1)
                 meter.setFixedWidth(14)  # (each channel as far apart as its name needs)
                 self.meters["inputs"].append(meter)
@@ -426,14 +427,14 @@ class LAcousticsPage(QWidget):
             mark.setFixedWidth(STRIP)
             self.marks[n] = mark
             grid.addWidget(mark, 2, col, Qt.AlignHCenter)
-            meter = Meter()
+            meter = Meter(METER_H)
             meter.clipped.connect(name.set_clip)  # (its name red while it clips)
             self.meters["outputs"].append(meter)
             combo, fader = self._gain("Output %d Gain" % n)
             pair = QHBoxLayout()
             pair.setSpacing(2)
             pair.addStretch(1)
-            scale = Scale()
+            scale = Scale(METER_H)
             self.scales["outputs"].append(scale)
             pair.addWidget(scale)  # (its own dB marks, beside its meter)
             pair.addWidget(meter)
@@ -505,7 +506,7 @@ class LAcousticsPage(QWidget):
 
     def _panel(self, box):
         row = QHBoxLayout()
-        row.setContentsMargins(0, 6, 0, 0)
+        row.setContentsMargins(0, 0, 0, 0)
         row.setSpacing(12)
         group = Panel()
         lay = QVBoxLayout(group)
