@@ -73,8 +73,19 @@ def known_vlans(vlan_labels, company_data=None):
     return out
 
 
+_SWATCHES = {}
+
+
 def swatch(color, size=12):
-    """A small square of a color, for menus and cells (an empty icon for no color)."""
+    """A small square of a color, for menus and cells (an empty icon for no color). Made once
+    for each color and kept."""
+    key = (color or "", size)
+    if key not in _SWATCHES:
+        _SWATCHES[key] = _swatch(color, size)
+    return _SWATCHES[key]
+
+
+def _swatch(color, size):
     pix = QPixmap(size * 2, size * 2)
     pix.setDevicePixelRatio(2)
     pix.fill(Qt.transparent)
@@ -97,6 +108,14 @@ def vlan_text(vid, vlans):
 
 # --- Cell editors ----------------------------------------------------------------------------
 
+def only_default(dialog, ok):
+    """Make `ok` the dialog's one default button: a button that has had focus is otherwise
+    drawn as the default too on macOS, and Return would press it."""
+    for button in dialog.findChildren(QPushButton):
+        button.setAutoDefault(button is ok)
+        button.setDefault(button is ok)
+
+
 def fit_list(box):
     """Make a drop-down's open list as wide as its longest entry (with its color swatch and
     a scroll bar), however narrow the box is: the entries are never shortened."""
@@ -115,11 +134,16 @@ class ComboDelegate(QStyledItemDelegate):
     def __init__(self, window, choices, editable=False):
         super().__init__(window.table)
         self.window, self.choices, self.editable = window, choices, editable
+        self._widest = {}
 
     def sizeHint(self, option, index):
         size = super().sizeHint(option, index)
-        texts = [t for t, _v, _i in self.choices(index.row())] or [index.data() or ""]
-        widest = max(option.fontMetrics.horizontalAdvance(t) for t in texts)
+        choices = self.choices(index.row())
+        key = (id(choices), len(choices))
+        if key not in self._widest:  # (measured once for each list of choices)
+            texts = [t for t, _v, _i in choices] or [index.data() or ""]
+            self._widest = {key: max(option.fontMetrics.horizontalAdvance(t) for t in texts)}
+        widest = self._widest[key]
         return QSize(widest + combo_space() + 18,
                      max(size.height(), option.fontMetrics.height() + 12))
 
@@ -177,16 +201,20 @@ class TypeDelegate(QStyledItemDelegate):
     def __init__(self, window):
         super().__init__(window.table)
         self.window = window
+        self._widest = None
 
     def sizeHint(self, option, index):
         size = super().sizeHint(option, index)
-        widest = max(option.fontMetrics.horizontalAdvance(t) for _c, items in trunk.TYPES
-                     for t in items)
-        return QSize(min(widest, option.fontMetrics.horizontalAdvance("M" * 13)) +
-                     combo_space() + 18, max(size.height(), option.fontMetrics.height() + 12))
+        if self._widest is None:  # (measured once)
+            widest = max(option.fontMetrics.horizontalAdvance(t) for _c, items in trunk.TYPES
+                         for t in items)
+            self._widest = min(widest, option.fontMetrics.horizontalAdvance("M" * 13))
+        return QSize(self._widest + combo_space() + 18,
+                     max(size.height(), option.fontMetrics.height() + 12))
 
     def createEditor(self, parent, option, index):
         button = QPushButton(parent)
+        button.setAutoDefault(False)  # (Return presses Done, not the focused cell's button)
         button.setObjectName("trunkType")
         button.setStyleSheet("text-align: left; padding: 2px 8px;")
         menu = QMenu(button)
@@ -305,6 +333,7 @@ class DetailsDialog(QDialog):
         buttons.addWidget(cancel)
         buttons.addWidget(ok)
         outer.addLayout(buttons)
+        only_default(self, ok)
         self.list.currentRowChanged.connect(self.stack.setCurrentIndex)
         self.list.setCurrentRow(0)
         self.resize(max(720, self.sizeHint().width()), max(420, self.sizeHint().height()))
@@ -558,6 +587,7 @@ class AddressesWindow(QDialog):
         bottom.addWidget(cancel)
         bottom.addWidget(ok)
         outer.addLayout(bottom)
+        only_default(self, ok)
         self.fill()
         # The narrowest the window may be: every column at its fitted minimum (so the columns
         # always fit, at any text size); it opens wide enough for every column in full.
@@ -635,8 +665,11 @@ class AddressesWindow(QDialog):
         self.fill()
 
     def _vlan_choices(self, _row):
-        return [(vlan_text(v, self.vlans), v, swatch((self.vlans[v] or {}).get("color")))
-                for v in sorted(self.vlans)]
+        if getattr(self, "_vlan_list", None) is None:  # (the known VLANs do not change)
+            self._vlan_list = [(vlan_text(v, self.vlans), v,
+                                swatch((self.vlans[v] or {}).get("color")))
+                               for v in sorted(self.vlans)]
+        return self._vlan_list
 
     def _if_choices(self, _row):
         return [(p["name"], p["name"], None) for p in self.interfaces]
@@ -656,11 +689,16 @@ class AddressesWindow(QDialog):
     def fill(self):
         """Show the rows (each cell from its row's values)."""
         self.filling = True
+        rows = self.table.verticalHeader()
+        rows.setSectionResizeMode(QHeaderView.Fixed)  # (sized once at the end, not per cell)
+        self.table.setUpdatesEnabled(False)
         try:
             self.table.setRowCount(len(self.rows))
             for i in range(len(self.rows)):
                 self._fill_row(i)
         finally:
+            rows.setSectionResizeMode(QHeaderView.ResizeToContents)
+            self.table.setUpdatesEnabled(True)
             self.filling = False
         self._check()
 
