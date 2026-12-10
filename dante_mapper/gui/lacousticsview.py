@@ -22,7 +22,7 @@ from .widgets import number_box
 
 GAINS = ["%g dB" % (x / 2) for x in range(-120, 31)]  # -60 to +15 dB, 0.5 dB steps
 STRIP = 96  # px
-METER_H = 170  # px: the strips' meters and their scales
+METER_H = 190  # px: the strips' meters and their scales
 
 
 def polarity_button(tip="Polarity: inverted when lit"):
@@ -279,7 +279,7 @@ class LAcousticsPage(QWidget):
         self.marks = {}  # {output index: QLabel} (its state)
         box = QVBoxLayout(self)
         box.setContentsMargins(0, 4, 0, 0)
-        box.setSpacing(4)
+        box.setSpacing(0)
         self._strips(box)
         self._panel(box)
         box.addStretch(1)
