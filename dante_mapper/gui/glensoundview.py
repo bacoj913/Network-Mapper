@@ -240,8 +240,8 @@ class Meter(QWidget):
             mid = rect.center().y()
             zone = "error" if mid < hot else "warning" if mid < lineup else "ok"
             lit = level is not None and mid >= level
-            if peak is not None and rect.top() - 1 <= peak <= rect.bottom() + 1:
-                lit = True
+            if peak is not None and y - pitch < peak <= y:  # (its band, gap included:
+                lit = True  # one segment for the peak, never two)
             if self.heat is not None and lit:
                 zone = "error" if self.heat > HOT else "warning" if self.heat > LINEUP \
                     else "ok"

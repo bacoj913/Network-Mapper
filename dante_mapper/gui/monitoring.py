@@ -51,6 +51,7 @@ NOTES = {  # the hint under each tab (hidden a few seconds after the page is sho
     "Switches": "Click a port to show it in Details. Double-click a title bar to open Config"}
 TAPE_STYLES = (("split", "Split (Diagonal)"), ("edge", "Edge"))
 HEAD = 34  # an amplifier tile's title bar
+HEAD_ONE = 20  # (with Hide Names: one row, the name then its address and tape)
 TILE_W, TILE_H = 212, 148
 # Split tape: where the first color ends and the last begins, along the slant (0 to 1; about
 # 0.96 is the bar's far corner).
@@ -321,7 +322,7 @@ class Tile(QWidget):
         NewDevices.shared().beat.connect(self.update)
         self.setToolTip("Open %s's Controls page in Config" % device["name"])
         self.box = QVBoxLayout(self)
-        self.box.setContentsMargins(SIDE, HEAD + 3, SIDE, 3)
+        self.box.setContentsMargins(SIDE, self.head_height() + 3, SIDE, 3)
         self.box.setSpacing(2)
         # The bottom line: the state on the left, then up to two readings, one in the center
         # and one on the right (an amplifier: its temperature and its mains).
@@ -337,6 +338,10 @@ class Tile(QWidget):
         foot.addWidget(self.info, 0, 0)  # (the whole column: a long note wraps at its edge)
         foot.addWidget(self.parts[0], 0, 1, Qt.AlignHCenter | Qt.AlignVCenter)
         foot.addWidget(self.parts[1], 0, 2, Qt.AlignRight | Qt.AlignVCenter)
+
+    def head_height(self):
+        """The title bar's height: one row with Hide Names."""
+        return HEAD_ONE if NameTag.hidden else HEAD
 
     def subtitle(self):
         """The title bar's second line: its address, then its cable tape label (the address
@@ -390,7 +395,7 @@ class Tile(QWidget):
         p.fillPath(path, c["node_body"])
         if NewDevices.shared().has(self.device["id"]):  # just found: the tile flashes
             p.fillPath(path, NewDevices.tint(c["info"]))
-        head_rect = QRectF(r.x(), r.y(), r.width(), HEAD)
+        head_rect = QRectF(r.x(), r.y(), r.width(), self.head_height())
         head = QPainterPath()
         head.addRoundedRect(head_rect, 6, 6)
         fill, ink = QBrush(c["node_head"]), _ink(c["node_head"])
@@ -452,14 +457,19 @@ class Tile(QWidget):
             font.setPixelSize(12)
             font.setBold(True)
             p.setFont(font)
-            p.drawText(QRectF(x, head_rect.y() + 2, width, 17), Qt.AlignLeft | Qt.AlignVCenter,
-                       p.fontMetrics().elidedText(self.device["name"], Qt.ElideRight,
-                                                  int(width)))
+            one = head_rect.height() < HEAD  # (Hide Names: the name, then the rest after it)
+            name = p.fontMetrics().elidedText(self.device["name"], Qt.ElideRight, int(width))
+            p.drawText(QRectF(x, head_rect.y() + (1 if one else 2), width, 17),
+                       Qt.AlignLeft | Qt.AlignVCenter, name)
+            after = p.fontMetrics().horizontalAdvance(name) + 8 if one else 0
             font.setPixelSize(10)
             font.setBold(False)
             p.setFont(font)
-            p.drawText(QRectF(x, head_rect.y() + 18, width, 14), Qt.AlignLeft | Qt.AlignVCenter,
-                       p.fontMetrics().elidedText(self.subtitle(), Qt.ElideRight, int(width)))
+            if not one or width - after > 20:
+                p.drawText(QRectF(x + after, head_rect.y() + (1 if one else 18), width - after,
+                                  17 if one else 14), Qt.AlignLeft | Qt.AlignVCenter,
+                           p.fontMetrics().elidedText(self.subtitle(), Qt.ElideRight,
+                                                      int(width - after)))
             p.restore()
 
 
@@ -669,6 +679,9 @@ def refit_names(tile):
             for bar in group.bars:  # (the inner layouts first: their new heights)
                 bar.layout().activate()
             group.layout().activate()
+    margins = tile.box.contentsMargins()
+    tile.box.setContentsMargins(margins.left(), tile.head_height() + 3, margins.right(),
+                                margins.bottom())
     tile.box.activate()
     tile.setFixedHeight(max(tile.box.sizeHint().height(), tile.box.heightForWidth(
         tile.width()) if tile.box.hasHeightForWidth() else 0))
@@ -1288,6 +1301,9 @@ class SwitchTile(Tile):
         self.box.addWidget(self.faceplate)
         self.setFixedWidth(int(self.faceplate.panel_width))
         self.set_switch(switch, issues)
+
+    def head_height(self):
+        return HEAD  # (its ports under the bar: two rows always)
 
     def subtitle(self):
         return " · ".join(x for x in (self.device.get("model") or "",
