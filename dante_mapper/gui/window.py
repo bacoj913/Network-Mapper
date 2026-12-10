@@ -5449,14 +5449,16 @@ class MainWindow(QMainWindow):
             left = trunk.leftovers()
         except Exception:  # noqa: BLE001 (not readable: nothing to offer)
             left = []
-        if left:
-            self._trunk_logged("warning", "VLAN cards from an earlier session: %s" %
-                               ", ".join(left))
-            if QMessageBox.question(
-                    self, "Trunk Mode", "VLAN cards from an earlier session are still on this "
-                    "computer:\n\n%s\n\nRemove them?" % "\n".join(left)) == QMessageBox.Yes:
-                self.trunk.clear()
         wanted = self._trunk_wanted()
+        if left and (wanted is None or sys.platform == "win32"):
+            # (on macOS and Linux, applying the list removes what was left first)
+            self._trunk_logged("warning", "Trunk Mode addresses from an earlier session: %s"
+                               % ", ".join(left))
+            if QMessageBox.question(
+                    self, "Trunk Mode", "Trunk Mode addresses from an earlier session are "
+                    "still on this computer:\n\n%s\n\nRemove them?" % "\n".join(left)
+            ) == QMessageBox.Yes:
+                self.trunk.clear()
         if wanted:
             self.trunk.apply(*wanted)
 
@@ -6394,6 +6396,10 @@ class MainWindow(QMainWindow):
         scanner."""
         self.pinger.stop()
         self.wan.stop()
+        if not self.trunk.clear_now():  # (Trunk Mode's addresses go with the app)
+            QMessageBox.warning(self, "Trunk Mode", "The Trunk Mode addresses were not "
+                                "removed. They are removed when the app starts again, or "
+                                "when the computer restarts.")
         if not self.prefs.get("keep_log"):  # the next session starts with an empty Log
             for key in ("event_log", "offline_devices"):
                 self.settings.remove(key)

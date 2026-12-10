@@ -271,7 +271,25 @@ class Plans(unittest.TestCase):
         links = {"NM-VLAN20": {}, "vEthernet (NM-VLAN30)": {}, "Ethernet": {}}
         self.assertEqual(trunk.leftovers("win32", links), ["NM-VLAN20",
                                                            "vEthernet (NM-VLAN30)"])
-        self.assertEqual(trunk.leftovers("darwin", links), [])
+        with tempfile.TemporaryDirectory() as d:
+            self.assertEqual(trunk.leftovers("darwin", links, state_dir=d), [])
+
+    def test_mac_leftovers(self):
+        """macOS and Linux: what the cleanup script would still remove."""
+        with tempfile.TemporaryDirectory() as d:
+            with open(os.path.join(d, "down.sh"), "w") as f:
+                f.write("( ifconfig 'vlan5' destroy ) >/dev/null 2>&1\n"
+                        "( ifconfig vlan0 -alias 192.0.2.4 ) >/dev/null 2>&1\n"
+                        "( ip addr del 198.51.100.7/24 dev eth0.20 ) >/dev/null 2>&1\n"
+                        "( ip link del eth0.30 ) >/dev/null 2>&1\n")
+            self.assertEqual(trunk.leftovers("darwin", state_dir=d), [
+                "vlan5", "192.0.2.4 on vlan0", "198.51.100.7 on eth0.20", "eth0.30"])
+
+    def test_state_dir_readable(self):
+        """The app (not root) can see the cleanup script."""
+        script = trunk.shell_script([], [], "/tmp/x", 1)
+        self.assertIn("chmod 755", script)
+        self.assertNotIn("umask 077", script)
 
 
 class Script(unittest.TestCase):
@@ -403,6 +421,21 @@ class Window(unittest.TestCase):
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
         from PySide6.QtWidgets import QApplication
         cls.app = QApplication.instance() or QApplication([])
+
+    def test_quit_removes_the_addresses(self):
+        """Quitting removes what Trunk Mode added, and waits for it; nothing to remove: no
+        password prompt."""
+        from unittest import mock
+        from dante_mapper.gui import trunkwindow as tw
+        controller = tw.TrunkController()
+        with mock.patch.object(tw.trunk, "clear", return_value=True) as clear, \
+                mock.patch.object(tw.trunk, "leftovers", return_value=[]):
+            self.assertTrue(controller.clear_now())
+            clear.assert_not_called()
+            controller.applied = True
+            self.assertTrue(controller.clear_now())
+            clear.assert_called_once()
+            self.assertFalse(controller.applied)
 
     def test_vlan_choice_names_and_types_the_row(self):
         from dante_mapper.gui import trunkwindow as tw

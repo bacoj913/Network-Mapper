@@ -9,7 +9,6 @@ size, so it scales as the other tables do.
 
 import ipaddress
 import json
-import os
 import threading
 
 from PySide6.QtCore import QObject, QSize, Qt, QTimer, Signal
@@ -1090,12 +1089,30 @@ class TrunkController(QObject):
             self.refresh()
         threading.Thread(target=run, daemon=True).start()
 
+    def has_changes(self):
+        """Whether Trunk Mode's addresses (this session's or an earlier one's) are on this
+        computer."""
+        if self.applied:
+            return True
+        try:
+            return bool(trunk.leftovers(links=self.links or None))
+        except Exception:  # noqa: BLE001 (not readable: nothing known to remove)
+            return False
+
+    def clear_now(self):
+        """Remove everything Trunk Mode added and wait for it (the app is quitting). Returns
+        True when removed or when there was nothing to remove."""
+        if not self.has_changes():
+            return True
+        ok = trunk.clear(log=lambda s, t: self.logged.emit(s, t))
+        if ok:
+            self.placed, self.applied = {}, False
+        return ok
+
     def clear(self):
         """Remove everything Trunk Mode added (Trunk Mode turned off), in the background."""
-        if not self.applied and not os.path.exists(os.path.join(
-                trunk.STATE_DIR.get(trunk._family(trunk.sys.platform), ""), "down.sh")):
-            if not trunk.leftovers(links=self.links or None):
-                return
+        if not self.has_changes():
+            return
 
         def run():
             ok = trunk.clear(log=lambda s, t: self.logged.emit(s, t))

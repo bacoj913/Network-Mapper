@@ -940,8 +940,9 @@ def shell_script(up, down, state_dir, app_pid):
             for s in down) + "\nrm -f %s/down.sh %s/watch.pid\n" % (
             _q(state_dir), _q(state_dir))
     return "\n".join((
-        "umask 077",
-        "mkdir -p %s && chmod 700 %s" % (_q(state_dir), _q(state_dir)),
+        # (readable, so the app sees what an earlier session left; only root can change it)
+        "umask 022",
+        "mkdir -p %s && chmod 755 %s" % (_q(state_dir), _q(state_dir)),
         # (an earlier change: stop its cleanup task and remove what it added)
         "if [ -f %s/watch.pid ]; then kill $(cat %s/watch.pid) 2>/dev/null; fi" % (
             _q(state_dir), _q(state_dir)),
@@ -1186,13 +1187,26 @@ def clear(platform=None, log=None, run=None):
     return True
 
 
-def leftovers(platform=None, links=None):
-    """VLAN cards a crashed or restarted earlier session left behind (Windows keeps Hyper-V
-    cards across a restart; macOS and Linux remove their VLAN interfaces at a restart, and the
-    cleanup task removes them otherwise): their names."""
+def leftovers(platform=None, links=None, state_dir=None):
+    """What an earlier session left on this computer: Windows keeps Hyper-V cards across a
+    restart; on macOS and Linux, the cleanup script is still there when its cleanup task did
+    not run (the app ended while it could not). Their names ("vlan5", "192.0.2.4 on vlan0")."""
     platform = platform or sys.platform
     if platform != "win32":
-        return []
+        path = os.path.join(state_dir or STATE_DIR[_family(platform)], "down.sh")
+        try:
+            with open(path, encoding="utf-8") as f:
+                text = f.read()
+        except OSError:
+            return []
+        out = []
+        for m in re.finditer(r"ifconfig (\S+) destroy|ip link del (\S+)|ifconfig (\S+) -alias "
+                             r"(\S+)|ip addr del (\S+?)(?:/\d+)? dev (\S+)", text):
+            a, b, c, d, e, f_ = (x and x.strip("'") for x in m.groups())
+            name = a or b or ("%s on %s" % (d, c) if c else "%s on %s" % (e, f_))
+            if name not in out:
+                out.append(name)
+        return out or ["Trunk Mode addresses"]
     links = read_links(platform) if links is None else links
     return sorted(n for n in links if n.startswith(PREFIX) or n.startswith(
         "vEthernet (%s" % PREFIX))
