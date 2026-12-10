@@ -150,6 +150,43 @@ def _avb_error_counts(counters):
     return out
 
 
+class ElidedLabel(QLabel):
+    """A one-line label that gives up its width when the window is narrow: its text is cut
+    with "…" (the whole text in its tooltip) instead of pushing what is beside it off the
+    window."""
+    def __init__(self, text="", elide=Qt.ElideRight, parent=None):
+        super().__init__(parent)
+        self.full = ""
+        self.elide = elide
+        self.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Preferred)
+        self.setText(text)
+
+    def setText(self, text):
+        self.full = text or ""
+        self.updateGeometry()
+        self._fit()
+
+    def text(self):
+        return self.full
+
+    def sizeHint(self):
+        return QSize(self.fontMetrics().horizontalAdvance(self.full) + 16,
+                     super().sizeHint().height())
+
+    def minimumSizeHint(self):
+        return QSize(40, super().minimumSizeHint().height())
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._fit()
+
+    def _fit(self):
+        room = self.contentsRect().width()
+        shown = self.fontMetrics().elidedText(self.full, self.elide, max(room, 0))
+        QLabel.setText(self, shown)
+        self.setToolTip(self.full if shown != self.full else "")
+
+
 class DetailsPanel(QWidget):
     """The Details panel (right): the selected device, switch or flow, with a Flash Front
     Panel button for devices that support it, and a line for notes (ping results and the
@@ -782,8 +819,8 @@ class MainWindow(QMainWindow):
                                       .toString(QKeySequence.NativeText))
 
         # -- the status bar --
-        self.mode_label = QLabel()
-        self.scan_label = QLabel()
+        self.mode_label = ElidedLabel()  # (shortened first when the window is narrow)
+        self.scan_label = ElidedLabel(elide=Qt.ElideLeft)  # (the time at its end stays)
         self.busy = QProgressBar()
         self.busy.setRange(0, 0)  # indeterminate: it only shows that a scan is in progress
         self.busy.setMaximumWidth(120)
