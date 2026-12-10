@@ -61,10 +61,17 @@ COLUMN_MAX = 6  # amplifiers in a column before a zone's group takes a second co
 SEVERITY = {"error": 3, "warning": 2, "info": 1}
 NOTE_SECONDS = 8  # the "Click a device" note, after the page is first shown
 STATUS_MAX = 90  # characters of a table cell before it is cut short (the rest in its tooltip)
+WIDEST = 3.0  # an amplifier tile widened to fill the page: up to this many times TILE_W
 
 
 def _colors():
     return theme.colors(theme.is_dark())
+
+
+def _soft():
+    """A tile's secondary text (captions, channel numbers, the state line): the text color,
+    to read at a small scale."""
+    return _colors()["text"]
 
 
 def _ink(color):
@@ -125,6 +132,11 @@ class MeterBar(QWidget):
         self.setFixedWidth(BAR_W)
         self.set_name("")
 
+    def set_bar_width(self, width):
+        self.meter.setFixedWidth(width)
+        self.label.setFixedWidth(width)
+        self.setFixedWidth(width)
+
     def set_level(self, db):
         self.meter.set_level(db)
 
@@ -170,9 +182,10 @@ class NameTag(QWidget):
         font = QFont(self.font())
         font.setPixelSize(8)
         p.setFont(font)
-        p.setPen(_colors()["error" if self.clip else "warning" if self.warned else "muted"])
+        p.setPen(_colors()["error"] if self.clip else _colors()["warning"] if self.warned
+                 else _soft())
         if not self.name:
-            p.drawText(QRectF(0, 0, self.width(), 12), Qt.AlignCenter, str(self.number))
+            p.drawText(QRectF(0, 0, self.width(), self.SHORT), Qt.AlignCenter, str(self.number))
             return
         metrics = p.fontMetrics()
         text = metrics.elidedText(self.name, Qt.ElideRight, self.height() - 2)
@@ -193,7 +206,7 @@ class MeterGroup(QWidget):
         box.setContentsMargins(0, 0, 0, 0)
         box.setSpacing(1)
         title = QLabel(caption)
-        title.setStyleSheet("color: %s; font-size: 9px;" % _colors()["muted"].name())
+        title.setStyleSheet("color: %s; font-size: 9px;" % _soft().name())
         box.addWidget(title)
         self.row = QHBoxLayout()
         self.row.setSpacing(0)  # (the meters as one block: a line between them)
@@ -210,6 +223,13 @@ class MeterGroup(QWidget):
             self.bars.append(bar)
         for n, bar in enumerate(self.bars):
             bar.meter.joined = (n > 0, n < len(self.bars) - 1)
+            if getattr(self, "bar_width", None):
+                bar.set_bar_width(self.bar_width)
+
+    def set_bar_width(self, width):
+        self.bar_width = width
+        for bar in self.bars:
+            bar.set_bar_width(width)
 
     def set_levels(self, levels):
         for n, bar in enumerate(self.bars):
@@ -284,19 +304,20 @@ class Tile(QWidget):
         self.info.setText(state)
         self.info.setToolTip(text)
         c = _colors()
-        self.info.setStyleSheet("color: %s; font-size: 11px;" % (
-            c[self.key] if self.key else c["muted"]).name())
+        size = 11
+        self.info.setStyleSheet("color: %s; font-size: %dpx;" % (
+            (c[self.key] if self.key else _soft()).name(), size))
         parts = (list(parts) + ["", ""])[:2]
         foot = self.foot.layout()
         for n, (label, part) in enumerate(zip(self.parts, parts)):
             label.setText(part)
             label.setVisible(bool(part))
-            label.setStyleSheet("color: %s; font-size: 11px;" % c["muted"].name())
+            label.setStyleSheet("color: %s; font-size: %dpx;" % (_soft().name(), size))
             foot.setColumnStretch(n + 1, 1 if any(parts) else 0)
         foot.setColumnStretch(0, 1)
         # (a short note on one line: its column as wide as it, up to half the tile)
         font = QFont(self.info.font())
-        font.setPixelSize(11)
+        font.setPixelSize(size)
         self.info.setMinimumWidth(min(QFontMetrics(font).horizontalAdvance(state) + 2,
                                       self.width() // 2))
         self.update()
@@ -382,13 +403,13 @@ class Tile(QWidget):
             font.setPixelSize(12)
             font.setBold(True)
             p.setFont(font)
-            p.drawText(QRectF(x, head_rect.y() + 3, width, 15), Qt.AlignLeft | Qt.AlignVCenter,
+            p.drawText(QRectF(x, head_rect.y() + 2, width, 17), Qt.AlignLeft | Qt.AlignVCenter,
                        p.fontMetrics().elidedText(self.device["name"], Qt.ElideRight,
                                                   int(width)))
             font.setPixelSize(10)
             font.setBold(False)
             p.setFont(font)
-            p.drawText(QRectF(x, head_rect.y() + 17, width, 13), Qt.AlignLeft | Qt.AlignVCenter,
+            p.drawText(QRectF(x, head_rect.y() + 18, width, 14), Qt.AlignLeft | Qt.AlignVCenter,
                        p.fontMetrics().elidedText(self.subtitle(), Qt.ElideRight, int(width)))
             p.restore()
 
@@ -490,6 +511,17 @@ class AmpTile(Tile):
         self.box.activate()  # (its height: what it holds, the state line as filled in)
         self.setFixedHeight(max(self.box.sizeHint().height(), self.box.heightForWidth(
             self.width()) if self.box.hasHeightForWidth() else 0))
+
+    def set_tile_width(self, width):
+        """Wider, to fill the page (FitView._widen): the meters share the room."""
+        self.setFixedWidth(width)
+        count = len(self.inputs.bars) + len(self.outputs.bars)
+        if count:
+            spare = width - 16 - 10 - count * BAR_W - 4
+            bar = BAR_W + max(0, spare // count)
+            self.inputs.set_bar_width(bar)
+            self.outputs.set_bar_width(bar)
+        self.update()
 
 
 class Battery(QWidget):
@@ -673,6 +705,8 @@ class FitView(QGraphicsView):
                     best = (scale, n)
             if best is not None:
                 self.widget.set_column_max(best[1])
+        if hasattr(self.widget, "set_tile_width"):
+            self._widen()
         self._shade()
         self.widget.layout().activate()
         size = self.widget.layout().sizeHint()
@@ -682,6 +716,29 @@ class FitView(QGraphicsView):
         self.resetTransform()
         self.scale(self.scale_now * self.zoom, self.scale_now * self.zoom)
         self.viewport().update()  # (all of it: the gaps between tiles too, not only the tiles)
+
+    def _widen(self):
+        """The amplifier tiles as wide as fills the page's width at the scale its height
+        allows (up to WIDEST times TILE_W): the page's empty sides used."""
+        width = TILE_W
+        self.widget.set_tile_width(width)
+        self.widget.layout().activate()
+        size = self.widget.layout().sizeHint()
+        room = self.viewport().size()
+        scale = max(self.MIN_SCALE, min(  # (the scale fit() will take)
+            self.MAX_SCALE, (room.width() + self.covered) / max(1, size.width()),
+            room.height() / max(1, size.height())))
+        across = (room.width() + self.covered) / scale  # (the width the page may take)
+        low, high = TILE_W, int(TILE_W * WIDEST)  # (low fits; a few tries between)
+        while high - low > 4:
+            mid = (low + high) // 2
+            self.widget.set_tile_width(mid)
+            self.widget.layout().activate()
+            if self.widget.layout().sizeHint().width() > across:
+                high = mid
+            else:
+                low = mid
+        self.widget.set_tile_width(low)
 
     def mousePressEvent(self, event):
         """A press beside the page (outside its widget): `background`."""
@@ -892,6 +949,18 @@ class AmpsView(QWidget):
         self.box.addStretch(1)
         self.balance()
         return True
+
+    def set_tile_width(self, width):
+        for tile in self.tiles.values():
+            tile.set_tile_width(width)
+        for grid, _ in self.grids:
+            grid.invalidate()
+            panel = grid.parentWidget()
+            if panel is not None:
+                panel.layout().invalidate()
+                panel.updateGeometry()
+        self.balance()
+        _invalidate(self.box)
 
     def balance(self):
         """Stage right and stage left as wide as each other, so the center of the stage is
