@@ -300,6 +300,7 @@ class SwitchesPage(QWidget):
     deviceMenu = Signal(str, QPoint)  # right-click on a port with a device on it
     picked = Signal(str)  # a switch or device chosen in the Device pop-up menu
     reviewChanges = Signal(str)  # Review Changes… for an intercom device (its id)
+    tapeClicked = Signal(str)  # the cable tape beside the Device list clicked (Set Cable Tape…)
 
     def __init__(self, table_factory):
         """Build the page; table_factory(model) makes each table, styled like the app's others."""
@@ -334,6 +335,12 @@ class SwitchesPage(QWidget):
         self.picker.currentIndexChanged.connect(self._picked)
         self.picker.activated.connect(self._chosen)  # (by the user, not by an update)
         left_row.addWidget(self.picker, 1)  # (it gives up its width first: names shorten)
+        # An amplifier's cable tape, so the amp shown is known at a glance (PA View's colors).
+        self.tapes = {}
+        self.tape_chip = TapeChip()
+        self.tape_chip.clicked.connect(lambda: self.tapeClicked.emit(self.picker.currentData()))
+        self.tape_chip.hide()
+        left_row.addWidget(self.tape_chip)
         top.addWidget(left, 1)
         top.addSpacing(10)
         self.sections = Segmented(SECTIONS)
@@ -683,7 +690,27 @@ class SwitchesPage(QWidget):
     def _scroll_back(self):
         self.scroll.verticalScrollBar().setValue(self.scroll_wanted)
 
+    def set_tapes(self, tapes):
+        """The amplifiers' cable tape, as in PA View: {device id: {"tape": [colors], "label",
+        "hand"}} (an amplifier with no "label": none set)."""
+        self.tapes = tapes or {}
+        self._show_tape()
+
+    def _show_tape(self):
+        code = self.tapes.get(self.picker.currentData()) if self.model else None
+        self.tape_chip.setVisible(code is not None)
+        if code is None:
+            return
+        if "label" not in code:  # (an amplifier whose name gives no tape, none set by hand)
+            self.tape_chip.set_tape(code.get("tape") or [], "No Tape", outlined=True)
+            self.tape_chip.setToolTip("No cable tape. Click to set it")
+            return
+        how = "set by hand" if code.get("hand") else "from the amplifier's name"
+        self.tape_chip.set_tape(code.get("tape") or [], code.get("label") or "")
+        self.tape_chip.setToolTip("Cable tape, %s. Click to change it" % how)
+
     def _fill_picked(self):
+        self._show_tape()
         sw = self.current()
         # Emptying a model also removes its headers, so they (and their tooltips) are restored.
         for model, columns, tips in ((self.ports_model, PORT_COLUMNS, PORT_TIPS),
@@ -3338,6 +3365,64 @@ def _shown_key(model, item_id, colors):
         return json.dumps([item, issues, id(colors)], sort_keys=True, default=str)
     except (TypeError, ValueError):
         return None
+
+
+class TapeChip(QWidget):
+    """An amplifier's cable tape beside the Device list: its colors side by side, the fanout
+    label on them (as the tape on its cable). `clicked`: Set Cable Tape…."""
+
+    clicked = Signal()
+
+    def __init__(self):
+        super().__init__()
+        self.colors, self.text, self.outlined = [], "", False
+        self.setCursor(Qt.PointingHandCursor)
+        self.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
+
+    def set_tape(self, colors, text, outlined=False):
+        """`colors` (as drawn, "#rrggbb"), `text`; `outlined`: no tape (the text in a gray
+        outline)."""
+        self.colors, self.text, self.outlined = list(colors), text, outlined
+        self.updateGeometry()
+        self.update()
+
+    def sizeHint(self):
+        font = QFont(self.font())
+        font.setBold(True)
+        return QSize(max(48, QFontMetrics(font).horizontalAdvance(self.text) + 20),
+                     max(22, QFontMetrics(font).height() + 8))
+
+    def mouseReleaseEvent(self, event):
+        if event.button() == Qt.LeftButton and self.rect().contains(event.position().toPoint()):
+            self.clicked.emit()
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        rect = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+        c = theme.colors(theme.is_dark())
+        font = QFont(self.font())
+        font.setBold(True)
+        p.setFont(font)
+        if self.outlined or not self.colors:
+            p.setPen(QPen(c["border"], 1))
+            p.setBrush(Qt.NoBrush)
+            p.drawRoundedRect(rect, 6, 6)
+            p.setPen(c["faint"])
+            p.drawText(rect, Qt.AlignCenter, self.text)
+            return
+        path = QPainterPath()
+        path.addRoundedRect(rect, 6, 6)
+        p.save()
+        p.setClipPath(path)
+        width = rect.width() / len(self.colors)
+        for n, color in enumerate(self.colors):  # (the colors side by side, in order)
+            p.fillRect(QRectF(rect.x() + n * width, rect.y(), width + 1, rect.height()),
+                       QColor(color))
+        p.restore()
+        first = QColor(self.colors[0])
+        p.setPen(QColor("#ffffff") if first.lightness() < 140 else QColor("#111111"))
+        p.drawText(rect.adjusted(10, 0, -10, 0), Qt.AlignVCenter | Qt.AlignLeft, self.text)
 
 
 class _ShrinkingComboBox(QComboBox):

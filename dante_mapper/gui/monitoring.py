@@ -21,12 +21,16 @@ Tabs:
 
 Amplifiers and receivers are read live only while their tab is shown."""
 
+import math
 import re
+import time
 
 from PySide6.QtCore import QEvent, QObject, QPointF, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import (QBrush, QColor, QFont, QFontMetrics, QLinearGradient, QPainter,
-                           QPainterPath, QPen, QPolygonF, QStandardItem, QStandardItemModel)
-from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QFrame, QGraphicsScene,
+                           QPainterPath, QPen, QPixmap, QPolygonF, QStandardItem,
+                           QStandardItemModel)
+from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QFrame, QGraphicsItem,
+                               QGraphicsScene,
                                QGraphicsView, QGridLayout, QHBoxLayout, QLabel, QSizePolicy,
                                QSpacerItem, QStackedWidget, QTableView, QToolButton,
                                QVBoxLayout, QWidget)
@@ -53,6 +57,8 @@ SPLIT, SPLIT_END = 0.64, 0.9
 GAP = 10  # between switch tiles
 EDGE = 12  # the zoom buttons from the page's top right corner (as on the map)
 METER_H = 58
+SIDE = 8  # px: a tile's margin on each side
+GROUP_GAP = SIDE  # px: between a tile's In and Out meters, as at its sides
 BAR_W = 11  # px: a channel's meter on a tile (the meters joined as one block)
 CENTER_GAP = 40  # px between stage right and stage left
 CHANNEL_W = 64  # a receiver channel's column
@@ -63,6 +69,7 @@ NOTE_SECONDS = 8  # the "Click a device" note, after the page is first shown
 NOTE_STYLE = ("QLabel#floatNote { color: %(muted)s; background: %(panel)s;"
               " border: none; border-top: 1px solid %(border)s; padding: 4px 8px; }")
 STATUS_MAX = 90  # characters of a table cell before it is cut short (the rest in its tooltip)
+FRAME_MS = 40  # live readings are drawn at most this often (25 frames a second)
 SETTLE_MS = 300  # a tile resized by a reading: the page fitted again this long after
 WIDEST = 3.0  # an amplifier tile widened to fill the page: up to this many times TILE_W
 
@@ -180,15 +187,31 @@ class NameTag(QWidget):
             self.update()
 
     def paintEvent(self, _):
+        # Drawn once into a picture at the size it is shown (the page is scaled), then copied:
+        # the page is drawn again with each meter reading, the names seldom change.
         p = QPainter(self)
+        scale = max(1.0, abs(p.deviceTransform().m11()))
+        c = theme.shared_colors()
+        color = c["error"] if self.clip else c["warning"] if self.warned else c["text"]
+        key = (self.name, self.number, self.width(), self.height(), color.rgba(),
+               self.font().key(), scale)
+        if getattr(self, "picture", (None,))[0] != key:
+            picture = QPixmap(math.ceil(self.width() * scale), math.ceil(self.height() * scale))
+            picture.setDevicePixelRatio(scale)
+            picture.fill(Qt.transparent)
+            self._draw(QPainter(picture), color)
+            self.picture = (key, picture)
+        p.drawPixmap(0, 0, self.picture[1])
+
+    def _draw(self, p, color):
         p.setRenderHint(QPainter.TextAntialiasing)
         font = QFont(self.font())
         font.setPixelSize(8)
         p.setFont(font)
-        p.setPen(_colors()["error"] if self.clip else _colors()["warning"] if self.warned
-                 else _soft())
+        p.setPen(color)
         if not self.name:
             p.drawText(QRectF(0, 0, self.width(), self.SHORT), Qt.AlignCenter, str(self.number))
+            p.end()
             return
         metrics = p.fontMetrics()
         # (cut in the middle: the end, often the side or number, stays: "FR…L")
@@ -198,6 +221,7 @@ class NameTag(QWidget):
         p.rotate(-90)
         p.drawText(QRectF(0, -metrics.height() / 2.0, self.height() - 2, metrics.height()),
                    Qt.AlignRight | Qt.AlignVCenter, text)
+        p.end()
 
 
 class MeterGroup(QWidget):
@@ -232,8 +256,12 @@ class MeterGroup(QWidget):
                 bar.set_bar_width(self.bar_width)
 
     def set_bar_width(self, width):
-        self.bar_width = width
-        for bar in self.bars:
+        self.set_bar_widths([width] * len(self.bars))
+
+    def set_bar_widths(self, widths):
+        """Each meter's width, in order (FitView._widen: the tile's width shared)."""
+        self.bar_width = widths[0] if widths else None
+        for bar, width in zip(self.bars, widths):
             bar.set_bar_width(width)
 
     def set_levels(self, levels):
@@ -277,7 +305,7 @@ class Tile(QWidget):
         NewDevices.shared().beat.connect(self.update)
         self.setToolTip("Open %s's Controls page in Config" % device["name"])
         self.box = QVBoxLayout(self)
-        self.box.setContentsMargins(8, HEAD + 3, 8, 3)
+        self.box.setContentsMargins(SIDE, HEAD + 3, SIDE, 3)
         self.box.setSpacing(2)
         # The bottom line: the state on the left, then up to two readings, one in the center
         # and one on the right (an amplifier: its temperature and its mains).
@@ -431,10 +459,12 @@ class AmpTile(Tile):
         self.setFixedSize(TILE_W, TILE_H)  # (taller when it has names: set_reading)
         box = self.box
         row = QHBoxLayout()
-        row.setSpacing(10)
+        row.setSpacing(0)
         self.inputs = MeterGroup("In", "In")
         self.outputs = MeterGroup("Out", "Out")
+        row.addStretch(1)  # (centered: what the meters do not fill, the same on each side)
         row.addWidget(self.inputs)
+        row.addSpacing(GROUP_GAP)
         row.addWidget(self.outputs)
         row.addStretch(1)
         box.addLayout(row)
@@ -550,10 +580,16 @@ class AmpTile(Tile):
         self.setFixedWidth(width)
         count = len(self.inputs.bars) + len(self.outputs.bars)
         if count:
-            spare = width - 16 - 10 - count * BAR_W - 4
-            bar = BAR_W + max(0, spare // count)
-            self.inputs.set_bar_width(bar)
-            self.outputs.set_bar_width(bar)
+            # The room between the sides' margins, less the gap between In and Out, shared by
+            # the meters: what does not divide evenly goes 1 px to a few of them, spread
+            # across the tile, so the meters fill it to the margins.
+            room = max(count * BAR_W, width - 2 * SIDE - GROUP_GAP)
+            bar, extra = divmod(room, count)
+            wider = {int((i + 0.5) * count / extra) for i in range(extra)}
+            widths = [bar + (n in wider) for n in range(count)]
+            ins = len(self.inputs.bars)
+            self.inputs.set_bar_widths(widths[:ins])
+            self.outputs.set_bar_widths(widths[ins:])
         self.update()
 
 
@@ -819,7 +855,12 @@ class FitView(QGraphicsView):
         self.setScene(QGraphicsScene(self))
         self.widget = widget
         self.proxy = self.scene().addWidget(widget)
+        # (only the part that changed is drawn again, not the whole page: a meter moving
+        # redraws that meter)
+        self.proxy.setFlag(QGraphicsItem.ItemUsesExtendedStyleOption)
+        self.proxy.setCacheMode(QGraphicsItem.DeviceCoordinateCache)
         self.scale_now = 1.0
+        self.paint_s = 0.0
         self.zoom = 1.0  # the user's zoom on top of the fitted scale (1: fitted)
         self.covered = 0  # the width the Details panel takes from it: fitted without it
         self.setTransformationAnchor(QGraphicsView.AnchorUnderMouse)
@@ -910,6 +951,11 @@ class FitView(QGraphicsView):
             self.zoom_by(1.0015 ** delta)
             return
         super().wheelEvent(event)
+
+    def paintEvent(self, event):
+        start = time.monotonic()
+        super().paintEvent(event)
+        self.paint_s = time.monotonic() - start  # (how long the page took to draw)
 
     def viewportEvent(self, event):
         """A pinch on a Mac trackpad: zoom."""
@@ -1544,6 +1590,14 @@ class MonitoringPage(QWidget):
         self.la_logins = lambda ip: []
         self.bridge = _Bridge()
         self.bridge.reading.connect(self._reading)
+        # The readings, applied together once a frame: each device's reader sends on its
+        # own, and drawing the page for each one (30 amplifiers, 10 times a second) is more
+        # than the window can draw.
+        self.pending = {}
+        self.frame = QTimer(self)
+        self.frame.setSingleShot(True)
+        self.frame.setInterval(FRAME_MS)
+        self.frame.timeout.connect(self._apply_readings)
         # The top bar (the page bar strip, a line under it), then the tabs' contents in the
         # shade under a bar (#pagebody).
         outer = QVBoxLayout(self)
@@ -1961,10 +2015,29 @@ class MonitoringPage(QWidget):
         for live in self.lives:
             live.stop()
         self.lives = []
+        self.pending = {}
 
     def _reading(self, item):
+        """A device's reading: applied with the others at the next frame (the newest of
+        each part, in the order they came)."""
         device_id, reading = item
-        tile = self.amps.tiles.get(device_id) or self.receivers.tiles.get(device_id) or \
-            self.preamps.tiles.get(device_id)
-        if tile is not None and self.lives and reading:
-            tile.set_reading(reading)
+        if not self.lives or not reading:
+            return
+        self.pending[device_id] = dict(self.pending.get(device_id) or {}, **reading)
+        if not self.frame.isActive():
+            self.frame.start()
+
+    def _apply_readings(self):
+        pending, self.pending = self.pending, {}
+        if not self.lives:
+            return
+        for device_id, reading in pending.items():
+            tile = self.amps.tiles.get(device_id) or self.receivers.tiles.get(device_id) or \
+                self.preamps.tiles.get(device_id)
+            if tile is not None:
+                tile.set_reading(reading)
+        # The next frame no sooner than the page takes to draw: drawing takes at most half
+        # the time, so the window keeps up (many amplifiers on a slower computer: fewer frames).
+        view = self.stack.currentWidget()
+        drawn = view.paint_s if isinstance(view, FitView) else 0.0
+        self.frame.setInterval(max(FRAME_MS, int(drawn * 1000)))

@@ -46,6 +46,7 @@ COLORBLIND = {
 }
 STATUS = dict(NORMAL)  # the colors currently in use (set_mode changes them in place)
 MODE = {"dark": True, "colorblind": False, "vibrant": True}
+_SHARED = {}  # shared_colors by theme (dark: True)
 READABLE = 4.5  # the minimum contrast of every status color against its theme's backgrounds
 KEEP = ("error", "warning")  # left unchanged (outside color-blind mode)
 
@@ -100,6 +101,7 @@ def set_mode(dark, colorblind=None, vibrant=None):
     if vibrant is not None:
         MODE["vibrant"] = bool(vibrant)
     STATUS.update(fitted(dark, MODE["colorblind"]))
+    _SHARED.clear()
 
 
 def is_dark():
@@ -168,6 +170,16 @@ def colors(dark):
     c = dict(DARK if dark else LIGHT)
     c.update(STATUS if dark == MODE["dark"] else fitted(dark, MODE["colorblind"]))
     return {k: QColor(v) for k, v in c.items()}
+
+
+def shared_colors():
+    """colors(is_dark()), made once per theme and mode: for code that paints many times a
+    second (meters). Shared: the QColors in it are not to be changed (copy one first)."""
+    dark = is_dark()
+    shared = _SHARED.get(dark)
+    if shared is None:  # (set_mode empties it: the status colors change there)
+        shared = _SHARED[dark] = colors(dark)
+    return shared
 
 
 def palette(dark):

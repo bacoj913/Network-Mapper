@@ -700,6 +700,7 @@ class MainWindow(QMainWindow):
         self.switches_page.deviceMenu.connect(self._device_menu)
         self.switches_page.picked.connect(self._config_picked)
         self.switches_page.reviewChanges.connect(self._review_intercom_changes)
+        self.switches_page.tapeClicked.connect(self.set_cable_tape)
         self.switches_page.settings_panel = self._config_settings_panel  # (Dante devices)
         self.switches_page.deviceActivated.connect(
             lambda i: (self.tabs.setCurrentWidget(self.view), self.select("device", i, True)))
@@ -4356,9 +4357,11 @@ class MainWindow(QMainWindow):
         profile, their cable tape (as in PA View) and the tape style (Settings → PA View)."""
         if not self.model:
             self.monitoring_page.set_model(None)
+            self.switches_page.set_tapes({})
             return
         profile = self.naming_profile if self.act_use_profile.isChecked() else None
         codes = self._pa_codes()
+        self.switches_page.set_tapes(codes.get("amps") or {})  # (Config: the amp's cable tape)
         # The switches in the map's colors: in PA View their cable tape (in the amplifiers'
         # tape style, Settings → PA View), else the switch color.
         pa = self.view_mode == "pa"

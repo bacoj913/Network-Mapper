@@ -8,7 +8,7 @@ changed(label, value), the label as in glensound.settings_for."""
 
 import time
 
-from PySide6.QtCore import QPointF, QRectF, QSize, Qt, Signal
+from PySide6.QtCore import QLineF, QPointF, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QCompleter, QFrame, QGridLayout,
                                QHBoxLayout, QLabel, QSlider, QVBoxLayout, QWidget)
@@ -115,16 +115,14 @@ class Meter(QWidget):
         self.marks = marks or SCALE
         self.update()
 
-    def paintEvent(self, _):
-        # As a progress bar is drawn (the design language): its well in base with a 1 px
-        # border, nearly square corners, the level inside it; a mark at each level of the scale.
-        p = QPainter(self)
-        p.setRenderHint(QPainter.Antialiasing)
-        c = theme.colors(theme.is_dark())
-        ext = self._light()
-        room = self.light_room
-        p.translate(0, room)
-        h = self.height() - room
+    def _geometry(self):
+        """What a paint draws that changes only with the meter's size and look: its outline,
+        the level's sides, the clip light's rectangle and line, and where each level of the
+        scale is (worked out once: meters are drawn many times a second)."""
+        ext, room, h = self._light(), self.light_room, self.height() - self.light_room
+        key = (self.width(), self.height(), self.inset, room, ext, self.joined, self.marks)
+        if getattr(self, "geo", (None,))[0] == key:
+            return self.geo[1]
         left, right = self.joined
         # (joined on the right: its right border falls outside; the next meter's left border
         # is the line between them; corners square on a joined side)
@@ -137,55 +135,75 @@ class Meter(QWidget):
                 square = QPainterPath()
                 square.addRect(QRectF(x, well.top(), well.width() / 2, well.height()))
                 path = path.united(square)
-        p.fillPath(path, c["base"])
-        p.save()
-        p.setClipPath(path)
         # The level's sides: the whole inside of the meter, up to its border (in a block, up to
         # the lines between the meters: no gap between them).
         x0 = 1
         x1 = self.width() if right else self.width() - 1
-        if ext:  # (the clip light: the top of the meter, a line under it)
+        line = self.inset - 1  # (the pixel row of the 1 px line under the clip light)
+        geo = {"room": room, "h": h, "path": path, "x0": x0, "x1": x1, "ext": ext,
+               "light": QRectF(x0, well.top() + 0.5, x1 - x0, line - well.top() - 0.5),
+               "light_line": (QPointF(0, line + 0.5), QPointF(self.width(), line + 0.5)),
+               "floor": round(_y(FLOOR, h, self.inset)),
+               # (each color's zone: from its low level up to its high, and where those are)
+               "zones": [(low, high, round(_y(low, h, self.inset)),
+                          round(_y(high, h, self.inset)), key)
+                         for low, high, key in ((FLOOR, LINEUP, "ok"), (LINEUP, HOT, "warning"),
+                                                (HOT, 0.0, "error"))],
+               "marks": [QLineF(1, y, self.width() - 1, y) for y in
+                         (round(_y(db, h, self.inset)) + 0.5 for db in self.marks)
+                         if self.inset < y < h - self.inset]}
+        self.geo = (key, geo)
+        return geo
+
+    def paintEvent(self, _):
+        # As a progress bar is drawn (the design language): its well in base with a 1 px
+        # border, nearly square corners, the level inside it; a mark at each level of the scale.
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        c = theme.shared_colors()
+        geo = self._geometry()
+        h, path, x0, x1 = geo["h"], geo["path"], geo["x0"], geo["x1"]
+        border = QPen(c["border"], 1)
+        p.translate(0, geo["room"])
+        p.fillPath(path, c["base"])
+        p.save()
+        p.setClipPath(path)
+        if geo["ext"]:  # (the clip light: the top of the meter, a line under it)
             light = QColor(c["error"])
             if not self.latched:
                 light.setAlphaF(0.16)
-            line = self.inset - 1  # (the pixel row of the 1 px line under the light)
-            p.fillRect(QRectF(x0, well.top() + 0.5, x1 - x0, line - well.top() - 0.5), light)
-            p.setPen(QPen(c["border"], 1))
-            p.drawLine(QPointF(0, line + 0.5), QPointF(self.width(), line + 0.5))
+            p.fillRect(geo["light"], light)
+            p.setPen(border)
+            p.drawLine(*geo["light_line"])
         if STYLE["meters"] == "segmented":
             self._segments(p, c, x0, x1, h)
             p.restore()
-            p.setPen(QPen(c["border"], 1))
+            p.setPen(border)
             p.setBrush(Qt.NoBrush)
             p.drawPath(path)
             return
-        if self.level is not None and self.heat is not None:  # (one color, from the heat)
-            key = "error" if self.heat > HOT else "warning" if self.heat > LINEUP else "ok"
-            top = round(_y(self.level, h, self.inset))  # (on whole pixels: crisp edges)
-            p.fillRect(QRectF(x0, top, x1 - x0, round(_y(FLOOR, h, self.inset)) - top), c[key])
-        elif self.level is not None:
-            top = round(_y(self.level, h, self.inset))  # (on whole pixels: crisp edges)
-            for low, high, key in ((FLOOR, LINEUP, "ok"), (LINEUP, HOT, "warning"),
-                                   (HOT, 0.0, "error")):
-                if self.level <= low:
-                    continue
-                y1 = round(_y(min(self.level, high), h, self.inset))
-                y2 = round(_y(low, h, self.inset))
-                p.fillRect(QRectF(x0, max(top, y1), x1 - x0, y2 - max(top, y1)),
-                           c[key])
-        if self.peak is not None and self.peak[0] > (self.level or FLOOR) and \
-                self.peak[0] > FLOOR:  # (the peak hold: a 2 px line in its level's color)
-            db = self.peak[0]
-            heat = db if self.heat is None else self.heat
+        level = self.level
+        if level is not None:
+            top = round(_y(level, h, self.inset))  # (on whole pixels: crisp edges)
+            if self.heat is not None:  # (one color, from the heat)
+                key = "error" if self.heat > HOT else "warning" if self.heat > LINEUP else "ok"
+                p.fillRect(QRectF(x0, top, x1 - x0, geo["floor"] - top), c[key])
+            else:
+                for low, high, y_low, y_high, key in geo["zones"]:
+                    if level <= low:
+                        continue
+                    y1 = max(top, y_high) if level > high else top
+                    p.fillRect(QRectF(x0, y1, x1 - x0, y_low - y1), c[key])
+        peak = self.peak
+        if peak is not None and peak[0] > (level or FLOOR) and peak[0] > FLOOR:
+            # (the peak hold: a 2 px line in its level's color)
+            heat = peak[0] if self.heat is None else self.heat
             key = "error" if heat > HOT else "warning" if heat > LINEUP else "ok"
-            p.fillRect(QRectF(x0, round(_y(db, h, self.inset)), x1 - x0, 2), c[key])
-        p.setPen(QPen(c["border"], 1))
-        for db in self.marks:  # (over the level, so that they show with signal too)
-            y = round(_y(db, h, self.inset)) + 0.5
-            if self.inset < y < h - self.inset:
-                p.drawLine(QPointF(1, y), QPointF(self.width() - 1, y))
+            p.fillRect(QRectF(x0, round(_y(peak[0], h, self.inset)), x1 - x0, 2), c[key])
+        p.setPen(border)
+        p.drawLines(geo["marks"])  # (over the level, so that they show with signal too)
         p.restore()
-        p.setPen(QPen(c["border"], 1))
+        p.setPen(border)
         p.setBrush(Qt.NoBrush)
         p.drawPath(path)
 
