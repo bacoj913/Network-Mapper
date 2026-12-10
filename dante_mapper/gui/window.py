@@ -760,6 +760,11 @@ class MainWindow(QMainWindow):
             dock.width() if dock.isVisible() and self._page() == "Monitoring" else 0)
         dock.visibilityChanged.connect(lambda _=None: self.monitoring_page.set_covered(
             self.monitoring_page.covered_width()))
+        # The map too: it keeps its size and place, its right side under the panel.
+        self.view.covered_width = lambda: (
+            dock.width() if dock.isVisible() and self._page() == "Network" else 0)
+        dock.visibilityChanged.connect(lambda _=None: self.view.covered_changed())
+        self.tabs.currentChanged.connect(lambda _=None: self.view.covered_changed())
         self.narrow_hidden = []  # the side panels hidden because the window is too narrow
         self.panel_widths = {self.status_dock: DOCK_WIDTHS[0], self.details_dock: DOCK_WIDTHS[1]}
         self.details_user_hidden = False  # the user closed the panel (View → Details, Map Only)

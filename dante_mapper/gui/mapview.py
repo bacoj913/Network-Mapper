@@ -1282,6 +1282,8 @@ class MapView(QGraphicsView):
         # Until the user zooms or moves the map, it is kept fitted to the window: scaled to
         # show all of it, again whenever the window or the map changes.
         self.auto_fit = True
+        # the width the Details panel takes from it (0: none): it is fitted as if no panel
+        self.covered_width = lambda: 0
         self.laid_out_for = None  # the window shape (aspect) the map was laid out for
         self._reshape = QTimer(self)
         self._reshape.setSingleShot(True)
@@ -1349,7 +1351,8 @@ class MapView(QGraphicsView):
         if self.map.layout is None or not self.map.layout.hubs:
             return
         rect = self.map.sceneRect()  # the map itself (the view's rectangle has space around it)
-        view = self.viewport().rect()
+        covered = self.covered_width()
+        view = self.viewport().rect().adjusted(0, 0, covered, 0)  # (as if no panel)
         if rect.width() <= 0 or rect.height() <= 0 or view.width() < 50 or view.height() < 50:
             return
         scale = min((view.width() - 2 * FIT_MARGIN) / rect.width(),
@@ -1357,7 +1360,15 @@ class MapView(QGraphicsView):
         self.resetTransform()
         self.scale(scale, scale)
         self.make_room()
-        self.centerOn(rect.center())
+        # (centered on the window without the panel: the map stays where it was, its right
+        # side under the panel)
+        self.centerOn(rect.center() - QPointF(covered / 2.0 / scale, 0))
+
+    def covered_changed(self):
+        """The Details panel opened or closed: the map keeps the size and place it has
+        without it."""
+        if self.auto_fit:
+            self.fit()
 
     def show_start(self):
         """The first view of a map: all of it, fitted to the window."""
@@ -1365,7 +1376,8 @@ class MapView(QGraphicsView):
 
     def aspect(self):
         """The window's shape (width : height), for laying the map out to fill it."""
-        view = self.viewport().rect()
+        covered = self.covered_width()
+        view = self.viewport().rect().adjusted(0, 0, covered, 0)  # (as if no panel)
         if view.width() < 50 or view.height() < 50:
             return L.TARGET_ASPECT
         return min(max(view.width() / view.height(), 0.4), 4.0)
