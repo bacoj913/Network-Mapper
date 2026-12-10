@@ -28,7 +28,8 @@ from PySide6.QtCore import QSize, Qt
 from PySide6.QtGui import QColor, QPalette
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox,
                                QDoubleSpinBox, QFormLayout, QFrame, QHBoxLayout,
-                               QInputDialog, QLabel, QLineEdit, QListWidget, QPlainTextEdit,
+                               QInputDialog, QLabel, QLineEdit, QListWidget, QMessageBox,
+                               QPlainTextEdit,
                                QPushButton, QScrollArea, QSpinBox, QStackedWidget, QTableWidget,
                                QTableWidgetItem, QVBoxLayout, QWidget)
 
@@ -50,6 +51,7 @@ PREFS = {
     "keep_log": False, "log_limit": 1000,
     "show_notes": True,
     "beta": False, "beta_routing": False, "beta_device": False, "beta_intercom": False,
+    "beta_preamp": False,
     "beta_bridge": False, "beta_ps_channel": False,
     "join_stations": True, "earlier_names": False,
     "check_updates": True, "beta_updates": False,
@@ -60,6 +62,9 @@ PREFS = {
     "monitor_tape": "split", "switch_blink": False,
     # VLAN labels ({"4000": "Management"} as JSON), shown wherever a VLAN is.
     "vlan_labels": "",
+    # Trunk Mode (Beta): the physical interfaces ([{"name", "network"}]) and the VLAN addresses
+    # (trunk.py rows), as JSON.
+    "trunk": False, "trunk_interfaces": "[]", "trunk_addresses": "[]",
 }
 # The choices in the Settings pop-up menus: (saved value, displayed text[, extra]).
 STARTUP = (("scan", "Scan the network"), ("last", "Open the last saved or opened map"),
@@ -815,6 +820,12 @@ class SettingsDialog(QDialog):
                                         "channel gain. Off: in Way Processing")
         self.beta_ps_channel.setChecked(bool(self.prefs.get("beta_ps_channel")))
         form.addRow("", self.beta_ps_channel)
+        self.beta_preamp = QCheckBox("Yamaha preamp control")
+        self.beta_preamp.setToolTip("RMP-D8, Rio and Tio: gain, +48V, HPF and mute in Config "
+                                    "→ Controls, sent at once with Allow changes. Off: "
+                                    "meters and values only")
+        self.beta_preamp.setChecked(bool(self.prefs.get("beta_preamp")))
+        form.addRow("", self.beta_preamp)
         self.confirm_changes = QCheckBox("Ask before each change")
         self.confirm_changes.setChecked(bool(self.prefs["confirm_changes"]))
         form.addRow("", self.confirm_changes)
@@ -873,14 +884,152 @@ class SettingsDialog(QDialog):
         form.addRow("", _note("View → Dante ↔ Milan Bridge (Beta): connects Dante (AES67) and "
                               "Milan / AVB devices through this computer. Settings and checks "
                               "only; audio is not bridged yet."))
+        self._trunk_section(form)
+
+    # --- Trunk Mode ----------------------------------------------------------------------------
+
+    def _trunk_section(self, form):
+        """Beta → Trunk Mode: the physical interfaces on trunk ports, and the address list."""
+        from . import trunkwindow
+        main = self._main()
+        self.trunk_controller = getattr(main, "trunk", None) if main is not None else None
+        self.trunk_interfaces, self.trunk_rows = trunkwindow.interfaces_from(self.prefs)
+        form.addRow(_heading("Trunk Mode"))
+        self.trunk = QCheckBox("Use trunk mode")
+        self.trunk.setToolTip("Addresses on the VLANs of a switch's trunk port")
+        self.trunk.setChecked(bool(self.prefs.get("trunk")))
+        self.trunk.toggled.connect(self._beta_toggled)
+        form.addRow("", self.trunk)
+        self.trunk_table = QTableWidget(0, 3)
+        self.trunk_table.setHorizontalHeaderLabels(["Physical Interface", "Network",
+                                                    "Addresses"])
+        self.trunk_table.verticalHeader().hide()
+        self.trunk_table.setAlternatingRowColors(True)
+        self.trunk_table.setSelectionBehavior(QTableWidget.SelectRows)
+        self.trunk_table.setEditTriggers(QTableWidget.NoEditTriggers)
+        tablefit.fit(self.trunk_table)
+        self.trunk_table.setMinimumHeight(110)
+        form.addRow("Interfaces", self.trunk_table)
+        row = QHBoxLayout()
+        self.trunk_add = QPushButton("Add Interface…")
+        self.trunk_add.clicked.connect(self._trunk_add_interface)
+        self.trunk_remove = QPushButton("Remove")
+        self.trunk_remove.clicked.connect(self._trunk_remove_interface)
+        self.trunk_edit = QPushButton("Edit Addresses…")
+        self.trunk_edit.clicked.connect(self._trunk_edit)
+        for b in (self.trunk_add, self.trunk_remove, self.trunk_edit):
+            row.addWidget(b)
+        row.addStretch(1)
+        form.addRow("", row)
+        form.addRow("", _note("The app adds an address on each VLAN of the trunk port, so the "
+                              "app, a browser and other apps reach the devices there. The "
+                              "addresses are removed when the app quits. Needs administrator "
+                              "access. Windows: Hyper-V (Pro, Enterprise, Education) or an "
+                              "Intel card with Intel PROSet."))
+        self._trunk_fill()
+
+    def _trunk_physical(self):
+        """The physical interfaces of this computer: [{"name", "label", "mac", "up"}]."""
+        from .. import trunk
+        if self.trunk_controller is not None and self.trunk_controller.physical:
+            return list(self.trunk_controller.physical)
+        try:
+            return trunk.physical_interfaces()
+        except Exception:  # noqa: BLE001 (no list: the saved names are still shown)
+            return []
+
+    def _trunk_fill(self):
+        from . import trunkwindow
+        physical = {p["name"]: p for p in self._trunk_physical()}
+        t = self.trunk_table
+        t.setRowCount(len(self.trunk_interfaces))
+        for n, p in enumerate(self.trunk_interfaces):
+            label = (physical.get(p["name"]) or {}).get("label") or p["name"] + " (not found)"
+            for c, text in enumerate((label, p.get("network") or "Primary", str(
+                    trunkwindow.address_count(self.trunk_rows, p["name"])))):
+                item = QTableWidgetItem(text)
+                t.setItem(n, c, item)
+            box = QComboBox()
+            from .. import trunk
+            box.addItems(trunk.NETWORKS)
+            box.setCurrentText(p.get("network") or "Primary")
+            box.currentTextChanged.connect(lambda text, n=n: self._trunk_network(n, text))
+            t.setCellWidget(n, 1, box)
+
+    def _trunk_network(self, n, text):
+        if 0 <= n < len(self.trunk_interfaces):
+            self.trunk_interfaces[n]["network"] = text
+
+    def _trunk_add_interface(self):
+        have = {p["name"] for p in self.trunk_interfaces}
+        choices = [p for p in self._trunk_physical() if p["name"] not in have]
+        if not choices:
+            QMessageBox.information(self, "Add Interface", "No other wired interface was found "
+                                    "on this computer.")
+            return
+        labels = [p["label"] for p in choices]
+        label, ok = QInputDialog.getItem(self, "Add Interface", "Physical interface on the "
+                                         "trunk port:", labels, 0, False)
+        if ok and label:
+            chosen = choices[labels.index(label)]
+            networks = [p.get("network") for p in self.trunk_interfaces]
+            self.trunk_interfaces.append({"name": chosen["name"], "network": "Secondary" if
+                                          "Primary" in networks else "Primary"})
+            self._trunk_fill()
+
+    def _trunk_remove_interface(self):
+        n = self.trunk_table.currentRow()
+        if not 0 <= n < len(self.trunk_interfaces):
+            return
+        name = self.trunk_interfaces[n]["name"]
+        count = sum(1 for r in self.trunk_rows if r.get("interface") == name)
+        if count and QMessageBox.question(
+                self, "Remove Interface", "Remove %s and its %d address%s?" % (
+                    name, count, "" if count == 1 else "es")) != QMessageBox.Yes:
+            return
+        del self.trunk_interfaces[n]
+        self.trunk_rows = [r for r in self.trunk_rows if r.get("interface") != name]
+        self._trunk_fill()
+
+    def _trunk_edit(self):
+        """Edit Addresses…: the Trunk Addresses window. Done keeps the list here and, with
+        Trunk Mode on, applies it at once."""
+        from . import trunkwindow
+        main = self._main()
+        if not self.trunk_interfaces:
+            QMessageBox.information(self, "Trunk Addresses", "Add the physical interface on "
+                                    "the trunk port first (Add Interface…).")
+            return
+        vlans = trunkwindow.known_vlans(json.dumps(self.vlan_labels()), getattr(
+            main, "company", None) if main is not None and
+            main.act_use_profile.isChecked() else None)
+        window = trunkwindow.AddressesWindow(
+            self, self.trunk_interfaces, self.trunk_rows, self.trunk_controller,
+            getattr(main, "model", None), vlans, self._trunk_physical())
+
+        def done(interfaces, rows):
+            self.trunk_interfaces, self.trunk_rows = interfaces, rows
+            self._trunk_fill()
+            if main is not None and self.beta.isChecked() and self.trunk.isChecked():
+                main.trunk_apply(interfaces, rows)
+        window.done.connect(done)
+        window.exec()
+
+    def trunk_values(self):
+        """Trunk Mode's settings (keys of PREFS)."""
+        return {"trunk": self.trunk.isChecked(),
+                "trunk_interfaces": json.dumps(self.trunk_interfaces),
+                "trunk_addresses": json.dumps(self.trunk_rows)}
 
     def _beta_toggled(self, *_args):
         """Enable each Beta feature only while Beta is on, and its options only while it is on."""
         on = self.beta.isChecked()
         for box in (self.beta_routing, self.beta_device, self.beta_intercom,
-                    self.beta_ps_channel, self.cable,
-                    self.beta_bridge, self.comms):
+                    self.beta_ps_channel, self.beta_preamp, self.cable,
+                    self.beta_bridge, self.comms, self.trunk):
             box.setEnabled(on)
+        for box in (self.trunk_table, self.trunk_add, self.trunk_remove, self.trunk_edit):
+            box.setEnabled(on and self.trunk.isChecked())
         for box in (self.rrcs, self.greengo_port, self.join_stations):
             box.setEnabled(on and self.comms.isChecked())
         self.confirm_changes.setEnabled(on and (self.beta_routing.isChecked() or
@@ -1016,6 +1165,7 @@ class SettingsDialog(QDialog):
             self.beta_device.setChecked(d["beta_device"])
             self.beta_intercom.setChecked(d["beta_intercom"])
             self.beta_ps_channel.setChecked(d["beta_ps_channel"])
+            self.beta_preamp.setChecked(d["beta_preamp"])
             self.beta_bridge.setChecked(d["beta_bridge"])
             self.confirm_changes.setChecked(d["confirm_changes"])
             self.cable.setChecked(False)
@@ -1025,6 +1175,7 @@ class SettingsDialog(QDialog):
             self.rrcs.setText(d["rrcs_servers"])
             self.greengo_port.setValue(d["greengo_port"])
             self.join_stations.setChecked(d.get("join_stations", True))
+            self.trunk.setChecked(False)
         self._beta_toggled()
 
     def options(self):
@@ -1079,6 +1230,7 @@ class SettingsDialog(QDialog):
             "beta_routing": self.beta_routing.isChecked(),
             "beta_device": self.beta_device.isChecked(),
             "beta_ps_channel": self.beta_ps_channel.isChecked(),
+            "beta_preamp": self.beta_preamp.isChecked(),
             "beta_intercom": self.beta_intercom.isChecked(),
             "join_stations": self.join_stations.isChecked(),
             "earlier_names": self.earlier_names.isChecked(),
@@ -1094,4 +1246,5 @@ class SettingsDialog(QDialog):
             "use_naming_profile": self.use_profile.isChecked(),
             "color_code": json.dumps(self.color.values()),
             "vlan_labels": json.dumps(self.vlan_labels(), sort_keys=True),
+            **self.trunk_values(),
         }

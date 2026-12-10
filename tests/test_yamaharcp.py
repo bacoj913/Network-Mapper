@@ -135,6 +135,31 @@ class RcpTest(unittest.TestCase):
         self.assertEqual(asked, ["192.0.2.40"])
         self.assertEqual(raw["rcp"]["192.0.2.40"]["model"], "RMP-D8")
 
+    def test_control_needs_beta(self):
+        """Changes on a preamp's page only with Settings → Beta → Yamaha preamp control."""
+        import os
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PySide6.QtWidgets import QApplication, QTableView
+        from dante_mapper.gui import switches
+        QApplication.instance() or QApplication([])
+
+        def table(model):
+            view = QTableView()
+            view.setModel(model)
+            return view
+        page = switches.SwitchesPage(table)
+        d = {"id": "sb", "rcp": {"ip": "192.0.2.40", "settings": [["Mute", "Off"]]}}
+        page.gs_note = {}
+        try:
+            switches.set_preamp_control(False)
+            self.assertFalse(page._editing(d))
+            page._gs_send(d, "Mute", "On")  # (refused: nothing sent)
+            self.assertEqual(page.gs_note, {})
+            switches.set_preamp_control(True)
+            self.assertTrue(page._editing(d))
+        finally:
+            switches.set_preamp_control(False)
+
 
 if __name__ == "__main__":
     unittest.main()

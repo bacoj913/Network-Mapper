@@ -1,0 +1,403 @@
+"""Trunk Mode: checks, the plan for each system, the elevated script, status and the window."""
+
+import os
+import subprocess
+import tempfile
+import time
+import unittest
+
+from dante_mapper import netif, trunk
+
+MAC_IFCONFIG = """lo0: flags=8049<UP,LOOPBACK,RUNNING,MULTICAST> mtu 16384
+\tinet 127.0.0.1 netmask 0xff000000
+en0: flags=8863<UP,BROADCAST,SMART,RUNNING,SIMPLEX,MULTICAST> mtu 1500
+\tether 02:00:00:00:00:10
+\tinet 192.168.1.20 netmask 0xffffff00 broadcast 192.168.1.255
+\tstatus: active
+en7: flags=8863<UP,BROADCAST,SMART,RUNNING,SIMPLEX,MULTICAST> mtu 1500
+\tether 02:00:00:00:00:01
+\tstatus: active
+vlan0: flags=8843<UP,BROADCAST,RUNNING,SIMPLEX,MULTICAST> mtu 1500
+\tether 02:00:00:00:00:01
+\tinet 169.254.38.17 netmask 0xffff0000 broadcast 169.254.255.255
+\tvlan: 1301 parent interface: en7
+\tstatus: active
+"""
+
+LINUX_IP = """2: eth1: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc fq state UP mode DEFAULT \
+group default qlen 1000\\    link/ether 02:00:00:00:00:01 brd ff:ff:ff:ff:ff:ff
+5: eth1.20@eth1: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc noqueue state UP \\    \
+link/ether 02:00:00:00:00:01 brd ff:ff:ff:ff:ff:ff promiscuity 0 \\    vlan protocol 802.1Q \
+id 20 <REORDER_HDR>
+5: eth1.20    inet 203.0.113.41/24 brd 203.0.113.255 scope global eth1.20
+"""
+
+
+def row(**fields):
+    fields.setdefault("interface", "en7")
+    return trunk.new_address(**fields)
+
+
+IFACES = [{"name": "en7", "network": "Primary"}]
+
+
+class Addresses(unittest.TestCase):
+
+    def test_slash_notation(self):
+        self.assertEqual(trunk.split_slash("192.0.2.250/24"), ("192.0.2.250", "255.255.255.0"))
+        self.assertEqual(trunk.split_slash("192.0.2.250", "255.255.0.0"),
+                         ("192.0.2.250", "255.255.0.0"))
+        self.assertEqual(trunk.mask_text("/22"), "255.255.252.0")
+        self.assertEqual(trunk.mask_text("16"), "255.255.0.0")
+        self.assertEqual(trunk.mask_text("255.255.255.128"), "255.255.255.128")
+        with self.assertRaises(ValueError):
+            trunk.split_slash("192.0.2.1/40")
+        with self.assertRaises(ValueError):
+            trunk.mask_text("255.0.255.0")
+
+    def test_guess_type(self):
+        self.assertEqual(trunk.guess_type("Dante Pri"), "Dante Primary")
+        self.assertEqual(trunk.guess_type("Dante Sec"), "Dante Secondary")
+        self.assertEqual(trunk.guess_type("Comms"), "Clear-Com")
+        self.assertEqual(trunk.guess_type("LX", ""), "sACN")
+        self.assertEqual(trunk.guess_type("Mgmt"), "Management")
+        self.assertEqual(trunk.guess_type("Something else"), "")
+
+
+class Checks(unittest.TestCase):
+
+    def problems(self, rows, **kw):
+        return trunk.check(rows, kw.pop("interfaces", IFACES), platform="darwin", **kw)
+
+    def test_clean_list_has_no_problems(self):
+        rows = [row(vlan=1301, configure="dhcp"),
+                row(vlan=1301, configure="manual", ip="192.0.2.250", mask="255.255.255.0"),
+                row(vlan=20, configure="manual", ip="203.0.113.250", mask="255.255.255.0",
+                    router="203.0.113.1")]
+        self.assertEqual(self.problems(rows), [])
+
+    def test_errors(self):
+        rows = [row(vlan=5000, configure="dhcp"),
+                row(vlan=10, configure="manual", ip="192.0.2.0", mask="255.255.255.0"),
+                row(vlan=11, configure="manual", ip="192.0.2.9", mask="255.255.255.0"),
+                row(vlan=12, configure="manual", ip="192.0.2.9", mask="255.255.255.0"),
+                row(vlan=13, configure="manual", ip="not an ip"),
+                row(vlan=14, configure="dhcp", mtu=100),
+                row(vlan=14, configure="dhcp_manual", ip="198.51.100.9")]
+        found = self.problems(rows)
+        errors = [(i, t) for s, i, t in found if s == "error"]
+        text = " | ".join(t for _i, t in errors)
+        self.assertIn("VLAN ID is 1 to 4094", text)
+        self.assertIn("network address", text)
+        self.assertIn("192.0.2.0/24 is also on VLAN 10", text)  # (one subnet, two VLANs)
+        self.assertIn("also on row 3", text)  # (the same address twice)
+        self.assertIn("not an IPv4 address", text)
+        self.assertIn("MTU is 1280 to 9000", text)
+        self.assertIn("only one DHCP address per VLAN", text)
+
+    def test_warnings(self):
+        rows = [row(vlan=1301, configure="dhcp"), row(vlan=1302, configure="dhcp"),
+                row(vlan=20, configure="manual", ip="203.0.113.9", mask="255.255.255.0",
+                    router="198.51.100.1")]
+        card = netif.Interface("en0", "203.0.113.20", "255.255.255.0")
+        found = self.problems(rows, known={"203.0.113.9": ("AMP-1", "02:00:00:00:00:07")},
+                              cards=[card])
+        warnings = " | ".join(t for s, _i, t in found if s == "warning")
+        self.assertIn("Self-assigned (169.254) addresses can be on VLANs 1301, 1302", warnings)
+        self.assertIn("router 198.51.100.1 is outside", warnings)
+        self.assertIn("in use by AMP-1 (02:00:00:00:00:07)", warnings)
+        self.assertIn("also on en0", warnings)
+        self.assertFalse([t for s, _i, t in found if s == "error"])
+
+    def test_interface_problems(self):
+        found = self.problems([row(vlan=10, interface="en9")],
+                              interfaces=IFACES + [{"name": "en7"}])
+        text = " | ".join(t for _s, _i, t in found)
+        self.assertIn("en7 is in the interface list twice", text)
+        self.assertIn("en9 is not in the interface list", text)
+
+    def test_off_rows_are_not_checked(self):
+        self.assertEqual(self.problems([row(vlan=99999, on=False), row(configure="off")]), [])
+
+
+MODEL = {
+    "switches": [{"id": "sw", "vlans": {"20": {"name": "Control"}, "30": {"name": "Wireless"}}}],
+    "devices": [
+        {"id": "self", "kind": "self", "ips": [], "macs": [],
+         "attachments": [{"switch": "sw", "vlan": 1, "tagged": [20, 30]}]},
+        {"id": "a", "kind": "amplifier", "name": "AMP-1", "ips": ["203.0.113.254"],
+         "macs": ["02:00:00:00:00:07"], "subnet": "203.0.113.0/24",
+         "attachments": [{"switch": "sw", "vlan": 20}]},
+        {"id": "b", "kind": "amplifier", "name": "AMP-2", "ips": ["203.0.113.10"],
+         "macs": [], "attachments": [{"switch": "sw", "vlan": 20}]},
+    ]}
+
+
+class FromScan(unittest.TestCase):
+
+    def test_networks_and_choice(self):
+        seen = trunk.networks_seen(MODEL, 20)
+        self.assertEqual([(str(n), c) for n, c in seen], [("203.0.113.0/24", 2)])
+        filled, why = trunk.choose(row(vlan=20, configure="auto"), MODEL)
+        self.assertIsNone(why)
+        self.assertEqual((filled["ip"], filled["mask"]), ("203.0.113.253", "255.255.255.0"))
+        _row, why = trunk.choose(row(vlan=40, configure="auto"), MODEL)
+        self.assertIn("No devices seen on VLAN 40", why)
+        self.assertEqual(trunk.free_range(seen[0][0], {"203.0.113.254", "203.0.113.250"}),
+                         "203.0.113.251 – 203.0.113.253")
+
+    def test_trunk_vlans(self):
+        self.assertEqual(trunk.trunk_vlans(MODEL), [(20, "Control"), (30, "Wireless")])
+
+
+class Plans(unittest.TestCase):
+
+    def test_mac(self):
+        links = trunk.parse_mac_ifconfig(MAC_IFCONFIG)
+        self.assertEqual(links["vlan0"]["vlan"], (1301, "en7"))
+        self.assertEqual(links["vlan0"]["ips"], [("169.254.38.17", "255.255.0.0")])
+        rows = [row(vlan=1301, configure="dhcp"),
+                row(vlan=1301, configure="manual", ip="192.0.2.250", mask="255.255.255.0"),
+                row(vlan=20, configure="manual", ip="203.0.113.250", mask="255.255.255.0",
+                    dns=["203.0.113.1"], search=["show.lan"], mtu=1496),
+                row(vlan=30, configure="off")]
+        up, down, placed, notes = trunk.plan(rows, IFACES, "darwin", links, "/state")
+        cmds = [s.cmd for s in up]
+        # VLAN 1301 is set up in System Settings: kept, and only the manual address added.
+        self.assertEqual(placed[0], "vlan0")
+        self.assertIn("ifconfig vlan0 inet 192.0.2.250 netmask 255.255.255.0 alias", cmds)
+        self.assertTrue(any("vlan0" in n and "kept" in n for n in notes))
+        self.assertNotIn("ipconfig set vlan0 DHCP", cmds)
+        # VLAN 20: created, MTU, a manual address, DNS through scutil.
+        self.assertIn("ifconfig vlan20 create && ifconfig vlan20 vlan 20 vlandev en7", cmds)
+        self.assertIn("ifconfig vlan20 mtu 1496", cmds)
+        self.assertIn("ipconfig set vlan20 MANUAL 203.0.113.250 255.255.255.0", cmds)
+        dns = next(s for s in up if s.cmd == "scutil")
+        self.assertIn("SupplementalMatchDomains * show.lan", dns.stdin)
+        self.assertNotIn(3, placed)
+        # Removal: the alias on vlan0 (never vlan0 itself) and vlan20 destroyed.
+        undo = " | ".join(s.cmd for s in down)
+        self.assertIn("ifconfig vlan0 -alias 192.0.2.250", undo)
+        self.assertIn("ifconfig vlan20 destroy", undo)
+        self.assertNotIn("vlan0 destroy", undo)
+        self.assertFalse(any("route" in c for c in cmds))  # (never the default route)
+
+    def test_mac_dhcp_and_second_address(self):
+        rows = [row(vlan=1301, configure="dhcp"),
+                row(vlan=1301, configure="manual", ip="192.0.2.250", mask="255.255.255.0")]
+        up, _down, _placed, _notes = trunk.plan(rows, IFACES, "darwin", {}, "/state")
+        cmds = [s.cmd for s in up]
+        self.assertIn("ipconfig set vlan1301 DHCP", cmds)
+        self.assertIn("ifconfig vlan1301 inet 192.0.2.250 netmask 255.255.255.0 alias", cmds)
+
+    def test_linux(self):
+        links = trunk.parse_ip_addr(LINUX_IP)
+        self.assertEqual(links["eth1.20"]["vlan"], (20, "eth1"))
+        self.assertEqual(links["eth1.20"]["ips"], [("203.0.113.41", "255.255.255.0")])
+        rows = [trunk.new_address(interface="eth1", vlan=1301, configure="dhcp"),
+                trunk.new_address(interface="eth1", vlan=1302, configure="manual",
+                                  ip="198.51.100.250", mask="255.255.255.0")]
+        up, down, placed, _notes = trunk.plan(rows, [{"name": "eth1"}], "linux", links,
+                                              "/run/x")
+        cmds = " | ".join(s.cmd for s in up)
+        self.assertIn("ip link add link eth1 name eth1.1301 type vlan id 1301", cmds)
+        self.assertIn("dhclient -1 -4", cmds)
+        self.assertIn("arping -D -q -c 2 -I eth1.1302 198.51.100.250", cmds)
+        self.assertIn("ip addr add 198.51.100.250/24 dev eth1.1302", cmds)
+        self.assertIn("ip link del eth1.1302", " | ".join(s.cmd for s in down))
+        self.assertEqual(placed, {0: "eth1.1301", 1: "eth1.1302"})
+        # A long parent name keeps the interface name within Linux's 15 characters.
+        name, existing = trunk.vlan_interface("linux", "enx020000000001", 1301, {})
+        self.assertLessEqual(len(name), 15)
+        self.assertFalse(existing)
+
+    def test_windows(self):
+        rows = [trunk.new_address(interface="Ethernet 2", vlan=1301, configure="dhcp"),
+                trunk.new_address(interface="Ethernet 2", vlan=20, configure="manual",
+                                  ip="203.0.113.250", mask="255.255.255.0",
+                                  dns=["203.0.113.1"])]
+        up, down, placed, _notes = trunk.plan(rows, [{"name": "Ethernet 2"}], "win32", {},
+                                              r"C:\state")
+        text = "\n".join(s.cmd for s in up)
+        self.assertIn("Add-IntelNetVLAN", text)
+        self.assertIn("New-VMSwitch", text)
+        self.assertIn("Set-VMNetworkAdapterVlan -ManagementOS -VMNetworkAdapterName "
+                      "'NM-VLAN20' -Access", text)
+        self.assertIn("-IPAddress '203.0.113.250' -PrefixLength 24", text)
+        self.assertIn("Hyper-V (Windows Pro, Enterprise or", text)
+        self.assertEqual(placed, {0: "NM-VLAN1301", 1: "NM-VLAN20"})
+        self.assertIn("Remove-VMSwitch", "\n".join(s.cmd for s in down))
+        script = trunk.powershell_script(up, down, r"C:\state", 123, r"C:\r.txt")
+        self.assertIn("'-WaitPid', '123'", script)
+        self.assertIn("@@NM done", script)
+
+    def test_windows_leftovers(self):
+        links = {"NM-VLAN20": {}, "vEthernet (NM-VLAN30)": {}, "Ethernet": {}}
+        self.assertEqual(trunk.leftovers("win32", links), ["NM-VLAN20",
+                                                           "vEthernet (NM-VLAN30)"])
+        self.assertEqual(trunk.leftovers("darwin", links), [])
+
+
+class Script(unittest.TestCase):
+    """The elevated sh script, run here without rights on harmless commands."""
+
+    def setUp(self):
+        self.folder = tempfile.mkdtemp()
+        self.state = os.path.join(self.folder, "state")
+        self.undone = os.path.join(self.folder, "undone")
+        self.down = [trunk.Step("undo", "echo undone >> %s" % self.undone)]
+        ended = subprocess.Popen(["true"])
+        ended.wait()
+        self.pid = ended.pid  # (a process that has ended: the cleanup task runs at once)
+
+    def run_script(self, up):
+        script = trunk.shell_script(up, self.down, self.state, self.pid)
+        return subprocess.run(["/bin/sh", "-c", script], capture_output=True, text=True).stdout
+
+    def test_failed_step_removes_what_was_added(self):
+        up = [trunk.Step("one", "echo hello"), trunk.Step("two", "cat", stdin="line a\n"),
+              trunk.Step("optional", "false", optional=True),
+              trunk.Step("three", "echo Address in use; exit 3"),
+              trunk.Step("never", "echo never")]
+        results, overall = trunk.parse_results(self.run_script(up), up)
+        self.assertEqual(overall, "failed")
+        self.assertEqual([(s.text, ok, out) for s, ok, out in results], [
+            ("one", True, "hello"), ("two", True, "line a"), ("optional", False, ""),
+            ("three", False, "Address in use")])
+        self.assertTrue(os.path.exists(self.undone))
+
+    def test_cleanup_task_removes_after_the_app_ends(self):
+        up = [trunk.Step("one", "echo hello")]
+        results, overall = trunk.parse_results(self.run_script(up), up)
+        self.assertEqual(overall, "done")
+        for _n in range(40):
+            if os.path.exists(self.undone):
+                break
+            time.sleep(0.1)
+        self.assertTrue(os.path.exists(self.undone))
+        self.assertFalse(os.path.exists(os.path.join(self.state, "down.sh")))
+
+    def test_apply_logs_each_step(self):
+        logged = []
+        rows = [row(vlan=20, configure="manual", ip="203.0.113.250", mask="255.255.255.0")]
+
+        def fake(script):
+            self.assertIn("ipconfig set vlan20 MANUAL", script)
+            return "@@NM step 0\n@@NM rc 0 0\n@@NM step 1\n@@NM rc 1 0\n@@NM step 2\n" \
+                   "ipconfig: failed\n@@NM rc 2 1\n@@NM failed\n"
+        old = trunk.write_log
+        trunk.write_log = lambda text, path=None: None
+        try:
+            ok, placed, entries = trunk.apply(rows, IFACES, "darwin", {}, 1,
+                                              lambda s, t: logged.append((s, t)), fake)
+        finally:
+            trunk.write_log = old
+        self.assertFalse(ok)
+        self.assertEqual(placed, {})
+        self.assertIn(("error", "Add 203.0.113.250/24 on vlan20 failed: ipconfig: failed"),
+                      logged)
+        self.assertEqual(logged[-1][0], "error")
+
+    def test_canceled_prompt(self):
+        def canceled(_script):
+            raise trunk.ElevationError("The administrator password dialog was canceled")
+        old = trunk.write_log
+        trunk.write_log = lambda text, path=None: None
+        try:
+            ok, _p, entries = trunk.apply([row(vlan=20, configure="dhcp")], IFACES, "darwin",
+                                          {}, 1, None, canceled)
+        finally:
+            trunk.write_log = old
+        self.assertFalse(ok)
+        self.assertIn("canceled", entries[-1][1])
+
+
+class Status(unittest.TestCase):
+
+    def test_status(self):
+        links = {"vlan20": {"up": True, "mac": "02:00:00:00:00:01",
+                            "ips": [("203.0.113.250", "255.255.255.0")]},
+                 "vlan1301": {"up": True, "ips": [("169.254.3.4", "255.255.0.0")]},
+                 "vlan1302": {"up": True, "ips": [("169.254.3.5", "255.255.0.0")]},
+                 "vlan40": {"up": False, "ips": []}}
+        rows = [row(vlan=20, configure="manual", ip="203.0.113.250", mask="255.255.255.0"),
+                row(vlan=1301, configure="dhcp"), row(vlan=1302, configure="dhcp"),
+                row(vlan=40, configure="dhcp"), row(vlan=50, configure="off"),
+                row(vlan=60, configure="manual", ip="198.51.100.9", mask="255.255.255.0")]
+        placed = {0: "vlan20", 1: "vlan1301", 2: "vlan1302", 3: "vlan40", 5: "vlan60"}
+        got = trunk.status(rows, placed, links)
+        self.assertEqual(got, [("ok", "Connected"), ("warning", "Self-assigned (no DHCP)"),
+                               ("warning", "Self-assigned on another VLAN too"),
+                               ("error", "No link"), ("info", "Off"), ("error", "Not added")])
+        conflict = trunk.status(rows[:1], placed, links, {"203.0.113.250": "02:00:00:00:00:99"})
+        self.assertEqual(conflict, [("error", "Address in use (02:00:00:00:00:99)")])
+
+    def test_export_import(self):
+        rows = [row(vlan=20, configure="manual", ip="203.0.113.250")]
+        interfaces, back = trunk.import_text(trunk.export_text(IFACES, rows))
+        self.assertEqual(interfaces, IFACES)
+        self.assertEqual(back, rows)
+        with self.assertRaises(ValueError):
+            trunk.import_text('{"format": "other"}')
+
+
+class Window(unittest.TestCase):
+
+    @classmethod
+    def setUpClass(cls):
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PySide6.QtWidgets import QApplication
+        cls.app = QApplication.instance() or QApplication([])
+
+    def test_vlan_choice_names_and_types_the_row(self):
+        from dante_mapper.gui import trunkwindow as tw
+        vlans = tw.known_vlans('{"1301": {"label": "Dante Pri", "color": "#ff0000"}}',
+                               {"vlan_info": {"40": {"label": "LX", "color": "teal"}}})
+        self.assertEqual(vlans[1301]["label"], "Dante Pri")
+        self.assertEqual(vlans[40]["label"], "LX")
+        window = tw.AddressesWindow(None, IFACES, [], None, MODEL, vlans,
+                                    [{"name": "en7", "label": "en7", "mac": None}])
+        # The VLANs on this computer's trunk port, found by the scan: rows that are off.
+        self.assertEqual([r["vlan"] for r in window.rows], [20, 30])
+        self.assertEqual(window.table.item(0, tw.C_STATUS).text(), "Found on the trunk")
+        window.new_address()
+        n = len(window.rows) - 1
+        window.set_cell(n, tw.C_VLAN, 1301)
+        self.assertEqual((window.rows[n]["name"], window.rows[n]["type"]),
+                         ("Dante Pri", "Dante Primary"))
+        self.assertIsNotNone(window.table.item(n, tw.C_VLAN).icon())
+        # A type chosen by hand is kept when the VLAN changes.
+        window.set_cell(n, tw.C_TYPE, "AES67")
+        window.set_cell(n, tw.C_VLAN, 40)
+        self.assertEqual(window.rows[n]["type"], "AES67")
+        # Slash notation in the IP Address cell.
+        window.table.item(n, tw.C_IP).setText("192.0.2.250/24")
+        self.assertEqual((window.rows[n]["ip"], window.rows[n]["mask"],
+                          window.rows[n]["configure"]),
+                         ("192.0.2.250", "255.255.255.0", "manual"))
+        self.assertEqual(window.table.item(n, tw.C_MASK).text(), "255.255.255.0")
+        got = []
+        window.done.connect(lambda i, r: got.append(r))
+        window.finish()
+        self.assertEqual([r["vlan"] for r in got[0]], [40])  # (found rows left off: dropped)
+        self.assertFalse([k for k in got[0][0] if k.startswith("_")])
+        window.deleteLater()
+
+    def test_columns_fit_a_narrow_window(self):
+        from dante_mapper.gui import trunkwindow as tw
+        rows = [row(vlan=v, configure="dhcp", type="Dante Secondary") for v in (1301, 1302)]
+        window = tw.AddressesWindow(None, IFACES, rows, None, None, {}, [])
+        window.resize(300, 300)  # (narrower than it may be: it keeps its minimum)
+        window.show()
+        self.app.processEvents()
+        window.table.fitter.refit(force=True)
+        self.app.processEvents()
+        header = window.table.horizontalHeader()
+        total = sum(header.sectionSize(c) for c in range(header.count()))
+        self.assertLessEqual(total, window.table.viewport().width() + 1)
+        window.close()
+        window.deleteLater()
+
+
+if __name__ == "__main__":
+    unittest.main()

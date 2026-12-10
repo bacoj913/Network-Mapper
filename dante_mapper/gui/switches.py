@@ -53,6 +53,14 @@ SECTIONS = (("Ports", "Link, VLANs, PoE, cable, front panel"),
             ("Settings", "Every setting of an L-Acoustics switch, over its HTTP API"),
             ("Actions", "Reboot, clear port errors, IP addresses: over its HTTP API"))
 LA_SECTIONS = ("Settings", "Actions")  # (an LS10's only)
+PREAMP_CONTROL = [False]  # Settings → Beta → Yamaha preamp control
+
+
+def set_preamp_control(on):
+    """Allow changes on a Yamaha preamp's Controls page (Settings → Beta)."""
+    PREAMP_CONTROL[0] = bool(on)
+
+
 # A Dante device's settings in Config (devicesettings.DeviceSettingsPanel's pages).
 DANTE_PAGES = (("Device", "Name, sample rate, encoding, latency, clock, AES67, reboot"),
                ("Channels", "Transmit and receive channel names"),
@@ -772,8 +780,10 @@ class SwitchesPage(QWidget):
         or a Green-GO device that was read."""
         c = (d or {}).get("comms") or {}
         if (d or {}).get("lacoustics") or (d or {}).get("wireless") or \
-                _powersoft_read(d) or _preamp_read(d):  # (sent at once)
+                _powersoft_read(d):  # (sent at once)
             return True
+        if _preamp_read(d):  # (sent at once; with Settings → Beta → Yamaha preamp control)
+            return PREAMP_CONTROL[0]
         return c.get("system") in ("ccm", "rrcs", "greengo", "glensound") and \
             not c.get("error") and not c.get("note")
 
@@ -987,7 +997,8 @@ class SwitchesPage(QWidget):
             return
         key, module = _sent_at_once(d)
         if wire:
-            view.set_editable(self.allow_changes)
+            view.set_editable(self.allow_changes and (
+                PREAMP_CONTROL[0] or not _preamp_read(d)))
             view.changed.connect(lambda label, value, d=d: self._gs_send(d, label, value))
         ip = d[key].get("ip") or (d.get("ips") or [None])[0]
         if ip and self.isVisible() and self.live is None:
@@ -1015,6 +1026,8 @@ class SwitchesPage(QWidget):
         """Send one change to a Glensound device (on a thread); the result in the changes
         row, the value before kept for Undo Last Send."""
         import threading
+        if _preamp_read(d) and not PREAMP_CONTROL[0]:
+            return  # (Settings → Beta → Yamaha preamp control is off)
         key, module = _sent_at_once(d)
         reading = d.get(key) or {}
         before = module.values(reading).get(label, (None, ""))[1]
@@ -2840,7 +2853,9 @@ def device_sections(d, model=None, editor=None, changed=()):
         from .. import yamaharcp
         pre = d["rcp"]
         section("Controls", "Meters and input settings over Yamaha RCP; each change is sent "
-                "at once (Allow changes)", ["Setting", "Value"],
+                "at once (Allow changes)" if PREAMP_CONTROL[0] else "Meters and input "
+                "settings over Yamaha RCP. To change them: Settings → Beta → Yamaha preamp "
+                "control", ["Setting", "Value"],
                 [[k, v[1]] for k, v in yamaharcp.values(pre).items()],
                 view=lambda _, pre=pre, d=d: PreampPage(
                     d.get("rcp") or pre, _input_names(d, pre), editable=False))

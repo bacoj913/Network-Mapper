@@ -40,10 +40,10 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QButtonGroup, QC
 from .. import (__version__, bugreport, colorcode, comms, company, engine, eventlog, exports,
                 intercomedit,
                 layout as L, logins, netif, nettools, offline, pinger, profilelock, report, roles,
-                resolve, routes, topology, units, wan)
+                resolve, routes, topology, trunk, units, wan)
 from . import (bridgewindow, clockpage, connections, errorswindow, gcguard, icons, logpage,
                mapview, keydialog, offlinedialogs, resolvewindow, routing, settingsdialog, sidebar,
-               switches, theme, tablefit, toolswindow)
+               switches, theme, tablefit, toolswindow, trunkwindow)
 from .switches import OWN_COLOR_ROLE, paint_vlan
 from .settingsdialog import SettingsDialog
 from .widgets import Blinker, NewDevices, RowFlash, empty_model, issue_lines, table_text
@@ -575,6 +575,10 @@ class MainWindow(QMainWindow):
         self.offline_timer.start(10000)
         self.auto_timer = QTimer(self)  # Settings → General → Rescan automatically
         self.auto_timer.timeout.connect(self._auto_rescan)
+        # Trunk Mode (Settings → Beta): VLAN addresses, applied in the background.
+        self.trunk = trunkwindow.TrunkController(self)
+        self.trunk.logged.connect(self._trunk_logged)
+        self.trunk.finished.connect(self._trunk_finished)
         self.apply_prefs(self.prefs, initial=True)
         geometry = self.settings.value("geometry")
         if geometry is not None:
@@ -5296,9 +5300,10 @@ class MainWindow(QMainWindow):
                     "units", "blink", "tooltip_delay",
                     "track_offline", "keep_log", "log_limit", "show_notes", "beta",
                     "beta_routing", "beta_device", "beta_intercom", "beta_ps_channel",
-                    "beta_bridge", "confirm_changes", "round_corners", "vlan_labels",
-                    "port_tags", "join_stations", "earlier_names", "monitor_tape",
-                    "meter_style", "switch_blink"):
+                    "beta_preamp", "beta_bridge", "confirm_changes", "round_corners",
+                    "vlan_labels", "port_tags", "join_stations", "earlier_names", "monitor_tape",
+                    "meter_style", "switch_blink", "trunk", "trunk_interfaces",
+                    "trunk_addresses"):
             self.settings.setValue("pref_" + key, p[key])
         app = QApplication.instance()
         if old.get("card_width") != p["card_width"] or p["card_width"] != "fit":
@@ -5315,6 +5320,7 @@ class MainWindow(QMainWindow):
         set_meter_style(p["meter_style"])
         from .. import unica
         unica.set_channel_controls(bool(p["beta"] and p["beta_ps_channel"]))
+        switches.set_preamp_control(self.beta_on("preamp"))
         if hasattr(self, "monitoring_page"):
             self.monitoring_page.switches.set_blink(bool(p["switch_blink"]))
         if not initial and old.get("units") != p["units"] and self.model:
@@ -5331,7 +5337,7 @@ class MainWindow(QMainWindow):
         if not p["track_offline"] and self.offline:
             self.dismiss_offline()
         self.act_bridge.setVisible(self.beta_on("bridge"))  # each Beta feature separately
-        if (old.get("beta"), old.get("beta_device")) != (p.get("beta"), p.get("beta_device")):
+        if any(old.get(k) != p.get(k) for k in ("beta", "beta_device", "beta_preamp")):
             self.switches_page.rebuild_panel()  # (Config: a Dante device's settings editable)
         self.act_cable.setVisible(bool(p["beta"]))
         if self.model and old.get("beta") != p["beta"]:
@@ -5353,7 +5359,9 @@ class MainWindow(QMainWindow):
             if self.model:
                 self._redraw()
         if initial:
+            QTimer.singleShot(1500, self._trunk_start)
             return
+        self._trunk_prefs_changed(old, p)
         # The settings that the menus also hold: set through their actions, so that the menus
         # and Settings agree.
         self.act_dark.setChecked(bool(p["dark"]))
@@ -5420,6 +5428,79 @@ class MainWindow(QMainWindow):
         window.raise_()
         window.activateWindow()
         return window
+
+    # --- Trunk Mode (Settings → Beta) ---------------------------------------------------------
+
+    def _trunk_wanted(self, p=None):
+        """Trunk Mode's interfaces and rows when it is on (Beta and its checkbox), else None."""
+        p = p or self.prefs
+        if not (p.get("beta") and p.get("trunk")):
+            return None
+        interfaces, rows = trunkwindow.interfaces_from(p)
+        return (interfaces, rows) if interfaces and any(r.get("on") for r in rows) else None
+
+    def _trunk_start(self):
+        """At start: remove what an earlier session left (Windows keeps Hyper-V cards over a
+        restart), then add the saved addresses."""
+        self.trunk.refresh()
+        try:
+            left = trunk.leftovers()
+        except Exception:  # noqa: BLE001 (not readable: nothing to offer)
+            left = []
+        if left:
+            self._trunk_logged("warning", "VLAN cards from an earlier session: %s" %
+                               ", ".join(left))
+            if QMessageBox.question(
+                    self, "Trunk Mode", "VLAN cards from an earlier session are still on this "
+                    "computer:\n\n%s\n\nRemove them?" % "\n".join(left)) == QMessageBox.Yes:
+                self.trunk.clear()
+        wanted = self._trunk_wanted()
+        if wanted:
+            self.trunk.apply(*wanted)
+
+    def _trunk_prefs_changed(self, old, new):
+        """Settings → OK: apply the list again, or remove it, when Trunk Mode changed."""
+        before, after = self._trunk_wanted(old), self._trunk_wanted(new)
+        if after is not None and (after != before or not self.trunk.applied):
+            self.trunk.apply(*after)
+        elif after is None and before is not None:
+            self.trunk.clear()
+
+    def trunk_apply(self, interfaces, rows):
+        """The Trunk Addresses window's Done (Trunk Mode on): keep the list and apply it now."""
+        values = {"trunk_interfaces": json.dumps(interfaces),
+                  "trunk_addresses": json.dumps(rows)}
+        self.prefs.update(values)
+        for key, value in values.items():
+            self.settings.setValue("pref_" + key, value)
+        self.trunk.apply(interfaces, rows)
+
+    def _trunk_logged(self, severity, text):
+        """A Trunk Mode step, in the Log."""
+        self.log_page.add([eventlog.entry(severity if severity in eventlog.SEVERITIES
+                                          else "info", "Trunk Mode", text)])
+        self._save_event_log()
+
+    def _trunk_finished(self, ok, entries):
+        """A change ended: on failure, say why (each step is in the Log)."""
+        if ok:
+            warnings = [t for s, t in entries if s == "warning"]
+            if warnings:
+                self.statusBar().showMessage("Trunk Mode applied with %d warning%s (see Log)"
+                                             % (len(warnings), "" if len(warnings) == 1
+                                                else "s"), 8000)
+            else:
+                self.statusBar().showMessage("Trunk Mode applied", 5000)
+            if not self.offline_mode and not self.scanning:
+                self.rescan()  # (the devices on the new VLANs)
+            return
+        errors = [t for s, t in entries if s == "error"]
+        box = QMessageBox(QMessageBox.Warning, "Trunk Mode", errors[-1] if errors else
+                          "Trunk Mode was not applied.", QMessageBox.Ok, self)
+        box.setInformativeText("Each step is in the Log and in %s." % trunk.log_path())
+        if len(errors) > 1:
+            box.setDetailedText("\n".join(errors))
+        box.open()
 
     def edit_settings(self, page="General"):
         """Open Settings (a window of its own) on `page`; on OK, apply the values, and scan

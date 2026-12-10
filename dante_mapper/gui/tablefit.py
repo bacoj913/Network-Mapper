@@ -74,10 +74,12 @@ class Fitter(QObject):
     to the most width its contents are given when fitting; `page` is True for a table that is
     sized by its page (the page scrolls, not the table)."""
 
-    def __init__(self, table, caps=None, page=False):
+    def __init__(self, table, caps=None, page=False, floors=None):
         super().__init__(table)
         self.table = table
         self.caps = caps or (lambda column: None)
+        # (a column's own least width, for a column of drop-downs that is unreadable narrower)
+        self.floors = floors or (lambda column: None)
         self.page = page
         self.user_sized = False
         self.fitting = False
@@ -182,13 +184,17 @@ class Fitter(QObject):
             else:
                 widths = []
                 for c in shown:
-                    natural = max(table.sizeHintForColumn(c), header_width(table, c))
+                    # (never below the header's smallest section: a narrower fit would
+                    # be widened again, and the columns would no longer fit)
+                    natural = max(table.sizeHintForColumn(c), header_width(table, c),
+                                  header.minimumSectionSize())
                     cap = self.caps(c)
                     widths.append(min(natural, cap) if cap else natural)
             available = self.available()
             if not self.user_sized or sum(widths) < available:
                 # (a heading is never cut: a column is at least as wide as its heading)
-                floors = [max(FIRST_COLUMN if i == 0 else MIN_COLUMN, header_width(table, c))
+                floors = [self.floors(c) or max(FIRST_COLUMN if i == 0 else MIN_COLUMN,
+                                                header_width(table, c))
                           for i, c in enumerate(shown)]
                 widths = fit_widths(widths, available, floors)
             for c, w in zip(shown, widths):
@@ -259,9 +265,10 @@ class Fitter(QObject):
         return False
 
 
-def fit(table, caps=None, page=False):
-    """Keep this table's columns fitted to its width. Returns the Fitter."""
-    fitter = Fitter(table, caps, page)
+def fit(table, caps=None, page=False, floors=None):
+    """Keep this table's columns fitted to its width. Returns the Fitter. `floors(column)`: a
+    column's least width (None: its heading's width, at least MIN_COLUMN)."""
+    fitter = Fitter(table, caps, page, floors)
     table.fitter = fitter
     if not page:
         fitter.schedule()
