@@ -412,9 +412,19 @@ class Window(unittest.TestCase):
         self.assertEqual(vlans[40]["label"], "LX")
         window = tw.AddressesWindow(None, IFACES, [], None, MODEL, vlans,
                                     [{"name": "en7", "label": "en7", "mac": None}])
-        # The VLANs on this computer's trunk port, found by the scan: rows that are off.
-        self.assertEqual([r["vlan"] for r in window.rows], [20, 30])
+        # The list starts as given; Add Found VLANs adds the VLANs on this computer's trunk
+        # port (off, on DHCP), only those the list lacks.
+        self.assertEqual(window.rows, [])
+        window.add_found()
+        self.assertEqual([(r["vlan"], r["on"], r["configure"]) for r in window.rows],
+                         [(20, False, "dhcp"), (30, False, "dhcp")])
         self.assertEqual(window.table.item(0, tw.C_STATUS).text(), "Found on the trunk")
+        window.set_all(True)
+        self.assertTrue(all(r["on"] for r in window.rows))
+        from PySide6.QtCore import Qt
+        self.assertEqual(window.table.item(1, tw.C_ON).checkState(), Qt.Checked)
+        window.set_all(False)
+        self.assertFalse(any(r["on"] for r in window.rows))
         window.new_address()
         n = len(window.rows) - 1
         window.set_cell(n, tw.C_VLAN, 1301)
@@ -434,8 +444,8 @@ class Window(unittest.TestCase):
         got = []
         window.done.connect(lambda i, r: got.append(r))
         window.finish()
-        self.assertEqual([r["vlan"] for r in got[0]], [40])  # (found rows left off: dropped)
-        self.assertFalse([k for k in got[0][0] if k.startswith("_")])
+        self.assertEqual([r["vlan"] for r in got[0]], [20, 30, 40])  # (added rows are kept)
+        self.assertFalse([k for r in got[0] for k in r if k.startswith("_")])
         window.deleteLater()
 
     def test_columns_fit_a_narrow_window(self):

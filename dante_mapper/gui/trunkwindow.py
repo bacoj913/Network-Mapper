@@ -493,7 +493,6 @@ class AddressesWindow(QDialog):
         self.colors = theme.colors(theme.is_dark())
         self.problems = []
         self.filling = False
-        self._add_found()
         outer = QVBoxLayout(self)
         outer.setContentsMargins(14, 10, 14, 10)
         top = QHBoxLayout()
@@ -502,8 +501,18 @@ class AddressesWindow(QDialog):
         new.clicked.connect(self.new_address)
         QShortcut(QKeySequence.New, self, self.new_address)
         top.addWidget(new)
+        found = QPushButton("Add Found VLANs")
+        found.setToolTip("A row for each VLAN the scan found on the switch port of a physical "
+                         "interface, that the list does not have yet (added off)")
+        found.clicked.connect(self.add_found)
+        top.addWidget(found)
         top.addWidget(_note("One row per address. A VLAN can have more than one address. "
                             "Double-click a row for its details."), 1)
+        for text, on in (("Enable All", True), ("Disable All", False)):
+            button = QPushButton(text)
+            button.setToolTip("Turn every row %s" % ("on" if on else "off"))
+            button.clicked.connect(lambda _=False, on=on: self.set_all(on))
+            top.addWidget(button)
         outer.addLayout(top)
         self.table = QTableWidget(0, len(COLUMNS))
         self.table.setHorizontalHeaderLabels(list(COLUMNS))
@@ -596,17 +605,34 @@ class AddressesWindow(QDialog):
 
     # Rows ------------------------------------------------------------------------------------
 
-    def _add_found(self):
-        """The VLANs tagged on this computer's switch port that the list lacks: rows that are
-        off, "Found on the trunk", dropped at Done unless turned on."""
-        have = {(trunk.vlan_of(r)) for r in self.rows}
+    def add_found(self):
+        """Add Found VLANs: a row for each VLAN tagged on this computer's switch port that
+        the list lacks, off and on DHCP, its name and type from the VLAN's label."""
+        have = {trunk.vlan_of(r) for r in self.rows}
         first = self.interfaces[0]["name"] if self.interfaces else ""
+        added = 0
         for vid, name in trunk.trunk_vlans(self.model):
-            if vid not in have:
-                label = name or (self.vlans.get(vid) or {}).get("label") or ""
-                self.rows.append(trunk.new_address(on=False, vlan=vid, name=label,
-                                                   interface=first, configure="off",
-                                                   _found=True))
+            if vid in have:
+                continue
+            label = name or (self.vlans.get(vid) or {}).get("label") or ""
+            self.rows.append(trunk.new_address(on=False, vlan=vid, name=label,
+                                               interface=first, configure="dhcp",
+                                               type=trunk.guess_type(label, (
+                                                   self.vlans.get(vid) or {}).get("usage")),
+                                               _found=True))
+            added += 1
+        if not added:
+            QMessageBox.information(
+                self, "Add Found VLANs", "No other VLANs were found on the switch port. "
+                "The scan finds them once it has read the switch.")
+            return
+        self.fill()
+
+    def set_all(self, on):
+        """Enable All / Disable All: every row on or off."""
+        for r in self.rows:
+            r["on"] = on
+        self.fill()
 
     def _vlan_choices(self, _row):
         return [(vlan_text(v, self.vlans), v, swatch((self.vlans[v] or {}).get("color")))
@@ -865,7 +891,7 @@ class AddressesWindow(QDialog):
         """Done: stop on errors, confirm warnings, fill "Automatically from scan" rows, then
         hand the list back."""
         self.table.setFocus()  # (a cell being typed in: its text is kept)
-        rows = [r for r in self.rows if not (r.get("_found") and not r.get("on"))]
+        rows = list(self.rows)
         for r in rows:
             for key in [k for k in r if k.startswith("_")]:
                 del r[key]
