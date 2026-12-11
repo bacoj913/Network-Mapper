@@ -64,6 +64,8 @@ MISSES = 3  # consecutive pings missed by a device that was answering: offline, 
 PING_SILENCE = 4.0  # ... no reply for this many seconds (an amplifier busy serving its meters
 #                     drops some pings), and no Dante heartbeat from it in HEARTBEAT_MIN
 AUDIO_KINDS = ("dante", "amplifier", "avb", "network")  # (with "network": routers, APs, …)
+REJOIN = 5.0  # seconds between joining the multicast groups again (a card down and up, or
+#               a new card, loses the membership: the heartbeats stop for every device at once)
 DANTE_NOTICES = ("224.0.0.231", 8702)  # where Dante devices announce their changes
 
 
@@ -501,6 +503,8 @@ class Monitor:
             self.tracker.know(model)
             self.switches = list(switches)
             if self.running:
+                if interface_ips is not None:  # (the cards of this scan: joined at the next
+                    self.interface_ips = interface_ips  # REJOIN)
                 return
             self.running = True
             self.interface_ips = interface_ips
@@ -643,6 +647,16 @@ class Monitor:
             raise
         return sock
 
+    def _rejoin(self, socks_groups, last):
+        """Join each (socket, group) again on the cards of the latest scan, every REJOIN
+        seconds; returns the time of the last join."""
+        now = time.monotonic()
+        if now - last < REJOIN:
+            return last
+        for sock, group in socks_groups:
+            netif.rejoin_group(sock, group, self.interface_ips)
+        return now
+
     def _dante_notices(self):
         """Listen for Dante devices announcing a change (a subscription, a name, a sample rate):
         each is marked to be read again."""
@@ -651,8 +665,10 @@ class Monitor:
         except OSError as err:
             self.log("Monitoring: Dante change notifications unavailable (%s)" % err)
             return
+        joined = time.monotonic()
         with sock:
             while self.running:
+                joined = self._rejoin([(sock, DANTE_NOTICES[0])], joined)
                 try:
                     data, (ip, _) = sock.recvfrom(2048)
                 except (socket.timeout, OSError):
@@ -677,8 +693,10 @@ class Monitor:
                                   "offline are found by ping and Dante control instead (%s)"
                                   % (hosts.HEARTBEAT_PORT, err))
             return
+        joined = time.monotonic()
         with sock:
             while self.running:
+                joined = self._rejoin([(sock, hosts.HEARTBEAT_GROUP)], joined)
                 try:
                     data, (ip, _) = sock.recvfrom(2048)
                 except (socket.timeout, OSError):
@@ -701,8 +719,10 @@ class Monitor:
         if not socks:
             return
         import select
+        joined = time.monotonic()
         try:
             while self.running:
+                joined = self._rejoin([(s, ptp.PTP_GROUP) for s in socks], joined)
                 ready, _, _ = select.select(socks, [], [], 0.5)
                 for sock in ready:
                     try:

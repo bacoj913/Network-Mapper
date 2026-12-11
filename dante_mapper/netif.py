@@ -519,6 +519,21 @@ def join_group(sock, group, interface_ips=None):
         raise error or OSError("no interface to join %s on" % group)
 
 
+def rejoin_group(sock, group, interface_ips=None):
+    """Join `group` again on each interface address given (as join_group, without raising):
+    a card that went down and came back up, or a new card, has lost or never had the
+    membership, and its multicast is no longer received. Joining where the membership is
+    still held fails harmlessly."""
+    if isinstance(interface_ips, str) or interface_ips is None:
+        interface_ips = [interface_ips or "0.0.0.0"]
+    for ip in interface_ips:
+        try:
+            sock.setsockopt(socket.IPPROTO_IP, socket.IP_ADD_MEMBERSHIP,
+                            socket.inet_aton(group) + socket.inet_aton(ip))
+        except OSError:
+            pass
+
+
 def parse_proc_route(text):
     """Default gateways from Linux's /proc/net/route (addresses in little-endian hex)."""
     found = []
