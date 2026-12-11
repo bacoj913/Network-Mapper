@@ -382,7 +382,7 @@ class State:
                     self._forget_routing(entity=fresh["entity_id"])
         # Dante devices' own status reports (the monitor keeps the latest): a change is shown.
         status = self.monitor.status_snapshot()
-        if status != (raw.get("dante_status") or {}):
+        if _status_view(status) != _status_view(raw.get("dante_status") or {}):
             changed.append("device status")
         if changed and not self.scanning:
             self._publish("Updated: %s" % ", ".join(changed[:8]) +
@@ -1088,6 +1088,20 @@ def overlay(base, new):
         else:
             merged[key] = value
     return merged
+
+
+def _status_view(status):
+    """Dante devices' status reports as the map uses them: without their traffic rates (bits
+    a second, new in every heartbeat), which would rebuild the map with each refresh."""
+    def ports(values):
+        """The values with each port's traffic rates left out."""
+        if not isinstance(values, dict) or "ports" not in values:
+            return values
+        return dict(values, ports=[{k: v for k, v in port.items()
+                                    if k not in ("tx_bps", "rx_bps")}
+                                   for port in values.get("ports") or []])
+    return {ip: {kind: ports(values) for kind, values in kinds.items()}
+            for ip, kinds in status.items()}
 
 
 def _dante_view(info):

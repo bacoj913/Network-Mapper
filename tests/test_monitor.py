@@ -514,6 +514,23 @@ class RefreshTest(unittest.TestCase):
                          [])
         self.assertIs(self.state.model, model)
 
+    def test_traffic_rates_alone(self):
+        """A status report that differs only in traffic rates (new in every heartbeat) does
+        not update the map; a new error count does."""
+        def report(errors, bps):
+            """One device's statistics, with one port."""
+            return {"192.0.2.10": {"statistics": {"ports": [
+                {"rx_errors": errors, "tx_errors": 0, "speed": 1000,
+                 "tx_bps": bps, "rx_bps": bps}]}}}
+        self.state.raw["dante_status"] = report(0, 1000)
+        tracker = self.state.monitor.tracker
+        tracker.status.clear()
+        tracker.status.update(report(0, 52000))
+        self.assertNotIn("device status", self.state.refresh(set()))
+        tracker.status.clear()
+        tracker.status.update(report(3, 52000))
+        self.assertIn("device status", self.state.refresh(set()))
+
     def test_slow_rounds(self):
         """Off by default: Dante and AVB devices are not read again on a timer."""
         self.assertFalse(engine.DEFAULTS["reread_audio"])
