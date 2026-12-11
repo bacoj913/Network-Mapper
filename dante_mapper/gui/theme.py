@@ -51,7 +51,21 @@ CONSOLE_LIGHT_STATUS = {
     "internet": "#0b6187", "avb": "#0b6e64", "multicast": "#86208f", "other": "#4c5566",
     "group": "#4c5566", "self": "#1d7a3a",
 }
-STYLES = ("flat", "console")
+# Settings → Appearance → Style → Plasma (console.py): black plasma screens lit orange, as the
+# Plasma meters; the screens are always dark. The Dark theme setting picks the chassis: near
+# black with dark keys (dark), or slate gray with cream keys (light).
+PLASMA_DARK = {
+    "window": "#1b1816", "base": "#0b0503", "alt": "#14100e", "panel": "#24201d",
+    "text": "#ffb27a", "muted": "#e8915a", "faint": "#a8683e", "border": "#4a3a30",
+    "accent": "#ff6a20", "accent_text": "#1a0800",
+    "map_bg": "#080302", "grid": "#110604",
+    "node_head": "#2a1206", "node_body": "#120804", "node_border": "#8a3c12",
+    "row_hover": "#2a1308", "row_selected": "#4e1d08", "row_related": "#2a150a",
+    "line": "#c8703a", "link": "#ffb27a", "label": "#ffb27a",
+}
+PLASMA_LIGHT = dict(PLASMA_DARK, window="#4b525b", alt="#3f454d", panel="#565d66",
+                    border="#2a2e33")
+STYLES = ("flat", "console", "plasma")
 # Status and kind colors: clear, saturated hues (no pastels). set_mode() fits them to the
 # theme, so that each is readable as text on its background, and substitutes the color-blind
 # set when required.
@@ -113,6 +127,8 @@ def readable(color, backgrounds, ratio=READABLE):
 
 def base_colors(dark):
     """A theme's own colors (not the status colors), in the current style."""
+    if MODE.get("style") == "plasma":
+        return PLASMA_LIGHT if MODE.get("slate") else PLASMA_DARK
     if MODE.get("style") == "console":
         return CONSOLE_DARK if dark else CONSOLE_LIGHT
     return DARK if dark else LIGHT
@@ -132,10 +148,13 @@ def fitted(dark, colorblind):
 
 def set_mode(dark, colorblind=None, vibrant=None, style=None):
     """Fit the status colors to a theme (and to color-blind mode, vibrant bars and the style,
-    "flat" or "console", if given)."""
-    MODE["dark"] = dark
+    "flat", "console" or "plasma", if given; Plasma's screens are always dark)."""
     if style is not None:
         MODE["style"] = style if style in STYLES else "flat"
+    # (Plasma: the screens always dark; the Dark theme setting picks the chassis)
+    MODE["slate"] = MODE["style"] == "plasma" and not dark
+    dark = dark or MODE["style"] == "plasma"
+    MODE["dark"] = dark
     if colorblind is not None:
         MODE["colorblind"] = bool(colorblind)
     if vibrant is not None:
@@ -251,7 +270,7 @@ def stylesheet(c):
     dated); the Console style (console.py) on top of it, its corners squared to 2 px. `c` is
     colors() as names ("#rrggbb")."""
     flat = _flat_sheet(c)
-    if MODE.get("style") != "console":
+    if MODE.get("style") not in ("console", "plasma"):
         return flat
     import re
     from . import console

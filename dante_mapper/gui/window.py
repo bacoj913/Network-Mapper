@@ -600,7 +600,7 @@ class MainWindow(QMainWindow):
     def _build(self):
         """Build the window's widgets: the pages, the sidebar and the Details panel, the menus
         and toolbar (through _actions) and the status bar."""
-        self.colors = theme.colors(self.dark)
+        self.colors = theme.colors(theme.is_dark())
 
         # -- Network: the map --
         self.view = mapview.MapView()
@@ -1484,14 +1484,15 @@ class MainWindow(QMainWindow):
         app's palette and style, the icons, the toolbar, the map, and each page's colors."""
         app = QApplication.instance()
         theme.set_mode(self.dark, self.colorblind, self.vibrant, theme.MODE.get("style"))
-        app.setPalette(theme.palette(self.dark))
-        self.colors = theme.colors(self.dark)
+        app.setPalette(theme.palette(theme.is_dark()))
+        self.colors = theme.colors(theme.is_dark())
         self.view.setBackgroundBrush(self.colors["map_bg"])
         c = {k: v.name() for k, v in self.colors.items()}
         app.setStyleSheet(theme.stylesheet(c))  # one look for every standard widget
+        console.restyle()  # (Plasma: the screens glow)
         if hasattr(self, "tool_row"):
             self.tool_row.refit()
-        text = c["text"]
+        text = console.key_ink() or c["text"]  # (the tool bar's keys)
         self.act_rescan.setIcon(icons.icon("refresh", text))
         self.act_offline.setIcon(icons.icon("online", text))
         self.act_settings.setIcon(icons.icon("settings", text))
@@ -1522,8 +1523,8 @@ class MainWindow(QMainWindow):
             " border-color: %(accent)s; }"
             "QToolButton:disabled { color: %(faint)s; background: %(window)s; }" % c)
         if console.on():  # (raised keys, the chosen one lit)
-            self.pages.setStyleSheet(console.segmented(c, self.dark))
-            self.net_switch.setStyleSheet(console.segmented(c, self.dark, "2px 10px"))
+            self.pages.setStyleSheet(console.segmented(c, theme.is_dark()))
+            self.net_switch.setStyleSheet(console.segmented(c, theme.is_dark(), "2px 10px"))
         else:
             self.pages.setStyleSheet(segmented)
             self.net_switch.setStyleSheet(segmented.replace("padding: 4px 8px",

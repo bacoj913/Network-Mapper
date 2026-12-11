@@ -120,3 +120,51 @@ class CrtGlassTest(unittest.TestCase):
         console._Screens().eventFilter(panel, QEvent(QEvent.Show))
         self.assertIs(panel._glass.parent(), panel.body)
         self.assertIs(panel._glass.over, panel.body.viewport())
+
+
+class PlasmaTest(unittest.TestCase):
+    """Settings → Appearance → Style → Plasma."""
+
+    def tearDown(self):
+        theme.set_mode(True, style="flat")
+
+    def test_screens_always_dark_chassis_from_the_dark_setting(self):
+        theme.set_mode(False, style="plasma")
+        self.assertTrue(theme.is_dark())  # (the screens)
+        self.assertEqual(theme.base_colors(False), theme.PLASMA_LIGHT)  # (slate)
+        self.assertTrue(console.on() and console.plasma() and console.slate())
+        self.assertEqual(console.key_ink(), console.SLATE_INK)  # (cream keys, dark labels)
+        theme.set_mode(True, style="plasma")
+        self.assertEqual(theme.base_colors(True), theme.PLASMA_DARK)
+        self.assertFalse(console.slate())
+        self.assertIsNone(console.key_ink())
+        self.assertEqual(theme.PLASMA_DARK["base"], theme.PLASMA_LIGHT["base"])  # (black)
+
+    def test_plasma_glass_not_the_crt(self):
+        theme.set_mode(True, style="console")
+        crt = console._glass(60, 40, True)
+        theme.set_mode(True, style="plasma")
+        plasma = console._glass(60, 40, True)
+        self.assertIsNot(crt, plasma)
+        self.assertNotEqual(crt, plasma)
+
+    def test_trail_of_what_went_dark(self):
+        """What was lit and is dark now leaves a trail; an unchanged frame leaves none new."""
+        from PySide6.QtGui import QPixmap
+        theme.set_mode(True, style="plasma")
+        glow = console.Glow()
+        lit = QPixmap(40, 20)
+        lit.fill(QColor("#ff8000"))
+        dark = QPixmap(40, 20)
+        dark.fill(QColor("#000000"))
+        self.assertIsNone(glow._trail(lit))  # (no frame before it)
+        trail = glow._trail(dark)
+        self.assertIsNotNone(trail)
+        self.assertGreater(QColor(trail.pixel(5, 5)).red(), 200)  # (the orange that went)
+        glow.trail_at -= console.TRAIL_TIME  # (its fade over)
+        self.assertIsNone(glow._trail(dark))
+
+    def test_style_offered(self):
+        from dante_mapper.gui import settingsdialog
+        self.assertIn("plasma", dict(settingsdialog.UI_STYLES))
+        self.assertIn("plasma", theme.STYLES)
