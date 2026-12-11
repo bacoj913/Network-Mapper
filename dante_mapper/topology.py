@@ -2199,19 +2199,40 @@ def build(raw):
             if key not in links and len(nearest) != 1:
                 guessed.add(key)
             add_link(sw, port, other, toward_sw(other), "fdb")
-    # A guess (no one switch nearest on the port: a MAC table missing entries) on a port that
-    # another link already uses is wrong: a port is cabled to one switch. (A switch learned
-    # through its uplink, far away, joined to it in place of the switch it is cabled to.)
-    used = {}
+
+    # Two switches on one port: a port is cabled to one switch, so one of the links is wrong
+    # (a stale entry in a MAC table: a switch learned on a port it is no longer on). Kept: an
+    # LLDP link, else the one whose far switch sees, on its port back, what this switch has
+    # on its other ports (its devices are behind that port), else one not guessed.
+
+    def support(sw, port, other):
+        """How many of the MACs `sw` learned on its other ports `other` learned on its port
+        back to `sw`."""
+        back = other["_raw"]["fdb"].get(sw["mac"]) if sw["mac"] else None
+        if back is None:
+            return 0
+        seen = other["_raw"]["fdb"]
+        return sum(1 for mac, p in sw["_raw"]["fdb"].items() if p != port and
+                   seen.get(mac) == back)
+
+    by_switch_id = {sw["id"]: sw for sw in switches}
+    on_port = {}
     for key, link in links.items():
-        for end in (link["a"], link["b"]):
+        for end, far in ((link["a"], link["b"]), (link["b"], link["a"])):
             if end["if"] is not None:
-                used.setdefault((end["switch"], end["if"]), set()).add(key)
-    for key in guessed:
-        link = links.get(key)
-        if link and any(used.get((end["switch"], end["if"]), set()) - guessed
-                        for end in (link["a"], link["b"]) if end["if"] is not None):
-            del links[key]
+                on_port.setdefault((end["switch"], end["if"]), []).append((key, far["switch"]))
+    for (switch_id, port), found in sorted(on_port.items()):
+        found = [(key, far) for key, far in found if key in links]
+        if len(found) < 2:
+            continue
+        sw = by_switch_id[switch_id]
+        ranked = sorted(found, key=lambda kf: (
+            links[kf[0]]["source"] != "lldp", -support(sw, port, by_switch_id[kf[1]]),
+            kf[0] in guessed))
+        for key, far in ranked[1:]:
+            if links[key]["source"] == "lldp":
+                continue
+            link = links.pop(key)
             for end, other in ((link["a"], link["b"]), (link["b"], link["a"])):
                 if uplinks[end["switch"]].get(end["if"]) == other["switch"]:
                     del uplinks[end["switch"]][end["if"]]

@@ -1180,6 +1180,23 @@ class TopologyTest(unittest.TestCase):
                          [("SW-FOH", "SW-STAGE"), ("SW-FOH-B", "SW-STAGE-B"),
                           ("SW-MON", "SW-STAGE")])
 
+    def test_stale_mac_table_entry(self):
+        """SW-MON's table still has SW-FOH on a port it is no longer cabled to: that link would
+        share SW-FOH's port with SW-STAGE. SW-STAGE, which sees SW-FOH's devices on its port
+        back, is kept; SW-MON stays under SW-STAGE."""
+        raw = demo.raw()
+        for s in raw["switches"]:
+            s["lldp"] = []
+        foh = next(s for s in raw["switches"] if s["name"] == "SW-FOH")
+        mon = next(s for s in raw["switches"] if s["name"] == "SW-MON")
+        mon["fdb"][foh["mac"]] = 20  # (stale)
+        model = topology.build(raw)
+        names = {sw["id"]: sw["name"] for sw in model["switches"]}
+        self.assertEqual(sorted(tuple(sorted((names[x["a"]["switch"]], names[x["b"]["switch"]])))
+                                for x in model["links"]),
+                         [("SW-FOH", "SW-STAGE"), ("SW-FOH-B", "SW-STAGE-B"),
+                          ("SW-MON", "SW-STAGE")])
+
     def test_same_dante_device_at_two_addresses(self):
         """A Dante device found twice, by its name at one address and by an address alone at
         another (the same MAC), is one device with both addresses."""
