@@ -871,6 +871,37 @@ class UnicaTest(unittest.TestCase):
                          ("X8", "1.6.2", "X8A001"))
         self.assertIsNone(unica.parse_discovery_reply(b"hello"))
 
+    def test_discovery_spread_out(self):
+        """Discovery asks three times, spread over its time (replies that all arrive at once
+        can be dropped); an amplifier that answers only the last request is still found."""
+        import socket
+        import threading
+        import time as clock
+        amp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        amp.bind(("127.0.0.1", unica.DISCOVERY_PORT))
+        amp.settimeout(2.0)
+        heard = []
+
+        def answer():
+            try:
+                while len(heard) < 3:
+                    data, sender = amp.recvfrom(2048)
+                    heard.append(clock.monotonic())
+                    if len(heard) == 3:  # (the first two replies lost)
+                        amp.sendto(b"@?DX4L\x1c1.6.2\x1cX4L00099!", sender)
+            except OSError:
+                pass
+        thread = threading.Thread(target=answer)
+        thread.start()
+        try:
+            found = unica.discover(0.9, targets=["127.0.0.1"])
+        finally:
+            thread.join()
+            amp.close()
+        self.assertEqual(len(heard), 3)
+        self.assertGreater(heard[2] - heard[0], 0.45)  # (not three at once)
+        self.assertEqual(found["127.0.0.1"]["serial"], "X4L00099")
+
     def test_api_request(self):
         """The HTTPS API: a standby read against an amplifier with a self-signed
         certificate, logged in; a refusal (409, Dante Domain Manager) is raised."""

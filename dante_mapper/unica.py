@@ -52,6 +52,9 @@ _DISCOVERY_KEY = (
 )
 
 
+RECEIVE_BUFFER = 1 << 20  # bytes: discovery replies from every amplifier at once
+
+
 def is_powersoft(maker):
     """Whether a Dante device's maker is Powersoft: "Powersoft", or "Powersft" as some amplifier
     models announce it."""
@@ -106,13 +109,18 @@ def discover(duration=2.0, interface_ip=None, broadcast=None, card=None, targets
             continue
     if sock is None:
         return found
+    try:  # (every amplifier answers at once: room for all their replies, not the default)
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, RECEIVE_BUFFER)
+    except OSError:
+        pass
     try:
-        deadline = time.monotonic() + duration
+        start = time.monotonic()
+        deadline = start + duration
         sends = 0
-        # Broadcast up to three times (UDP packets may be lost), collecting replies until the
-        # deadline.
+        # Asked three times, spread over the time (UDP packets may be lost, and replies that
+        # all arrive at once can be dropped), collecting replies until the deadline.
         while time.monotonic() < deadline:
-            if sends < 3:
+            if sends < 3 and time.monotonic() >= start + sends * duration / 3.0:
                 for target in set(targets) or {"255.255.255.255",
                                                broadcast or "255.255.255.255"}:
                     try:
@@ -120,7 +128,9 @@ def discover(duration=2.0, interface_ip=None, broadcast=None, card=None, targets
                     except OSError:
                         pass
                 sends += 1
-            sock.settimeout(max(0.05, min(0.5, deadline - time.monotonic())))
+            next_send = start + sends * duration / 3.0 if sends < 3 else deadline
+            sock.settimeout(max(0.02, min(0.5, next_send - time.monotonic(),
+                                          deadline - time.monotonic())))
             try:
                 data, (ip, _) = sock.recvfrom(2048)
             except socket.timeout:
