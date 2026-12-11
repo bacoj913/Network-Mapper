@@ -10,7 +10,7 @@ import math
 import time
 
 from PySide6.QtCore import QLineF, QPointF, QRectF, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QImage, QLinearGradient, QPainter, QPainterPath, QPen
+from PySide6.QtGui import QBrush, QColor, QImage, QLinearGradient, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QCompleter, QFrame, QGridLayout,
                                QHBoxLayout, QLabel, QSlider, QVBoxLayout, QWidget)
 
@@ -35,12 +35,15 @@ LCD = {"panel": QColor("#9fae8a"), "ink": QColor("#1d2418")}  # (backlight, segm
 PLASMA = {"panel": QColor("#0b0503"), "border": QColor("#2a2a2a"),
           "mark": QColor(120, 90, 40), "lead": QColor(255, 210, 150, 150),
           "lead_off": QColor(255, 210, 150, 0)}
-# Color LCD: its panel, and each section's segments (lit, unlit)
-COLOR_LCD = {"panel": QColor("#0c1210"), "ok": (QColor("#3ee05a"), QColor(62, 224, 90, 30)),
-             "warning": (QColor("#ffc928"), QColor(255, 201, 40, 30)),
-             "error": (QColor("#ff3b2f"), QColor(255, 59, 47, 34))}
+# Color LCD (a TFT screen, as a digital console's): its backlit panel, and the bar's colors
+# along its length (green, amber from LINEUP, red from HOT; lit, unlit)
+COLOR_LCD = {"panel": QColor("#161b1f"), "ok": (QColor("#3ad45a"), QColor(58, 212, 90, 22)),
+             "warning": (QColor("#ffc22e"), QColor(255, 194, 46, 22)),
+             "error": (QColor("#ff3b30"), QColor(255, 59, 48, 26))}
+LCD_BLEND = 6  # px: where one color of the Color LCD's bar fades into the next
+LCD_GRID = 3  # screen pixels: the pitch of the Color LCD's pixel grid
 # px a segment + its gap (plasma: the red cells above HOT; under it the bar is whole)
-PITCH = {"lcd": 3, "lcd_color": 3, "plasma_segmented": 2, "plasma": 4}
+PITCH = {"lcd": 3, "lcd_color": 1, "plasma_segmented": 2, "plasma": 4}
 _STRIPS = {}  # (style, size, scale, ...) -> {"lit", "dark", "red"}: a meter's travel drawn
 # whole, lit and unlit, once per size (a paint copies the part it needs)
 
@@ -247,14 +250,7 @@ def _strip(style, kind, width, height, hot, scale):
             for y in range(height, 0, -3):  # (a segment 2 px, a 1 px gap, from the bottom)
                 p.fillRect(QRectF(1, y - 2, width - 2, 2), ink)
         elif style == "lcd_color":
-            image.fill(COLOR_LCD["panel"])
-            hot, lineup = hot
-            for y in range(height, 0, -3):  # (a segment 2 px, a 1 px gap, from the bottom)
-                mid = y - 1.5
-                zone = "error" if kind == "red" or mid < hot else \
-                    "warning" if mid < lineup else "ok"
-                p.fillRect(QRectF(1, y - 2, width - 2, 2),
-                           COLOR_LCD[zone][1 if kind == "dark" else 0])
+            _color_lcd_strip(p, image, kind, width, height, hot, scale)
         elif style == "plasma_segmented":
             image.fill(PLASMA["panel"])
             for y in range(height, 0, -2):  # (1 px lines)
@@ -265,6 +261,37 @@ def _strip(style, kind, width, height, hot, scale):
         else:
             _plasma_strip(p, image, kind, width, height, hot, scale)
     return image
+
+
+def _color_lcd_strip(p, image, kind, width, height, zones, scale):
+    """Color LCD: one smooth bar, green to amber to red along its length (red whole for a
+    volts meter over HOT), the unlit part the backlight faintly tinted, a fine pixel grid."""
+    image.fill(COLOR_LCD["panel"])
+    hot, lineup = zones
+    shade = 0 if kind == "lit" else 1
+    if kind == "red":
+        bar = QBrush(COLOR_LCD["error"][0])
+    else:
+        bar = QLinearGradient(0, height, 0, 0)
+
+        def at(y):
+            return min(1.0, max(0.0, (height - y) / float(max(1, height))))
+        for y, zone in ((lineup + LCD_BLEND / 2, "ok"), (lineup - LCD_BLEND / 2, "warning"),
+                        (hot + LCD_BLEND / 2, "warning"), (hot - LCD_BLEND / 2, "error")):
+            bar.setColorAt(at(y), COLOR_LCD[zone][shade])
+        bar.setColorAt(0, COLOR_LCD["ok"][shade])
+        bar.setColorAt(1, COLOR_LCD["error"][shade])
+    p.fillRect(QRectF(1, 0, width - 2, height), bar)
+    if kind != "dark":  # (the lit pixels' light: a soft glow at the bar's sides)
+        glow = QLinearGradient(0, 0, width, 0)
+        for x, alpha in ((0, 60), (0.5, 0), (1, 60)):
+            glow.setColorAt(x, QColor(0, 0, 0, alpha))
+        p.fillRect(QRectF(1, 0, width - 2, height), glow)
+    grid = QColor(0, 0, 0, 34 if kind != "dark" else 18)  # (faint: a texture, not segments)
+    for y in range(LCD_GRID - 1, int(height * scale), LCD_GRID):  # (in screen pixels)
+        p.fillRect(QRectF(0, y / scale, width, 1 / scale), grid)
+    for x in range(LCD_GRID - 1, int(width * scale), LCD_GRID):
+        p.fillRect(QRectF(x / scale, 0, 1 / scale, height), grid)
 
 
 def _plasma_strip(p, image, kind, width, height, hot, scale):
@@ -624,7 +651,8 @@ class Meter(QWidget):
                 p.fillRect(QRectF(x0 + 1, top + cut, width - 2, min(8, height - cut)), lead)
         if peak is not None:
             cut = _cut(peak - top, height, hot, pitch, style)
-            copy(cut, cut + (2 if style == "plasma" and cut > hot else pitch - 1),
+            copy(cut, cut + (2 if style == "plasma" and cut > hot or style == "lcd_color"
+                             else pitch - 1),
                  strips["lit"])  # (in its section's color, as the unlit travel)
         if style == "plasma" and level is not None:
             for line in self._geometry()["marks"]:  # (the scale's marks lit in the bar)

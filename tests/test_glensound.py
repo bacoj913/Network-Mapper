@@ -569,15 +569,19 @@ class PeakHold(unittest.TestCase):
             G.set_meter_style("solid")
 
     def test_color_lcd_sections(self):
-        """Color LCD: lit segments green at the bottom, red at the top; unlit ones dim."""
+        """Color LCD: one bar, green at the bottom, amber between LINEUP and HOT, red at the
+        top; the unlit travel dim."""
         from PySide6.QtWidgets import QApplication
         from dante_mapper.gui import glensoundview as G
         QApplication.instance() or QApplication([])
         lit = G._strip("lcd_color", "lit", 10, 120, (20, 50), 1.0)
         dark = G._strip("lcd_color", "dark", 10, 120, (20, 50), 1.0)
-        self.assertEqual(lit.pixelColor(5, 118).name(), G.COLOR_LCD["ok"][0].name())
-        self.assertEqual(lit.pixelColor(5, 4).name(), G.COLOR_LCD["error"][0].name())
-        self.assertLess(dark.pixelColor(5, 118).green(), 100)
+        green, amber, red = (lit.pixelColor(4, y) for y in (117, 36, 4))  # (off the grid)
+        self.assertGreater(green.green(), 2 * green.red())
+        self.assertGreater(amber.red(), 150)
+        self.assertGreater(amber.green(), 100)
+        self.assertGreater(red.red(), 3 * red.green())
+        self.assertLess(dark.pixelColor(4, 117).green(), 60)
 
     def test_device_clip_flag(self):
         """A device's own clip flag decides the clip light, not the meter's clip level."""
