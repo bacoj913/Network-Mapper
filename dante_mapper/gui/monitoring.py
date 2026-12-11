@@ -540,6 +540,8 @@ class AmpTile(Tile):
         do not come and go."""
         d = self.device
         name = d["name"]
+        if reading and "error" in reading:  # (unica.Live: why it is not read; None: read)
+            self.read_error = reading["error"]
         if reading:
             self.live = True
             if d.get("unica") is not None and reading.get("meters"):
@@ -552,7 +554,8 @@ class AmpTile(Tile):
             reading = {"health": ps.get("health") or {}, "standby": ps.get("standby")} \
                 if ps else d.get("lacoustics") or {}
         self.kept = dict(getattr(self, "kept", {}), **{
-            k: v for k, v in reading.items() if v not in (None, {}, []) and k != "meters"})
+            k: v for k, v in reading.items()
+            if v not in (None, {}, []) and k not in ("meters", "error")})
         if reading.get("meters"):
             self.kept_meters = reading["meters"]
         kept = self.kept
@@ -591,6 +594,9 @@ class AmpTile(Tile):
         if d.get("unica") is not None or "health" in kept:
             health = kept.get("health") or {}
             problems = unica.problems(name, health) if health else []
+            if getattr(self, "read_error", None):
+                problems = [("error" if not kept else "warning",
+                             "Powersoft API: " + self.read_error)] + list(problems)
             backup = {}
             for src in unica.input_sources({"inputs": kept.get("inputs"),  # (routed only)
                                             "outputs": kept.get("outputs"),

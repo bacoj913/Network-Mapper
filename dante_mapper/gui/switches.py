@@ -1340,6 +1340,14 @@ class SwitchesPage(QWidget):
         if self.live is None or d is None or not isinstance(self.view, PowersoftPage) or \
                 ip != self._ps_ip(d):
             return
+        if "error" in reading:  # (why it is not read: in the changes row until it is)
+            note = (self.gs_note.get(d["id"]) or ("",))[0]
+            if reading["error"]:
+                self.gs_note[d["id"]] = ("Not read: Powersoft API: %s" % reading["error"],
+                                         "error")
+            elif note.startswith("Not read: "):
+                del self.gs_note[d["id"]]
+            self._update_edit_bar(d)
         amp = d.setdefault("unica", {})
         amp["controls"] = {k: reading[k] for k in ("outputs", "standby", "standby_gpi",
                                                    "matrix") if k in reading}

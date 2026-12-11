@@ -585,3 +585,22 @@ class CardTest(unittest.TestCase):
             with self.assertRaises(OSError):
                 unica._status_socket("192.0.2.31", "powersoft", "pw", 1.0)
         self.assertEqual(calls, [("192.0.2.31", unica.PORT)] * 2)
+
+    def test_live_reports_why(self):
+        """A read that fails puts why in the reading's "error"; cleared once it is read."""
+        readings = []
+
+        def connect(*args):
+            raise TimeoutError("timed out")
+        live = unica.Live("192.0.2.31", ("powersoft", "pw"), 1, readings.append,
+                          every=0.0, connect=connect)
+        live.threads = live.threads[:1]
+        live.start()
+        live.threads[0].join(0.3)
+        self.assertEqual(readings[0]["error"], "No answer (timed out)")
+        self.assertEqual(len(readings), 1)  # (the same error again: not sent again)
+        live._failed("meters", None)
+        live.stop()
+        self.assertIsNone(readings[-1]["error"])
+        self.assertEqual(unica.read_error(PermissionError("192.0.2.31: login refused")),
+                         "login refused")

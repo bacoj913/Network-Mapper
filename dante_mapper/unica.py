@@ -586,6 +586,21 @@ def _status_socket(ip, user, password, timeout, connect=None):
                               lambda sock: _context().wrap_socket(sock))
 
 
+def read_error(err):
+    """Why a read failed, in a few words: "No answer (timed out)", "Login refused", …"""
+    if isinstance(err, PermissionError):
+        return str(err).split(": ", 1)[-1]
+    if isinstance(err, (socket.timeout, TimeoutError)):
+        return "No answer (timed out)"
+    if isinstance(err, ssl.SSLError):
+        return "TLS refused: %s" % (err.reason or err)
+    if isinstance(err, ConnectionRefusedError):
+        return "Connection refused (port %d)" % PORT
+    if isinstance(err, OSError) and err.strerror:
+        return "No answer (%s)" % err.strerror
+    return str(err) or type(err).__name__
+
+
 class Live:
     """An amplifier kept read while its Controls page is shown: its meters and health from its
     status updates (socket.io), its settings every `full` seconds (HTTPS READ);
@@ -602,6 +617,7 @@ class Live:
                         threading.Thread(target=self._settings, daemon=True)]
         self.lock = threading.Lock()
         self.last = 0.0
+        self.errors = {}  # ({"settings" / "meters": why the last try failed})
 
     def start(self):
         for thread in self.threads:
@@ -610,33 +626,50 @@ class Live:
     def stop(self):
         self.stop_event.set()
 
-    def _update(self, **parts):
+    def _update(self, force=False, **parts):
         with self.lock:
             self.reading = dict(self.reading, **parts)
             reading = self.reading
         now = time.monotonic()
         # (0.8: an amplifier that sends every `every` seconds, a little early at times, is not
         # cut to half its rate)
-        if "outputs" in parts or now - self.last >= 0.8 * self.every:
+        if force or "outputs" in parts or now - self.last >= 0.8 * self.every:
             self.last = now
             if not self.stop_event.is_set():
                 self.callback(reading)
 
+    def _failed(self, part, err):
+        """Note why `part` ("settings", "meters") failed (None: it worked); the reading's
+        "error" (shown on the tile) changes with it."""
+        before = self.reading.get("error")
+        if err is None:
+            self.errors.pop(part, None)
+        else:
+            self.errors[part] = read_error(err)
+        error = self.errors.get("settings") or self.errors.get("meters")
+        if error != before:
+            self._update(force=True, error=error)
+
     def _settings(self):
         while not self.stop_event.is_set():
             try:
-                self._update(**read_controls(self.ip, self.outputs, *self.login))
-            except Exception:  # (no answer this time: the next try)
-                pass
+                parts = read_controls(self.ip, self.outputs, *self.login)
+            except Exception as err:  # (no answer this time: the next try)
+                self._failed("settings", err)
+            else:
+                self._update(**parts)
+                self._failed("settings", None)
             self.stop_event.wait(self.full)
 
     def _meters(self):
         while not self.stop_event.is_set():
             try:
                 ws = _status_socket(self.ip, *self.login, timeout=3.0, connect=self.connect)
-            except Exception:
+            except Exception as err:
+                self._failed("meters", err)
                 self.stop_event.wait(2.0)
                 continue
+            self._failed("meters", None)
             try:
                 while not self.stop_event.is_set():
                     ws.settimeout(3.0)
