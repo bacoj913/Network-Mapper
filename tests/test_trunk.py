@@ -452,6 +452,22 @@ class Script(unittest.TestCase):
                       logged)
         self.assertEqual(logged[-1][0], "error")
 
+    def test_card_not_connected_left_out(self):
+        """A row's card is not on this computer (unplugged): its rows are left out, with a
+        warning, and the rest applied (macOS failed the whole change on it)."""
+        rows = [row(vlan=20, configure="dhcp", interface="en7")]
+        old = trunk.write_log
+        trunk.write_log = lambda text, path=None: None
+        try:
+            ok, placed, entries = trunk.apply(rows, IFACES, "darwin", {"en0": {"mac": None}},
+                                              1, None, lambda s: self.fail("ran"))
+        finally:
+            trunk.write_log = old
+        self.assertTrue(ok)
+        self.assertIn(("warning", "en7 is not connected: its Trunk Mode rows are left out"),
+                      entries)
+        self.assertEqual(trunk.absent_cards(rows, {}, "darwin"), [])  # (none known)
+
     def test_canceled_prompt(self):
         def canceled(_script):
             raise trunk.ElevationError("The administrator password dialog was canceled")

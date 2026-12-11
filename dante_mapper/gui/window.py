@@ -1968,6 +1968,9 @@ class MainWindow(QMainWindow):
         it; on Not Now, scan nothing until a card is chosen here or in the status bar."""
         if self.card_dialog is not None:
             return
+        if QApplication.activeModalWidget() is not None:  # (a message open: after it)
+            QTimer.singleShot(500, self.choose_card)
+            return
         from .carddialog import CardDialog
         self.card_dialog = CardDialog(self, self.interfaces, self.options.get("interface"))
         try:
@@ -5518,7 +5521,12 @@ class MainWindow(QMainWindow):
         self._save_event_log()
 
     def _trunk_finished(self, ok, entries):
-        """A change ended: on failure, say why (each step is in the Log)."""
+        """A change ended: on failure, say why (each step is in the Log). Another dialog open
+        (Choose Network Card at start): after it closes (on macOS, a message over it locked
+        both)."""
+        if not ok and QApplication.activeModalWidget() is not None:
+            QTimer.singleShot(500, lambda: self._trunk_finished(ok, entries))
+            return
         if ok:
             warnings = [t for s, t in entries if s == "warning"]
             if warnings:

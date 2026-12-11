@@ -1246,6 +1246,15 @@ def run_elevated(script, platform=None, prompt="", timeout=300):
     return done.stdout
 
 
+def absent_cards(rows, links, platform=None):
+    """The cards of the rows that are on but not on this computer now (a USB adapter
+    unplugged): macOS and Linux fail the whole change on them. None known: none left out."""
+    if (platform or sys.platform) == "win32" or not links:
+        return []
+    return sorted({r["interface"] for r in rows if r.get("on") and r.get("interface") and
+                   r["interface"] not in links})
+
+
 def apply(rows, interfaces, platform=None, links=None, app_pid=None, log=None, run=None):
     """Add the list's addresses (removing what an earlier change added first).
     Returns (ok, placed {row index: interface}, [(severity, text)] for the log).
@@ -1256,13 +1265,17 @@ def apply(rows, interfaces, platform=None, links=None, app_pid=None, log=None, r
     log = log or (lambda severity, text: None)
     links = read_links(platform) if links is None else links
     state_dir = STATE_DIR[_family(platform)]
-    up, down, placed, notes = plan(rows, interfaces, platform, links, state_dir)
     entries = []
 
     def say(severity, text):
         entries.append((severity, text))
         log(severity, text)
         write_log("%s: %s" % (severity.upper(), text))
+    missing = absent_cards(rows, links, platform)
+    for card in missing:
+        say("warning", "%s is not connected: its Trunk Mode rows are left out" % card)
+    rows = [dict(r, on=False) if r.get("interface") in missing else r for r in rows]
+    up, down, placed, notes = plan(rows, interfaces, platform, links, state_dir)
     for note in notes:
         say("info", note)
     if not up:
