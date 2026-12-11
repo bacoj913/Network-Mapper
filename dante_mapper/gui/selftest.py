@@ -1724,8 +1724,9 @@ def _try_switch_sections(app, win, report, png):
     app.processEvents()
     rows = [[page.health_model.item(r, c).text() for c in range(4)]
             for r in range(page.health_model.rowCount())]
-    report["switch_health"] = [page.health_note.text(), rows]
-    if "CPU" not in page.health_note.text() or \
+    cpu = page.health_values["CPU"][1]
+    report["switch_health"] = [cpu.text(), rows]
+    if not cpu.isVisible() or "%" not in cpu.text() or \
             ["SFP 1 Rx Power", "SFP received", "-15.8 dBm", "Weak light"] not in rows:
         problems.append("Switches → Health: %s" % rows)
     win.grab().save(png.replace(".png", "-switch-health.png"))

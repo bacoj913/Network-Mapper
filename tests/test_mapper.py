@@ -742,6 +742,45 @@ class SnmpTest(unittest.TestCase):
         self.assertEqual(port_list(bytes([0b11000000]), {1: 101, 2: 102}), [101, 102])
         self.assertEqual(port_list(None, {}), [])
 
+    def test_read_m4250_box_services(self):
+        """A Netgear switch without HOST-RESOURCES or ENTITY-SENSOR: its CPU, temperatures,
+        fans and power supplies from Netgear's own MIBs, and a failed one as a problem."""
+        from dante_mapper import switchconfig as C
+        t = {k: v for k, v in m4250_table().items()
+             if not k.startswith((C.HR_PROCESSOR_LOAD, C.SENSOR_TYPE.rsplit(".", 1)[0]))}
+        t[C.NG_CPU] = b"    5 Secs (  6.3209%)   60 Secs (  9.6466%)  300 Secs (  5.5590%)"
+        for (unit, index), state, value in (((1, 0), 1, 44), ((1, 1), 2, 61), ((1, 2), 5, 0)):
+            t["%s.%d.%d" % (C.NG_TEMP_STATE, unit, index)] = state
+            t["%s.%d.%d" % (C.NG_TEMP_VALUE, unit, index)] = value
+        for index, state, speed in ((0, 2, b"4100"), (1, 3, b"0"), (2, 1, b"")):
+            t["%s.1.%d" % (C.NG_FAN_STATE, index)] = state
+            t["%s.1.%d" % (C.NG_FAN_SPEED, index)] = speed
+        t["%s.1.0" % C.NG_PSU_STATE] = 2
+        t["%s.1.1" % C.NG_PSU_STATE] = 5
+        agent = FakeAgent(t)
+        try:
+            switch = snmp.read_switch(snmp.SnmpClient("127.0.0.1", port=agent.port, timeout=0.5))
+        finally:
+            agent.close()
+        self.assertEqual(switch["health"]["cpu"], 10)
+        self.assertEqual([(x["name"], x["value"], x["state"])
+                          for x in switch["health"]["sensors"]],
+                         [("Temperature 1", 44.0, "OK"), ("Temperature 2", 61.0, "Warning"),
+                          ("Fan 1", 4100, "OK"), ("Fan 2", 0, "Failed"),
+                          ("Power Supply 1", None, "OK"), ("Power Supply 2", None, "No power")])
+        model = topology.build({"devices": {}, "switches": [switch]})
+        texts = {i["text"]: i["severity"] for i in model["issues"]}
+        self.assertEqual(texts.get("SW-FOH Temperature 2: warning (61 °C)"), "warning")
+        self.assertEqual(texts.get("SW-FOH Fan 2: failed"), "error")
+        self.assertEqual(texts.get("SW-FOH Power Supply 2: no power"), "warning")
+        self.assertFalse(any("Temperature 1" in t or "Fan 1" in t for t in texts))
+
+    def test_netgear_cpu_text(self):
+        from dante_mapper.switchconfig import netgear_cpu
+        self.assertEqual(netgear_cpu(b"5 Secs ( 6.32%) 60 Secs ( 5.64%) 300 Secs ( 5.5%)"), 6)
+        self.assertEqual(netgear_cpu("Total ( 12.0%)"), 12)
+        self.assertIsNone(netgear_cpu(None))
+
     def test_read_m4250_config(self):
         """A Netgear M4250's configuration reads in full (info, health, VLANs, IGMP, PoE) and is
         checked."""

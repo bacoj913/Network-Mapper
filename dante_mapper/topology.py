@@ -1168,7 +1168,11 @@ def _check_health(sw, issues):
                switch=sw["id"])
     for s in health.get("sensors") or []:
         what = "%s %s" % (sw["name"], s["name"])
-        if not s.get("ok", True) and s.get("text"):  # (a state: "Mains Power: Off")
+        if s.get("severity"):  # (a state the switch reports: "Failed", "Critical")
+            _issue(issues, s["severity"], "%s: %s%s" % (
+                what, s["state"].lower(), " (%s)" % units.temp(s["value"])
+                if s["kind"] == "temperature" else ""), switch=sw["id"])
+        elif not s.get("ok", True) and s.get("text"):  # (a state: "Mains Power: Off")
             _issue(issues, "error" if s["kind"] == "power" else "warning",
                    "%s: %s" % (what, s["text"]), switch=sw["id"])
         elif not s.get("ok", True):

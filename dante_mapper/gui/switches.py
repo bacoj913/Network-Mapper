@@ -23,6 +23,7 @@ from PySide6.QtGui import (QBrush, QColor, QFont, QFontMetrics, QLinearGradient,
                            QPainterPath, QPen,
                            QStandardItem, QStandardItemModel)
 from PySide6.QtWidgets import (QAbstractItemView, QAbstractScrollArea, QCheckBox, QComboBox,
+                               QGridLayout,
                                QCompleter, QFrame, QHBoxLayout, QLabel, QMessageBox,
                                QPushButton,
                                QScrollArea, QSizePolicy,
@@ -46,6 +47,7 @@ VLAN_COLUMNS = ["VLAN", "Label", "Name", "Untagged Ports", "Tagged Ports", "IGMP
 STAT_COLUMNS = ["Port", "Connected To", "Unicast In / Out", "Multicast In / Out",
                 "Broadcast In / Out", "Broadcast", "Discards", "Errors"]
 HEALTH_COLUMNS = ["Sensor", "Kind", "Reading", "State"]
+OPTIC_COLUMNS = ["Module", "Fiber", "Wavelength", "Latch Color"]
 SECTIONS = (("Ports", "Link, VLANs, PoE, cable, front panel"),
             ("Statistics", "Packet counts since the switch started"),
             ("VLANs", "Member ports, IGMP snooping, querier"),
@@ -93,7 +95,8 @@ def config_section_names(d, model=None):
 
 SENSOR_KIND_TEXT = {"temperature": "Temperature", "fan": "Fan", "optic_rx": "SFP received",
                     "optic_tx": "SFP sent", "voltage": "Voltage", "current": "Current",
-                    "power": "Power", "status": "State", "other": "Other"}
+                    "power": "Power", "power_supply": "Power Supply", "status": "State",
+                    "other": "Other"}
 BROADCAST_SHARE = 0.01  # the share of a port's incoming packets above which broadcast is flagged
 
 # Tooltips for the column headers that need one (abbreviations, colors).
@@ -418,6 +421,12 @@ class SwitchesPage(QWidget):
         proxy.setSourceModel(self.health_model)
         self.health_table = table_factory(proxy)
         self.health_table.setSelectionMode(QAbstractItemView.NoSelection)
+        self.optics_model = QStandardItemModel()
+        proxy = QSortFilterProxyModel()
+        proxy.setSortRole(SORT_ROLE)
+        proxy.setSourceModel(self.optics_model)
+        self.optics_table = table_factory(proxy)
+        self.optics_table.setSelectionMode(QAbstractItemView.NoSelection)
 
         # Each table is exactly as large as its rows and columns: the page scrolls instead.
         # One section is shown at a time (the segmented control).
@@ -431,9 +440,25 @@ class SwitchesPage(QWidget):
         self.stats_note = QLabel()
         self.stats_note.setObjectName("emptyDetail")
         self.stats_note.setWordWrap(True)
-        self.health_note = QLabel()
-        self.health_note.setTextFormat(Qt.RichText)
-        self.health_note.setWordWrap(True)
+        # Health: SYSTEM (a label / value grid), SENSORS and SFP MODULES (tables), or an
+        # empty state when the switch reports none of them.
+        self.health_system_head = ccmview.heading("System")
+        self.health_system = QWidget()
+        grid = QGridLayout(self.health_system)
+        grid.setContentsMargins(0, 0, 0, 0)
+        grid.setHorizontalSpacing(14)
+        grid.setVerticalSpacing(3)
+        self.health_values = {}
+        for row, label in enumerate(("CPU", "Uptime", "PoE")):
+            name, value = QLabel(label), QLabel()
+            grid.addWidget(name, row, 0)
+            grid.addWidget(value, row, 1)
+            self.health_values[label] = (name, value)
+        grid.setColumnStretch(2, 1)
+        self.health_sensors_head = ccmview.heading("Sensors")
+        self.health_optics_head = ccmview.heading("SFP Modules")
+        self.health_empty = EmptyState("No sensors read", "")
+        headings = (self.health_system_head, self.health_sensors_head, self.health_optics_head)
         self.config_note = QLabel()
         self.config_note.setObjectName("emptyDetail")
         self.config_note.setWordWrap(True)
@@ -447,7 +472,9 @@ class SwitchesPage(QWidget):
                 ("Ports", [QLabel("<b>Front Panel</b>"), self.faceplate, self.ports_table]),
                 ("Statistics", [self.stats_note, self.stats_table]),
                 ("VLANs", [self.vlans_table]),
-                ("Health", [self.health_note, self.health_table]),
+                ("Health", [self.health_system_head, self.health_system,
+                            self.health_sensors_head, self.health_table,
+                            self.health_optics_head, self.optics_table, self.health_empty]),
                 ("Running Config", [self.config_note, self.config_text]),
                 ("Settings", []), ("Actions", [])):
             part = QWidget()
@@ -459,7 +486,8 @@ class SwitchesPage(QWidget):
                     widget.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
                     widget.setSizeAdjustPolicy(QAbstractScrollArea.AdjustIgnored)
                 part_lay.addWidget(widget)
-                part_lay.addSpacing(8)
+                # (a section heading close to what it heads; 8 px between the rest)
+                part_lay.addSpacing(3 if widget in headings else 8)
             lay.addWidget(part)
             self.parts[name] = part
         lay.addStretch(1)
@@ -721,7 +749,8 @@ class SwitchesPage(QWidget):
         for model, columns, tips in ((self.ports_model, PORT_COLUMNS, PORT_TIPS),
                                      (self.vlans_model, VLAN_COLUMNS, VLAN_TIPS),
                                      (self.stats_model, STAT_COLUMNS, STAT_TIPS),
-                                     (self.health_model, HEALTH_COLUMNS, HEALTH_TIPS)):
+                                     (self.health_model, HEALTH_COLUMNS, HEALTH_TIPS),
+                                     (self.optics_model, OPTIC_COLUMNS, {})):
             empty_model(model)
             model.setHorizontalHeaderLabels(columns)
             _header_tips(model, columns, tips)
@@ -749,7 +778,7 @@ class SwitchesPage(QWidget):
         if sw["id"] != getattr(self, "fitted_switch", None):  # another switch: fitted widths
             self.fitted_switch = sw["id"]
             for table in (self.ports_table, self.vlans_table, self.stats_table,
-                          self.health_table):
+                          self.health_table, self.optics_table):
                 if getattr(table, "fitter", None):
                     table.fitter.user_sized = False
                     table.fitter.fitted = None  # (fitted again, to this switch)
@@ -2060,44 +2089,55 @@ class SwitchesPage(QWidget):
         self.config_text.setVisible(bool(config))
 
     def _fill_health(self, sw):
-        """Fill the Health line (CPU, uptime, PoE) and the sensor table, with warnings colored."""
+        """Fill Health: SYSTEM (CPU, uptime, PoE), SENSORS (each reading and its state, a
+        problem in colored text) and SFP MODULES (type, wavelength, latch color); an empty
+        state when the switch reports none of them."""
         health = sw.get("health") or {}
         info = sw.get("info") or {}
+        poe = sw.get("poe") or {}
+        cpu = health.get("cpu")
+        values = {"CPU": ("%d%%" % cpu, "warning" if cpu >= topology.BUSY_CPU else None)
+                  if cpu is not None else None,
+                  "Uptime": (info["uptime"], None) if info.get("uptime") else None,
+                  "PoE": ("%d of %d W" % (poe.get("used_w") or 0, poe["power_w"]), None)
+                  if poe.get("power_w") else None}
         muted = self.colors["muted"].name() if self.colors else "#888"
-        parts = []
-        if health.get("cpu") is not None:
-            cpu = health["cpu"]
-            color = theme.STATUS["warning"] if cpu >= topology.BUSY_CPU else None
-            parts.append("CPU <b%s>%d%%</b>" % (" style='color:%s'" % color if color else "",
-                                                cpu))
-        if info.get("uptime"):
-            parts.append("up <b>%s</b>" % info["uptime"])
-        poe = sw.get("poe")
-        if poe and poe.get("power_w"):
-            parts.append("PoE <b>%d of %d W</b>" % (poe.get("used_w") or 0, poe["power_w"]))
-        self.health_note.setText(
-            "  ·  ".join(parts) if parts else
-            "<span style='color:%s'>%s reports no CPU or uptime over SNMP.</span>" % (
-                muted, sw["name"].replace("<", "&lt;")))
+        for label, (name, value) in self.health_values.items():
+            shown = values[label]
+            name.setStyleSheet("color: %s;" % muted)
+            name.setVisible(shown is not None)
+            value.setVisible(shown is not None)
+            if shown:
+                value.setText(shown[0])
+                value.setStyleSheet("color: %s;" % theme.STATUS[shown[1]] if shown[1] else "")
+        has_system = any(values.values())
+        self.health_system_head.setVisible(has_system)
+        self.health_system.setVisible(has_system)
         # Its SFP modules: type, wavelength and the color of their latch.
-        for found in health.get("optics") or []:
-            text = "%d nm %s%s" % (found["wavelength"], found["fiber"],
-                                   " (one-fiber BiDi)" if found.get("bidi") else "")
-            values = [_Item(found.get("name") or "SFP"), _Item("SFP module"),
-                      _Item(text, found["wavelength"]), _Item(found["color"].capitalize())]
-            values[3].setIcon(_dot(colorcode.PALETTE.get(found["color"], "#888888")))
-            values[3].setToolTip("Typical latch color for %d nm. Module: %s"
-                                 % (found["wavelength"], found.get("text", "")))
-            self.health_model.appendRow(values)
-        for reading in health.get("sensors") or []:
+        optics = health.get("optics") or []
+        for found in optics:
+            row = [_Item(found.get("name") or "SFP"),
+                   _Item(found["fiber"] + (" (one-fiber BiDi)" if found.get("bidi") else "")),
+                   _Item("%d nm" % found["wavelength"], found["wavelength"]),
+                   _Item(found["color"].capitalize())]
+            row[3].setIcon(_dot(colorcode.PALETTE.get(found["color"], "#888888")))
+            row[3].setToolTip("Typical latch color for %d nm. Module: %s"
+                              % (found["wavelength"], found.get("text", "")))
+            self.optics_model.appendRow(row)
+        sensors = health.get("sensors") or []
+        for reading in sensors:
             kind = reading["kind"]
             unit = reading.get("unit") or ""
             value = reading["value"]
-            text = reading.get("text") or (
-                units.temp(value) if kind == "temperature" and unit == "°C" else
-                ("%d %s" % (value, unit) if kind == "fan" else "%g %s" % (value, unit)).strip())
-            state, severity = "OK", None
-            if not reading.get("ok", True):
+            text = reading.get("text")
+            if text is None:
+                text = (units.temp(value) if kind == "temperature" and unit == "°C" else
+                        ("%d %s" % (value, unit) if kind == "fan" else
+                         "%g %s" % (value, unit)).strip())
+            state, severity = reading.get("state") or "OK", reading.get("severity")
+            if severity:
+                pass  # (the switch's own state: "Failed", "Critical")
+            elif not reading.get("ok", True):
                 state, severity = "Fault", "error"
             elif kind == "temperature" and value > topology.HOT_C:
                 state, severity = "Hot", "warning"
@@ -2105,27 +2145,31 @@ class SwitchesPage(QWidget):
                 state, severity = "Stopped", "warning"
             elif kind == "optic_rx" and value < topology.WEAK_RX_DBM:
                 state, severity = "Weak light", "warning"
-            values = [_Item(reading.get("name") or ""),
-                      _Item(SENSOR_KIND_TEXT.get(kind, kind.capitalize())),
-                      _Item(text, value), _Item(state)]
-            if severity:
-                for item in (values[2], values[3]):
+            row = [_Item(reading.get("name") or ""),
+                   _Item(SENSOR_KIND_TEXT.get(kind, kind.replace("_", " ").capitalize())),
+                   _Item(text, value if value is not None else -1), _Item(state)]
+            if severity:  # (colored text, no mark: the design's status in a cell)
+                for item in (row[2], row[3]):
                     item.setForeground(QColor(theme.STATUS[severity]))
                 limit = {"Hot": "Over %s" % units.temp(topology.HOT_C),
                          "Weak light": "Under %g dBm" % topology.WEAK_RX_DBM}.get(state)
                 if limit:
-                    values[3].setToolTip(limit)
-                values[0].setIcon(_dot(theme.STATUS[severity]))
-            self.health_model.appendRow(values)
-        if not health.get("sensors") and not health.get("optics"):
-            self.health_table.hide()
-        else:
-            self.health_table.show()
+                    row[3].setToolTip(limit)
+            self.health_model.appendRow(row)
+        for widget in (self.health_sensors_head, self.health_table):
+            widget.setVisible(bool(sensors))
+        for widget in (self.health_optics_head, self.optics_table):
+            widget.setVisible(bool(optics))
+        self.health_empty.setVisible(not sensors and not optics)
+        self.health_empty.detail.setText(
+            "%s reports no temperatures, fans, power supplies or SFP modules over SNMP." %
+            sw["name"])
 
     def _fit(self):
         """Size every table to the page's width."""
         width = self.scroll.viewport().width()
-        for table in (self.ports_table, self.vlans_table, self.stats_table, self.health_table):
+        for table in (self.ports_table, self.vlans_table, self.stats_table, self.health_table,
+                      self.optics_table):
             _fit(table, width)
 
     def eventFilter(self, watched, event):

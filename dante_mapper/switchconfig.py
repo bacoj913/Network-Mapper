@@ -16,7 +16,9 @@ Standard MIBs, for any managed switch:
     ENTITY-SENSOR    (Health) temperatures, fans, SFP optics' transmit and receive power,
                      voltages, as the switch names them
 
-Netgear's FASTPATH MIBs (M4250, M4300 and other Netgear managed switches), enterprise
+Netgear's FASTPATH MIBs (M4250, M4300 and other Netgear managed switches): (Health) the
+CPU use and, where ENTITY-SENSOR gives none, temperatures, fans and power supplies
+(NETGEAR-BOXSERVICES-PRIVATE-MIB, 1.3.6.1.4.1.4526.10.43.1); and from enterprise
 1.3.6.1.4.1.4526.10.1 (fastPathSwitching in NETGEAR-SWITCHING-MIB):
 
     model and firmware (agentInventory), per-port flow control and auto-negotiation
@@ -96,6 +98,21 @@ SHUT_DOWN_REASON = {1: "UDLD", 3: "BPDU guard", 4: "BPDU storm", 5: "DHCP snoopi
                     8: "multicast storm control", 9: "unicast storm control",
                     13: "port MAC locking", 14: "DoS protection", 15: "link flap",
                     16: "spanning tree"}
+NG_CPU = NG + ".1.4.9.0"  # agentSwitchCpuProcessTotalUtilization: "5 Secs ( 6.32%) 60 Secs …"
+# NETGEAR-BOXSERVICES-PRIVATE-MIB: temperatures, fans and power supplies, by unit.index.
+NG_BOX = "1.3.6.1.4.1.4526.10.43.1"
+NG_TEMP_STATE = NG_BOX + ".8.1.4"  # low(0) normal(1) warning(2) critical(3) shutdown(4) …
+NG_TEMP_VALUE = NG_BOX + ".8.1.5"  # °C
+NG_FAN_STATE = NG_BOX + ".6.1.3"  # notpresent(1) operational(2) failed(3) … (ITEM_STATE)
+NG_FAN_SPEED = NG_BOX + ".6.1.4"  # RPM, as text
+NG_PSU_STATE = NG_BOX + ".7.1.3"  # as the fans' (ITEM_STATE)
+# (state shown, severity: None for fine)
+TEMP_STATE = {0: ("Low", "warning"), 1: ("OK", None), 2: ("Warning", "warning"),
+              3: ("Critical", "error"), 4: ("Shutdown", "error"),
+              6: ("Not working", "warning")}  # (5: not present, left out)
+ITEM_STATE = {2: ("OK", None), 3: ("Failed", "error"), 4: ("Starting", None),
+              5: ("No power", "warning"), 6: ("Not powering", "warning"),
+              7: ("Incompatible", "warning")}  # (1: not present, left out)
 NG_EEE = "1.3.6.1.4.1.4526.10.55.1.1.1.9"  # by ifIndex: disable(0) enable(1) n/a(2)
 NG_TRUST = "1.3.6.1.4.1.4526.10.3.3.1.3.1.2"  # by ifIndex (0: global)
 TRUST = {1: "untrusted", 2: "802.1p", 3: "IP precedence", 4: "DSCP", 5: "MPLS EXP"}
@@ -219,6 +236,71 @@ def sensor(kind_code, scale, precision, value, units="", name=""):
             number = 10 * math.log10(number * 1000) if number > 0 else -40.0
         unit = "dBm"
     return {"kind": kind, "value": round(number, 2), "unit": unit}
+
+
+def netgear_cpu(text):
+    """The CPU use in % from agentSwitchCpuProcessTotalUtilization ("5 Secs ( 6.3209%)
+    60 Secs ( 5.6466%) 300 Secs ( 5.5590%)"): the 60 s average, else the first; None if
+    none."""
+    text = _text(text) or ""
+    found = re.search(r"60 Secs \(\s*([\d.]+)%", text) or re.search(r"([\d.]+)%", text)
+    return round(float(found.group(1))) if found else None
+
+
+def _netgear_health(health, get, safe_walk):
+    """A Netgear switch's CPU, temperatures, fans and power supplies from its own MIBs, where
+    the standard ones (HOST-RESOURCES, ENTITY-SENSOR) give none."""
+    if health.get("cpu") is None:
+        cpu = netgear_cpu(get(NG_CPU))
+        if cpu is not None:
+            health["cpu"] = cpu
+    if health.get("sensors"):
+        return
+
+    def rows(table):
+        """{(unit, index): value} from a walked table indexed unit.index."""
+        out = {}
+        for suffix, value in safe_walk(table).items():
+            parts = suffix.split(".")
+            if len(parts) == 2 and all(p.isdigit() for p in parts):
+                out[(int(parts[0]), int(parts[1]))] = value
+        return out
+
+    sensors = []
+    temps, states = rows(NG_TEMP_VALUE), rows(NG_TEMP_STATE)
+    fans, fan_states = rows(NG_FAN_SPEED), rows(NG_FAN_STATE)
+    psus = rows(NG_PSU_STATE)
+    units = {k[0] for k in list(temps) + list(fan_states) + list(psus)}
+
+    def name(kind, key, keys):
+        """"Temperature 1", by order within its unit; "Unit 2 Temperature 1" in a stack."""
+        number = sorted(k for k in keys if k[0] == key[0]).index(key) + 1
+        return ("Unit %d " % key[0] if len(units) > 1 else "") + "%s %d" % (kind, number)
+
+    shown = [k for k in sorted(temps) if states.get(k) != 5 and isinstance(temps[k], int)]
+    for key in shown:
+        state, severity = TEMP_STATE.get(states.get(key), ("OK", None))
+        sensors.append({"kind": "temperature", "value": float(temps[key]), "unit": "°C",
+                        "name": name("Temperature", key, shown), "ok": severity is None,
+                        "state": state, "severity": severity})
+    shown = [k for k in sorted(fan_states) if fan_states[k] in ITEM_STATE]
+    for key in shown:
+        state, severity = ITEM_STATE[fan_states[key]]
+        speed = re.search(r"\d+", _text(fans.get(key)) or "")
+        reading = {"kind": "fan", "value": int(speed.group(0)) if speed else None,
+                   "unit": "rpm", "name": name("Fan", key, shown), "ok": severity is None,
+                   "state": state, "severity": severity}
+        if reading["value"] is None:
+            reading["text"] = ""
+        sensors.append(reading)
+    shown = [k for k in sorted(psus) if psus[k] in ITEM_STATE]
+    for key in shown:
+        state, severity = ITEM_STATE[psus[key]]
+        sensors.append({"kind": "power_supply", "value": None, "unit": "", "text": "",
+                        "name": name("Power Supply", key, shown), "ok": severity is None,
+                        "state": state, "severity": severity})
+    if sensors:
+        health["sensors"] = sensors
 
 
 def _uptime(ticks):
@@ -397,6 +479,8 @@ def read(client, switch, bridge_to_if, safe_walk):
                 sensors.append(reading)
         if sensors:
             health["sensors"] = sensors
+    if netgear:
+        _netgear_health(health, get, safe_walk)
     # SFP modules, as the switch describes them: type and wavelength, hence their color.
     descrs = by_index(safe_walk(ENT_PHYSICAL_DESCR))
     models = by_index(safe_walk(ENT_MODEL_NAME))
