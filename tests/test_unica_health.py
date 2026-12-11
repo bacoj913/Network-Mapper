@@ -566,3 +566,22 @@ class SourceWriteTest(unittest.TestCase):
         self.assertEqual(grid._name(inputs[0], grid._slots(inputs[0])[3]), "Analog 2")
         self.assertEqual(grid.sizeHint().height(), grid.HEAD_H + grid.CELL_H + 1)
         grid.grab()  # (drawn without error)
+
+
+class CardTest(unittest.TestCase):
+    def test_requests_try_each_card(self):
+        """The HTTPS API and the status socket connect through netif.connect (each card on
+        the amplifier's network in turn), not the one card the routing table picks."""
+        from unittest import mock
+        from dante_mapper import netif
+        calls = []
+
+        def connect(host, port, timeout=None):
+            calls.append((host, port))
+            raise OSError("no answer")
+        with mock.patch.object(netif, "connect", connect):
+            with self.assertRaises(OSError):
+                unica._post("192.0.2.31", {}, "powersoft", "pw", 1.0)
+            with self.assertRaises(OSError):
+                unica._status_socket("192.0.2.31", "powersoft", "pw", 1.0)
+        self.assertEqual(calls, [("192.0.2.31", unica.PORT)] * 2)

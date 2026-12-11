@@ -81,11 +81,9 @@ class _Socket:
     Powersoft amplifier's socket.io: unica.py)."""
 
     def __init__(self, host, port=PORT, timeout=3.0, path=PATH, headers=(), wrap=None):
-        source = netif.source_address(host)
-        try:
-            self.sock = socket.create_connection((host, port), timeout, source_address=source)
-        except TypeError:  # (a stand-in without source_address)
-            self.sock = socket.create_connection((host, port), timeout)
+        # (each card on the host's network in turn: with several 169.254 cards, the one the
+        # routing table picks is often not the one the device is on)
+        self.sock = netif.connect(host, port, timeout)
         if wrap is not None:
             self.sock = wrap(self.sock)
         self.buffer = b""

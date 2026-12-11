@@ -788,21 +788,27 @@ def changes(name, old, new, check=None):
     return out
 
 
+class _Connection(http.client.HTTPSConnection):
+    """An HTTPS connection sent out of each card on the amplifier's network in turn
+    (netif.connect) until one connects: with several 169.254 cards (a VLAN interface, a
+    trunk port, Wi-Fi), the routing table sends link-local traffic out of one of them
+    only, often not the amplifier's."""
+
+    def connect(self):
+        sock = netif.connect(self.host, self.port, self.timeout)
+        self.sock = self._context.wrap_socket(sock, server_hostname=self.host)
+
+
 def _post(ip, payload, user, password, timeout):
     """POST a request to the amplifier's HTTPS API (/am, logged in with `user` and `password`).
-    Returns the JSON reply. Sent from this computer's address on the amplifier's card
-    (netif.source_for): macOS otherwise routes link-local traffic out of one card only."""
+    Returns the JSON reply. Sent out of the amplifier's card (_Connection)."""
     body = json.dumps({"clientId": "dante-mapper", "payload": payload}).encode()
     login = base64.b64encode(("%s:%s" % (user, password)).encode()).decode()
     # Unica amplifiers use a self-signed certificate, and their firmware may offer only older
     # TLS versions and ciphers, which Python's defaults refuse (the Armonia button's TLS accepts
     # them). Only for the amplifiers on this network, whose certificates are not verified in
     # any case.
-    context = _context()
-    source = netif.source_for(ip)
-    connection = http.client.HTTPSConnection(
-        ip, PORT, timeout=timeout, context=context,
-        source_address=(source, 0) if source else None)
+    connection = _Connection(ip, PORT, timeout=timeout, context=_context())
     try:
         connection.request("POST", "/am", body=body, headers={
             "Authorization": "Basic " + login, "Content-Type": "application/json"})
