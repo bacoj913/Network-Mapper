@@ -97,8 +97,9 @@ class FakeEntityStub:
     grandmaster = bytes.fromhex("001b92fffe0000aa")
 
 
-@unittest.skipUnless(CAN_RAW, "needs Linux and root for raw sockets on the loopback interface")
 class AvbSendFailsTest(unittest.TestCase):
+    """A card that cannot send: no raw socket needed (the transport is a stand-in)."""
+
     def test_send_failure_is_an_error_not_a_crash(self):
         """A card pcap cannot send on (down, no link): that card's AVB error, and the scan
         goes on."""
@@ -122,6 +123,7 @@ class AvbSendFailsTest(unittest.TestCase):
         self.assertTrue(Dead.closed)
 
 
+@unittest.skipUnless(CAN_RAW, "needs Linux and root for raw sockets on the loopback interface")
 class AvbLoopbackTest(unittest.TestCase):
     """The real controller against fake entities, over raw frames on 'lo'."""
 
