@@ -255,8 +255,8 @@ class Plans(unittest.TestCase):
         """The Dante Primary row's VLAN interface gets the 169.254 route (macOS had it on
         Wi-Fi); removing puts it back on the interface it was on."""
         import shutil
-        if not shutil.which("sh") or not shutil.which("awk"):
-            self.skipTest("no sh")
+        if sys.platform == "win32" or not shutil.which("sh") or not shutil.which("awk"):
+            self.skipTest("the sh scripts (route, ifconfig) run on macOS and Linux only")
         rows = [row(vlan=101, configure="dhcp", type="Dante Primary"),
                 row(vlan=20, configure="dhcp", type="Management")]
         with tempfile.TemporaryDirectory() as folder:
