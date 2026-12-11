@@ -348,3 +348,36 @@ class NameLabelTest(unittest.TestCase):
                              monitoring.NameTag.HEIGHT - monitoring.NameTag.SHORT)
         finally:
             monitoring.NameTag.hidden = False
+
+
+class TooltipTest(unittest.TestCase):
+    def test_tooltip_of_widget_under_pointer(self):
+        """A scaled page's tooltip is the one of the widget under the pointer, held to that
+        widget's area on the screen."""
+        from unittest import mock
+        from PySide6.QtCore import QEvent, QPoint
+        from PySide6.QtGui import QHelpEvent
+        from PySide6.QtWidgets import QHBoxLayout, QLabel, QWidget
+        page = QWidget()
+        row = QHBoxLayout(page)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(0)
+        for name in ("AMP-MAIN-L", "AMP-MAIN-R"):
+            label = QLabel(name)
+            label.setFixedSize(100, 50)
+            label.setToolTip("Open %s's Controls page in Config" % name)
+            row.addWidget(label)
+        view = monitoring.FitView(page)
+        view.resize(400, 100)
+        view.fit()
+        shown = []
+        with mock.patch.object(monitoring.QToolTip, "showText",
+                               lambda pos, text, w, rect: shown.append((text, rect))):
+            for x in (50, 150):  # (page coordinates: the first label, then the second)
+                at = view.mapFromScene(view.proxy.mapToScene(QPoint(x, 25)))
+                view.viewportEvent(QHelpEvent(QEvent.ToolTip, at, view.mapToGlobal(at)))
+        self.assertEqual([t for t, _r in shown],
+                         ["Open AMP-MAIN-L's Controls page in Config",
+                          "Open AMP-MAIN-R's Controls page in Config"])
+        self.assertTrue(shown[1][1].contains(view.mapFromScene(
+            view.proxy.mapToScene(QPoint(150, 25)))))

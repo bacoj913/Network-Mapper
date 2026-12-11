@@ -25,7 +25,8 @@ import math
 import re
 import time
 
-from PySide6.QtCore import QEvent, QObject, QPointF, QRectF, QSize, Qt, QTimer, Signal
+from PySide6.QtCore import (QEvent, QObject, QPoint, QPointF, QRectF, QSize, QSizeF, Qt,
+                            QTimer, Signal)
 from PySide6.QtGui import (QBrush, QColor, QFont, QFontMetrics, QLinearGradient, QPainter,
                            QPainterPath, QPen, QPixmap, QPolygonF, QStandardItem,
                            QStandardItemModel)
@@ -33,7 +34,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QFrame, QGraphicsIt
                                QGraphicsProxyWidget, QGraphicsScene, QGraphicsView,
                                QGridLayout, QHBoxLayout, QLabel, QPushButton, QSizePolicy,
                                QSpacerItem, QStackedWidget, QTableView, QToolButton,
-                               QVBoxLayout, QWidget)
+                               QToolTip, QVBoxLayout, QWidget)
 
 from .. import colorcode, comms, lacoustics, layout as L, unica, units, wireless, yamaharcp
 from . import channelnames, switches, tablefit, theme
@@ -1015,9 +1016,14 @@ class FitView(QGraphicsView):
         self._shade()
         self.widget.layout().activate()
         size = self.widget.layout().sizeHint()
+        scale = max(self.MIN_SCALE, min(self.MAX_SCALE, self._scale_for(size)))
+        self.fitted_for = self.viewport().size()
+        if (size, scale * self.zoom) == getattr(self, "fitted", None):
+            return  # (as it is: the page is not drawn again, its tiles' cache kept)
+        self.fitted = (size, scale * self.zoom)
         self.widget.resize(size)
         self.scene().setSceneRect(QRectF(0, 0, size.width(), size.height()))
-        self.scale_now = max(self.MIN_SCALE, min(self.MAX_SCALE, self._scale_for(size)))
+        self.scale_now = scale
         self.resetTransform()
         self.scale(self.scale_now * self.zoom, self.scale_now * self.zoom)
         self.viewport().update()  # (all of it: the gaps between tiles too, not only the tiles)
@@ -1090,7 +1096,26 @@ class FitView(QGraphicsView):
                 event.gestureType() == Qt.ZoomNativeGesture:
             self.zoom_by(1 + event.value())
             return True
+        if event.type() == QEvent.ToolTip:
+            self._tooltip(event)
+            return True
         return super().viewportEvent(event)
+
+    def _tooltip(self, event):
+        """The tooltip of the widget under the pointer, held to that widget's area on the
+        screen. (Shown by the proxy, it kept the area in the page's own coordinates: moved
+        to another tile, the first tile's tooltip stayed up.)"""
+        local = self.proxy.mapFromScene(self.mapToScene(event.pos())).toPoint()
+        w = self.widget.childAt(local)
+        while w is not None and w is not self.widget and not w.toolTip():
+            w = w.parentWidget()
+        if w is None or not w.toolTip():
+            QToolTip.hideText()
+            return
+        top = QPointF(w.mapTo(self.widget, QPoint(0, 0)))
+        area = self.mapFromScene(self.proxy.mapToScene(QRectF(top, QSizeF(w.size()))))
+        QToolTip.showText(event.globalPos(), w.toolTip(), self.viewport(),
+                          area.boundingRect())
 
     def _shade(self):
         """The page's shade under its bar (theme alt) behind the page and around it: a
@@ -1104,13 +1129,20 @@ class FitView(QGraphicsView):
 
     def showEvent(self, event):
         super().showEvent(event)
-        self._shade()  # (the theme may have changed while it was hidden)
+        shade = _colors()["alt"].name()
+        if shade != getattr(self, "shaded", None):  # (the theme changed while it was hidden)
+            self.shaded = shade
+            self._shade()
+            self.fitted = None
+            self.proxy.update()  # (its tiles drawn again in the new colors)
         if self.stale:
             self.changed()
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
-        self.changed()
+        # (shown again at the size it was fitted for: as it is, not fitted and drawn again)
+        if self.viewport().size() != getattr(self, "fitted_for", None):
+            self.changed()
 
 
 def amp_groups(amps, profile):

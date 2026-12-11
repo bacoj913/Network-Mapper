@@ -123,6 +123,8 @@ class Fader(QSlider):
 
     def __init__(self):
         super().__init__(Qt.Vertical)
+        from .glensoundview import style_fader
+        style_fader(self)  # (in the meter style's era)
 
     def paintEvent(self, event):
         with QPainter(self) as p:

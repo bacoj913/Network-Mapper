@@ -450,6 +450,23 @@ class PeakHold(unittest.TestCase):
         finally:
             G.set_meter_fall(False)
 
+    def test_faders_follow_style(self):
+        """A fader beside a meter takes the meter style's era; Solid: the app's own."""
+        from PySide6.QtWidgets import QApplication
+        from dante_mapper.gui import glensoundview as G, lacousticsview
+        QApplication.instance() or QApplication([])
+        fader = lacousticsview.Fader()
+        try:
+            G.set_meter_style("plasma")
+            self.assertIn("#ff4a12", fader.styleSheet())
+            G.set_meter_style("lcd")
+            self.assertIn("#9fae8a", fader.styleSheet())
+            G.set_meter_style("solid")
+            self.assertEqual(fader.styleSheet(), "")
+            self.assertTrue(lacousticsview.Fader().styleSheet() == "")
+        finally:
+            G.set_meter_style("solid")
+
     def test_styles_draw(self):
         """Every Meter Style draws, with and without a level, in a heat (volts) meter too."""
         from PySide6.QtGui import QPixmap

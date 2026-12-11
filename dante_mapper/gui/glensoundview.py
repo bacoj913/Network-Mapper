@@ -109,13 +109,53 @@ def _fall_step():
 
 
 def set_meter_style(style):
-    """Every meter solid or segmented (Settings → Meter Style)."""
+    """Every meter, and every fader beside one, in a style (Settings → Meter Style)."""
     if style != STYLE["meters"]:
         STYLE["meters"] = style
         from PySide6.QtWidgets import QApplication
         for widget in QApplication.allWidgets():
             if isinstance(widget, Meter):
                 widget.update()
+            elif widget.property("meter_fader"):
+                style_fader(widget)
+
+
+def _fader_handle(body, line, edge):
+    """A fader cap: `body` with a `line` across its middle, a 1 px `edge`."""
+    return ("QSlider::handle:vertical { height: 22px; margin: 0px -8px; border-radius: 2px; "
+            "border: 1px solid %s; background: qlineargradient(x1: 0, y1: 0, x2: 0, y2: 1, "
+            "stop: 0 %s, stop: 0.44 %s, stop: 0.45 %s, stop: 0.55 %s, stop: 0.56 %s, "
+            "stop: 1 %s); }" % (edge, body, body, line, line, body, body))
+
+
+def _fader_track(track, fill, edge):
+    return ("QSlider::groove:vertical { width: 6px; background: %s; border: 1px solid %s; "
+            "border-radius: 1px; } QSlider::add-page:vertical { width: 6px; background: %s; "
+            "border-radius: 1px; } " % (track, edge, fill))
+
+
+_PLASMA_FADER = _fader_track(
+    PLASMA["panel"].name(),
+    "qlineargradient(x1: 0, y1: 0, x2: 1, y2: 0, stop: 0 #6a0e00, stop: 0.3 #ff4a12, "
+    "stop: 0.5 #ffb27a, stop: 0.7 #ff4a12, stop: 1 #6a0e00)", PLASMA["border"].name()) + \
+    _fader_handle("#121212", "#ff3b1a", "#3a3a3a")
+# A fader in each meter style's era (Solid: the app's own, from its style sheet): its track,
+# its fill under the cap, and its cap.
+FADERS = {
+    "segmented": _fader_track("#151515", "#2f8f3a", "#333333") +
+    _fader_handle("#3a3a3a", "#f2f2f2", "#555555"),
+    "lcd": _fader_track(LCD["ink"].name(), LCD["panel"].name(), "#5d6852") +
+    _fader_handle("#c9c8bd", LCD["ink"].name(), "#7d7c72"),
+    "plasma_segmented": _PLASMA_FADER,
+    "plasma": _PLASMA_FADER,
+}
+
+
+def style_fader(fader):
+    """A fader beside a meter, drawn in the meter style's era (FADERS); kept so as the style
+    changes (set_meter_style)."""
+    fader.setProperty("meter_fader", True)
+    fader.setStyleSheet(FADERS.get(STYLE["meters"], ""))
 
 
 INSET = 7  # px above and below a meter's travel (room for the scale's end marks)
@@ -669,6 +709,7 @@ class GlensoundPage(QWidget):
             return None
         options = self.module.choices(self.reading, label)
         fader = QSlider(Qt.Vertical)
+        style_fader(fader)
         fader.setRange(0, len(options) - 1)
         fader.setFixedHeight(Meter().height() - 2 * INSET + 2)  # (as tall as the meter's well)
         fader.setValue(options.index(self.values[label]) if self.values[label] in options
