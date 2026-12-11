@@ -6,6 +6,7 @@ Values come from a reading (glensound.py: reading["settings"], reading["meters"]
 are refreshed while the page is open (glensound.Live); each change is emitted as
 changed(label, value), the label as in glensound.settings_for."""
 
+import math
 import time
 
 from PySide6.QtCore import QLineF, QPointF, QRectF, QSize, Qt, QTimer, Signal
@@ -27,6 +28,7 @@ CLIP = -1.0  # dBFS: a channel at or over it clips (its name red for HOLD second
 STYLE = {"meters": "solid", "unit": "dBFS"}  # (Settings → Meter Style, Meter Unit)
 # Meter Style: solid, segmented (LED segments), lcd (dark segments on a backlight),
 # plasma_segmented (fine orange segments) or plasma (a glowing bar, red blocks above HOT).
+RMS_S = 0.3  # s: an RMS input meter's average (Settings → Input Meters), as a VU meter
 FALL_DB_S = 13.0  # dB a second a level falls with Smooth Fall on (a peak meter's return)
 LCD = {"panel": QColor("#9fae8a"), "ink": QColor("#1d2418")}  # (backlight, segments)
 PLASMA = {"panel": QColor("#0b0503"), "border": QColor("#2a2a2a"),
@@ -61,6 +63,12 @@ def set_meter_fall(on):
     if not on:
         for meter in list(_FALLING):
             _land(meter)
+
+
+def set_meter_input(mode):
+    """Input meters (Meter.input) as PPM (the peak) or RMS (the average power of the last
+    RMS_S, from the peak readings): Settings → Input Meters."""
+    Meter.rms = mode == "rms"
 
 
 _FALLING = {}  # meter -> the level it falls to
@@ -253,6 +261,9 @@ class Meter(QWidget):
 
     hold = False  # Peak (Monitoring): every meter keeps its highest peak until turned off
     fall = False  # Smooth Fall (Settings): set_meter_fall
+    rms = False  # input meters as RMS (Settings → Input Meters): set_meter_input
+    input = False  # an input's meter: RMS when Meter.rms
+    power = None  # (RMS: the average power, and when it was last added to)
 
     clipped = Signal(bool)
 
@@ -278,6 +289,20 @@ class Meter(QWidget):
         self.backdrop = colors
         self.setAttribute(Qt.WA_OpaquePaintEvent, colors is not None)
 
+    def _rms(self, db, now):
+        """The average power of the last RMS_S (an exponential average of the readings, as a
+        VU meter's ballistics), in dB; None with no level."""
+        if db is None:
+            self.power = None
+            return None
+        power = 10 ** (db / 10.0)
+        if self.power is None:
+            self.power = (power, now)
+        else:
+            mix = 1 - math.exp(-max(0.0, now - self.power[1]) / RMS_S)
+            self.power = (self.power[0] + mix * (power - self.power[0]), now)
+        return 10 * math.log10(max(self.power[0], 1e-12))
+
     def set_level(self, db, heat=None, clip=None):
         """The level shown; `heat`: dB under clip that sets its color instead (a meter in
         volts: its height is the voltage, its color how close the output is to clip); `clip`:
@@ -299,7 +324,7 @@ class Meter(QWidget):
         if clipping != self.clipping:
             self.clipping = clipping
             self.clipped.emit(clipping)
-        shown = db
+        shown = db = self._rms(db, now) if Meter.rms and self.input else db
         if Meter.fall and db is not None and self.level is not None and db < self.level:
             shown = self.level  # (from here it falls to db: _fall_step)
             _fall_to(self, db)

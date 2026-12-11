@@ -450,6 +450,34 @@ class PeakHold(unittest.TestCase):
         finally:
             G.set_meter_fall(False)
 
+    def test_rms_inputs(self):
+        """Input Meters RMS: an input's meter shows the average power of the last 300 ms
+        (rising and falling slowly); peak hold keeps the peak; other meters stay PPM."""
+        from unittest import mock
+        from PySide6.QtWidgets import QApplication
+        from dante_mapper.gui import glensoundview as G
+        QApplication.instance() or QApplication([])
+        inp, out = G.Meter(), G.Meter()
+        inp.input = True
+        clock = [100.0]
+        try:
+            G.set_meter_input("rms")
+            with mock.patch.object(G.time, "monotonic", lambda: clock[0]):
+                for m in (inp, out):
+                    m.set_level(-40.0)
+                clock[0] += 0.1
+                for m in (inp, out):
+                    m.set_level(-10.0)
+            self.assertEqual(out.level, -10.0)
+            self.assertLess(inp.level, -13.0)  # (28 % of the way in power after 0.1 s)
+            self.assertGreater(inp.level, -40.0)
+            self.assertEqual(inp.peak[0], -10.0)
+            G.set_meter_input("ppm")
+            inp.set_level(-20.0)
+            self.assertEqual(inp.level, -20.0)
+        finally:
+            G.set_meter_input("ppm")
+
     def test_faders_follow_style(self):
         """A fader beside a meter takes the meter style's era; Solid: the app's own."""
         from PySide6.QtWidgets import QApplication

@@ -277,6 +277,7 @@ class MeterGroup(QWidget):
             bar.deleteLater()
         while len(self.bars) < count:
             bar = MeterBar(self.kind, len(self.bars) + 1)
+            bar.meter.input = self.kind == "In"  # (RMS with Settings → Input Meters)
             self.row.addWidget(bar)
             self.bars.append(bar)
         for n, bar in enumerate(self.bars):

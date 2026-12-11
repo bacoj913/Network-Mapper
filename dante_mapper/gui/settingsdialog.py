@@ -45,6 +45,7 @@ BETA_PAGES = {"Trunk Mode": "trunk"}  # (listed only while Beta and that checkbo
 PREFS = {
     "startup": "scan", "start_default": False, "auto_rescan": 0, "text_size": "default",
     "units": "metric", "meter_style": "solid", "meter_unit": "dBFS", "meter_fall": False,
+    "meter_input": "ppm",
     "blink": True,
     "tooltip_delay": "normal", "link_labels": False, "audio_only": False, "show_internet": False,
     "round_corners": True, "port_tags": True,
@@ -78,6 +79,7 @@ UNITS = (("metric", "Metric (°C, m)"), ("imperial", "Imperial (°F, ft)"))
 METER_STYLES = (("solid", "Solid"), ("segmented", "Segmented"), ("lcd", "LCD"),
                 ("plasma_segmented", "Plasma Segmented"), ("plasma", "Plasma"))
 METER_UNITS = (("dBFS", "dBFS"), ("dBu", "dBu"))
+METER_INPUTS = (("ppm", "PPM"), ("rms", "RMS"))
 TOOLTIP_DELAYS = (("quick", "Short (0.5 s)", 500), ("normal", "Normal (1.5 s)", 1500),
                   ("off", "Never", -1))
 NETWORKS = (("primary", "Primary"), ("secondary", "Secondary"), ("both", "Both"))
@@ -699,6 +701,11 @@ class SettingsDialog(QDialog):
                                    "instead of jumping down with each reading. Uses more "
                                    "CPU with many amplifiers")
         form.addRow("", self.meter_fall)
+        self.meter_input = _combo(METER_INPUTS, self.prefs.get("meter_input") or "ppm")
+        self.meter_input.setToolTip("Amplifier input meters. PPM: the peak level. RMS: the "
+                                    "average level of the last 300 ms, from the amplifier's "
+                                    "peak readings")
+        form.addRow("Input Meters", self.meter_input)
         self.meter_unit = _combo(METER_UNITS, self.prefs.get("meter_unit") or "dBFS")
         self.meter_unit.setToolTip("The meters' marks. dBu: 0 dBFS = +24 dBu. Amplifier outputs "
                                    "are always in dBu or volts")
@@ -1179,6 +1186,7 @@ class SettingsDialog(QDialog):
             set_combo(self.units, d["units"])
             set_combo(self.meter_style, d["meter_style"])
             self.meter_fall.setChecked(d["meter_fall"])
+            set_combo(self.meter_input, d["meter_input"])
             set_combo(self.meter_unit, d["meter_unit"])
             set_combo(self.tooltip_delay, d["tooltip_delay"])
         elif page == "Map":
@@ -1260,6 +1268,7 @@ class SettingsDialog(QDialog):
             "units": self.units.currentData(),
             "meter_style": self.meter_style.currentData(),
             "meter_fall": self.meter_fall.isChecked(),
+            "meter_input": self.meter_input.currentData(),
             "meter_unit": self.meter_unit.currentData(),
             "tooltip_delay": self.tooltip_delay.currentData(),
             "link_labels": self.link_labels.isChecked(),

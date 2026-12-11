@@ -404,6 +404,7 @@ class LAcousticsPage(QWidget):
             for i in range(inputs):
                 meter = Meter(METER_H)
                 meter.joined = (i > 0, i < inputs - 1)
+                meter.input = True  # (RMS with Settings → Input Meters)
                 meter.setFixedWidth(14)  # (each channel as far apart as its name needs)
                 self.meters["inputs"].append(meter)
                 block.addWidget(meter)
