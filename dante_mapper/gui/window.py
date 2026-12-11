@@ -5044,9 +5044,10 @@ class MainWindow(QMainWindow):
                 link["switch"], link["port"] or "port not reported", link["card"],
                 link["protocol"])) for link in d.get("uplinks") or [])),
         ]
-        if u:
+        if u and u.get("serial"):  # (not when known only from Dante: it did not answer)
             rows.append(("Powersoft", esc("%s · firmware %s · serial %s" % (
                 u.get("model", ""), u.get("firmware", "?"), u.get("serial", "?")))))
+        if u:
             if u.get("state_error"):
                 rows.append(("Powersoft API", esc(u["state_error"])))
         # An amplifier whose name follows none of the company's amp name formats: why it has

@@ -52,6 +52,12 @@ _DISCOVERY_KEY = (
 )
 
 
+def is_powersoft(maker):
+    """Whether a Dante device's maker is Powersoft: "Powersoft", or "Powersft" as some amplifier
+    models announce it."""
+    return str(maker or "").lower().startswith(("powersoft", "powersft"))
+
+
 def discovery_request(client_name="dante-mapper"):
     """The discovery broadcast: "@?", empty fields, Powersoft's public key and the client name,
     then "!"."""
@@ -80,13 +86,15 @@ def _socket(interface_ip, card, port):
     return sock
 
 
-def discover(duration=2.0, interface_ip=None, broadcast=None, card=None):
+def discover(duration=2.0, interface_ip=None, broadcast=None, card=None, targets=()):
     """{ip: {"model", "firmware", "serial", "ip", "addresses"}} for every Unica that answers:
     one entry per amplifier (by serial), under the first address it answered from; an
     amplifier that answers from more than one address lists them all in "addresses".
     `broadcast` is the subnet's broadcast address, which receives the request in addition to
     255.255.255.255. `card`: the network card to broadcast from (its name). The request is sent
-    from port 50004, as the Armonia button sends it (another port when that one is taken)."""
+    from port 50004, as the Armonia button sends it (another port when that one is taken).
+    `targets`: addresses to ask directly, in place of the broadcast (an amplifier whose reply
+    to the broadcast was lost)."""
     found = {}
     by_serial = {}
     sock = None
@@ -105,7 +113,8 @@ def discover(duration=2.0, interface_ip=None, broadcast=None, card=None):
         # deadline.
         while time.monotonic() < deadline:
             if sends < 3:
-                for target in {"255.255.255.255", broadcast or "255.255.255.255"}:
+                for target in set(targets) or {"255.255.255.255",
+                                               broadcast or "255.255.255.255"}:
                     try:
                         sock.sendto(discovery_request(), (target, DISCOVERY_PORT))
                     except OSError:

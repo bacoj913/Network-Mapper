@@ -155,6 +155,34 @@ def _read_switch(client, log, cable_test="off", write_community="private"):
     return switch
 
 
+def _unica_missed(found, devices, away, log, duration=1.5):
+    """Powersoft amplifiers in the Dante records (their maker) that did not answer the
+    discovery broadcast (a reply lost, or the amplifier busy): asked again at their own
+    addresses. One that still does not answer is kept in `found` by its Dante address, marked
+    as not answering, so that its Powersoft details show the problem and Monitoring keeps
+    trying it."""
+    answered = {a for info in found.values() for a in info.get("addresses") or [info["ip"]]}
+    missed = {}
+    for d in devices.values():
+        txt = {}
+        for service in d.get("services", {}).values():
+            txt.update(service.get("txt", {}))
+        ips = [ip for ip in d.get("ips") or [] if not away(ip)]
+        if ips and unica.is_powersoft(txt.get("mf")) and not set(ips) & answered:
+            missed[ips[0]] = ips
+    if not missed:
+        return
+    again = unica.discover(duration, targets=[ip for ips in missed.values() for ip in ips])
+    found.update(again)
+    answered |= {a for info in again.values() for a in info["addresses"]}
+    still = [ip for ip, ips in sorted(missed.items()) if not set(ips) & answered]
+    for ip in still:
+        found[ip] = {"ip": ip, "addresses": list(missed[ip]),
+                     "state_error": "Not answering Powersoft discovery"}
+    log("  Unica amplifiers asked directly: %d answered, %d not answering%s" % (
+        len(missed) - len(still), len(still), " (%s)" % ", ".join(still) if still else ""))
+
+
 def _read_standby(ip, device_logins, user, password, standard=()):
     """A Powersoft amplifier's power state, with the logins to try in order (logins.candidates:
     the standard logins when amplifiers are ticked, the factory login, then the user's); the
@@ -756,6 +784,7 @@ def scan(interface_ip=None, switches=(), duration=4.0, unica_user="powersoft",
         for f in f_unica:
             raw["unica"].update({ip: v for ip, v in f.result().items() if not away(ip)})
         log("  Unica amplifiers: %d" % len(raw["unica"]))
+        _unica_missed(raw["unica"], devices, away, log)
         if read_unica_state:
             f_state = {ip: pool.submit(_read_standby, ip, device_logins, unica_user,
                                        unica_password, powersoft_standard)
@@ -763,6 +792,7 @@ def scan(interface_ip=None, switches=(), duration=4.0, unica_user="powersoft",
             for ip, future in f_state.items():
                 try:
                     raw["unica"][ip]["standby"] = future.result()
+                    raw["unica"][ip].pop("state_error", None)  # (answering after all)
                 except Exception as err:  # HTTP, TLS and JSON errors all mean "unknown"
                     raw["unica"][ip]["state_error"] = str(err)
             # Their health (temperatures, fans, protection), with the login each accepted.
@@ -1408,7 +1438,7 @@ def build(raw):
             if set(info["addresses"]) & set(d["ips"]):
                 device["unica"] = unica_found.pop(key)
                 break
-        if device["unica"] or (device["manufacturer"] or "").lower().startswith("powersoft"):
+        if device["unica"] or unica.is_powersoft(device["manufacturer"]):
             device["kind"] = "amplifier"
         else:
             device["kind"] = "dante"

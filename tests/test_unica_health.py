@@ -604,3 +604,53 @@ class CardTest(unittest.TestCase):
         self.assertIsNone(readings[-1]["error"])
         self.assertEqual(unica.read_error(PermissionError("192.0.2.31: login refused")),
                          "login refused")
+
+
+class DiscoveryMissTest(unittest.TestCase):
+    """A Powersoft amplifier in the Dante records that missed the discovery broadcast: asked
+    at its own address; still silent, it is kept as not answering, with its warning."""
+
+    DEVICES = {
+        "amp-a": {"ips": ["192.0.2.31"], "services": {"arc": {"txt": {"mf": "Powersoft"}}}},
+        "amp-b": {"ips": ["192.0.2.41"], "services": {"arc": {"txt": {"mf": "Powersft"}}}},
+        "desk": {"ips": ["192.0.2.50"], "services": {"arc": {"txt": {"mf": "Yamaha"}}}}}
+
+    def _missed(self, reply):
+        asked = []
+
+        def discover(duration, targets=()):
+            asked.extend(targets)
+            return reply
+        found = {"192.0.2.31": {"ip": "192.0.2.31", "addresses": ["192.0.2.31"],
+                                "model": "X8", "serial": "X8000031"}}
+        lines = []
+        old, unica.discover = unica.discover, discover
+        try:
+            topology._unica_missed(found, self.DEVICES, lambda ip: False, lines.append)
+        finally:
+            unica.discover = old
+        return found, asked, lines
+
+    def test_asked_directly(self):
+        found, asked, lines = self._missed({"192.0.2.41": {
+            "ip": "192.0.2.41", "addresses": ["192.0.2.41"], "model": "X4L",
+            "firmware": "1.6.2", "serial": "X4L00041"}})
+        self.assertEqual(asked, ["192.0.2.41"])  # (only the Powersoft one that missed)
+        self.assertEqual(found["192.0.2.41"]["serial"], "X4L00041")
+        self.assertIn("1 answered, 0 not answering", lines[-1])
+
+    def test_still_silent(self):
+        found, _, lines = self._missed({})
+        self.assertEqual(found["192.0.2.41"]["state_error"], "Not answering Powersoft discovery")
+        self.assertIn("(192.0.2.41)", lines[-1])
+
+    def test_warning_on_its_device(self):
+        raw = demo.raw()
+        ip, info = next(iter(raw["unica"].items()))
+        raw["unica"][ip] = {"ip": ip, "addresses": list(info.get("addresses") or [ip]),
+                            "state_error": "timed out"}
+        model = topology.build(raw)
+        amp = next(d for d in model["devices"] if ip in d["ips"])
+        self.assertEqual(amp["kind"], "amplifier")
+        self.assertTrue(any("Powersoft API not answering (timed out)" in i["text"]
+                            for i in model["issues"] if i.get("device") == amp["id"]))
