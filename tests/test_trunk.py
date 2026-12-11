@@ -192,6 +192,24 @@ class Plans(unittest.TestCase):
         self.assertNotIn("vlan0 destroy", undo)
         self.assertFalse(any("route" in c for c in cmds))  # (never the default route)
 
+    def test_mac_vlan_mtu(self):
+        """Automatically: MTU 1496 on a VLAN whose card cannot carry a full frame plus the
+        tag (no VLAN_MTU); macOS's own on one that can; a note for a System Settings VLAN."""
+        links = trunk.parse_mac_ifconfig(MAC_IFCONFIG)
+        self.assertEqual((links["en7"]["mtu"], links["en7"]["vlan_mtu"]), (1500, False))
+        rows = [row(vlan=101, configure="dhcp"), row(vlan=20, configure="dhcp")]
+        up, _down, _placed, notes = trunk.plan(rows, IFACES, "darwin", links, "/state")
+        self.assertIn("ifconfig vlan20 mtu 1496", [s.cmd for s in up])
+        self.assertTrue(any("vlan0: MTU 1500" in n and "1496" in n for n in notes))
+        can = trunk.parse_mac_ifconfig(MAC_IFCONFIG.replace(
+            "\tether 02:00:00:00:00:01\n\tstatus",
+            "\toptions=6467<RXCSUM,TXCSUM,VLAN_MTU,TSO4>\n\tether 02:00:00:00:00:01\n"
+            "\tstatus", 1))
+        self.assertTrue(can["en7"]["vlan_mtu"])
+        up, _down, _placed, notes = trunk.plan(rows, IFACES, "darwin", can, "/state")
+        self.assertFalse(any(" mtu " in s.cmd for s in up))
+        self.assertFalse(any("MTU" in n for n in notes))
+
     def test_mac_dhcp_and_second_address(self):
         rows = [row(vlan=101, configure="dhcp"),
                 row(vlan=101, configure="manual", ip="192.0.2.250", mask="255.255.255.0")]

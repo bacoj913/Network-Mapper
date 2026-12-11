@@ -456,19 +456,22 @@ def _run(cmd, timeout=10):
 
 
 def parse_mac_ifconfig(text):
-    """{name: {"mac", "up", "vlan": (tag, parent) or None, "ips": [(ip, mask)]}} from macOS's
-    `ifconfig -a`."""
+    """{name: {"mac", "up", "vlan": (tag, parent) or None, "ips": [(ip, mask)], "mtu",
+    "vlan_mtu" (it carries a full frame plus a VLAN tag)}} from macOS's `ifconfig -a`."""
     found, cur = {}, None
     for line in text.splitlines():
-        m = re.match(r"^([A-Za-z0-9]+): flags=", line)
+        m = re.match(r"^([A-Za-z0-9]+): flags=\S*(?:.*\bmtu (\d+))?", line)
         if m:
             cur = found.setdefault(m.group(1), {"mac": None, "up": False, "vlan": None,
-                                                "ips": []})
+                                                "ips": [], "vlan_mtu": False})
+            cur["mtu"] = int(m.group(2)) if m.group(2) else None
             continue
         if cur is None:
             continue
         s = line.strip()
-        if s.startswith("ether "):
+        if s.startswith("options="):
+            cur["vlan_mtu"] = "VLAN_MTU" in s
+        elif s.startswith("ether "):
             cur["mac"] = s.split()[1]
         elif s.startswith("status:"):
             cur["up"] = s.endswith("active")
@@ -607,6 +610,17 @@ def physical_interfaces(platform=None, links=None):
 
 # --- The plan: interface names and the steps for each system ---------------------------------
 
+def mac_vlan_mtu(link):
+    """The MTU for a VLAN on a macOS card set to Automatically: 4 bytes under the card's
+    when the card cannot carry a full frame plus the VLAN tag (no VLAN_MTU, as on many USB
+    and Thunderbolt adapters), else None (macOS's own). At 1500 on such a card, large
+    packets are lost: small ones (discovery, Dante control) still pass, but a TLS handshake
+    (a Powersoft amp's API) times out."""
+    if not link or link.get("vlan_mtu", True):
+        return None
+    return (link.get("mtu") or 1500) - 4
+
+
 def vlan_interface(platform, parent, vlan, links=None):
     """(name, existing): the VLAN interface for this parent and tag. An interface already set
     up for it (in System Settings, by NetworkManager) is used and never removed."""
@@ -671,6 +685,13 @@ def plan(rows, interfaces, platform=None, links=None, state_dir=None):
         if existing:
             notes.append("VLAN %d on %s: %s is set up already, so its own setting is kept and "
                          "only manual addresses are added" % (vlan, parent, iface))
+            want = mac_vlan_mtu((links or {}).get(parent)) if platform == "darwin" else None
+            have = ((links or {}).get(iface) or {}).get("mtu")
+            if want and have and have > want:
+                notes.append("%s: MTU %d, but %s needs %d for a VLAN: set it in System "
+                             "Settings → Network → %s → Details → Hardware (large packets are "
+                             "lost, and Powersoft amps are not read)" % (
+                                 iface, have, parent, want, iface))
         elif linux:
             up.append(Step("Add VLAN %d on %s (%s)" % (vlan, parent, iface),
                            "ip link add link %s name %s type vlan id %d" % (
@@ -687,6 +708,7 @@ def plan(rows, interfaces, platform=None, links=None, state_dir=None):
             up.append(Step("Add VLAN %d on %s (%s)" % (vlan, parent, iface),
                            "ifconfig %s create && ifconfig %s vlan %d vlandev %s" % (
                                _q(iface), _q(iface), vlan, _q(parent))))
+            mtu = mtu or mac_vlan_mtu((links or {}).get(parent))
             if mtu:
                 up.append(Step("MTU %d on %s" % (mtu, iface),
                                "ifconfig %s mtu %d" % (_q(iface), mtu)))
