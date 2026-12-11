@@ -87,6 +87,9 @@ class HubItem(QGraphicsItem):
         self.pa = None
         self.setToolTip(self._tooltip(data))
         self.setAcceptHoverEvents(True)
+        # (drawn once into a picture, kept until it changes: a pan or a drag moves the
+        # picture, about 4 times faster than drawing each row again)
+        self.setCacheMode(QGraphicsItem.DeviceCoordinateCache)
 
     def hoverMoveEvent(self, event):
         """Over its title bar (which drags it): the open hand; elsewhere, the arrow."""
@@ -368,6 +371,9 @@ class RowItem(QGraphicsItem):
         if severity in ("error", "warning"):  # its light flashes, in step with the others
             Blinker.shared().tick.connect(self._blink)
         self.setAcceptHoverEvents(True)
+        # (drawn once into a picture, kept until it changes: a pan or a drag moves the
+        # picture, about 4 times faster than drawing each row again)
+        self.setCacheMode(QGraphicsItem.DeviceCoordinateCache)
         self.setCursor(Qt.PointingHandCursor)
 
     def shown_name(self):
@@ -1290,6 +1296,11 @@ class MapView(QGraphicsView):
         self._reshape.setSingleShot(True)
         self._reshape.setInterval(150)
         self._reshape.timeout.connect(self._check_shape)
+        self._drag_to = None  # (the newest pointer position while a switch is dragged)
+        self._drag_timer = QTimer(self)
+        self._drag_timer.setSingleShot(True)
+        self._drag_timer.setInterval(16)
+        self._drag_timer.timeout.connect(self._drag_frame)
 
     def wheelEvent(self, event):
         """Scroll to move around the map; with Ctrl / Cmd held, zoom around the pointer."""
@@ -1318,13 +1329,15 @@ class MapView(QGraphicsView):
         return super().viewportEvent(event)
 
     def make_room(self):
-        """Let the map move anywhere in the window, at any zoom, by adding a window's worth of
-        space on every side, so that zooming keeps the point under the pointer in place, even
+        """Let the map move almost anywhere in the window, at any zoom, by adding space on every
+        side, so that zooming keeps the point under the pointer in place, even
         while the map is smaller than the window."""
         scale = self.transform().m11() or 1
         view = self.viewport().rect()
-        margin = max(view.width(), view.height()) / scale
-        self.setSceneRect(self.map.sceneRect().adjusted(-margin, -margin, margin, margin))
+        # (three quarters of the window: a quarter of it always on the map, so a fast pan
+        # cannot move the map out of the window)
+        across, down = 0.75 * view.width() / scale, 0.75 * view.height() / scale
+        self.setSceneRect(self.map.sceneRect().adjusted(-across, -down, across, down))
 
     def can_pan(self):
         """True when the map is larger than the window, so it can be panned."""
@@ -1394,6 +1407,8 @@ class MapView(QGraphicsView):
         if self.auto_fit:
             self.fit()
             self._reshape.start()  # once resizing stops, check whether the map needs a new layout
+        else:
+            self.make_room()  # (the room to pan for the new window size)
 
     def set_overlay(self, widget):
         """Keep `widget` (the find box) at the top right, under the zoom buttons."""
@@ -1508,10 +1523,11 @@ class MapView(QGraphicsView):
         if moving is not None and self._press is not None and \
                 (event.position() - self._press).manhattanLength() > 6:
             self.viewport().setCursor(Qt.ClosedHandCursor)
-            delta = self.mapToScene(event.position().toPoint()) - moving[2]
-            # The group moves as one, its lines and link labels following.
-            dx, dy = self.map.snap(moving[0].hub.id, delta.x(), delta.y())
-            self.map.drag_preview(moving[0].hub.id, *moving[1], dx, dy)
+            # (drawn at most once a frame, at the newest position: the pointer sends moves
+            # faster than the map can be drawn, and the switch fell behind it)
+            self._drag_to = event.position()
+            if not self._drag_timer.isActive():
+                self._drag_timer.start()
             return
         drag = getattr(self, "_dragging", None)
         if drag is not None and self._press is not None and \
@@ -1521,6 +1537,16 @@ class MapView(QGraphicsView):
             self.map.highlight(device_id=_device_id(drag),
                                hub_id=target.hub.id if target is not None else None)
         super().mouseMoveEvent(event)
+
+    def _drag_frame(self):
+        """Draw the dragged switch's group at the newest pointer position."""
+        moving = getattr(self, "_moving", None)
+        if moving is None or getattr(self, "_drag_to", None) is None:
+            return
+        delta = self.mapToScene(self._drag_to.toPoint()) - moving[2]
+        # The group moves as one, its lines and link labels following.
+        dx, dy = self.map.snap(moving[0].hub.id, delta.x(), delta.y())
+        self.map.drag_preview(moving[0].hub.id, *moving[1], dx, dy)
 
     def _hub_at(self, pos):
         """The node under `pos` (in the window), or None."""
@@ -1554,6 +1580,8 @@ class MapView(QGraphicsView):
         (a device, a node's title bar, or nothing)."""
         drag = getattr(self, "_dragging", None)
         moving = getattr(self, "_moving", None)
+        self._drag_timer.stop()
+        self._drag_to = None
         self._dragging = self._moving = None
         self.setDragMode(QGraphicsView.ScrollHandDrag)
         if moving is not None and self._press is not None and \

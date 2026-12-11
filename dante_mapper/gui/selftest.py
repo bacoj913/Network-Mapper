@@ -332,8 +332,9 @@ def _try_drag_switch(app, win, report):
     still = up.path().boundingRect() if up is not None else None
     send(QMouseEvent.MouseButtonPress, start, Qt.LeftButton, Qt.LeftButton)
     send(QMouseEvent.MouseMove, start + QPoint(60, 45), Qt.NoButton, Qt.LeftButton)
-    # Mid-drag, before the drop: the link up to it already follows (not left behind).
-    if up is None or up.path().boundingRect() == still:
+    # Mid-drag, before the drop: the link up to it already follows (not left behind), by the
+    # next frame (a drag is drawn once a frame).
+    if up is None or not _wait(app, lambda: up.path().boundingRect() != still, 1.0):
         problems.append("Dragging %s: its link does not follow during the drag"
                         % hub.data["name"])
     send(QMouseEvent.MouseMove, end, Qt.NoButton, Qt.LeftButton)
