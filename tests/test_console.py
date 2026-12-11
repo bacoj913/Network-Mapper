@@ -106,3 +106,17 @@ class CrtGlassTest(unittest.TestCase):
         self.assertIsNotNone(getattr(table, "_glass", None))
         self.assertIsNone(getattr(table.horizontalHeader(), "_glass", None))
         self.assertIsNone(getattr(table.verticalHeader(), "_glass", None))
+
+    def test_details_glass_over_its_text_only(self):
+        """Details: the glass covers its text, not its title and keys."""
+        from PySide6.QtCore import QEvent
+        from PySide6.QtWidgets import QTextBrowser, QWidget
+
+        class DetailsPanel(QWidget):
+            def __init__(self):
+                super().__init__()
+                self.body = QTextBrowser(self)
+        panel = DetailsPanel()
+        console._Screens().eventFilter(panel, QEvent(QEvent.Show))
+        self.assertIs(panel._glass.parent(), panel.body)
+        self.assertIs(panel._glass.over, panel.body.viewport())

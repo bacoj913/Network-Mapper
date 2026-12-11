@@ -365,7 +365,7 @@ class Glass(QWidget):
 
 class _Screens(QObject):
     """Puts the glass on each screen as it is first shown: the map, the lists and tables,
-    the sidebar and Details (not the lists of a drop-down menu)."""
+    the sidebar and the text of Details (not the lists of a drop-down menu)."""
 
     def eventFilter(self, obj, event):
         if event.type() == QEvent.Show and isinstance(obj, QWidget) and \
@@ -377,8 +377,8 @@ class _Screens(QObject):
                         obj.objectName() == "qt_scrollarea_viewport":  # (headers: no glass)
                     return False
                 obj._glass = Glass(obj, obj.viewport())
-            elif name == "DetailsPanel":
-                obj._glass = Glass(obj, obj)
+            elif name == "DetailsPanel":  # (its text only: not the title and keys above it)
+                obj._glass = Glass(obj.body, obj.body.viewport())
         return False
 
 
