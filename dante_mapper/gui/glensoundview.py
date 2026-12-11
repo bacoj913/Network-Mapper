@@ -57,8 +57,8 @@ def mark_text(db):
 
 
 def set_meter_fall(on):
-    """Smooth Fall (Settings): a level that drops falls at FALL_DB_S, drawn each frame,
-    instead of jumping down with the next reading."""
+    """Smooth Fall: a level that drops falls at FALL_DB_S, drawn each frame, instead of
+    jumping down with the next reading. (No setting now: off; kept for later.)"""
     Meter.fall = bool(on)
     if not on:
         for meter in list(_FALLING):
@@ -291,7 +291,7 @@ class Meter(QWidget):
     seconds after it last did, it no longer has."""
 
     hold = False  # Peak (Monitoring): every meter keeps its highest peak until turned off
-    fall = False  # Smooth Fall (Settings): set_meter_fall
+    fall = False  # Smooth Fall: set_meter_fall (no setting now: off)
     rms = False  # input meters as RMS (Settings → Input Meters): set_meter_input
     input = False  # an input's meter: RMS when Meter.rms
     power = None  # (RMS: the average power, and when it was last moved)

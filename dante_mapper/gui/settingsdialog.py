@@ -695,12 +695,6 @@ class SettingsDialog(QDialog):
         self.meter_style.setToolTip("Segmented: LED segments. LCD: dark segments on a "
                                     "backlight. Plasma: a glowing orange bar")
         form.addRow("Meter Style", self.meter_style)
-        self.meter_fall = QCheckBox("Smooth fall")
-        self.meter_fall.setChecked(bool(self.prefs.get("meter_fall")))
-        self.meter_fall.setToolTip("A falling level drops at 13 dB a second, as a peak meter, "
-                                   "instead of jumping down with each reading. Uses more "
-                                   "CPU with many amplifiers")
-        form.addRow("", self.meter_fall)
         self.meter_input = _combo(METER_INPUTS, self.prefs.get("meter_input") or "ppm")
         self.meter_input.setToolTip("Amplifier input meters. PPM: the peak level. RMS: the "
                                     "average level of the last 300 ms, from the amplifier's "
@@ -1185,7 +1179,6 @@ class SettingsDialog(QDialog):
             set_combo(self.text_size, d["text_size"])
             set_combo(self.units, d["units"])
             set_combo(self.meter_style, d["meter_style"])
-            self.meter_fall.setChecked(d["meter_fall"])
             set_combo(self.meter_input, d["meter_input"])
             set_combo(self.meter_unit, d["meter_unit"])
             set_combo(self.tooltip_delay, d["tooltip_delay"])
@@ -1267,7 +1260,7 @@ class SettingsDialog(QDialog):
             "text_size": self.text_size.currentData(), "blink": self.blink.isChecked(),
             "units": self.units.currentData(),
             "meter_style": self.meter_style.currentData(),
-            "meter_fall": self.meter_fall.isChecked(),
+            "meter_fall": False,  # (Smooth Fall: no longer offered)
             "meter_input": self.meter_input.currentData(),
             "meter_unit": self.meter_unit.currentData(),
             "tooltip_delay": self.tooltip_delay.currentData(),

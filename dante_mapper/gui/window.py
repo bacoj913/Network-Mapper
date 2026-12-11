@@ -5337,7 +5337,7 @@ class MainWindow(QMainWindow):
         from .glensoundview import (set_meter_fall, set_meter_input, set_meter_style,
                                     set_meter_unit)
         set_meter_style(p["meter_style"])
-        set_meter_fall(p["meter_fall"])
+        set_meter_fall(False)  # (Smooth Fall: no longer offered, off if saved on before)
         set_meter_input(p["meter_input"])
         set_meter_unit(p["meter_unit"])
         from .. import unica
