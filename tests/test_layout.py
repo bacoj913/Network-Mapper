@@ -1526,6 +1526,21 @@ class PaSystemLayoutTest(unittest.TestCase):
         ordered = [h.data["name"] for h in L._pa_sorted([sl_rack, access, feed])]
         self.assertEqual(ordered, ["SW-3", "SW-1", "SW-4"])
 
+    def test_access_point_next_to_its_uplink(self):
+        """An access point under an SL switch is on the SL side nearest the center (first);
+        under an SR switch, on the SR side nearest the center (last)."""
+        from types import SimpleNamespace
+        from dante_mapper import layout as L
+
+        def hub(name, place=None, parent=None):
+            return SimpleNamespace(data={"name": name}, place=place, children=[], left=[],
+                                   right=[], parent=parent)
+        for side, expected in (("SL", ["AP", "SW-A", "SW-B"]), ("SR", ["SW-B", "SW-A", "AP"])):
+            feed = hub("FEED", {"side": side, "zone": None})
+            racks = [hub("SW-A", {"side": side, "zone": "A"}, feed),
+                     hub("SW-B", {"side": side, "zone": "B"}, feed), hub("AP", None, feed)]
+            self.assertEqual([h.data["name"] for h in L._pa_sorted(racks)], expected, side)
+
     def test_end_stage(self):
         """FOH-DRIVE at the top; SR-AMP left of SL-AMP, level with it, fed from SL-AMP as every
         switch is fed; the delay rack below; nothing overlapping."""
