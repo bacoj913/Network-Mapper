@@ -2202,8 +2202,9 @@ def build(raw):
 
     # Two switches on one port: a port is cabled to one switch, so one of the links is wrong
     # (a stale entry in a MAC table: a switch learned on a port it is no longer on). Kept: an
-    # LLDP link, else the one whose far switch sees, on its port back, what this switch has
-    # on its other ports (its devices are behind that port), else one not guessed.
+    # LLDP link, else the nearest (it sees the others beyond it, on another port than its port
+    # back), else the one whose far switch sees, on its port back, what this switch has on its
+    # other ports (its devices are behind that port), else one not guessed.
 
     def support(sw, port, other):
         """How many of the MACs `sw` learned on its other ports `other` learned on its port
@@ -2226,9 +2227,18 @@ def build(raw):
         if len(found) < 2:
             continue
         sw = by_switch_id[switch_id]
+        rivals = [by_switch_id[far] for _, far in found]
+
+        def between(other, sw=sw, rivals=rivals):
+            """How many of the other switches on the port `other` sees on a port other than
+            its port back to `sw` (they are beyond it: it is the one cabled to `sw`)."""
+            fdb = other["_raw"]["fdb"]
+            back = fdb.get(sw["mac"]) if sw["mac"] else None
+            return sum(1 for r in rivals if r is not other and r["mac"] and
+                       fdb.get(r["mac"]) is not None and fdb.get(r["mac"]) != back)
         ranked = sorted(found, key=lambda kf: (
-            links[kf[0]]["source"] != "lldp", -support(sw, port, by_switch_id[kf[1]]),
-            kf[0] in guessed))
+            links[kf[0]]["source"] != "lldp", -between(by_switch_id[kf[1]]),
+            -support(sw, port, by_switch_id[kf[1]]), kf[0] in guessed))
         for key, far in ranked[1:]:
             if links[key]["source"] == "lldp":
                 continue
@@ -2236,6 +2246,33 @@ def build(raw):
             for end, other in ((link["a"], link["b"]), (link["b"], link["a"])):
                 if uplinks[end["switch"]].get(end["if"]) == other["switch"]:
                     del uplinks[end["switch"]][end["if"]]
+
+    # A link with one end's port unknown (that switch has not learned the other's MAC): the
+    # port on which it learned most of what the other switch has behind its own end, when no
+    # other link uses it (an uplink, so its MACs are not taken for devices on it).
+    taken = {(end["switch"], end["if"]) for link in links.values()
+             for end in (link["a"], link["b"]) if end["if"] is not None}
+    for link in links.values():
+        for end, far in ((link["a"], link["b"]), (link["b"], link["a"])):
+            if end["if"] is not None or far["if"] is None:
+                continue
+            sw, other = by_switch_id[end["switch"]], by_switch_id[far["switch"]]
+            votes = {}
+            for mac, port in other["_raw"]["fdb"].items():
+                mine = sw["_raw"]["fdb"].get(mac)
+                if port != far["if"] and mine is not None:
+                    votes[mine] = votes.get(mine, 0) + 1
+            if not votes:
+                continue
+            port = max(votes, key=votes.get)
+            if (sw["id"], port) in taken:
+                continue
+            taken.add((sw["id"], port))
+            info = sw["ports"].get(str(port), {})
+            end["if"], end["port"] = port, info.get("name")
+            if info.get("speed"):
+                link["speed"] = min(x for x in (link["speed"], info["speed"]) if x)
+            uplinks[sw["id"]][port] = other["id"]
 
     # Switches read without a MAC address table (a GigaCore): what a neighbor learns on its
     # port facing one is behind it (or beyond it, where the next switch's table places it).

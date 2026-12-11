@@ -1197,6 +1197,26 @@ class TopologyTest(unittest.TestCase):
                          [("SW-FOH", "SW-STAGE"), ("SW-FOH-B", "SW-STAGE-B"),
                           ("SW-MON", "SW-STAGE")])
 
+    def test_unknown_end_found_from_the_mac_tables(self):
+        """SW-FOH has not learned SW-STAGE's MAC, and its table has SW-MON on its uplink (a
+        stale entry): its end of the link to SW-STAGE is the port on which it sees what
+        SW-STAGE has behind it, and the devices there are not put on SW-FOH."""
+        raw = demo.raw()
+        for s in raw["switches"]:
+            s["lldp"] = []
+        sw = {s["name"]: s for s in raw["switches"]}
+        del sw["SW-FOH"]["fdb"][sw["SW-STAGE"]["mac"]]
+        model = topology.build(raw)
+        names = {x["id"]: x["name"] for x in model["switches"]}
+        pair = {"SW-FOH", "SW-STAGE"}
+        link = next(x for x in model["links"]
+                    if {names[x["a"]["switch"]], names[x["b"]["switch"]]} == pair)
+        foh_end = link["a"] if names[link["a"]["switch"]] == "SW-FOH" else link["b"]
+        self.assertEqual(foh_end["if"], 9)
+        on_foh_9 = [d["name"] for d in model["devices"] for a in d["attachments"]
+                    if names.get(a["switch"]) == "SW-FOH" and a["if"] == 9]
+        self.assertEqual(on_foh_9, [])
+
     def test_same_dante_device_at_two_addresses(self):
         """A Dante device found twice, by its name at one address and by an address alone at
         another (the same MAC), is one device with both addresses."""
