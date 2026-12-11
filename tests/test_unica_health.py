@@ -102,7 +102,7 @@ class MetersTest(unittest.TestCase):
         clip from its headroom, its limiter and clip, the DSP load."""
         meters = unica.parse_meters({
             "source_selection": [{"selected_backup": 1, "meter_peak_0": 0.0,
-                                  "meter_peak_1": 0.7746 * 10 ** ((-12 + 24) / 20.0),
+                                  "meter_peak_1": unica.DBU_PEAK_V * 10 ** ((-12 + 24) / 20.0),
                                   "signal_clipping_active": False}],
             "output_process": [{"meter_headroom": 10.0, "signal_clipping": False,
                                 "user_gain_reduction_total": 0.5, "signal_presence": True},
@@ -114,6 +114,15 @@ class MetersTest(unittest.TestCase):
         self.assertEqual((meters["output"][0]["limit"], meters["output"][0]["reduction"]),
                          (True, -6.0))
         self.assertEqual(meters["dsp_load"], 40)
+
+    def test_line_level_sine(self):
+        """A +4 dBu sine (1.228 V RMS, 1.736 V peak, as the amp reports it) reads -20 dBFS with
+        0 dBFS = +24 dBu (SMPTE); a full-scale sine reads 0 dBFS."""
+        for dbu, dbfs in ((4.0, -20.0), (24.0, 0.0)):
+            peak = 0.7746 * 10 ** (dbu / 20.0) * 2 ** 0.5
+            meters = unica.parse_meters({"source_selection": [
+                {"selected_backup": 0, "meter_peak_0": peak}]})
+            self.assertAlmostEqual(meters["inputs"][0], dbfs, places=2)
 
 
 class ControlsTest(unittest.TestCase):
@@ -384,7 +393,7 @@ class VoltsScaleTest(unittest.TestCase):
         page._unit(0)  # back to dB: outputs in dBu, from the same voltage
         self.assertEqual([t for _, t in scale.marks], ["+40", "+30", "+20", "+10", "0", "-12"])
         self.assertAlmostEqual(dict((t, db) for db, t in scale.marks)["+10"],
-                               P.volts_db(0.7746 * 10 ** 0.5))
+                               P.volts_db(unica.DBU_PEAK_V * 10 ** 0.5))
         self.assertAlmostEqual(meter.level, P.volts_db(90.0))
         page.deleteLater()
         P.PowersoftPage.unit_volts = False

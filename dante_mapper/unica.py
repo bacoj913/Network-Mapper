@@ -228,7 +228,10 @@ def parse_slows(slows):
                         for o in ext.get("output_channels") or [] if isinstance(o, dict)]}
 
 
-INPUT_FULL_DBU = 24.0  # dBu at the top of an input meter (0 dBFS on a Dante input)
+INPUT_FULL_DBU = 24.0  # dBu at the top of an input meter (0 dBFS on a Dante input; SMPTE)
+# The peak voltage of a 0 dBu sine: 0 dBu is 0.7746 V RMS, and the amp reports peak voltages
+# (a peak compared with 0.7746 V reads 3 dB high).
+DBU_PEAK_V = 0.7746 * 2 ** 0.5
 
 
 def _db(ratio):
@@ -254,7 +257,7 @@ def parse_meters(meters):
                         else None)
         peak = ch.get("meter_peak_%d" % slot)
         volts.append(float(peak) if isinstance(peak, (int, float)) else None)
-        dbu = _db((peak or 0) / 0.7746)
+        dbu = _db((peak or 0) / DBU_PEAK_V)
         inputs.append(None if dbu is None else dbu - INPUT_FULL_DBU)
         clips.append(bool(ch.get("signal_clipping_active")))
         on = ch.get("signal_presence_active")
@@ -453,7 +456,7 @@ def routed_inputs(reading):
     return {k for s in lists for k in s}
 
 
-SIGNAL_V = 0.7746 * 10 ** (-60 / 20.0)  # (a slot over -60 dBu has signal)
+SIGNAL_V = DBU_PEAK_V * 10 ** (-60 / 20.0)  # (a slot over -60 dBu has signal)
 
 
 def hear(heard, meters):

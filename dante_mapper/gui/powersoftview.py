@@ -449,13 +449,14 @@ class PowersoftPage(LAcousticsPage):
         """The scales, meters and readouts in the unit chosen: dB, or volts (an input's from
         its dB under full scale). The outputs always from their voltage: in dB, marks in dBu
         (dBFS has no meaning on an amplifier's output); in volts, marks in V and a readout."""
-        full = 0.7746 * 10 ** (unica.INPUT_FULL_DBU / 20)
+        full = unica.DBU_PEAK_V * 10 ** (unica.INPUT_FULL_DBU / 20)  # (peak volts)
         if self.scales["inputs"] is not None:
             self.scales["inputs"].set_text(
                 (lambda db: volts_text(full * 10 ** (db / 20.0))) if self.volts else None)
             self.scales["inputs"].unit_tip = "Levels in volts" if self.volts else ""
         marks = [(volts_db(v), "%g" % v) for v in VOLT_MARKS] if self.volts else \
-            [(volts_db(0.7746 * 10 ** (d / 20.0)), "%+d" % d if d else "0") for d in DBU_MARKS]
+            [(volts_db(unica.DBU_PEAK_V * 10 ** (d / 20.0)), "%+d" % d if d else "0")
+             for d in DBU_MARKS]  # (dBu of a sine, against the output's peak voltage)
         levels = (self.reading.get("meters") or {}).get("outputs") or []
         for n, (scale, meter, readout) in enumerate(zip(
                 self.scales["outputs"], self.meters["outputs"], self.readouts)):
