@@ -1411,7 +1411,13 @@ def main(argv=None):
         with open(args.json, "w") as f:
             json.dump(state.model, f, indent=1)
         out("Wrote %s" % args.json)
-        return 0
+        # Done: the monitoring threads (started with the map) are stopped and the process
+        # ends here, so that none of them writes to the console while Python shuts down (a
+        # fatal error: "could not acquire lock for <stdout> at interpreter shutdown").
+        state.monitor.stop()
+        sys.stdout.flush()
+        sys.stderr.flush()
+        os._exit(0)
     if args.helper:
         return run_helper(state, args)
     try:
