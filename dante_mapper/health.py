@@ -1,7 +1,8 @@
 """Map Overlays → Health: each device's and switch's state in a few words, and its color.
 
 A device or switch with a problem: its worst problem ("error" or "warning"), in short. One
-whose health is read and fine: "ok", with its main reading (temperature, battery). Anything
+whose health or status is read and fine (an amplifier, a Dante, AVB, intercom, Yamaha or
+DirectOut device): "ok", with its main reading (temperature, battery) or "OK". Anything
 else (nothing read about its health): None, drawn plain."""
 
 from . import units
@@ -42,15 +43,32 @@ def device(d, issues):
     la = d.get("lacoustics") or {}
     if la.get("temperature") is not None:
         temps.append(la["temperature"])
+    comms = d.get("comms") or {}
+    if comms.get("error"):
+        comms = {}
+    if isinstance(comms.get("temperature"), (int, float)):  # (a Glensound unit)
+        temps.append(comms["temperature"])
+    temps += [h["value"] for h in comms.get("health") or []  # (an intercom station's sensors)
+              if isinstance(h, dict) and h.get("kind") == "temperature"
+              and isinstance(h.get("value"), (int, float))]
     if temps:
         return "ok", units.temp(max(temps))
     channels = (d.get("wireless") or {}).get("channels") or []
     batteries = [c.get("battery_percent") for c in channels if c.get("battery_percent")]
     if batteries:
         return "ok", "Battery %d %%" % min(batteries)
-    if health or la or channels:
+    if health or la or channels or comms or _read(d):
         return "ok", "OK"
     return None, ""
+
+
+def _read(d):
+    """Whether the device answered a status read: Dante (control or its status reports),
+    AVB / Milan, Yamaha RCP or DirectOut."""
+    if (d.get("rcp") or {}).get("error") not in (None, "", "none", "None"):
+        return False
+    return bool(d.get("dante") or d.get("clock_sync") is not None or d.get("link_speed") or
+                d.get("avb") or d.get("rcp") or d.get("directout"))
 
 
 def switch(sw, issues):

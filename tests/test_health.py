@@ -23,6 +23,26 @@ class HealthTest(unittest.TestCase):
         self.assertEqual(health.device(d, []), (None, ""))
         self.assertEqual(health.device(dict(d, missing=True), []), ("error", "Offline"))
 
+    def test_other_devices(self):
+        """Devices other than amplifiers: a temperature when read, else "OK" once their
+        status is read; nothing read: plain."""
+        d = {"name": "DEV-1"}
+        self.assertEqual(health.device(dict(d, dante={"rx_channels": []}), []), ("ok", "OK"))
+        self.assertEqual(health.device(dict(d, clock_sync=True), []), ("ok", "OK"))
+        self.assertEqual(health.device(dict(d, avb={"entity_id": "0x1"}), []), ("ok", "OK"))
+        self.assertEqual(health.device(dict(d, rcp={"model": "RIO"}), []), ("ok", "OK"))
+        self.assertEqual(health.device(dict(d, directout={"model": "PRODIGY"}), []),
+                         ("ok", "OK"))
+        self.assertEqual(health.device(dict(d, comms={"system": "glensound",
+                                                      "temperature": 52.5}), []),
+                         ("ok", "52.5 °C"))
+        self.assertEqual(health.device(dict(d, comms={"system": "ccm", "health": [
+            {"kind": "temperature", "value": 39.0}, {"kind": "fan", "value": 2000}]}), []),
+            ("ok", "39 °C"))
+        self.assertEqual(health.device(dict(d, comms={"system": "ccm", "error": "no answer"}),
+                                       []), (None, ""))
+        self.assertEqual(health.device(dict(d, rcp={"error": "timed out"}), []), (None, ""))
+
     def test_switch(self):
         """A switch: its problem, else its hottest sensor."""
         sw = {"name": "SW-1", "health": {"sensors": [
