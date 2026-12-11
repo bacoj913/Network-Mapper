@@ -390,7 +390,22 @@ class AmpPowerTest(unittest.TestCase):
         self.assertTrue(state.raw["unica"]["192.168.10.31"]["standby"])
         self.assertEqual(state.published, "Updated: AMP-MAIN-L")
         self.assertEqual(state.monitor.tracker.events[-1]["text"], "In standby")
+        # AMP-MAIN-R never answers: reported on the second read in a row.
+        self.assertEqual(state.read_amps(read), ["AMP-MAIN-R"])
+        info = state.raw["unica"]["192.168.10.32"]
+        self.assertIn("no answer", info["state_error"])
+        event = state.monitor.tracker.events[-1]
+        self.assertEqual(event["severity"], "warning")
+        self.assertTrue(event["text"].startswith("Powersoft API not answering"))
+        state.model = topology.build(state.raw)
+        self.assertTrue(any("AMP-MAIN-R: Powersoft API not answering" in i["text"]
+                            for i in state.model["issues"]))
         self.assertEqual(state.read_amps(read), [])  # (no change: nothing published)
+        now["192.168.10.32"] = True  # (answering again)
+        self.assertEqual(state.read_amps(read), ["AMP-MAIN-R"])
+        self.assertNotIn("state_error", info)
+        self.assertIn("Powersoft API answering again",
+                      [e["text"] for e in state.monitor.tracker.events[-2:]])
 
     def test_source_swap_logged(self):
         """An input that goes to a backup source (Dante lost, on Analog) is logged, and again

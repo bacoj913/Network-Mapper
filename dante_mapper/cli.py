@@ -685,8 +685,20 @@ class State:
                 self.args.unica_user, self.args.unica_password)
             try:
                 standby = read(ip, user, password)
-            except Exception:  # offline or busy: the presence check reports it
+            except Exception as err:  # (busy, or its API stopped answering)
+                if self._api_missed(ip, info, unica.read_error(err)):
+                    changed.append(names.get(ip, ip))
+                    with self.monitor.lock:
+                        self.monitor.tracker._add(
+                            "warning", names.get(ip, ip), "Powersoft API not answering (%s)"
+                            % info["state_error"], device=ids.get(ip))
                 continue
+            if self._api_missed(ip, info, None):  # (answering again)
+                changed.append(names.get(ip, ip))
+                with self.monitor.lock:
+                    self.monitor.tracker._add("info", names.get(ip, ip),
+                                              "Powersoft API answering again",
+                                              device=ids.get(ip))
             if standby != info.get("standby"):
                 info["standby"] = standby
                 name = names.get(ip, ip)
@@ -734,9 +746,29 @@ class State:
                                                       device=ids.get(ip))
         changed += self.read_lacoustics_amps(names, ids, read_lacoustics)
         changed += self.read_receivers(names, ids)
+        changed = list(dict.fromkeys(changed))  # (each once)
         if changed and not self.scanning:
             self._publish("Updated: %s" % ", ".join(changed))
         return changed
+
+    API_MISSES = 2  # (reads in a row an amplifier's API does not answer: then reported)
+
+    def _api_missed(self, ip, info, error):
+        """An amplifier's API read: `error` (why it failed) or None (it answered). True when
+        that changes what is reported: not answering API_MISSES times in a row (its
+        "state_error", a warning in Errors), or answering again after that."""
+        misses = self.__dict__.setdefault("api_misses", {})
+        if error is None:
+            misses.pop(ip, None)
+            if info.get("state_error") and "409" not in info["state_error"]:
+                del info["state_error"]
+                return True
+            return False
+        misses[ip] = misses.get(ip, 0) + 1
+        if misses[ip] >= self.API_MISSES and not info.get("state_error"):
+            info["state_error"] = error
+            return True
+        return False
 
     def read_lacoustics_amps(self, names, ids, read=None):
         """Each L-Acoustics amplifier's reading again, every HEALTH_EVERY reads (about 30 s):

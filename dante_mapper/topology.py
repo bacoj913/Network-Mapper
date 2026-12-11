@@ -2592,6 +2592,10 @@ def build(raw):
         for severity, text in unica.problems(d["name"], info.get("health")) + \
                 unica.source_problems(d["name"], info.get("sources")):
             _issue(issues, severity, text, device=d["id"])
+        if info.get("state_error") and not info.get("dmd"):  # (not read: Monitoring and
+            # Config show nothing from it)
+            _issue(issues, "warning", "%s: Powersoft API not answering (%s)"
+                   % (d["name"], info["state_error"]), device=d["id"])
     # Intercom systems: their readings on their devices, and their problems (comms.py).
     comms.attach(model, raw, lambda severity, text, **refs: _issue(issues, severity, text,
                                                                    **refs))
