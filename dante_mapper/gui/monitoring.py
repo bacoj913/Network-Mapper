@@ -39,7 +39,8 @@ from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QFrame, QGraphicsIt
 from .. import colorcode, comms, lacoustics, layout as L, unica, units, wireless, yamaharcp
 from . import channelnames, switches, tablefit, theme
 from .glensoundview import LIGHT_H, Meter
-from .widgets import EmptyState, NewDevices, PageBar, Segmented, empty_model
+from .widgets import (EmptyState, NewDevices, PageBar, Segmented, accept_pinch, empty_model,
+                      pinch)
 from .wirelessview import RF_FLOOR, RF_TOP, RfMeter
 
 TABS = ("Amplifiers", "Wireless", "Intercom", "Dante", "Switches")
@@ -976,6 +977,7 @@ class FitView(QGraphicsView):
         self.zoom = 1.0  # the user's zoom on top of the fitted scale (1: fitted)
         self.covered = 0  # the width the Details panel takes from it: fitted without it
         self.setTransformationAnchor(QGraphicsView.AnchorUnderMouse)
+        accept_pinch(self)
         self.timer = QTimer(self)
         self.timer.setSingleShot(True)
         self.timer.timeout.connect(self._fit_shown)
@@ -1072,14 +1074,24 @@ class FitView(QGraphicsView):
             self.background.emit()
         super().mousePressEvent(event)
 
-    def zoom_by(self, factor):
-        """Zoom in (factor > 1) or out, around the pointer, within ZOOM_MIN to ZOOM_MAX."""
+    def zoom_by(self, factor, at=None):
+        """Zoom in (factor > 1) or out, around the pointer (or the point `at` in the
+        viewport: a touch screen pinch's center), within ZOOM_MIN to ZOOM_MAX."""
         zoom = max(self.ZOOM_MIN, min(self.ZOOM_MAX, self.zoom * factor))
         if abs(zoom - self.zoom) < 1e-4:
             return
         step = zoom / self.zoom
         self.zoom = zoom
+        if at is None:
+            self.scale(step, step)
+            return
+        point = self.mapToScene(at)  # (kept under the fingers)
+        self.setTransformationAnchor(QGraphicsView.NoAnchor)
         self.scale(step, step)
+        self.setTransformationAnchor(QGraphicsView.AnchorUnderMouse)
+        moved = self.mapFromScene(point) - at
+        self.horizontalScrollBar().setValue(self.horizontalScrollBar().value() + moved.x())
+        self.verticalScrollBar().setValue(self.verticalScrollBar().value() + moved.y())
 
     def wheelEvent(self, event):
         """Scroll to move; with Ctrl / Cmd held (or a Windows trackpad pinch), zoom."""
@@ -1099,6 +1111,10 @@ class FitView(QGraphicsView):
         if event.type() == QEvent.NativeGesture and \
                 event.gestureType() == Qt.ZoomNativeGesture:
             self.zoom_by(1 + event.value())
+            return True
+        touch = pinch(self, event)  # (a pinch on a touch screen)
+        if touch is not None:
+            self.zoom_by(touch[0], touch[1])
             return True
         if event.type() == QEvent.ToolTip:
             self._tooltip(event)

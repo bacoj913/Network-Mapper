@@ -369,6 +369,36 @@ class FitTest(unittest.TestCase):
         self.assertEqual(page.size(), size)
 
 
+class PinchTest(unittest.TestCase):
+    def test_touch_screen_pinch_zooms(self):
+        """A two-finger pinch on a touch screen (Windows) zooms the page."""
+        from PySide6.QtCore import QPointF
+        from PySide6.QtWidgets import QGestureEvent, QLabel, QPinchGesture, QVBoxLayout, QWidget
+        page = QWidget()
+        label = QLabel("AMP-MAIN-L")
+        label.setFixedSize(300, 200)
+        QVBoxLayout(page).addWidget(label)
+        view = monitoring.FitView(page)
+        view.resize(400, 300)
+        view.fit()
+        gesture = QPinchGesture()
+        gesture.setScaleFactor(1.5)
+        gesture.setChangeFlags(QPinchGesture.ScaleFactorChanged)
+        gesture.setCenterPoint(QPointF(view.viewport().mapToGlobal(
+            view.viewport().rect().center())))
+        event = QGestureEvent([gesture])
+        self.assertTrue(view.viewportEvent(event))
+        self.assertAlmostEqual(view.zoom, 1.5)
+        # The map: the same.
+        from dante_mapper.gui import mapview
+        view = mapview.MapView()
+        view.resize(400, 300)
+        before = view.transform().m11()
+        event = QGestureEvent([gesture])
+        self.assertTrue(view.viewportEvent(event))
+        self.assertAlmostEqual(view.transform().m11(), before * 1.5)
+
+
 class TooltipTest(unittest.TestCase):
     def test_tooltip_of_widget_under_pointer(self):
         """A scaled page's tooltip is the one of the widget under the pointer, held to that

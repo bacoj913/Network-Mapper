@@ -6,7 +6,28 @@ import time
 from PySide6.QtCore import QEvent, QObject, QRect, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QPainter
 from PySide6.QtWidgets import (QApplication, QButtonGroup, QHBoxLayout, QLabel, QMenu,
-                               QSizePolicy, QToolButton, QVBoxLayout, QWidget)
+                               QPinchGesture, QSizePolicy, QToolButton, QVBoxLayout, QWidget)
+
+
+def accept_pinch(view):
+    """Take a two-finger pinch on a touch screen (Windows) in `view`'s viewport: Qt sends it
+    as a gesture, not as the trackpad's pinch (Mac) or Ctrl + scroll (Windows trackpad)."""
+    view.viewport().setAttribute(Qt.WA_AcceptTouchEvents)
+    view.viewport().grabGesture(Qt.PinchGesture)
+
+
+def pinch(view, event):
+    """A touch screen pinch in `view`'s viewport: (zoom factor since the last event, its
+    center in the viewport), or None for any other event. The gesture is taken."""
+    if event.type() != QEvent.Gesture:
+        return None
+    gesture = event.gesture(Qt.PinchGesture)
+    if gesture is None:
+        return None
+    event.accept(gesture)
+    factor = gesture.scaleFactor() \
+        if gesture.changeFlags() & QPinchGesture.ScaleFactorChanged else 1.0
+    return factor or 1.0, view.viewport().mapFromGlobal(gesture.centerPoint()).toPoint()
 
 
 class PageBar(QWidget):

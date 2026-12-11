@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (QFrame, QGraphicsItem, QGraphicsScene, QGraphicsS
 
 from .. import health, layout as L, roles, topology
 from . import theme
-from .widgets import Blinker, NewDevices, issue_lines
+from .widgets import Blinker, NewDevices, accept_pinch, issue_lines, pinch
 
 GIGABIT = 1000
 SNAP = 24  # px: a switch dropped this close to the header line of the switch beside it snaps
@@ -1252,6 +1252,7 @@ class MapView(QGraphicsView):
         self.setResizeAnchor(QGraphicsView.AnchorViewCenter)
         self.setViewportUpdateMode(QGraphicsView.SmartViewportUpdate)
         self.setFrameShape(QGraphicsView.NoFrame)
+        accept_pinch(self)
         # No scroll bars: drag, scroll or use the arrow keys to move around (scroll bars would
         # also sit under the zoom buttons).
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
@@ -1309,6 +1310,10 @@ class MapView(QGraphicsView):
         if event.type() == QEvent.NativeGesture and \
                 event.gestureType() == Qt.ZoomNativeGesture:
             self.zoom_at(1 + event.value(), event.position())
+            return True
+        touch = pinch(self, event)  # (a pinch on a touch screen)
+        if touch is not None:
+            self.zoom_at(touch[0], QPointF(touch[1]))
             return True
         return super().viewportEvent(event)
 
