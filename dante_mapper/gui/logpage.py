@@ -42,13 +42,15 @@ class LogFilter(QSortFilterProxyModel):
 
     def set_words(self, text):
         """Show only the entries that contain every word of `text` (in any column)."""
+        self.beginFilterChange()  # (Qt 6.10 and later: in place of invalidateFilter)
         self.words = text.lower().split()
-        self.invalidateFilter()
+        self.endFilterChange(QSortFilterProxyModel.Direction.Rows)
 
     def set_shown(self, severities):
         """Show only the entries of these severities."""
+        self.beginFilterChange()
         self.shown = severities
-        self.invalidateFilter()
+        self.endFilterChange(QSortFilterProxyModel.Direction.Rows)
 
     def filterAcceptsRow(self, row, parent):
         """True if the entry has a severity shown and contains every word searched for."""
