@@ -14,7 +14,7 @@ import math
 from PySide6.QtCore import QEvent, QObject, QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QImage, QLinearGradient, QPainter, QPainterPath, QPen, \
     QPolygonF, QRadialGradient
-from PySide6.QtWidgets import QAbstractItemView, QGraphicsView, QWidget
+from PySide6.QtWidgets import QAbstractItemView, QGraphicsView, QHeaderView, QWidget
 
 from . import theme
 
@@ -158,7 +158,23 @@ QTableView::item:alternate, QTreeView::item:alternate, QListView::item:alternate
     stop:0.92 %(stripe)s, stop:1 %(elo)s); }
 QTableView::item:alternate:selected, QTreeView::item:alternate:selected,
 QListView::item:alternate:selected { %(pick)s }
+QTabBar::tab { %(key)s padding: 4px 12px; margin-right: -1px; border-radius: 0px; }
+QTabBar::tab:hover { background: qlineargradient(x1:0, y1:0, x2:0, y2:1, %(hover)s); }
+QTabBar::tab:selected { %(lit)s }
 """ % values
+
+
+def segmented(c, dark, padding="4px 8px"):
+    """The style sheet of a row of tab keys (the page tabs; Primary / Secondary / Both): raised
+    keys side by side, the chosen one lit. `c`: the theme's colors by key, as names."""
+    return ("QToolButton { %s padding: %s; margin: 0; border-radius: 0px; }"
+            "QToolButton#first { border-top-left-radius: 2px; border-bottom-left-radius: 2px; }"
+            "QToolButton#last { border-top-right-radius: 2px;"
+            " border-bottom-right-radius: 2px; }"
+            "QToolButton:hover { background: qlineargradient(x1:0, y1:0, x2:0, y2:1, %s); }"
+            "QToolButton:checked { %s }"
+            "QToolButton:disabled { color: %s; }" % (KEY[dark], padding, HOVER[dark], LIT,
+                                                     c["faint"]))
 
 
 def _alpha(name, alpha):
@@ -357,7 +373,8 @@ class _Screens(QObject):
             name = type(obj).__name__
             if isinstance(obj, (QAbstractItemView, QGraphicsView)):
                 if obj.window().windowType() in (Qt.Popup, Qt.ToolTip) or \
-                        obj.objectName() == "qt_scrollarea_viewport":
+                        isinstance(obj, QHeaderView) or \
+                        obj.objectName() == "qt_scrollarea_viewport":  # (headers: no glass)
                     return False
                 obj._glass = Glass(obj, obj.viewport())
             elif name == "DetailsPanel":

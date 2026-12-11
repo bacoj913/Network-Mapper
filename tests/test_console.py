@@ -93,3 +93,16 @@ class CrtGlassTest(unittest.TestCase):
                           console._glass(120, 80, theme.is_dark()))
         finally:
             theme.MODE["style"] = before
+
+    def test_no_glass_on_table_headers(self):
+        """A table's screen gets the glass; its column headers do not."""
+        from PySide6.QtCore import QEvent
+        from PySide6.QtWidgets import QTableWidget
+        table = QTableWidget(3, 2)
+        screens = console._Screens()
+        show = QEvent(QEvent.Show)
+        for widget in (table, table.horizontalHeader(), table.verticalHeader()):
+            screens.eventFilter(widget, show)
+        self.assertIsNotNone(getattr(table, "_glass", None))
+        self.assertIsNone(getattr(table.horizontalHeader(), "_glass", None))
+        self.assertIsNone(getattr(table.verticalHeader(), "_glass", None))

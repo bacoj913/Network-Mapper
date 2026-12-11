@@ -1521,8 +1521,13 @@ class MainWindow(QMainWindow):
             "QToolButton:checked { background: %(accent)s; color: %(accent_text)s;"
             " border-color: %(accent)s; }"
             "QToolButton:disabled { color: %(faint)s; background: %(window)s; }" % c)
-        self.pages.setStyleSheet(segmented)
-        self.net_switch.setStyleSheet(segmented.replace("padding: 4px 8px", "padding: 2px 10px"))
+        if console.on():  # (raised keys, the chosen one lit)
+            self.pages.setStyleSheet(console.segmented(c, self.dark))
+            self.net_switch.setStyleSheet(console.segmented(c, self.dark, "2px 10px"))
+        else:
+            self.pages.setStyleSheet(segmented)
+            self.net_switch.setStyleSheet(segmented.replace("padding: 4px 8px",
+                                                            "padding: 2px 10px"))
         self.connections_page.canvas.colors = self.colors
         self.connections_page.canvas.update()
         self.search_field.setStyleSheet(
