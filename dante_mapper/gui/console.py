@@ -404,6 +404,7 @@ def screen_rows(p, rect, row_height, top_offset=0):
 # --- CRT glass over the screens ------------------------------------------------------------
 
 _GLASS = {}  # (width, height, dark, ratio) -> the glass, drawn once for each size
+CORNER_SOFT = 4  # px: the soft edge where a screen's rounded corner meets the bezel
 
 
 def _glass(width, height, dark, ratio=1.0):
@@ -423,11 +424,12 @@ def _glass(width, height, dark, ratio=1.0):
     image.fill(Qt.transparent)
     rect = QRectF(0, 0, width, height)
     p = QPainter(image)
-    p.setRenderHint(QPainter.Antialiasing)
-    # Scan lines: a faint dark line every 3 px.
+    # Scan lines: a faint dark line every 3 screen pixels (fine on a Retina screen, as a
+    # CRT's are, whatever the zoom).
     line = _alpha("#000000", .10 if dark else .05)
-    for y in range(0, height, 3):
-        p.fillRect(QRectF(0, y, width, 1), line)
+    for y in range(0, int(height * ratio), 3):
+        p.fillRect(QRectF(0, y / ratio, width, 1 / ratio), line)
+    p.setRenderHint(QPainter.Antialiasing)
     # The edges and corners darker: the glass curving away.
     center = rect.center()
     vignette = QRadialGradient(center, math.hypot(width, height) / 2)
@@ -450,13 +452,17 @@ def _glass(width, height, dark, ratio=1.0):
     glow.setColorAt(0, _alpha("#ffffff", .10 if dark else .16))
     glow.setColorAt(1, _alpha("#ffffff", 0))
     p.fillPath(shine, glow)
-    # The corners rounded: the bezel's color outside the curve.
-    radius = min(16.0, min(width, height) / 8)
+    # The corners rounded: the bezel's color outside the curve, its edge soft (the glass
+    # curving into the bezel), not a hard cut.
+    radius = min(12.0, min(width, height) / 8)
     corners = QPainterPath()
     corners.addRect(rect)
-    inside = QPainterPath()
-    inside.addRoundedRect(rect, radius, radius)
-    p.fillPath(corners.subtracted(inside), QColor(LO[dark]))
+    bezel = QColor(LO[dark])
+    for i in range(CORNER_SOFT, -1, -1):
+        inside = QPainterPath()
+        inside.addRoundedRect(rect, radius + i * 1.5, radius + i * 1.5)
+        bezel.setAlphaF(.18 if i else 1.0)
+        p.fillPath(corners.subtracted(inside), bezel)
     p.end()
     _GLASS[key] = image
     return image
