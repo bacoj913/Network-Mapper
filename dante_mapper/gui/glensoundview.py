@@ -72,11 +72,22 @@ def set_meter_input(mode):
 
 
 _FALLING = {}  # meter -> the level it falls to
+_GLIDING = set()  # RMS input meters moving toward their last reading, a step each frame
 _FALL = {"timer": None, "last": 0.0}
 
 
 def _fall_to(meter, db):
     _FALLING[meter] = db
+    _frames()
+
+
+def _glide(meter):
+    _GLIDING.add(meter)
+    _frames()
+
+
+def _frames():
+    """The frame timer on (Smooth Fall and RMS): it stops when nothing moves."""
     timer = _FALL["timer"]
     if timer is None:
         timer = _FALL["timer"] = QTimer()
@@ -112,7 +123,20 @@ def _fall_step():
             continue
         if level <= db:
             _FALLING.pop(meter, None)
-    if not _FALLING:
+    for meter in list(_GLIDING):
+        try:
+            level = meter._advance(now)
+            if level is None or not Meter.rms:
+                _GLIDING.discard(meter)
+                continue
+            if abs(level - 10 * math.log10(max(meter.target, 1e-12))) < 0.05:
+                _GLIDING.discard(meter)  # (there: still until the next reading)
+            if level != meter.level:
+                meter.level = level
+                meter.update()
+        except RuntimeError:  # (deleted)
+            _GLIDING.discard(meter)
+    if not _FALLING and not _GLIDING:
         _FALL["timer"].stop()
 
 
@@ -263,7 +287,8 @@ class Meter(QWidget):
     fall = False  # Smooth Fall (Settings): set_meter_fall
     rms = False  # input meters as RMS (Settings → Input Meters): set_meter_input
     input = False  # an input's meter: RMS when Meter.rms
-    power = None  # (RMS: the average power, and when it was last added to)
+    power = None  # (RMS: the average power, and when it was last moved)
+    target = None  # (RMS: the power of the last reading, which the average moves toward)
 
     clipped = Signal(bool)
 
@@ -289,19 +314,29 @@ class Meter(QWidget):
         self.backdrop = colors
         self.setAttribute(Qt.WA_OpaquePaintEvent, colors is not None)
 
-    def _rms(self, db, now):
-        """The average power of the last RMS_S (an exponential average of the readings, as a
-        VU meter's ballistics), in dB; None with no level."""
-        if db is None:
-            self.power = None
+    def _advance(self, now):
+        """The average power moved toward the last reading up to `now` (as a VU meter's
+        ballistics: an exponential average with time constant RMS_S), in dB."""
+        if self.power is None or self.target is None:
             return None
-        power = 10 ** (db / 10.0)
-        if self.power is None:
-            self.power = (power, now)
-        else:
-            mix = 1 - math.exp(-max(0.0, now - self.power[1]) / RMS_S)
-            self.power = (self.power[0] + mix * (power - self.power[0]), now)
+        mix = 1 - math.exp(-max(0.0, now - self.power[1]) / RMS_S)
+        self.power = (self.power[0] + mix * (self.target - self.power[0]), now)
         return 10 * math.log10(max(self.power[0], 1e-12))
+
+    def _rms(self, db, now):
+        """An RMS input meter's level now, in dB (None with no level); from here it moves
+        toward the new reading a step each frame (_fall_step), not once a reading."""
+        if db is None:
+            self.power = self.target = None
+            _GLIDING.discard(self)
+            return None
+        if self.power is None:
+            self.power, self.target = (10 ** (db / 10.0), now), 10 ** (db / 10.0)
+            return db
+        level = self._advance(now)
+        self.target = 10 ** (db / 10.0)
+        _glide(self)
+        return level
 
     def set_level(self, db, heat=None, clip=None):
         """The level shown; `heat`: dB under clip that sets its color instead (a meter in
@@ -324,8 +359,11 @@ class Meter(QWidget):
         if clipping != self.clipping:
             self.clipping = clipping
             self.clipped.emit(clipping)
-        shown = db = self._rms(db, now) if Meter.rms and self.input else db
-        if Meter.fall and db is not None and self.level is not None and db < self.level:
+        rms = Meter.rms and self.input
+        shown = db = self._rms(db, now) if rms else db
+        if rms:
+            pass  # (moves smoothly toward the reading: no Smooth Fall on top)
+        elif Meter.fall and db is not None and self.level is not None and db < self.level:
             shown = self.level  # (from here it falls to db: _fall_step)
             _fall_to(self, db)
         elif self in _FALLING:

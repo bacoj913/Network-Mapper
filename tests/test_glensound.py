@@ -468,9 +468,17 @@ class PeakHold(unittest.TestCase):
                 clock[0] += 0.1
                 for m in (inp, out):
                     m.set_level(-10.0)
+                self.assertEqual(inp.level, -40.0)  # (it moves from here, frame by frame)
+                self.assertIn(inp, G._GLIDING)
+                levels = []
+                for _ in range(3):
+                    clock[0] += 0.033
+                    G._fall_step()
+                    levels.append(inp.level)
             self.assertEqual(out.level, -10.0)
-            self.assertLess(inp.level, -13.0)  # (28 % of the way in power after 0.1 s)
-            self.assertGreater(inp.level, -40.0)
+            self.assertEqual(levels, sorted(levels))  # (rising smoothly)
+            self.assertLess(levels[-1], -13.0)  # (28 % of the way in power after 0.1 s)
+            self.assertGreater(levels[0], -40.0)
             self.assertEqual(inp.peak[0], -10.0)
             G.set_meter_input("ppm")
             inp.set_level(-20.0)
