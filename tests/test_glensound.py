@@ -420,6 +420,54 @@ class PeakHold(unittest.TestCase):
             meter.set_level(-30.0)  # (hold off: the old peak drops)
             self.assertEqual(meter.peak[0], -30.0)
 
+    def test_smooth_fall(self):
+        """Smooth Fall: up at once; down at FALL_DB_S, a step each frame, to the reading."""
+        from unittest import mock
+        from PySide6.QtWidgets import QApplication
+        from dante_mapper.gui import glensoundview as G
+        QApplication.instance() or QApplication([])
+        meter = G.Meter(100)
+        G.set_meter_fall(True)
+        try:
+            meter.set_level(-6.0)
+            meter.set_level(-30.0)
+            self.assertEqual(meter.level, -6.0)  # (not down yet)
+            G._FALL["last"] = 0.0
+            with mock.patch.object(G.time, "monotonic", return_value=0.1):
+                G._fall_step()
+            self.assertAlmostEqual(meter.level, -6.0 - G.FALL_DB_S * 0.1)
+            for n in range(1, 40):
+                with mock.patch.object(G.time, "monotonic", return_value=0.1 + n * 0.1):
+                    G._fall_step()
+            self.assertEqual(meter.level, -30.0)  # (landed on the reading)
+            self.assertNotIn(meter, G._FALLING)
+            meter.set_level(-20.0)
+            meter.set_level(-3.0)
+            self.assertEqual(meter.level, -3.0)  # (up: at once)
+            meter.set_level(-40.0)
+            G.set_meter_fall(False)  # (off: at the reading now)
+            self.assertEqual(meter.level, -40.0)
+        finally:
+            G.set_meter_fall(False)
+
+    def test_styles_draw(self):
+        """Every Meter Style draws, with and without a level, in a heat (volts) meter too."""
+        from PySide6.QtGui import QPixmap
+        from PySide6.QtWidgets import QApplication
+        from dante_mapper.gui import glensoundview as G, settingsdialog
+        QApplication.instance() or QApplication([])
+        meter = G.Meter(120)
+        try:
+            for style, _ in settingsdialog.METER_STYLES:
+                G.set_meter_style(style)
+                for level, heat in ((None, None), (-12.0, None), (-1.5, None), (-20.0, -2.0)):
+                    meter.set_level(level, heat=heat)
+                    image = QPixmap(meter.size())
+                    meter.render(image)
+                    self.assertFalse(image.toImage().isNull(), style)
+        finally:
+            G.set_meter_style("solid")
+
     def test_device_clip_flag(self):
         """A device's own clip flag decides the clip light, not the meter's clip level."""
         from PySide6.QtWidgets import QApplication

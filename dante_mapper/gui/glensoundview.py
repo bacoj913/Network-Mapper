@@ -8,8 +8,8 @@ changed(label, value), the label as in glensound.settings_for."""
 
 import time
 
-from PySide6.QtCore import QLineF, QPointF, QRectF, QSize, Qt, Signal
-from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen
+from PySide6.QtCore import QLineF, QPointF, QRectF, QSize, Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QImage, QLinearGradient, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QCompleter, QFrame, QGridLayout,
                                QHBoxLayout, QLabel, QSlider, QVBoxLayout, QWidget)
 
@@ -25,6 +25,17 @@ CLIP = -1.0  # dBFS: a channel at or over it clips (its name red for HOLD second
 
 
 STYLE = {"meters": "solid", "unit": "dBFS"}  # (Settings → Meter Style, Meter Unit)
+# Meter Style: solid, segmented (LED segments), lcd (dark segments on a backlight),
+# plasma_segmented (fine orange segments) or plasma (a glowing bar, red blocks above HOT).
+FALL_DB_S = 13.0  # dB a second a level falls with Smooth Fall on (a peak meter's return)
+LCD = {"panel": QColor("#9fae8a"), "ink": QColor("#1d2418")}  # (backlight, segments)
+PLASMA = {"panel": QColor("#0b0503"), "border": QColor("#2a2a2a"),
+          "mark": QColor(120, 90, 40), "lead": QColor(255, 210, 150, 150),
+          "lead_off": QColor(255, 210, 150, 0)}
+PITCH = {"lcd": 3, "plasma_segmented": 2, "plasma": 4}  # px a segment + its gap (plasma: the
+# red cells above HOT; under it the bar is whole)
+_STRIPS = {}  # (style, size, scale, ...) -> {"lit", "dark", "red"}: a meter's travel drawn
+# whole, lit and unlit, once per size (a paint copies the part it needs)
 DBU_AT_FULL_SCALE = 24.0  # dBu at 0 dBFS (a Dante channel's full scale, as on most consoles)
 
 
@@ -41,6 +52,60 @@ def set_meter_unit(unit):
 def mark_text(db):
     """A scale mark's text for a level in dBFS, in the unit chosen."""
     return "%g" % (db + DBU_AT_FULL_SCALE) if STYLE["unit"] == "dBu" else "%g" % db
+
+
+def set_meter_fall(on):
+    """Smooth Fall (Settings): a level that drops falls at FALL_DB_S, drawn each frame,
+    instead of jumping down with the next reading."""
+    Meter.fall = bool(on)
+    if not on:
+        for meter in list(_FALLING):
+            _land(meter)
+
+
+_FALLING = {}  # meter -> the level it falls to
+_FALL = {"timer": None, "last": 0.0}
+
+
+def _fall_to(meter, db):
+    _FALLING[meter] = db
+    timer = _FALL["timer"]
+    if timer is None:
+        timer = _FALL["timer"] = QTimer()
+        timer.setInterval(33)  # (about 30 frames a second)
+        timer.timeout.connect(_fall_step)
+    if not timer.isActive():
+        _FALL["last"] = time.monotonic()
+        timer.start()
+
+
+def _land(meter):
+    """The meter at its reading now (falling stopped)."""
+    db = _FALLING.pop(meter, None)
+    try:
+        if meter.level != db:
+            meter.level = db
+            meter.update()
+    except RuntimeError:  # (deleted)
+        pass
+
+
+def _fall_step():
+    now = time.monotonic()
+    step = FALL_DB_S * min(0.2, now - _FALL["last"])
+    _FALL["last"] = now
+    for meter, db in list(_FALLING.items()):
+        try:
+            level = max(db, meter.level - step) if meter.level is not None else db
+            meter.level = level
+            meter.update()
+        except RuntimeError:  # (deleted)
+            _FALLING.pop(meter, None)
+            continue
+        if level <= db:
+            _FALLING.pop(meter, None)
+    if not _FALLING:
+        _FALL["timer"].stop()
 
 
 def set_meter_style(style):
@@ -64,12 +129,90 @@ def _y(db, height, inset=INSET):
     return inset + (height - 2 * inset) * (1 - frac ** 1.6)
 
 
+def _cut(y, height, hot, pitch, style):
+    """Where the lit part of a cached meter starts (y from the top of its travel): on a
+    segment's edge, a segment lit when its middle is at or under the level; Plasma's bar
+    whole under HOT, its red cells above."""
+    if style == "plasma":
+        if y >= hot:
+            return max(0, round(y))
+        bottom = hot
+    else:
+        bottom = height
+    lit = int((bottom - (pitch - 1) / 2.0 - y) // pitch) + 1  # (segments lit, from the bottom)
+    return max(0, bottom - max(0, lit) * pitch)
+
+
+def _strip(style, kind, width, height, hot, scale):
+    """One cached meter travel (Meter._strips): `kind` lit, dark or red."""
+    image = QImage(max(1, round(width * scale)), max(1, round(height * scale)),
+                   QImage.Format_ARGB32_Premultiplied)
+    image.setDevicePixelRatio(scale)
+    with QPainter(image) as p:
+        if style == "lcd":
+            image.fill(LCD["panel"])
+            ink = QColor(LCD["ink"])
+            ink.setAlphaF(0.07 if kind == "dark" else 0.88)
+            for y in range(height, 0, -3):  # (a segment 2 px, a 1 px gap, from the bottom)
+                p.fillRect(QRectF(1, y - 2, width - 2, 2), ink)
+        elif style == "plasma_segmented":
+            image.fill(PLASMA["panel"])
+            for y in range(height, 0, -2):  # (1 px lines)
+                red = kind == "red" or y - 1 < hot
+                color = QColor("#3a1608") if kind == "dark" else \
+                    QColor("#ff2b14") if red else QColor("#ff8a2a")
+                p.fillRect(QRectF(0, y - 1, width, 1), color)
+        else:
+            _plasma_strip(p, image, kind, width, height, hot, scale)
+    return image
+
+
+def _plasma_strip(p, image, kind, width, height, hot, scale):
+    """Plasma: a bar glowing orange with a pale core and dim red edges, fine cell lines, a
+    soft bloom; red cells above HOT."""
+    image.fill(PLASMA["panel"])
+
+    def across(colors):
+        grad = QLinearGradient(0, 0, width, 0)
+        for at, rgb in zip((0.0, 0.18, 0.5, 0.82, 1.0), colors):
+            grad.setColorAt(at, QColor(*rgb))
+        return grad
+    orange = ((120, 18, 4), (235, 70, 14), (255, 150, 60), (235, 70, 14), (120, 18, 4))
+    red = ((110, 8, 4), (240, 30, 18), (255, 90, 60), (240, 30, 18), (110, 8, 4))
+    dark = ((28, 12, 8), (40, 17, 10), (46, 20, 12), (40, 17, 10), (28, 12, 8))
+    dark_red = ((30, 8, 6), (44, 12, 8), (52, 14, 10), (44, 12, 8), (30, 8, 6))
+    body = across(dark if kind == "dark" else red if kind == "red" else orange)
+    cells = across(dark_red if kind == "dark" else red)
+    p.fillRect(QRectF(0, hot, width, height - hot), body)
+    y = hot
+    while y - 3 >= 0:  # (the red cells, 3 px and a 1 px gap)
+        p.fillRect(QRectF(0, y - 3, width, 3), cells)
+        y -= 4
+    p.setCompositionMode(QPainter.CompositionMode_Multiply)
+    line = QColor(170, 170, 170) if kind == "dark" else QColor(200, 200, 200)
+    for y in range(hot, height, 2):  # (the plasma's cells: a darker line every 2 px)
+        p.fillRect(QRectF(0, y, width, 1), line)
+    if kind == "dark":
+        return
+    p.end()
+    w, h = image.width(), image.height()
+    blur = image.scaled(max(1, w // 3), max(1, h // 3), Qt.IgnoreAspectRatio,
+                        Qt.SmoothTransformation).scaled(w, h, Qt.IgnoreAspectRatio,
+                                                        Qt.SmoothTransformation)
+    blur.setDevicePixelRatio(scale)
+    p.begin(image)
+    p.setCompositionMode(QPainter.CompositionMode_Plus)
+    p.setOpacity(0.45)  # (the bloom: the bar's glow over itself)
+    p.drawImage(0, 0, blur)
+
+
 class Meter(QWidget):
     """A vertical peak meter in dBFS (None: no signal read), with a clip light at the top: red
     from the first clip until clicked. `clipped(bool)`: the channel reached CLIP, or HOLD
     seconds after it last did, it no longer has."""
 
     hold = False  # Peak (Monitoring): every meter keeps its highest peak until turned off
+    fall = False  # Smooth Fall (Settings): set_meter_fall
 
     clipped = Signal(bool)
 
@@ -116,8 +259,14 @@ class Meter(QWidget):
         if clipping != self.clipping:
             self.clipping = clipping
             self.clipped.emit(clipping)
-        if (db, heat, peak) != (self.level, self.heat, self.peak):
-            self.level, self.heat, self.peak = db, heat, peak
+        shown = db
+        if Meter.fall and db is not None and self.level is not None and db < self.level:
+            shown = self.level  # (from here it falls to db: _fall_step)
+            _fall_to(self, db)
+        elif self in _FALLING:
+            del _FALLING[self]
+        if (shown, heat, peak) != (self.level, self.heat, self.peak):
+            self.level, self.heat, self.peak = shown, heat, peak
             self.update()
 
     def _light(self):
@@ -194,9 +343,15 @@ class Meter(QWidget):
             h, path, x0, x1 = geo["h"], geo["path"], geo["x0"], geo["x1"]
             border = QPen(c["border"], 1)
             p.translate(0, geo["room"])
-            p.fillPath(path, c["base"])
+            style = STYLE["meters"]
+            p.fillPath(path, LCD["panel"] if style == "lcd" else PLASMA["panel"]
+                       if style.startswith("plasma") else c["base"])
             p.save()
-            p.setClipPath(path)
+            if style in PITCH:  # (the cached styles draw inside the border: no clip path, which
+                # makes each copied image slow to draw)
+                p.setClipRect(QRectF(x0, geo["light"].top(), x1 - x0, h))
+            else:
+                p.setClipPath(path)
             if geo["ext"]:  # (the clip light: the top of the meter, a line under it)
                 light = QColor(c["error"])
                 if not self.latched:
@@ -204,9 +359,13 @@ class Meter(QWidget):
                 p.fillRect(geo["light"], light)
                 p.setPen(border)
                 p.drawLine(*geo["light_line"])
-            if STYLE["meters"] == "segmented":
-                self._segments(p, c, x0, x1, h)
+            draw = {"segmented": self._segments, "lcd": self._cached,
+                    "plasma_segmented": self._cached, "plasma": self._cached}.get(style)
+            if draw is not None:
+                draw(p, c, x0, x1, h)
                 p.restore()
+                if style.startswith("plasma"):
+                    border = QPen(PLASMA["border"], 1)
                 p.setPen(border)
                 p.setBrush(Qt.NoBrush)
                 p.drawPath(path)
@@ -235,6 +394,62 @@ class Meter(QWidget):
             p.setPen(border)
             p.setBrush(Qt.NoBrush)
             p.drawPath(path)
+
+    def _levels(self, h):
+        """Where the level and the peak are (None: not shown), and the top and bottom of the
+        travel."""
+        top, bottom = round(_y(0.0, h, self.inset)), round(_y(FLOOR, h, self.inset))
+        level = _y(self.level, h, self.inset) if self.level is not None else None
+        peak = _y(self.peak[0], h, self.inset) \
+            if self.peak is not None and self.peak[0] > FLOOR else None
+        return top, bottom, level, peak
+
+    def _strips(self, style, width, height, hot, scale):
+        """The travel of a meter in `style` drawn whole: lit, unlit and lit red (a volts
+        meter over HOT), as images at the scale it is shown at (made once per size)."""
+        key = (style, width, height, hot, scale)
+        strips = _STRIPS.get(key)
+        if strips is None:
+            if len(_STRIPS) > 200:  # (sizes no longer shown)
+                _STRIPS.clear()
+            strips = _STRIPS[key] = {kind: _strip(style, kind, width, height, hot, scale)
+                                     for kind in ("lit", "dark", "red")}
+        return strips
+
+    def _cached(self, p, c, x0, x1, h):
+        """LCD, Plasma Segmented and Plasma: the unlit travel, then the lit part from the
+        level down (whole segments), the peak's segment, and Plasma's bright leading edge."""
+        style = STYLE["meters"]
+        top, bottom, level, peak = self._levels(h)
+        hot = round(_y(HOT, h, self.inset)) - top
+        scale = round(max(1.0, abs(p.deviceTransform().m11())) * 4) / 4.0
+        width, height = x1 - x0, bottom - top
+        strips = self._strips(style, width, height, hot, scale)
+        lit = strips["red" if self.heat is not None and self.heat > HOT else "lit"]
+        p.drawImage(QRectF(x0, top, width, height), strips["dark"],
+                    QRectF(0, 0, width * scale, height * scale))
+
+        def copy(y0, y1, source):
+            y0, y1 = max(0, y0), min(height, y1)
+            if y1 > y0:
+                p.drawImage(QRectF(x0, top + y0, width, y1 - y0), source,
+                            QRectF(0, y0 * scale, width * scale, (y1 - y0) * scale))
+        pitch = PITCH[style]
+        if level is not None:
+            cut = _cut(level - top, height, hot, pitch, style)
+            copy(cut, height, lit)
+            if style == "plasma" and cut < height:  # (the bright end of the bar)
+                lead = QLinearGradient(0, top + cut, 0, top + cut + 8)
+                lead.setColorAt(0, PLASMA["lead"])
+                lead.setColorAt(1, PLASMA["lead_off"])
+                p.fillRect(QRectF(x0 + 1, top + cut, width - 2, min(8, height - cut)), lead)
+        if peak is not None:
+            cut = _cut(peak - top, height, hot, pitch, style)
+            copy(cut, cut + (2 if style == "plasma" and cut > hot else pitch - 1), lit)
+        if style == "plasma" and level is not None:
+            for line in self._geometry()["marks"]:  # (the scale's marks lit in the bar)
+                if line.y1() > level and line.y1() < bottom:
+                    p.fillRect(QRectF(x0 + 1, line.y1() - 0.5, width - 2, 1), PLASMA["mark"])
 
     def _segments(self, p, c, x0, x1, h):
         """Segmented style: the travel as a column of LED segments, lit up to the level (and
