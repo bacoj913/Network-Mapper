@@ -1019,8 +1019,11 @@ class FitView(QGraphicsView):
         size = self.widget.layout().sizeHint()
         scale = max(self.MIN_SCALE, min(self.MAX_SCALE, self._scale_for(size)))
         self.fitted_for = self.viewport().size()
-        if (size, scale * self.zoom) == getattr(self, "fitted", None):
+        if (size, scale * self.zoom) == getattr(self, "fitted", None) and \
+                self.widget.size() == size:
             return  # (as it is: the page is not drawn again, its tiles' cache kept)
+        # (the widget can be at another size, after tiles were added or taken away: not
+        # resized, its tiles are left outside the view and the page shows blank)
         self.fitted = (size, scale * self.zoom)
         self.widget.resize(size)
         self.scene().setSceneRect(QRectF(0, 0, size.width(), size.height()))

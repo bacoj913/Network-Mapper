@@ -350,6 +350,25 @@ class NameLabelTest(unittest.TestCase):
             monitoring.NameTag.hidden = False
 
 
+class FitTest(unittest.TestCase):
+    def test_refit_resizes_the_page(self):
+        """A refit at the same size and scale still puts the page back at that size: resized
+        meanwhile (tiles added and taken away), its tiles were left outside the view and the
+        page showed blank."""
+        from PySide6.QtWidgets import QLabel, QVBoxLayout, QWidget
+        page = QWidget()
+        label = QLabel("AMP-MAIN-L")
+        label.setFixedSize(200, 100)
+        QVBoxLayout(page).addWidget(label)
+        view = monitoring.FitView(page)
+        view.resize(400, 200)
+        view.fit()
+        size = page.size()
+        page.resize(size.width() * 3, size.height())
+        view.fit()
+        self.assertEqual(page.size(), size)
+
+
 class TooltipTest(unittest.TestCase):
     def test_tooltip_of_widget_under_pointer(self):
         """A scaled page's tooltip is the one of the widget under the pointer, held to that
