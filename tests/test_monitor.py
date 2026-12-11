@@ -659,22 +659,22 @@ if __name__ == "__main__":
 
 
 class RejoinTest(unittest.TestCase):
-    def test_groups_joined_again_on_the_latest_cards(self):
-        """The multicast groups are joined again every REJOIN seconds, on the cards of the
-        latest scan (a card down and up loses its membership: every heartbeat stops)."""
+    def test_groups_joined_again_on_other_cards(self):
+        """The multicast groups are joined again only when asked: other cards at a scan (the
+        same cards: not joined again)."""
         from unittest import mock
         m = monitor.Monitor()
         m.running = True  # (listening: a later scan only updates the cards)
         m.interface_ips = ["192.0.2.10", "198.51.100.10"]
-        m.watch(None, ["192.0.2.10"])
-        self.assertEqual(m.interface_ips, ["192.0.2.10"])
-        m.watch(None, None)  # (no card chosen this time: the cards are kept)
-        self.assertEqual(m.interface_ips, ["192.0.2.10"])
         sock = object()
         with mock.patch.object(monitor.netif, "rejoin_group") as rejoin:
-            last = m._rejoin([(sock, "224.0.0.233")], monitor.time.monotonic())
-            rejoin.assert_not_called()  # (not due yet)
-            m._rejoin([(sock, "224.0.0.233")], last - monitor.REJOIN)
+            done = m._rejoin([(sock, "224.0.0.233")], m.joins)
+            m.watch(None, ["192.0.2.10", "198.51.100.10"])  # (the same cards)
+            m.watch(None, None)  # (no card chosen this time: the cards are kept)
+            self.assertEqual(m._rejoin([(sock, "224.0.0.233")], done), done)
+            rejoin.assert_not_called()
+            m.watch(None, ["192.0.2.10"])
+            m._rejoin([(sock, "224.0.0.233")], done)
             rejoin.assert_called_once_with(sock, "224.0.0.233", ["192.0.2.10"])
         m.running = False
 
