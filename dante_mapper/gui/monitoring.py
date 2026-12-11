@@ -229,14 +229,17 @@ class MeterRow(QWidget):
                 return
 
     def paintEvent(self, event):
-        area = event.rect()
+        # (only the parts in the changed area, not every part inside the rectangle around
+        # it: one meter moving at each end of a row drew the whole row)
+        area = event.region()
         backdrop = _tile_colors(self)
         with QPainter(self) as p:
-            for color in backdrop:
-                p.fillRect(area, color)
+            for rect in area:
+                for color in backdrop:
+                    p.fillRect(rect, color)
             for bar in self.bars:
                 for rect, part in zip(bar.rects(), (bar.meter, bar.label)):
-                    if rect.intersects(area):
+                    if area.intersects(rect):
                         p.save()
                         p.translate(rect.topLeft())
                         part.paint_on(p)
@@ -2367,6 +2370,7 @@ class MonitoringPage(QWidget):
         view = self.stack.currentWidget()
         drawn = view.paint_s if isinstance(view, FitView) else 0.0
         self.frame.setInterval(max(FRAME_MS, int(drawn * 1000)))
-        # (falling and gliding meters: up to 60 frames a second where drawing takes at most
-        # half the time; never fewer than 30, as before)
-        glensoundview.set_frame_ms(min(33, 2 * drawn * 1000))
+        # (falling and gliding meters: up to 60 frames a second, as many as keep drawing to a
+        # quarter of the time: many meters on a slower computer move in fewer, larger steps
+        # rather than take all of a processor)
+        glensoundview.set_frame_ms(4 * drawn * 1000)

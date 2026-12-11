@@ -125,8 +125,7 @@ def _fall_step():
     for meter, db in list(_FALLING.items()):
         try:
             level = max(db, meter.level - step) if meter.level is not None else db
-            meter.level = level
-            meter.update()
+            meter.move_to(level)
         except RuntimeError:  # (deleted)
             _FALLING.pop(meter, None)
             continue
@@ -141,8 +140,7 @@ def _fall_step():
             if abs(level - 10 * math.log10(max(meter.target, 1e-12))) < 0.05:
                 _GLIDING.discard(meter)  # (there: still until the next reading)
             if level != meter.level:
-                meter.level = level
-                meter.update()
+                meter.move_to(level)
         except RuntimeError:  # (deleted)
             _GLIDING.discard(meter)
     if not _FALLING and not _GLIDING:
@@ -381,6 +379,33 @@ class Meter(QWidget):
         if (shown, heat, peak) != (self.level, self.heat, self.peak):
             self.level, self.heat, self.peak = shown, heat, peak
             self.update()
+
+    def move_to(self, db):
+        """The level now `db`, drawn again only where that shows: falling or gliding, most
+        frames move a meter by less than a pixel or a segment (drawn for nothing, they took
+        most of the CPU)."""
+        before = self._drawn(self.level)
+        self.level = db
+        if self._drawn(db) != before:
+            self.update()
+
+    def _drawn(self, db):
+        """Where the level `db` is drawn, in the meter's style: its pixel row (Solid), or the
+        segment or cell it lights up to."""
+        if db is None:
+            return None
+        h = self._geometry()["h"]
+        y = _y(db, h, self.inset)
+        style = STYLE["meters"]
+        if style in PITCH:
+            top, bottom = round(_y(0.0, h, self.inset)), round(_y(FLOOR, h, self.inset))
+            hot = round(_y(HOT, h, self.inset)) - top
+            return _cut(y - top, bottom - top, hot, PITCH[style], style)
+        if style == "segmented":
+            top, bottom = round(_y(0.0, h, self.inset)), round(_y(FLOOR, h, self.inset))
+            pitch = 4 if bottom - top > 80 else 3
+            return int((bottom - (pitch - 1) / 2.0 - y) // pitch)
+        return round(y)
 
     def _light(self):
         """How far the meter's outline reaches over its travel for the clip light, the top of

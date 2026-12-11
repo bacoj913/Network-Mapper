@@ -450,6 +450,30 @@ class PeakHold(unittest.TestCase):
         finally:
             G.set_meter_fall(False)
 
+    def test_moved_meter_drawn_only_when_it_shows(self):
+        """A falling or gliding meter is drawn again only when its bar moves a pixel (Solid)
+        or a segment (LCD): most frames move it less, and drawing them took most of the
+        CPU."""
+        from unittest import mock
+        from PySide6.QtWidgets import QApplication
+        from dante_mapper.gui import glensoundview as G
+        QApplication.instance() or QApplication([])
+        meter = G.Meter(150)
+        meter.setFixedSize(11, 150)
+        meter.level = -20.0
+        try:
+            for style in ("solid", "lcd"):
+                G.set_meter_style(style)
+                with mock.patch.object(meter, "update") as update:
+                    meter.move_to(-20.01)  # (less than a pixel)
+                    update.assert_not_called()
+                    meter.move_to(-30.0)
+                    update.assert_called()
+                self.assertEqual(meter.level, -30.0)
+                meter.level = -20.0
+        finally:
+            G.set_meter_style("solid")
+
     def test_rms_inputs(self):
         """Input Meters RMS: an input's meter shows the average power of the last 300 ms
         (rising and falling slowly); peak hold keeps the peak; other meters stay PPM."""
