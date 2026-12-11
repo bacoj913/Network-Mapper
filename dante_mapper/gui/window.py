@@ -1510,7 +1510,9 @@ class MainWindow(QMainWindow):
             button.setStyleSheet(
                 "QToolButton#tool { border: none; border-radius: 6px; }"
                 "QToolButton#tool:hover { background: %(row_hover)s; }"
-                "QToolButton#tool:checked { background: %(row_selected)s; }" % c)
+                "QToolButton#tool:checked { background: %(row_selected)s; }" % c +
+                ("QToolButton#tool:checked { %s }" % console.CLASSIC_LIT
+                 if console.classic() else ""))
         self.search_icon.setIcon(icons.icon("search", c["muted"], 16))
         # The segmented control and search field, in the theme's colors.
         segmented = (

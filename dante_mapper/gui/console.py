@@ -77,9 +77,29 @@ SLATE_BAR = "stop:0 #5a616b, stop:1 #454b53"
 SLATE_HI, SLATE_LO = "#6c747e", "#1d2024"
 
 
+# Classic (light only): the late-90s desktop. Gray keys with 3D edges (white top and left,
+# dark bottom and right), pressed in when on; white screens sunk in; navy selection.
+CLASSIC_KEY = ("background: #c0c0c0; color: #000000; border: 2px solid #404040; "
+               "border-top-color: #ffffff; border-left-color: #ffffff;")
+CLASSIC_HOVER = "stop:0 #c0c0c0, stop:1 #c0c0c0"  # (no hover in the period)
+CLASSIC_LIT = ("background: #e0e0e0; color: #000000; border: 2px solid #ffffff; "
+               "border-top-color: #404040; border-left-color: #404040;")
+CLASSIC_SUNK = ("border: 2px solid #ffffff; border-top-color: #808080; "
+                "border-left-color: #808080;")
+CLASSIC_PICK = "background: #000080; color: #ffffff;"
+CLASSIC_BAR = "stop:0 #c0c0c0, stop:1 #c0c0c0"
+CLASSIC_HI, CLASSIC_LO = "#ffffff", "#808080"
+CLASSIC_CHECKER = ("#ffffff", "#c0c0c0")
+
+
 def on():
-    """Whether the Console style (or Plasma, built on it) is in use."""
-    return theme.MODE.get("style") in ("console", "plasma")
+    """Whether the Console style (or Plasma or Classic, built on it) is in use."""
+    return theme.MODE.get("style") in ("console", "plasma", "classic")
+
+
+def classic():
+    """Whether the Classic style is in use."""
+    return theme.MODE.get("style") == "classic"
 
 
 def plasma():
@@ -98,14 +118,22 @@ def key_ink():
 
 
 def _key(dark):
-    return SLATE_KEY if slate() else PLASMA_KEY if plasma() else KEY[dark]
+    return CLASSIC_KEY if classic() else SLATE_KEY if slate() else PLASMA_KEY if plasma() \
+        else KEY[dark]
 
 
 def _hover(dark):
-    return SLATE_HOVER if slate() else PLASMA_HOVER if plasma() else HOVER[dark]
+    return CLASSIC_HOVER if classic() else SLATE_HOVER if slate() else PLASMA_HOVER \
+        if plasma() else HOVER[dark]
+
+
+def _lit():
+    return CLASSIC_LIT if classic() else LIT
 
 
 def _stripe(dark):
+    if classic():  # (no stripes: plain white rows)
+        return ("#ffffff", "#ffffff", "#ffffff")
     return PLASMA_STRIPE if plasma() else STRIPE[dark]
 
 
@@ -114,9 +142,10 @@ def _assets(dark):
     own: {"a_up", "a_down", "a_left", "a_right", "checker": path} (style sheets take images
     only as files; each arrow has an @2x copy for Retina screens)."""
     folder = os.path.join(tempfile.gettempdir(), "network-mapper-console-%s-%d" % (
-        "dark" if dark else "light", os.getuid() if hasattr(os, "getuid") else 0))
+        "classic" if classic() else "dark" if dark else "light",
+        os.getuid() if hasattr(os, "getuid") else 0))
     os.makedirs(folder, exist_ok=True)
-    ink = QColor(ARROW[dark])
+    ink = QColor("#000000" if classic() else ARROW[dark])
     shapes = {"a_up": ((7, 4), [(0, 4), (7, 4), (3.5, 0)]),
               "a_down": ((7, 4), [(0, 0), (7, 0), (3.5, 4)]),
               "a_left": ((4, 7), [(4, 0), (4, 7), (0, 3.5)]),
@@ -135,8 +164,18 @@ def _assets(dark):
                 p.drawPolygon(QPolygonF([QPointF(*pt) for pt in points]))
             image.save(name)
         out[key] = path.replace(os.sep, "/")
+    tick = os.path.join(folder, "tick.png")  # (Classic: a checked box's tick)
+    for scale, name in ((1, tick), (2, tick.replace(".png", "@2x.png"))):
+        image = QImage(9 * scale, 9 * scale, QImage.Format_ARGB32)
+        image.fill(0)
+        with QPainter(image) as p:
+            p.scale(scale, scale)
+            p.setPen(QPen(QColor("#000000"), 2))
+            p.drawPolyline(QPolygonF([QPointF(1.5, 4.5), QPointF(3.5, 6.5), QPointF(7.5, 2)]))
+        image.save(name)
+    out["tick"] = tick.replace(os.sep, "/")
     check = QImage(2, 2, QImage.Format_RGB32)
-    a, b = (QColor(x) for x in CHECKER[dark])
+    a, b = (QColor(x) for x in (CLASSIC_CHECKER if classic() else CHECKER[dark]))
     for x in range(2):
         for y in range(2):
             check.setPixelColor(x, y, a if (x + y) % 2 == 0 else b)
@@ -150,10 +189,14 @@ def sheet(c, dark):
     keys, lit keys, sunk fields and lists, screens, chassis bars, classic scroll bars and
     embossed alternate rows. `c`: the theme's colors by key, as names."""
     stripe = _stripe(dark)
-    values = dict(c, key=_key(dark), hover=_hover(dark), lit=LIT, sunk=SUNK[dark],
-                  bezel=BEZEL[dark], pick=PLASMA_PICK if plasma() else PICK[dark],
-                  bar=SLATE_BAR if slate() else BAR[dark],
-                  hi=SLATE_HI if slate() else HI[dark], lo=SLATE_LO if slate() else LO[dark],
+    old = classic()
+    values = dict(c, key=_key(dark), hover=_hover(dark), lit=_lit(),
+                  sunk=CLASSIC_SUNK if old else SUNK[dark],
+                  bezel=CLASSIC_SUNK if old else BEZEL[dark],
+                  pick=CLASSIC_PICK if old else PLASMA_PICK if plasma() else PICK[dark],
+                  bar=CLASSIC_BAR if old else SLATE_BAR if slate() else BAR[dark],
+                  hi=CLASSIC_HI if old else SLATE_HI if slate() else HI[dark],
+                  lo=CLASSIC_LO if old else SLATE_LO if slate() else LO[dark],
                   stripe=stripe[0], ehi=stripe[1], elo=stripe[2],
                   size=SCROLL, **_assets(dark))
     return """
@@ -213,7 +256,16 @@ QListView::item:alternate:selected { %(pick)s }
 QTabBar::tab { %(key)s padding: 4px 12px; margin-right: -1px; border-radius: 0px; }
 QTabBar::tab:hover { background: qlineargradient(x1:0, y1:0, x2:0, y2:1, %(hover)s); }
 QTabBar::tab:selected { %(lit)s }
-""" % values
+""" % values + (CLASSIC_EXTRA % values if old else "")
+
+
+# Classic: the default button outlined in black (not pressed in), list selections navy.
+CLASSIC_EXTRA = """
+QPushButton:default { %(key)s border-bottom-color: #000000; border-right-color: #000000; }
+QPushButton:pressed { %(lit)s }
+QListWidget#settingsList::item:selected { %(pick)s }
+QCheckBox::indicator:checked { background: #ffffff; %(sunk)s image: url(%(tick)s); }
+"""
 
 
 def segmented(c, dark, padding="4px 8px"):
@@ -225,7 +277,7 @@ def segmented(c, dark, padding="4px 8px"):
             " border-bottom-right-radius: 2px; }"
             "QToolButton:hover { background: qlineargradient(x1:0, y1:0, x2:0, y2:1, %s); }"
             "QToolButton:checked { %s }"
-            "QToolButton:disabled { color: %s; }" % (_key(dark), padding, _hover(dark), LIT,
+            "QToolButton:disabled { color: %s; }" % (_key(dark), padding, _hover(dark), _lit(),
                                                      c["faint"]))
 
 
@@ -239,6 +291,10 @@ def raised(p, rect, radius, fill=None):
     """A module on the chassis: a soft shadow under its bottom edge and, given a fill, its face
     lit from above."""
     dark = theme.is_dark()
+    if classic():  # (no shadows in the period: a flat face)
+        if fill is not None:
+            p.fillRect(rect, QColor(fill))
+        return
     p.save()
     p.setRenderHint(QPainter.Antialiasing)
     for offset, alpha in ((3, .10), (2, .16), (1, .22)):
@@ -260,6 +316,9 @@ def edges(p, rect, radius, mark=None):
     """A module's outline: a light top edge and a dark bottom edge; `mark` (a QColor): an
     error's or warning's outline in its color instead."""
     dark = theme.is_dark()
+    if classic():
+        _bevel(p, rect, mark)
+        return
     p.save()
     p.setRenderHint(QPainter.Antialiasing)
     p.setBrush(Qt.NoBrush)
@@ -279,8 +338,33 @@ def edges(p, rect, radius, mark=None):
     p.restore()
 
 
+def _bevel(p, rect, mark=None):
+    """Classic: a square 3D edge, white top and left, dark bottom and right (two pixels each,
+    as the period's windows); `mark`: an error's or warning's outline in its color instead."""
+    r = rect.toRect() if hasattr(rect, "toRect") else rect
+    p.save()
+    p.setRenderHint(QPainter.Antialiasing, False)
+    if mark is not None:
+        p.setPen(QPen(mark, 2))
+        p.setBrush(Qt.NoBrush)
+        p.drawRect(r.adjusted(1, 1, -1, -1))
+    else:
+        for inset, light, dark in ((0, "#ffffff", "#404040"), (1, "#dfdfdf", "#808080")):
+            x0, y0 = r.left() + inset, r.top() + inset
+            x1, y1 = r.right() - inset, r.bottom() - inset
+            p.setPen(QColor(light))
+            p.drawLine(x0, y0, x1, y0)
+            p.drawLine(x0, y0, x0, y1)
+            p.setPen(QColor(dark))
+            p.drawLine(x0, y1, x1, y1)
+            p.drawLine(x1, y0, x1, y1)
+    p.restore()
+
+
 def gloss(p, rect, radius):
     """A title bar's gloss: lighter at the top, a little darker under its middle."""
+    if classic():  # (flat in the period)
+        return
     dark = theme.is_dark()
     p.save()
     p.setRenderHint(QPainter.Antialiasing)
@@ -425,7 +509,7 @@ def _plasma_glass(width, height, ratio=1.0):
 
 def crt(p, rect):
     """Draw the CRT glass over `rect` (a screen drawn by the caller: a grid)."""
-    if not on() or rect.width() < 8 or rect.height() < 8:
+    if not on() or classic() or rect.width() < 8 or rect.height() < 8:
         return
     ratio = p.device().devicePixelRatioF() if p.device() else 1.0
     image = _glass(int(rect.width()), int(rect.height()), theme.is_dark(), ratio)

@@ -65,7 +65,18 @@ PLASMA_DARK = {
 }
 PLASMA_LIGHT = dict(PLASMA_DARK, window="#4b525b", alt="#3f454d", panel="#565d66",
                     border="#2a2e33")
-STYLES = ("flat", "console", "plasma")
+# Settings → Appearance → Style → Classic (console.py): the late-90s desktop. Gray panels and
+# keys with 3D edges, square corners, navy selection; the screens white and sunk in. Light only.
+CLASSIC = {
+    "window": "#c0c0c0", "base": "#ffffff", "alt": "#c0c0c0", "panel": "#c0c0c0",
+    "text": "#000000", "muted": "#202020", "faint": "#6e6e6e", "border": "#808080",
+    "accent": "#000080", "accent_text": "#ffffff",
+    "map_bg": "#ffffff", "grid": "#f2f2f2",
+    "node_head": "#c0c0c0", "node_body": "#ffffff", "node_border": "#808080",
+    "row_hover": "#e8e8e8", "row_selected": "#b9c6ee", "row_related": "#dde3f5",
+    "line": "#404040", "link": "#000080", "label": "#000000",
+}
+STYLES = ("flat", "console", "plasma", "classic")
 # Status and kind colors: clear, saturated hues (no pastels). set_mode() fits them to the
 # theme, so that each is readable as text on its background, and substitutes the color-blind
 # set when required.
@@ -129,6 +140,8 @@ def base_colors(dark):
     """A theme's own colors (not the status colors), in the current style."""
     if MODE.get("style") == "plasma":
         return PLASMA_LIGHT if MODE.get("slate") else PLASMA_DARK
+    if MODE.get("style") == "classic":
+        return CLASSIC
     if MODE.get("style") == "console":
         return CONSOLE_DARK if dark else CONSOLE_LIGHT
     return DARK if dark else LIGHT
@@ -153,7 +166,7 @@ def set_mode(dark, colorblind=None, vibrant=None, style=None):
         MODE["style"] = style if style in STYLES else "flat"
     # (Plasma: the screens always dark; the Dark theme setting picks the chassis)
     MODE["slate"] = MODE["style"] == "plasma" and not dark
-    dark = dark or MODE["style"] == "plasma"
+    dark = (dark or MODE["style"] == "plasma") and MODE["style"] != "classic"  # (light only)
     MODE["dark"] = dark
     if colorblind is not None:
         MODE["colorblind"] = bool(colorblind)
@@ -270,11 +283,12 @@ def stylesheet(c):
     dated); the Console style (console.py) on top of it, its corners squared to 2 px. `c` is
     colors() as names ("#rrggbb")."""
     flat = _flat_sheet(c)
-    if MODE.get("style") not in ("console", "plasma"):
+    if MODE.get("style") not in ("console", "plasma", "classic"):
         return flat
     import re
     from . import console
-    return re.sub(r"(border(-[a-z]+)*-radius): *\d+px", r"\1: 2px", flat) + \
+    corner = "0px" if MODE.get("style") == "classic" else "2px"
+    return re.sub(r"(border(-[a-z]+)*-radius): *\d+px", r"\1: " + corner, flat) + \
         console.sheet(c, is_dark())
 
 

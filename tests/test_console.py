@@ -168,3 +168,35 @@ class PlasmaTest(unittest.TestCase):
         from dante_mapper.gui import settingsdialog
         self.assertIn("plasma", dict(settingsdialog.UI_STYLES))
         self.assertIn("plasma", theme.STYLES)
+
+
+class ClassicTest(unittest.TestCase):
+    """Settings → Appearance → Style → Classic."""
+
+    def tearDown(self):
+        theme.set_mode(True, style="flat")
+
+    def test_light_only_square_corners_no_glass(self):
+        theme.set_mode(True, style="classic")
+        self.assertFalse(theme.is_dark())  # (light only)
+        self.assertEqual(theme.base_colors(False), theme.CLASSIC)
+        self.assertTrue(console.on() and console.classic())
+        sheet = theme.stylesheet({k: v for k, v in theme.CLASSIC.items()} | {
+            "up_arrow": "", "down_arrow": "", **{k: "#000000" for k in theme.STATUS}})
+        self.assertNotRegex(sheet, r"radius: *[1-9]")  # (square corners)
+        self.assertIn(console.CLASSIC_PICK, sheet)  # (navy selection)
+        image = QImage(60, 40, QImage.Format_ARGB32_Premultiplied)
+        image.fill(0)
+        with QPainter(image) as p:
+            console.crt(p, QRectF(0, 0, 60, 40))
+        self.assertEqual(image.pixel(0, 0), 0)  # (no CRT glass)
+
+    def test_bevel(self):
+        """A module's edge: white top and left, dark bottom and right."""
+        theme.set_mode(False, style="classic")
+        image = QImage(20, 20, QImage.Format_ARGB32_Premultiplied)
+        image.fill(QColor("#c0c0c0"))
+        with QPainter(image) as p:
+            console.edges(p, QRectF(0, 0, 20, 20), 6)
+        self.assertEqual(QColor(image.pixel(5, 0)).name(), "#ffffff")
+        self.assertEqual(QColor(image.pixel(5, 19)).name(), "#404040")
