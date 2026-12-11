@@ -463,11 +463,13 @@ class CheckDepsTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             path = os.path.join(tmp, "deps.txt")
             self.assertEqual(cli.check_deps(path), 0)
-            self.assertIn("ok       paramiko", open(path).read())
+            with open(path) as f:
+                self.assertIn("ok       paramiko", f.read())
             saved = cli.DEPENDENCIES
             cli.DEPENDENCIES = saved + (("no_such_package_xyz", "a test"),)
             try:
                 self.assertEqual(cli.check_deps(path), 1)
-                self.assertIn("MISSING  no_such_package_xyz", open(path).read())
+                with open(path) as f:
+                    self.assertIn("MISSING  no_such_package_xyz", f.read())
             finally:
                 cli.DEPENDENCIES = saved
