@@ -61,11 +61,17 @@ SCROLL = 17  # px: a classic scroll bar's width and the size of its arrow button
 # Plasma (always dark): the chassis near black; the screens black, lit orange.
 PLASMA_PICK = "background: #5a2008; color: #ffd6b8;"
 PLASMA_STRIPE = ("#140905", "#24120a", "#040100")
-PLASMA_KEY = ("background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #4a423d, "
-              "stop:0.5 #332d29, stop:1 #241f1c); border: 1px solid #0c0a09; "
-              "border-top-color: #5f5650; border-left-color: #4d4540; "
-              "border-bottom-color: #060504; border-right-color: #100d0b; color: #ffc49a;")
-PLASMA_HOVER = "stop:0 #554c46, stop:0.5 #3c3530, stop:1 #2b2521"
+# Its keys: black glass, as the screens, with amber legends; on, the key glows ember orange.
+PLASMA_KEY = ("background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #5a3e2e, "
+              "stop:0.45 #36231a, stop:0.55 #2a1a12, stop:1 #170c07); "
+              "border: 1px solid #000000; border-top-color: #8a6450; "
+              "border-left-color: #5e4234; border-bottom-color: #000000; "
+              "border-right-color: #0a0503; color: #ffb27a;")
+PLASMA_HOVER = "stop:0 #6a4a38, stop:0.45 #422b20, stop:0.55 #331f16, stop:1 #1d0f09"
+PLASMA_LIT = ("background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #2a0e04, "
+              "stop:0.5 #5a2008, stop:1 #8a3410); color: #ffe2c8; border: 1px solid #ff6a20; "
+              "border-top-color: #000000; border-left-color: #1a0802; "
+              "border-bottom-color: #ffa060;")  # (pressed in, glowing)
 # Plasma on the slate chassis (Dark theme off): cream keys, dark labels.
 SLATE_KEY = ("background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #ebe6d8, "
              "stop:0.5 #d8d2c1, stop:1 #bfb8a5); border: 1px solid #23262a; "
@@ -129,7 +135,7 @@ def _hover(dark):
 
 
 def _lit():
-    return CLASSIC_LIT if classic() else LIT
+    return CLASSIC_LIT if classic() else PLASMA_LIT if plasma() and not slate() else LIT
 
 
 def _stripe(dark):
@@ -199,7 +205,7 @@ def sheet(c, dark):
                   hi=CLASSIC_HI if old else SLATE_HI if slate() else HI[dark],
                   lo=CLASSIC_LO if old else SLATE_LO if slate() else LO[dark],
                   stripe=stripe[0], ehi=stripe[1], elo=stripe[2],
-                  size=SCROLL, **_assets(dark))
+                  size=SCROLL, r=corner(), **_assets(dark))
     return """
 QPushButton, QComboBox, QToolButton[segment="true"], QHeaderView::section { %(key)s }
 QPushButton:hover, QComboBox:hover, QToolButton[segment="true"]:hover {
@@ -220,7 +226,7 @@ QMenuBar, QStatusBar, QWidget#pagebar { background: qlineargradient(x1:0, y1:0, 
     %(bar)s); border-top: 1px solid %(hi)s; border-bottom: 1px solid %(lo)s; }
 QToolBar { background: qlineargradient(x1:0, y1:0, x2:0, y2:1, %(bar)s);
     border-bottom: 1px solid %(lo)s; }
-QToolBar QToolButton { %(key)s padding: 3px; }
+QToolBar QToolButton { %(key)s padding: 3px; border-radius: %(r)s; }
 QToolBar QToolButton:checked { %(lit)s }
 QCheckBox::indicator { width: 13px; height: 13px; background: %(base)s; %(sunk)s }
 QCheckBox::indicator:checked { %(lit)s }
@@ -255,6 +261,9 @@ QTableView::item:alternate, QTreeView::item:alternate, QListView::item:alternate
 QTableView::item:alternate:selected, QTreeView::item:alternate:selected,
 QListView::item:alternate:selected { %(pick)s }
 QTabBar::tab { %(key)s padding: 4px 12px; margin-right: -1px; border-radius: 0px; }
+QTabBar::tab:first { border-top-left-radius: %(r)s; border-bottom-left-radius: %(r)s; }
+QTabBar::tab:last { border-top-right-radius: %(r)s; border-bottom-right-radius: %(r)s; }
+QTabBar::tab:only-one { border-radius: %(r)s; }
 QTabBar::tab:hover { background: qlineargradient(x1:0, y1:0, x2:0, y2:1, %(hover)s); }
 QTabBar::tab:selected { %(lit)s }
 """ % values + (CLASSIC_EXTRA % values if old else "")
@@ -272,14 +281,21 @@ QCheckBox::indicator:checked { background: #ffffff; %(sunk)s image: url(%(tick)s
 def segmented(c, dark, padding="4px 8px"):
     """The style sheet of a row of tab keys (the page tabs; Primary / Secondary / Both): raised
     keys side by side, the chosen one lit. `c`: the theme's colors by key, as names."""
-    return ("QToolButton { %s padding: %s; margin: 0; border-radius: 0px; }"
-            "QToolButton#first { border-top-left-radius: 2px; border-bottom-left-radius: 2px; }"
-            "QToolButton#last { border-top-right-radius: 2px;"
-            " border-bottom-right-radius: 2px; }"
-            "QToolButton:hover { background: qlineargradient(x1:0, y1:0, x2:0, y2:1, %s); }"
-            "QToolButton:checked { %s }"
-            "QToolButton:disabled { color: %s; }" % (_key(dark), padding, _hover(dark), _lit(),
-                                                     c["faint"]))
+    return ("QToolButton { %(key)s padding: %(pad)s; margin: 0; border-radius: 0px; }"
+            "QToolButton#first { border-top-left-radius: %(r)s;"
+            " border-bottom-left-radius: %(r)s; }"
+            "QToolButton#last { border-top-right-radius: %(r)s;"
+            " border-bottom-right-radius: %(r)s; }"
+            "QToolButton:hover { background: qlineargradient(x1:0, y1:0, x2:0, y2:1, %(hover)s); }"
+            "QToolButton:checked { %(lit)s }"
+            "QToolButton:disabled { color: %(faint)s; }"
+            % {"key": _key(dark), "pad": padding, "r": corner(), "hover": _hover(dark),
+               "lit": _lit(), "faint": c["faint"]})
+
+
+def corner():
+    """Every key's and tab's corner radius: 2 px; square in Classic."""
+    return "0px" if classic() else "2px"
 
 
 def _alpha(name, alpha):
@@ -404,7 +420,8 @@ def screen_rows(p, rect, row_height, top_offset=0):
 # --- CRT glass over the screens ------------------------------------------------------------
 
 _GLASS = {}  # (width, height, dark, ratio) -> the glass, drawn once for each size
-CORNER_SOFT = 4  # px: the soft edge where a screen's rounded corner meets the bezel
+CORNER_R = 6  # px: a screen's rounded corners (small: text at a corner is not hidden)
+CORNER_SOFT = 2  # px: the soft edge where a screen's rounded corner meets the bezel
 
 
 def _glass(width, height, dark, ratio=1.0):
@@ -446,21 +463,25 @@ def _glass(width, height, dark, ratio=1.0):
         edge.setColorAt(1, _alpha("#000000", 0))
         p.fillRect(rect, edge)
     # A reflection across the top, curved with the glass.
-    shine = QPainterPath()
-    shine.addEllipse(QRectF(-width * .15, -height * .55, width * 1.3, height * .95))
-    glow = QLinearGradient(rect.topLeft(), QPointF(0, height * .4))
+    # (a gradient that fades out on every side: an edge to the shine showed as a hard curve
+    # across the screen and its top corners)
+    p.save()
+    p.translate(width / 2, -height * .1)
+    p.scale(width * .7, height * .5)
+    glow = QRadialGradient(QPointF(0, 0), 1)
     glow.setColorAt(0, _alpha("#ffffff", .10 if dark else .16))
     glow.setColorAt(1, _alpha("#ffffff", 0))
-    p.fillPath(shine, glow)
+    p.fillRect(QRectF(-1, -1, 2, 2), glow)
+    p.restore()
     # The corners rounded: the bezel's color outside the curve, its edge soft (the glass
     # curving into the bezel), not a hard cut.
-    radius = min(12.0, min(width, height) / 8)
+    radius = min(CORNER_R, min(width, height) / 8)
     corners = QPainterPath()
     corners.addRect(rect)
     bezel = QColor(LO[dark])
     for i in range(CORNER_SOFT, -1, -1):
         inside = QPainterPath()
-        inside.addRoundedRect(rect, radius + i * 1.5, radius + i * 1.5)
+        inside.addRoundedRect(rect, radius + i, radius + i)
         bezel.setAlphaF(.18 if i else 1.0)
         p.fillPath(corners.subtracted(inside), bezel)
     p.end()
@@ -523,6 +544,9 @@ def crt(p, rect):
     p.drawImage(QPointF(rect.x(), rect.y()), image)
 
 
+HEADER_MIN = 6  # px: a viewport further down than this has a header above it
+
+
 class Glass(QWidget):
     """The CRT glass over a screen (the map, a list, the sidebar, Details): a widget on top,
     as large as the screen's viewport, that lets the mouse through."""
@@ -543,8 +567,14 @@ class Glass(QWidget):
         self.destroyed.connect(_forget_glasses)
 
     def _place(self):
-        self.setGeometry(self.over.geometry() if self.over is not self.parent()
-                         else self.parent().rect())
+        """Over the whole screen, its rounded corners in the screen's corners (over its
+        scroll bars too); below a table's or list's header, which is not glass."""
+        screen = self.parent().rect()
+        if self.over is not self.parent():
+            top = self.over.geometry().y()
+            if top > HEADER_MIN:  # (a header above the viewport: start under it)
+                screen.setTop(top)
+        self.setGeometry(screen)
         self.raise_()
 
     def eventFilter(self, obj, event):

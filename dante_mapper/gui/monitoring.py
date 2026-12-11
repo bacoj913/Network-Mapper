@@ -77,6 +77,10 @@ SETTLE_MS = 300  # a tile resized by a reading: the page fitted again this long 
 WIDEST = 3.0  # an amplifier tile widened to fill the page: up to this many times TILE_W
 
 
+BODY_MARGINS = (14, 10, 14, 10)  # px: the page's margins around its tiles (Flat style)
+SCREEN_PAD = 10  # px: the tiles' room from a screen's edges (Console, Plasma and Classic)
+
+
 def _colors():
     return theme.colors(theme.is_dark())
 
@@ -1929,7 +1933,8 @@ class MonitoringPage(QWidget):
         body.setAttribute(Qt.WA_StyledBackground, True)
         outer.addWidget(body, 1)
         box = QVBoxLayout(body)
-        box.setContentsMargins(14, 10, 14, 10)
+        self.body_box = box  # (its margins: set_screen_edges)
+        box.setContentsMargins(*BODY_MARGINS)
         box.setSpacing(8)
         # The tabs centered on the page (between the device list and Details when they are
         # open); the Show list at the left and the problem count at the right. Only when the
@@ -2059,6 +2064,22 @@ class MonitoringPage(QWidget):
         self._tab(0)
 
     # --- the model -------------------------------------------------------------------------
+
+    def set_screen_edges(self, on):
+        """Console, Plasma and Classic: the screen out to the page's edges (no margin of
+        chassis around it); Flat: the page's margins."""
+        self.body_box.setContentsMargins(*((0, 0, 0, 0) if on else BODY_MARGINS))
+        # (the tiles kept off the screen's edges, inside it instead)
+        for page in (self.amps, self.receivers, self.switches):
+            box = page.layout()
+            if not hasattr(page, "own_margins"):
+                page.own_margins = box.contentsMargins()
+            m = page.own_margins
+            pad = SCREEN_PAD if on else 0
+            box.setContentsMargins(m.left() + pad, m.top() + pad, m.right() + pad,
+                                   m.bottom() + pad)
+        for view in (self.amps_view, self.receivers_view, self.switches_view):
+            view.changed()
 
     def set_model(self, model, profile=None, codes=None, style="split", switch_codes=None,
                   switch_style="split"):

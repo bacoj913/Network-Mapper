@@ -1554,6 +1554,7 @@ class MainWindow(QMainWindow):
         self.monitoring_page.buttons.setStyleSheet(zoom_style)  # (the same on Monitoring)
         from .monitoring import NOTE_STYLE
         self.monitoring_page.note.setStyleSheet(NOTE_STYLE % c)
+        self.monitoring_page.set_screen_edges(console.on())
         # A panel's heading; in Classic, a navy title bar.
         heading = ("background: %s; color: #ffffff; font-weight: bold; padding: 3px 6px;"
                    % console.CLASSIC_TITLE if console.classic() else
