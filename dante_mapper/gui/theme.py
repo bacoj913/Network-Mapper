@@ -277,6 +277,16 @@ def palette(dark):
     return p
 
 
+def corners(sheet):
+    """`sheet` with its rounded corners as the style has them: square in Classic, 2 px in
+    Console and Plasma, as written in Flat."""
+    if MODE.get("style") not in ("console", "plasma", "classic"):
+        return sheet
+    import re
+    corner = "0px" if MODE.get("style") == "classic" else "2px"
+    return re.sub(r"(border(-[a-z]+)*-radius): *\d+px", r"\1: " + corner, sheet)
+
+
 def stylesheet(c):
     """A consistent appearance for every standard widget, in the theme's colors: flat,
     rounded and understated, like a current macOS or Windows 11 app (Qt's own Fusion style is
@@ -285,11 +295,8 @@ def stylesheet(c):
     flat = _flat_sheet(c)
     if MODE.get("style") not in ("console", "plasma", "classic"):
         return flat
-    import re
     from . import console
-    corner = "0px" if MODE.get("style") == "classic" else "2px"
-    return re.sub(r"(border(-[a-z]+)*-radius): *\d+px", r"\1: " + corner, flat) + \
-        console.sheet(c, is_dark())
+    return corners(flat) + console.sheet(c, is_dark())
 
 
 def _flat_sheet(c):

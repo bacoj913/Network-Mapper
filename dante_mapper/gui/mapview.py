@@ -17,6 +17,7 @@ from .widgets import Blinker, NewDevices, accept_pinch, issue_lines, pinch
 
 GIGABIT = 1000
 SNAP = 24  # px: a switch dropped this close to the header line of the switch beside it snaps
+DRAG_START = 6  # px (Manhattan) the pointer moves before a press becomes a drag
 # into line with it
 LINE_WIDTH = 2.0  # px: every line on the map (links, rails, trunks)
 ZOOMED_OUT = 0.25  # below this scale (12 px names drawn 3 px high) names cannot be read:
@@ -1057,7 +1058,10 @@ class MapScene(QGraphicsScene):
             hubs.append(hub)
             todo.extend(hub.children + getattr(hub, "left", []) + getattr(hub, "right", []))
         items = [self.hubs[h.id] for h in hubs if h.id in self.hubs]
-        items += [self.rows[d["id"]] for h in hubs for d, _ in h.devices if d["id"] in self.rows]
+        # (its rows: devices, group header rows and PA View's second rows)
+        rows = [self.rows.get(d["id"]) or self.copies.get(d["id"]) for h in hubs
+                for d, _ in h.devices]
+        items += [row for row in rows if row is not None]
         return {h.id for h in hubs}, items
 
     def snap(self, hub_id, dx, dy):
@@ -1257,6 +1261,7 @@ class MapView(QGraphicsView):
     backgroundMenu = Signal(QPoint)  # ... on the map's background
     deviceDropped = Signal(str, str)  # a device dragged onto a node: device id, node id
     hubMoved = Signal(str, float, float)  # a switch dragged by its title bar: id, dx, dy
+    dragEnded = Signal()  # a drag finished or canceled (the window redraws if it waited)
     hubClicked = Signal(str)
     deviceOpened = Signal(str)  # a device double-clicked: open it (in Config)
     hubOpened = Signal(str)  # a switch's title bar double-clicked
@@ -1312,6 +1317,9 @@ class MapView(QGraphicsView):
         self._reshape.setInterval(150)
         self._reshape.timeout.connect(self._check_shape)
         self._drag_to = None  # (the newest pointer position while a switch is dragged)
+        self._dragging = self._moving = None  # a device, or a switch, pressed on to drag
+        self._press = None
+        self._started = False  # the pointer moved past DRAG_START: a drag, not a click
         self._drag_timer = QTimer(self)
         self._drag_timer.setSingleShot(True)
         self._drag_timer.setInterval(16)
@@ -1511,9 +1519,49 @@ class MapView(QGraphicsView):
                 return
         self.backgroundMenu.emit(event.globalPos())
 
+    def dragging(self):
+        """True while a device or a switch is pressed on to drag (the window waits to redraw
+        the map until it is dropped)."""
+        return self._dragging is not None or self._moving is not None
+
+    def _past_start(self, pos):
+        """True once the pointer has moved past DRAG_START since the press; it stays a drag
+        from then on, even back near where it started."""
+        if not self._started and self._press is not None and \
+                (pos - self._press).manhattanLength() > DRAG_START:
+            self._started = True
+        return self._started
+
+    def cancel_drag(self):
+        """Put a dragged switch back, clear a dragged device's highlight, and end the drag."""
+        moving, drag = self._moving, self._dragging
+        self._drag_timer.stop()
+        self._drag_to = None
+        self._dragging = self._moving = None
+        self._press, self._started = None, False
+        self.setDragMode(QGraphicsView.ScrollHandDrag)
+        self.viewport().setCursor(Qt.ArrowCursor)
+        if moving is not None:
+            self.map.drag_preview(moving[0].hub.id, *moving[1], 0, 0)
+        if drag is not None:
+            self.map.highlight()
+        if moving is not None or drag is not None:
+            self.dragEnded.emit()
+
+    def keyPressEvent(self, event):
+        """Esc while dragging: cancel the drag."""
+        if event.key() == Qt.Key_Escape and self.dragging():
+            self.cancel_drag()
+            return
+        super().keyPressEvent(event)
+
     def mousePressEvent(self, event):
         """Remember the press position; on a device, prepare to drag it."""
+        if self.dragging():  # (another button pressed during a drag: cancel it)
+            self.cancel_drag()
+            return
         self._press = event.position()
+        self._started = False
         # Pressing on a device starts dragging it (to move it under a switch), not the map.
         self._dragging = None
         self._moving = None  # a switch dragged by its title bar: (its node, its group)
@@ -1534,9 +1582,12 @@ class MapView(QGraphicsView):
 
     def mouseMoveEvent(self, event):
         """While a device is dragged, highlight the node it would be dropped onto."""
-        moving = getattr(self, "_moving", None)
-        if moving is not None and self._press is not None and \
-                (event.position() - self._press).manhattanLength() > 6:
+        if self.dragging() and not event.buttons() & Qt.LeftButton:
+            # (the release was lost: outside the window, or to a menu)
+            self.cancel_drag()
+            return
+        moving = self._moving
+        if moving is not None and self._past_start(event.position()):
             self.viewport().setCursor(Qt.ClosedHandCursor)
             # (drawn at most once a frame, at the newest position: the pointer sends moves
             # faster than the map can be drawn, and the switch fell behind it)
@@ -1544,9 +1595,8 @@ class MapView(QGraphicsView):
             if not self._drag_timer.isActive():
                 self._drag_timer.start()
             return
-        drag = getattr(self, "_dragging", None)
-        if drag is not None and self._press is not None and \
-                (event.position() - self._press).manhattanLength() > 6:
+        drag = self._dragging
+        if drag is not None and self._past_start(event.position()):
             self.viewport().setCursor(Qt.ClosedHandCursor)
             target = self._hub_at(event.position())
             self.map.highlight(device_id=_device_id(drag),
@@ -1555,8 +1605,8 @@ class MapView(QGraphicsView):
 
     def _drag_frame(self):
         """Draw the dragged switch's group at the newest pointer position."""
-        moving = getattr(self, "_moving", None)
-        if moving is None or getattr(self, "_drag_to", None) is None:
+        moving = self._moving
+        if moving is None or self._drag_to is None:
             return
         delta = self.mapToScene(self._drag_to.toPoint()) - moving[2]
         # The group moves as one, its lines and link labels following.
@@ -1593,14 +1643,16 @@ class MapView(QGraphicsView):
     def _release(self, event):
         """Finish a click or drag: drop a dragged device on a node, or select what was clicked
         (a device, a node's title bar, or nothing)."""
-        drag = getattr(self, "_dragging", None)
-        moving = getattr(self, "_moving", None)
+        drag, moving, started = self._dragging, self._moving, self._started
         self._drag_timer.stop()
         self._drag_to = None
         self._dragging = self._moving = None
+        self._started = False
         self.setDragMode(QGraphicsView.ScrollHandDrag)
-        if moving is not None and self._press is not None and \
-                (event.position() - self._press).manhattanLength() > 6:
+        if drag is not None or moving is not None:
+            # (after the drop is handled: the window redraws if it waited for the drop)
+            QTimer.singleShot(0, self.dragEnded.emit)
+        if moving is not None and started:
             delta = self.mapToScene(event.position().toPoint()) - moving[2]
             self._press = None
             self.auto_fit = False  # keep the view where it is when the map is redrawn
@@ -1608,8 +1660,7 @@ class MapView(QGraphicsView):
             self.hubMoved.emit(moving[0].hub.id,
                                *self.map.snap(moving[0].hub.id, delta.x(), delta.y()))
             return
-        if drag is not None and self._press is not None and \
-                (event.position() - self._press).manhattanLength() > 6:
+        if drag is not None and started:
             target = self._hub_at(event.position())
             self._press = None
             super().mouseReleaseEvent(event)

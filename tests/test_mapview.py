@@ -62,6 +62,80 @@ class DragTest(unittest.TestCase):
                                view.mapToScene(0, 0).x())
 
 
+def _move(view, x, buttons):
+    from PySide6.QtCore import QPointF, Qt
+    from PySide6.QtGui import QMouseEvent
+    view.mouseMoveEvent(QMouseEvent(QMouseEvent.MouseMove, QPointF(x, 0), QPointF(x, 0),
+                                    Qt.NoButton, buttons, Qt.NoModifier))
+
+
+class DragFixTest(unittest.TestCase):
+    def _view(self):
+        from PySide6.QtCore import QPointF
+        view = mapview.MapView()
+        self.drawn = []
+        view.map.snap = lambda hub_id, dx, dy: (dx, dy)
+        view.map.drag_preview = lambda hub_id, ids, items, dx, dy: self.drawn.append((dx, dy))
+
+        class Hub:
+            id = "sw1"
+
+        class Item:
+            hub = Hub()
+        view._moving = (Item(), (set(), []), view.mapToScene(0, 0))
+        view._press = QPointF(0, 0)
+        return view
+
+    def test_lost_release_cancels(self):
+        """A move with the button up (the release went elsewhere): the switch is put back
+        and the drag ends, instead of following the pointer."""
+        from PySide6.QtCore import Qt
+        view = self._view()
+        ended = []
+        view.dragEnded.connect(lambda: ended.append(1))
+        _move(view, 50, Qt.LeftButton)
+        _move(view, 60, Qt.NoButton)
+        self.assertFalse(view.dragging())
+        self.assertEqual(self.drawn[-1], (0, 0))
+        self.assertEqual(ended, [1])
+
+    def test_stays_a_drag_near_start(self):
+        """Dragged away and back near the start: still a drag (it was left moved)."""
+        from PySide6.QtCore import Qt
+        view = self._view()
+        _move(view, 50, Qt.LeftButton)
+        _move(view, 3, Qt.LeftButton)
+        view._drag_timer.stop()
+        view._drag_timer.timeout.emit()
+        self.assertAlmostEqual(self.drawn[-1][0], view.mapToScene(3, 0).x() -
+                               view.mapToScene(0, 0).x())
+
+    def test_escape_cancels(self):
+        """Esc puts the dragged switch back."""
+        from PySide6.QtCore import Qt
+        from PySide6.QtGui import QKeyEvent
+        view = self._view()
+        _move(view, 50, Qt.LeftButton)
+        view.keyPressEvent(QKeyEvent(QKeyEvent.KeyPress, Qt.Key_Escape, Qt.NoModifier))
+        self.assertFalse(view.dragging())
+        self.assertEqual(self.drawn[-1], (0, 0))
+
+
+class GroupTest(unittest.TestCase):
+    def test_header_rows_move_with_switch(self):
+        """A switch's group header rows move with it when it is dragged."""
+        from dante_mapper import demo, topology
+        from dante_mapper.gui import theme
+        scene = mapview.MapScene()
+        scene.show_model(topology.build(demo.raw()), theme.colors(False))
+        for hub in scene.layout.hubs:
+            _ids, items = scene.group(hub.id)
+            for d, _ in hub.devices:
+                row = scene.rows.get(d["id"]) or scene.copies.get(d["id"])
+                if row is not None:
+                    self.assertIn(row, items)
+
+
 class CacheTest(unittest.TestCase):
     def test_rows_and_switches_cached(self):
         """Devices and switches are drawn once and kept as pictures (panning and dragging

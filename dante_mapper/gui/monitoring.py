@@ -447,6 +447,7 @@ class Tile(QWidget):
     flash when just found. Click: `clicked(device id)`."""
 
     clicked = Signal(str)
+    suppressed = frozenset()  # {(text, device id)}: Errors → Suppress (set_suppressed)
 
     def __init__(self, device, code=None, style="split", issues=()):
         super().__init__()
@@ -492,7 +493,8 @@ class Tile(QWidget):
     def show_state(self, problems, parts, read):
         """The bottom line: the worst problem (its own and the scan's, without the device's
         name) or OK / Not read, in that problem's color, then `parts`."""
-        severity, text = _worst(list(problems) + self.issues)
+        problems = [p for p in problems if (p[1], self.id) not in Tile.suppressed]
+        severity, text = _worst(problems + self.issues)
         self.key = severity if severity in ("error", "warning") else None
         state = without_name(text, self.device["name"]) or ("OK" if read else "Not read")
         self.info.setText(state)
@@ -2082,9 +2084,17 @@ class MonitoringPage(QWidget):
                        if (d.get("rcp") or {}).get("settings")),
                       key=lambda d: L.natural_key(d["name"]))
 
+    def set_suppressed(self, keys):
+        """Errors → Suppress: the issues not shown ({(text, device id)}), on the tiles and in
+        the problem count, from the scan and from the live readings."""
+        Tile.suppressed = frozenset(keys)
+        self.refresh()
+
     def _issues(self):
         issues = {}
         for issue in (self.model or {}).get("issues") or []:
+            if (issue.get("text"), issue.get("device")) in Tile.suppressed:
+                continue
             for key in ("device", "switch"):
                 if issue.get(key):
                     issues.setdefault(issue[key], []).append((issue["severity"],

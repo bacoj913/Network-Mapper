@@ -326,10 +326,10 @@ class WirelessPage(QWidget):
             part["audio"].set_level(ch.get("audio") if ch.get("tx") else None)
             for side, light in part["lights"].items():
                 on = ch.get("tx") and ch.get("antenna") == side
-                light.setStyleSheet(
+                light.setStyleSheet(theme.corners(
                     "border-radius: 3px; font-weight: 600; background: %s; color: %s;" % (
                         c["info"].name() if on else c["base"].name(),
-                        "#ffffff" if on else c["muted"].name()))
+                        "#ffffff" if on else c["muted"].name())))
         r = self.reading
         for name, value in (("Model", r.get("model")), ("Firmware", r.get("firmware")),
                             ("Band", r.get("band")), ("Device ID", r.get("device_id"))):

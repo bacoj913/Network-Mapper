@@ -266,12 +266,14 @@ class LayoutTest(unittest.TestCase):
                    any(c.devices for c in h.children))
         below = next(c for c in hub.children if c.devices)
         lay = layout.build(model, moved={hub.id: (300, 120), "gone": (5, 5)})
+        dx, dy = lay.moved[hub.id]  # (pushed sideways if it landed on another card)
+        self.assertEqual(dy, 120)
         moved = {h.id: h for h in lay.hubs}
         for h in (hub, below):
             self.assertEqual((moved[h.id].rect.x - h.rect.x, moved[h.id].rect.y - h.rect.y),
-                             (300, 120))
+                             (dx, dy))
         device = below.devices[0][0]["id"]  # a device two levels down moves too
-        self.assertEqual(lay.rows[device].x - plain.rows[device].x, 300)
+        self.assertEqual(lay.rows[device].x - plain.rows[device].x, dx)
         up = next(ln for ln in lay.lines if ln.get("child") == hub.id)
         # Straight down from the parent's rail, which reaches across to it.
         (x0, y0), (x1, y1) = up["points"]
@@ -285,6 +287,21 @@ class LayoutTest(unittest.TestCase):
         inside = next(ln for ln in lay.lines if ln.get("child") == below.id)
         self.assertEqual(len(inside["points"]), 2)  # within the group: moved, not bent
         self.assertGreaterEqual(lay.bounds.right, max(h.rect.right for h in lay.hubs))
+
+    def test_dragged_switch_kept_clear(self):
+        """A switch dropped on another card is pushed sideways until it overlaps none (a move
+        saved on an earlier map can land on a card the new layout put there)."""
+        model = topology.build(demo.raw())
+        plain = layout.build(model)
+        a, b = [h for h in plain.hubs if h.parent is not None][:2]
+        lay = layout.build(model, moved={a.id: (b.rect.x - a.rect.x + 10,
+                                                b.rect.y - a.rect.y + 10)})
+        for h in lay.hubs:
+            for k in lay.hubs:
+                if h is not k:
+                    self.assertFalse(h.rect.x < k.rect.right and k.rect.x < h.rect.right and
+                                     h.rect.y < k.rect.bottom and k.rect.y < h.rect.bottom,
+                                     (h.id, k.id))
 
     def test_empty(self):
         """An empty map lays out with nothing in it, without errors."""

@@ -5,8 +5,9 @@ import time
 
 from PySide6.QtCore import QEvent, QObject, QRect, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QPainter
-from PySide6.QtWidgets import (QApplication, QButtonGroup, QHBoxLayout, QLabel, QMenu,
-                               QPinchGesture, QSizePolicy, QToolButton, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QAbstractButton, QApplication, QButtonGroup, QComboBox,
+                               QHBoxLayout, QLabel, QMenu, QPinchGesture, QSizePolicy,
+                               QTabBar, QToolButton, QVBoxLayout, QWidget)
 
 
 def accept_pinch(view):
@@ -28,6 +29,49 @@ def pinch(view, event):
     factor = gesture.scaleFactor() \
         if gesture.changeFlags() & QPinchGesture.ScaleFactorChanged else 1.0
     return factor or 1.0, view.viewport().mapFromGlobal(gesture.centerPoint()).toPoint()
+
+
+KEY_REASONS = (Qt.TabFocusReason, Qt.BacktabFocusReason, Qt.ShortcutFocusReason)
+KEEP_REASONS = (Qt.PopupFocusReason, Qt.ActiveWindowFocusReason)
+
+
+def _clicked_only(widget):
+    """True for a control that is clicked, not typed in: a button, a page key, a tab, a
+    drop-down list (not one that takes typing)."""
+    if isinstance(widget, QComboBox):
+        return not widget.isEditable()
+    return isinstance(widget, (QAbstractButton, QTabBar))
+
+
+class KeyboardFocus(QObject):
+    """Buttons, keys, tabs and drop-down lists take keyboard focus (and show its outline)
+    only from the Tab key: a click, or a page opening, leaves them without it."""
+
+    def eventFilter(self, obj, event):
+        """Tab focus for clicked controls; focus from anything but the keyboard is dropped."""
+        kind = event.type()
+        if kind not in (QEvent.Polish, QEvent.FocusIn, QEvent.FocusOut) \
+                or not isinstance(obj, QWidget) or not _clicked_only(obj):
+            return False
+        if kind == QEvent.Polish:
+            if obj.focusPolicy() & Qt.ClickFocus:
+                obj.setFocusPolicy(Qt.TabFocus)
+        elif kind == QEvent.FocusIn:
+            if event.reason() in KEY_REASONS:
+                obj.setProperty("keyFocus", True)
+            elif not (event.reason() in KEEP_REASONS and obj.property("keyFocus")):
+                obj.setProperty("keyFocus", False)
+                obj.clearFocus()
+        elif event.reason() not in KEEP_REASONS:
+            obj.setProperty("keyFocus", False)
+        return False
+
+
+def install_keyboard_focus(app):
+    """KeyboardFocus for the whole application (once)."""
+    if getattr(app, "keyboard_focus", None) is None:
+        app.keyboard_focus = KeyboardFocus(app)
+        app.installEventFilter(app.keyboard_focus)
 
 
 class PageBar(QWidget):

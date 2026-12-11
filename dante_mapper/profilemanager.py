@@ -17,10 +17,12 @@ def main():
         return 2
     from .gui import profilemanager, theme
     from .gui.window import APP_NAME, CalmStyle
+    from .gui.widgets import install_keyboard_focus
     app = QApplication.instance() or QApplication(sys.argv[:1])
     app.setApplicationName(APP_NAME)
     app.setOrganizationName("NetworkMapper")
     app.setStyle(CalmStyle("Fusion"))
+    install_keyboard_focus(app)
     settings = QSettings()
     dark = settings.value("dark", True, type=bool)
     theme.set_mode(dark)

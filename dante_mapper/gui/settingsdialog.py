@@ -80,7 +80,8 @@ UNITS = (("metric", "Metric (°C, m)"), ("imperial", "Imperial (°F, ft)"))
 UI_STYLES = (("flat", "Flat"), ("console", "Console"), ("plasma", "Plasma"),
              ("classic", "Classic"))
 METER_STYLES = (("solid", "Solid"), ("segmented", "Segmented"), ("lcd", "LCD"),
-                ("plasma_segmented", "Plasma Segmented"), ("plasma", "Plasma"))
+                ("lcd_color", "Color LCD"), ("plasma_segmented", "Plasma Segmented"),
+                ("plasma", "Plasma"))
 METER_UNITS = (("dBFS", "dBFS"), ("dBu", "dBu"))
 METER_REFERENCES = (("ebu", "EBU (+18 dBu)"), ("smpte", "SMPTE (+24 dBu)"))
 METER_INPUTS = (("ppm", "PPM"), ("rms", "RMS"))
@@ -712,7 +713,8 @@ class SettingsDialog(QDialog):
         form.addRow("Units", self.units)
         self.meter_style = _combo(METER_STYLES, self.prefs.get("meter_style") or "solid")
         self.meter_style.setToolTip("Segmented: LED segments. LCD: dark segments on a "
-                                    "backlight. Plasma: a glowing orange bar")
+                                    "backlight. Color LCD: green, amber and red segments on "
+                                    "a dark panel. Plasma: a glowing orange bar")
         form.addRow("Meter Style", self.meter_style)
         self.meter_input = _combo(METER_INPUTS, self.prefs.get("meter_input") or "ppm")
         self.meter_input.setToolTip("Amplifier input meters. PPM: the peak level. RMS: the "

@@ -913,11 +913,63 @@ def build(model, show_other=True, aspect=TARGET_ASPECT, moved=None, pa=False, ta
     out = arrange(best[1], best[2])
     out.columns = best[1]
     out.base_lines = [dict(line) for line in out.lines]  # as laid out, before any moves
+    moved = clear_moves(out.hubs, moved) if moved else moved
     out.moved = dict(moved or {})
     if moved:
         apply_moves(out, moved)
     set_bounds(out)
     return out
+
+
+CLEAR_GAP = 12  # px: a dragged switch is kept at least this far from any other card
+
+
+def clear_moves(hubs, moved, rounds=20):
+    """`moved` with each dragged switch pushed sideways, as little as needed, until its cards
+    (it and everything under it) overlap no other card. A move saved on an earlier map can
+    land on a card the new layout put there (a new device made a switch longer or wider)."""
+    moved = {k: tuple(v) for k, v in moved.items()}
+    by_id = {h.id: h for h in hubs}
+
+    def under(hub):
+        """The ids of a hub and everything under it."""
+        ids, todo = set(), [hub]
+        while todo:
+            h = todo.pop()
+            ids.add(h.id)
+            todo += list(h.children) + list(getattr(h, "left", [])) + \
+                list(getattr(h, "right", []))
+        return ids
+
+    def depth(hub_id):
+        n, h = 0, by_id[hub_id]
+        while h.parent is not None:
+            n, h = n + 1, h.parent
+        return n
+    for hub_id in sorted((k for k in moved if k in by_id), key=depth):
+        group = under(by_id[hub_id])
+        for _ in range(rounds):
+            shift = shifts(hubs, moved)
+            boxes = {h.id: (h.rect.x + shift[h.id][0], h.rect.y + shift[h.id][1],
+                            h.rect.w, h.rect.h) for h in hubs if h.rect}
+            push = None
+            for a in group & set(boxes):
+                ax, ay, aw, ah = boxes[a]
+                for b, (bx, by, bw, bh) in boxes.items():
+                    if b in group or not (ax < bx + bw + CLEAR_GAP and
+                                          bx < ax + aw + CLEAR_GAP and
+                                          ay < by + bh and by < ay + ah):
+                        continue
+                    right = bx + bw + CLEAR_GAP - ax
+                    left = bx - CLEAR_GAP - (ax + aw)
+                    step = right if right < -left else left
+                    if push is None or abs(step) > abs(push):
+                        push = step
+            if push is None:
+                break
+            dx, dy = moved[hub_id]
+            moved[hub_id] = (dx + push, dy)
+    return moved
 
 
 def apply_moves(lay, moved):

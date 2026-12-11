@@ -46,7 +46,8 @@ from . import (bridgewindow, clockpage, connections, console, errorswindow, gcgu
                settingsdialog, sidebar, switches, theme, tablefit, toolswindow, trunkwindow)
 from .switches import OWN_COLOR_ROLE, paint_vlan
 from .settingsdialog import SettingsDialog
-from .widgets import Blinker, NewDevices, RowFlash, empty_model, issue_lines, table_text
+from .widgets import (Blinker, NewDevices, RowFlash, empty_model, install_keyboard_focus,
+                      issue_lines, table_text)
 
 APP_NAME = "Network Mapper"
 # The pages, in the order of the toolbar's segmented control (and Ctrl/⌘+1 to 8). These names
@@ -619,6 +620,9 @@ class MainWindow(QMainWindow):
         self.view.backgroundMenu.connect(self._background_menu)
         self.view.deviceDropped.connect(self._device_dropped)
         self.view.hubMoved.connect(self._hub_moved)
+        self._redraw_waiting = None  # a redraw held back during a drag on the map
+        self.view.dragEnded.connect(lambda: self._redraw_waiting and self._redraw(
+            fit=self._redraw_waiting == "fit"))
         self.view.reshaped.connect(self._redraw)  # the window changed shape: fill it again
         # Primary | Secondary | Both: the network that the map shows, when there is a secondary.
         self.net_switch = QFrame(self.view)
@@ -1507,12 +1511,12 @@ class MainWindow(QMainWindow):
                              *self.monitoring_page.zoom_buttons.items()]:
             button.setIcon(icons.icon(name, text))
         for button in self.tool_buttons:
-            button.setStyleSheet(
+            button.setStyleSheet(theme.corners(
                 "QToolButton#tool { border: none; border-radius: 6px; }"
                 "QToolButton#tool:hover { background: %(row_hover)s; }"
                 "QToolButton#tool:checked { background: %(row_selected)s; }" % c +
                 ("QToolButton#tool:checked { %s }" % console.CLASSIC_LIT
-                 if console.classic() else ""))
+                 if console.classic() else "")))
         self.search_icon.setIcon(icons.icon("search", c["muted"], 16))
         # The segmented control and search field, in the theme's colors.
         segmented = (
@@ -1533,13 +1537,13 @@ class MainWindow(QMainWindow):
                                                             "padding: 2px 10px"))
         self.connections_page.canvas.colors = self.colors
         self.connections_page.canvas.update()
-        self.search_field.setStyleSheet(
+        self.search_field.setStyleSheet(theme.corners(
             "QLineEdit#search { border: 1px solid %(border)s; border-radius: 6px;"
             " padding: 3px 6px; background: %(base)s; color: %(text)s; }"
-            "QLineEdit#search:focus { border-color: %(accent)s; }" % c)
+            "QLineEdit#search:focus { border-color: %(accent)s; }" % c))
         self.search_count.setStyleSheet("color: %(muted)s; padding-right: 6px;" % c)
         # The map's zoom buttons: one rounded group, like the Primary / Secondary / Both control.
-        zoom_style = (
+        zoom_style = theme.corners(
             "QFrame#zoom { border: 1px solid %(border)s; border-radius: 6px;"
             " background: %(panel)s; }"
             "QToolButton { border: none; color: %(text)s; padding: 0; }"
@@ -2309,6 +2313,10 @@ class MainWindow(QMainWindow):
     def _redraw(self, *_args, fit=False):
         """Draw the map again (for the network shown, the group, Audio Devices Only, Link
         Labels and the window's shape); `fit` zooms it to fit afterwards."""
+        if self.view.dragging():  # (drawn when the switch or device is dropped)
+            self._redraw_waiting = self._redraw_waiting or ("fit" if fit else "draw")
+            return
+        self._redraw_waiting = None
         self.settings.setValue("audio_only", self.act_audio.isChecked())
         self.settings.setValue("hide_unresolved", self.act_unresolved.isChecked())
         self.settings.setValue("show_link_labels", self.act_labels.isChecked())
@@ -3649,6 +3657,7 @@ class MainWindow(QMainWindow):
             self.suppressed.discard(key)
         self.log_page.add([eventlog.entry("info", "Errors", "%s: %s" % (
             "Suppressed" if on else "No longer suppressed", text))])
+        self.monitoring_page.set_suppressed(self.suppressed)
         if self.model:
             self._redraw()
             self._fill_devices()
@@ -6592,6 +6601,7 @@ def run(options, selftest=None, quit_after=None, files=()):
     app.setApplicationName(APP_NAME)
     app.setOrganizationName("NetworkMapper")
     app.setStyle(CalmStyle("Fusion"))
+    install_keyboard_focus(app)  # (a focus outline only from the Tab key)
     if selftest:
         try:
             from . import selftest as st

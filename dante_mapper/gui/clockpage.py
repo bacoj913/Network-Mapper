@@ -249,9 +249,9 @@ class ClockPage(QWidget):
         """Add a domain's card: `title` in capitals above `lines` (rich text)."""
         card = QFrame()
         card.setObjectName("clockCard")
-        card.setStyleSheet("QFrame#clockCard { background: %s; border: 1px solid %s; "
+        card.setStyleSheet(theme.corners("QFrame#clockCard { background: %s; border: 1px solid %s; "
                            "border-radius: 8px; }" % (self.colors["panel"].name(),
-                                                      self.colors["border"].name()))
+                                                      self.colors["border"].name())))
         grid = QGridLayout(card)
         grid.setContentsMargins(14, 10, 14, 12)
         head = QLabel(title.upper())

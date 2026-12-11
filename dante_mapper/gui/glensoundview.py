@@ -27,15 +27,20 @@ CLIP = -1.0  # dBFS: a channel at or over it clips (its name red for HOLD second
 
 STYLE = {"meters": "solid", "unit": "dBFS"}  # (Settings → Meter Style, Meter Unit)
 # Meter Style: solid, segmented (LED segments), lcd (dark segments on a backlight),
-# plasma_segmented (fine orange segments) or plasma (a glowing bar, red blocks above HOT).
+# lcd_color (a color LCD: green, amber and red segments on a dark panel), plasma_segmented
+# (fine orange segments) or plasma (a glowing bar, red blocks above HOT).
 RMS_S = 0.3  # s: an RMS input meter's average (Settings → Input Meters), as a VU meter
 FALL_DB_S = 13.0  # dB a second a level falls with Smooth Fall on (a peak meter's return)
 LCD = {"panel": QColor("#9fae8a"), "ink": QColor("#1d2418")}  # (backlight, segments)
 PLASMA = {"panel": QColor("#0b0503"), "border": QColor("#2a2a2a"),
           "mark": QColor(120, 90, 40), "lead": QColor(255, 210, 150, 150),
           "lead_off": QColor(255, 210, 150, 0)}
-PITCH = {"lcd": 3, "plasma_segmented": 2, "plasma": 4}  # px a segment + its gap (plasma: the
-# red cells above HOT; under it the bar is whole)
+# Color LCD: its panel, and each section's segments (lit, unlit)
+COLOR_LCD = {"panel": QColor("#0c1210"), "ok": (QColor("#3ee05a"), QColor(62, 224, 90, 30)),
+             "warning": (QColor("#ffc928"), QColor(255, 201, 40, 30)),
+             "error": (QColor("#ff3b2f"), QColor(255, 59, 47, 34))}
+# px a segment + its gap (plasma: the red cells above HOT; under it the bar is whole)
+PITCH = {"lcd": 3, "lcd_color": 3, "plasma_segmented": 2, "plasma": 4}
 _STRIPS = {}  # (style, size, scale, ...) -> {"lit", "dark", "red"}: a meter's travel drawn
 # whole, lit and unlit, once per size (a paint copies the part it needs)
 
@@ -190,6 +195,8 @@ FADERS = {
     _fader_handle("#3a3a3a", "#f2f2f2", "#555555"),
     "lcd": _fader_track(LCD["ink"].name(), LCD["panel"].name(), "#5d6852") +
     _fader_handle("#c9c8bd", LCD["ink"].name(), "#7d7c72"),
+    "lcd_color": _fader_track(COLOR_LCD["panel"].name(), "#3ee05a", "#2a3230") +
+    _fader_handle("#2a2f2e", "#e6f2ea", "#4a5452"),
     "plasma_segmented": _PLASMA_FADER,
     "plasma": _PLASMA_FADER,
 }
@@ -239,6 +246,15 @@ def _strip(style, kind, width, height, hot, scale):
             ink.setAlphaF(0.07 if kind == "dark" else 0.88)
             for y in range(height, 0, -3):  # (a segment 2 px, a 1 px gap, from the bottom)
                 p.fillRect(QRectF(1, y - 2, width - 2, 2), ink)
+        elif style == "lcd_color":
+            image.fill(COLOR_LCD["panel"])
+            hot, lineup = hot
+            for y in range(height, 0, -3):  # (a segment 2 px, a 1 px gap, from the bottom)
+                mid = y - 1.5
+                zone = "error" if kind == "red" or mid < hot else \
+                    "warning" if mid < lineup else "ok"
+                p.fillRect(QRectF(1, y - 2, width - 2, 2),
+                           COLOR_LCD[zone][1 if kind == "dark" else 0])
         elif style == "plasma_segmented":
             image.fill(PLASMA["panel"])
             for y in range(height, 0, -2):  # (1 px lines)
@@ -504,7 +520,8 @@ class Meter(QWidget):
         border = QPen(c["border"], 1)
         p.translate(0, geo["room"])
         style = STYLE["meters"]
-        p.fillPath(path, LCD["panel"] if style == "lcd" else PLASMA["panel"]
+        p.fillPath(path, LCD["panel"] if style == "lcd" else COLOR_LCD["panel"]
+                   if style == "lcd_color" else PLASMA["panel"]
                    if style.startswith("plasma") else c["base"])
         p.save()
         if style in PITCH:  # (the cached styles draw inside the border: no clip path, which
@@ -519,7 +536,7 @@ class Meter(QWidget):
             p.fillRect(geo["light"], light)
             p.setPen(border)
             p.drawLine(*geo["light_line"])
-        draw = {"segmented": self._segments, "lcd": self._cached,
+        draw = {"segmented": self._segments, "lcd": self._cached, "lcd_color": self._cached,
                 "plasma_segmented": self._cached, "plasma": self._cached}.get(style)
         if draw is not None:
             draw(p, c, x0, x1, h)
@@ -582,9 +599,10 @@ class Meter(QWidget):
         style = STYLE["meters"]
         top, bottom, level, peak = self._levels(h)
         hot = round(_y(HOT, h, self.inset)) - top
+        zones = (hot, round(_y(LINEUP, h, self.inset)) - top) if style == "lcd_color" else hot
         scale = round(max(1.0, abs(p.deviceTransform().m11())) * 4) / 4.0
         width, height = x1 - x0, bottom - top
-        strips = self._strips(style, width, height, hot, scale)
+        strips = self._strips(style, width, height, zones, scale)
         lit = strips["red" if self.heat is not None and self.heat > HOT else "lit"]
         p.drawImage(QRectF(x0, top, width, height), strips["dark"],
                     QRectF(0, 0, width * scale, height * scale))
@@ -950,10 +968,9 @@ class GlensoundPage(QWidget):
         c = theme.colors(theme.is_dark())
         for name, head in self.heads.items():
             selected = mix is not None and name == _mix_heading(mix)
-            head.setStyleSheet("background: %s; color: %s; border-radius: 5px; "
-                               "padding: 1px 6px;" % (c["accent"].name(),
-                                                      c["accent_text"].name())
-                               if selected else "")
+            head.setStyleSheet(theme.corners(
+                "background: %s; color: %s; border-radius: 5px; padding: 1px 6px;"
+                % (c["accent"].name(), c["accent_text"].name())) if selected else "")
             head.setToolTip("The mix the speaker plays" if selected else "")
 
     # --- live values --------------------------------------------------------------------

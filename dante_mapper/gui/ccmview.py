@@ -293,14 +293,14 @@ class KeyGrid(QWidget):
             b.setToolTip("%s: %s" % (key["label"], key["name"]))
             b.setFixedSize(132, 26)
             b.setFocusPolicy(Qt.NoFocus)
-            b.setStyleSheet(
+            b.setStyleSheet(theme.corners(
                 "QToolButton { border: 1px solid %s; border-radius: 4px; background: %s;"
                 " color: %s; text-align: left; padding-left: 6px; }"
                 "QToolButton:hover { background: %s; }"
                 "QToolButton:checked { background: %s; color: %s; border-color: %s; }"
                 % (c["border"], c["panel"], c["muted"] if key["name"] == "Unassigned"
                    else c["text"], c["row_hover"], c["accent"], c["accent_text"],
-                   c["accent"]))
+                   c["accent"])))
             self.group.addButton(b, i)
             grid.addWidget(b, r + 1, col)
         grid.setColumnStretch(per_row, 1)
