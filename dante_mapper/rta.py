@@ -8,7 +8,10 @@ pink noise reads the same in every 1/3 octave band. The spectrum is averaged ove
 import math
 import re
 
-import numpy as np
+try:
+    import numpy as np
+except ImportError:  # (the RTA off; the rest of the app runs without it)
+    np = None
 
 SIZE = 16384  # samples a spectrum is taken over (0.34 s at 48 kHz: 2.9 Hz resolution)
 AVERAGE_S = 0.5  # s: the spectrum's average (an exponential average, as an RTA's Slow)
@@ -22,11 +25,20 @@ DISPLAYS = (("third", "1/3 Octave"), ("sixth", "1/6 Octave"), ("line", "FFT Line
 SOFTWARE_DANTE = re.compile(r"virtual soundcard|dante via|\bdvs\b", re.I)
 
 
+NO_NUMPY = "The RTA needs numpy: run pip install -r requirements.txt"
+
+
+def available():
+    """Whether the RTA can run (numpy installed)."""
+    return np is not None
+
+
 def centers(display):
     """The band centers (Hz) for 1/3 or 1/6 octave bands (base 2, from 1 kHz), 20 Hz to
     20 kHz; for the FFT line, LINE_POINTS log-spaced frequencies."""
     if display == "line":
-        return list(np.geomspace(LOW, HIGH, LINE_POINTS))
+        step = math.log(HIGH / LOW) / (LINE_POINTS - 1)
+        return [LOW * math.exp(i * step) for i in range(LINE_POINTS)]
     per = 3 if display == "third" else 6
     out = []
     for k in range(-40 * per // 3, 40):

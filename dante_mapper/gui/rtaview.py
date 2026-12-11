@@ -302,6 +302,13 @@ class RtaPanel(QWidget):
         self._redraw()
 
     def _toggle(self, on):
+        if on and not rta.available():
+            self.start_key.blockSignals(True)
+            self.start_key.setChecked(False)
+            self.start_key.blockSignals(False)
+            self.note.setText(rta.NO_NUMPY)
+            self.note.setVisible(True)
+            return
         if on:
             self.capture.hold(self, self.input_box.currentData())
         else:

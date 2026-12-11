@@ -1,16 +1,18 @@
 """Audio in, for the RTA: one input device (Dante Virtual Soundcard, by default) read while
 any RTA is running, its samples fed to one rta.Analyzer that every RTA reads."""
 
-import numpy as np
 from PySide6.QtCore import QObject, Signal
 from PySide6.QtMultimedia import QAudioFormat, QAudioSource, QMediaDevices
 
 from .. import rta
 
+np = rta.np  # (None without numpy: the RTA then shows rta.NO_NUMPY and reads nothing)
+
 RATE = 48000  # Hz: asked for (the device's own rate if it has another)
 MAX_CHANNELS = 64  # the most input channels read (DVS has up to 64 receive channels)
 DTYPES = {QAudioFormat.Int16: (np.int16, 32768.0), QAudioFormat.Int32: (np.int32, 2.0 ** 31),
-          QAudioFormat.Float: (np.float32, 1.0), QAudioFormat.UInt8: (np.uint8, 128.0)}
+          QAudioFormat.Float: (np.float32, 1.0), QAudioFormat.UInt8: (np.uint8, 128.0)} \
+    if np is not None else {}
 
 
 def devices():

@@ -29,6 +29,8 @@ a = Analysis(
         # SSH for switches that do not answer SNMP (switchcli.py imports it when needed), and
         # the encryption for SNMPv3 and locked company profiles.
         "paramiko", *EXTRA,
+        # The RTA (monitoring.py imports it when the page is made): numpy and Qt's audio input.
+        "dante_mapper.gui.rtaview", "numpy", "PySide6.QtMultimedia",
         # Qt's Python layer (shiboken6) loads these from code embedded in it at startup,
         # where PyInstaller can't see them. Without them the app dies before its window opens.
         "__future__", "inspect", "typing", "textwrap", "keyword", "enum", "functools",
