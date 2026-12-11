@@ -4,51 +4,72 @@ Take the Tour starts it again."""
 
 from PySide6.QtCore import QEvent, QPoint, QRect, Qt, Signal
 from PySide6.QtGui import QColor, QPainter, QPainterPath
-from PySide6.QtWidgets import (QDialog, QDialogButtonBox, QFrame, QHBoxLayout, QLabel,
-                               QPushButton, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QCheckBox, QDialog, QDialogButtonBox, QFrame, QHBoxLayout,
+                               QLabel, QPushButton, QVBoxLayout, QWidget)
 
 
 def steps(window):
-    """The tour's steps: [(widget or None, title, text)]. A missing or hidden widget is
-    skipped."""
+    """The tour's steps: [(widget or None, title, text, page or None)]; `page`: the page
+    shown for that step (Monitoring, Config). A missing or hidden widget is skipped."""
     sidebar = window.status_dock if window.status_dock.isVisible() else None
     details = window.details_dock if window.details_dock.isVisible() else None
-    rescan = next((b for b in window.tool_buttons if b.defaultAction() is window.act_rescan),
-                  None)
-    settings = next((b for b in window.tool_buttons
-                     if b.defaultAction() is window.act_settings), None)
+    button = {act: next((b for b in window.tool_buttons if b.defaultAction() is act), None)
+              for act in (window.act_rescan, window.act_settings, window.act_offline)}
+    monitoring, config = window.monitoring_page, window.switches_page
     return [
         (None, "Welcome to Network Mapper",
-         "Network Mapper finds the audio devices, switches and computers on your network and "
-         "draws them on one map, with the problems it finds. This tour shows where things "
-         "are. It takes a minute."),
+         "Network Mapper finds the audio devices, switches and computers on your network, "
+         "draws them on one map with the problems it finds, and reads amps, preamps, wireless "
+         "and intercom live. This tour shows where things are. It takes a minute.", None),
         (window.pages, "Pages",
-         "Network is the map. Devices lists every device, Flows the audio routing, "
-         "Connections the subscriptions, Clock the PTP clocks, Config the switches' and "
-         "devices' settings, and Log what changed."),
+         "Network is the map. Monitoring shows devices live, Config their settings. Devices "
+         "lists every device, Flows the audio routing, Connections the subscriptions, Clock "
+         "the PTP clocks, and Log what changed.", None),
         (window.view, "The Map",
          "Each switch is a card with the devices on its ports. Click a device to see its "
          "details; right-click it for more. Drag the background to move the map; pinch or "
-         "scroll to zoom."),
+         "scroll to zoom.", None),
+        (getattr(window, "view_box", None), "Map View",
+         "Network View shows every device. Audio View hides computers and other non-audio "
+         "devices. PA View lays the map out as the PA seen from FOH, in the cable tape "
+         "colors. Comms View shows the intercom devices.", None),
+        (window.net_switch, "Primary and Secondary",
+         "The network the map shows: Primary, Secondary or Both. Health tints each device "
+         "and switch by its state. More overlays are in Map → Map Overlays.", None),
         (sidebar, "Sidebar",
          "Errors and warnings first, then your groups and every device by kind. Click one to "
-         "find it on the map."),
+         "find it on the map.", None),
         (details, "Details",
          "Everything known about the selected device: addresses, switch port, clock, "
-         "channels and its problems."),
-        (rescan, "Rescan",
-         "Scan the network again. Changes between scans are recorded in the Log."),
+         "channels and its problems.", None),
+        (window.search_field, "Find",
+         "Type a name, IP address or MAC address to find a device on the current page.",
+         None),
+        (monitoring, "Monitoring",
+         "Amplifiers, wireless, intercom, Dante devices and switches, read live: meters, "
+         "priority, temperatures and faults. Click an amp to open its controls in Config.",
+         monitoring),
+        (config, "Config",
+         "The selected device's settings: a switch's ports and VLANs, an amp's inputs, "
+         "outputs and routing, a receiver's channels.", config),
+        (button[window.act_rescan], "Rescan",
+         "Scan the network again. Changes between scans are recorded in the Log.", None),
+        (button[window.act_offline], "Work Offline",
+         "Change the map as a design, not the network: routing, virtual devices and "
+         "removals. Go online again to compare the design with the network.", None),
         (window.iface_box, "Network Card",
          "The network card (or cards) the app scans on. Choose the one on your audio "
-         "network."),
-        (settings, "Settings",
-         "Scan options, switch logins, map and appearance settings. Help → Take the Tour "
-         "shows this tour again."),
+         "network.", None),
+        (button[window.act_settings], "Settings",
+         "Scan options, device logins, map and appearance settings. File → Company Profile "
+         "Manager holds your naming and color rules. Help → Take the Tour shows this tour "
+         "again.", None),
     ]
 
 
 class Welcome(QDialog):
-    """The first start: a welcome, and the offer of the tour."""
+    """The start of the app until the tour is taken to its end: a welcome, and the offer of
+    the tour; "Don't show again" (`never`) stops it."""
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -61,6 +82,8 @@ class Welcome(QDialog):
                       "time from Help → Take the Tour.")
         text.setWordWrap(True)
         box.addWidget(text)
+        self.never = QCheckBox("Don't show again")
+        box.addWidget(self.never)
         buttons = QDialogButtonBox()
         self.take = buttons.addButton("Take the Tour", QDialogButtonBox.AcceptRole)
         buttons.addButton("Not Now", QDialogButtonBox.RejectRole)
@@ -73,7 +96,8 @@ class Welcome(QDialog):
 class Tour(QWidget):
     """The tour, drawn over the main window: the step's part of the window is left bright,
     the rest dimmed, and a card beside it says what it is. Back, Next (Done at the end), Skip
-    Tour; Esc ends it. `finished` when it ends."""
+    Tour; Esc ends it. `finished` when it ends; `completed`: ended with Done (not skipped);
+    `never`: "Don't show again" checked."""
 
     finished = Signal()
 
@@ -81,8 +105,11 @@ class Tour(QWidget):
         super().__init__(window)
         self.window_ = window
         self.steps = [s for s in steps(window)
-                      if s[0] is None or (s[0].isVisible() and s[0].width() > 0)]
+                      if s[0] is None or s[3] is not None or
+                      (s[0].isVisible() and s[0].width() > 0)]
+        self.first_page = window.tabs.currentWidget()  # (shown again when the tour ends)
         self.index = 0
+        self.completed = False
         self.setAttribute(Qt.WA_TransparentForMouseEvents, False)
         self.setFocusPolicy(Qt.StrongFocus)
         self.card = QFrame(self)
@@ -98,6 +125,10 @@ class Tour(QWidget):
         self.text.setWordWrap(True)
         self.text.setFixedWidth(320)
         lay.addWidget(self.text)
+        self.never = QCheckBox("Don't show again")
+        self.never.setToolTip("Do not offer the tour when the app starts. Help → Take the "
+                              "Tour shows it at any time.")
+        lay.addWidget(self.never)
         row = QHBoxLayout()
         self.count = QLabel()
         row.addWidget(self.count)
@@ -131,7 +162,9 @@ class Tour(QWidget):
 
     def show_step(self, index):
         self.index = max(0, min(index, len(self.steps) - 1))
-        _, name, text = self.steps[self.index]
+        _, name, text, page = self.steps[self.index]
+        tabs = self.window_.tabs
+        tabs.setCurrentWidget(page or self.first_page)
         self.title.setText("<b>%s</b>" % name)
         self.text.setText(text)
         self.count.setText("%d of %d" % (self.index + 1, len(self.steps)))
@@ -142,7 +175,7 @@ class Tour(QWidget):
         self.update()
 
     def _place_card(self):
-        """The card beside its part of the window (below, else above, else inside), within
+        """The card beside its part of the window (below, else above, else in its middle), within
         the window; the welcome step's card centered."""
         area, card = self.rect(), self.card.size()
         target = self.target_rect()
@@ -154,8 +187,8 @@ class Tour(QWidget):
                 y = target.bottom() + 12
             elif target.top() - 12 - card.height() > 0:
                 y = target.top() - 12 - card.height()
-            else:
-                y = target.top() + 12
+            else:  # (a whole page: the card in its middle, clear of the page's own tabs)
+                y = target.center().y() - card.height() // 2
                 x = min(max(target.center().x() - card.width() // 2, 12),
                         area.width() - card.width() - 12)
             pos = QPoint(x, y)
@@ -163,11 +196,13 @@ class Tour(QWidget):
 
     def _next(self):
         if self.index >= len(self.steps) - 1:
+            self.completed = True
             self.end()
         else:
             self.show_step(self.index + 1)
 
     def end(self):
+        self.window_.tabs.setCurrentWidget(self.first_page)
         self.window_.removeEventFilter(self)
         self.hide()
         self.finished.emit()

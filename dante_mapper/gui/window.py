@@ -4021,23 +4021,32 @@ class MainWindow(QMainWindow):
         if getattr(self, "_tour", None) is not None:
             return
         self._tour = tour.Tour(self)
-        self._tour.finished.connect(lambda: setattr(self, "_tour", None))
+        self._tour.never.setChecked(self.settings.value("tour_done", False, type=bool))
+        self._tour.finished.connect(self._tour_ended)
         self._tour.start()
 
+    def _tour_ended(self):
+        """Taken to its end, or "Don't show again": not offered at the start again."""
+        done = self._tour.completed or self._tour.never.isChecked()
+        self.settings.setValue("tour_done", done)
+        self._tour = None
+
     def first_start(self):
-        """After the window opens: on the very first start, the welcome and the offer of the
-        tour; on the first start of a new version, its What's New. Then the update check, at
-        once and once a day."""
+        """After the window opens: until the tour is taken to its end (or "Don't show again"
+        is checked), the welcome and the offer of the tour; else, on the first start of a new
+        version, its What's New. Then the update check, at once and once a day."""
         from . import tour
         if self.card_dialog is not None:  # (the network card is chosen first)
             QTimer.singleShot(1000, self.first_start)
             return
         last = self.settings.value("last_version")
-        used = self.settings.contains("windowState")  # (used before this version kept it)
         self.settings.setValue("last_version", __version__)
-        if last is None and not used:
+        if not self.settings.value("tour_done", False, type=bool):
             welcome = tour.Welcome(self)
-            if welcome.exec() == QDialog.Accepted:
+            taken = welcome.exec() == QDialog.Accepted
+            if welcome.never.isChecked():
+                self.settings.setValue("tour_done", True)
+            if taken:
                 self.take_tour()
         elif last is not None and str(last) != __version__:
             self.whats_new(quiet=True)  # (not on the first start that keeps the version)

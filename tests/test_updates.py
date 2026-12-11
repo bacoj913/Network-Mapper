@@ -171,13 +171,59 @@ class WindowTest(unittest.TestCase):
             win.take_tour()
             tour = win._tour
             self.assertGreaterEqual(len(tour.steps), 5)
-            names = []
+            names, pages = [], []
             for _ in range(len(tour.steps)):
                 names.append(tour.title.text())
+                pages.append(win.tabs.currentWidget())
                 self.assertTrue(tour.rect().contains(tour.card.geometry()))  # (inside)
                 tour.next.click()
-            self.assertIn("<b>Pages</b>", names)
+            for name in ("Pages", "Map View", "Monitoring", "Config", "Work Offline"):
+                self.assertIn("<b>%s</b>" % name, names)
+            # (the Monitoring step shows that page; the map again at the end)
+            self.assertIs(pages[names.index("<b>Monitoring</b>")], win.monitoring_page)
+            self.assertIs(pages[names.index("<b>Config</b>")], win.switches_page)
+            self.assertIs(win.tabs.currentWidget(), win.view)
             self.assertIsNone(win._tour)  # (ended after Done)
+            win.close()
+
+    def test_welcome_until_tour_done(self):
+        """Skipped: offered again at the next start; taken to Done, or "Don't show again":
+        not offered again."""
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from unittest import mock
+        from PySide6.QtCore import QSettings
+        from PySide6.QtWidgets import QApplication, QDialog
+        from dante_mapper.gui import tour, window as W
+        QApplication.instance() or QApplication([])
+        QSettings.setDefaultFormat(QSettings.IniFormat)
+        with tempfile.TemporaryDirectory() as tmp:
+            QSettings.setPath(QSettings.IniFormat, QSettings.UserScope, tmp)
+            win = W.MainWindow({"demo": True})
+            win.check_for_updates = lambda manual=False: None
+            shown, answer = [], {"result": QDialog.Rejected, "never": False}
+
+            def exec_(dialog):
+                shown.append(dialog)
+                dialog.never.setChecked(answer["never"])
+                return answer["result"]
+            with mock.patch.object(tour.Welcome, "exec", exec_):
+                win.first_start()
+                win.first_start()
+                self.assertEqual(len(shown), 2)  # (Not Now: offered again)
+                answer["result"] = QDialog.Accepted
+                win.first_start()
+                win._tour.end()  # (Skip Tour)
+                win.first_start()
+                self.assertEqual(len(shown), 4)
+                win._tour.show_step(len(win._tour.steps) - 1)
+                win._tour.next.click()  # (Done)
+                win.first_start()
+                self.assertEqual(len(shown), 4)
+                win.settings.setValue("tour_done", False)
+                answer.update(result=QDialog.Rejected, never=True)
+                win.first_start()
+                win.first_start()
+                self.assertEqual(len(shown), 5)  # (Don't show again)
             win.close()
 
 
