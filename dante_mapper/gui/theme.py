@@ -23,6 +23,35 @@ LIGHT = {
     "row_hover": "#eef2f8", "row_selected": "#cfe0ff", "row_related": "#e3ecfb",
     "line": "#7a8597", "link": "#4d5a6e", "label": "#3e4655",
 }
+# Settings → Appearance → Style → Console (console.py): a gray chassis with blue LCD screens
+# (light), and a charcoal chassis with negative blue screens (dark); keys lit orange.
+CONSOLE_LIGHT = {
+    "window": "#b7bcc4", "base": "#d6e7f0", "alt": "#a9aeb6", "panel": "#cfd3d9",
+    "text": "#1c2533", "muted": "#364050", "faint": "#5b6472", "border": "#7b818b",
+    "accent": "#e8642a", "accent_text": "#2a1206",
+    "map_bg": "#cfe2ec", "grid": "#c7dbe6",
+    "node_head": "#a9c6d8", "node_body": "#e4f0f7", "node_border": "#4f6b85",
+    "row_hover": "#c3d8e4", "row_selected": "#a3c3d8", "row_related": "#b8d0de",
+    "line": "#38536d", "link": "#1f3550", "label": "#1c2533",
+}
+CONSOLE_DARK = {
+    "window": "#2a2e34", "base": "#0e2233", "alt": "#24282e", "panel": "#33383f",
+    "text": "#d3e4ee", "muted": "#a9bccb", "faint": "#7d8d9b", "border": "#4a5059",
+    "accent": "#e8642a", "accent_text": "#2a1206",
+    "map_bg": "#0b1c2b", "grid": "#0f2232",
+    "node_head": "#1d3a55", "node_body": "#11283b", "node_border": "#4d7699",
+    "row_hover": "#173248", "row_selected": "#24506f", "row_related": "#1a3a52",
+    "line": "#8fb3cf", "link": "#b9d4e8", "label": "#d3e4ee",
+}
+# On the light console's blue screens: the status and kind colors deeper, as printed legends.
+CONSOLE_LIGHT_STATUS = {
+    "ok": "#1d7a3a", "warning": "#6c3f00", "error": "#901f18", "info": "#1f4fa0",
+    "dante": "#1f4fa0", "unicast": "#1f4fa0", "amplifier": "#b04a00", "switch": "#5b3aa0",
+    "router": "#a02a6a", "network": "#a02a6a", "access_point": "#4a6e10", "leader": "#7a6200",
+    "internet": "#0b6187", "avb": "#0b6e64", "multicast": "#86208f", "other": "#4c5566",
+    "group": "#4c5566", "self": "#1d7a3a",
+}
+STYLES = ("flat", "console")
 # Status and kind colors: clear, saturated hues (no pastels). set_mode() fits them to the
 # theme, so that each is readable as text on its background, and substitutes the color-blind
 # set when required.
@@ -45,7 +74,7 @@ COLORBLIND = {
     "router": "#aa4499", "switch": "#56b4e9", "access_point": "#999933", "internet": "#44aa99",
 }
 STATUS = dict(NORMAL)  # the colors currently in use (set_mode changes them in place)
-MODE = {"dark": True, "colorblind": False, "vibrant": True}
+MODE = {"dark": True, "colorblind": False, "vibrant": True, "style": "flat"}
 _SHARED = {}  # shared_colors by theme (dark: True)
 READABLE = 4.5  # the minimum contrast of every status color against its theme's backgrounds
 KEEP = ("error", "warning")  # left unchanged (outside color-blind mode)
@@ -82,20 +111,31 @@ def readable(color, backgrounds, ratio=READABLE):
     return c.name()
 
 
+def base_colors(dark):
+    """A theme's own colors (not the status colors), in the current style."""
+    if MODE.get("style") == "console":
+        return CONSOLE_DARK if dark else CONSOLE_LIGHT
+    return DARK if dark else LIGHT
+
+
 def fitted(dark, colorblind):
     """The status colors for a theme, each readable on its backgrounds."""
-    base = DARK if dark else LIGHT
+    base = base_colors(dark)
     backgrounds = [base[k] for k in ("base", "window", "panel", "node_body", "node_head",
                                      "row_hover", "row_related")]
     source = COLORBLIND if colorblind else NORMAL
+    if not colorblind and not dark and MODE.get("style") == "console":
+        source = dict(NORMAL, **CONSOLE_LIGHT_STATUS)
     return {k: v if k in KEEP and not colorblind else readable(v, backgrounds)
             for k, v in source.items()}
 
 
-def set_mode(dark, colorblind=None, vibrant=None):
-    """Fit the status colors to a theme (and to color-blind mode and vibrant bars, if
-    given)."""
+def set_mode(dark, colorblind=None, vibrant=None, style=None):
+    """Fit the status colors to a theme (and to color-blind mode, vibrant bars and the style,
+    "flat" or "console", if given)."""
     MODE["dark"] = dark
+    if style is not None:
+        MODE["style"] = style if style in STYLES else "flat"
     if colorblind is not None:
         MODE["colorblind"] = bool(colorblind)
     if vibrant is not None:
@@ -167,7 +207,7 @@ def gear_color_key(role):
 
 def colors(dark):
     """Every color of a theme (its own and the status colors) as QColors, by key."""
-    c = dict(DARK if dark else LIGHT)
+    c = dict(base_colors(dark))
     c.update(STATUS if dark == MODE["dark"] else fitted(dark, MODE["colorblind"]))
     return {k: QColor(v) for k, v in c.items()}
 
@@ -208,7 +248,19 @@ def palette(dark):
 def stylesheet(c):
     """A consistent appearance for every standard widget, in the theme's colors: flat,
     rounded and understated, like a current macOS or Windows 11 app (Qt's own Fusion style is
-    dated). `c` is colors() as names ("#rrggbb")."""
+    dated); the Console style (console.py) on top of it, its corners squared to 2 px. `c` is
+    colors() as names ("#rrggbb")."""
+    flat = _flat_sheet(c)
+    if MODE.get("style") != "console":
+        return flat
+    import re
+    from . import console
+    return re.sub(r"(border(-[a-z]+)*-radius): *\d+px", r"\1: 2px", flat) + \
+        console.sheet(c, is_dark())
+
+
+def _flat_sheet(c):
+    """The Flat style's sheet (stylesheet)."""
     return """
 QWidget { color: %(text)s; }
 QMainWindow, QDialog { background: %(window)s; }

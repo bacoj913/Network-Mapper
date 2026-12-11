@@ -17,7 +17,7 @@ from PySide6.QtWidgets import (QHBoxLayout, QInputDialog, QLabel, QMenu, QToolTi
                                QVBoxLayout, QWidget)
 
 from .. import unica
-from . import theme
+from . import console, theme
 from .glensoundview import Panel
 from .lacousticsview import LAcousticsPage
 from .settingsdialog import _heading
@@ -158,13 +158,17 @@ class MatrixGrid(QWidget):
             rows, cols = self._size()
             w, h = self.CELL_W, self.CELL_H
             mutes_in = self.matrix.get("input_mutes") or []
+            screen = console.on()  # (Console: a screen, its label column inside the grid)
+            if screen:
+                console.screen_rows(p, QRectF(0, self.HEAD_H, self.LABEL_W + cols * w,
+                                              rows * h), h)
             for k in range(cols):  # (the inputs across the top; a muted input amber)
                 p.setPen(c["warning"] if k < len(mutes_in) and mutes_in[k] else c["text"])
                 p.drawText(QRectF(self.LABEL_W + k * w, 0, w, self.HEAD_H), Qt.AlignCenter,
                            "In %d" % (k + 1))
             for n in range(rows):
                 y = self.HEAD_H + n * h
-                if n % 2:  # (alternating rows)
+                if n % 2 and not screen:  # (alternating rows)
                     p.fillRect(QRectF(0, y, self.LABEL_W + cols * w, h), c["base"])
                 name = self.outs[n] if n < len(self.outs) else ""
                 p.setPen(c["text"])
@@ -185,12 +189,12 @@ class MatrixGrid(QWidget):
                     p.setPen(c["muted"] if muted else c["text"])
                     p.drawText(cell, Qt.AlignCenter, "M" if muted else "%g" % round(gain, 1))
             p.setPen(c["border"])
-            for k in range(cols + 1):
-                x = self.LABEL_W + k * w + 0.5
-                p.drawLine(int(x), self.HEAD_H, int(x), self.HEAD_H + rows * h)
+            left = 0 if screen else self.LABEL_W
+            for x in ([0] if screen else []) + [self.LABEL_W + k * w for k in range(cols + 1)]:
+                p.drawLine(int(x + 0.5), self.HEAD_H, int(x + 0.5), self.HEAD_H + rows * h)
             for n in range(rows + 1):
                 y = self.HEAD_H + n * h + 0.5
-                p.drawLine(self.LABEL_W, int(y), self.LABEL_W + cols * w, int(y))
+                p.drawLine(left, int(y), self.LABEL_W + cols * w, int(y))
 
 
 class SourceGrid(QWidget):
@@ -282,13 +286,17 @@ class SourceGrid(QWidget):
             font.setPixelSize(11)
             p.setFont(font)
             w, h = self.CELL_W, self.CELL_H
+            screen = console.on()  # (Console: a screen, its label column inside the grid)
+            if screen:
+                console.screen_rows(p, QRectF(0, self.HEAD_H, self.LABEL_W + 4 * w,
+                                              len(self.inputs) * h), h)
             for k in range(4):
                 p.setPen(c["text"])
                 p.drawText(QRectF(self.LABEL_W + k * w, 0, w, self.HEAD_H), Qt.AlignCenter,
                            "P%d" % (k + 1))
             for n, i in enumerate(self.inputs):
                 y = self.HEAD_H + n * h
-                if n % 2:  # (alternating rows)
+                if n % 2 and not screen:  # (alternating rows)
                     p.fillRect(QRectF(0, y, self.LABEL_W + 4 * w, h), c["base"])
                 p.setPen(c["text"])
                 p.drawText(QRectF(4, y, self.LABEL_W - 8, h), Qt.AlignLeft | Qt.AlignVCenter,
@@ -311,12 +319,12 @@ class SourceGrid(QWidget):
                         name, Qt.ElideRight, w - 6))
             p.setPen(c["border"])
             rows = len(self.inputs)
-            for k in range(5):
-                x = self.LABEL_W + k * w + 0.5
-                p.drawLine(int(x), self.HEAD_H, int(x), self.HEAD_H + rows * h)
+            left = 0 if screen else self.LABEL_W
+            for x in ([0] if screen else []) + [self.LABEL_W + k * w for k in range(5)]:
+                p.drawLine(int(x + 0.5), self.HEAD_H, int(x + 0.5), self.HEAD_H + rows * h)
             for n in range(rows + 1):
                 y = self.HEAD_H + n * h + 0.5
-                p.drawLine(self.LABEL_W, int(y), self.LABEL_W + 4 * w, int(y))
+                p.drawLine(left, int(y), self.LABEL_W + 4 * w, int(y))
 
 
 class PowersoftPage(LAcousticsPage):

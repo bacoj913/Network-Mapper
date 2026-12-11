@@ -12,7 +12,7 @@ from PySide6.QtWidgets import (QFrame, QGraphicsItem, QGraphicsScene, QGraphicsS
                                QGraphicsView, QHBoxLayout, QToolButton)
 
 from .. import health, layout as L, roles, topology
-from . import theme
+from . import console, theme
 from .widgets import Blinker, NewDevices, accept_pinch, issue_lines, pinch
 
 GIGABIT = 1000
@@ -117,8 +117,9 @@ class HubItem(QGraphicsItem):
         return "<br>".join(lines)
 
     def boundingRect(self):
-        """The node's outline, plus room for its selection border."""
-        return self.rect.adjusted(-2, -2, 2, 2)
+        """The node's outline, plus room for its selection border (and, below it, for the
+        Console style's shadow)."""
+        return self.rect.adjusted(-2, -2, 2, 6 if console.on() else 2)
 
     def _gear_color(self):
         """The color key of this node's kind: a router, access point or switch (managed or
@@ -130,6 +131,20 @@ class HubItem(QGraphicsItem):
         return "switch"
 
     def paint(self, p, option, widget=None):
+        """Draw the node (paint_flat); the Console style raises it off the map, with a gloss
+        on its title bar."""
+        if not console.on():
+            return self.paint_flat(p, option, widget)
+        console.raised(p, QRectF(self.rect), 6)
+        self.paint_flat(p, option, widget)
+        head = QRectF(self.rect.x(), self.rect.y(), self.rect.width(), L.HEAD_H)
+        p.save()
+        p.setClipRect(head)
+        console.gloss(p, head, 6)
+        p.restore()
+        console.edges(p, QRectF(self.rect), 6)
+
+    def paint_flat(self, p, option, widget=None):
         """Draw the node: its panel, its colored title bar, and its name and subtitle (or,
         when zoomed out, only its name, as large as fits)."""
         c = self.c

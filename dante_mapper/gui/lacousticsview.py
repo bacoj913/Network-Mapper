@@ -15,7 +15,7 @@ from PySide6.QtWidgets import (QCheckBox, QFrame, QGridLayout, QHBoxLayout, QLab
 
 from .. import units
 from .. import lacoustics
-from . import channelnames, theme
+from . import channelnames, console, theme
 from .glensoundview import INSET, Meter, Panel, Scale, choice_box
 from .settingsdialog import _heading
 from .widgets import number_box
@@ -101,7 +101,9 @@ class StripBoxes(QFrame):
             last = grid.rowCount() - 1
             for col in range(1, grid.columnCount() - 1):  # (the last: the spare width)
                 rect = grid.cellRect(0, col).united(grid.cellRect(last, col))
-                if rect.isValid():
+                if rect.isValid() and console.on():
+                    console.module(p, QRectF(rect).adjusted(-3, -5, 3, 4), 6, c["alt"])
+                elif rect.isValid():
                     p.drawRoundedRect(QRectF(rect).adjusted(-3, -5, 3, 5), 8, 8)
 
 

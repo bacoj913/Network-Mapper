@@ -15,7 +15,7 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QCompleter, QFrame, QGridLa
                                QHBoxLayout, QLabel, QSlider, QVBoxLayout, QWidget)
 
 from .. import glensound
-from . import theme
+from . import console, theme
 from .settingsdialog import _heading, _note
 
 FLOOR = -60.0  # dBFS at the bottom of a meter
@@ -705,9 +705,14 @@ class Strips(QFrame):
             marks = getattr(self, "marks", {})  # (column -> "error" / "warning": its edge's color)
             for col in range(1, grid.columnCount() - 1):
                 rect = grid.cellRect(0, col).united(grid.cellRect(last, col))
-                if rect.isValid():
-                    p.setPen(QPen(c[marks[col]], 2) if col in marks else QPen(c["border"], 1))
-                    p.drawRoundedRect(QRectF(rect).adjusted(-3, -5, 3, 5), 8, 8)
+                if not rect.isValid():
+                    continue
+                if console.on():  # (a raised module; a problem's outline in its color)
+                    console.module(p, QRectF(rect).adjusted(-3, -5, 3, 4), 6, c["alt"],
+                                   c[marks[col]] if col in marks else None)
+                    continue
+                p.setPen(QPen(c[marks[col]], 2) if col in marks else QPen(c["border"], 1))
+                p.drawRoundedRect(QRectF(rect).adjusted(-3, -5, 3, 5), 8, 8)
 
 
 class Panel(QFrame):
@@ -717,6 +722,9 @@ class Panel(QFrame):
         with QPainter(self) as p:
             p.setRenderHint(QPainter.Antialiasing)
             c = theme.colors(theme.is_dark())
+            if console.on():
+                console.module(p, QRectF(self.rect()).adjusted(1, 1, -1, -4), 6, c["alt"])
+                return
             p.setPen(c["border"])
             p.setBrush(c["alt"])
             p.drawRoundedRect(QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5), 8, 8)

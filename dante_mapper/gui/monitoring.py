@@ -37,7 +37,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QFrame, QGraphicsIt
                                QToolTip, QVBoxLayout, QWidget)
 
 from .. import colorcode, comms, lacoustics, layout as L, unica, units, wireless, yamaharcp
-from . import channelnames, glensoundview, switches, tablefit, theme
+from . import channelnames, console, glensoundview, switches, tablefit, theme
 from .glensoundview import LIGHT_H, Meter
 from .widgets import (EmptyState, NewDevices, PageBar, Segmented, accept_pinch, empty_model,
                       pinch)
@@ -534,6 +534,20 @@ class Tile(QWidget):
         return [c["node_body"]]
 
     def paintEvent(self, event):
+        self._paint_flat(event)
+        if not console.on() or \
+                self.rect().adjusted(6, self.head_height() + 1, -6, -6).contains(event.rect()):
+            return
+        with QPainter(self) as p:  # Console: a gloss on the title bar, raised edges
+            r = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+            head = QRectF(r.x(), r.y(), r.width(), self.head_height())
+            p.setClipRect(head)
+            console.gloss(p, head, 6)
+            p.setClipping(False)
+            console.edges(p, r, 6)
+
+    def _paint_flat(self, event):
+        """The tile itself (paintEvent adds the Console style's gloss and edges)."""
         c = _colors()
         with QPainter(self) as p:
             flash = NewDevices.shared().has(self.device["id"])  # just found: the tile flashes
