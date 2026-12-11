@@ -261,13 +261,33 @@ def _pa_side(hub):
     return side, colorcode.is_rack(name) or bool(place)
 
 
+def _below_side(hub):
+    """PA System: the side of a switch with no side of its own (a distribution switch, no
+    amps on it): the side the amp racks below it all share, else None."""
+    sides = set()
+    stack = list(hub.children) + list(hub.left) + list(hub.right)
+    while stack:
+        child = stack.pop()
+        side = _pa_side(child)[0]
+        if side:
+            sides.add(side)
+        stack += list(child.children) + list(child.left) + list(child.right)
+    return sides.pop() if len(sides) == 1 else None
+
+
+def _stage_side(hub):
+    """PA System: a switch's side, its own (_pa_side) or that of the racks below it."""
+    return _pa_side(hub)[0] or _below_side(hub)
+
+
 def _pa_order(hub):
     """PA System, seen from FOH: stage right on the left, then the switches on neither side
     (a center sub rack), then stage left; on each side the first zone (A) nearest the
-    center, the others outward. A switch with no amps on it (an access point, other network
-    equipment) goes at the right end, so it does not split the stage."""
+    center, the others outward. A switch with no amps on it takes the side of the amp racks
+    below it (a distribution switch); with none below either (an access point, other network
+    equipment) it goes at the right end, so it does not split the stage."""
     from . import colorcode
-    side = _pa_side(hub)[0]
+    side = _stage_side(hub)
     zone = (getattr(hub, "place", None) or {}).get("zone")
     if side is None and not zone:
         return len(PA_SIDES), (True, "~")
@@ -277,8 +297,8 @@ def _pa_order(hub):
 def _pa_sorted(children):
     """Children in PA order (_pa_order); stage right's reversed, as outward is to the left."""
     ordered = sorted(children, key=_pa_order)
-    right = [c for c in ordered if _pa_side(c)[0] == "SR"]
-    return right[::-1] + [c for c in ordered if _pa_side(c)[0] != "SR"]
+    right = [c for c in ordered if _stage_side(c) == "SR"]
+    return right[::-1] + [c for c in ordered if _stage_side(c) != "SR"]
 
 
 def build(model, show_other=True, aspect=TARGET_ASPECT, moved=None, pa=False, tall=(),

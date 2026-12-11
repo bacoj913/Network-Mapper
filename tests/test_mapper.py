@@ -1163,6 +1163,23 @@ class TopologyTest(unittest.TestCase):
         console = {d["name"]: d for d in model["devices"]}["FOH-CONSOLE"]
         self.assertEqual([a["if"] for a in console["attachments"]], [1, 1])
 
+    def test_switch_not_joined_through_an_uplink(self):
+        """A MAC table missing an entry leaves no one switch nearest on a port: the guess
+        (SW-MON on SW-FOH, learned through SW-STAGE) is dropped where the port is already
+        cabled to another switch, and SW-MON stays under SW-STAGE."""
+        raw = demo.raw()
+        for s in raw["switches"]:
+            s["lldp"] = []
+        foh = next(s for s in raw["switches"] if s["name"] == "SW-FOH")
+        mon = next(s for s in raw["switches"] if s["name"] == "SW-MON")
+        del foh["fdb"][mon["mac"]]  # (aged out of SW-FOH's table)
+        model = topology.build(raw)
+        names = {sw["id"]: sw["name"] for sw in model["switches"]}
+        self.assertEqual(sorted(tuple(sorted((names[x["a"]["switch"]], names[x["b"]["switch"]])))
+                                for x in model["links"]),
+                         [("SW-FOH", "SW-STAGE"), ("SW-FOH-B", "SW-STAGE-B"),
+                          ("SW-MON", "SW-STAGE")])
+
     def test_same_dante_device_at_two_addresses(self):
         """A Dante device found twice, by its name at one address and by an address alone at
         another (the same MAC), is one device with both addresses."""

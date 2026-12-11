@@ -2172,6 +2172,7 @@ def build(raw):
     # Without LLDP: a port on which this switch has learned another switch's MAC leads to it. A
     # port can lead to several (in a chain FOH -> STAGE -> MON, FOH learns both on its uplink):
     # it is cabled to the nearest, which has the others on ports facing away from this switch.
+    guessed = set()  # (the links below that are a guess)
     for sw in switches:
         behind = {}  # port -> switches learned on it
         for other in switches:
@@ -2194,7 +2195,26 @@ def build(raw):
                               c["_raw"]["fdb"].get(d["mac"]) != toward_sw(c) for d in others)]
             other = nearest[0] if len(nearest) == 1 else others[0]
             uplinks[sw["id"]][port] = other["id"]
+            key = tuple(sorted((sw["id"], other["id"])))
+            if key not in links and len(nearest) != 1:
+                guessed.add(key)
             add_link(sw, port, other, toward_sw(other), "fdb")
+    # A guess (no one switch nearest on the port: a MAC table missing entries) on a port that
+    # another link already uses is wrong: a port is cabled to one switch. (A switch learned
+    # through its uplink, far away, joined to it in place of the switch it is cabled to.)
+    used = {}
+    for key, link in links.items():
+        for end in (link["a"], link["b"]):
+            if end["if"] is not None:
+                used.setdefault((end["switch"], end["if"]), set()).add(key)
+    for key in guessed:
+        link = links.get(key)
+        if link and any(used.get((end["switch"], end["if"]), set()) - guessed
+                        for end in (link["a"], link["b"]) if end["if"] is not None):
+            del links[key]
+            for end, other in ((link["a"], link["b"]), (link["b"], link["a"])):
+                if uplinks[end["switch"]].get(end["if"]) == other["switch"]:
+                    del uplinks[end["switch"]][end["if"]]
 
     # Switches read without a MAC address table (a GigaCore): what a neighbor learns on its
     # port facing one is behind it (or beyond it, where the next switch's table places it).

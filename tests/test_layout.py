@@ -1510,6 +1510,22 @@ class PaSystemLayoutTest(unittest.TestCase):
     """PA View: FOH on top, stage right left and stage left right, the cross-stage
     rack beside the one feeding it, and devices listed again under their secondary switch."""
 
+    def test_distribution_switch_takes_its_racks_side(self):
+        """A switch with no amps on it, feeding the SR racks, is on the SR side (left), not
+        at the right end with other network equipment."""
+        from types import SimpleNamespace
+        from dante_mapper import layout as L
+
+        def hub(name, place=None, children=()):
+            return SimpleNamespace(data={"name": name}, place=place, children=list(children),
+                                   left=[], right=[])
+        sl_rack = hub("SW-1", {"side": "SL", "zone": None})
+        sr_rack = hub("SW-2", {"side": "SR", "zone": None})
+        feed = hub("SW-3", None, [sr_rack])
+        access = hub("SW-4")
+        ordered = [h.data["name"] for h in L._pa_sorted([sl_rack, access, feed])]
+        self.assertEqual(ordered, ["SW-3", "SW-1", "SW-4"])
+
     def test_end_stage(self):
         """FOH-DRIVE at the top; SR-AMP left of SL-AMP, level with it, fed from SL-AMP as every
         switch is fed; the delay rack below; nothing overlapping."""
