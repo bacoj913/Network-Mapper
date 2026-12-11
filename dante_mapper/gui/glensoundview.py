@@ -539,9 +539,9 @@ class Meter(QWidget):
                     p.fillRect(QRectF(x0, y1, x1 - x0, y_low - y1), c[key])
         peak = self.peak
         if peak is not None and peak[0] > (level or FLOOR) and peak[0] > FLOOR:
-            # (the peak hold: a 2 px line in its level's color)
-            heat = peak[0] if self.heat is None else self.heat
-            key = "error" if heat > HOT else "warning" if heat > LINEUP else "ok"
+            # (the peak hold: a 2 px line in the color of the section it is in, also on a
+            # meter in volts, whose bar is one color)
+            key = "error" if peak[0] > HOT else "warning" if peak[0] > LINEUP else "ok"
             p.fillRect(QRectF(x0, round(_y(peak[0], h, self.inset)), x1 - x0, 2), c[key])
         p.setPen(border)
         p.drawLines(geo["marks"])  # (over the level, so that they show with signal too)
@@ -600,7 +600,8 @@ class Meter(QWidget):
                 p.fillRect(QRectF(x0 + 1, top + cut, width - 2, min(8, height - cut)), lead)
         if peak is not None:
             cut = _cut(peak - top, height, hot, pitch, style)
-            copy(cut, cut + (2 if style == "plasma" and cut > hot else pitch - 1), lit)
+            copy(cut, cut + (2 if style == "plasma" and cut > hot else pitch - 1),
+                 strips["lit"])  # (in its section's color, as the unlit travel)
         if style == "plasma" and level is not None:
             for line in self._geometry()["marks"]:  # (the scale's marks lit in the bar)
                 if line.y1() > level and line.y1() < bottom:
@@ -621,13 +622,13 @@ class Meter(QWidget):
             mid = rect.center().y()
             zone = "error" if mid < hot else "warning" if mid < lineup else "ok"
             lit = level is not None and mid >= level
-            if peak is not None and y - pitch < peak <= y:  # (its band, gap included:
-                lit = True  # one segment for the peak, never two)
+            held = peak is not None and y - pitch < peak <= y  # (its band, gap included:
+            # one segment for the peak, never two; in its section's color)
             if self.heat is not None and lit:
                 zone = "error" if self.heat > HOT else "warning" if self.heat > LINEUP \
                     else "ok"
             color = QColor(c[zone])
-            if not lit:
+            if not lit and not held:
                 color.setAlphaF(0.16)
             p.fillRect(rect, color)
             y -= pitch

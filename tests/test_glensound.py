@@ -420,6 +420,29 @@ class PeakHold(unittest.TestCase):
             meter.set_level(-30.0)  # (hold off: the old peak drops)
             self.assertEqual(meter.peak[0], -30.0)
 
+    def test_peak_in_its_sections_color(self):
+        """A meter in volts (its bar one color, from its heat): the peak line in the color of
+        the section it is in, in each style."""
+        from PySide6.QtGui import QColor
+        from dante_mapper.gui import glensoundview as G, theme
+        meter = G.Meter(160)
+        meter.resize(14, 160)
+        meter.set_level(-1.5, heat=-40.0)  # (the peak, in the red section)
+        meter.set_level(-40.0, heat=-40.0)  # (the bar low and green)
+        red = QColor(theme.shared_colors()["error"])
+        try:
+            for style in ("solid", "segmented"):
+                G.set_meter_style(style)
+                image = meter.grab().toImage()
+                y = round(G._y(-1.5, meter._geometry()["h"], meter.inset) +
+                          meter._geometry()["room"])
+                near = [image.pixelColor(7, y + dy) for dy in range(-2, 3)]
+                self.assertTrue(any(abs(q.red() - red.red()) < 40 and
+                                    abs(q.green() - red.green()) < 40 for q in near),
+                                (style, [q.name() for q in near], red.name()))
+        finally:
+            G.set_meter_style("solid")
+
     def test_smooth_fall(self):
         """Smooth Fall: up at once; down at FALL_DB_S, a step each frame, to the reading."""
         from unittest import mock
