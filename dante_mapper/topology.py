@@ -1140,6 +1140,28 @@ def linklocal_route_issue(raw, devices, issues):
            % (card, " (Wi-Fi)" if wifi else "", " or ".join(dict.fromkeys(linklocal))))
 
 
+def _plain(name):
+    """A name without case and punctuation, to compare a Dante name with a host name
+    ("C-L1-1-2" and "cl112.local")."""
+    return re.sub(r"[^0-9a-z]", "", str(name or "").lower().split(".")[0])
+
+
+def swapped_name_issues(devices, issues):
+    """An amplifier whose host name is another amplifier's Dante name: the Dante name was set on
+    the other amplifier (names swapped between two amplifiers). Host names that match no
+    device (factory host names) are not compared."""
+    amps = [d for d in devices if d.get("kind") == "amplifier" and d.get("host")]
+    by_name = {}
+    for d in amps:
+        by_name.setdefault(_plain(d["name"]), d)
+    for d in amps:
+        host = _plain(d["host"])
+        other = by_name.get(host)
+        if host and host != _plain(d["name"]) and other is not None and other is not d:
+            _issue(issues, "warning", "%s: host name %s matches the Dante name %s (Dante names "
+                   "swapped?)" % (d["name"], d["host"], other["name"]), device=d["id"])
+
+
 def _issue(issues, severity, text, **refs):
     """Add an issue: severity ("error", "warning", "info"), text, and its subject (device=,
     switch=, ...) so that the map can highlight it."""
@@ -2632,6 +2654,7 @@ def build(raw):
             # Config show nothing from it)
             _issue(issues, "warning", "%s: Powersoft API not answering (%s)"
                    % (d["name"], info["state_error"]), device=d["id"])
+    swapped_name_issues(devices, issues)
     # Intercom systems: their readings on their devices, and their problems (comms.py).
     comms.attach(model, raw, lambda severity, text, **refs: _issue(issues, severity, text,
                                                                    **refs))

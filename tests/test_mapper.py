@@ -2278,3 +2278,21 @@ class MissingMacTest(unittest.TestCase):
         topology._missing_macs(raw, {"a.local": {"ips": ["10.64.3.1"]}}, [card], None,
                                lambda ip: False, lines.append, sweep=self.fail)
         self.assertEqual(lines, [])
+
+
+class SwappedNameTest(unittest.TestCase):
+    def test_host_name_of_another_amp(self):
+        """Two amplifiers whose Dante names are swapped: each host name is the other's Dante
+        name; a factory host name is not compared."""
+        def amp(i, name, host):
+            return {"id": "d%d" % i, "kind": "amplifier", "name": name, "host": host}
+        devices = [amp(1, "AMP-B1", "ampc1.local"), amp(2, "AMP-C1", "ampb1.local"),
+                   amp(3, "AMP-D1", "ampd1.local"), amp(4, "AMP-E1", "powersoft-0a1b2c.local"),
+                   {"id": "d5", "kind": "dante", "name": "AMP-F1", "host": "ampd1.local"}]
+        issues = []
+        topology.swapped_name_issues(devices, issues)
+        self.assertEqual([(i["device"], i["text"]) for i in issues], [
+            ("d1", "AMP-B1: host name ampc1.local matches the Dante name AMP-C1 (Dante names "
+                   "swapped?)"),
+            ("d2", "AMP-C1: host name ampb1.local matches the Dante name AMP-B1 (Dante names "
+                   "swapped?)")])
