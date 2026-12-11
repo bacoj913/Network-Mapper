@@ -33,6 +33,7 @@ pinged for the status) and never replaces the computer's internet route.
 import ipaddress
 import json
 import os
+import posixpath
 import re
 import shlex
 import subprocess
@@ -1348,9 +1349,10 @@ def cleanup_running(platform=None, state_dir=None):
     if platform == "win32":
         ps = ["powershell", "-NoProfile", "-NonInteractive", "-Command",
               "(Get-CimInstance Win32_Process -Filter \"Name='powershell.exe'\" | Where-Object "
-              "{ $_.CommandLine -like '*down.ps1*-WaitPid*' } | Measure-Object).Count"]
+              "{ $_.ProcessId -ne $PID -and $_.CommandLine -like '*down.ps1*-WaitPid*' } | "
+              "Measure-Object).Count"]
         return _run(ps, 20).strip() not in ("", "0")
-    path = os.path.join(state_dir or STATE_DIR[_family(platform)], "watch.sh")
+    path = posixpath.join(state_dir or STATE_DIR[_family(platform)], "watch.sh")
     return path in _run(["ps", "ax", "-o", "command"])
 
 

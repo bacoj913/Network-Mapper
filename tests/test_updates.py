@@ -165,7 +165,7 @@ class WindowTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             QSettings.setPath(QSettings.IniFormat, QSettings.UserScope, tmp)
             win = W.MainWindow({"demo": True})
-            win.resize(1200, 800)
+            win.resize(1600, 900)  # (Windows' wider fonts: the tool bar fits)
             win.show()
             win.set_model(topology.build(demo.raw()))
             win.take_tour()

@@ -2,6 +2,7 @@
 
 import os
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -226,7 +227,7 @@ class Plans(unittest.TestCase):
         import shutil
         import subprocess
         import tempfile
-        if not shutil.which("sh"):
+        if sys.platform == "win32" or not shutil.which("sh"):
             self.skipTest("no sh")
         up, _d, _p, _n = trunk.plan([row(vlan=101, configure="dhcp")], IFACES, "darwin",
                                     {}, "/state")
@@ -363,6 +364,7 @@ class Plans(unittest.TestCase):
         self.assertNotIn("umask 077", script)
 
 
+@unittest.skipIf(sys.platform == "win32", "the sh script runs on macOS and Linux only")
 class Script(unittest.TestCase):
     """The elevated sh script, run here without rights on harmless commands."""
 

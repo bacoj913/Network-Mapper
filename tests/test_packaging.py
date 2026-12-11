@@ -63,6 +63,8 @@ class LinuxPackageTest(unittest.TestCase):
         self.assertTrue(os.path.basename(path).startswith(text("id")))
         self.assertEqual(doc.getElementsByTagName("release")[0].getAttribute("version"),
                          __version__)
+        self.assertRegex(doc.getElementsByTagName("release")[0].getAttribute("date"),
+                         r"^\d{4}-\d\d-\d\d$")  # (appimagetool requires it)
 
     def test_profile_file_type(self):
         import linux_package
