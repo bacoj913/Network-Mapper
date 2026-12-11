@@ -43,13 +43,14 @@ from .widgets import (EmptyState, NewDevices, PageBar, Segmented, accept_pinch, 
                       pinch)
 from .wirelessview import RF_FLOOR, RF_TOP, RfMeter
 
-TABS = ("Amplifiers", "Wireless", "Intercom", "Dante", "Switches")
+TABS = ("Amplifiers", "Wireless", "Intercom", "Dante", "Switches", "RTA")
 NOTES = {  # the hint under each tab (hidden a few seconds after the page is shown)
     "Amplifiers": "Click a device to open its Controls page in Config",
     "Wireless": "Click a device to open its Controls page in Config",
     "Intercom": "Double-click a device to open its page in Config",
     "Dante": "Double-click a device to open its page in Config",
-    "Switches": "Click a port to show it in Details. Double-click a title bar to open Config"}
+    "Switches": "Click a port to show it in Details. Double-click a title bar to open Config",
+    "RTA": "The spectrum of the channels Dante Virtual Soundcard receives on this computer"}
 TAPE_STYLES = (("split", "Split (Diagonal)"), ("edge", "Edge"))
 HEAD = 34  # an amplifier tile's title bar
 HEAD_ONE = 20  # (with Hide Names: one row, the name then its address and tape)
@@ -1276,10 +1277,17 @@ class FitView(QGraphicsView):
         area = self.mapFromScene(self.proxy.mapToScene(QRectF(top, QSizeF(rect.size()))))
         QToolTip.showText(event.globalPos(), text, self.viewport(), area.boundingRect())
 
+    @staticmethod
+    def _page_color():
+        """The page's background: in Console and Plasma the screen's color, as the map's;
+        else the shade under the bar (theme alt)."""
+        c = _colors()
+        return QColor(c["map_bg"]) if console.on() and not console.classic() else c["alt"]
+
     def _shade(self):
-        """The page's shade under its bar (theme alt) behind the page and around it: a
-        widget in a graphics scene does not take the window's style sheet."""
-        alt = _colors()["alt"]
+        """The page's background (_page_color) behind the page and around it: a widget in
+        a graphics scene does not take the window's style sheet."""
+        alt = self._page_color()
         self.setBackgroundBrush(alt)
         palette = self.widget.palette()
         palette.setColor(self.widget.backgroundRole(), alt)
@@ -1288,7 +1296,7 @@ class FitView(QGraphicsView):
 
     def showEvent(self, event):
         super().showEvent(event)
-        shade = _colors()["alt"].name()
+        shade = self._page_color().name()
         if shade != getattr(self, "shaded", None):  # (the theme changed while it was hidden)
             self.shaded = shade
             self._shade()
@@ -2022,9 +2030,15 @@ class MonitoringPage(QWidget):
         self.receivers_view = FitView(self.receivers, max_scale=1.5)
         self.switches_view = FitView(self.switches, max_scale=1.5)
         self.switches_view.background.connect(self.switches.clear_port)
+        from .rtaview import RtaPanel
+        self.rta = RtaPanel()  # (the RTA tab: the input read only while it runs)
+        self.rta_page = QWidget()
+        rta_box = QVBoxLayout(self.rta_page)
+        rta_box.setContentsMargins(10, 8, 10, 10)
+        rta_box.addWidget(self.rta)
         for widget in (self.amps_view, self.amps_empty, self.receivers_view,
                        self.receivers_empty, self.tables["Intercom"], self.dante_page,
-                       self.switches_view):
+                       self.switches_view, self.rta_page):
             self.stack.addWidget(widget)
         box.addWidget(self.stack, 1)
         # Zoom Out, Zoom In and Zoom to Fit at the top right of the tiles, as on the map (the
@@ -2087,6 +2101,7 @@ class MonitoringPage(QWidget):
         cable tape ({device id: {"tape": [hex], "label"}}) and the tape style; the switches'
         cable tape and its style as the map draws them (PA View), or None."""
         self.model, self.profile, self.codes = model, profile, codes or {}
+        self.rta.set_model(model)
         self.switch_codes, self.switch_style = switch_codes or {}, switch_style
         self.style = style if style in dict(TAPE_STYLES) else "split"
         self.refresh()

@@ -172,7 +172,7 @@ class PageTest(unittest.TestCase):
     def test_tab_counts(self):
         texts = [b.text() for b in self.page.tabs.buttons]
         self.assertEqual(texts, ["Amplifiers (7)", "Wireless", "Intercom (1)", "Dante (1)",
-                                 "Switches (1)"])
+                                 "Switches (1)", "RTA"])
 
     def test_receivers(self):
         data = model()

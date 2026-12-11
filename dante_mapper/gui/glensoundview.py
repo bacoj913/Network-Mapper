@@ -323,6 +323,7 @@ class Meter(QWidget):
 
     def __init__(self, height=150):
         super().__init__()
+        self.setProperty("screen", True)  # (Console, Plasma: glass over it, console.py)
         self.level = None
         self.peak = None  # (dB, when): the peak hold
         self.clip_at = None  # (when it last clipped)

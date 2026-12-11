@@ -32,8 +32,9 @@ from PySide6.QtGui import (QAction, QActionGroup, QBrush, QColor, QDesktopServic
                            QStandardItemModel)
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QButtonGroup, QComboBox,
                                QDialog, QDockWidget, QFileDialog, QFrame, QGridLayout,
-                               QHBoxLayout, QInputDialog, QLabel, QLineEdit, QMainWindow, QMenu,
-                               QMenuBar, QMessageBox, QPlainTextEdit, QProgressBar, QProxyStyle,
+                               QHBoxLayout, QInputDialog, QLabel, QLayout, QLineEdit,
+                               QMainWindow, QMenu, QMenuBar, QMessageBox, QPlainTextEdit,
+                               QProgressBar, QProxyStyle,
                                QPushButton, QSizePolicy, QStyle, QTabWidget, QTableView,
                                QTextBrowser, QToolBar, QToolButton, QVBoxLayout, QWidget)
 
@@ -629,6 +630,9 @@ class MainWindow(QMainWindow):
         row = QHBoxLayout(self.net_switch)
         row.setContentsMargins(0, 0, 0, 0)
         row.setSpacing(0)
+        # (always as large as its keys: sized once, it squeezed "Secondary" when the text size,
+        # the style or the checked key changed the keys' size)
+        row.setSizeConstraint(QLayout.SetFixedSize)
         self.net_buttons = {}
         group = QButtonGroup(self.net_switch)
         self.network_view = self.settings.value("network_view", "primary")
@@ -697,6 +701,7 @@ class MainWindow(QMainWindow):
         self.clock_page = clockpage.ClockPage(self._table)
         # Network Tools → Wireless Monitor (#68): every receiver's channels as strips.
         self.wireless_window = None
+        self.rta_window = None  # Network Tools → RTA
         self.clock_page.deviceActivated.connect(lambda i: self.select("device", i))
 
         # Config: the selected switch's ports and VLANs, or another device's configuration.
@@ -1106,6 +1111,9 @@ class MainWindow(QMainWindow):
         self.act_clear_path.setEnabled(False)
         self.act_tools_window = a("Show Results", lambda: self._tools_window().show_now())
         self.act_wireless = a("Wireless Monitor…", self.show_wireless_monitor)
+        self.act_rta = a("RTA…", self.show_rta)
+        self.act_rta.setToolTip("The spectrum of the channels Dante Virtual Soundcard "
+                                "receives on this computer")
         self.act_record_astral = a("Record Astral Messages…", self.record_astral)
         self.act_record_astral.setToolTip("Save what a Sound Devices Astral receiver sends "
                                           "for 30 seconds, to check the experimental reader")
@@ -1252,6 +1260,7 @@ class MainWindow(QMainWindow):
         m.addAction(self.act_clear_path)
         m.addSeparator()
         m.addAction(self.act_wireless)
+        m.addAction(self.act_rta)
         m.addAction(self.act_record_astral)
         m.addSeparator()
         m.addAction(self.act_tools_window)
@@ -1550,8 +1559,12 @@ class MainWindow(QMainWindow):
             "QToolButton:hover { background: %(row_hover)s; border-radius: 4px; }"
             "QToolButton:checked { background: %(accent)s; border-radius: 4px; }"
             "QFrame#zoomDivider { background: %(border)s; }" % c)
+        if console.on():  # (raised keys, as the other keys)
+            zoom_style = console.keys(c, theme.is_dark())
         self.view.buttons.setStyleSheet(zoom_style)
         self.monitoring_page.buttons.setStyleSheet(zoom_style)  # (the same on Monitoring)
+        for group in (self.view.buttons, self.monitoring_page.buttons):
+            group.layout().setSpacing(3 if console.on() else 0)  # (keys apart)
         from .monitoring import NOTE_STYLE
         self.monitoring_page.note.setStyleSheet(NOTE_STYLE % c)
         self.monitoring_page.set_screen_edges(console.on())
@@ -2266,6 +2279,16 @@ class MainWindow(QMainWindow):
         self.wireless_window.show()
         self.wireless_window.raise_()
         self.wireless_window.activateWindow()
+
+    def show_rta(self):
+        """Network Tools → RTA: the RTA in a window of its own."""
+        from .rtaview import RtaWindow
+        if self.rta_window is None:
+            self.rta_window = RtaWindow(self.model, self)
+        self.rta_window.panel.set_model(self.model)
+        self.rta_window.show()
+        self.rta_window.raise_()
+        self.rta_window.activateWindow()
 
     def set_model(self, model):
         """Show a new map (`model`, as scanned) on every page, with the user's labels and

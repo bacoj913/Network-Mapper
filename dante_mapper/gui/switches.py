@@ -1344,6 +1344,22 @@ class SwitchesPage(QWidget):
     def _ps_ip(self, d):
         return ((d or {}).get("unica") or {}).get("ip") or ((d or {}).get("ips") or [None])[0]
 
+    def _add_rta(self, view, device):
+        """An amplifier's page: the RTA under it, of the channels Dante Virtual Soundcard
+        receives from the amp's sources (the same transmit channels)."""
+        from .. import rta
+        from .rtaview import RtaPanel
+        heading = QLabel("RTA")
+        heading.setStyleSheet("font-weight: 600; margin-top: 10px;")
+        panel = RtaPanel(compact=True)
+        panel.set_model(self.model)
+        panel.set_only(rta.channels_for(self.model, device))
+        panel.setMinimumHeight(260)
+        box = view.layout()
+        box.insertWidget(box.count() - 1, heading)
+        box.insertWidget(box.count() - 1, panel)
+        view.rta = panel
+
     def _ps_start(self, view, wire=True):
         """Connect an amplifier's Controls page: its controls usable with Allow changes, each
         change sent at once, and the amplifier read while the page is shown (live meters)."""
@@ -1799,8 +1815,10 @@ class SwitchesPage(QWidget):
                 self._gs_start(self.view)
             elif isinstance(self.view, PowersoftPage):
                 self._ps_start(self.view)
+                self._add_rta(self.view, self.shown_device)
             elif isinstance(self.view, LAcousticsPage):
                 self._la_start(self.view)
+                self._add_rta(self.view, self.shown_device)
             elif isinstance(self.view, (LAcousticsSettingsPage, LAcousticsActionsPage,
                                         LAcousticsStripsPage)):
                 self._la_page_start(self.view, self.shown_device)

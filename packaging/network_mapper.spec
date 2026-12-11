@@ -58,6 +58,9 @@ if sys.platform == "darwin":
             "CFBundleShortVersionString": __version__,
             "LSMinimumSystemVersion": "14.0",  # Qt 6.12's oldest macOS
             "NSHighResolutionCapable": True,
+            # The RTA reads Dante Virtual Soundcard as an audio input: macOS asks first.
+            "NSMicrophoneUsageDescription": "The RTA reads the channels Dante Virtual "
+                                            "Soundcard receives.",
             "NSRequiresAquaSystemAppearance": False,  # follow dark mode in dialogs
             # macOS asks "Allow Network Mapper to find devices on local networks?" the first
             # time, with this text (like Dante Controller does).

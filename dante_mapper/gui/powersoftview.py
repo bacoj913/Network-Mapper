@@ -58,6 +58,7 @@ class MatrixGrid(QWidget):
 
     def __init__(self):
         super().__init__()
+        self.setProperty("screen", True)  # (Console, Plasma: the glass over its grid)
         self.matrix = None
         self.outs, self.ins = [], []  # (names, output 1 / input 1 first)
         self.setMouseTracking(True)
@@ -147,6 +148,12 @@ class MatrixGrid(QWidget):
             self.changed.emit("Matrix Out %d In %d Gain" % (n + 1, k + 1),
                               "Off" if db <= -60.0 else "%g dB" % db)
 
+    def screen_rect(self):
+        """Its screen: the grid under its header (console.Glass)."""
+        rows = self._size()[0] if self.matrix else 0
+        return QRectF(0, self.HEAD_H, self.LABEL_W + self._size()[1] * self.CELL_W + 1,
+                      rows * self.CELL_H + 1)
+
     def paintEvent(self, _):
         if not self.matrix:
             return
@@ -195,9 +202,6 @@ class MatrixGrid(QWidget):
             for n in range(rows + 1):
                 y = self.HEAD_H + n * h + 0.5
                 p.drawLine(left, int(y), self.LABEL_W + cols * w, int(y))
-            if screen:
-                console.crt(p, QRectF(0, self.HEAD_H, self.LABEL_W + cols * w + 1,
-                                      rows * h + 1))
 
 
 class SourceGrid(QWidget):
@@ -211,6 +215,7 @@ class SourceGrid(QWidget):
 
     def __init__(self):
         super().__init__()
+        self.setProperty("screen", True)  # (Console, Plasma: the glass over its grid)
         self.inputs, self.used, self.count = [], {}, 0
         self.setMouseTracking(True)
 
@@ -280,6 +285,12 @@ class SourceGrid(QWidget):
         if chosen is not None and chosen.text() != now:
             self.changed.emit("In %d Source %d" % (i["index"], slot + 1), chosen.text())
 
+    def screen_rect(self):
+        """Its screen: the grid under its header (console.Glass)."""
+        rows = len(self.inputs) if self.inputs else 0
+        return QRectF(0, self.HEAD_H, self.LABEL_W + 4 * self.CELL_W + 1,
+                      rows * self.CELL_H + 1)
+
     def paintEvent(self, _):
         if not self.inputs:
             return
@@ -328,8 +339,6 @@ class SourceGrid(QWidget):
             for n in range(rows + 1):
                 y = self.HEAD_H + n * h + 0.5
                 p.drawLine(left, int(y), self.LABEL_W + 4 * w, int(y))
-            if screen:
-                console.crt(p, QRectF(0, self.HEAD_H, self.LABEL_W + 4 * w + 1, rows * h + 1))
 
 
 class PowersoftPage(LAcousticsPage):

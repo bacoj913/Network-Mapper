@@ -124,6 +124,12 @@ def key_ink():
     return SLATE_INK if slate() else None
 
 
+def _default():
+    """The default button (OK): the lit key, except in Plasma, whose lit key is pressed in;
+    there the plain key, so OK does not look stuck down."""
+    return PLASMA_KEY if plasma() and not slate() else _lit()
+
+
 def _key(dark):
     return CLASSIC_KEY if classic() else SLATE_KEY if slate() else PLASMA_KEY if plasma() \
         else KEY[dark]
@@ -197,7 +203,7 @@ def sheet(c, dark):
     embossed alternate rows. `c`: the theme's colors by key, as names."""
     stripe = _stripe(dark)
     old = classic()
-    values = dict(c, key=_key(dark), hover=_hover(dark), lit=_lit(),
+    values = dict(c, key=_key(dark), hover=_hover(dark), lit=_lit(), default=_default(),
                   sunk=CLASSIC_SUNK if old else SUNK[dark],
                   bezel=CLASSIC_SUNK if old else BEZEL[dark],
                   pick=CLASSIC_PICK if old else PLASMA_PICK if plasma() else PICK[dark],
@@ -208,9 +214,10 @@ def sheet(c, dark):
                   size=SCROLL, r=corner(), **_assets(dark))
     return """
 QPushButton, QComboBox, QToolButton[segment="true"], QHeaderView::section { %(key)s }
+QPushButton:default { %(default)s }
 QPushButton:hover, QComboBox:hover, QToolButton[segment="true"]:hover {
     background: qlineargradient(x1:0, y1:0, x2:0, y2:1, %(hover)s); }
-QPushButton:pressed, QPushButton:default, QToolButton[segment="true"]:checked,
+QPushButton:pressed, QToolButton[segment="true"]:checked,
 QListWidget#settingsList::item:selected { %(lit)s }
 QToolButton[segment="true"]:checked { border-left-width: 1px; }
 QLineEdit, QSpinBox, QDoubleSpinBox, QPlainTextEdit, QTextEdit { %(sunk)s
@@ -296,6 +303,17 @@ def segmented(c, dark, padding="4px 8px"):
 def corner():
     """Every key's and tab's corner radius: 2 px; square in Classic."""
     return "0px" if classic() else "2px"
+
+
+def keys(c, dark):
+    """The style sheet of a group of separate keys (the map's and Monitoring's zoom keys):
+    each raised, with the corner radius of every key; the group's frame not drawn."""
+    return ("QFrame#zoom { border: none; background: transparent; }"
+            "QFrame#zoomDivider { background: transparent; }"
+            "QToolButton { %(key)s padding: 0; border-radius: %(r)s; }"
+            "QToolButton:hover { background: qlineargradient(x1:0, y1:0, x2:0, y2:1, %(hover)s); }"
+            "QToolButton:pressed, QToolButton:checked { %(lit)s }"
+            % {"key": _key(dark), "r": corner(), "hover": _hover(dark), "lit": _lit()})
 
 
 def _alpha(name, alpha):
@@ -454,10 +472,8 @@ def _glass(width, height, dark, ratio=1.0):
     vignette.setColorAt(.62, _alpha("#000000", 0))
     vignette.setColorAt(1, _alpha("#000000", .42 if dark else .22))
     p.fillRect(rect, vignette)
-    for start, end in ((rect.topLeft(), QPointF(0, 14)), (rect.bottomLeft(),
-                                                          QPointF(0, height - 14)),
-                       (rect.topLeft(), QPointF(14, 0)), (rect.topRight(),
-                                                          QPointF(width - 14, 0))):
+    depth = _edge(width, height, 14)
+    for start, end in _edges(rect, depth):
         edge = QLinearGradient(start, end)
         edge.setColorAt(0, _alpha("#000000", .30 if dark else .14))
         edge.setColorAt(1, _alpha("#000000", 0))
@@ -489,6 +505,22 @@ def _glass(width, height, dark, ratio=1.0):
     return image
 
 
+EDGE_PART = .12  # the edges' shading reaches at most this part of a screen's short side
+
+
+def _edge(width, height, most):
+    """How far (px) a screen's edges shade in: `most`, less on a narrow screen (a meter)."""
+    return max(1.0, min(most, min(width, height) * EDGE_PART))
+
+
+def _edges(rect, depth):
+    """The four edge gradients' start and end points, `depth` deep."""
+    return ((rect.topLeft(), QPointF(0, depth)),
+            (rect.bottomLeft(), QPointF(0, rect.height() - depth)),
+            (rect.topLeft(), QPointF(depth, 0)),
+            (rect.topRight(), QPointF(rect.width() - depth, 0)))
+
+
 def _plasma_glass(width, height, ratio=1.0):
     """A plasma screen's glass: flat (no curve), the plasma cells a visible dark grid, light
     spilling orange from the panel, a tinted glass sheet in front with a diagonal reflection,
@@ -499,11 +531,12 @@ def _plasma_glass(width, height, ratio=1.0):
     image.fill(Qt.transparent)
     rect = QRectF(0, 0, width, height)
     p = QPainter(image)
-    # The cells: dark rows every 3 px, dark columns every 3 px (each lit cell 2 x 2 px).
-    for y in range(2, height, 3):
-        p.fillRect(QRectF(0, y, width, 1), _alpha("#000000", .15))
-    for x in range(2, width, 3):
-        p.fillRect(QRectF(x, 0, 1, height), _alpha("#000000", .08))
+    # The cells: dark rows and columns every 3 screen pixels (each lit cell 2 x 2), fine
+    # whatever the zoom and the display's scale.
+    for y in range(2, int(height * ratio), 3):
+        p.fillRect(QRectF(0, y / ratio, width, 1 / ratio), _alpha("#000000", .15))
+    for x in range(2, int(width * ratio), 3):
+        p.fillRect(QRectF(x / ratio, 0, 1 / ratio, height), _alpha("#000000", .08))
     # Light spilling from the panel: an orange haze, strongest toward the top.
     haze = QRadialGradient(QPointF(width * .5, height * .2), max(width, height) * .8)
     haze.setColorAt(0, _alpha("#ff6a20", .10))
@@ -516,10 +549,7 @@ def _plasma_glass(width, height, ratio=1.0):
     sheen.setColorAt(.36, _alpha("#ffffff", 0))
     p.fillRect(rect, sheen)
     # The edges falling off into the bezel, and the glass's lit top edge.
-    for start, end in ((rect.topLeft(), QPointF(0, 10)), (rect.bottomLeft(),
-                                                          QPointF(0, height - 10)),
-                       (rect.topLeft(), QPointF(10, 0)), (rect.topRight(),
-                                                          QPointF(width - 10, 0))):
+    for start, end in _edges(rect, _edge(width, height, 10)):
         edge = QLinearGradient(start, end)
         edge.setColorAt(0, _alpha("#000000", .45))
         edge.setColorAt(1, _alpha("#000000", 0))
@@ -528,7 +558,8 @@ def _plasma_glass(width, height, ratio=1.0):
     corners = QPainterPath()
     corners.addRect(rect)
     inside = QPainterPath()
-    inside.addRoundedRect(rect, 3, 3)
+    radius = min(3, min(width, height) / 8)
+    inside.addRoundedRect(rect, radius, radius)
     p.setRenderHint(QPainter.Antialiasing)
     p.fillPath(corners.subtracted(inside), QColor(LO[True]))
     p.end()
@@ -585,15 +616,21 @@ class Glass(QWidget):
     def paintEvent(self, event):
         if not on():
             return
+        area = self.parent().screen_rect() if self.over is self.parent() and \
+            hasattr(self.parent(), "screen_rect") else QRectF(self.rect())
+        if area.width() < 1 or area.height() < 1:
+            return
         with QPainter(self) as p:
             p.setClipRegion(event.region())
-            crt(p, QRectF(self.rect()))
+            crt(p, area)
             if plasma():
                 # The dither: a fine grain that moves, most visible in the dark parts.
                 frame, offset = self.grain
-                p.drawTiledPixmap(QRectF(self.rect()), QPixmap.fromImage(_dither(frame)), offset)
+                tile = QPixmap.fromImage(_dither(frame))  # (its grains one screen pixel)
+                tile.setDevicePixelRatio(self.devicePixelRatioF())
+                p.drawTiledPixmap(area, tile, offset)
                 if time.monotonic() < self.dim_until:  # (a flicker: the screen dips)
-                    p.fillRect(self.rect(), _alpha("#000000", self.dim))
+                    p.fillRect(area, _alpha("#000000", self.dim))
 
 
 GLOW = .2  # the halo's strength (0: none)
@@ -791,10 +828,24 @@ class _Screens(QObject):
             elif name == "DetailsPanel":  # (its text only: not the title and keys above it)
                 obj._glass = Glass(obj.body, obj.body.viewport())
                 _glow(obj.body.viewport())
+            elif obj.property("screen") and not _in_scene(obj):
+                # (a widget drawn as a screen: an amp's meters, its Sources and Matrix grids;
+                # not one on a page drawn in a scene, under that page's own glass)
+                obj._glass = Glass(obj, obj)
+                _glow(obj)
         return False
 
 
 _SCREENS = []
+
+
+def _in_scene(widget):
+    """Whether `widget` is on a page shown in a graphics scene (Monitoring's tiles)."""
+    while widget is not None:
+        if widget.graphicsProxyWidget() is not None:
+            return True
+        widget = widget.parentWidget()
+    return False
 
 
 def install(app):

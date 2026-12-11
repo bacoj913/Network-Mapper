@@ -5,3 +5,5 @@ PySide6-Essentials==6.12.0
 cryptography>=44
 # Reading a switch over SSH when it does not answer SNMP (switchcli.py).
 paramiko>=3.4
+# The RTA's spectrum (rta.py).
+numpy>=2.0
