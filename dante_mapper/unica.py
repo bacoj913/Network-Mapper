@@ -650,7 +650,9 @@ class Live:
         import threading
         self.ip, self.login, self.outputs, self.callback = ip, login, outputs, callback
         self.every, self.full, self.connect = every, full, connect
-        self.reading = {}
+        # (its "error" sent from the start: a tile kept from an earlier reader shows that
+        # reader's error until this one says it is read)
+        self.reading = {"error": None}
         self.stop_event = threading.Event()
         self.threads = [threading.Thread(target=self._meters, daemon=True),
                         threading.Thread(target=self._settings, daemon=True)]

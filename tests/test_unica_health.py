@@ -606,6 +606,15 @@ class CardTest(unittest.TestCase):
         self.assertEqual(unica.read_error(PermissionError("192.0.2.31: login refused")),
                          "login refused")
 
+    def test_live_reports_read_at_once(self):
+        """A new reader that reads at once says so (error None) in its first reading: a tile
+        kept from an earlier reader that failed does not keep that reader's error."""
+        readings = []
+        live = unica.Live("192.0.2.31", ("powersoft", "pw"), 1, readings.append, every=0.0)
+        live._failed("settings", None)
+        live._update(standby=False)
+        self.assertEqual(readings, [{"error": None, "standby": False}])
+
 
 class DiscoveryMissTest(unittest.TestCase):
     """A Powersoft amplifier in the Dante records that missed the discovery broadcast: asked
