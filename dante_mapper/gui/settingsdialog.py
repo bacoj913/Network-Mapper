@@ -33,7 +33,7 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox,
                                QPushButton, QScrollArea, QSpinBox, QStackedWidget, QTableWidget,
                                QTableWidgetItem, QVBoxLayout, QWidget)
 
-from . import tablefit, switches
+from . import console, tablefit, switches
 from .widgets import finish_editing, number_box
 from .. import company, engine, logins as logins_module, netif, topology, usm
 
@@ -129,7 +129,11 @@ def _note(text):
 def _heading(text):
     """A bold heading that starts a group of settings on a page."""
     label = QLabel(text)
-    label.setStyleSheet("font-weight: 600; margin-top: 10px;")
+    if console.classic():  # a navy title bar
+        label.setStyleSheet("background: %s; color: #ffffff; font-weight: bold;"
+                            " padding: 2px 6px; margin-top: 10px;" % console.CLASSIC_TITLE)
+    else:
+        label.setStyleSheet("font-weight: 600; margin-top: 10px;")
     return label
 
 
@@ -169,8 +173,11 @@ class SettingsDialog(QDialog):
             outer.setContentsMargins(18, 14, 18, 14)
             title = QLabel(name)
             title.setObjectName("emptyTitle")
+            if console.classic():  # a navy title bar
+                title.setStyleSheet("background: %s; color: #ffffff; padding: 0 6px;"
+                                    % console.CLASSIC_TITLE)
             outer.addWidget(title)
-            outer.addSpacing(6)
+            outer.addSpacing(0 if console.classic() else 6)
             form = QFormLayout()
             form.setRowWrapPolicy(QFormLayout.DontWrapRows)
             form.setFieldGrowthPolicy(QFormLayout.AllNonFixedFieldsGrow)

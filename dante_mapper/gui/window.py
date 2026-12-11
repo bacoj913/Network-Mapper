@@ -1550,9 +1550,12 @@ class MainWindow(QMainWindow):
         self.monitoring_page.buttons.setStyleSheet(zoom_style)  # (the same on Monitoring)
         from .monitoring import NOTE_STYLE
         self.monitoring_page.note.setStyleSheet(NOTE_STYLE % c)
+        # A panel's heading; in Classic, a navy title bar.
+        heading = ("background: %s; color: #ffffff; font-weight: bold; padding: 3px 6px;"
+                   % console.CLASSIC_TITLE if console.classic() else
+                   "color: %(muted)s; font-weight: 600; padding: 8px 10px 4px 10px;" % c)
         for dock in (self.status_dock, self.details_dock):
-            dock.titleBarWidget().setStyleSheet(
-                "color: %(muted)s; font-weight: 600; padding: 8px 10px 4px 10px;" % c)
+            dock.titleBarWidget().setStyleSheet(heading)
         self._redraw()
         if self.model and hasattr(self, "clock_page"):
             # Every page in the new colors (the map is redrawn above).

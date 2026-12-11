@@ -86,6 +86,7 @@ CLASSIC_LIT = ("background: #e0e0e0; color: #000000; border: 2px solid #ffffff; 
                "border-top-color: #404040; border-left-color: #404040;")
 CLASSIC_SUNK = ("border: 2px solid #ffffff; border-top-color: #808080; "
                 "border-left-color: #808080;")
+CLASSIC_TITLE = "#000080"  # a Windows title bar: navy, white bold text
 CLASSIC_PICK = "background: #000080; color: #ffffff;"
 CLASSIC_BAR = "stop:0 #c0c0c0, stop:1 #c0c0c0"
 CLASSIC_HI, CLASSIC_LO = "#ffffff", "#808080"
