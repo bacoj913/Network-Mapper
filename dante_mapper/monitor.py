@@ -631,12 +631,16 @@ class Monitor:
         """A UDP socket on `port` that has joined multicast `group`, sharing the port with other
         programs (Dante Controller may also be listening)."""
         sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_UDP)
-        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        if hasattr(socket, "SO_REUSEPORT"):
-            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEPORT, 1)
-        sock.bind(("", port))
-        netif.join_group(sock, group, self.interface_ips)
-        sock.settimeout(0.5)
+        try:
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            if hasattr(socket, "SO_REUSEPORT"):
+                sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEPORT, 1)
+            sock.bind(("", port))
+            netif.join_group(sock, group, self.interface_ips)
+            sock.settimeout(0.5)
+        except OSError:
+            sock.close()  # (a port in use: not left open)
+            raise
         return sock
 
     def _dante_notices(self):

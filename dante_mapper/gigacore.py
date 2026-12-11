@@ -124,6 +124,7 @@ class Client:
             with self.opener.open(request, timeout=timeout) as answer:
                 return answer.status, answer.read()
         except urllib.error.HTTPError as err:
+            err.close()
             return err.code, b""
         except OSError as err:
             refused = isinstance(getattr(err, "reason", err), ConnectionRefusedError)

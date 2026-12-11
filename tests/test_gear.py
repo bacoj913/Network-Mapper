@@ -954,6 +954,7 @@ class WebLoginTest(unittest.TestCase):
                 self.wfile.write(b"<title>401 Unauthorized</title>")
         server = http.server.HTTPServer(("127.0.0.1", 0), Page)
         threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)
         return server.server_address[1]
 

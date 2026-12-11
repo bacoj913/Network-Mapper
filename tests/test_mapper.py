@@ -1013,6 +1013,7 @@ class UnicaTest(unittest.TestCase):
         finally:
             unica.PORT = old_port
             server.shutdown()
+            server.server_close()
 
     def test_one_amplifier_per_serial(self):
         """An amplifier answering from two addresses (and on two cards) is one device, matched

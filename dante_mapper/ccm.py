@@ -116,6 +116,7 @@ def _exchange(ip, path, timeout, token=None, body=None, form=False, method=None)
             headers["X-Final-URL"] = reply.geturl()
             return reply.read().decode("utf-8", "replace"), headers
     except urllib.error.HTTPError as err:
+        err.close()
         raise CcmError("%s: %s" % (path, err.reason), err.code) from err
     except (urllib.error.URLError, OSError) as err:
         reason = getattr(err, "reason", err)

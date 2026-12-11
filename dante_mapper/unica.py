@@ -514,6 +514,7 @@ def fewer_outputs(read, outputs):
         try:
             return read(count), count
         except urllib.error.HTTPError as err:
+            err.close()
             if err.code != 400 or i == len(counts) - 1:
                 raise
     raise AssertionError("not reached")

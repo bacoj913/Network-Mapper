@@ -73,6 +73,7 @@ def get(ip, path="/api", login=None, timeout=TIMEOUT, port=PORT, body=None):
         with opener.open(request, timeout=timeout) as answer:
             body = answer.read()
     except urllib.error.HTTPError as err:
+        err.close()
         raise LAcousticsError("HTTP %d" % err.code, err.code)
     except (urllib.error.URLError, OSError) as err:
         raise LAcousticsError(str(getattr(err, "reason", err)))

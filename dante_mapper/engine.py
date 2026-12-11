@@ -233,7 +233,8 @@ class HelperEngine:
             reply = self._call("identify", {"device": device_id})
         except urllib.error.HTTPError as err:
             try:
-                reply = json.loads(err.read())
+                with err:
+                    reply = json.loads(err.read())
             except ValueError:
                 raise ValueError("identify failed (%s)" % err.code) from None
             raise ValueError(reply.get("message", "identify failed")) from None
@@ -246,7 +247,8 @@ class HelperEngine:
             reply = self._call("route", request, timeout=8)
         except urllib.error.HTTPError as err:
             try:
-                reply = json.loads(err.read())
+                with err:
+                    reply = json.loads(err.read())
             except ValueError:
                 raise ValueError("routing failed (%s)" % err.code) from None
             raise ValueError(reply.get("message", "routing failed")) from None

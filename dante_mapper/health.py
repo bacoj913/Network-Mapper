@@ -18,7 +18,7 @@ def short(text, name):
         if name and text.startswith(prefix):
             text = text[len(prefix):]
             break
-    text = re.split(r"\. |; | \(|: (?=[a-z])", text, 1)[0]
+    text = re.split(r"\. |; | \(|: (?=[a-z])", text, maxsplit=1)[0]
     text = re.sub(r"^(is|are|has) (?=\w)", "", text)  # ("is on a 100 Mb/s port")
     return text[:1].upper() + text[1:]
 
