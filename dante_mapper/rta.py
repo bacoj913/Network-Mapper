@@ -5,6 +5,7 @@ Levels: a full-scale sine reads 0 dBFS in its band (peak-referenced, as a consol
 pink noise reads the same in every 1/3 octave band. The spectrum is averaged over AVERAGE_S
 (as an RTA's Slow response)."""
 
+import importlib
 import math
 import re
 
@@ -25,12 +26,18 @@ DISPLAYS = (("third", "1/3 Octave"), ("sixth", "1/6 Octave"), ("line", "FFT Line
 SOFTWARE_DANTE = re.compile(r"virtual soundcard|dante via|\bdvs\b", re.I)
 
 
-NO_NUMPY = "The RTA needs numpy: run pip install -r requirements.txt"
+NO_NUMPY = "The RTA needs numpy and PySide6-Addons: run pip install -r requirements.txt"
 
 
 def available():
-    """Whether the RTA can run (numpy installed)."""
-    return np is not None
+    """Whether the RTA can run (numpy and Qt's audio input installed)."""
+    if np is None:
+        return False
+    try:
+        importlib.import_module("PySide6.QtMultimedia")
+    except ImportError:
+        return False
+    return True
 
 
 def centers(display):

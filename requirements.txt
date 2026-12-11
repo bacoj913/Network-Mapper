@@ -1,6 +1,8 @@
 # What the app needs to run from the source code (Python 3.10 or newer).
 # Qt 6.12: the Mac app needs macOS 14 or newer, the Windows one Windows 10 or 11.
 PySide6-Essentials==6.12.0
+# Audio input for the RTA (QtMultimedia; audioin.py).
+PySide6-Addons==6.12.0
 # Locked naming profiles (profilelock.py): AES-256-GCM.
 cryptography>=44
 # Reading a switch over SSH when it does not answer SNMP (switchcli.py).

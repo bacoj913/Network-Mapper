@@ -2,7 +2,10 @@
 any RTA is running, its samples fed to one rta.Analyzer that every RTA reads."""
 
 from PySide6.QtCore import QObject, Signal
-from PySide6.QtMultimedia import QAudioFormat, QAudioSource, QMediaDevices
+try:
+    from PySide6.QtMultimedia import QAudioFormat, QAudioSource, QMediaDevices
+except ImportError:  # (PySide6-Addons not installed: the RTA off, the app runs)
+    QAudioFormat = QAudioSource = QMediaDevices = None
 
 from .. import rta
 
@@ -12,11 +15,13 @@ RATE = 48000  # Hz: asked for (the device's own rate if it has another)
 MAX_CHANNELS = 64  # the most input channels read (DVS has up to 64 receive channels)
 DTYPES = {QAudioFormat.Int16: (np.int16, 32768.0), QAudioFormat.Int32: (np.int32, 2.0 ** 31),
           QAudioFormat.Float: (np.float32, 1.0), QAudioFormat.UInt8: (np.uint8, 128.0)} \
-    if np is not None else {}
+    if np is not None and QAudioFormat is not None else {}
 
 
 def devices():
     """The computer's audio inputs: [(id, name, channels)], Dante Virtual Soundcard first."""
+    if QMediaDevices is None:
+        return []
     out = [(bytes(d.id()), d.description(), min(MAX_CHANNELS, d.maximumChannelCount()))
            for d in QMediaDevices.audioInputs()]
     return sorted(out, key=lambda d: not rta.SOFTWARE_DANTE.search(d[1] or "") and
