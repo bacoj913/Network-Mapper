@@ -73,7 +73,7 @@ def set_meter_input(mode):
 
 _FALLING = {}  # meter -> the level it falls to
 _GLIDING = set()  # RMS input meters moving toward their last reading, a step each frame
-_FALL = {"timer": None, "last": 0.0}
+_FALL = {"timer": None, "last": 0.0, "ms": 16}  # (16 ms: about 60 frames a second)
 
 
 def _fall_to(meter, db):
@@ -91,11 +91,20 @@ def _frames():
     timer = _FALL["timer"]
     if timer is None:
         timer = _FALL["timer"] = QTimer()
-        timer.setInterval(33)  # (about 30 frames a second)
+        timer.setTimerType(Qt.PreciseTimer)  # (a coarse timer can wait 5 % longer each frame)
+        timer.setInterval(_FALL["ms"])
         timer.timeout.connect(_fall_step)
     if not timer.isActive():
         _FALL["last"] = time.monotonic()
         timer.start()
+
+
+def set_frame_ms(ms):
+    """The time between frames of falling and gliding meters (Smooth Fall, RMS): 16 ms
+    (about 60 frames a second) or longer (Monitoring: a page that takes longer to draw)."""
+    _FALL["ms"] = max(16, int(ms))
+    if _FALL["timer"] is not None and _FALL["timer"].interval() != _FALL["ms"]:
+        _FALL["timer"].setInterval(_FALL["ms"])
 
 
 def _land(meter):
@@ -289,6 +298,7 @@ class Meter(QWidget):
     input = False  # an input's meter: RMS when Meter.rms
     power = None  # (RMS: the average power, and when it was last moved)
     target = None  # (RMS: the power of the last reading, which the average moves toward)
+    host = None  # (a widget that draws it, in place of its own paint: MeterRow in Monitoring)
 
     clipped = Signal(bool)
 
@@ -379,12 +389,25 @@ class Meter(QWidget):
             return self.light_room
         return LIGHT_H + 1 if self.inset >= LIGHT_H + 2 else 0
 
-    def mousePressEvent(self, event):
-        light = self._light()
-        if self.latched and light and event.position().y() <= self.light_room + self.inset + 1:
+    def update(self, *args):
+        """Drawn again: by its host when it has one (Monitoring draws a tile's meters in one
+        widget), else as any widget."""
+        if self.host is not None:
+            self.host.part_changed(self)
+        else:
+            super().update(*args)
+
+    def press_at(self, y):
+        """A click at `y`: on a latched clip light, it clears it (True)."""
+        if self.latched and self._light() and y <= self.light_room + self.inset + 1:
             self.latched = False  # (cleared)
             self.setToolTip("")
             self.update()
+            return True
+        return False
+
+    def mousePressEvent(self, event):
+        if self.press_at(event.position().y()):
             event.accept()
             return
         event.ignore()  # (elsewhere: the page's or tile's click)
@@ -435,68 +458,72 @@ class Meter(QWidget):
         return geo
 
     def paintEvent(self, _):
+        with QPainter(self) as p:
+            self.paint_on(p)
+
+    def paint_on(self, p):
+        """Draw the meter with `p` at its origin (its own paint, or its host's)."""
         # As a progress bar is drawn (the design language): its well in base with a 1 px
         # border, nearly square corners, the level inside it; a mark at each level of the scale.
-        with QPainter(self) as p:
-            for color in self.backdrop() if self.backdrop else ():
-                p.fillRect(self.rect(), color)
-            p.setRenderHint(QPainter.Antialiasing)
-            c = theme.shared_colors()
-            geo = self._geometry()
-            h, path, x0, x1 = geo["h"], geo["path"], geo["x0"], geo["x1"]
-            border = QPen(c["border"], 1)
-            p.translate(0, geo["room"])
-            style = STYLE["meters"]
-            p.fillPath(path, LCD["panel"] if style == "lcd" else PLASMA["panel"]
-                       if style.startswith("plasma") else c["base"])
-            p.save()
-            if style in PITCH:  # (the cached styles draw inside the border: no clip path, which
-                # makes each copied image slow to draw)
-                p.setClipRect(QRectF(x0, geo["light"].top(), x1 - x0, h))
-            else:
-                p.setClipPath(path)
-            if geo["ext"]:  # (the clip light: the top of the meter, a line under it)
-                light = QColor(c["error"])
-                if not self.latched:
-                    light.setAlphaF(0.16)
-                p.fillRect(geo["light"], light)
-                p.setPen(border)
-                p.drawLine(*geo["light_line"])
-            draw = {"segmented": self._segments, "lcd": self._cached,
-                    "plasma_segmented": self._cached, "plasma": self._cached}.get(style)
-            if draw is not None:
-                draw(p, c, x0, x1, h)
-                p.restore()
-                if style.startswith("plasma"):
-                    border = QPen(PLASMA["border"], 1)
-                p.setPen(border)
-                p.setBrush(Qt.NoBrush)
-                p.drawPath(path)
-                return
-            level = self.level
-            if level is not None:
-                top = round(_y(level, h, self.inset))  # (on whole pixels: crisp edges)
-                if self.heat is not None:  # (one color, from the heat)
-                    key = "error" if self.heat > HOT else "warning" if self.heat > LINEUP else "ok"
-                    p.fillRect(QRectF(x0, top, x1 - x0, geo["floor"] - top), c[key])
-                else:
-                    for low, high, y_low, y_high, key in geo["zones"]:
-                        if level <= low:
-                            continue
-                        y1 = max(top, y_high) if level > high else top
-                        p.fillRect(QRectF(x0, y1, x1 - x0, y_low - y1), c[key])
-            peak = self.peak
-            if peak is not None and peak[0] > (level or FLOOR) and peak[0] > FLOOR:
-                # (the peak hold: a 2 px line in its level's color)
-                heat = peak[0] if self.heat is None else self.heat
-                key = "error" if heat > HOT else "warning" if heat > LINEUP else "ok"
-                p.fillRect(QRectF(x0, round(_y(peak[0], h, self.inset)), x1 - x0, 2), c[key])
+        for color in self.backdrop() if self.backdrop else ():
+            p.fillRect(self.rect(), color)
+        p.setRenderHint(QPainter.Antialiasing)
+        c = theme.shared_colors()
+        geo = self._geometry()
+        h, path, x0, x1 = geo["h"], geo["path"], geo["x0"], geo["x1"]
+        border = QPen(c["border"], 1)
+        p.translate(0, geo["room"])
+        style = STYLE["meters"]
+        p.fillPath(path, LCD["panel"] if style == "lcd" else PLASMA["panel"]
+                   if style.startswith("plasma") else c["base"])
+        p.save()
+        if style in PITCH:  # (the cached styles draw inside the border: no clip path, which
+            # makes each copied image slow to draw)
+            p.setClipRect(QRectF(x0, geo["light"].top(), x1 - x0, h))
+        else:
+            p.setClipPath(path)
+        if geo["ext"]:  # (the clip light: the top of the meter, a line under it)
+            light = QColor(c["error"])
+            if not self.latched:
+                light.setAlphaF(0.16)
+            p.fillRect(geo["light"], light)
             p.setPen(border)
-            p.drawLines(geo["marks"])  # (over the level, so that they show with signal too)
+            p.drawLine(*geo["light_line"])
+        draw = {"segmented": self._segments, "lcd": self._cached,
+                "plasma_segmented": self._cached, "plasma": self._cached}.get(style)
+        if draw is not None:
+            draw(p, c, x0, x1, h)
             p.restore()
+            if style.startswith("plasma"):
+                border = QPen(PLASMA["border"], 1)
             p.setPen(border)
             p.setBrush(Qt.NoBrush)
             p.drawPath(path)
+            return
+        level = self.level
+        if level is not None:
+            top = round(_y(level, h, self.inset))  # (on whole pixels: crisp edges)
+            if self.heat is not None:  # (one color, from the heat)
+                key = "error" if self.heat > HOT else "warning" if self.heat > LINEUP else "ok"
+                p.fillRect(QRectF(x0, top, x1 - x0, geo["floor"] - top), c[key])
+            else:
+                for low, high, y_low, y_high, key in geo["zones"]:
+                    if level <= low:
+                        continue
+                    y1 = max(top, y_high) if level > high else top
+                    p.fillRect(QRectF(x0, y1, x1 - x0, y_low - y1), c[key])
+        peak = self.peak
+        if peak is not None and peak[0] > (level or FLOOR) and peak[0] > FLOOR:
+            # (the peak hold: a 2 px line in its level's color)
+            heat = peak[0] if self.heat is None else self.heat
+            key = "error" if heat > HOT else "warning" if heat > LINEUP else "ok"
+            p.fillRect(QRectF(x0, round(_y(peak[0], h, self.inset)), x1 - x0, 2), c[key])
+        p.setPen(border)
+        p.drawLines(geo["marks"])  # (over the level, so that they show with signal too)
+        p.restore()
+        p.setPen(border)
+        p.setBrush(Qt.NoBrush)
+        p.drawPath(path)
 
     def _levels(self, h):
         """Where the level and the peak are (None: not shown), and the top and bottom of the

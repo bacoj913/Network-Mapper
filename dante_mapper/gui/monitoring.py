@@ -25,7 +25,7 @@ import math
 import re
 import time
 
-from PySide6.QtCore import (QEvent, QObject, QPoint, QPointF, QRectF, QSize, QSizeF, Qt,
+from PySide6.QtCore import (QEvent, QObject, QPointF, QRect, QRectF, QSize, QSizeF, Qt,
                             QTimer, Signal)
 from PySide6.QtGui import (QBrush, QColor, QFont, QFontMetrics, QLinearGradient, QPainter,
                            QPainterPath, QPen, QPixmap, QPolygonF, QStandardItem,
@@ -37,7 +37,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QFrame, QGraphicsIt
                                QToolTip, QVBoxLayout, QWidget)
 
 from .. import colorcode, comms, lacoustics, layout as L, unica, units, wireless, yamaharcp
-from . import channelnames, switches, tablefit, theme
+from . import channelnames, glensoundview, switches, tablefit, theme
 from .glensoundview import LIGHT_H, Meter
 from .widgets import (EmptyState, NewDevices, PageBar, Segmented, accept_pinch, empty_model,
                       pinch)
@@ -136,35 +136,48 @@ def _tile_colors(widget):
     return tile.body_colors() if tile is not None else [theme.shared_colors()["node_body"]]
 
 
-class MeterBar(QWidget):
-    """One channel of an amplifier: its meter and its number; its name in the tooltip."""
+class MeterBar:
+    """One channel of an amplifier: its meter and its number (or name) under it; its name in
+    the tooltip. Drawn by its row (MeterRow), not as widgets of its own: a tile's meters are
+    drawn many times a second, and each widget drawn costs more than what it draws."""
 
-    def __init__(self, kind, number):
-        super().__init__()
-        self.kind, self.number = kind, number
-        box = QVBoxLayout(self)
-        box.setContentsMargins(0, 0, 0, 0)
-        box.setSpacing(1)
+    def __init__(self, kind, number, row):
+        self.kind, self.number, self.row = kind, number, row
+        self.x = 0  # (where it is in its row)
+        self.tip = ""
         self.meter = Meter(METER_H)
+        self.meter.setParent(row)
+        self.meter.hide()  # (drawn by the row: Meter.host)
+        self.meter.host = row
         self.meter.inset = 1  # (no scale beside it: its travel the whole height)
         self.meter.light_room = LIGHT_H + 1  # (its clip light, the top of the meter)
         self.meter.setFixedSize(BAR_W, METER_H + self.meter.light_room)
-        self.meter.set_backdrop(lambda: _tile_colors(self))  # (opaque: redraws the meter only)
-        box.addWidget(self.meter)
         self.label = NameTag(number)
+        self.label.setParent(row)
+        self.label.hide()
+        self.label.host = row
         self.meter.clipped.connect(self.label.set_clip)
-        box.addWidget(self.label)
-        self.setFixedWidth(BAR_W)
         self.set_name("")
+
+    def width(self):
+        return self.meter.width()
+
+    def toolTip(self):
+        return self.tip
+
+    def setToolTip(self, text):
+        self.tip = text
 
     def set_meter_height(self, height):
         if self.meter.height() != height + self.meter.light_room:
             self.meter.setFixedHeight(height + self.meter.light_room)
+            self.row.relayout()
 
     def set_bar_width(self, width):
-        self.meter.setFixedWidth(width)
-        self.label.setFixedWidth(width)
-        self.setFixedWidth(width)
+        if self.meter.width() != width:
+            self.meter.setFixedWidth(width)
+            self.label.setFixedWidth(width)
+            self.row.relayout()
 
     def set_level(self, db, clip=None):
         self.meter.set_level(db, clip=clip)
@@ -172,6 +185,96 @@ class MeterBar(QWidget):
     def set_name(self, name):
         self.setToolTip("%s %d%s" % (self.kind, self.number, " (%s)" % name if name else ""))
         self.label.set_name(name)
+
+    def rects(self):
+        """(meter, name) rectangles in its row."""
+        mh = self.meter.height()
+        return (QRect(self.x, 0, self.meter.width(), mh),
+                QRect(self.x, mh + 1, self.label.width(), self.label.height()))
+
+    def delete(self):
+        for widget in (self.meter, self.label):
+            widget.host = None
+            widget.deleteLater()
+
+
+class MeterRow(QWidget):
+    """A group's meters side by side, each with its number or name under it, all drawn in one
+    paint (the parts that changed): opaque, on its tile's color."""
+
+    def __init__(self):
+        super().__init__()
+        self.bars = []
+        self.setAttribute(Qt.WA_OpaquePaintEvent)
+        self.setMouseTracking(False)
+
+    def relayout(self):
+        x = 0
+        for bar in self.bars:
+            bar.x = x
+            x += bar.meter.width()
+        height = max([bar.meter.height() + 1 + bar.label.height() for bar in self.bars] or [0])
+        if self.size() != QSize(x, height):
+            self.setFixedSize(x, height)
+        self.update()
+
+    def part_changed(self, part):
+        """A meter or name of one of its bars changed: that part drawn again."""
+        for bar in self.bars:
+            if part is bar.meter:
+                self.update(bar.rects()[0])
+                return
+            if part is bar.label:
+                self.update(bar.rects()[1])
+                return
+
+    def paintEvent(self, event):
+        area = event.rect()
+        backdrop = _tile_colors(self)
+        with QPainter(self) as p:
+            for color in backdrop:
+                p.fillRect(area, color)
+            for bar in self.bars:
+                for rect, part in zip(bar.rects(), (bar.meter, bar.label)):
+                    if rect.intersects(area):
+                        p.save()
+                        p.translate(rect.topLeft())
+                        part.paint_on(p)
+                        p.restore()
+
+    def _bar_at(self, pos):
+        return next((bar for bar in self.bars
+                     if bar.x <= pos.x() < bar.x + bar.meter.width()), None)
+
+    def tip_at(self, pos):
+        """(the tooltip, its area) at `pos`: the meter's own (a clip to clear), else its
+        bar's."""
+        bar = self._bar_at(pos)
+        if bar is None:
+            return "", QRect()
+        meter, name = bar.rects()
+        if meter.contains(pos) and bar.meter.toolTip():
+            return bar.meter.toolTip(), meter
+        return bar.toolTip(), meter.united(name)
+
+    def event(self, event):
+        if event.type() == QEvent.ToolTip:
+            text, area = self.tip_at(event.pos())
+            if text:
+                QToolTip.showText(event.globalPos(), text, self, area)
+            else:
+                QToolTip.hideText()
+                event.ignore()
+            return True
+        return super().event(event)
+
+    def mousePressEvent(self, event):
+        pos = event.position().toPoint()
+        bar = self._bar_at(pos)
+        if bar is not None and bar.meter.press_at(pos.y()):
+            event.accept()
+            return
+        event.ignore()  # (the tile's click)
 
 
 class NameTag(QWidget):
@@ -181,11 +284,18 @@ class NameTag(QWidget):
     HEIGHT = 24  # (with names; SHORT: numbers only)
     SHORT = 12
     hidden = False  # (Hide Names: the numbers only, the meters taller)
+    host = None  # (the row that draws it: MeterRow)
 
     def __init__(self, number):
         super().__init__()
         self.number, self.name, self.clip, self.warned = number, "", False, False
         self.setFixedSize(BAR_W, self.SHORT)
+
+    def update(self, *args):
+        if self.host is not None:
+            self.host.part_changed(self)
+        else:
+            super().update(*args)
 
     def set_clip(self, clip):
         """Red while its channel clips."""
@@ -199,7 +309,10 @@ class NameTag(QWidget):
 
     def set_room(self, height):
         """Its height: room for the longest turned name on its tile, or only a number."""
-        self.setFixedHeight(height)
+        if self.height() != height:
+            self.setFixedHeight(height)
+            if self.host is not None:
+                self.host.relayout()
 
     def set_name(self, name):
         if name != self.name:
@@ -207,22 +320,25 @@ class NameTag(QWidget):
             self.update()
 
     def paintEvent(self, _):
+        with QPainter(self) as p:
+            self.paint_on(p)
+
+    def paint_on(self, p):
         # Drawn once into a picture at the size it is shown (the page is scaled), then copied:
         # the page is drawn again with each meter reading, the names seldom change.
-        with QPainter(self) as p:
-            scale = max(1.0, abs(p.deviceTransform().m11()))
-            c = theme.shared_colors()
-            color = c["error"] if self.clip else c["warning"] if self.warned else c["text"]
-            key = (self.name, self.hidden, self.number, self.width(), self.height(), color.rgba(),
-                   self.font().key(), scale)
-            if getattr(self, "picture", (None,))[0] != key:
-                picture = QPixmap(math.ceil(self.width() * scale), math.ceil(self.height() * scale))
-                picture.setDevicePixelRatio(scale)
-                picture.fill(Qt.transparent)
-                with QPainter(picture) as painter:
-                    self._draw(painter, color)
-                self.picture = (key, picture)
-            p.drawPixmap(0, 0, self.picture[1])
+        scale = max(1.0, abs(p.deviceTransform().m11()))
+        c = theme.shared_colors()
+        color = c["error"] if self.clip else c["warning"] if self.warned else c["text"]
+        key = (self.name, self.hidden, self.number, self.width(), self.height(), color.rgba(),
+               self.font().key(), scale)
+        if getattr(self, "picture", (None,))[0] != key:
+            picture = QPixmap(math.ceil(self.width() * scale), math.ceil(self.height() * scale))
+            picture.setDevicePixelRatio(scale)
+            picture.fill(Qt.transparent)
+            with QPainter(picture) as painter:
+                self._draw(painter, color)
+            self.picture = (key, picture)
+        p.drawPixmap(0, 0, self.picture[1])
 
     def _draw(self, p, color):
         p.setRenderHint(QPainter.TextAntialiasing)
@@ -266,25 +382,22 @@ class MeterGroup(QWidget):
         title = QLabel(caption)
         title.setStyleSheet("color: %s; font-size: 9px;" % _soft().name())
         box.addWidget(title)
-        self.row = QHBoxLayout()
-        self.row.setSpacing(0)  # (the meters as one block: a line between them)
-        box.addLayout(self.row)
+        self.row = MeterRow()  # (the meters as one block: a line between them)
+        self.row.bars = self.bars
+        box.addWidget(self.row)
 
     def set_count(self, count):
         while len(self.bars) > count:
-            bar = self.bars.pop()
-            self.row.removeWidget(bar)
-            bar.hide()  # (not drawn over the others until it is deleted)
-            bar.deleteLater()
+            self.bars.pop().delete()
         while len(self.bars) < count:
-            bar = MeterBar(self.kind, len(self.bars) + 1)
+            bar = MeterBar(self.kind, len(self.bars) + 1, self.row)
             bar.meter.input = self.kind == "In"  # (RMS with Settings → Input Meters)
-            self.row.addWidget(bar)
             self.bars.append(bar)
         for n, bar in enumerate(self.bars):
             bar.meter.joined = (n > 0, n < len(self.bars) - 1)
             if getattr(self, "bar_width", None):
                 bar.set_bar_width(self.bar_width)
+        self.row.relayout()
 
     def set_bar_width(self, width):
         self.set_bar_widths([width] * len(self.bars))
@@ -725,8 +838,7 @@ def refit_names(tile):
     for group in (getattr(tile, "inputs", None), getattr(tile, "outputs", None)):
         if isinstance(group, MeterGroup) and hasattr(group, "room"):
             group.set_room(group.room)
-            for bar in group.bars:  # (the inner layouts first: their new heights)
-                bar.layout().activate()
+            group.row.relayout()
             group.layout().activate()
     margins = tile.box.contentsMargins()
     tile.box.setContentsMargins(margins.left(), tile.head_height() + 3, margins.right(),
@@ -1127,15 +1239,19 @@ class FitView(QGraphicsView):
         to another tile, the first tile's tooltip stayed up.)"""
         local = self.proxy.mapFromScene(self.mapToScene(event.pos())).toPoint()
         w = self.widget.childAt(local)
-        while w is not None and w is not self.widget and not w.toolTip():
-            w = w.parentWidget()
-        if w is None or not w.toolTip():
+        text, rect = "", QRect()
+        if hasattr(w, "tip_at"):  # (a row of meters: the one under the pointer)
+            text, rect = w.tip_at(w.mapFrom(self.widget, local))
+        while not text and w is not None and w is not self.widget:
+            text, rect = w.toolTip(), w.rect()
+            if not text:
+                w = w.parentWidget()
+        if w is None or not text:
             QToolTip.hideText()
             return
-        top = QPointF(w.mapTo(self.widget, QPoint(0, 0)))
-        area = self.mapFromScene(self.proxy.mapToScene(QRectF(top, QSizeF(w.size()))))
-        QToolTip.showText(event.globalPos(), w.toolTip(), self.viewport(),
-                          area.boundingRect())
+        top = QPointF(w.mapTo(self.widget, rect.topLeft()))
+        area = self.mapFromScene(self.proxy.mapToScene(QRectF(top, QSizeF(rect.size()))))
+        QToolTip.showText(event.globalPos(), text, self.viewport(), area.boundingRect())
 
     def _shade(self):
         """The page's shade under its bar (theme alt) behind the page and around it: a
@@ -2251,3 +2367,6 @@ class MonitoringPage(QWidget):
         view = self.stack.currentWidget()
         drawn = view.paint_s if isinstance(view, FitView) else 0.0
         self.frame.setInterval(max(FRAME_MS, int(drawn * 1000)))
+        # (falling and gliding meters: up to 60 frames a second where drawing takes at most
+        # half the time; never fewer than 30, as before)
+        glensoundview.set_frame_ms(min(33, 2 * drawn * 1000))
