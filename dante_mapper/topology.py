@@ -160,7 +160,7 @@ def _unica_missed(found, devices, away, log, duration=1.5):
     discovery broadcast (a reply lost, or the amplifier busy): asked again at their own
     addresses. One that still does not answer is kept in `found` by its Dante address, marked
     as not answering, so that its Powersoft details show the problem and Monitoring keeps
-    trying it."""
+    trying it; with its model from the last time it answered (unica.KNOWN), when it did."""
     answered = {a for info in found.values() for a in info.get("addresses") or [info["ip"]]}
     missed = {}
     for d in devices.values():
@@ -177,8 +177,10 @@ def _unica_missed(found, devices, away, log, duration=1.5):
     answered |= {a for info in again.values() for a in info["addresses"]}
     still = [ip for ip, ips in sorted(missed.items()) if not set(ips) & answered]
     for ip in still:
-        found[ip] = {"ip": ip, "addresses": list(missed[ip]),
-                     "state_error": "Not answering Powersoft discovery"}
+        # (its model, firmware and serial from the last time it answered, when it did)
+        known = next((unica.KNOWN[a] for a in missed[ip] if a in unica.KNOWN), {})
+        found[ip] = dict(known, ip=ip, addresses=list(missed[ip]),
+                         state_error="Not answering Powersoft discovery")
     log("  Unica amplifiers asked directly: %d answered, %d not answering%s" % (
         len(missed) - len(still), len(still), " (%s)" % ", ".join(still) if still else ""))
 

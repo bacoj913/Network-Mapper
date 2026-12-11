@@ -6,6 +6,7 @@ import json
 import os
 import sys
 import unittest
+import urllib.error
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
@@ -644,6 +645,19 @@ class DiscoveryMissTest(unittest.TestCase):
         self.assertEqual(found["192.0.2.41"]["state_error"], "Not answering Powersoft discovery")
         self.assertIn("(192.0.2.41)", lines[-1])
 
+    def test_model_from_last_answer(self):
+        """Silent now, but it answered an earlier discovery: its model is kept, so its
+        outputs are known."""
+        unica.KNOWN["192.0.2.41"] = {"model": "X4L", "firmware": "1.6.2",
+                                     "serial": "X4L00041"}
+        try:
+            found, _, _ = self._missed({})
+        finally:
+            unica.KNOWN.pop("192.0.2.41")
+        self.assertEqual(found["192.0.2.41"]["model"], "X4L")
+        self.assertEqual(found["192.0.2.41"]["state_error"], "Not answering Powersoft discovery")
+        self.assertEqual(unica.model_outputs(found["192.0.2.41"]["model"]), 4)
+
     def test_warning_on_its_device(self):
         raw = demo.raw()
         ip, info = next(iter(raw["unica"].items()))
@@ -654,3 +668,46 @@ class DiscoveryMissTest(unittest.TestCase):
         self.assertEqual(amp["kind"], "amplifier")
         self.assertTrue(any("Powersoft API not answering (timed out)" in i["text"]
                             for i in model["issues"] if i.get("device") == amp["id"]))
+
+
+class FewerOutputsTest(unittest.TestCase):
+    """An amplifier asked for more outputs than it has answers HTTP 400: asked again with 4,
+    then 2."""
+
+    def _reader(self, has):
+        asked = []
+
+        def read(count):
+            asked.append(count)
+            if count > has:
+                raise urllib.error.HTTPError("https://192.0.2.41:4843/am", 400,
+                                             "Bad Request", {}, None)
+            return {"outputs": count}
+        return read, asked
+
+    def test_four_outputs(self):
+        read, asked = self._reader(4)
+        self.assertEqual(unica.fewer_outputs(read, 8), ({"outputs": 4}, 4))
+        self.assertEqual(asked, [8, 4])
+
+    def test_two_outputs(self):
+        read, asked = self._reader(2)
+        self.assertEqual(unica.fewer_outputs(read, 8)[1], 2)
+        self.assertEqual(asked, [8, 4, 2])
+
+    def test_other_errors_not_retried(self):
+        asked = []
+
+        def read(count):
+            asked.append(count)
+            raise urllib.error.HTTPError("https://192.0.2.41:4843/am", 401, "Unauthorized",
+                                         {}, None)
+        with self.assertRaises(urllib.error.HTTPError):
+            unica.fewer_outputs(read, 8)
+        self.assertEqual(asked, [8])
+
+    def test_still_refused(self):
+        read, asked = self._reader(0)
+        with self.assertRaises(urllib.error.HTTPError):
+            unica.fewer_outputs(read, 8)
+        self.assertEqual(asked, [8, 4, 2])

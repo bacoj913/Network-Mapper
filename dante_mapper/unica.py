@@ -89,6 +89,10 @@ def _socket(interface_ip, card, port):
     return sock
 
 
+KNOWN = {}  # ({IP: {"model", "firmware", "serial"}} from the last discovery reply: for an
+# amplifier that stops answering discovery while its HTTPS API still works)
+
+
 def discover(duration=2.0, interface_ip=None, broadcast=None, card=None, targets=()):
     """{ip: {"model", "firmware", "serial", "ip", "addresses"}} for every Unica that answers:
     one entry per amplifier (by serial), under the first address it answered from; an
@@ -146,6 +150,7 @@ def discover(duration=2.0, interface_ip=None, broadcast=None, card=None, targets
             info = {"model": reply[0], "firmware": reply[1], "serial": reply[2], "ip": ip,
                     "addresses": [ip]}
             found[ip] = info
+            KNOWN[ip] = {k: info[k] for k in ("model", "firmware", "serial")}
             if reply[2]:
                 by_serial[reply[2]] = info
     except OSError:
@@ -500,6 +505,20 @@ def input_sources(reading, heard=None, routed_only=True):
     return out
 
 
+def fewer_outputs(read, outputs):
+    """`read(count)` for the amplifier's outputs: with `outputs`, then, while the amplifier
+    answers HTTP 400 (keys it does not have: fewer outputs than asked for), with 4, then 2.
+    Returns (result, the count that worked)."""
+    counts = [outputs] + [n for n in (4, 2) if n < outputs]
+    for i, count in enumerate(counts):
+        try:
+            return read(count), count
+        except urllib.error.HTTPError as err:
+            if err.code != 400 or i == len(counts) - 1:
+                raise
+    raise AssertionError("not reached")
+
+
 def read_controls(ip, outputs, user="powersoft", password="powersoft", timeout=3.0):
     """parse_controls for the amplifier's first `outputs` outputs."""
     return parse_controls(read_values(ip, control_keys(outputs), user, password, timeout),
@@ -672,7 +691,8 @@ class Live:
     def _settings(self):
         while not self.stop_event.is_set():
             try:
-                parts = read_controls(self.ip, self.outputs, *self.login)
+                parts, self.outputs = fewer_outputs(
+                    lambda count: read_controls(self.ip, count, *self.login), self.outputs)
             except Exception as err:  # (no answer this time: the next try)
                 self._failed("settings", err)
             else:
@@ -777,8 +797,8 @@ def read_sources(ip, outputs, user="powersoft", password="powersoft", timeout=5.
     """Each routed input's source in use now (input_sources): its source lists (HTTPS READ)
     and one meter status update (socket.io). `heard`: the slots heard before (hear), added
     to."""
-    reading = parse_controls(read_values(ip, source_keys(outputs), user, password, timeout),
-                             outputs)
+    reading, outputs = fewer_outputs(lambda count: parse_controls(
+        read_values(ip, source_keys(count), user, password, timeout), count), outputs)
     meters = _first_update(ip, "meters", user, password, timeout, connect,
                            need="source_selection")
     meters = parse_meters(meters)
