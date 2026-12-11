@@ -38,12 +38,16 @@ PITCH = {"lcd": 3, "plasma_segmented": 2, "plasma": 4}  # px a segment + its gap
 # red cells above HOT; under it the bar is whole)
 _STRIPS = {}  # (style, size, scale, ...) -> {"lit", "dark", "red"}: a meter's travel drawn
 # whole, lit and unlit, once per size (a paint copies the part it needs)
-DBU_AT_FULL_SCALE = 24.0  # dBu at 0 dBFS (a Dante channel's full scale, as on most consoles)
 
 
-def set_meter_unit(unit):
-    """The meters' marks in dBFS or dBu (Settings → Meter Unit)."""
-    if unit != STYLE["unit"]:
+def set_meter_unit(unit, reference=None):
+    """The meters' marks in dBFS or dBu (Settings → Meter Unit), and their reference, "ebu" or
+    "smpte" (Settings → Meter Reference), if given."""
+    from .. import unica
+    full = unica.INPUT_FULL_DBU
+    if reference is not None:
+        unica.set_reference(reference)
+    if unit != STYLE["unit"] or full != unica.INPUT_FULL_DBU:
         STYLE["unit"] = unit
         from PySide6.QtWidgets import QApplication
         for widget in QApplication.allWidgets():
@@ -53,7 +57,8 @@ def set_meter_unit(unit):
 
 def mark_text(db):
     """A scale mark's text for a level in dBFS, in the unit chosen."""
-    return "%g" % (db + DBU_AT_FULL_SCALE) if STYLE["unit"] == "dBu" else "%g" % db
+    from .. import unica  # (dBu at 0 dBFS: Settings → Meter Reference)
+    return "%g" % (db + unica.INPUT_FULL_DBU) if STYLE["unit"] == "dBu" else "%g" % db
 
 
 def set_meter_fall(on):

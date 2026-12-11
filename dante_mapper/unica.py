@@ -228,7 +228,18 @@ def parse_slows(slows):
                         for o in ext.get("output_channels") or [] if isinstance(o, dict)]}
 
 
-INPUT_FULL_DBU = 24.0  # dBu at the top of an input meter (0 dBFS on a Dante input; SMPTE)
+# dBu at 0 dBFS on a Dante input, the top of an input meter (Settings → Meter Reference):
+# EBU R68 +18 dBu (0 dBu at -18 dBFS, as most consoles), SMPTE RP155 +24 dBu (+4 dBu at -20).
+REFERENCES = {"ebu": 18.0, "smpte": 24.0}
+INPUT_FULL_DBU = REFERENCES["ebu"]
+
+
+def set_reference(name):
+    """The meters' reference: "ebu" or "smpte" (anything else: EBU)."""
+    global INPUT_FULL_DBU
+    INPUT_FULL_DBU = REFERENCES.get(name, REFERENCES["ebu"])
+
+
 # The peak voltage of a 0 dBu sine: 0 dBu is 0.7746 V RMS, and the amp reports peak voltages
 # (a peak compared with 0.7746 V reads 3 dB high).
 DBU_PEAK_V = 0.7746 * 2 ** 0.5

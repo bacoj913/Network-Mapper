@@ -45,7 +45,7 @@ BETA_PAGES = {"Trunk Mode": "trunk"}  # (listed only while Beta and that checkbo
 PREFS = {
     "startup": "scan", "start_default": False, "auto_rescan": 0, "text_size": "default",
     "units": "metric", "ui_style": "flat", "meter_style": "solid", "meter_unit": "dBFS",
-    "meter_fall": False,
+    "meter_reference": "ebu", "meter_fall": False,
     "meter_input": "ppm",
     "blink": True,
     "tooltip_delay": "normal", "link_labels": False, "audio_only": False, "show_internet": False,
@@ -81,6 +81,7 @@ UI_STYLES = (("flat", "Flat"), ("console", "Console"))
 METER_STYLES = (("solid", "Solid"), ("segmented", "Segmented"), ("lcd", "LCD"),
                 ("plasma_segmented", "Plasma Segmented"), ("plasma", "Plasma"))
 METER_UNITS = (("dBFS", "dBFS"), ("dBu", "dBu"))
+METER_REFERENCES = (("ebu", "EBU (+18 dBu)"), ("smpte", "SMPTE (+24 dBu)"))
 METER_INPUTS = (("ppm", "PPM"), ("rms", "RMS"))
 TOOLTIP_DELAYS = (("quick", "Short (0.5 s)", 500), ("normal", "Normal (1.5 s)", 1500),
                   ("off", "Never", -1))
@@ -707,9 +708,15 @@ class SettingsDialog(QDialog):
                                     "peak readings")
         form.addRow("Input Meters", self.meter_input)
         self.meter_unit = _combo(METER_UNITS, self.prefs.get("meter_unit") or "dBFS")
-        self.meter_unit.setToolTip("The meters' marks. dBu: 0 dBFS = +24 dBu. Amplifier outputs "
-                                   "are always in dBu or volts")
+        self.meter_unit.setToolTip("The meters' marks. Amplifier outputs are always in dBu or "
+                                   "volts")
         form.addRow("Meter Unit", self.meter_unit)
+        self.meter_reference = _combo(METER_REFERENCES,
+                                      self.prefs.get("meter_reference") or "ebu")
+        self.meter_reference.setToolTip(
+            "The dBu at 0 dBFS on a Dante input. EBU R68: +18 dBu (0 dBu at -18 dBFS, as most "
+            "consoles). SMPTE RP155: +24 dBu (+4 dBu at -20 dBFS)")
+        form.addRow("Meter Reference", self.meter_reference)
         self.blink = QCheckBox("Flash error and warning lights")
         self.blink.setChecked(bool(self.prefs["blink"]))
         form.addRow("Lights", self.blink)
@@ -1188,6 +1195,7 @@ class SettingsDialog(QDialog):
             set_combo(self.meter_style, d["meter_style"])
             set_combo(self.meter_input, d["meter_input"])
             set_combo(self.meter_unit, d["meter_unit"])
+            set_combo(self.meter_reference, d["meter_reference"])
             set_combo(self.tooltip_delay, d["tooltip_delay"])
         elif page == "Map":
             self.link_labels.setChecked(d["link_labels"])
@@ -1271,6 +1279,7 @@ class SettingsDialog(QDialog):
             "meter_fall": False,  # (Smooth Fall: no longer offered)
             "meter_input": self.meter_input.currentData(),
             "meter_unit": self.meter_unit.currentData(),
+            "meter_reference": self.meter_reference.currentData(),
             "tooltip_delay": self.tooltip_delay.currentData(),
             "link_labels": self.link_labels.isChecked(),
             "audio_only": self.audio_only.isChecked(),

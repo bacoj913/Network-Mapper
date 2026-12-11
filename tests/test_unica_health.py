@@ -102,7 +102,8 @@ class MetersTest(unittest.TestCase):
         clip from its headroom, its limiter and clip, the DSP load."""
         meters = unica.parse_meters({
             "source_selection": [{"selected_backup": 1, "meter_peak_0": 0.0,
-                                  "meter_peak_1": unica.DBU_PEAK_V * 10 ** ((-12 + 24) / 20.0),
+                                  "meter_peak_1": unica.DBU_PEAK_V * 10 ** (
+                                      (-12 + unica.INPUT_FULL_DBU) / 20.0),
                                   "signal_clipping_active": False}],
             "output_process": [{"meter_headroom": 10.0, "signal_clipping": False,
                                 "user_gain_reduction_total": 0.5, "signal_presence": True},
@@ -116,13 +117,21 @@ class MetersTest(unittest.TestCase):
         self.assertEqual(meters["dsp_load"], 40)
 
     def test_line_level_sine(self):
-        """A +4 dBu sine (1.228 V RMS, 1.736 V peak, as the amp reports it) reads -20 dBFS with
-        0 dBFS = +24 dBu (SMPTE); a full-scale sine reads 0 dBFS."""
-        for dbu, dbfs in ((4.0, -20.0), (24.0, 0.0)):
-            peak = 0.7746 * 10 ** (dbu / 20.0) * 2 ** 0.5
-            meters = unica.parse_meters({"source_selection": [
-                {"selected_backup": 0, "meter_peak_0": peak}]})
-            self.assertAlmostEqual(meters["inputs"][0], dbfs, places=2)
+        """The input meters' reference: SMPTE, a +4 dBu sine (1.228 V RMS, 1.736 V peak, as the
+        amp reports it) at -20 dBFS; EBU (the default), a 0 dBu sine at -18 dBFS; a full-scale
+        sine at 0 dBFS in both."""
+        try:
+            for name, cases in (("smpte", ((4.0, -20.0), (24.0, 0.0))),
+                                ("ebu", ((0.0, -18.0), (18.0, 0.0)))):
+                unica.set_reference(name)
+                for dbu, dbfs in cases:
+                    peak = 0.7746 * 10 ** (dbu / 20.0) * 2 ** 0.5
+                    meters = unica.parse_meters({"source_selection": [
+                        {"selected_backup": 0, "meter_peak_0": peak}]})
+                    self.assertAlmostEqual(meters["inputs"][0], dbfs, places=2)
+        finally:
+            unica.set_reference("ebu")
+        self.assertEqual(unica.INPUT_FULL_DBU, 18.0)
 
 
 class ControlsTest(unittest.TestCase):
@@ -400,12 +409,15 @@ class VoltsScaleTest(unittest.TestCase):
 
     def test_input_marks_in_dbu(self):
         from dante_mapper.gui import glensoundview as G
-        G.set_meter_unit("dBu")
+        G.set_meter_unit("dBu", "smpte")
         try:
             self.assertEqual(G.mark_text(-24), "0")
             self.assertEqual(G.mark_text(0), "24")
+            G.set_meter_unit("dBu", "ebu")
+            self.assertEqual(G.mark_text(-18), "0")
+            self.assertEqual(G.mark_text(0), "18")
         finally:
-            G.set_meter_unit("dBFS")
+            G.set_meter_unit("dBFS", "ebu")
         self.assertEqual(G.mark_text(-24), "-24")
 
 
