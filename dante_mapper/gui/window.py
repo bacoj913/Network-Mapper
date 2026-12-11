@@ -41,9 +41,9 @@ from .. import (__version__, bugreport, colorcode, comms, company, engine, event
                 intercomedit,
                 layout as L, logins, netif, nettools, offline, pinger, profilelock, report, roles,
                 resolve, routes, topology, trunk, units, wan)
-from . import (bridgewindow, clockpage, connections, errorswindow, gcguard, icons, logpage,
-               mapview, keydialog, offlinedialogs, resolvewindow, routing, settingsdialog, sidebar,
-               switches, theme, tablefit, toolswindow, trunkwindow)
+from . import (bridgewindow, clockpage, connections, console, errorswindow, gcguard, icons,
+               logpage, mapview, keydialog, offlinedialogs, resolvewindow, routing,
+               settingsdialog, sidebar, switches, theme, tablefit, toolswindow, trunkwindow)
 from .switches import OWN_COLOR_ROLE, paint_vlan
 from .settingsdialog import SettingsDialog
 from .widgets import Blinker, NewDevices, RowFlash, empty_model, issue_lines, table_text
@@ -480,6 +480,7 @@ class MainWindow(QMainWindow):
         precedence), build the window, and start polling the scanner."""
         super().__init__()
         gcguard.install(QApplication.instance())  # (also for a window made without run())
+        console.install(QApplication.instance())  # (Console: the CRT glass on the screens)
         self.settings = QSettings()  # the app's own (organization and name set in run())
         # Settings saved by earlier versions under their old names.
         for old, new in (("colour_code", "color_code"),):

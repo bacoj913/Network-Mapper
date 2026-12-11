@@ -9,9 +9,12 @@ sheet; the pages call `raised`, `edges` and `gloss` when `on()`."""
 import os
 import tempfile
 
-from PySide6.QtCore import QPointF, QRectF, Qt
+import math
+
+from PySide6.QtCore import QEvent, QObject, QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QImage, QLinearGradient, QPainter, QPainterPath, QPen, \
-    QPolygonF
+    QPolygonF, QRadialGradient
+from PySide6.QtWidgets import QAbstractItemView, QGraphicsView, QWidget
 
 from . import theme
 
@@ -243,3 +246,130 @@ def screen_rows(p, rect, row_height, top_offset=0):
         p.fillRect(QRectF(rect.x(), y + 1, rect.width(), row_height - 1), stripe)
         p.fillRect(QRectF(rect.x(), y + 1, rect.width(), 1), light)
         p.fillRect(QRectF(rect.x(), y + row_height - 1, rect.width(), 1), shade)
+
+
+# --- CRT glass over the screens ------------------------------------------------------------
+
+_GLASS = {}  # (width, height, dark, ratio) -> the glass, drawn once for each size
+
+
+def _glass(width, height, dark, ratio=1.0):
+    """A screen's glass, as a CRT's: faint scan lines, the edges and corners darker as the
+    glass curves away, its corners rounded, a soft reflection across the top."""
+    key = (width, height, dark, ratio)
+    if key in _GLASS:
+        return _GLASS[key]
+    if len(_GLASS) > 32:
+        _GLASS.clear()
+    image = QImage(max(1, int(width * ratio)), max(1, int(height * ratio)),
+                   QImage.Format_ARGB32_Premultiplied)
+    image.setDevicePixelRatio(ratio)
+    image.fill(Qt.transparent)
+    rect = QRectF(0, 0, width, height)
+    p = QPainter(image)
+    p.setRenderHint(QPainter.Antialiasing)
+    # Scan lines: a faint dark line every 3 px.
+    line = _alpha("#000000", .10 if dark else .05)
+    for y in range(0, height, 3):
+        p.fillRect(QRectF(0, y, width, 1), line)
+    # The edges and corners darker: the glass curving away.
+    center = rect.center()
+    vignette = QRadialGradient(center, math.hypot(width, height) / 2)
+    vignette.setColorAt(0, _alpha("#000000", 0))
+    vignette.setColorAt(.62, _alpha("#000000", 0))
+    vignette.setColorAt(1, _alpha("#000000", .42 if dark else .22))
+    p.fillRect(rect, vignette)
+    for start, end in ((rect.topLeft(), QPointF(0, 14)), (rect.bottomLeft(),
+                                                          QPointF(0, height - 14)),
+                       (rect.topLeft(), QPointF(14, 0)), (rect.topRight(),
+                                                          QPointF(width - 14, 0))):
+        edge = QLinearGradient(start, end)
+        edge.setColorAt(0, _alpha("#000000", .30 if dark else .14))
+        edge.setColorAt(1, _alpha("#000000", 0))
+        p.fillRect(rect, edge)
+    # A reflection across the top, curved with the glass.
+    shine = QPainterPath()
+    shine.addEllipse(QRectF(-width * .15, -height * .55, width * 1.3, height * .95))
+    glow = QLinearGradient(rect.topLeft(), QPointF(0, height * .4))
+    glow.setColorAt(0, _alpha("#ffffff", .10 if dark else .16))
+    glow.setColorAt(1, _alpha("#ffffff", 0))
+    p.fillPath(shine, glow)
+    # The corners rounded: the bezel's color outside the curve.
+    radius = min(16.0, min(width, height) / 8)
+    corners = QPainterPath()
+    corners.addRect(rect)
+    inside = QPainterPath()
+    inside.addRoundedRect(rect, radius, radius)
+    p.fillPath(corners.subtracted(inside), QColor(LO[dark]))
+    p.end()
+    _GLASS[key] = image
+    return image
+
+
+def crt(p, rect):
+    """Draw the CRT glass over `rect` (a screen drawn by the caller: a grid)."""
+    if not on() or rect.width() < 8 or rect.height() < 8:
+        return
+    ratio = p.device().devicePixelRatioF() if p.device() else 1.0
+    image = _glass(int(rect.width()), int(rect.height()), theme.is_dark(), ratio)
+    p.drawImage(QPointF(rect.x(), rect.y()), image)
+
+
+class Glass(QWidget):
+    """The CRT glass over a screen (the map, a list, the sidebar, Details): a widget on top,
+    as large as the screen's viewport, that lets the mouse through."""
+
+    def __init__(self, screen, over):
+        super().__init__(screen)
+        self.over = over  # (the viewport, or the screen itself)
+        self.setAttribute(Qt.WA_TransparentForMouseEvents)
+        self.setAttribute(Qt.WA_NoSystemBackground)
+        self.setFocusPolicy(Qt.NoFocus)
+        over.installEventFilter(self)
+        self._place()
+        self.show()  # (made after its screen was shown: hidden until shown)
+
+    def _place(self):
+        self.setGeometry(self.over.geometry() if self.over is not self.parent()
+                         else self.parent().rect())
+        self.raise_()
+
+    def eventFilter(self, obj, event):
+        if event.type() in (QEvent.Resize, QEvent.Move, QEvent.Show):
+            self._place()
+        return False
+
+    def paintEvent(self, event):
+        if not on():
+            return
+        with QPainter(self) as p:
+            p.setClipRegion(event.region())
+            crt(p, QRectF(self.rect()))
+
+
+class _Screens(QObject):
+    """Puts the glass on each screen as it is first shown: the map, the lists and tables,
+    the sidebar and Details (not the lists of a drop-down menu)."""
+
+    def eventFilter(self, obj, event):
+        if event.type() == QEvent.Show and isinstance(obj, QWidget) and \
+                not getattr(obj, "_glass", None):
+            name = type(obj).__name__
+            if isinstance(obj, (QAbstractItemView, QGraphicsView)):
+                if obj.window().windowType() in (Qt.Popup, Qt.ToolTip) or \
+                        obj.objectName() == "qt_scrollarea_viewport":
+                    return False
+                obj._glass = Glass(obj, obj.viewport())
+            elif name == "DetailsPanel":
+                obj._glass = Glass(obj, obj)
+        return False
+
+
+_SCREENS = []
+
+
+def install(app):
+    """Watch for screens being shown (once per application)."""
+    if not _SCREENS:
+        _SCREENS.append(_Screens())
+        app.installEventFilter(_SCREENS[0])

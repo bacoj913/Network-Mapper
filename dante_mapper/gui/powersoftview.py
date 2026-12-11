@@ -195,6 +195,9 @@ class MatrixGrid(QWidget):
             for n in range(rows + 1):
                 y = self.HEAD_H + n * h + 0.5
                 p.drawLine(left, int(y), self.LABEL_W + cols * w, int(y))
+            if screen:
+                console.crt(p, QRectF(0, self.HEAD_H, self.LABEL_W + cols * w + 1,
+                                      rows * h + 1))
 
 
 class SourceGrid(QWidget):
@@ -325,6 +328,8 @@ class SourceGrid(QWidget):
             for n in range(rows + 1):
                 y = self.HEAD_H + n * h + 0.5
                 p.drawLine(left, int(y), self.LABEL_W + 4 * w, int(y))
+            if screen:
+                console.crt(p, QRectF(0, self.HEAD_H, self.LABEL_W + 4 * w + 1, rows * h + 1))
 
 
 class PowersoftPage(LAcousticsPage):

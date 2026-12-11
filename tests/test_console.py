@@ -72,3 +72,24 @@ class ConsoleTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CrtGlassTest(unittest.TestCase):
+    def test_glass_only_in_console(self):
+        """The CRT glass: drawn once for each size; nothing drawn outside the Console style."""
+        image = QImage(120, 80, QImage.Format_ARGB32_Premultiplied)
+        before = theme.MODE.get("style")
+        try:
+            theme.MODE["style"] = "flat"
+            image.fill(0)
+            with QPainter(image) as p:
+                console.crt(p, QRectF(0, 0, 120, 80))
+            self.assertEqual(image.pixel(0, 0), 0)
+            theme.MODE["style"] = "console"
+            with QPainter(image) as p:
+                console.crt(p, QRectF(0, 0, 120, 80))
+            self.assertNotEqual(image.pixel(0, 0), 0)  # (a rounded corner: the bezel)
+            self.assertIs(console._glass(120, 80, theme.is_dark()),
+                          console._glass(120, 80, theme.is_dark()))
+        finally:
+            theme.MODE["style"] = before
