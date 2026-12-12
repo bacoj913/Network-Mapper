@@ -575,6 +575,44 @@ class VoltsScaleTest(unittest.TestCase):
         self.assertIn("Thermal Limit", page.marks[1].toolTip())
         page.deleteLater()
 
+    def test_reduction_history(self):
+        """Each limiter's gain reduction kept over time: a point on each change, else one a
+        second; clicking a value opens its timeline."""
+        from dante_mapper.gui import powersoftview as P
+        from PySide6.QtCore import Qt
+        ip = "192.0.2.77"
+
+        def meters(gain):
+            return unica.parse_meters({"output_process": [
+                {"user_gain_reduction_thermal_limiter": gain}]})
+        for t, gain in ((100.0, 1.0), (100.1, 1.0), (101.5, 1.0), (102.0, 0.5),
+                        (102.1, 0.5)):
+            unica.note_reductions(ip, meters(gain), now=t)
+        self.assertEqual(unica.reduction_history(ip, "thermal", 0),
+                         [(100.0, 0.0), (101.5, 0.0), (102.0, -6.0)])
+        self.assertEqual(unica.reduction_history(ip, "thermal", 0, since=101.8),
+                         [(101.5, 0.0), (102.0, -6.0)])  # (with the point before)
+        self.assertEqual(P.ReductionGraph.depth([(0, -3.0)]), 12.0)
+        self.assertEqual(P.ReductionGraph.depth([(0, -30.0)]), 48.0)
+        outputs = [{"index": 1, "name": "", "gain": 0.0, "mute": False, "invert": False,
+                    "delay": 0}]
+        page = P.PowersoftPage({"outputs": outputs, "meters": meters(0.5), "ip": ip},
+                               editable=False)
+        page.refresh({"outputs": outputs, "meters": meters(0.5), "ip": ip})
+        opened = []
+        page.reduction.opened.connect(lambda key, n: opened.append((key, n)))
+        from PySide6.QtCore import QPointF
+        from PySide6.QtTest import QTest
+        grid = page.reduction
+        QTest.mouseClick(grid, Qt.LeftButton, pos=QPointF(
+            grid.LABEL_W + 5, grid.HEAD_H + 5).toPoint())
+        self.assertEqual(opened, [("thermal", 0)])
+        window = page.findChild(P.ReductionHistory)
+        self.assertIsNotNone(window)
+        self.assertEqual(window.windowTitle(), "Out 1 Thermal Gain Reduction")
+        window.close()
+        page.deleteLater()
+
     def test_meter_updates_shown(self):
         from dante_mapper.gui import powersoftview as P
         page = P.PowersoftPage({"outputs": [], "meters": {}}, editable=False)

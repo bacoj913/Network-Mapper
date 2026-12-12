@@ -24,9 +24,11 @@ import base64
 import functools
 import http.client
 import json
+import collections
 import re
 import socket
 import ssl
+import threading
 import time
 import urllib.error
 import warnings
@@ -279,6 +281,35 @@ def _db(ratio):
     """A linear ratio in dB (None for nothing to show)."""
     import math
     return 20 * math.log10(ratio) if isinstance(ratio, (int, float)) and ratio > 0 else None
+
+
+# Each output's gain reduction by limiter over time, while the app runs: {(ip, limiter key,
+# output index from 0): deque of (time, dB)}. A point for each change, else one a second.
+GR_HISTORY = {}
+GR_KEEP = 20000  # points kept for each (about 30 min while a limiter moves at 10 a second)
+_GR_LOCK = threading.Lock()
+
+
+def note_reductions(ip, meters, now=None):
+    """Add a reading's gain reductions (parse_meters) to GR_HISTORY."""
+    now = time.time() if now is None else now
+    with _GR_LOCK:
+        for n, state in enumerate(meters.get("output") or []):
+            for key, db in (state.get("limiters") or {}).items():
+                points = GR_HISTORY.get((ip, key, n))
+                if points is None:
+                    points = GR_HISTORY[(ip, key, n)] = collections.deque(maxlen=GR_KEEP)
+                if not points or points[-1][1] != db or now - points[-1][0] >= 1.0:
+                    points.append((now, db))
+
+
+def reduction_history(ip, key, n, since=0.0):
+    """[(time, dB)] of one output's limiter from `since` (GR_HISTORY), oldest first; with
+    the point before `since`, so a line starts at the left edge."""
+    with _GR_LOCK:
+        points = list(GR_HISTORY.get((ip, key, n)) or ())
+    first = next((k for k, (t, _) in enumerate(points) if t >= since), len(points))
+    return points[max(0, first - 1):]
 
 
 def active_limiter(limiters):
@@ -786,7 +817,6 @@ class Live:
 
     def __init__(self, ip, login, outputs, callback, every=0.1, full=2.0, connect=None,
                  measure=False):
-        import threading
         self.ip, self.login, self.outputs, self.callback = ip, login, outputs, callback
         self.every, self.full, self.connect = every, full, connect
         # (its "error" sent from the start: a tile kept from an earlier reader shows that
@@ -921,7 +951,9 @@ class Live:
                             rate = self._count() if self.measure else None
                             if rate is not None:
                                 parts["meter_rate"] = rate
-                            held = hold_peaks(held, parse_meters(readings["meters"]))
+                            parsed = parse_meters(readings["meters"])
+                            note_reductions(self.ip, parsed)
+                            held = hold_peaks(held, parsed)
                             if early:
                                 if parts:  # (the rate: with the next reading)
                                     with self.lock:

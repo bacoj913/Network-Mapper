@@ -10,9 +10,10 @@ Values come from a reading: {"meters": unica.parse_meters, "outputs": [{"index",
 
 from .. import units
 import math
+import time
 
-from PySide6.QtCore import QEvent, QRectF, QSize, Qt, Signal
-from PySide6.QtGui import QFont, QPainter
+from PySide6.QtCore import QEvent, QPointF, QRectF, QSize, Qt, QTimer, Signal
+from PySide6.QtGui import QFont, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import (QHBoxLayout, QInputDialog, QLabel, QMenu, QPushButton,
                                QToolTip, QVBoxLayout, QWidget)
 
@@ -225,16 +226,166 @@ def output_tip(state):
     return "\n".join(lines)
 
 
+HISTORY_SPANS = (("1 min", 60), ("5 min", 300), ("30 min", 1800))
+
+
+class ReductionGraph(QWidget):
+    """One output's limiter over the last `span` seconds (unica.reduction_history): gain
+    reduction in dB down from 0 at the top, now at the right edge."""
+
+    LEFT, BOTTOM, TOP = 40, 20, 8
+
+    def __init__(self, ip, key, index, span=300):
+        super().__init__()
+        self.ip, self.key, self.index, self.span = ip, key, index, span
+        self.setMinimumSize(480, 200)
+
+    def points(self, now=None):
+        now = time.time() if now is None else now
+        return unica.reduction_history(self.ip, self.key, self.index, now - self.span)
+
+    @staticmethod
+    def depth(points):
+        """The dB at the bottom of the graph: 12, 24, 48.. to hold the most reduction."""
+        most = -min([db for _, db in points] + [0.0])
+        depth = 12.0
+        while depth < most:
+            depth *= 2
+        return depth
+
+    def paintEvent(self, _):
+        c = theme.colors(theme.is_dark())
+        now = time.time()
+        points = self.points(now)
+        depth = self.depth(points)
+        area = QRectF(self.LEFT, self.TOP, self.width() - self.LEFT - 8,
+                      self.height() - self.TOP - self.BOTTOM)
+        with QPainter(self) as p:
+            p.setRenderHint(QPainter.Antialiasing)
+            font = QFont(self.font())
+            font.setPixelSize(10)
+            p.setFont(font)
+            p.fillRect(area, c["base"])
+
+            def x_of(t):
+                return area.left() + area.width() * (1 - (now - t) / float(self.span))
+
+            def y_of(db):
+                return area.top() + area.height() * min(1.0, -db / depth)
+            p.setPen(QPen(c["faint"], 1, Qt.DotLine))
+            for k in range(5):  # (dB lines: 0 at the top)
+                db = -depth * k / 4
+                y = y_of(db)
+                p.drawLine(QPointF(area.left(), y), QPointF(area.right(), y))
+                p.setPen(c["muted"])
+                p.drawText(QRectF(0, y - 7, self.LEFT - 4, 14), Qt.AlignRight | Qt.AlignVCenter,
+                           "%g" % db if db else "0")
+                p.setPen(QPen(c["faint"], 1, Qt.DotLine))
+            p.setPen(c["muted"])
+            for k in range(5):  # (time marks: now at the right)
+                ago = self.span * (4 - k) / 4
+                x = area.left() + area.width() * k / 4
+                text = "Now" if not ago else "-%d:%02d" % divmod(int(ago), 60)
+                box = QRectF(x - 30, area.bottom() + 2, 60, self.BOTTOM - 2)
+                if k == 0:  # (the ends inside the graph's width)
+                    box.moveLeft(x)
+                elif k == 4:
+                    box.moveRight(x)
+                p.drawText(box, Qt.AlignVCenter | (Qt.AlignLeft if k == 0 else Qt.AlignRight
+                                                   if k == 4 else Qt.AlignHCenter), text)
+            if not points:
+                p.drawText(area, Qt.AlignCenter, "No readings yet")
+                return
+            p.setClipRect(area)
+            line = QPainterPath(QPointF(max(area.left(), x_of(points[0][0])),
+                                        y_of(points[0][1])))
+            for (t, db), (t2, _) in zip(points, points[1:] + [(now, None)]):
+                line.lineTo(QPointF(max(area.left(), x_of(t)), y_of(db)))  # (steps: each
+                line.lineTo(QPointF(x_of(t2), y_of(db)))  # value held until the next)
+            fill = QPainterPath(line)
+            fill.lineTo(QPointF(area.right(), area.top()))
+            fill.lineTo(QPointF(max(area.left(), x_of(points[0][0])), area.top()))
+            fill.closeSubpath()
+            amber = c["warning"]
+            shade = amber.__class__(amber)
+            shade.setAlpha(70)
+            p.fillPath(fill, shade)
+            p.setPen(QPen(amber, 1.5))
+            p.drawPath(line)
+
+
+class ReductionHistory(QWidget):
+    """A window: one output's limiter over time, the span chosen, now and the most shown."""
+
+    def __init__(self, ip, key, index, title, parent=None):
+        super().__init__(parent, Qt.Window)
+        self.setWindowTitle(title)
+        self.setAttribute(Qt.WA_DeleteOnClose)
+        lay = QVBoxLayout(self)
+        top = QHBoxLayout()
+        self.spans = Segmented([(name, "Show the last %s" % name) for name, _ in HISTORY_SPANS],
+                               1)
+        self.spans.changed.connect(self._span)
+        top.addWidget(self.spans)
+        top.addStretch(1)
+        self.readout = QLabel("")
+        top.addWidget(self.readout)
+        lay.addLayout(top)
+        self.graph = ReductionGraph(ip, key, index, HISTORY_SPANS[1][1])
+        lay.addWidget(self.graph, 1)
+        note = QLabel("Kept while the app runs and the amplifier's meters are open (Config "
+                      "or Monitoring)")
+        note.setObjectName("emptyDetail")
+        lay.addWidget(note)
+        self.timer = QTimer(self)
+        self.timer.timeout.connect(self._tick)
+        self.timer.start(250)
+        self._tick()
+        self.resize(640, 320)
+
+    def _span(self, index):
+        self.graph.span = HISTORY_SPANS[index][1]
+        self._tick()
+
+    def _tick(self):
+        points = self.graph.points()
+        if points:
+            self.readout.setText("Now %.1f dB · Most %.1f dB" % (
+                points[-1][1], min(db for _, db in points)))
+        else:
+            self.readout.setText("")
+        self.graph.update()
+
+
 class ReductionGrid(QWidget):
     """Each output's gain reduction by limiter: a row for each limiter the amplifier sends
-    (unica.LIMITERS), a column for each output; the dB in each cell, amber while it reduces."""
+    (unica.LIMITERS), a column for each output; the dB in each cell, amber while it reduces.
+    Click a value: opened(limiter key, output index from 0), for its history."""
 
+    opened = Signal(str, int)
     CELL_W, CELL_H, LABEL_W, HEAD_H = 52, 20, 96, 20
 
     def __init__(self):
         super().__init__()
         self.setProperty("screen", True)  # (Console, Plasma: the glass over its grid)
         self.rows, self.columns, self.cells = [], [], {}
+        self.setMouseTracking(True)
+
+    def _cell(self, pos):
+        x, y = pos.x() - self.LABEL_W, pos.y() - self.HEAD_H
+        if x < 0 or y < 0:
+            return None
+        r, k = int(y // self.CELL_H), int(x // self.CELL_W)
+        return (self.rows[r][0], k) if r < len(self.rows) and k < len(self.columns) else None
+
+    def mouseMoveEvent(self, event):
+        self.setCursor(Qt.PointingHandCursor if self._cell(event.position().toPoint())
+                       else Qt.ArrowCursor)
+
+    def mousePressEvent(self, event):
+        cell = self._cell(event.position().toPoint())
+        if cell is not None and event.button() == Qt.LeftButton:
+            self.opened.emit(*cell)
 
     def set_states(self, states):
         """`states`: parse_meters "output"."""
@@ -530,13 +681,24 @@ class PowersoftPage(LAcousticsPage):
         lay.addWidget(_heading("Gain Reduction"))
         self.reduction = ReductionGrid()
         self.reduction.setToolTip("Each limiter's gain reduction in dB, as the amplifier "
-                                  "reports it")
+                                  "reports it. Click a value for its history.")
+        self.reduction.opened.connect(self._history)
         lay.addWidget(self.reduction)
         self.reduction_note = QLabel("Not read")
         self.reduction_note.setObjectName("emptyDetail")
         lay.addWidget(self.reduction_note)
         lay.addStretch(1)
         row.insertWidget(row.count() - 1, group)
+
+    def _history(self, key, index):
+        """A window with one output's limiter over time (ReductionHistory)."""
+        ip = self.reading.get("ip")
+        name = (self.reading.get("outputs") or [{}] * (index + 1))[index:index + 1]
+        name = (name[0].get("name") if name else "") or ""
+        title = "Out %d%s %s Gain Reduction" % (
+            index + 1, " (%s)" % name if name else "", unica.LIMITER_NAMES.get(key, key))
+        window = ReductionHistory(ip, key, index, title, self)
+        window.show()
 
     def set_recording(self, on, note=""):
         """Record Meters: "Recording…" while it records; then `note` under the key."""
