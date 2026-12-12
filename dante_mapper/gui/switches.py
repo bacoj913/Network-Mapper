@@ -1357,7 +1357,8 @@ class SwitchesPage(QWidget):
         ip = self._ps_ip(d)
         if ip and self.isVisible() and self.live is None:
             self.live = unica.Live(ip, self.powersoft_login(ip), len(view.meters["outputs"]),
-                                   lambda r, ip=ip: self.gs_bridge.ps_reading.emit((ip, r)))
+                                   lambda r, ip=ip: self.gs_bridge.ps_reading.emit((ip, r)),
+                                   every=0, measure=True)  # (every update: one amp shown)
             self.live.start()
 
     def _ps_reading(self, item):

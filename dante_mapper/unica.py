@@ -700,13 +700,19 @@ def read_error(err):
     return str(err) or type(err).__name__
 
 
+RATE_S = 2.0  # s: the meter updates counted for Live's "meter_rate"
+
+
 class Live:
     """An amplifier kept read while its Controls page is shown: its meters and health from its
     status updates (socket.io), its settings every `full` seconds (HTTPS READ);
-    `callback(reading)` at most every `every` seconds, with {"meters": parse_meters,
-    "health": parse_slows, "outputs", "standby", "standby_gpi"} (what is known so far)."""
+    `callback(reading)` at most every `every` seconds (0: at each update), with {"meters":
+    parse_meters, "health": parse_slows, "outputs", "standby", "standby_gpi"} (what is known
+    so far); with `measure`, also "meter_rate": the meter updates the amplifier sends a
+    second (once it has been read for RATE_S)."""
 
-    def __init__(self, ip, login, outputs, callback, every=0.1, full=2.0, connect=None):
+    def __init__(self, ip, login, outputs, callback, every=0.1, full=2.0, connect=None,
+                 measure=False):
         import threading
         self.ip, self.login, self.outputs, self.callback = ip, login, outputs, callback
         self.every, self.full, self.connect = every, full, connect
@@ -719,6 +725,8 @@ class Live:
         self.lock = threading.Lock()
         self.last = 0.0
         self.errors = {}  # ({"settings" / "meters": why the last try failed})
+        self.measure = measure
+        self.counted = (time.monotonic(), 0)  # (since when, meter updates since then)
 
     def start(self):
         for thread in self.threads:
@@ -738,6 +746,18 @@ class Live:
             self.last = now
             if not self.stop_event.is_set():
                 self.callback(reading)
+
+    def _count(self):
+        """One more meter update: the updates a second over the last RATE_S, when that time
+        is up (else None)."""
+        since, count = self.counted
+        count += 1
+        now = time.monotonic()
+        if now - since >= RATE_S:
+            self.counted = (now, 0)
+            return round(count / (now - since), 1)
+        self.counted = (since, count)
+        return None
 
     def _failed(self, part, err):
         """Note why `part` ("settings", "meters") failed (None: it worked); the reading's
@@ -796,8 +816,14 @@ class Live:
                             continue
                         parts = {}
                         if isinstance(readings.get("meters"), dict):
+                            rate = self._count() if self.measure else None
+                            if rate is not None:
+                                parts["meter_rate"] = rate
                             held = hold_peaks(held, parse_meters(readings["meters"]))
                             if early:
+                                if parts:  # (the rate: with the next reading)
+                                    with self.lock:
+                                        self.reading = dict(self.reading, **parts)
                                 continue
                             parts["meters"], held = held, None
                         if isinstance(readings.get("slows"), dict):

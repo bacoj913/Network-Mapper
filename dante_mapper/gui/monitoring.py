@@ -2433,7 +2433,7 @@ class MonitoringPage(QWidget):
                 ip = d["unica"].get("ip") or (d.get("ips") or [None])[0]
                 if ip:
                     live = unica.Live(ip, self.ps_login(ip), len(tile.outputs.bars), emit,
-                                      every=0.1, full=10.0)
+                                      every=FRAME_MS / 1000.0, full=10.0)  # (a frame's)
                     live.start()
                     self.lives.append(live)
             elif d.get("lacoustics"):

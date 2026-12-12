@@ -347,7 +347,7 @@ class PowersoftPage(LAcousticsPage):
     ROWS = [("Mute", "Mute", "check", 0, ""), ("Polarity", "Invert", "polarity", 0, ""),
             ("Delay", "Delay", "number", 100, " ms"),
             ("Speaker Gain", "Speaker", "gain", 0, "")]
-    INFO = ("Temperature", "Mains", "Fan", "DSP Load", "Standby Control")
+    INFO = ("Temperature", "Mains", "Fan", "DSP Load", "Standby Control", "Meter Updates")
     unit_volts = False  # (the last unit chosen: a page made again opens in it)
 
     def __init__(self, reading, editable=True):
@@ -503,4 +503,6 @@ class PowersoftPage(LAcousticsPage):
                         else "OK") if health else "",
                 "DSP Load": "" if load is None else "%d %%" % load,
                 "Standby Control": "" if gpi is None else "Network" if gpi < 0 else
-                "GPI %d" % (gpi + 1)}
+                "GPI %d" % (gpi + 1),
+                "Meter Updates": "" if reading.get("meter_rate") is None else
+                "%g a second" % reading["meter_rate"]}

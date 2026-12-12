@@ -139,6 +139,23 @@ class MetersTest(unittest.TestCase):
         self.assertEqual((state["volts"], state["clip"], state["limiter"]), (80.0, True, -6.0))
         self.assertEqual(unica.hold_peaks(None, quiet), quiet)
 
+    def test_meter_rate(self):
+        """The meter updates a second, counted over RATE_S; nothing until that time is up."""
+        import time
+        live = unica.Live("192.0.2.5", ("u", "p"), 4, lambda r: None, every=0, measure=True)
+        self.assertIsNone(live._count())
+        live.counted = (time.monotonic() - unica.RATE_S, 49)
+        self.assertAlmostEqual(live._count(), 50 / unica.RATE_S, delta=0.5)
+        self.assertIsNone(live._count())  # (counting again)
+
+    def test_every_update(self):
+        """every=0: each update is passed on."""
+        got = []
+        live = unica.Live("192.0.2.5", ("u", "p"), 4, got.append, every=0)
+        for n in range(5):
+            live._update(meters={"n": n})
+        self.assertEqual(len(got), 5)
+
     def test_limiter_and_clamp(self):
         """The limiters' gain reduction and the current clamp's, each in dB; the larger one
         is "reduction"."""
@@ -446,6 +463,14 @@ class VoltsScaleTest(unittest.TestCase):
         self.assertAlmostEqual(meter.level, P.volts_db(90.0))
         page.deleteLater()
         P.PowersoftPage.unit_volts = False
+
+    def test_meter_updates_shown(self):
+        from dante_mapper.gui import powersoftview as P
+        page = P.PowersoftPage({"outputs": [], "meters": {}}, editable=False)
+        self.assertEqual(page.info_text({"meter_rate": 24.5})["Meter Updates"],
+                         "24.5 a second")
+        self.assertEqual(page.info_text({})["Meter Updates"], "")
+        page.deleteLater()
 
     def test_input_marks_in_dbu(self):
         from dante_mapper.gui import glensoundview as G
