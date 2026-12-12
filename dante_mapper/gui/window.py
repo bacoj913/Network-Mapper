@@ -6429,6 +6429,60 @@ class MainWindow(QMainWindow):
         elif not values["issue"]:
             self._reveal(path)
 
+    def offer_crash_report(self, runs):
+        """The last run closed unexpectedly or had errors: Send Report (a GitHub issue in the
+        browser and the report file to attach), Show Files, or Ignore (crashreport)."""
+        from .. import cli, crashreport
+        where = crashreport.folder(cli.log_path())
+        run = crashreport.merged(runs)
+        box = QMessageBox(self)
+        box.setWindowTitle("Crash Report")
+        box.setIcon(QMessageBox.Warning)
+        box.setText("Network Mapper closed unexpectedly last time." if run["crashed"] else
+                    "Network Mapper had an error last time.")
+        box.setInformativeText("Send a report? It opens a GitHub issue in your browser and "
+                               "saves a report file to attach to it. Addresses, MACs and "
+                               "names are replaced with made-up values.")
+        send = box.addButton("Send Report", QMessageBox.AcceptRole)
+        files = box.addButton("Show Files", QMessageBox.ActionRole)
+        box.addButton("Ignore", QMessageBox.RejectRole)
+        box.setDefaultButton(send)
+        box.exec()
+        chosen = box.clickedButton()
+        crashreport.clear(where, runs)
+        if chosen not in (send, files):
+            return
+        hider = crashreport.Hider(self._known_names())
+        path = os.path.join(where, crashreport.default_name())
+        events = eventlog.to_csv(self.log_page.entries) if self.log_page.entries else ""
+        try:
+            crashreport.write_zip(path, crashreport.report_text(
+                run, __version__, bugreport.system_lines(__version__)), hider,
+                cli.log_path(), events)
+        except OSError as e:
+            QMessageBox.warning(self, "Crash Report", "The report could not be saved: %s" % e)
+            return
+        if chosen is send:
+            QDesktopServices.openUrl(QUrl(crashreport.issue_url(HELP_URL, run, __version__,
+                                                                hider)))
+        self._reveal(path)
+        self.mode_label.setText("Crash report saved: %s" % path)
+
+    def _known_names(self):
+        """Every device's and switch's name: the map's, and the last session's (a crash
+        report hides them)."""
+        names = set()
+        models = [self.model or {}]
+        try:
+            models.append(json.loads(self.settings.value("log_last_model", "") or "{}"))
+        except ValueError:
+            pass
+        for model in models:
+            for d in list(model.get("devices") or []) + list(model.get("switches") or []):
+                if isinstance(d, dict) and d.get("name"):
+                    names.add(str(d["name"]))
+        return names
+
     def write_bug_report(self, path, description="", include_map=False):
         """Save the bug report file (see bugreport). Returns the names of the files in it."""
         from .. import cli
@@ -6635,16 +6689,28 @@ def run(options, selftest=None, quit_after=None, files=()):
     `selftest`, run the GUI self-test instead (from the source code only: the downloadable
     apps do not include it). With `quit_after` (seconds), close automatically: the release
     build's check that a built app opens. Returns the exit code."""
-    if sys.stdout is None:  # the built app (no console): a crash goes to the log file
-        def logged(kind, value, tb):
-            import traceback
-            from .. import cli
-            cli.to_log("Crash:\n" + "".join(traceback.format_exception(kind, value, tb)))
-        sys.excepthook = logged
-        from .. import __version__ as version, cli
-        cli.to_log("Network Mapper %s started (%s)" % (version, sys.platform))
-        threading.excepthook = lambda args: logged(args.exc_type, args.exc_value,
-                                                   args.exc_traceback)
+    from .. import cli, crashreport
+    watch, earlier = None, []
+    if not selftest and not quit_after:  # (crash reports: see crashreport)
+        where = crashreport.folder(cli.log_path())
+        earlier = crashreport.pending(where)  # (before this run's own files)
+        watch = crashreport.Watch(where, __version__)
+    console_hook = sys.excepthook
+
+    def logged(kind, value, tb):
+        import traceback
+        text = "".join(traceback.format_exception(kind, value, tb))
+        if watch is not None:
+            watch.error(text)
+        if sys.stdout is None:  # the built app (no console): to the log file
+            cli.to_log("Crash:\n" + text)
+        else:
+            console_hook(kind, value, tb)
+    sys.excepthook = logged
+    threading.excepthook = lambda args: logged(args.exc_type, args.exc_value,
+                                               args.exc_traceback)
+    if sys.stdout is None:
+        cli.to_log("Network Mapper %s started (%s)" % (__version__, sys.platform))
     app = QApplication.instance() or _Application(sys.argv[:1])
     gcguard.install(app)  # (the collector on this thread only: see gcguard.py)
     app.setApplicationName(APP_NAME)
@@ -6668,11 +6734,16 @@ def run(options, selftest=None, quit_after=None, files=()):
         QTimer.singleShot(0, lambda path=path: window.open_path(path))
     if not quit_after:  # (not in the release build's start check)
         QTimer.singleShot(500, window.first_start)
+    if earlier:  # (the last run crashed or had errors: offer a report)
+        QTimer.singleShot(2500, lambda: window.offer_crash_report(earlier))
     _start_engine(window, options)
     if quit_after:
         QTimer.singleShot(int(float(quit_after) * 1000), window.close)
     _close_on_stop(app, window)
-    return app.exec()
+    code = app.exec()
+    if watch is not None:
+        watch.stop()  # (quit normally: no crash)
+    return code
 
 
 def _close_on_stop(app, window):
