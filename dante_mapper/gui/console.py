@@ -124,6 +124,11 @@ def key_ink():
     return SLATE_INK if slate() else None
 
 
+def lit():
+    """The style's lit key (a style sheet's declarations): for keys styled on their own."""
+    return _lit()
+
+
 def _default():
     """The default button (OK): the lit key, except in Plasma, whose lit key is pressed in;
     there the plain key, so OK does not look stuck down."""

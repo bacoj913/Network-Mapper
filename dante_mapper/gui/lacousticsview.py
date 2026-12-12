@@ -25,6 +25,15 @@ STRIP = 96  # px
 METER_H = 190  # px: the strips' meters and their scales
 
 
+def _lit_sheet(color, text):
+    """A strip key's style sheet: lit in `color` (with `text`) in Flat; in Console, Plasma
+    and Classic the style's own lit key (raised orange, pressed in glowing, pressed in)."""
+    sheet = "QPushButton { padding: 0px; font-weight: 600; } QPushButton:checked { %s }"
+    if console.on():
+        return sheet % console.lit()
+    return sheet % ("background: %s; border-color: %s; color: %s;" % (color, color, text))
+
+
 def polarity_button(tip="Polarity: inverted when lit"):
     """A polarity switch as a console has it: a button marked Ø, lit (accent) when the
     polarity is inverted."""
@@ -33,9 +42,7 @@ def polarity_button(tip="Polarity: inverted when lit"):
     button.setCheckable(True)
     button.setFixedSize(36, 24)
     button.setToolTip(tip)
-    button.setStyleSheet("QPushButton { padding: 0px; font-weight: 600; } "
-                         "QPushButton:checked { background: %s; border-color: %s; "
-                         "color: #ffffff; }" % (c["accent"].name(), c["accent"].name()))
+    button.setStyleSheet(_lit_sheet(c["accent"].name(), "#ffffff"))
     return button
 
 
@@ -45,15 +52,11 @@ ON_COLOR = "#f28c28"  # (a console's ON key: orange, apart from the status color
 def on_button(tip="Output on when lit (off: muted)"):
     """A channel ON button as on a console (Yamaha's ON key): lit while the output is on,
     dark when it is muted."""
-    c = theme.colors(theme.is_dark())
     button = QPushButton("ON")
     button.setCheckable(True)
     button.setFixedSize(44, 24)
     button.setToolTip(tip)
-    del c
-    button.setStyleSheet("QPushButton { padding: 0px; font-weight: 600; } "
-                         "QPushButton:checked { background: %s; border-color: %s; "
-                         "color: #1a1a1a; }" % (ON_COLOR, ON_COLOR))
+    button.setStyleSheet(_lit_sheet(ON_COLOR, "#1a1a1a"))
     return button
 
 
