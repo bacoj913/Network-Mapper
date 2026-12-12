@@ -1232,6 +1232,10 @@ class LineOutputTest(unittest.TestCase):
             self.assertIn("+7.0 dBu", pv.line_tip(clip))
             pv.set_line_meter("clip")
             self.assertEqual(pv.line_marks(clip)[0], (0.0, "0"))
+            volts = dict((label, db) for db, label in pv.line_marks(clip, volts=True))
+            self.assertAlmostEqual(volts["1"], 20 * math.log10(1 / clip))
+            self.assertNotIn("5", volts)  # (over clip)
+            self.assertIn("V peak", pv.line_tip(clip, volts=True))
         finally:
             pv.set_line_meter("dBu")
 
