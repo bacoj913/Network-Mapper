@@ -466,7 +466,9 @@ def _glass(width, height, dark, ratio=1.0):
     p = QPainter(image)
     # Scan lines: a faint dark line every 3 screen pixels (fine on a Retina screen, as a
     # CRT's are, whatever the zoom).
-    line = _alpha("#000000", .10 if dark else .05)
+    # (as dark per screen pixel as the 1 px lines were: thinner lines on a Retina screen
+    # shown stronger, so the screen reads the same)
+    line = _alpha("#000000", min(.35, (.10 if dark else .05) * max(1.0, ratio) * 1.3))
     for y in range(0, int(height * ratio), 3):
         p.fillRect(QRectF(0, y / ratio, width, 1 / ratio), line)
     p.setRenderHint(QPainter.Antialiasing)
@@ -483,17 +485,19 @@ def _glass(width, height, dark, ratio=1.0):
         edge.setColorAt(0, _alpha("#000000", .30 if dark else .14))
         edge.setColorAt(1, _alpha("#000000", 0))
         p.fillRect(rect, edge)
-    # A reflection across the top, curved with the glass.
-    # (a gradient that fades out on every side: an edge to the shine showed as a hard curve
-    # across the screen and its top corners)
-    p.save()
-    p.translate(width / 2, -height * .1)
-    p.scale(width * .7, height * .5)
-    glow = QRadialGradient(QPointF(0, 0), 1)
-    glow.setColorAt(0, _alpha("#ffffff", .10 if dark else .16))
-    glow.setColorAt(1, _alpha("#ffffff", 0))
-    p.fillRect(QRectF(-1, -1, 2, 2), glow)
-    p.restore()
+    # A reflection across the top, curved with the glass: the bulge of the tube. An
+    # ellipse wider than the screen, brightest at the top, its lower curve visible but
+    # feathered (layers a little larger, each fainter), not a hard line.
+    shine = QRectF(-width * .15, -height * .55, width * 1.3, height * .95)
+    top = .085 if dark else .12  # (between the faint glow and the full bulge)
+    for k, part in ((3, .25), (2, .45), (1, .7), (0, 1.0)):
+        grow = k * max(1.5, min(width, height) * .012)
+        path = QPainterPath()
+        path.addEllipse(shine.adjusted(-grow, -grow, grow, grow))
+        glow = QLinearGradient(rect.topLeft(), QPointF(0, height * .4 + grow))
+        glow.setColorAt(0, _alpha("#ffffff", top * part * (.4 if k else 1.0)))
+        glow.setColorAt(1, _alpha("#ffffff", top * part * .15))
+        p.fillPath(path, glow)
     # The corners rounded: the bezel's color outside the curve, its edge soft (the glass
     # curving into the bezel), not a hard cut.
     radius = min(CORNER_R, min(width, height) / 8)
