@@ -823,7 +823,7 @@ class AmpTile(Tile):
             temps = [t for t in (health.get("temps") or []) + [health.get("psu_temp")]
                      if isinstance(t, (int, float))]
             if "mains" in health:
-                mains = health["mains"] not in unica.MAINS
+                mains = not health["mains"]  # (any code: not OK)
         else:
             problems = lacoustics.amp_problems(name, kept) if kept else []
             temp = kept.get("temperature")

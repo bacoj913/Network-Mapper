@@ -180,9 +180,46 @@ def _context():  # system's certificates, unused here, 20 ms each time)
 
 
 FANS = {1: "fan control short-circuited", 2: "fan stuck", 3: "fan broken"}
+
+
+def fan_text(code):
+    """A fan fault as the amplifier reports it: "Fault code 3: fan broken" ("" for none; a
+    code not in the API's list: "fan fault")."""
+    return "Fault code %d: %s" % (code, FANS.get(code, "fan fault")) if code else ""
+
+
 MAINS = {1: ("warning", "mains near overvoltage"), 2: ("error", "mains undervoltage"),
          3: ("error", "mains overvoltage"), 4: ("error", "mains fuse blown"),
          5: ("error", "mains fault"), 6: ("error", "no mains")}
+
+
+def mains_state(code):
+    """A mains code as (severity, "Fault code 2: mains undervoltage"); None for 0 (OK). A code
+    not in the API's list: an error, "mains fault"."""
+    if not code:
+        return None
+    severity, text = MAINS.get(code, ("error", "mains fault"))
+    return severity, "Fault code %d: %s" % (code, text)
+
+
+# The status fields read (ext_state, and each of its output_channels): any other one not 0
+# is reported with its name and value, so that no code the amplifier sends is lost.
+EXT_KNOWN = {"moderate_over_temperature", "high_over_temperature", "fan", "mains",
+             "power_supply", "generic_hw_fault", "output_channels"}
+OUTPUT_KNOWN = {"protection", "protection_thermal_limiting", "protection_unrecoverable",
+                "generic_load_alarm"}
+
+
+def _unread(ext):
+    """[(label, value)]: the status fields not read above whose value is not 0 / false."""
+    def flagged(value):
+        return isinstance(value, (bool, int, float)) and value
+    out = [(key, ext[key]) for key in sorted(ext) if key not in EXT_KNOWN and flagged(ext[key])]
+    for n, o in enumerate(ext.get("output_channels") or [], 1):
+        if isinstance(o, dict):
+            out += [("Out %d %s" % (n, key), o[key]) for key in sorted(o)
+                    if key not in OUTPUT_KNOWN and flagged(o[key])]
+    return out
 
 
 def model_outputs(model):
@@ -238,8 +275,9 @@ def rated_volts(model):
 def parse_slows(slows):
     """A slow meter's health: {"psu_temp", "temps": [°C of each amplifier module's side A and
     B, module by module: 4 modules on every model, not one per output], "moderate",
-    "high", "fan", "mains", "psu_limiter", "hw_fault", "outputs": [{"protection", "thermal",
-    "unrecoverable", "load_alarm"}]}."""
+    "high", "fan", "mains", "psu" (its code: 1 the thermal limiter), "psu_limiter", "hw_fault",
+    "unread": [(field, value)] (other status fields not 0), "outputs": [{"protection",
+    "thermal", "unrecoverable", "load_alarm"}]}."""
     ext = slows.get("ext_state") or {}
     temps = []
     for module in slows.get("ampli") or []:
@@ -251,7 +289,9 @@ def parse_slows(slows):
             "temps": temps, "moderate": bool(ext.get("moderate_over_temperature")),
             "high": bool(ext.get("high_over_temperature")), "fan": int(ext.get("fan") or 0),
             "mains": int(ext.get("mains") or 0),
+            "psu": int(ext.get("power_supply") or 0),
             "psu_limiter": int(ext.get("power_supply") or 0) == 1,
+            "unread": _unread(ext),
             "hw_fault": bool(ext.get("generic_hw_fault")),
             "outputs": [{"protection": bool(o.get("protection")),
                          "thermal": bool(o.get("protection_thermal_limiting")),
@@ -1136,11 +1176,13 @@ def problems(name, health):
         out.append(("warning", "%s: near its maximum temperature (%s)" % (name, units.temp(hot))))
     if health.get("psu_limiter"):
         out.append(("warning", "%s: power supply thermal limiter on" % name))
+    elif health.get("psu"):  # (a power supply code other than the thermal limiter)
+        out.append(("error", "%s: power supply fault code %d" % (name, health["psu"])))
     if health.get("fan"):
-        out.append(("error", "%s: %s" % (name, FANS.get(health["fan"], "fan fault"))))
-    if health.get("mains") in MAINS:
-        severity, text = MAINS[health["mains"]]
-        out.append((severity, "%s: %s" % (name, text)))
+        out.append(("error", "%s: fan %s" % (name, fan_text(health["fan"]).lower())))
+    mains = mains_state(health.get("mains"))
+    if mains:
+        out.append((mains[0], "%s: mains %s" % (name, mains[1][0].lower() + mains[1][1:])))
     if health.get("hw_fault"):
         out.append(("error", "%s: hardware fault, outputs muted (power cycle to recover)"
                     % name))
@@ -1154,6 +1196,8 @@ def problems(name, health):
             out.append(("warning", "%s: Out %d thermal limiter on" % (name, n)))
         if o.get("load_alarm"):
             out.append(("warning", "%s: Out %d load alarm" % (name, n)))
+    for field, value in health.get("unread") or []:  # (fields not in the API's list)
+        out.append(("warning", "%s: status %s = %s" % (name, field, value)))
     return out
 
 

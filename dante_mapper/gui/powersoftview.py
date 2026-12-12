@@ -1066,13 +1066,12 @@ class PowersoftPage(LAcousticsPage):
         health = reading.get("health") or {}
         temps = [t for t in (health.get("temps") or []) + [health.get("psu_temp")]
                  if t is not None]
-        mains = unica.MAINS.get(health.get("mains"))
+        mains = unica.mains_state(health.get("mains"))
         load = (reading.get("meters") or {}).get("dsp_load")
         gpi = reading.get("standby_gpi")
         return {"Temperature": units.temp(max(temps)) if temps else "",
-                "Mains": mains[1].capitalize() if mains else "OK" if health else "",
-                "Fan": (unica.FANS[health["fan"]].capitalize() if health.get("fan") in unica.FANS
-                        else "OK") if health else "",
+                "Mains": mains[1] if mains else "OK" if health else "",
+                "Fan": (unica.fan_text(health.get("fan")) or "OK") if health else "",
                 "DSP Load": "" if load is None else "%d %%" % load,
                 "Standby Control": "" if gpi is None else "Network" if gpi < 0 else
                 "GPI %d" % (gpi + 1),

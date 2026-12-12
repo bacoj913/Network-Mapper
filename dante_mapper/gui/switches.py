@@ -3137,7 +3137,8 @@ def device_sections(d, model=None, editor=None, changed=()):
         rows = []
         if health.get("psu_temp") is not None:
             rows.append(["Power Supply", units.temp(health["psu_temp"]),
-                         ("Thermal limiter on", "warn") if health.get("psu_limiter") else hot])
+                         ("Thermal limiter on", "warn") if health.get("psu_limiter") else
+                         ("Fault code %d" % health["psu"], "bad") if health.get("psu") else hot])
         # Its amplifier modules' temperatures, two sides each (A, B), as it reports them (not
         # one per output: 4 modules whatever the model), then each output's state.
         for n, temp in enumerate(health.get("temps") or []):
@@ -3150,13 +3151,15 @@ def device_sections(d, model=None, editor=None, changed=()):
                 ("Thermal limiter on", "warn") if o.get("thermal") else \
                 ("Load alarm", "warn") if o.get("load_alarm") else "OK"
             rows.append(["Out %d" % n, "", state])
-        rows.append(["Fan", "", (unica_.FANS[health["fan"]].capitalize(), "bad")
-                     if health.get("fan") in unica_.FANS else "OK"])
-        mains = unica_.MAINS.get(health.get("mains"))
-        rows.append(["Mains", "", (mains[1].capitalize(), "bad" if mains[0] == "error"
-                                   else "warn") if mains else "OK"])
+        rows.append(["Fan", "", (unica_.fan_text(health["fan"]), "bad")
+                     if health.get("fan") else "OK"])
+        mains = unica_.mains_state(health.get("mains"))
+        rows.append(["Mains", "", (mains[1], "bad" if mains[0] == "error" else "warn")
+                     if mains else "OK"])
         if health.get("hw_fault"):
             rows.append(["Hardware", "", ("Fault: outputs muted", "bad")])
+        for field, value in health.get("unread") or []:  # (fields not in the API's list)
+            rows.append(["Status", "", ("%s = %s" % (field, value), "warn")])
         section("Health", "Temperatures, fan, mains and each output, as the amplifier reports "
                 "them", ["Sensor", "Reading", "State"], rows)
     # Only the sections this kind of device is expected to have (an LQ has no beltpacks: no

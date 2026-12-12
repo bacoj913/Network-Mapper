@@ -121,6 +121,30 @@ class HealthTest(unittest.TestCase):
         bad = dict(cool, fan=2, mains=6, hw_fault=True)
         self.assertEqual([s for s, _ in unica.problems("AMP-1", bad)],
                          ["error", "error", "error"])
+        self.assertIn(("error", "AMP-1: fan fault code 2: fan stuck"),
+                      unica.problems("AMP-1", bad))
+        self.assertEqual(unica.fan_text(3), "Fault code 3: fan broken")
+        self.assertEqual(unica.fan_text(9), "Fault code 9: fan fault")
+        self.assertEqual(unica.fan_text(0), "")
+        self.assertIn(("error", "AMP-1: mains fault code 6: no mains"),
+                      unica.problems("AMP-1", bad))
+
+    def test_every_code_reported(self):
+        """No code the amplifier sends is lost: an unlisted mains or power supply code, and
+        a status field not read, each reach the problems (the Errors list and the Log)."""
+        slows = {"ext_state": {"fan": 7, "mains": 9, "power_supply": 4, "new_alarm": 2,
+                               "quiet_flag": 0,
+                               "output_channels": [{"protection": False, "odd_fault": True}]}}
+        health = unica.parse_slows(slows)
+        self.assertEqual(health["unread"], [("new_alarm", 2), ("Out 1 odd_fault", True)])
+        texts = [t for _, t in unica.problems("AMP-1", health)]
+        self.assertIn("AMP-1: fan fault code 7: fan fault", texts)
+        self.assertIn("AMP-1: mains fault code 9: mains fault", texts)
+        self.assertIn("AMP-1: power supply fault code 4", texts)
+        self.assertIn("AMP-1: status new_alarm = 2", texts)
+        self.assertIn("AMP-1: status Out 1 odd_fault = True", texts)
+        self.assertEqual(unica.mains_state(2), ("error", "Fault code 2: mains undervoltage"))
+        self.assertIsNone(unica.mains_state(0))
 
     def test_map_issues(self):
         model = topology.build(demo.raw_for("comms"))
