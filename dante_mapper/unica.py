@@ -656,6 +656,17 @@ MATRIX_MUTE = MATRIX + "Channels/Channel-{n}/Mute-{k}/Value"
 MATRIX_IN_MUTE = MATRIX + "InMute-{k}/Value"
 MATRIX_OFF = 0.0011  # (a crosspoint gain at or under this is off: its minimum is 0.00099)
 GPI_STANDBY = "/Device/Audio/Presets/Live/Generals/Gpi/Standby/Value"
+# GPIO: the GPI that controls each speaker's VCA and mute (-1: none; the API has 6 of each),
+# and each GPO's function (GPO_FUNCTIONS) and the channel it watches (pilot tone,
+# impedance). A pin is a GPI or a GPO, not both.
+GPI_VCA = "/Device/Audio/Presets/Live/Generals/Gpi/Vca-{n}/Value"
+GPI_MUTE = "/Device/Audio/Presets/Live/Generals/Gpi/Mute-{n}/Value"
+GPO_GENERAL = "/Device/Audio/Presets/Live/Generals/Gpo/Gpo-{n}/General/Value"
+GPO_TYPE = "/Device/Audio/Presets/Live/Generals/Gpo/Gpo-{n}/Type/Value"
+GPI_SPEAKERS, GPI_PINS, GPO_PINS = 6, 8, 7
+GPO_FUNCTIONS = {-1: "Not Configured", 0: "Alarm + Standby", 1: "Standby", 2: "5 V",
+                 3: "GND", 4: "Input Pilot Tone", 5: "Nominal Impedance"}
+GPO_CHANNEL = (4, 5)  # (the functions that watch a channel: GPO_TYPE)
 TYPES = {10: "stringValue", 20: "floatValue", 30: "intValue", 40: "boolValue",
          60: "uintValue"}  # (a read reply's data type: its value's field)
 MAX_DELAY_MS = 100.0  # (OutDelay: 0 to 0.1 s)
@@ -695,7 +706,88 @@ def control_keys(outputs):
         [BACKUP_ON.format(n=n) for n in range(outputs)] + \
         [key.format(n=n, k=k) for n in range(outputs) for k in range(outputs)
          for key in (MATRIX_GAIN, MATRIX_MUTE)] + \
-        [MATRIX_IN_MUTE.format(k=k) for k in range(outputs)] + [STANDBY_ID, GPI_STANDBY]
+        [MATRIX_IN_MUTE.format(k=k) for k in range(outputs)] + [STANDBY_ID, GPI_STANDBY] + \
+        [key.format(n=n) for n in range(GPI_SPEAKERS) for key in (GPI_VCA, GPI_MUTE)] + \
+        [key.format(n=n) for n in range(GPO_PINS) for key in (GPO_GENERAL, GPO_TYPE)]
+
+
+def _int(value):
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
+def parse_gpio(values):
+    """The GPIO settings: {"standby": GPI (0-based) or -1, "vca": [GPI or -1 for each
+    speaker], "mute": [the same], "gpo": [{"function" (GPO_FUNCTIONS), "channel" (0-based or
+    -1)}]}; None when none was read."""
+    vca = [_int(values.get(GPI_VCA.format(n=n))) for n in range(GPI_SPEAKERS)]
+    mute = [_int(values.get(GPI_MUTE.format(n=n))) for n in range(GPI_SPEAKERS)]
+    gpo = [{"function": _int(values.get(GPO_GENERAL.format(n=n))),
+            "channel": _int(values.get(GPO_TYPE.format(n=n)))} for n in range(GPO_PINS)]
+    standby = _int(values.get(GPI_STANDBY))
+    if standby is None and all(v is None for v in vca + mute) and \
+            all(g["function"] is None for g in gpo):
+        return None
+    return {"standby": standby, "vca": vca, "mute": mute, "gpo": gpo}
+
+
+def gpio_conflicts(gpio):
+    """[pin from 1]: pins set as a GPI and as a GPO at once."""
+    if not gpio:
+        return []
+    inputs = {v for v in [gpio.get("standby")] + list(gpio.get("vca") or []) +
+              list(gpio.get("mute") or []) if isinstance(v, int) and v >= 0}
+    outputs = {n for n, g in enumerate(gpio.get("gpo") or [])
+               if isinstance(g.get("function"), int) and g["function"] >= 0}
+    return sorted(n + 1 for n in inputs & outputs)
+
+
+def gpio_change(controls, label, text):
+    """Keep a GPIO change that was sent in the controls last read (`controls`: parse_controls),
+    so the page and the next change start from it. Returns whether `label` is a GPIO one."""
+    import re
+    gpio = (controls or {}).get("gpio")
+    if not gpio:
+        return False
+    match = re.match(r"(?:GPI Standby|Speaker ([1-6]) (VCA|Mute)|GPO ([1-7]) (Function|"
+                     r"Channel))$", label)
+    if not match:
+        return False
+    number = re.search(r"(\d+)$", text)
+    pin = int(number.group(1)) - 1 if number and text != "None" else -1
+    if label == "GPI Standby":
+        gpio["standby"] = pin
+    elif match.group(1):
+        gpio[match.group(2).lower()][int(match.group(1)) - 1] = pin
+    elif match.group(4) == "Function":
+        codes = {v: k for k, v in GPO_FUNCTIONS.items()}
+        gpio["gpo"][int(match.group(3)) - 1]["function"] = codes.get(text, -1)
+    else:
+        gpio["gpo"][int(match.group(3)) - 1]["channel"] = pin
+    return True
+
+
+def gpio_values(gpio):
+    """{label: text} of the GPIO page: "GPI Standby" -> "GPI 2" or "None", "Speaker 1 VCA",
+    "Speaker 1 Mute", "GPO 1 Function" -> "Standby", "GPO 1 Channel" -> "Ch 2" or "None"."""
+    out = {}
+    if not gpio:
+        return out
+
+    def pin(v):
+        return None if v is None else "GPI %d" % (v + 1) if v >= 0 else "None"
+    for label, v in [("GPI Standby", gpio.get("standby"))] + \
+            [("Speaker %d VCA" % (n + 1), v) for n, v in enumerate(gpio.get("vca") or [])] + \
+            [("Speaker %d Mute" % (n + 1), v) for n, v in enumerate(gpio.get("mute") or [])]:
+        if pin(v) is not None:
+            out[label] = pin(v)
+    for n, g in enumerate(gpio.get("gpo") or []):
+        if g.get("function") is not None:
+            out["GPO %d Function" % (n + 1)] = GPO_FUNCTIONS.get(g["function"],
+                                                                 "Code %d" % g["function"])
+            channel = g.get("channel")
+            out["GPO %d Channel" % (n + 1)] = "Ch %d" % (channel + 1) \
+                if isinstance(channel, int) and channel >= 0 else "None"
+    return out
 
 
 def parse_controls(values, outputs):
@@ -704,7 +796,7 @@ def parse_controls(values, outputs):
     "sources" (the inputs the matrix sends to it, from 1; None: the matrix not read)}],
     "inputs": [{"index", "sources" (the names of its four sources, None: none), "priority"
     (the sources' places, first priority first), "backup" (the backup strategy on)}],
-    "standby", "standby_gpi"}."""
+    "standby", "standby_gpi", "gpio": parse_gpio}."""
     out = []
     for n in range(outputs):
         def get(name, n=n):
@@ -731,6 +823,7 @@ def parse_controls(values, outputs):
                        "backup": values.get(BACKUP_ON.format(n=n))})
     standby, gpi = values.get(STANDBY_ID), values.get(GPI_STANDBY)
     return {"outputs": out, "inputs": inputs, "matrix": parse_matrix(values, outputs),
+            "gpio": parse_gpio(values),
             "standby": None if standby is None else bool(standby),
             "standby_gpi": gpi if isinstance(gpi, int) and not isinstance(gpi, bool)
             else None}
@@ -879,6 +972,28 @@ def write_payload(label, value):
     text = str(value).strip()
     if label == "Standby":
         return [{"id": STANDBY_ID, "data": {"type": "BOOL", "boolValue": text == "On"}}]
+    match = re.match(r"(GPI Standby|Speaker ([1-6]) (VCA|Mute))$", label)
+    if match:  # (the GPI that controls it: "GPI 3", or "None")
+        pin = re.match(r"GPI ([1-8])$", text)
+        if text != "None" and not pin:
+            raise ValueError("%s: GPI 1 to %d, or None" % (label, GPI_PINS))
+        key = GPI_STANDBY if not match.group(2) else \
+            (GPI_VCA if match.group(3) == "VCA" else GPI_MUTE).format(n=int(match.group(2)) - 1)
+        return [{"id": key, "data": {"type": "INT",
+                                     "intValue": int(pin.group(1)) - 1 if pin else -1}}]
+    match = re.match(r"GPO ([1-7]) (Function|Channel)$", label)
+    if match:
+        n = int(match.group(1)) - 1
+        if match.group(2) == "Function":
+            code = {v: k for k, v in GPO_FUNCTIONS.items()}.get(text)
+            if code is None:
+                raise ValueError("%s: not a GPO function: %s" % (label, text))
+            return [{"id": GPO_GENERAL.format(n=n), "data": {"type": "INT", "intValue": code}}]
+        channel = re.match(r"Ch ([1-8])$", text)
+        if text != "None" and not channel:
+            raise ValueError("%s: Ch 1 to 8, or None" % label)
+        return [{"id": GPO_TYPE.format(n=n), "data": {
+            "type": "INT", "intValue": int(channel.group(1)) - 1 if channel else -1}}]
     match = re.match(r"In (\d+) Source ([1-4])$", label)
     if match:  # (one of an input's four sources, by its slot: Src-0..3)
         n, k = int(match.group(1)) - 1, int(match.group(2)) - 1

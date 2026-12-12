@@ -1623,6 +1623,9 @@ class MainWindow(QMainWindow):
         self.engine = eng
         from . import tempview
         tempview.FETCH = getattr(eng, "temp_history", None)  # (Temperature History windows)
+        from . import statusview  # (Status windows: a device's events from the Log)
+        statusview.EVENTS = lambda source: [e for e in self.log_page.entries
+                                            if e.get("device") == source]
         self.mode_label.setText(mode)
         self._show_connection()
         startup = self.prefs["startup"]

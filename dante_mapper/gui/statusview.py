@@ -1,0 +1,148 @@
+"""Status window parts, for any device: a grid of states (a row for each check, a column for
+each channel; a problem filled in its color) and the device's events from the Log. Powersoft
+amplifiers use them first (powersoftview: the Status window, with gain reduction)."""
+
+import time
+
+from PySide6.QtCore import QRectF, QSize, Qt
+from PySide6.QtGui import QFont, QPainter
+from PySide6.QtWidgets import QAbstractItemView, QTreeWidget, QTreeWidgetItem, QWidget
+
+from .. import unica
+from . import console, theme
+
+EVENTS = None  # (device id) -> its Log entries, oldest first: set by the window
+EVENT_ROWS = 200  # the newest events shown
+
+# A Powersoft output's alarms: (row key, row name, severity, the cell's text when on).
+POWERSOFT_ALARMS = (("protection", "Protection", "error", "On"),
+                    ("unrecoverable", "Unrecoverable", "error", "On"),
+                    ("thermal", "Thermal Limiter", "warning", "On"),
+                    ("load_alarm", "Load Alarm", "warning", "Alarm"),
+                    ("pilot_tone_voltage", "Pilot Tone Voltage", "warning", "Out"),
+                    ("load_monitor", "Load Monitor", "warning", "Out"),
+                    ("load_detect", "Load Detect", "warning", "Out"))
+RANGE_KEYS = {text: key for key, text in unica.OUTPUT_RANGE}
+
+
+def powersoft_alarms(health, count=None):
+    """(rows, columns, cells) for a StatusGrid from a Powersoft amplifier's health
+    (unica.parse_slows): each output's alarms; `count`: its outputs (None: all sent)."""
+    outputs = (health or {}).get("outputs") or []
+    outputs = outputs[:count] if count else outputs
+    rows = [(key, name) for key, name, _, _ in POWERSOFT_ALARMS]
+    cells = {}
+    for n, o in enumerate(outputs):
+        out_of_range = {RANGE_KEYS.get(text) for text in o.get("range") or []}
+        for key, _, severity, text in POWERSOFT_ALARMS:
+            on = key in out_of_range if key in RANGE_KEYS.values() else o.get(key)
+            cells[(key, n)] = (text, severity) if on else ("OK", None)
+    return rows, ["Out %d" % (n + 1) for n in range(len(outputs))], cells
+
+
+class StatusGrid(QWidget):
+    """A row for each check, a column for each channel: "OK" in gray, a problem filled in its
+    severity's color, "·" when not read."""
+
+    CELL_W, CELL_H, LABEL_W, HEAD_H = 52, 20, 120, 20
+
+    def __init__(self):
+        super().__init__()
+        self.setProperty("screen", True)  # (Console, CRT, Plasma: the glass over its grid)
+        self.rows, self.columns, self.cells = [], [], {}
+
+    def set_cells(self, rows, columns, cells):
+        """`rows`: [(key, name)]; `columns`: [name]; `cells`: {(key, column index): (text,
+        severity or None)}."""
+        if (rows, columns, cells) != (self.rows, self.columns, self.cells):
+            if (rows, columns) != (self.rows, self.columns):
+                self.rows, self.columns = list(rows), list(columns)
+                self.updateGeometry()
+            self.cells = dict(cells)
+            self.update()
+
+    def sizeHint(self):
+        return QSize(self.LABEL_W + len(self.columns) * self.CELL_W + 1,
+                     self.HEAD_H + len(self.rows) * self.CELL_H + 1)
+
+    minimumSizeHint = sizeHint
+
+    def screen_rect(self):
+        """Its screen: the grid under its header (console.Glass)."""
+        return QRectF(0, self.HEAD_H, self.LABEL_W + len(self.columns) * self.CELL_W + 1,
+                      len(self.rows) * self.CELL_H + 1)
+
+    def paintEvent(self, _):
+        if not self.rows or not self.columns:
+            return
+        c = theme.colors(theme.is_dark())
+        with QPainter(self) as p:
+            font = QFont(self.font())
+            font.setPixelSize(11)
+            p.setFont(font)
+            w, h = self.CELL_W, self.CELL_H
+            width = self.LABEL_W + len(self.columns) * w
+            screen = console.on()
+            if screen:
+                console.screen_rows(p, QRectF(0, self.HEAD_H, width, len(self.rows) * h), h)
+            p.setPen(c["text"])
+            for k, name in enumerate(self.columns):
+                p.drawText(QRectF(self.LABEL_W + k * w, 0, w, self.HEAD_H), Qt.AlignCenter,
+                           name)
+            for r, (key, name) in enumerate(self.rows):
+                y = self.HEAD_H + r * h
+                if r % 2 and not screen:  # (alternating rows)
+                    p.fillRect(QRectF(0, y, width, h), c["base"])
+                p.setPen(c["text"])
+                p.drawText(QRectF(4, y, self.LABEL_W - 8, h), Qt.AlignLeft | Qt.AlignVCenter,
+                           name)
+                for k in range(len(self.columns)):
+                    cell = QRectF(self.LABEL_W + k * w, y, w, h)
+                    text, severity = self.cells.get((key, k)) or (None, None)
+                    if text is None:
+                        p.setPen(c["faint"])
+                        p.drawText(cell, Qt.AlignCenter, "·")
+                    elif severity:
+                        p.fillRect(cell.adjusted(2, 2, -2, -2), c[severity])
+                        p.setPen(c["accent_text"])
+                        p.drawText(cell, Qt.AlignCenter, text)
+                    else:
+                        p.setPen(c["muted"])
+                        p.drawText(cell, Qt.AlignCenter, text)
+
+
+class EventList(QTreeWidget):
+    """A device's events from the Log, newest first: time and event."""
+
+    def __init__(self):
+        super().__init__()
+        self.setHeaderLabels(["Time", "Event"])
+        self.setRootIsDecorated(False)
+        self.setHeaderHidden(True)  # (a time and its event: plain without a header)
+        self.setSelectionMode(QAbstractItemView.NoSelection)
+        self.setMinimumHeight(140)
+        self.shown = None
+
+    def show_events(self, source, name=""):
+        """The Log entries about the device with map id `source` (its name left out of
+        each)."""
+        entries = EVENTS(source) if EVENTS is not None and source else []
+        entries = list(entries or [])[-EVENT_ROWS:]
+        key = [(e.get("time"), e.get("text")) for e in entries]
+        if key == self.shown:
+            return
+        self.shown = key
+        self.clear()
+        c = theme.colors(theme.is_dark())
+        for e in reversed(entries):
+            text = e.get("text") or ""
+            if name and text.startswith(name + ": "):
+                text = text[len(name) + 2:]
+            item = QTreeWidgetItem([time.strftime("%H:%M:%S", time.localtime(e["time"])),
+                                    text])
+            item.setToolTip(0, time.strftime("%Y-%m-%d %H:%M:%S",
+                                             time.localtime(e["time"])))
+            if e.get("severity") in ("error", "warning"):
+                item.setForeground(1, c[e["severity"]])
+            self.addTopLevelItem(item)
+        self.resizeColumnToContents(0)

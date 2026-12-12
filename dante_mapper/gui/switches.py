@@ -984,9 +984,10 @@ class SwitchesPage(QWidget):
             self.view.set_editable(on and DIRECTOUT_CONTROL[0])
             self._update_edit_bar(self.shown_device)
             return
+        from .gpioview import GpioPage
         if isinstance(self.view, (GlensoundPage, LAcousticsPage, LAcousticsSettingsPage,
                                   LAcousticsActionsPage, LAcousticsStripsPage,
-                                  WirelessPage)):  # (kept open)
+                                  WirelessPage, GpioPage)):  # (kept open)
             self.view.set_editable(on)
             self._update_edit_bar(self.shown_device)
             return
@@ -1016,8 +1017,9 @@ class SwitchesPage(QWidget):
             return
         if _powersoft_read(d):  # (sent at once)
             from .powersoftview import PowersoftPage
+            from .gpioview import GpioPage
             for label, value in self.last_sent.pop(d["id"]).items():
-                if isinstance(self.view, PowersoftPage):
+                if isinstance(self.view, (PowersoftPage, GpioPage)):
                     self.view.show_value(label, value)
                 self._ps_send(d, label, value)
             return
@@ -1425,7 +1427,9 @@ class SwitchesPage(QWidget):
         value before kept for Undo Last Send."""
         import threading
         from .. import unica
-        before = unica.values((d.get("unica") or {}).get("controls") or {}).get(label, "")
+        controls = (d.get("unica") or {}).get("controls") or {}
+        before = dict(unica.values(controls), **unica.gpio_values(controls.get("gpio"))).get(
+            label, "")
         ip = self._ps_ip(d)
         login = self.powersoft_login(ip)
         self.gs_note[d["id"]] = ("Sending %s…" % label, None)
@@ -1448,11 +1452,14 @@ class SwitchesPage(QWidget):
         shown = d is not None and d["id"] == device_id
         if error:
             self.gs_note[device_id] = ("Not sent: %s: %s" % (label, error), "error")
-            if shown and before and isinstance(self.view, PowersoftPage):
+            from .gpioview import GpioPage
+            if shown and before and isinstance(self.view, (PowersoftPage, GpioPage)):
                 self.view.show_value(label, before)
         else:
             self.gs_note[device_id] = ("Sent: %s" % unica.change_text(label, before, value),
                                        "ok")
+            if shown:  # (a GPIO setting: kept, for the page and Undo Last Send)
+                unica.gpio_change((d.get("unica") or {}).get("controls"), label, value)
             if before:  # (Identify has nothing to put back)
                 self.last_sent[device_id] = {label: before}
         if shown:
@@ -1827,12 +1834,18 @@ class SwitchesPage(QWidget):
                                              LAcousticsStripsPage)
             from .powersoftview import PowersoftPage
             from .directoutview import DirectOutPage
+            from .gpioview import GpioPage
             if isinstance(self.view, DirectOutPage):
                 self._do_start(self.view)
             elif isinstance(self.view, GlensoundPage):
                 self._gs_start(self.view)
             elif isinstance(self.view, PowersoftPage):
                 self._ps_start(self.view)
+            elif isinstance(self.view, GpioPage):
+                d = self.shown_device
+                self.view.set_editable(self.allow_changes)
+                self.view.changed.connect(lambda label, value, d=d: self._ps_send(d, label,
+                                                                                  value))
             elif isinstance(self.view, LAcousticsPage):
                 self._la_start(self.view)
             elif isinstance(self.view, (LAcousticsSettingsPage, LAcousticsActionsPage,
@@ -3112,6 +3125,14 @@ def device_sections(d, model=None, editor=None, changed=()):
                     channelnames.apply(d, _powersoft_reading(amp)), editable=False,
                     device_id=d.get("id")))
         sections.insert(0, sections.pop())  # (first: before SNMP)
+        from .gpioview import GpioPage
+        section("GPIO", "The GPI that controls each speaker's VCA and mute and the standby, "
+                "and each GPO's function; each change is sent at once (Allow changes)",
+                ["Setting", "Value"],
+                [[k, v] for k, v in unica_.gpio_values(
+                    (amp.get("controls") or {}).get("gpio")).items()],
+                view=lambda _, amp=amp: GpioPage(_powersoft_reading(amp)))
+        sections.insert(1, sections.pop())  # (after Controls)
     if _preamp_read(d):  # a Yamaha preamp: its meters and input settings first, as strips
         from .glensoundview import PreampPage
         from .. import yamaharcp
@@ -3238,7 +3259,7 @@ def _powersoft_reading(amp):
             "outputs": outputs, "health": health, "ip": amp.get("ip"),
             "model": amp.get("model"), "matrix": controls.get("matrix"),
             "standby": controls.get("standby", amp.get("standby")),
-            "standby_gpi": controls.get("standby_gpi")}
+            "standby_gpi": controls.get("standby_gpi"), "gpio": controls.get("gpio")}
 
 
 def _switch_port(d, model):

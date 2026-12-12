@@ -179,6 +179,56 @@ class HealthTest(unittest.TestCase):
             "AMP-1: Out 4 load detect out of range"])
         self.assertEqual(len(unica.problems("AMP-1", health, logged=True)), 7 * 3)
 
+    def test_status_alarms(self):
+        """The Status window's Alarms grid: each output's alarms, a problem in its color."""
+        from dante_mapper.gui import statusview
+        good = {"pilot_tone_voltage": True, "load_monitor": True, "load_detect": True}
+        health = unica.parse_slows({"ext_state": {"output_channels": [
+            good, dict(good, load_detect=False, protection=True)] + [good] * 6}})
+        rows, columns, cells = statusview.powersoft_alarms(health, 2)
+        self.assertEqual(columns, ["Out 1", "Out 2"])
+        self.assertEqual(len(rows), len(statusview.POWERSOFT_ALARMS))
+        self.assertEqual(cells[("load_detect", 0)], ("OK", None))
+        self.assertEqual(cells[("load_detect", 1)], ("Out", "warning"))
+        self.assertEqual(cells[("protection", 1)], ("On", "error"))
+        self.assertEqual(statusview.powersoft_alarms(None), ([(k, n) for k, n, _, _ in
+                                                              statusview.POWERSOFT_ALARMS],
+                                                             [], {}))
+
+    def test_gpio(self):
+        """GPIO: read, shown, written, a pin set both ways found, a sent change kept."""
+        values = {unica.GPI_STANDBY: 1, unica.GPI_VCA.format(n=0): 2,
+                  unica.GPI_MUTE.format(n=0): -1, unica.GPO_GENERAL.format(n=0): 1,
+                  unica.GPO_GENERAL.format(n=2): 4, unica.GPO_TYPE.format(n=2): 5}
+        gpio = unica.parse_gpio(values)
+        self.assertEqual(gpio["standby"], 1)
+        self.assertEqual(gpio["vca"][:2], [2, None])
+        self.assertEqual(gpio["gpo"][2], {"function": 4, "channel": 5})
+        self.assertIsNone(unica.parse_gpio({}))
+        shown = unica.gpio_values(gpio)
+        self.assertEqual(shown["GPI Standby"], "GPI 2")
+        self.assertEqual(shown["Speaker 1 VCA"], "GPI 3")
+        self.assertEqual(shown["Speaker 1 Mute"], "None")
+        self.assertEqual(shown["GPO 1 Function"], "Standby")
+        self.assertEqual(shown["GPO 3 Function"], "Input Pilot Tone")
+        self.assertEqual(shown["GPO 3 Channel"], "Ch 6")
+        self.assertEqual(unica.gpio_conflicts(gpio), [3])  # (GPI 3 and GPO 3)
+        self.assertEqual(unica.write_payload("Speaker 2 Mute", "GPI 4"), [
+            {"id": unica.GPI_MUTE.format(n=1), "data": {"type": "INT", "intValue": 3}}])
+        self.assertEqual(unica.write_payload("GPI Standby", "None")[0]["data"]["intValue"], -1)
+        self.assertEqual(unica.write_payload("GPO 7 Function", "GND"), [
+            {"id": unica.GPO_GENERAL.format(n=6), "data": {"type": "INT", "intValue": 3}}])
+        self.assertEqual(unica.write_payload("GPO 1 Channel", "Ch 8")[0]["data"]["intValue"],
+                         7)
+        for label, text in (("GPI Standby", "GPI 9"), ("GPO 1 Function", "Loud")):
+            with self.assertRaises(ValueError):
+                unica.write_payload(label, text)
+        controls = {"gpio": gpio}
+        self.assertTrue(unica.gpio_change(controls, "Speaker 1 Mute", "GPI 5"))
+        self.assertTrue(unica.gpio_change(controls, "GPO 1 Function", "Not Configured"))
+        self.assertFalse(unica.gpio_change(controls, "Output 1 Gain", "0 dB"))
+        self.assertEqual((gpio["mute"][0], gpio["gpo"][0]["function"]), (4, -1))
+
     def test_map_issues(self):
         model = topology.build(demo.raw_for("comms"))
         texts = [i["text"] for i in model["issues"]]
@@ -352,7 +402,8 @@ class ControlsTest(unittest.TestCase):
         finally:
             unica._post = original
         self.assertEqual(sent[0]["action"]["type"], "READ")
-        self.assertEqual(len(sent[0]["action"]["values"]), 14 + 2 * 9 + 2 * 4 + 2)  # (+ matrix)
+        self.assertEqual(len(sent[0]["action"]["values"]),
+                         14 + 2 * 9 + 2 * 4 + 2 + 2 * 6 + 2 * 7)  # (+ matrix, GPIO)
         first, second = reading["outputs"]
         self.assertEqual((first["index"], first["name"], first["gain"], first["mute"],
                           first["invert"], first["delay"]), (1, "Low", -6.0, True, False, 4))
