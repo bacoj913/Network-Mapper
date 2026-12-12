@@ -432,18 +432,16 @@ def module(p, rect, radius, fill, mark=None):
 
 
 def screen_rows(p, rect, row_height, top_offset=0):
-    """A grid drawn as a screen: its base, then every other row as an embossed stripe between
-    its two grid lines (rect: the rows' area)."""
+    """A grid drawn as a screen: its base, then every other row as a stripe between its two
+    grid lines (rect: the rows' area). No embossed edges: beside the grid lines they read as
+    doubled lines."""
     c = theme.shared_colors()
-    dark = theme.is_dark()
-    stripe, light, shade = (QColor(x) for x in _stripe(dark))
+    stripe = QColor(_stripe(theme.is_dark())[0])
     p.fillRect(rect, c["base"])
     rows = int(rect.height() // row_height)
     for n in range(1, rows, 2):
         y = rect.y() + top_offset + n * row_height
         p.fillRect(QRectF(rect.x(), y + 1, rect.width(), row_height - 1), stripe)
-        p.fillRect(QRectF(rect.x(), y + 1, rect.width(), 1), light)
-        p.fillRect(QRectF(rect.x(), y + row_height - 1, rect.width(), 1), shade)
 
 
 # --- CRT glass over the screens ------------------------------------------------------------
