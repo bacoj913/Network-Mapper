@@ -47,7 +47,7 @@ PREFS = {
     "units": "metric", "ui_style": "flat", "meter_style": "solid", "meter_unit": "dBFS",
     "meter_reference": "ebu", "meter_fall": False,
     "meter_input": "ppm", "meter_limiter": True, "meter_clamp": True,
-    "blink": True,
+    "blink": True, "debug_tools": False,
     "tooltip_delay": "normal", "link_labels": False, "audio_only": False, "show_internet": False,
     "round_corners": True, "port_tags": True,
     "network_view": "primary", "card_width": "standard", "track_offline": True,
@@ -238,6 +238,10 @@ class SettingsDialog(QDialog):
         self.auto_rescan = _combo(AUTO_RESCAN, self.prefs["auto_rescan"])
         self.auto_rescan.setToolTip("Paused while working offline")
         form.addRow("Rescan Automatically", self.auto_rescan)
+        self.debug_tools = QCheckBox("Show debug tools")
+        self.debug_tools.setChecked(bool(self.prefs.get("debug_tools", False)))
+        self.debug_tools.setToolTip("Record Meters on the amp Config page")
+        form.addRow("Debug", self.debug_tools)
 
         # Updates: a newer release on GitHub, offered with its What's New.
         form.addRow(_heading("Updates"))
@@ -1181,6 +1185,7 @@ class SettingsDialog(QDialog):
             set_combo(self.startup, d["startup"])
             self.start_default.setChecked(d["start_default"])
             set_combo(self.auto_rescan, d["auto_rescan"])
+            self.debug_tools.setChecked(d["debug_tools"])
             self.use_profile.setChecked(True)
         elif page == "Scan":
             self.interface.setCurrentIndex(0)
@@ -1298,6 +1303,7 @@ class SettingsDialog(QDialog):
             "startup": self.startup.currentData(),
             "start_default": self.start_default.isChecked(),
             "auto_rescan": self.auto_rescan.currentData(),
+            "debug_tools": self.debug_tools.isChecked(),
             "text_size": self.text_size.currentData(), "blink": self.blink.isChecked(),
             "units": self.units.currentData(),
             "ui_style": self.ui_style.currentData(),

@@ -179,6 +179,16 @@ class HealthTest(unittest.TestCase):
             "AMP-1: Out 4 load detect out of range"])
         self.assertEqual(len(unica.problems("AMP-1", health, logged=True)), 7 * 3)
 
+    def test_debug_tools(self):
+        """Record Meters: only with Settings → Show debug tools."""
+        from dante_mapper.gui import powersoftview as P
+        page = P.PowersoftPage({"outputs": [{"index": 1}], "meters": {}}, editable=False)
+        self.assertTrue(page.record_key.isHidden())
+        P.set_debug_tools(True)
+        self.assertFalse(page.record_key.isHidden())
+        P.set_debug_tools(False)
+        self.assertTrue(page.record_key.isHidden())
+
     def test_status_alarms(self):
         """The Status window's Alarms grid: each output's alarms, a problem in its color."""
         from dante_mapper.gui import statusview

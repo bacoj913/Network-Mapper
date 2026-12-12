@@ -265,6 +265,12 @@ class NameLabel(QLabel):
         self.edit.emit()
 
 
+# The panels under the strips (Amplifier, Status; Powersoft: Sources, Matrix): tight, so the
+# page fits a laptop screen without scrolling.
+PANEL_MARGINS = (12, 6, 12, 8)
+PANEL_ROW_GAP = 4
+
+
 class LAcousticsPage(QWidget):
     """One amplifier: its meters, output strips and panel."""
 
@@ -525,31 +531,31 @@ class LAcousticsPage(QWidget):
         row.setSpacing(12)
         group = Panel()
         lay = QVBoxLayout(group)
-        lay.setContentsMargins(12, 8, 12, 12)
-        lay.setSpacing(6)
+        lay.setContentsMargins(*PANEL_MARGINS)
+        lay.setSpacing(4)
         lay.addWidget(_heading("Amplifier"))
         grid = QGridLayout()
         grid.setHorizontalSpacing(14)
-        grid.setVerticalSpacing(6)
+        grid.setVerticalSpacing(PANEL_ROW_GAP)
         grid.addWidget(QLabel("Power"), 0, 0)
         grid.addWidget(self._check("Standby", box=PowerButton()), 0, 1, Qt.AlignLeft)
         identify = QPushButton("Identify")
         identify.setToolTip("Flash the amplifier's front panel")
         identify.clicked.connect(lambda: self.changed.emit("Identify", "On"))
         self.controls["Identify"] = identify
-        grid.addWidget(identify, 1, 1, Qt.AlignLeft)
+        grid.addWidget(identify, 0, 2, Qt.AlignLeft)  # (beside Power)
         self.amp_grid = grid  # (PowersoftPage: Record Meters under it)
         lay.addLayout(grid)
         lay.addStretch(1)
         row.addWidget(group)
         info = Panel()
         lay = QVBoxLayout(info)
-        lay.setContentsMargins(12, 8, 12, 12)
-        lay.setSpacing(6)
+        lay.setContentsMargins(*PANEL_MARGINS)
+        lay.setSpacing(4)
         lay.addWidget(_heading("Status"))
         self.info = QGridLayout()
         self.info.setHorizontalSpacing(14)
-        self.info.setVerticalSpacing(6)
+        self.info.setVerticalSpacing(PANEL_ROW_GAP)
         self.info_values = {}
         for n, name in enumerate(self.INFO):
             self.info.addWidget(QLabel(name), n, 0)

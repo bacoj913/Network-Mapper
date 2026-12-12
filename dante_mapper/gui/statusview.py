@@ -6,7 +6,8 @@ import time
 
 from PySide6.QtCore import QRectF, QSize, Qt
 from PySide6.QtGui import QFont, QPainter
-from PySide6.QtWidgets import QAbstractItemView, QTreeWidget, QTreeWidgetItem, QWidget
+from PySide6.QtWidgets import (QAbstractItemView, QFrame, QHBoxLayout, QLabel, QScrollArea,
+                               QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 
 from .. import unica
 from . import console, theme
@@ -175,3 +176,99 @@ class EventList(QTreeWidget):
                 item.setForeground(1, c[e["severity"]])
             self.addTopLevelItem(item)
         self.resizeColumnToContents(0)
+
+
+def section(title, widget, note=None):
+    """A Status window section: its heading, then `widget` (and `note` under it)."""
+    box = QWidget()
+    lay = QVBoxLayout(box)
+    lay.setContentsMargins(0, 0, 0, 0)
+    lay.setSpacing(2)
+    heading = QLabel(title)
+    heading.setStyleSheet("font-weight: 600;")
+    lay.addWidget(heading)
+    lay.addWidget(widget)
+    if note is not None:
+        lay.addWidget(note)
+    lay.addStretch(1)
+    return box
+
+
+class SectionFlow(QWidget):
+    """Sections side by side while they fit the width, else on the next row; the last one
+    (`fill`, the events) under them all, taking the height left."""
+
+    GAP = 18
+
+    def __init__(self, sections, fill=None):
+        super().__init__()
+        self.sections, self.fill = list(sections), fill
+        self.rows = None
+        self.outer = QVBoxLayout(self)
+        self.outer.setContentsMargins(10, 6, 10, 10)
+        self.outer.setSpacing(10)
+        self._arrange()
+
+    def _rows(self, width):
+        rows, row, used = [], [], 0
+        for s in self.sections:
+            w = s.sizeHint().width()
+            if row and used + self.GAP + w > width:
+                rows.append(row)
+                row, used = [], 0
+            used += (self.GAP if row else 0) + w
+            row.append(s)
+        return rows + ([row] if row else [])
+
+    def _arrange(self, width=None):
+        margins = self.outer.contentsMargins()
+        width = self.width() if width is None else width
+        rows = self._rows(max(1, width - margins.left() - margins.right()))
+        if rows == self.rows:
+            return
+        self.rows = rows
+        while self.outer.count():  # (the rows' layouts only: the sections are kept)
+            item = self.outer.takeAt(0)
+            if item.layout() is not None:
+                while item.layout().count():
+                    item.layout().takeAt(0)
+                item.layout().deleteLater()
+        for row in rows:
+            line = QHBoxLayout()
+            line.setSpacing(self.GAP)
+            for s in row:
+                line.addWidget(s, 0, Qt.AlignTop)
+            line.addStretch(1)
+            self.outer.addLayout(line)
+        if self.fill is not None:
+            self.outer.addWidget(self.fill, 1)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if not isinstance(self.parent(), QWidget) or \
+                not isinstance(self.parent().parent(), FlowScroll):
+            self._arrange()
+
+    def ideal_size(self, width):
+        """The size that shows every section at `width` (the window's size when opened)."""
+        rows = self._rows(width)
+        height = sum(max(s.sizeHint().height() for s in row) for row in rows)
+        height += self.outer.spacing() * len(rows) + 16 + (
+            self.fill.minimumHeight() if self.fill is not None else 0)
+        return QSize(width + 20, height)
+
+
+class FlowScroll(QScrollArea):
+    """A SectionFlow in a window of any size: rearranged for the window's width, scrolled
+    only when even one section a row does not fit."""
+
+    def __init__(self, flow):
+        super().__init__()
+        self.flow = flow
+        self.setWidget(flow)
+        self.setWidgetResizable(True)
+        self.setFrameShape(QFrame.NoFrame)
+
+    def resizeEvent(self, event):
+        self.flow._arrange(self.viewport().width())
+        super().resizeEvent(event)

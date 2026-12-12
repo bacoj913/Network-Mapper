@@ -20,7 +20,7 @@ from PySide6.QtWidgets import (QHBoxLayout, QInputDialog, QLabel, QMenu, QPushBu
 from .. import unica
 from . import console, statusview, theme
 from .glensoundview import Panel
-from .lacousticsview import LAcousticsPage
+from .lacousticsview import PANEL_MARGINS, LAcousticsPage
 from .settingsdialog import _heading
 from .widgets import Segmented
 
@@ -545,6 +545,20 @@ class HistoryWindow(QWidget):
         self.graph.update()
 
 
+DEBUG_TOOLS = [False]  # (Settings → General → Show debug tools: Record Meters shown)
+_PAGES = []  # (the amp pages made: Record Meters shown or hidden on each at once)
+
+
+def set_debug_tools(on):
+    """Show or hide Record Meters on every amplifier page (Settings: Show debug tools)."""
+    DEBUG_TOOLS[0] = bool(on)
+    for page in list(_PAGES):
+        try:
+            page.record_key.setVisible(DEBUG_TOOLS[0])
+        except RuntimeError:  # (the page is gone)
+            _PAGES.remove(page)
+
+
 KEPT_NOTE = ("Kept while the app runs and the amplifier's meters are open (Config or "
              "Monitoring)")
 
@@ -849,6 +863,7 @@ class PowersoftPage(LAcousticsPage):
     unit_volts = False  # (the last unit chosen: a page made again opens in it)
 
     def __init__(self, reading, editable=True, device_id=None):
+        self.amp_name = reading.get("name") or ""  # (its map name: the Status window's title)
         self.volts = PowersoftPage.unit_volts  # (the scales in dB, or volts: dB | V)
         self.ROWS = [row if row[0] != "Delay" else row[:3] + (int(unica.MAX_DELAY_MS),) +
                      row[4:] for row in PowersoftPage.ROWS]  # (the delay's range: the block's)
@@ -895,13 +910,15 @@ class PowersoftPage(LAcousticsPage):
                                    "file, from the connection already open (nothing more is "
                                    "sent to the amplifier)" % RECORD_S)
         self.record_key.clicked.connect(self.recordMeters)
-        self.amp_grid.addWidget(self.record_key, 3, 1, Qt.AlignLeft)
+        self.amp_grid.addWidget(self.record_key, 1, 2, Qt.AlignLeft)
+        self.record_key.setVisible(DEBUG_TOOLS[0])  # (a debug tool: Settings)
+        import shiboken6
+        _PAGES[:] = [page for page in _PAGES if shiboken6.isValid(page)] + [self]
         self.reduction_key = QPushButton("Status")
         self.reduction_key.setAutoDefault(False)
-        self.reduction_key.setToolTip("Each output's alarms and gain reduction, and the "
-                                      "amplifier's events, in a window")
+        self.reduction_key.setToolTip("Alarms, inputs, gain reduction and events")
         self.reduction_key.clicked.connect(self.show_reduction)
-        self.amp_grid.addWidget(self.reduction_key, 2, 1, Qt.AlignLeft)
+        self.amp_grid.addWidget(self.reduction_key, 1, 1, Qt.AlignLeft)  # (under Power)
         keys = [k for k in (self.controls.get("Identify"), self.reduction_key,
                             self.record_key) if k is not None]
         width = max(k.sizeHint().width() for k in keys)
@@ -911,12 +928,12 @@ class PowersoftPage(LAcousticsPage):
         self.record_note.setObjectName("emptyDetail")
         self.record_note.setWordWrap(True)
         self.record_note.setVisible(False)
-        self.amp_grid.addWidget(self.record_note, 4, 0, 1, 2)
+        self.amp_grid.addWidget(self.record_note, 2, 0, 1, 3)
         row = box.itemAt(box.count() - 1).layout()
         # Each input's sources by priority, the one in use filled (unica.input_sources).
         group = Panel()
         lay = QVBoxLayout(group)
-        lay.setContentsMargins(12, 8, 12, 8)
+        lay.setContentsMargins(*PANEL_MARGINS)
         lay.setSpacing(0)  # (the grid's own header row under the heading)
         lay.addWidget(_heading("Sources"))
         self.sources = SourceGrid()
@@ -930,7 +947,7 @@ class PowersoftPage(LAcousticsPage):
         row.insertWidget(row.count() - 1, group)
         group = Panel()
         lay = QVBoxLayout(group)
-        lay.setContentsMargins(12, 8, 12, 12)
+        lay.setContentsMargins(*PANEL_MARGINS)
         lay.setSpacing(0)
         lay.addWidget(_heading("Matrix"))
         self.matrix = MatrixGrid()
@@ -947,47 +964,59 @@ class PowersoftPage(LAcousticsPage):
         # amplifier's events from the Log (statusview)
         group = self.reduction_window = QWidget(self, Qt.Window)
         group.setWindowTitle("Status")
-        lay = QVBoxLayout(group)
-        lay.setContentsMargins(12, 8, 12, 12)
-        lay.setSpacing(6)
-        lay.addWidget(_heading("Alarms"))
         self.alarms = statusview.StatusGrid()
-        self.alarms.setToolTip("Each output's alarms, as the amplifier reports them (about "
-                               "every 30 s). Changes are written to the Log.")
-        lay.addWidget(self.alarms)
+        self.alarms.setToolTip("Read about every 30 s; changes go to the Log")
         self.alarms_note = QLabel("Not read")
         self.alarms_note.setObjectName("emptyDetail")
-        lay.addWidget(self.alarms_note)
-        lay.addWidget(_heading("Inputs"))
         self.input_state = statusview.StatusGrid()
-        self.input_state.setToolTip(
-            "Each input's priority and source in use now (a backup in amber), and its source "
-            "switching settings as the amplifier sends them (read every 2 s). What Manual, "
-            "Secondary Manual and Default Priority do is not in the Powersoft API.")
-        lay.addWidget(self.input_state)
+        self.input_state.setToolTip("Read every 2 s; a backup priority in amber")
         self.input_state_note = QLabel("Not read")
         self.input_state_note.setObjectName("emptyDetail")
-        lay.addWidget(self.input_state_note)
-        lay.addWidget(_heading("Gain Reduction"))
         self.reduction = ReductionGrid()
-        self.reduction.setToolTip("Each limiter's gain reduction in dB, as the amplifier "
-                                  "reports it. Click a value for its history.")
+        self.reduction.setToolTip("Click a value for its history")
         self.reduction.opened.connect(self._history)
-        lay.addWidget(self.reduction)
         self.reduction_note = QLabel("Not read")
         self.reduction_note.setObjectName("emptyDetail")
-        lay.addWidget(self.reduction_note)
-        lay.addWidget(_heading("Events"))
         self.events = statusview.EventList()
+        events = QWidget()
+        lay = QVBoxLayout(events)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(2)
+        heading = QLabel("Events")
+        heading.setStyleSheet("font-weight: 600;")
+        lay.addWidget(heading)
         lay.addWidget(self.events, 1)
+        events.setMinimumHeight(self.events.minimumHeight() + 20)
+        # (side by side while the window is wide enough; Events under them, the rest of the
+        # height: drag the window wider or narrower to rearrange)
+        self.status_flow = statusview.SectionFlow(
+            [statusview.section("Alarms", self.alarms, self.alarms_note),
+             statusview.section("Inputs", self.input_state, self.input_state_note),
+             statusview.section("Gain Reduction", self.reduction, self.reduction_note)],
+            fill=events)
+        lay = QVBoxLayout(group)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.addWidget(statusview.FlowScroll(self.status_flow))
 
     def show_reduction(self):
-        """The Gain Reduction window, titled with the amplifier, in front."""
-        name = self.reading.get("name") or self.reading.get("ip") or ""
+        """The Status window, titled with the amplifier, in front: at first as wide as two
+        sections side by side (a third beside them if the screen allows), all of them shown."""
+        name = self.amp_name or self.reading.get("name") or self.reading.get("ip") or ""
         self.reduction_window.setWindowTitle("%sStatus" % (name + " " if name else ""))
-        self.events.show_events(self.device_id, self.reading.get("name") or "")
-        self.reduction_window.adjustSize()
-        self.reduction_window.show()
+        self.events.show_events(self.device_id, self.amp_name or self.reading.get("name")
+                                or "")
+        window = self.reduction_window
+        if not window.isVisible():
+            widths = sorted((s.sizeHint().width() for s in self.status_flow.sections),
+                            reverse=True)
+            screen = (window.screen() or self.screen()).availableGeometry()
+            width = sum(widths[:2]) + statusview.SectionFlow.GAP + 20
+            if sum(widths) + 2 * statusview.SectionFlow.GAP + 20 <= screen.width() * 0.9:
+                width = sum(widths) + 2 * statusview.SectionFlow.GAP + 20
+            size = self.status_flow.ideal_size(width)
+            window.resize(min(size.width(), screen.width()),
+                          min(size.height(), int(screen.height() * 0.9)))
+        window.show()
         self.reduction_window.raise_()
         self.reduction_window.activateWindow()
 
@@ -1064,7 +1093,7 @@ class PowersoftPage(LAcousticsPage):
         self.sources.set_inputs(inputs, used, count)
         self.sources.setVisible(bool(inputs))
         self.sources_note.setVisible(not inputs)
-        self.reduction.set_states(states)
+        self.reduction.set_states(states[:count] if count else states)
         self.reduction.setVisible(bool(self.reduction.rows))
         self.reduction_note.setVisible(not self.reduction.rows)
         self.alarms.set_cells(*statusview.powersoft_alarms(reading.get("health"), count))

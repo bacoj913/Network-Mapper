@@ -3122,8 +3122,8 @@ def device_sections(d, model=None, editor=None, changed=()):
                 "changes)", ["Setting", "Value"],
                 [[k, v] for k, v in unica_.values(_powersoft_reading(amp)).items()],
                 view=lambda _, amp=amp, d=d: PowersoftPage(
-                    channelnames.apply(d, _powersoft_reading(amp)), editable=False,
-                    device_id=d.get("id")))
+                    dict(channelnames.apply(d, _powersoft_reading(amp)), name=d.get("name")),
+                    editable=False, device_id=d.get("id")))
         sections.insert(0, sections.pop())  # (first: before SNMP)
         from .gpioview import GpioPage
         section("GPIO", "The GPI that controls each speaker's VCA and mute and the standby, "

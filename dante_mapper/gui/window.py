@@ -5376,7 +5376,7 @@ class MainWindow(QMainWindow):
                     "beta_preamp", "beta_bridge", "confirm_changes", "round_corners",
                     "vlan_labels", "port_tags", "join_stations", "earlier_names", "monitor_tape",
                     "ui_style", "meter_style", "meter_unit", "meter_reference", "meter_fall",
-                    "meter_input", "meter_limiter", "meter_clamp",
+                    "meter_input", "meter_limiter", "meter_clamp", "debug_tools",
                     "switch_blink", "trunk", "trunk_interfaces",
                     "trunk_addresses"):
             self.settings.setValue("pref_" + key, p[key])
@@ -5403,6 +5403,8 @@ class MainWindow(QMainWindow):
         set_meter_input(p["meter_input"])
         set_meter_gr(p["meter_limiter"], p["meter_clamp"])
         set_meter_unit(p["meter_unit"], p.get("meter_reference") or "ebu")
+        from . import powersoftview
+        powersoftview.set_debug_tools(p["debug_tools"])  # (Record Meters)
         from .. import unica
         unica.set_channel_controls(bool(p["beta"] and p["beta_ps_channel"]))
         switches.set_preamp_control(self.beta_on("preamp"))
