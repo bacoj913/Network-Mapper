@@ -61,8 +61,10 @@ class Sidebar(QTreeWidget):
         self.setIndentation(14)
         self.setAnimated(True)
         self.setUniformRowHeights(False)
-        self.setWordWrap(True)
-        self.setTextElideMode(Qt.ElideNone)
+        # (each row on one line, cut with "…" at the scroll bar: a long name with no spaces
+        # could not wrap and ran under it; the full text is in the row's tooltip)
+        self.setWordWrap(False)
+        self.setTextElideMode(Qt.ElideRight)
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.header().setStretchLastSection(True)
         self.setExpandsOnDoubleClick(False)

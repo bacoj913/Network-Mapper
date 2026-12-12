@@ -13,11 +13,11 @@ import math
 import random
 import time
 
-from PySide6.QtCore import QEvent, QObject, QPointF, QRectF, QSizeF, Qt, QTimer
+from PySide6.QtCore import QEvent, QMargins, QObject, QPointF, QRectF, QSizeF, Qt, QTimer
 from PySide6.QtGui import QColor, QImage, QLinearGradient, QPainter, QPainterPath, QPen, \
     QPixmap, QPolygonF, QRadialGradient
-from PySide6.QtWidgets import QAbstractItemView, QGraphicsEffect, QGraphicsView, QHeaderView, \
-    QWidget
+from PySide6.QtWidgets import QAbstractItemView, QAbstractScrollArea, QGraphicsEffect, \
+    QGraphicsView, QHeaderView, QWidget
 
 from . import theme
 
@@ -537,6 +537,28 @@ def _tube_shape(rect, bow, radius):
     return path
 
 
+def _tube_curve(width, height):
+    """A tube's face on a screen this size: (how far its sides bow, its corners' radius)."""
+    short = min(width, height)
+    return max(1.0, min(10.0, short * .02)), max(3.0, min(22.0, short * .07))
+
+
+def tube_inset(width, height):
+    """px: how far in a screen's content starts in the CRT style, so the tube's curved
+    edge, corners and inner shadow cover only the margin, never the content."""
+    bow, radius = _tube_curve(width, height)
+    return int(math.ceil(bow * 2 + radius * .35))
+
+
+def refresh_screens():
+    """Each screen fitted to the style again (after a style change): its content inside
+    the tube in CRT, to its edges otherwise."""
+    _forget_glasses()
+    for glass in _GLASSES:
+        glass._place()
+        glass.update()
+
+
 def _tube_glass(width, height, dark, ratio=1.0):
     """The CRT style's glass (Console with an overlay): a picture tube seen through its
     bezel. Its face bowed with rounded corners pulled in, an inner shadow where the glass
@@ -576,8 +598,7 @@ def _tube_glass(width, height, dark, ratio=1.0):
     p.fillRect(QRectF(-1, -1, 2, 2), spot)
     p.restore()
     # The face: bowed sides, rounded corners; the bezel outside it, an inner shadow inside.
-    bow = max(1.0, min(10.0, short * .02))
-    radius = max(3.0, min(22.0, short * .07))
+    bow, radius = _tube_curve(width, height)
     face = _tube_shape(rect.adjusted(bow, bow, -bow, -bow), bow, radius)
     outside = QPainterPath()
     outside.addRect(rect)
@@ -689,11 +710,28 @@ class Glass(QWidget):
         scroll bars too); below a table's or list's header, which is not glass."""
         screen = self.parent().rect()
         if self.over is not self.parent():
-            top = self.over.geometry().y()
+            area = self.parent()
+            margins = area.viewportMargins() if isinstance(area, QAbstractScrollArea) \
+                else QMargins()
+            top = self.over.geometry().y() - margins.top()  # (CRT's margin not a header)
             if top > HEADER_MIN:  # (a header above the viewport: start under it)
                 screen.setTop(top)
+            bar = getattr(area, "verticalScrollBar", lambda: None)()
+            if bar is not None and bar.isVisible():  # (the screen ends at its scroll bar,
+                screen.setRight(bar.geometry().left() - 1)  # its edge not under the bar)
         self.setGeometry(screen)
         self.raise_()
+        self._inset()
+
+    def _inset(self):
+        """CRT: the screen's content kept inside the tube's face (viewport margins), so the
+        curved edge covers only the margin; none in the other styles."""
+        area = self.parent()
+        if not isinstance(area, QAbstractScrollArea) or self.over is area:
+            return
+        m = tube_inset(area.width(), area.height()) if tube() else 0
+        if area.viewportMargins() != QMargins(m, m, m, m):
+            area.setViewportMargins(m, m, m, m)
 
     def eventFilter(self, obj, event):
         if event.type() in (QEvent.Resize, QEvent.Move, QEvent.Show):
