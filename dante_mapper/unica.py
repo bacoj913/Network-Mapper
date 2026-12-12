@@ -251,10 +251,17 @@ def _db(ratio):
     return 20 * math.log10(ratio) if isinstance(ratio, (int, float)) and ratio > 0 else None
 
 
+def _reduction(gain):
+    """A gain reduction as a linear gain (1.0: none), in dB (0 or less)."""
+    db = _db(gain) if isinstance(gain, (int, float)) and not isinstance(gain, bool) else None
+    return round(min(0.0, db), 1) if db is not None else 0.0
+
+
 def parse_meters(meters):
     """A fast meter's levels (UNICA API, readings "meters"): {"inputs": [dB under full scale,
     the selected source of each input], "outputs": [dB under clip, from its headroom],
-    "input_clip": [bool], "output": [{"clip", "limit", "reduction" (dB), "signal"}],
+    "input_clip": [bool], "output": [{"clip", "limit", "reduction" (dB: the larger),
+    "limiter" (dB: the limiters' gain reduction), "clamp" (dB: the current clamp's), "signal"}],
     "volts", "amps"}], "input_volts": [peak V], "selected": [the source in use of each input,
     0-3: its slot (Src-n) in the input's source list (None: not read)], "present": [a source
     of the input has signal (None: not read)], "slot_volts": [[peak V of each slot, 0-3]],
@@ -290,6 +297,7 @@ def parse_meters(meters):
                        "clip": bool(ch.get("signal_clipping")),
                        "limit": reduction is not None and reduction < -0.1,
                        "reduction": round(reduction or 0.0, 1),
+                       "limiter": _reduction(total), "clamp": _reduction(clamp),
                        "signal": bool(ch.get("signal_presence"))})
     load = (meters.get("dsp_tskmgr") or {}).get("dsp_load_avg")
     return {"inputs": inputs, "outputs": outputs, "input_clip": clips, "output": states,

@@ -10,7 +10,8 @@ import math
 import time
 
 from PySide6.QtCore import QLineF, QPointF, QRectF, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QBrush, QColor, QImage, QLinearGradient, QPainter, QPainterPath, QPen
+from PySide6.QtGui import (QBrush, QColor, QFont, QImage, QLinearGradient, QPainter,
+                           QPainterPath, QPen)
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QCompleter, QFrame, QGridLayout,
                                QHBoxLayout, QLabel, QSlider, QVBoxLayout, QWidget)
 
@@ -23,6 +24,8 @@ SCALE = (0, -6, -12, -18, -24, -36, -48)
 HOT, LINEUP = -3.0, -18.0  # red from -3 dBFS, amber from the lineup level
 HOLD = 2.0  # s a peak (and a clip) is held before it drops to the level
 CLIP = -1.0  # dBFS: a channel at or over it clips (its name red for HOLD seconds)
+GR_RANGE = 24.0  # dB: a gain reduction bar's travel (full at GR_RANGE dB or more)
+GR_PART = 0.16  # of a meter's width: each gain reduction bar (2 px at least)
 
 
 STYLE = {"meters": "solid", "unit": "dBFS"}  # (Settings → Meter Style, Meter Unit)
@@ -345,6 +348,8 @@ class Meter(QWidget):
     power = None  # (RMS: the average power, and when it was last moved)
     target = None  # (RMS: the power of the last reading, which the average moves toward)
     host = None  # (a widget that draws it, in place of its own paint: MeterRow in Monitoring)
+    gr = None  # (limiter dB, current clamp dB): two gain reduction bars at its right side
+    badge = None  # (text, color key): a label across the meter ("TH", "PROT")
 
     clipped = Signal(bool)
 
@@ -491,12 +496,27 @@ class Meter(QWidget):
         self.marks = marks or SCALE
         self.update()
 
+    def set_gr(self, gr):
+        """Gain reduction bars: (limiter dB, current clamp dB), each 0 or less; None: none."""
+        if gr is not None:
+            gr = tuple(round(min(0.0, v or 0.0), 1) for v in gr)
+        if gr != self.gr:
+            self.gr = gr
+            self.update()
+
+    def set_badge(self, badge):
+        """A label across the meter: (text, color key), or None."""
+        if badge != self.badge:
+            self.badge = badge
+            self.update()
+
     def _geometry(self):
         """What a paint draws that changes only with the meter's size and look: its outline,
         the level's sides, the clip light's rectangle and line, and where each level of the
         scale is (worked out once: meters are drawn many times a second)."""
         ext, room, h = self._light(), self.light_room, self.height() - self.light_room
-        key = (self.width(), self.height(), self.inset, room, ext, self.joined, self.marks)
+        key = (self.width(), self.height(), self.inset, room, ext, self.joined, self.marks,
+               self.gr is not None)
         if getattr(self, "geo", (None,))[0] == key:
             return self.geo[1]
         left, right = self.joined
@@ -528,6 +548,15 @@ class Meter(QWidget):
                "marks": [QLineF(1, y, self.width() - 1, y) for y in
                          (round(_y(db, h, self.inset)) + 0.5 for db in self.marks)
                          if self.inset < y < h - self.inset]}
+        if self.gr is not None:  # (the level narrower: two bars at its right, a line before
+            # each)
+            gw = max(2, round(self.width() * GR_PART))
+            top, bottom = round(_y(0.0, h, self.inset)), round(_y(FLOOR, h, self.inset))
+            geo["x1"] = x1 - 2 * (gw + 1)
+            geo["gr"] = [QRectF(geo["x1"] + 1 + n * (gw + 1), top, gw, bottom - top)
+                         for n in range(2)]
+            geo["marks"] = [QLineF(line.x1(), line.y1(), geo["x1"], line.y2())
+                            for line in geo["marks"]]
         self.geo = (key, geo)
         return geo
 
@@ -554,7 +583,7 @@ class Meter(QWidget):
         p.save()
         if style in PITCH:  # (the cached styles draw inside the border: no clip path, which
             # makes each copied image slow to draw)
-            p.setClipRect(QRectF(x0, geo["light"].top(), x1 - x0, h))
+            p.setClipRect(QRectF(x0, geo["light"].top(), geo["light"].right() - x0, h))
         else:
             p.setClipPath(path)
         if geo["ext"]:  # (the clip light: the top of the meter, a line under it)
@@ -567,13 +596,15 @@ class Meter(QWidget):
         draw = {"segmented": self._segments, "lcd": self._cached, "lcd_color": self._cached,
                 "plasma_segmented": self._cached, "plasma": self._cached}.get(style)
         if draw is not None:
-            draw(p, c, x0, x1, h)
+            draw(p, c, geo["x0"], geo["x1"], h)
+            self._gr(p, c, geo)
             p.restore()
             if style.startswith("plasma"):
                 border = QPen(PLASMA["border"], 1)
             p.setPen(border)
             p.setBrush(Qt.NoBrush)
             p.drawPath(path)
+            self._badge(p, c, geo)
             return
         level = self.level
         if level is not None:
@@ -595,10 +626,51 @@ class Meter(QWidget):
             p.fillRect(QRectF(x0, round(_y(peak[0], h, self.inset)), x1 - x0, 2), c[key])
         p.setPen(border)
         p.drawLines(geo["marks"])  # (over the level, so that they show with signal too)
+        self._gr(p, c, geo)
         p.restore()
         p.setPen(border)
         p.setBrush(Qt.NoBrush)
         p.drawPath(path)
+        self._badge(p, c, geo)
+
+    def _gr(self, p, c, geo):
+        """The gain reduction bars: the limiter's (amber) and the current clamp's (red), each
+        from the top down by its reduction, a line before each."""
+        if self.gr is None or "gr" not in geo:
+            return
+        line = QColor(c["border"])
+        for rect, db, key in zip(geo["gr"], self.gr, ("warning", "error")):
+            p.fillRect(QRectF(rect.left() - 1, rect.top(), 1, rect.height()), line)
+            dim = QColor(c[key])
+            dim.setAlphaF(0.14)
+            p.fillRect(rect, dim)
+            if db < 0:
+                depth = round(rect.height() * min(1.0, -db / GR_RANGE))
+                p.fillRect(QRectF(rect.left(), rect.top(), rect.width(), max(1, depth)),
+                           c[key])
+
+    def _badge(self, p, c, geo):
+        """The badge: its text turned along the meter, on a dark band, in its color."""
+        if not self.badge:
+            return
+        text, key = self.badge
+        font = QFont(self.font())
+        font.setPixelSize(7 if self.width() < 14 else 8)
+        font.setBold(True)
+        p.save()
+        p.setFont(font)
+        width = p.fontMetrics().horizontalAdvance(text) + 4
+        top, bottom = round(_y(0.0, geo["h"], self.inset)), \
+            round(_y(FLOOR, geo["h"], self.inset))
+        middle = (top + bottom) / 2.0
+        band = QRectF(geo["x0"], middle - width / 2.0, geo["x1"] - geo["x0"], width)
+        p.fillRect(band, QColor(0, 0, 0, 170))
+        p.translate(band.center())
+        p.rotate(-90)
+        p.setPen(c[key])
+        p.drawText(QRectF(-width / 2.0, -band.width() / 2.0, width, band.width()),
+                   Qt.AlignCenter, text)
+        p.restore()
 
     def _levels(self, h):
         """Where the level and the peak are (None: not shown), and the top and bottom of the

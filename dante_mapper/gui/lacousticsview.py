@@ -440,6 +440,7 @@ class LAcousticsPage(QWidget):
             meter = Meter(METER_H)
             meter.clipped.connect(name.set_clip)  # (its name red while it clips)
             self.meters["outputs"].append(meter)
+            self._output_meter(meter)
             combo, fader = self._gain("Output %d Gain" % n)
             pair = QHBoxLayout()
             pair.setSpacing(2)
@@ -507,6 +508,9 @@ class LAcousticsPage(QWidget):
         if self.input_names is not None:
             self.input_names.meters = self.meters["inputs"]
             self.input_names.set_names(reading.get("input_names") or [])
+
+    def _output_meter(self, meter):
+        """An output meter as made (PowersoftPage: wider, with gain reduction bars)."""
 
     def _in_header(self):
         """Under "In": what the strip holds."""

@@ -29,6 +29,7 @@ from .widgets import Segmented
 TOP_VOLTS = 200.0
 VOLT_MARKS = (200, 100, 50, 20, 10, 3, 1)
 DBU_MARKS = (40, 30, 20, 10, 0, -12)  # (the same scale in dBu: 0 dBu = 0.775 V)
+GR_METER_W = 22  # px: an output meter with its gain reduction bars
 
 
 def volts_db(volts):
@@ -356,6 +357,11 @@ class PowersoftPage(LAcousticsPage):
                      row[4:] for row in PowersoftPage.ROWS]  # (the delay's range: the block's)
         super().__init__(reading, editable)
 
+    def _output_meter(self, meter):
+        """Wider: room for its gain reduction bars (limiter, current clamp) beside the level."""
+        meter.setFixedWidth(GR_METER_W)
+        meter.set_gr((0.0, 0.0))
+
     def _in_header(self):
         holder = QWidget()
         row = QHBoxLayout(holder)
@@ -477,6 +483,10 @@ class PowersoftPage(LAcousticsPage):
             v, a = state.get("volts"), state.get("amps")
             meter.set_level(volts_db(v), heat=levels[n] if n < len(levels) else None,
                             clip=state.get("clip"))
+            meter.set_gr((state.get("limiter"), state.get("clamp")))  # (gain reduction bars)
+            meter.setToolTip("Limiter %.1f dB · Current Clamp %.1f dB" % (
+                state.get("limiter") or 0.0, state.get("clamp") or 0.0)
+                if not meter.latched else meter.toolTip())
             if self.volts:
                 readout.setText("%s V · %.1f A" % (volts_text(v or 0.0), a or 0.0)
                                 if v is not None else "—")

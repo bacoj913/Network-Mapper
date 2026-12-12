@@ -37,7 +37,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QFrame, QGraphicsIt
                                QToolTip, QVBoxLayout, QWidget)
 
 from .. import colorcode, comms, lacoustics, layout as L, unica, units, wireless, yamaharcp
-from . import channelnames, console, glensoundview, switches, tablefit, theme
+from . import channelnames, console, glensoundview, powersoftview, switches, tablefit, theme
 from .glensoundview import LIGHT_H, Meter
 from .widgets import (EmptyState, NewDevices, PageBar, Segmented, accept_pinch, empty_model,
                       pinch)
@@ -184,8 +184,8 @@ class MeterBar:
             self.label.setFixedWidth(width)
             self.row.relayout()
 
-    def set_level(self, db, clip=None):
-        self.meter.set_level(db, clip=clip)
+    def set_level(self, db, clip=None, heat=None):
+        self.meter.set_level(db, heat=heat, clip=clip)
 
     def set_name(self, name):
         self.setToolTip("%s %d%s" % (self.kind, self.number, " (%s)" % name if name else ""))
@@ -297,6 +297,7 @@ class NameTag(QWidget):
     def __init__(self, number):
         super().__init__()
         self.number, self.name, self.clip, self.warned = number, "", False, False
+        self.alarm = None  # (a color key: "error" or "warning", its output's protection)
         self.setFixedSize(BAR_W, self.SHORT)
 
     def update(self, *args):
@@ -313,6 +314,11 @@ class NameTag(QWidget):
     def set_warned(self, warned):
         if warned != self.warned:
             self.warned = warned
+            self.update()
+
+    def set_alarm(self, alarm):
+        if alarm != self.alarm:
+            self.alarm = alarm
             self.update()
 
     def set_room(self, height):
@@ -336,7 +342,8 @@ class NameTag(QWidget):
         # the page is drawn again with each meter reading, the names seldom change.
         scale = max(1.0, abs(p.deviceTransform().m11()))
         c = theme.shared_colors()
-        color = c["error"] if self.clip else c["warning"] if self.warned else c["text"]
+        color = c["error"] if self.clip or self.alarm == "error" else c["warning"] \
+            if self.warned or self.alarm == "warning" else c["text"]
         key = (self.name, self.hidden, self.number, self.width(), self.height(), color.rgba(),
                self.font().key(), scale)
         if getattr(self, "picture", (None,))[0] != key:
@@ -368,6 +375,33 @@ class NameTag(QWidget):
         p.rotate(-90)
         p.drawText(QRectF(0, -metrics.height() / 2.0, self.height() - 2, metrics.height()),
                    Qt.AlignRight | Qt.AlignVCenter, text)
+
+
+def _outputs(meters):
+    """An amplifier's output levels for its meters: (levels, heats, gain reductions). A
+    Powersoft amplifier's from each output's peak voltage (on the Config page's volts scale),
+    colored by its headroom, with its limiter and current clamp gain reduction; others' as
+    read (dB under clip), no heats or gain reductions."""
+    states = meters.get("output") or []
+    levels = meters.get("outputs") or []
+    if not any(isinstance(s.get("volts"), (int, float)) for s in states):
+        return levels, (), ()
+    return ([powersoftview.volts_db(s.get("volts")) for s in states], levels,
+            [(s.get("limiter"), s.get("clamp")) for s in states])
+
+
+def _alarms(health):
+    """{output: (badge, color key, note)}: each Powersoft output in protection (red, PROT)
+    or with its thermal limiter on (amber, TH), from its health (unica.parse_slows)."""
+    out = {}
+    for n, o in enumerate((health or {}).get("outputs") or [], 1):
+        if o.get("unrecoverable"):
+            out[n] = ("PROT", "error", "critical fault (power cycle to recover)")
+        elif o.get("protection"):
+            out[n] = ("PROT", "error", "in protection, off")
+        elif o.get("thermal"):
+            out[n] = ("TH", "warning", "thermal limiter on")
+    return out
 
 
 def _clips(meters, kind):
@@ -416,12 +450,28 @@ class MeterGroup(QWidget):
         for bar, width in zip(self.bars, widths):
             bar.set_bar_width(width)
 
-    def set_levels(self, levels, clips=()):
+    def set_levels(self, levels, clips=(), heats=(), grs=None):
         """Levels in dB; `clips`: the device's own clip flags (a Powersoft amplifier's), in
-        place of the meter's clip level."""
+        place of the meter's clip level; `heats`: dB under clip that set each meter's color
+        (a level on the volts scale); `grs`: each output's (limiter, current clamp) gain
+        reduction (None: no gain reduction bars)."""
         for n, bar in enumerate(self.bars):
             bar.set_level(levels[n] if n < len(levels) else None,
-                          clips[n] if n < len(clips) else None)
+                          clips[n] if n < len(clips) else None,
+                          heats[n] if n < len(heats) else None)
+            if grs is not None:
+                bar.meter.set_gr(grs[n] if n < len(grs) else (0.0, 0.0))
+
+    def set_alarms(self, alarms):
+        """{channel: (badge, color key, note)} (_alarms): the badge across its meter, its
+        number in the color, the note in its tooltip."""
+        for n, bar in enumerate(self.bars, 1):
+            alarm = alarms.get(n)
+            bar.meter.set_badge(alarm[:2] if alarm else None)
+            bar.label.set_alarm(alarm[1] if alarm else None)
+            name = bar.label.name
+            bar.setToolTip("%s %d%s%s" % (self.kind, n, " (%s)" % name if name else "",
+                                          ": " + alarm[2] if alarm else ""))
 
     def set_names(self, names):
         for n, bar in enumerate(self.bars):
@@ -712,7 +762,8 @@ class AmpTile(Tile):
                 self.set_tile_width(self.width())
         if meters:
             self.inputs.set_levels(meters.get("inputs") or [], _clips(meters, "inputs"))
-            self.outputs.set_levels(meters.get("outputs") or [], _clips(meters, "outputs"))
+            levels, heats, grs = _outputs(meters)
+            self.outputs.set_levels(levels, _clips(meters, "outputs"), heats, grs or None)
         # The names: edited in Config, else the amplifier's (its outputs' as just read).
         shown = channelnames.names(d)
         outs_named = {**shown["out"], **{
@@ -748,6 +799,7 @@ class AmpTile(Tile):
                     problems = list(problems) + [("warning", "In %d %s" % (src["index"],
                                                                            where))]
             self.inputs.set_warned(backup)  # (its number amber; the source in its tooltip)
+            self.outputs.set_alarms(_alarms(health))  # (thermal limiter, protection)
             temps = [t for t in (health.get("temps") or []) + [health.get("psu_temp")]
                      if isinstance(t, (int, float))]
             if "mains" in health:
@@ -785,7 +837,8 @@ class AmpTile(Tile):
             return False
         self.kept_meters = meters
         self.inputs.set_levels(meters["inputs"], _clips(meters, "inputs"))
-        self.outputs.set_levels(meters["outputs"], _clips(meters, "outputs"))
+        levels, heats, grs = _outputs(meters)
+        self.outputs.set_levels(levels, _clips(meters, "outputs"), heats, grs or None)
         return True
 
     def set_tile_width(self, width):

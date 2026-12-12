@@ -121,6 +121,19 @@ class MetersTest(unittest.TestCase):
                          (True, -6.0))
         self.assertEqual(meters["dsp_load"], 40)
 
+    def test_limiter_and_clamp(self):
+        """The limiters' gain reduction and the current clamp's, each in dB; the larger one
+        is "reduction"."""
+        meters = unica.parse_meters({"output_process": [
+            {"user_gain_reduction_total": 0.5, "soa_gain_reduction_current_clamp_limiter": 0.25},
+            {"user_gain_reduction_total": 1.0, "soa_gain_reduction_current_clamp_limiter": 1.0},
+            {}]})
+        first, second, third = meters["output"]
+        self.assertEqual((first["limiter"], first["clamp"], first["reduction"]),
+                         (-6.0, -12.0, -12.0))
+        self.assertEqual((second["limiter"], second["clamp"], second["limit"]), (0.0, 0.0, False))
+        self.assertEqual((third["limiter"], third["clamp"]), (0.0, 0.0))
+
     def test_line_level_sine(self):
         """The input meters' reference: SMPTE, a +4 dBu sine (1.228 V RMS, 1.736 V peak, as the
         amp reports it) at -20 dBFS; EBU (the default), a 0 dBu sine at -18 dBFS; a full-scale

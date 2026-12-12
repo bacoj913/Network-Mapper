@@ -321,6 +321,42 @@ class AmpTileTest(unittest.TestCase):
         self.assertFalse(tile._meters_only(reading))  # (a source changed: the whole tile)
 
 
+class AmpOutputsTest(unittest.TestCase):
+    """A Powersoft amplifier's outputs on its tile: the level from the peak voltage (the
+    Config page's volts scale), colored by headroom, gain reduction bars, and each output's
+    thermal limiter and protection on its meter and number."""
+
+    def test_levels_from_volts(self):
+        from dante_mapper import unica
+        from dante_mapper.gui import powersoftview
+        meters = unica.parse_meters({"output_process": [
+            {"meter_v_post_peak": 20.0, "meter_headroom": 2.0,
+             "user_gain_reduction_total": 0.5, "soa_gain_reduction_current_clamp_limiter": 1.0}]})
+        levels, heats, grs = monitoring._outputs(meters)
+        self.assertAlmostEqual(levels[0], powersoftview.volts_db(20.0))
+        self.assertAlmostEqual(heats[0], -6.02, places=2)
+        self.assertEqual(grs, [(-6.0, 0.0)])
+        self.assertEqual(monitoring._outputs({"outputs": [-12.0]}), ([-12.0], (), ()))
+
+    def test_alarms(self):
+        d = {"id": "a1", "name": "AMP-1", "kind": "amplifier", "ips": ["192.0.2.10"],
+             "unica": {"model": "X4L", "health": {}}}
+        tile = monitoring.AmpTile(d, None, "split")
+        outputs = [{}, {"thermal": True}, {"protection": True}, {"unrecoverable": True}]
+        health = {"temps": [60.0] * 4, "outputs": outputs}
+        tile.set_reading({"health": health, "meters": {"inputs": [-20.0] * 4,
+                                                       "outputs": [-20.0] * 4}})
+        bars = tile.outputs.bars
+        self.assertEqual([b.meter.badge for b in bars],
+                         [None, ("TH", "warning"), ("PROT", "error"), ("PROT", "error")])
+        self.assertEqual([b.label.alarm for b in bars], [None, "warning", "error", "error"])
+        self.assertIn("thermal limiter on", bars[1].toolTip())
+        bars[2].meter.set_gr((-6.0, -30.0))
+        self.assertEqual(bars[2].meter.gr, (-6.0, -30.0))
+        bars[2].meter.resize(20, 80)
+        self.assertFalse(bars[2].meter.grab().isNull())
+
+
 class NameLabelTest(unittest.TestCase):
     """Names under the meters: a subscribed input without its device, initials when too long;
     Hide Names leaves the numbers and gives their room to the meters."""
