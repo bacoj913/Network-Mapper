@@ -53,13 +53,17 @@ class LinuxPackageTest(unittest.TestCase):
                 f.write("")
             with mock.patch.object(linux_package, "BINARY", binary):
                 tree = linux_package.appdir(folder)
-            path = os.path.join(tree, "usr/share/metainfo/network-mapper.appdata.xml")
+            app_id = linux_package.APP_ID
+            path = os.path.join(tree, "usr/share/metainfo/%s.appdata.xml" % app_id)
             doc = xml.dom.minidom.parse(path)
+            # (the .desktop file at the top for appimagetool, and where AppStream looks)
+            for desktop in ("%s.desktop", "usr/share/applications/%s.desktop"):
+                self.assertTrue(os.path.exists(os.path.join(tree, desktop % app_id)))
 
         def text(tag):
             return doc.getElementsByTagName(tag)[0].firstChild.data
-        self.assertEqual(text("id"), "network-mapper")
-        self.assertEqual(text("launchable"), "network-mapper.desktop")
+        self.assertRegex(text("id"), r"^[a-z]+\.[a-z0-9]+\.[A-Za-z0-9]+\.[A-Za-z]+$")  # (rDNS)
+        self.assertEqual(text("launchable"), app_id + ".desktop")
         self.assertTrue(os.path.basename(path).startswith(text("id")))
         self.assertEqual(doc.getElementsByTagName("release")[0].getAttribute("version"),
                          __version__)

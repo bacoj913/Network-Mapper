@@ -56,11 +56,15 @@ MIME = """<?xml version="1.0" encoding="UTF-8"?>
 """
 
 
+# The app's id (reverse domain, as AppStream requires: appimagetool fails the build without
+# it): the .desktop and AppStream files are named after it.
+APP_ID = "io.github.bacoj913.NetworkMapper"
+
 # The AppStream description (appimagetool and software centers read it). Its id matches the
 # .desktop file's name.
 METAINFO = """<?xml version="1.0" encoding="UTF-8"?>
 <component type="desktop-application">
-  <id>network-mapper</id>
+  <id>{app_id}</id>
   <metadata_license>MIT</metadata_license>
   <project_license>MIT</project_license>
   <name>Network Mapper</name>
@@ -69,7 +73,7 @@ METAINFO = """<?xml version="1.0" encoding="UTF-8"?>
     <p>Devices, switches, VLANs, flows and clocks of an audio network, with the problems
     found, on one map.</p>
   </description>
-  <launchable type="desktop-id">network-mapper.desktop</launchable>
+  <launchable type="desktop-id">{app_id}.desktop</launchable>
   <url type="homepage">https://github.com/bacoj913/Network-Mapper</url>
   <developer id="io.github.bacoj913">
     <name>Network Mapper contributors</name>
@@ -131,12 +135,12 @@ def deb(out):
     _copy(BINARY, os.path.join(tree, "opt/network-mapper/NetworkMapper"), 0o755)
     os.makedirs(os.path.join(tree, "usr/bin"))
     os.symlink("/opt/network-mapper/NetworkMapper", os.path.join(tree, "usr/bin/network-mapper"))
-    _write(os.path.join(tree, "usr/share/applications/network-mapper.desktop"),
+    _write(os.path.join(tree, "usr/share/applications/%s.desktop" % APP_ID),
            DESKTOP.format(exec="/opt/network-mapper/NetworkMapper"))
     _icon(os.path.join(tree, "usr/share/icons/hicolor/256x256/apps/network-mapper.png"))
     _write(os.path.join(tree, "usr/share/mime/packages/network-mapper.xml"), MIME)
-    _write(os.path.join(tree, "usr/share/metainfo/network-mapper.metainfo.xml"),
-           METAINFO.format(version=__version__, date=_release_date()))
+    _write(os.path.join(tree, "usr/share/metainfo/%s.metainfo.xml" % APP_ID),
+           METAINFO.format(app_id=APP_ID, version=__version__, date=_release_date()))
     size = sum(os.path.getsize(os.path.join(d, f)) for d, _, files in os.walk(tree)
                for f in files if not os.path.islink(os.path.join(d, f))) // 1024
     _write(os.path.join(tree, "DEBIAN/control"), (
@@ -177,11 +181,13 @@ def appdir(out):
     _write(os.path.join(tree, "AppRun"),
            '#!/bin/sh\nHERE="$(dirname "$(readlink -f "$0")")"\n'
            'exec "$HERE/usr/bin/NetworkMapper" "$@"\n', 0o755)
-    _write(os.path.join(tree, "network-mapper.desktop"), DESKTOP.format(exec="NetworkMapper"))
+    # (at the top for appimagetool, and where AppStream's check looks for it)
+    for path in ("%s.desktop", "usr/share/applications/%s.desktop"):
+        _write(os.path.join(tree, path % APP_ID), DESKTOP.format(exec="NetworkMapper"))
     _icon(os.path.join(tree, "network-mapper.png"))
     _icon(os.path.join(tree, ".DirIcon"))
-    _write(os.path.join(tree, "usr/share/metainfo/network-mapper.appdata.xml"),
-           METAINFO.format(version=__version__, date=_release_date()))
+    _write(os.path.join(tree, "usr/share/metainfo/%s.appdata.xml" % APP_ID),
+           METAINFO.format(app_id=APP_ID, version=__version__, date=_release_date()))
     return tree
 
 
