@@ -870,11 +870,19 @@ def changes(name, old, new, check=None):
     check = check or problems
     before = [text for _, text in check(name, old)]  # (in order: the Log reads the same)
     now = check(name, new)
-    out = [(severity, text) for severity, text in now if text not in before]
-    still = {text for _, text in now}
+    # (a problem by its text without its temperature: a temperature that changes
+    # while the flag stays on is not a new problem)
+    was = {_problem_key(text) for text in before}
+    out = [(severity, text) for severity, text in now if _problem_key(text) not in was]
+    still = {_problem_key(text) for _, text in now}
     out += [("info", text.replace(name + ": ", name + ": cleared: ", 1)) for text in before
-            if text not in still]
+            if _problem_key(text) not in still]
     return out
+
+
+def _problem_key(text):
+    """A problem's text without the temperature in brackets at its end ("(72.5 °C)")."""
+    return re.sub(r" \(-?[\d.]+ ?°[CF]\)$", "", text)
 
 
 class _Connection(http.client.HTTPSConnection):

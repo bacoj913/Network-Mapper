@@ -69,6 +69,9 @@ class HealthTest(unittest.TestCase):
         self.assertEqual(unica.changes("AMP-1", health, cool), [
             ("info", "AMP-1: cleared: near its maximum temperature (72.5 °C)"),
             ("info", "AMP-1: cleared: Out 1 thermal limiter on")])
+        # The temperature changing while the flag stays on: nothing new for the Log.
+        warmer = dict(health, temps=[70.0, 74.0])
+        self.assertEqual(unica.changes("AMP-1", health, warmer), [])
         bad = dict(cool, fan=2, mains=6, hw_fault=True)
         self.assertEqual([s for s, _ in unica.problems("AMP-1", bad)],
                          ["error", "error", "error"])
