@@ -3152,10 +3152,6 @@ def device_sections(d, model=None, editor=None, changed=()):
                 ("Load alarm", "warn") if o.get("load_alarm") else \
                 ("; ".join(o["range"]).capitalize(), "warn") if o.get("range") else "OK"
             rows.append(["Out %d" % n, "", state])
-        inputs = health.get("inputs") or []
-        for n, i in enumerate(inputs[:count] if count else inputs, 1):
-            if not i.get("pilot_tone", True):  # (only an input out of range: a row each)
-                rows.append(["In %d" % n, "", ("Pilot tone out of range", "warn")])
         rows.append(["Fan", "", (unica_.fan_text(health["fan"]), "bad")
                      if health.get("fan") else "OK"])
         mains = unica_.mains_state(health.get("mains"))

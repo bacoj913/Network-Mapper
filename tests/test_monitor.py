@@ -611,6 +611,18 @@ class RefreshTest(unittest.TestCase):
         self.assertEqual(t.take_changed(), set())
 
 
+class StatusViewTest(unittest.TestCase):
+    def test_clock_ports(self):
+        """A clock report's ports (state names, not dicts) pass through; the traffic rates of
+        an interface report are left out."""
+        status = {"192.0.2.10": {
+            "clock": {"ports": ["leader", "disabled"], "role": "leader"},
+            "interfaces": {"ports": [{"interface": 0, "tx_bps": 5, "rx_errors": 0}]}}}
+        view = cli._status_view(status)["192.0.2.10"]
+        self.assertEqual(view["clock"]["ports"], ["leader", "disabled"])
+        self.assertEqual(view["interfaces"]["ports"], [{"interface": 0, "rx_errors": 0}])
+
+
 class PingerTest(unittest.TestCase):
     """Map Overlays → Ping Times: replies remembered per device, shown as time and loss."""
 

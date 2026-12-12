@@ -723,7 +723,7 @@ class State:
                 name = names.get(ip, ip)
                 channels = unica.model_outputs(info.get("model"))
                 notes = unica.changes(name, info.get("health"), health,
-                                      lambda n, h: unica.problems(n, h, channels))
+                                      lambda n, h: unica.problems(n, h, channels, logged=True))
                 if health != info.get("health"):
                     info["health"] = health
                     if notes:
@@ -1106,9 +1106,9 @@ def _status_view(status):
         """The values with each port's traffic rates left out."""
         if not isinstance(values, dict) or "ports" not in values:
             return values
-        return dict(values, ports=[{k: v for k, v in port.items()
-                                    if k not in ("tx_bps", "rx_bps")}
-                                   for port in values.get("ports") or []])
+        return dict(values, ports=[  # (the clock report's ports are state names)
+            {k: v for k, v in port.items() if k not in ("tx_bps", "rx_bps")}
+            if isinstance(port, dict) else port for port in values.get("ports") or []])
     return {ip: {kind: ports(values) for kind, values in kinds.items()}
             for ip, kinds in status.items()}
 

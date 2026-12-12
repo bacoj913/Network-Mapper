@@ -219,17 +219,13 @@ EXT_KNOWN = {"moderate_over_temperature", "high_over_temperature", "fan", "mains
 OUTPUT_KNOWN = {"protection", "protection_thermal_limiting", "protection_unrecoverable",
                 "generic_load_alarm", "pilot_tone_voltage", "load_monitor", "load_detect"}
 INPUT_KNOWN = {"pilot_tone_detect"}
-# An output's checks that are false when out of range (true: in range, disabled or not
-# available), each with its text: ext_state output_channels, then the slow output_process
-# (those only while the amplifier marks the reading valid).
+# An output's alarms that are false when out of range (true: in range, disabled or not
+# available), each with its text (ext_state output_channels). Not reported: the slow
+# output_process readings (pilot tone and impedance detected: false whenever no pilot tone is
+# used) and the inputs' pilot_tone_detect (false on every input of an amplifier in normal use).
 OUTPUT_RANGE = (("pilot_tone_voltage", "pilot tone voltage out of range"),
                 ("load_monitor", "load monitor out of range"),
                 ("load_detect", "load detect out of range"))
-PROCESS_RANGE = (("pilot_tone_detected", "pilot_tone_validity", "pilot tone not detected"),
-                 ("pilot_tone_detected_impedence", "pilot_tone_impedance_validity",
-                  "pilot tone impedance not detected"),
-                 ("detected_nominal_impedence", "nominal_impedance_validity",
-                  "nominal impedance out of threshold"))
 
 
 def _unread(ext):
@@ -246,12 +242,9 @@ def _unread(ext):
     return out
 
 
-def _out_of_range(o, process):
-    """[text]: an output's checks out of range (OUTPUT_RANGE, PROCESS_RANGE)."""
-    out = [text for key, text in OUTPUT_RANGE if o.get(key) is False]
-    out += [text for key, valid, text in PROCESS_RANGE
-            if process.get(valid) is True and process.get(key) is False]
-    return out
+def _out_of_range(o):
+    """[text]: an output's alarms out of range (OUTPUT_RANGE)."""
+    return [text for key, text in OUTPUT_RANGE if o.get(key) is False]
 
 
 def model_outputs(model):
@@ -310,10 +303,9 @@ def parse_slows(slows):
     "high", "fan", "mains", "psu" (its code: 1 the thermal limiter), "psu_limiter", "hw_fault",
     "unread": [(field, value)] (status fields the API does not list, not 0), "outputs":
     [{"protection", "thermal", "unrecoverable", "load_alarm", "range": [its checks out of
-    range]}], "inputs": [{"pilot_tone": False when out of range}]} (every output and input
-    sent: 8 whatever the model; problems counts the model's)."""
+    range]}], "inputs": [{"pilot_tone": its pilot_tone_detect, not a fault}]} (every output
+    and input sent: 8 whatever the model; problems counts the model's)."""
     ext = slows.get("ext_state") or {}
-    process = slows.get("output_process") or []
     temps = []
     for module in slows.get("ampli") or []:
         for key in ("temp_ch_a_peak", "temp_ch_b_peak"):
@@ -332,8 +324,7 @@ def parse_slows(slows):
                          "thermal": bool(o.get("protection_thermal_limiting")),
                          "unrecoverable": bool(o.get("protection_unrecoverable")),
                          "load_alarm": bool(o.get("generic_load_alarm")),
-                         "range": _out_of_range(o, process[n] if n < len(process) and
-                                                isinstance(process[n], dict) else {})}
+                         "range": _out_of_range(o)}
                         for n, o in enumerate(ext.get("output_channels") or [])
                         if isinstance(o, dict)],
             "inputs": [{"pilot_tone": o.get("pilot_tone_detect") is not False}
@@ -1204,9 +1195,11 @@ def source_problems(name, sources):
         for s in sources or [] if s.get("backup") and s.get("rank")]
 
 
-def problems(name, health, channels=None):
+def problems(name, health, channels=None, logged=False):
     """[(severity, text)] about an amplifier's health; `channels`: its outputs and inputs
-    (the amplifier sends 8 of each whatever the model; None: health's "channels", else all)."""
+    (the amplifier sends 8 of each whatever the model; None: health's "channels", else all).
+    `logged`: with the outputs' range alarms (load detect, load monitor, pilot tone voltage),
+    which do not stop the amplifier: written to the Log only, not shown as active issues."""
     out = []
     if not health:
         return out
@@ -1238,11 +1231,8 @@ def problems(name, health, channels=None):
             out.append(("warning", "%s: Out %d thermal limiter on" % (name, n)))
         if o.get("load_alarm"):
             out.append(("warning", "%s: Out %d load alarm" % (name, n)))
-        for text in o.get("range") or []:
+        for text in (o.get("range") or []) if logged else []:
             out.append(("warning", "%s: Out %d %s" % (name, n, text)))
-    for n, i in enumerate((health.get("inputs") or [])[:channels], 1):
-        if not i.get("pilot_tone", True):
-            out.append(("warning", "%s: In %d pilot tone out of range" % (name, n)))
     for field, value in health.get("unread") or []:  # (fields not in the API's list)
         out.append(("warning", "%s: status %s = %s" % (name, field, value)))
     return out

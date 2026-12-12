@@ -147,8 +147,9 @@ class HealthTest(unittest.TestCase):
         self.assertIsNone(unica.mains_state(0))
 
     def test_range_checks(self):
-        """The API's in-range checks (false: out of range) are reported; the normal values,
-        standby and an invalid reading are not; outputs beyond the model's are not."""
+        """The outputs' alarms (false: out of range) are logged, not active issues; the normal
+        values, standby, the output_process readings and the inputs' pilot tone are not;
+        outputs beyond the model's are not."""
         good = {"pilot_tone_voltage": True, "load_monitor": True, "load_detect": True}
         bad = {"pilot_tone_voltage": False, "load_monitor": False, "load_detect": False}
         slows = {"ext_state": {"standby": 1, "output_channels": [good, bad] + [bad] * 6,
@@ -164,22 +165,19 @@ class HealthTest(unittest.TestCase):
                       "detected_nominal_impedence": False}]}
         health = unica.parse_slows(slows)
         self.assertEqual(health["unread"], [])  # (standby: listed, not a fault)
-        texts = [t for _, t in unica.problems("AMP-1", health, 4)]
+        self.assertEqual(unica.problems("AMP-1", health, 4), [])  # (not active issues)
+        texts = [t for _, t in unica.problems("AMP-1", health, 4, logged=True)]
         self.assertEqual(texts, [
-            "AMP-1: Out 1 pilot tone not detected",
             "AMP-1: Out 2 pilot tone voltage out of range",
             "AMP-1: Out 2 load monitor out of range",
             "AMP-1: Out 2 load detect out of range",
-            "AMP-1: Out 2 pilot tone impedance not detected",
-            "AMP-1: Out 2 nominal impedance out of threshold",
             "AMP-1: Out 3 pilot tone voltage out of range",
             "AMP-1: Out 3 load monitor out of range",
             "AMP-1: Out 3 load detect out of range",
             "AMP-1: Out 4 pilot tone voltage out of range",
             "AMP-1: Out 4 load monitor out of range",
-            "AMP-1: Out 4 load detect out of range",
-            "AMP-1: In 2 pilot tone out of range"])
-        self.assertEqual(len(unica.problems("AMP-1", health)), 1 + 5 + 6 * 3 + 1)
+            "AMP-1: Out 4 load detect out of range"])
+        self.assertEqual(len(unica.problems("AMP-1", health, logged=True)), 7 * 3)
 
     def test_map_issues(self):
         model = topology.build(demo.raw_for("comms"))
