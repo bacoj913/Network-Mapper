@@ -251,6 +251,14 @@ def _db(ratio):
     return 20 * math.log10(ratio) if isinstance(ratio, (int, float)) and ratio > 0 else None
 
 
+def active_limiter(limiters):
+    """The name of the limiter reducing the most gain (not the totals), None for none."""
+    db, key = min(((db, key) for key, db in (limiters or {}).items()
+                   if key not in ("total", "soa_total") and db is not None),
+                  default=(0.0, None))
+    return LIMITER_NAMES[key] if db < -0.1 else None
+
+
 def hold_peaks(held, meters):
     """Two meter readings (parse_meters) as one: each level, voltage and current at its
     highest, each clip or limit flag on if either had it, each gain reduction at its most;
@@ -278,8 +286,13 @@ def hold_peaks(held, meters):
             continue
         old = old[0]
         state = dict(new)
-        for key in ("volts", "amps"):
+        for key in ("volts", "amps", "volts_rms", "amps_rms"):
             state[key] = most([old.get(key)], [new.get(key)])[0]
+        limiters = dict(new.get("limiters") or {})
+        for key, db in (old.get("limiters") or {}).items():
+            limiters[key] = most([db], [limiters.get(key)], min)[0]
+        state["limiters"] = limiters
+        state["active"] = active_limiter(limiters)
         for key in ("reduction", "limiter", "clamp"):
             state[key] = most([old.get(key)], [new.get(key)], min)[0]
         for key in ("clip", "limit", "signal"):
@@ -287,6 +300,21 @@ def hold_peaks(held, meters):
         states.append(state)
     out["output"] = states
     return out
+
+
+# An output's limiters (UNICA API, output_process): (key, its field, its name). Each one's gain
+# reduction is a linear gain (1.0: none); a model sends only some of them.
+LIMITERS = (("clip", "user_gain_reduction_clip_limiter", "Clip"),
+            ("voltage_peak", "user_gain_reduction_voltage_peak_limiter", "Voltage Peak"),
+            ("voltage_rms", "user_gain_reduction_voltage_rms_limiter", "Voltage RMS"),
+            ("current_rms", "user_gain_reduction_current_rms_limiter", "Current RMS"),
+            ("current_clamp", "user_gain_reduction_current_clamp_limiter", "Current Clamp"),
+            ("power", "user_gain_reduction_power_limiter", "Power"),
+            ("thermal", "user_gain_reduction_thermal_limiter", "Thermal"),
+            ("soa_clamp", "soa_gain_reduction_current_clamp_limiter", "SOA Clamp"),
+            ("soa_total", "soa_gain_reduction_total", "SOA Total"),
+            ("total", "user_gain_reduction_total", "Total"))
+LIMITER_NAMES = {key: name for key, _, name in LIMITERS}
 
 
 def _reduction(gain):
@@ -299,11 +327,12 @@ def parse_meters(meters):
     """A fast meter's levels (UNICA API, readings "meters"): {"inputs": [dB under full scale,
     the selected source of each input], "outputs": [dB under clip, from its headroom],
     "input_clip": [bool], "output": [{"clip", "limit", "reduction" (dB: the larger),
-    "limiter" (dB: the limiters' gain reduction), "clamp" (dB: the current clamp's), "signal"}],
-    "volts", "amps"}], "input_volts": [peak V], "selected": [the source in use of each input,
-    0-3: its slot (Src-n) in the input's source list (None: not read)], "present": [a source
-    of the input has signal (None: not read)], "slot_volts": [[peak V of each slot, 0-3]],
-    "dsp_load": %}."""
+    "limiter" (dB: the limiters' gain reduction), "clamp" (dB: the current clamp's), "signal",
+    "volts", "amps" (peak), "volts_rms", "amps_rms", "limiters": {LIMITERS key: dB},
+    "active": the name of the limiter reducing the most}], "input_volts": [peak V],
+    "selected": [the source in use of each input, 0-3: its slot (Src-n) in the input's source
+    list (None: not read)], "present": [a source of the input has signal (None: not read)],
+    "slot_volts": [[peak V of each slot, 0-3]], "dsp_load": %}."""
     inputs, clips, volts, selected, present, slots = [], [], [], [], [], []
     rms = []
     for ch in meters.get("source_selection") or []:
@@ -335,10 +364,16 @@ def parse_meters(meters):
         outputs.append(None if room is None else -room)
         total = ch.get("user_gain_reduction_total")
         clamp = ch.get("soa_gain_reduction_current_clamp_limiter")
-        reduction = _db(min(x for x in (total, clamp, 1.0) if isinstance(x, (int, float))))
+        limiters = {key: _reduction(ch[field]) for key, field, _ in LIMITERS
+                    if isinstance(ch.get(field), (int, float))}
+        reduction = min(list(limiters.values()) + [0.0])  # (dB: the largest of them)
         v, a = ch.get("meter_v_post_peak"), ch.get("meter_i_post_peak")
+        vr, ar = ch.get("meter_v_post_rms"), ch.get("meter_i_post_rms")
         states.append({"volts": float(v) if isinstance(v, (int, float)) else None,
                        "amps": float(a) if isinstance(a, (int, float)) else None,
+                       "volts_rms": float(vr) if isinstance(vr, (int, float)) else None,
+                       "amps_rms": float(ar) if isinstance(ar, (int, float)) else None,
+                       "limiters": limiters, "active": active_limiter(limiters),
                        "clip": bool(ch.get("signal_clipping")),
                        "limit": reduction is not None and reduction < -0.1,
                        "reduction": round(reduction or 0.0, 1),

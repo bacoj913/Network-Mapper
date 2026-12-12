@@ -222,6 +222,27 @@ class MetersTest(unittest.TestCase):
         self.assertEqual((second["limiter"], second["clamp"], second["limit"]), (0.0, 0.0, False))
         self.assertEqual((third["limiter"], third["clamp"]), (0.0, 0.0))
 
+    def test_each_limiter(self):
+        """Each limiter the amp sends, in dB; the one reducing the most is named; the RMS
+        voltage and current read; held updates keep each limiter at its most."""
+        meters = unica.parse_meters({"output_process": [
+            {"user_gain_reduction_thermal_limiter": 0.5, "user_gain_reduction_clip_limiter": 1.0,
+             "user_gain_reduction_total": 0.5, "soa_gain_reduction_total": 0.25,
+             "meter_v_post_rms": 2.0, "meter_i_post_rms": 0.5},
+            {"user_gain_reduction_power_limiter": 1.0}]})
+        first, second = meters["output"]
+        self.assertEqual(first["limiters"], {"clip": 0.0, "thermal": -6.0, "total": -6.0,
+                                             "soa_total": -12.0})
+        self.assertEqual(first["active"], "Thermal")
+        self.assertEqual(first["reduction"], -12.0)
+        self.assertEqual((first["volts_rms"], first["amps_rms"]), (2.0, 0.5))
+        self.assertEqual((second["limiters"], second["active"]), ({"power": 0.0}, None))
+        later = unica.parse_meters({"output_process": [
+            {"user_gain_reduction_thermal_limiter": 1.0,
+             "user_gain_reduction_power_limiter": 0.5}]})
+        held = unica.hold_peaks(meters, later)["output"][0]
+        self.assertEqual((held["limiters"]["thermal"], held["limiters"]["power"]), (-6.0, -6.0))
+
     def test_line_level_sine(self):
         """The input meters' reference: SMPTE, a +4 dBu sine (1.228 V RMS, 1.736 V peak, as the
         amp reports it) at -20 dBFS; EBU (the default), a 0 dBu sine at -18 dBFS; a full-scale
@@ -516,6 +537,29 @@ class VoltsScaleTest(unittest.TestCase):
         self.assertAlmostEqual(meter.level, P.volts_db(90.0))
         page.deleteLater()
         P.PowersoftPage.unit_volts = False
+
+    def test_gain_reduction_panel(self):
+        """A row for each limiter the amp sends, a column for each output; the strip names the
+        limiter reducing; the meter's tooltip has it and the RMS readings."""
+        from dante_mapper.gui import powersoftview as P
+        outputs = [{"index": n, "name": "", "gain": 0.0, "mute": False, "invert": False,
+                    "delay": 0} for n in (1, 2)]
+        page = P.PowersoftPage({"outputs": outputs, "meters": {}}, editable=False)
+        self.assertTrue(page.reduction.isHidden())
+        self.assertFalse(page.reduction_note.isHidden())
+        page.refresh({"outputs": outputs, "meters": unica.parse_meters({"output_process": [
+            {"user_gain_reduction_thermal_limiter": 0.5, "user_gain_reduction_power_limiter": 1,
+             "meter_v_post_rms": 2.0, "meter_i_post_rms": 0.5},
+            {"user_gain_reduction_thermal_limiter": 1.0}]})})
+        grid = page.reduction
+        self.assertEqual(grid.rows, [("power", "Power"), ("thermal", "Thermal")])
+        self.assertEqual(grid.columns, ["Out 1", "Out 2"])
+        self.assertEqual((grid.cells[("thermal", 0)], grid.cells[("power", 1)]), (-6.0, None))
+        self.assertFalse(grid.isHidden())
+        self.assertIn("Thermal limiter reducing", page.meters["outputs"][0].toolTip())
+        self.assertIn("RMS 2.0 V", page.meters["outputs"][0].toolTip())
+        self.assertIn("Thermal Limit", page.marks[1].toolTip())
+        page.deleteLater()
 
     def test_meter_updates_shown(self):
         from dante_mapper.gui import powersoftview as P

@@ -204,6 +204,95 @@ class MatrixGrid(QWidget):
                 p.drawLine(left, int(y), self.LABEL_W + cols * w, int(y))
 
 
+def output_tip(state):
+    """An output meter's tooltip: its limiters, the one reducing, its RMS voltage and current."""
+    lines = ["Limiter %.1f dB · Current Clamp %.1f dB" % (state.get("limiter") or 0.0,
+                                                          state.get("clamp") or 0.0)]
+    if state.get("active"):
+        lines.append("%s limiter reducing" % state["active"])
+    if state.get("volts_rms") is not None:
+        lines.append("RMS %s V · %.2f A" % (volts_text(state["volts_rms"]),
+                                            state.get("amps_rms") or 0.0))
+    return "\n".join(lines)
+
+
+class ReductionGrid(QWidget):
+    """Each output's gain reduction by limiter: a row for each limiter the amplifier sends
+    (unica.LIMITERS), a column for each output; the dB in each cell, amber while it reduces."""
+
+    CELL_W, CELL_H, LABEL_W, HEAD_H = 52, 20, 96, 20
+
+    def __init__(self):
+        super().__init__()
+        self.setProperty("screen", True)  # (Console, Plasma: the glass over its grid)
+        self.rows, self.columns, self.cells = [], [], {}
+
+    def set_states(self, states):
+        """`states`: parse_meters "output"."""
+        sent = set()
+        for state in states:
+            sent.update((state.get("limiters") or {}).keys())
+        rows = [(key, name) for key, _, name in unica.LIMITERS if key in sent]
+        columns = ["Out %d" % (n + 1) for n in range(len(states))]
+        cells = {(key, n): (s.get("limiters") or {}).get(key)
+                 for n, s in enumerate(states) for key, _ in rows}
+        if (rows, columns, cells) != (self.rows, self.columns, self.cells):
+            if (rows, columns) != (self.rows, self.columns):
+                self.rows, self.columns = rows, columns
+                self.updateGeometry()
+            self.cells = cells
+            self.update()
+
+    def sizeHint(self):
+        return QSize(self.LABEL_W + len(self.columns) * self.CELL_W + 1,
+                     self.HEAD_H + len(self.rows) * self.CELL_H + 1)
+
+    minimumSizeHint = sizeHint
+
+    def screen_rect(self):
+        """Its screen: the grid under its header (console.Glass)."""
+        return QRectF(0, self.HEAD_H, self.LABEL_W + len(self.columns) * self.CELL_W + 1,
+                      len(self.rows) * self.CELL_H + 1)
+
+    def paintEvent(self, _):
+        if not self.rows:
+            return
+        c = theme.colors(theme.is_dark())
+        with QPainter(self) as p:
+            font = QFont(self.font())
+            font.setPixelSize(11)
+            p.setFont(font)
+            w, h = self.CELL_W, self.CELL_H
+            width = self.LABEL_W + len(self.columns) * w
+            screen = console.on()
+            if screen:
+                console.screen_rows(p, QRectF(0, self.HEAD_H, width, len(self.rows) * h), h)
+            p.setPen(c["text"])
+            for k, name in enumerate(self.columns):
+                p.drawText(QRectF(self.LABEL_W + k * w, 0, w, self.HEAD_H), Qt.AlignCenter,
+                           name)
+            for r, (key, name) in enumerate(self.rows):
+                y = self.HEAD_H + r * h
+                if r % 2 and not screen:  # (alternating rows)
+                    p.fillRect(QRectF(0, y, width, h), c["base"])
+                p.setPen(c["text"])
+                p.drawText(QRectF(4, y, self.LABEL_W - 8, h), Qt.AlignLeft | Qt.AlignVCenter,
+                           name)
+                for k in range(len(self.columns)):
+                    cell = QRectF(self.LABEL_W + k * w, y, w, h)
+                    db = self.cells.get((key, k))
+                    if db is None:
+                        p.setPen(c["faint"])
+                        p.drawText(cell, Qt.AlignCenter, "·")
+                    elif db < -0.1:  # (reducing: amber)
+                        p.fillRect(cell.adjusted(2, 2, -2, -2), c["warning"])
+                        p.setPen(c["accent_text"])
+                        p.drawText(cell, Qt.AlignCenter, "%.1f" % db)
+                    else:
+                        p.setPen(c["muted"])
+                        p.drawText(cell, Qt.AlignCenter, "0.0")
+
+
 class SourceGrid(QWidget):
     """Each input's sources by priority: a row for each input, a column for each priority
     (P1 first); the source in use filled, blue on its first priority, amber on a backup.
@@ -425,6 +514,20 @@ class PowersoftPage(LAcousticsPage):
         lay.addWidget(self.matrix_note)
         lay.addStretch(1)
         row.insertWidget(row.count() - 1, group)  # (before the row's stretch)
+        group = Panel()
+        lay = QVBoxLayout(group)
+        lay.setContentsMargins(12, 8, 12, 12)
+        lay.setSpacing(6)
+        lay.addWidget(_heading("Gain Reduction"))
+        self.reduction = ReductionGrid()
+        self.reduction.setToolTip("Each limiter's gain reduction in dB, as the amplifier "
+                                  "reports it")
+        lay.addWidget(self.reduction)
+        self.reduction_note = QLabel("Not read")
+        self.reduction_note.setObjectName("emptyDetail")
+        lay.addWidget(self.reduction_note)
+        lay.addStretch(1)
+        row.insertWidget(row.count() - 1, group)
 
     def set_recording(self, on, note=""):
         """Record Meters: "Recording…" while it records; then `note` under the key."""
@@ -446,6 +549,7 @@ class PowersoftPage(LAcousticsPage):
             state = states[o["index"] - 1] if o["index"] - 1 < len(states) else {}
             o["clip"] = state.get("clip")
             o["limit"] = state.get("limit")
+            o["limit_name"] = state.get("active")
             health = reading.get("health") or {}
             out = (health.get("outputs") or [])[o["index"] - 1:o["index"]]
             if out and (out[0].get("protection") or out[0].get("unrecoverable")):
@@ -482,6 +586,9 @@ class PowersoftPage(LAcousticsPage):
         self.sources.set_inputs(inputs, used, count)
         self.sources.setVisible(bool(inputs))
         self.sources_note.setVisible(not inputs)
+        self.reduction.set_states(states)
+        self.reduction.setVisible(bool(self.reduction.rows))
+        self.reduction_note.setVisible(not self.reduction.rows)
         self._scales(states)
 
     def _scales(self, states):
@@ -508,9 +615,7 @@ class PowersoftPage(LAcousticsPage):
             meter.set_level(volts_db(v), heat=levels[n] if n < len(levels) else None,
                             clip=state.get("clip"))
             meter.set_gr((state.get("limiter"), state.get("clamp")))  # (gain reduction bars)
-            meter.setToolTip("Limiter %.1f dB · Current Clamp %.1f dB" % (
-                state.get("limiter") or 0.0, state.get("clamp") or 0.0)
-                if not meter.latched else meter.toolTip())
+            meter.setToolTip(output_tip(state) if not meter.latched else meter.toolTip())
             if self.volts:
                 readout.setText("%s V · %.1f A" % (volts_text(v or 0.0), a or 0.0)
                                 if v is not None else "—")

@@ -611,7 +611,7 @@ class LAcousticsPage(QWidget):
                 words.append("Clip")
                 key = "error"
             elif o.get("limit"):
-                words.append("Limit")
+                words.append("%s Limit" % o["limit_name"] if o.get("limit_name") else "Limit")
                 key = key or "warning"
             mark = self.marks.get(n)
             if mark is not None:  # (shortened to the strip; the whole text in its tooltip)
