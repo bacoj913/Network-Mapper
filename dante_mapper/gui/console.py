@@ -462,6 +462,9 @@ def _glass(width, height, dark, ratio=1.0):
     if plasma():
         _GLASS[key] = _plasma_glass(width, height, ratio)
         return _GLASS[key]
+    if tube():
+        _GLASS[key] = _tube_glass(width, height, dark, ratio)
+        return _GLASS[key]
     if len(_GLASS) > 32:
         _GLASS.clear()
     image = QImage(max(1, int(width * ratio)), max(1, int(height * ratio)),
@@ -472,10 +475,7 @@ def _glass(width, height, dark, ratio=1.0):
     p = QPainter(image)
     # Scan lines: a faint dark line every 3 screen pixels (fine on a Retina screen, as a
     # CRT's are, whatever the zoom).
-    # (CRT: as dark per screen pixel as 1 px lines, the thinner lines on a Retina screen
-    # drawn stronger)
-    line = _alpha("#000000", min(.35, (.10 if dark else .05) * max(1.0, ratio) * 1.3)
-                  if tube() else .10 if dark else .05)
+    line = _alpha("#000000", .10 if dark else .05)
     for y in range(0, int(height * ratio), 3):
         p.fillRect(QRectF(0, y / ratio, width, 1 / ratio), line)
     p.setRenderHint(QPainter.Antialiasing)
@@ -495,35 +495,14 @@ def _glass(width, height, dark, ratio=1.0):
     # A reflection across the top, curved with the glass.
     # (a gradient that fades out on every side: an edge to the shine showed as a hard curve
     # across the screen and its top corners)
-    if not tube():
-        p.save()
-        p.translate(width / 2, -height * .1)
-        p.scale(width * .7, height * .5)
-        glow = QRadialGradient(QPointF(0, 0), 1)
-        glow.setColorAt(0, _alpha("#ffffff", .10 if dark else .16))
-        glow.setColorAt(1, _alpha("#ffffff", 0))
-        p.fillRect(QRectF(-1, -1, 2, 2), glow)
-        p.restore()
-    else:
-        # A reflection across the top, curved with the glass: the bulge of the tube. Its curved
-        # rim a faint feathered line (the 3D cue), the glass inside it lit only at the very top,
-        # so the content under it is not washed out.
-        shine = QRectF(-width * .15, -height * .55, width * 1.3, height * .95)
-        path = QPainterPath()
-        path.addEllipse(shine)
-        glow = QLinearGradient(rect.topLeft(), QPointF(0, height * .22))
-        glow.setColorAt(0, _alpha("#ffffff", .06 if dark else .09))
-        glow.setColorAt(1, _alpha("#ffffff", 0))
-        p.fillPath(path, glow)
-        rim = .045 if dark else .07
-        feather = max(1.0, min(width, height) * .008)
-        p.save()
-        p.setClipRect(QRectF(0, height * .05, width, height))  # (the rim's lower curve only)
-        for k, part in ((3, .2), (2, .4), (1, .7), (0, 1.0)):
-            p.setPen(QPen(_alpha("#ffffff", rim * part), feather * (1 + 2 * k)))
-            p.setBrush(Qt.NoBrush)
-            p.drawEllipse(shine)
-        p.restore()
+    p.save()
+    p.translate(width / 2, -height * .1)
+    p.scale(width * .7, height * .5)
+    glow = QRadialGradient(QPointF(0, 0), 1)
+    glow.setColorAt(0, _alpha("#ffffff", .10 if dark else .16))
+    glow.setColorAt(1, _alpha("#ffffff", 0))
+    p.fillRect(QRectF(-1, -1, 2, 2), glow)
+    p.restore()
     # The corners rounded: the bezel's color outside the curve, its edge soft (the glass
     # curving into the bezel), not a hard cut.
     radius = min(CORNER_R, min(width, height) / 8)
@@ -537,6 +516,79 @@ def _glass(width, height, dark, ratio=1.0):
         p.fillPath(corners.subtracted(inside), bezel)
     p.end()
     _GLASS[key] = image
+    return image
+
+
+def _tube_shape(rect, bow, radius):
+    """A CRT's visible face: a rectangle whose sides bow outward (the tube's curve seen
+    through the bezel), its corners rounded and pulled in."""
+    x0, y0, x1, y1 = rect.left(), rect.top(), rect.right(), rect.bottom()
+    r = radius
+    path = QPainterPath(QPointF(x0 + r, y0 + bow))
+    path.quadTo(QPointF((x0 + x1) / 2, y0 - bow), QPointF(x1 - r, y0 + bow))  # (top)
+    path.quadTo(QPointF(x1 - bow * .2, y0 + bow * .2), QPointF(x1 - bow, y0 + r))
+    path.quadTo(QPointF(x1 + bow, (y0 + y1) / 2), QPointF(x1 - bow, y1 - r))  # (right)
+    path.quadTo(QPointF(x1 - bow * .2, y1 - bow * .2), QPointF(x1 - r, y1 - bow))
+    path.quadTo(QPointF((x0 + x1) / 2, y1 + bow), QPointF(x0 + r, y1 - bow))  # (bottom)
+    path.quadTo(QPointF(x0 + bow * .2, y1 - bow * .2), QPointF(x0 + bow, y1 - r))
+    path.quadTo(QPointF(x0 - bow, (y0 + y1) / 2), QPointF(x0 + bow, y0 + r))  # (left)
+    path.quadTo(QPointF(x0 + bow * .2, y0 + bow * .2), QPointF(x0 + r, y0 + bow))
+    path.closeSubpath()
+    return path
+
+
+def _tube_glass(width, height, dark, ratio=1.0):
+    """The CRT style's glass (Console with an overlay): a picture tube seen through its
+    bezel. Its face bowed with rounded corners pulled in, an inner shadow where the glass
+    meets the bezel, the phosphor mask (fine RGB stripes) and scan lines, the light falling
+    off toward the corners, a small soft highlight on the glass. Nothing light across the
+    middle: the content under it is not washed out."""
+    image = QImage(max(1, int(width * ratio)), max(1, int(height * ratio)),
+                   QImage.Format_ARGB32_Premultiplied)
+    image.setDevicePixelRatio(ratio)
+    image.fill(Qt.transparent)
+    rect = QRectF(0, 0, width, height)
+    short = min(width, height)
+    p = QPainter(image)
+    # The phosphor mask: red, green and blue stripes, one screen pixel each.
+    for x in range(0, int(width * ratio)):
+        p.fillRect(QRectF(x / ratio, 0, 1 / ratio, height),
+                   _alpha(("#ff2020", "#20ff40", "#3040ff")[x % 3], .035 if dark else .02))
+    # Scan lines: the gap between lines dark, every 3 screen pixels (2 lit, 1 dark).
+    line = _alpha("#000000", .22 if dark else .10)
+    for y in range(2, int(height * ratio), 3):
+        p.fillRect(QRectF(0, y / ratio, width, 1 / ratio), line)
+    p.setRenderHint(QPainter.Antialiasing)
+    # The light falling off toward the edges and, most, the corners.
+    fall = QRadialGradient(rect.center(), math.hypot(width, height) / 2)
+    fall.setColorAt(0, _alpha("#000000", 0))
+    fall.setColorAt(.55, _alpha("#000000", 0))
+    fall.setColorAt(.85, _alpha("#000000", .25 if dark else .12))
+    fall.setColorAt(1, _alpha("#000000", .6 if dark else .3))
+    p.fillRect(rect, fall)
+    # A small soft highlight up and to the left, as a room light on curved glass.
+    p.save()
+    p.translate(width * .26, height * .16)
+    p.scale(width * .22, height * .12)
+    spot = QRadialGradient(QPointF(0, 0), 1)
+    spot.setColorAt(0, _alpha("#ffffff", .07 if dark else .10))
+    spot.setColorAt(1, _alpha("#ffffff", 0))
+    p.fillRect(QRectF(-1, -1, 2, 2), spot)
+    p.restore()
+    # The face: bowed sides, rounded corners; the bezel outside it, an inner shadow inside.
+    bow = max(1.0, min(10.0, short * .02))
+    radius = max(3.0, min(22.0, short * .07))
+    face = _tube_shape(rect.adjusted(bow, bow, -bow, -bow), bow, radius)
+    outside = QPainterPath()
+    outside.addRect(rect)
+    p.fillPath(outside.subtracted(face), QColor(LO[dark]))
+    p.setClipPath(face)
+    shadow = max(2.0, min(10.0, short * .03))
+    for k in range(6, 0, -1):  # (the glass sunk into the bezel: dark at its edge)
+        p.setPen(QPen(_alpha("#000000", (.10 if dark else .06)), shadow * k / 3))
+        p.setBrush(Qt.NoBrush)
+        p.drawPath(face)
+    p.end()
     return image
 
 
