@@ -1067,8 +1067,49 @@ def dump_sources(ip, user="powersoft", password="powersoft", channels=8, timeout
     return out
 
 
+def dump_meters(ip, out, seconds=10.0, user="powersoft", password="powersoft",
+                connect=None):
+    """Write every meter update the amplifier sends for `seconds` to the file `out`, one
+    JSON line each: {"t" (s from the start), "meters": the update's meters as sent}. For
+    checking what its level fields hold between updates. Returns the updates written."""
+    ws = _status_socket(ip, user, password, 5.0, connect)
+    start = time.monotonic()
+    count = 0
+    try:
+        with open(out, "w") as f:
+            while time.monotonic() - start < seconds:
+                ws.settimeout(3.0)
+                message = ws.receive()
+                if message.startswith("0"):
+                    ws.send("40")
+                elif message == "2":
+                    ws.send("3")
+                elif message.startswith("42"):
+                    try:
+                        kind, body = json.loads(message[2:])
+                    except ValueError:
+                        continue
+                    readings = ((body or {}).get("payload") or {}).get("readings") or {}
+                    if kind == "status-update" and isinstance(readings.get("meters"), dict):
+                        f.write(json.dumps({"t": round(time.monotonic() - start, 3),
+                                            "meters": readings["meters"]}) + "\n")
+                        count += 1
+    finally:
+        ws.close()
+    return count
+
+
 if __name__ == "__main__":
     import sys
-    if len(sys.argv) < 3 or sys.argv[1] != "sources":
-        sys.exit("usage: python -m dante_mapper.unica sources IP [USER PASSWORD]")
-    print(json.dumps(dump_sources(sys.argv[2], *sys.argv[3:5]), indent=1, sort_keys=True))
+    if len(sys.argv) >= 4 and sys.argv[1] == "meters":
+        import getpass
+        user = sys.argv[4] if len(sys.argv) > 4 else "powersoft"
+        password = getpass.getpass("Password for %s (Enter: the default): " % user) or \
+            "powersoft"
+        n = dump_meters(sys.argv[2], sys.argv[3], 10.0, user, password)
+        print("%d updates written to %s" % (n, sys.argv[3]))
+    elif len(sys.argv) >= 3 and sys.argv[1] == "sources":
+        print(json.dumps(dump_sources(sys.argv[2], *sys.argv[3:5]), indent=1, sort_keys=True))
+    else:
+        sys.exit("usage: python -m dante_mapper.unica sources IP [USER PASSWORD]\n"
+                 "       python -m dante_mapper.unica meters IP FILE [USER]")

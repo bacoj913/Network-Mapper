@@ -44,6 +44,29 @@ class FakeSocket:
         pass
 
 
+class DumpMetersTest(unittest.TestCase):
+    def test_dump(self):
+        """Each meter update written as a JSON line; the slow meter left out."""
+        import tempfile
+
+        class Feed(FakeSocket):
+            def receive(self):
+                if not self.queue:
+                    self.queue.append('42["status-update",{"payload":{"readings":'
+                                      '{"meters":{"output_process":[{"meter_v_post_peak":'
+                                      '1.5}]}}}}]')
+                return self.queue.pop(0)
+        with tempfile.TemporaryDirectory() as folder:
+            out = os.path.join(folder, "m.jsonl")
+            count = unica.dump_meters("192.0.2.31", out, 0.05, connect=lambda *a: Feed())
+            with open(out) as f:
+                lines = [json.loads(line) for line in f]
+        self.assertEqual(count, len(lines))
+        self.assertGreater(count, 1)
+        self.assertEqual(lines[0]["meters"], {})
+        self.assertEqual(lines[1]["meters"]["output_process"][0]["meter_v_post_peak"], 1.5)
+
+
 class HealthTest(unittest.TestCase):
     def test_read(self):
         made = []
