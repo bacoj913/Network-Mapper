@@ -835,7 +835,6 @@ class SwitchesPage(QWidget):
             if key not in self.section_controls:
                 control = Segmented(list(zip(names, tips)))
                 control.set_overflow()
-                control.set_ring()
                 control.changed.connect(self._other_section)
                 self.top.insertWidget(self.top.indexOf(self.sections_end), control)
                 self.section_controls[key] = control
