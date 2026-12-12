@@ -13,7 +13,7 @@ import math
 import random
 import time
 
-from PySide6.QtCore import QEvent, QMargins, QObject, QPointF, QRectF, QSizeF, Qt, QTimer
+from PySide6.QtCore import QEvent, QMargins, QObject, QPoint, QPointF, QRectF, QSizeF, Qt, QTimer
 from PySide6.QtGui import QColor, QImage, QLinearGradient, QPainter, QPainterPath, QPen, \
     QPixmap, QPolygonF, QRadialGradient
 from PySide6.QtWidgets import QAbstractItemView, QAbstractScrollArea, QGraphicsEffect, \
@@ -452,8 +452,8 @@ CORNER_SOFT = 2  # px: the soft edge where a screen's rounded corner meets the b
 
 
 def _glass(width, height, dark, ratio=1.0):
-    """A screen's glass, as a CRT's: faint scan lines, the edges and corners darker as the
-    glass curves away, its corners rounded, a soft reflection across the top."""
+    """A screen's glass: the CRT style's glass without its bezel (the phosphor mask, scan
+    lines, the corners darker, a small highlight), its corners slightly rounded."""
     key = (width, height, dark, ratio, plasma(), tube())
     if key in _GLASS:
         return _GLASS[key]
@@ -471,36 +471,8 @@ def _glass(width, height, dark, ratio=1.0):
     image.fill(Qt.transparent)
     rect = QRectF(0, 0, width, height)
     p = QPainter(image)
-    # Scan lines: a faint dark line every 3 screen pixels (fine on a Retina screen, as a
-    # CRT's are, whatever the zoom).
-    line = _alpha("#000000", .10 if dark else .05)
-    for y in range(0, int(height * ratio), 3):
-        p.fillRect(QRectF(0, y / ratio, width, 1 / ratio), line)
+    _tube_face(p, width, height, dark, ratio)  # (the CRT's glass, without its bezel)
     p.setRenderHint(QPainter.Antialiasing)
-    # The edges and corners darker: the glass curving away.
-    center = rect.center()
-    vignette = QRadialGradient(center, math.hypot(width, height) / 2)
-    vignette.setColorAt(0, _alpha("#000000", 0))
-    vignette.setColorAt(.62, _alpha("#000000", 0))
-    vignette.setColorAt(1, _alpha("#000000", .42 if dark else .22))
-    p.fillRect(rect, vignette)
-    depth = _edge(width, height, 14)
-    for start, end in _edges(rect, depth):
-        edge = QLinearGradient(start, end)
-        edge.setColorAt(0, _alpha("#000000", .30 if dark else .14))
-        edge.setColorAt(1, _alpha("#000000", 0))
-        p.fillRect(rect, edge)
-    # A reflection across the top, curved with the glass.
-    # (a gradient that fades out on every side: an edge to the shine showed as a hard curve
-    # across the screen and its top corners)
-    p.save()
-    p.translate(width / 2, -height * .1)
-    p.scale(width * .7, height * .5)
-    glow = QRadialGradient(QPointF(0, 0), 1)
-    glow.setColorAt(0, _alpha("#ffffff", .10 if dark else .16))
-    glow.setColorAt(1, _alpha("#ffffff", 0))
-    p.fillRect(QRectF(-1, -1, 2, 2), glow)
-    p.restore()
     # The corners rounded: the bezel's color outside the curve, its edge soft (the glass
     # curving into the bezel), not a hard cut.
     radius = min(CORNER_R, min(width, height) / 8)
@@ -557,27 +529,47 @@ def refresh_screens():
         glass.update()
 
 
-def _tube_glass(width, height, dark, ratio=1.0):
-    """The CRT style's glass (Console with an overlay): a picture tube seen through its
-    bezel. Its face bowed with rounded corners pulled in, an inner shadow where the glass
-    meets the bezel, the phosphor mask (fine RGB stripes) and scan lines, the light falling
-    off toward the corners, a small soft highlight on the glass. Nothing light across the
-    middle: the content under it is not washed out."""
+_TEXTURE = {}  # (width, height, dark, ratio) -> the screen's texture, drawn once per size
+TEXTURE_LIT = .035  # dark: how much the lit scan lines and the phosphor mask light up black
+
+
+def _texture(width, height, dark, ratio=1.0):
+    """The tube's phosphor mask (fine RGB stripes) and scan lines (every 3 screen pixels, 2
+    lit, 1 dark), for Console and CRT. Dark: light, drawn in Screen mode (crt), so they show
+    on the dark background and hardly at all on light text; light: dark lines over the
+    light background, which mark dark text as little."""
+    key = (width, height, dark, ratio)
+    if key in _TEXTURE:
+        return _TEXTURE[key]
+    if len(_TEXTURE) > 32:
+        _TEXTURE.clear()
     image = QImage(max(1, int(width * ratio)), max(1, int(height * ratio)),
                    QImage.Format_ARGB32_Premultiplied)
     image.setDevicePixelRatio(ratio)
     image.fill(Qt.transparent)
-    rect = QRectF(0, 0, width, height)
-    short = min(width, height)
     p = QPainter(image)
-    # The phosphor mask: red, green and blue stripes, one screen pixel each.
+    stripes = ("#ff2020", "#20ff40", "#3040ff")
     for x in range(0, int(width * ratio)):
         p.fillRect(QRectF(x / ratio, 0, 1 / ratio, height),
-                   _alpha(("#ff2020", "#20ff40", "#3040ff")[x % 3], .035 if dark else .02))
-    # Scan lines: the gap between lines dark, every 3 screen pixels (2 lit, 1 dark).
-    line = _alpha("#000000", .22 if dark else .10)
-    for y in range(2, int(height * ratio), 3):
+                   _alpha(stripes[x % 3], TEXTURE_LIT if dark else .02))
+    if dark:  # (the lit lines)
+        line = _alpha("#ffffff", TEXTURE_LIT)
+        rows = (y for y in range(int(height * ratio)) if y % 3 != 2)
+    else:  # (the dark gaps between them)
+        line = _alpha("#000000", .10)
+        rows = range(2, int(height * ratio), 3)
+    for y in rows:
         p.fillRect(QRectF(0, y / ratio, width, 1 / ratio), line)
+    p.end()
+    _TEXTURE[key] = image
+    return image
+
+
+def _tube_face(p, width, height, dark, ratio):
+    """The tube's glass over a screen's face, without its bezel: the light falling off
+    toward the corners, a small soft highlight (Console and CRT; the phosphor mask and scan
+    lines are _texture's)."""
+    rect = QRectF(0, 0, width, height)
     p.setRenderHint(QPainter.Antialiasing)
     # The light falling off toward the edges and, most, the corners.
     fall = QRadialGradient(rect.center(), math.hypot(width, height) / 2)
@@ -595,6 +587,22 @@ def _tube_glass(width, height, dark, ratio=1.0):
     spot.setColorAt(1, _alpha("#ffffff", 0))
     p.fillRect(QRectF(-1, -1, 2, 2), spot)
     p.restore()
+
+
+def _tube_glass(width, height, dark, ratio=1.0):
+    """The CRT style's glass (Console with an overlay): a picture tube seen through its
+    bezel. Its face bowed with rounded corners pulled in, an inner shadow where the glass
+    meets the bezel, the phosphor mask (fine RGB stripes) and scan lines, the light falling
+    off toward the corners, a small soft highlight on the glass. Nothing light across the
+    middle: the content under it is not washed out."""
+    image = QImage(max(1, int(width * ratio)), max(1, int(height * ratio)),
+                   QImage.Format_ARGB32_Premultiplied)
+    image.setDevicePixelRatio(ratio)
+    image.fill(Qt.transparent)
+    rect = QRectF(0, 0, width, height)
+    short = min(width, height)
+    p = QPainter(image)
+    _tube_face(p, width, height, dark, ratio)
     # The face: bowed sides, rounded corners; the bezel outside it, an inner shadow inside.
     bow, radius = _tube_curve(width, height)
     face = _tube_shape(rect.adjusted(bow, bow, -bow, -bow), bow, radius)
@@ -677,8 +685,14 @@ def crt(p, rect):
     if not on() or classic() or rect.width() < 8 or rect.height() < 8:
         return
     ratio = p.device().devicePixelRatioF() if p.device() else 1.0
-    image = _glass(int(rect.width()), int(rect.height()), theme.is_dark(), ratio)
-    p.drawImage(QPointF(rect.x(), rect.y()), image)
+    dark, size = theme.is_dark(), (int(rect.width()), int(rect.height()))
+    if not plasma():  # (the mask and scan lines first; dark: lighter, not darker)
+        p.save()
+        if dark:
+            p.setCompositionMode(QPainter.CompositionMode_Screen)
+        p.drawImage(QPointF(rect.x(), rect.y()), _texture(*size, dark, ratio))
+        p.restore()
+    p.drawImage(QPointF(rect.x(), rect.y()), _glass(*size, dark, ratio))
 
 
 HEADER_MIN = 6  # px: a viewport further down than this has a header above it
@@ -716,7 +730,9 @@ class Glass(QWidget):
                 screen.setTop(top)
             bar = getattr(area, "verticalScrollBar", lambda: None)()
             if bar is not None and bar.isVisible():  # (the screen ends at its scroll bar,
-                screen.setRight(bar.geometry().left() - 1)  # its edge not under the bar)
+                # its edge not under the bar; the bar's x in the screen's coordinates: it
+                # sits in a container of its own, where its own x is 0)
+                screen.setRight(bar.mapTo(area, QPoint(0, 0)).x() - 1)
         self.setGeometry(screen)
         self.raise_()
         self._inset()
