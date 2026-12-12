@@ -1353,12 +1353,46 @@ class SwitchesPage(QWidget):
             view.set_editable(self.allow_changes)
             view.changed.connect(lambda label, value, d=d: self._ps_send(d, label, value))
             view.nameChanged.connect(lambda kind, n, name, d=d: self._rename(d, kind, n, name))
+            view.recordMeters.connect(lambda d=d, view=view: self._ps_record(d, view))
         ip = self._ps_ip(d)
         if ip and self.isVisible() and self.live is None:
             self.live = unica.Live(ip, self.powersoft_login(ip), len(view.meters["outputs"]),
                                    lambda r, ip=ip: self.gs_bridge.ps_reading.emit((ip, r)),
                                    every=0, measure=True)  # (every update: one amp shown)
             self.live.start()
+
+    def _ps_record(self, d, view):
+        """Record Meters: RECORD_S s of the amplifier's meter updates to a file the user
+        picks, from the connection open for this page."""
+        import os
+        from PySide6.QtWidgets import QFileDialog
+        from .powersoftview import RECORD_S
+        if self.live is None:
+            view.set_recording(False, "Not read: open while the amplifier is read")
+            return
+        name = re.sub(r"[^\w.-]+", "-", d.get("name") or "amplifier")
+        path, _ = QFileDialog.getSaveFileName(
+            self, "Record Meters", os.path.join(os.path.expanduser("~"), "Desktop",
+                                                "%s-meters.jsonl" % name),
+            "Meter recording (*.jsonl)")
+        if not path:
+            return
+        live = self.live
+        try:
+            live.record(path)
+        except OSError as err:
+            view.set_recording(False, "Not saved: %s" % err.strerror)
+            return
+        view.set_recording(True)
+
+        def done():
+            count = live.finish_record()
+            try:
+                view.set_recording(False, "%d updates saved to %s" % (
+                    count or 0, os.path.basename(path)))
+            except RuntimeError:  # (the page was closed)
+                pass
+        QTimer.singleShot(RECORD_S * 1000, self, done)
 
     def _ps_reading(self, item):
         """A newer reading from the amplifier shown: kept on the device, shown on its page."""

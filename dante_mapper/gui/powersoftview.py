@@ -13,8 +13,8 @@ import math
 
 from PySide6.QtCore import QEvent, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QFont, QPainter
-from PySide6.QtWidgets import (QHBoxLayout, QInputDialog, QLabel, QMenu, QToolTip,
-                               QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QHBoxLayout, QInputDialog, QLabel, QMenu, QPushButton,
+                               QToolTip, QVBoxLayout, QWidget)
 
 from .. import unica
 from . import console, theme
@@ -341,8 +341,14 @@ class SourceGrid(QWidget):
                 p.drawLine(left, int(y), self.LABEL_W + 4 * w, int(y))
 
 
+RECORD_S = 10  # s: Record Meters
+
+
 class PowersoftPage(LAcousticsPage):
-    """One Unica amplifier: its meters, output strips and panel."""
+    """One Unica amplifier: its meters, output strips and panel. `recordMeters`: Record Meters
+    pressed (the Config page records from the connection it has open)."""
+
+    recordMeters = Signal()
 
     ROWS = [("Mute", "Mute", "check", 0, ""), ("Polarity", "Invert", "polarity", 0, ""),
             ("Delay", "Delay", "number", 100, " ms"),
@@ -377,6 +383,18 @@ class PowersoftPage(LAcousticsPage):
     def _panel(self, box):
         """The Amplifier and Status panels, then Sources and the matrix."""
         super()._panel(box)
+        self.record_key = QPushButton("Record Meters")
+        self.record_key.setAutoDefault(False)
+        self.record_key.setToolTip("Save %d s of the meter updates the amplifier sends to a "
+                                   "file, from the connection already open (nothing more is "
+                                   "sent to the amplifier)" % RECORD_S)
+        self.record_key.clicked.connect(self.recordMeters)
+        self.amp_grid.addWidget(self.record_key, 2, 1, Qt.AlignLeft)
+        self.record_note = QLabel("")
+        self.record_note.setObjectName("emptyDetail")
+        self.record_note.setWordWrap(True)
+        self.record_note.setVisible(False)
+        self.amp_grid.addWidget(self.record_note, 3, 0, 1, 2)
         row = box.itemAt(box.count() - 1).layout()
         # Each input's sources by priority, the one in use filled (unica.input_sources).
         group = Panel()
@@ -407,6 +425,13 @@ class PowersoftPage(LAcousticsPage):
         lay.addWidget(self.matrix_note)
         lay.addStretch(1)
         row.insertWidget(row.count() - 1, group)  # (before the row's stretch)
+
+    def set_recording(self, on, note=""):
+        """Record Meters: "Recording…" while it records; then `note` under the key."""
+        self.record_key.setEnabled(not on)
+        self.record_key.setText("Recording…" if on else "Record Meters")
+        self.record_note.setText(note)
+        self.record_note.setVisible(bool(note))
 
     def _unit(self, index):
         self.volts = PowersoftPage.unit_volts = index == 1

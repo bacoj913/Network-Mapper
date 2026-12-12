@@ -67,6 +67,25 @@ class DumpMetersTest(unittest.TestCase):
         self.assertEqual(lines[1]["meters"]["output_process"][0]["meter_v_post_peak"], 1.5)
 
 
+class RecordTest(unittest.TestCase):
+    def test_record(self):
+        """Record Meters: each update written while recording, none after."""
+        import tempfile
+        live = unica.Live("192.0.2.31", ("u", "p"), 4, lambda r: None)
+        with tempfile.TemporaryDirectory() as folder:
+            out = os.path.join(folder, "m.jsonl")
+            live.record(out)
+            live._record({"output_process": [{"meter_v_post_peak": 2.0}]})
+            live._record({})
+            self.assertEqual(live.finish_record(), 2)
+            live._record({})  # (not recording: not written)
+            self.assertIsNone(live.finish_record())
+            with open(out) as f:
+                lines = [json.loads(line) for line in f]
+        self.assertEqual(lines[0]["meters"]["output_process"][0]["meter_v_post_peak"], 2.0)
+        self.assertEqual(len(lines), 2)
+
+
 class HealthTest(unittest.TestCase):
     def test_read(self):
         made = []
@@ -493,6 +512,21 @@ class VoltsScaleTest(unittest.TestCase):
         self.assertEqual(page.info_text({"meter_rate": 24.5})["Meter Updates"],
                          "24.5 a second")
         self.assertEqual(page.info_text({})["Meter Updates"], "")
+        page.deleteLater()
+
+    def test_record_key(self):
+        from dante_mapper.gui import powersoftview as P
+        page = P.PowersoftPage({"outputs": [], "meters": {}}, editable=False)
+        pressed = []
+        page.recordMeters.connect(lambda: pressed.append(True))
+        self.assertTrue(page.record_key.isEnabled())  # (not a change: Allow changes off)
+        page.record_key.click()
+        self.assertEqual(pressed, [True])
+        page.set_recording(True)
+        self.assertEqual(page.record_key.text(), "Recording…")
+        page.set_recording(False, "104 updates saved to a.jsonl")
+        self.assertEqual(page.record_key.text(), "Record Meters")
+        self.assertFalse(page.record_note.isHidden())
         page.deleteLater()
 
     def test_input_marks_in_dbu(self):

@@ -537,6 +537,7 @@ class LAcousticsPage(QWidget):
         identify.clicked.connect(lambda: self.changed.emit("Identify", "On"))
         self.controls["Identify"] = identify
         grid.addWidget(identify, 1, 1, Qt.AlignLeft)
+        self.amp_grid = grid  # (PowersoftPage: Record Meters under it)
         lay.addLayout(grid)
         lay.addStretch(1)
         row.addWidget(group)

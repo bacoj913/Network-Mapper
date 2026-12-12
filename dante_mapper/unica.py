@@ -726,6 +726,7 @@ class Live:
         self.last = 0.0
         self.errors = {}  # ({"settings" / "meters": why the last try failed})
         self.measure = measure
+        self.recording = None  # (Record Meters: [its file, updates written, when it started])
         self.counted = (time.monotonic(), 0)  # (since when, meter updates since then)
 
     def start(self):
@@ -734,6 +735,7 @@ class Live:
 
     def stop(self):
         self.stop_event.set()
+        self.finish_record()
 
     def _update(self, force=False, **parts):
         with self.lock:
@@ -746,6 +748,31 @@ class Live:
             self.last = now
             if not self.stop_event.is_set():
                 self.callback(reading)
+
+    def record(self, path):
+        """Write each meter update as it comes to the file `path` (one JSON line each:
+        {"t", "meters": as sent}) until finish_record. From the connection already open: no
+        other request to the amplifier."""
+        handle = open(path, "w")
+        with self.lock:
+            self.recording = [handle, 0, time.monotonic()]
+
+    def finish_record(self):
+        """Stop recording; the updates written (None: none was recording)."""
+        with self.lock:
+            recording, self.recording = self.recording, None
+        if recording is None:
+            return None
+        recording[0].close()
+        return recording[1]
+
+    def _record(self, meters):
+        with self.lock:
+            if self.recording is not None:
+                handle, count, start = self.recording
+                handle.write(json.dumps({"t": round(time.monotonic() - start, 3),
+                                         "meters": meters}) + "\n")
+                self.recording[1] = count + 1
 
     def _count(self):
         """One more meter update: the updates a second over the last RATE_S, when that time
@@ -816,6 +843,8 @@ class Live:
                             continue
                         parts = {}
                         if isinstance(readings.get("meters"), dict):
+                            if self.recording is not None:
+                                self._record(readings["meters"])
                             rate = self._count() if self.measure else None
                             if rate is not None:
                                 parts["meter_rate"] = rate
