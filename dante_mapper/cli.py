@@ -1209,6 +1209,12 @@ def make_handler(state, token=None):
             state.last_seen = time.monotonic()
             # JSON only: a web page cannot make a browser send such a request here unprompted.
             if not (self.headers.get("Content-Type") or "").startswith("application/json"):
+                # (the body read first: closing with it unread resets the connection on
+                # Windows, and the client sees no answer)
+                try:
+                    self.rfile.read(min(int(self.headers.get("Content-Length") or 0), 65536))
+                except ValueError:
+                    pass
                 self._send(415, b"JSON only", "text/plain")
                 return
             try:
