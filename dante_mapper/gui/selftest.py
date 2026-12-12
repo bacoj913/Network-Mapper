@@ -191,6 +191,11 @@ def _try_workspaces(app, win, report):
             view.setRowHidden(row, False)
         if view is win.routing_view:
             view.routing.set_all(True)
+            # The transmitters' and receivers' names on screen (not moved out of sight by
+            # another viewport margin: console.Glass).
+            for header in (view.horizontalHeader(), view.verticalHeader()):
+                if header.geometry().x() < 0 or header.geometry().y() < 0:
+                    problems.append("Flows: the names are out of sight")
     win.tabs.setCurrentIndex(W.PAGES.index("Connections"))
     win.select("device", device["id"])
     win.connections_page.canvas.backgroundClicked.emit()

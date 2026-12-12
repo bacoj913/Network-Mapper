@@ -107,6 +107,23 @@ class CrtGlassTest(unittest.TestCase):
         self.assertIsNone(getattr(table.horizontalHeader(), "_glass", None))
         self.assertIsNone(getattr(table.verticalHeader(), "_glass", None))
 
+    def test_glass_keeps_table_headers_in_place(self):
+        """The glass never changes a table's viewport margins: its headers sit in them (Flows:
+        the transmitter and receiver names went out of sight)."""
+        from PySide6.QtCore import QEvent
+        from PySide6.QtWidgets import QTableWidget
+        table = QTableWidget(3, 2)
+        table.setHorizontalHeaderLabels(["A", "B"])
+        table.resize(300, 200)
+        table.show()
+        APP.processEvents()
+        margins = table.viewportMargins()
+        self.assertGreater(margins.top(), 0)
+        console._Screens().eventFilter(table, QEvent(QEvent.Show))
+        table._glass._place()
+        self.assertEqual(table.viewportMargins(), margins)
+        table.close()
+
     def test_details_glass_over_its_text_only(self):
         """Details: the glass covers its text, not its title and keys."""
         from PySide6.QtCore import QEvent

@@ -17,7 +17,7 @@ from PySide6.QtCore import QEvent, QMargins, QObject, QPoint, QPointF, QRectF, Q
 from PySide6.QtGui import QColor, QImage, QLinearGradient, QPainter, QPainterPath, QPen, \
     QPixmap, QPolygonF, QRadialGradient
 from PySide6.QtWidgets import QAbstractItemView, QAbstractScrollArea, QGraphicsEffect, \
-    QGraphicsView, QHeaderView, QWidget
+    QGraphicsView, QHeaderView, QTableView, QTreeView, QWidget
 
 from . import theme
 
@@ -742,6 +742,10 @@ class Glass(QWidget):
         curved edge covers only the margin; none in the other styles."""
         area = self.parent()
         if not isinstance(area, QAbstractScrollArea) or self.over is area:
+            return
+        # (A table or tree places its headers in its viewport margins: never changed here, or
+        # its headers move out of sight.)
+        if isinstance(area, (QTableView, QTreeView)):
             return
         m = tube_inset(area.width(), area.height()) if tube() else 0
         if area.viewportMargins() != QMargins(m, m, m, m):
