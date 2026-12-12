@@ -80,15 +80,10 @@ class ChannelsTest(unittest.TestCase):
         self.assertEqual(names[2], "3 · 03")
         self.assertEqual(names[3], "4")
 
-    def test_amp_sources(self):
-        """An amp's channels: those on which DVS receives what the amp receives."""
-        self.assertEqual(rta.channels_for(MODEL, MODEL["devices"][1]), [1])
-        self.assertEqual(rta.channels_for({"devices": []}, MODEL["devices"][1]), [])
-
 
 class PanelTest(unittest.TestCase):
     def test_panel(self):
-        """The panel: overlaid in one graph, side by side in one each, an amp's only."""
+        """The panel: overlaid in one graph, side by side in one each."""
         from PySide6.QtWidgets import QApplication
         from dante_mapper.gui import rtaview
         QApplication.instance() or QApplication([])
@@ -99,9 +94,6 @@ class PanelTest(unittest.TestCase):
         self.assertEqual(len(panel.graphs[0].channels), 2)
         panel.layout_box.setCurrentIndex(1)
         self.assertEqual(len(panel.graphs), 2)
-        panel.set_only([1])
-        self.assertEqual(panel.chosen, [1])
-        self.assertEqual(len(panel.channel_menu.actions()), 1)
         graph = panel.graphs[0]
         graph.resize(400, 200)
         graph.set_levels({1: [-40.0] * 31})

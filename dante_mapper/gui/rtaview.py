@@ -1,7 +1,6 @@
 """The RTA: the spectrum of channels received by Dante Virtual Soundcard (audioin.capture),
 as 1/3 octave bars, 1/6 octave bars or an FFT line; one channel, several overlaid, or several
-side by side. Shown on Monitoring (its RTA tab), in a window of its own (Network Tools → RTA)
-and on an amplifier's Config page (the channels DVS receives from the amp's sources)."""
+side by side. Shown on Monitoring (its RTA tab) and in a window of its own (Network Tools → RTA)."""
 
 import math
 
@@ -163,7 +162,6 @@ class RtaPanel(QWidget):
         super().__init__()
         self.compact = compact
         self.model = None
-        self.only = None  # channel indexes to offer (an amp's), or None for all
         self.chosen = [0]
         self.capture = audioin.capture()
         box = QVBoxLayout(self)
@@ -205,19 +203,7 @@ class RtaPanel(QWidget):
         self.layout_box.setToolTip("Several channels on one graph, or a graph for each")
         self.layout_box.currentIndexChanged.connect(self._arrange)
         row.addWidget(self.layout_box)
-        if compact:  # (a narrow panel: the keys, then the input, then the display, on rows)
-            self.input_label.hide()
-            grid = QGridLayout()
-            grid.setSpacing(6)
-            for n, (widget, at, span) in enumerate((
-                    (self.start_key, (0, 0), 1), (self.channel_key, (0, 1), 1),
-                    (self.input_box, (1, 0), 2), (self.display_box, (2, 0), 1),
-                    (self.layout_box, (2, 1), 1))):
-                row.removeWidget(widget)
-                grid.addWidget(widget, at[0], at[1], 1, span)
-            box.addLayout(grid)
-        else:
-            box.addLayout(row)
+        box.addLayout(row)
         self.note = QLabel("")
         self.note.setWordWrap(True)
         self.note.setVisible(False)
@@ -241,15 +227,6 @@ class RtaPanel(QWidget):
         self.model = model
         self._fill_channels()
 
-    def set_only(self, channels):
-        """Offer only these channels (0-based; an amp's sources), all of them chosen; None:
-        every channel."""
-        self.only = None if channels is None else list(channels)
-        if self.only is not None:
-            self.chosen = list(self.only)
-        self._fill_channels()
-        self._arrange()
-
     def count(self):
         """The input's channels (64 before it is read: DVS's most)."""
         return self.capture.channels or audioin.MAX_CHANNELS
@@ -268,18 +245,12 @@ class RtaPanel(QWidget):
     def _fill_channels(self):
         self.channel_menu.clear()
         names = rta.channel_names(self.model, self.count())
-        offered = self.only if self.only is not None else range(len(names))
-        for index in offered:
-            if index >= len(names):
-                continue
+        for index in range(len(names)):
             action = QAction(names[index], self.channel_menu)
             action.setCheckable(True)
             action.setChecked(index in self.chosen)
             action.toggled.connect(lambda on, i=index: self._choose(i, on))
             self.channel_menu.addAction(action)
-        if self.only == []:
-            self.channel_menu.addAction("Dante Virtual Soundcard receives none of this amp's "
-                                        "sources").setEnabled(False)
         self.channel_key.setText("Channels (%d)" % len(self.chosen))
 
     def _choose(self, index, on):

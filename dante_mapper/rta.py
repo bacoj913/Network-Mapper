@@ -164,17 +164,3 @@ def channel_names(model, count):
                 text += " ← %s@%s" % (ch.get("tx_channel") or "?", ch["tx_device"])
             names[n] = text
     return names
-
-
-def channels_for(model, device):
-    """The input channels (0-based) on which DVS receives what `device` (an amp) receives:
-    the same transmit channel subscribed on both."""
-    sources = {((ch.get("tx_device") or "").lower(), (ch.get("tx_channel") or "").lower())
-               for ch in (device or {}).get("rx_channels") or [] if ch.get("tx_device")}
-    dvs = dvs_device(model)
-    out = []
-    for ch in (dvs or {}).get("rx_channels") or []:
-        key = ((ch.get("tx_device") or "").lower(), (ch.get("tx_channel") or "").lower())
-        if ch.get("tx_device") and key in sources and ch.get("number"):
-            out.append(ch["number"] - 1)
-    return sorted(set(out))
