@@ -216,3 +216,15 @@ class QtProjectTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class NoConsoleTest(unittest.TestCase):
+    """The built app has no console (sys.stderr is None): Qt's messages go to the log."""
+
+    def test_qt_message_without_console(self):
+        from unittest import mock
+        from dante_mapper import gui
+        with mock.patch.object(gui.sys, "stderr", None), \
+                mock.patch("dante_mapper.cli.to_log") as to_log:
+            gui.show("a note")
+        to_log.assert_called_once_with("Qt: a note")

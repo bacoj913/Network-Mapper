@@ -23,8 +23,21 @@ def _quiet():
     def messages(kind, context, text):
         if (offscreen and text in PLUGIN_NOTES) or text.startswith(AUDIO_NOTE):
             return
-        sys.stderr.write(text + "\n")
+        show(text)
     qInstallMessageHandler(messages)
+
+
+def show(text):
+    """A Qt message on the console; in the built app (no console: sys.stderr is None), in the
+    log file. Never raises: Qt calls it from anywhere."""
+    try:
+        if sys.stderr is None:
+            from ..cli import to_log
+            to_log("Qt: " + text)
+        else:
+            sys.stderr.write(text + "\n")
+    except Exception:  # (a message must never stop the app)
+        pass
 
 
 _quiet()
