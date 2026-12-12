@@ -241,8 +241,14 @@ jobs:
           # The installer: puts Network Mapper in Applications, and sets up Milan / AVB access
           # (packaging/mac_scripts.py), as Wireshark's installer does.
           python packaging/mac_scripts.py build/pkg-scripts
-          pkgbuild --component "dist/Network Mapper.app" --install-location /Applications \
-            --scripts build/pkg-scripts \
+          # Always into /Applications: not relocatable, so another copy of the app (an unzipped
+          # Quick Build in Downloads) is never updated in its place.
+          mkdir -p build/pkg-root
+          cp -R "dist/Network Mapper.app" build/pkg-root/
+          pkgbuild --analyze --root build/pkg-root build/component.plist
+          plutil -replace 0.BundleIsRelocatable -bool NO build/component.plist
+          pkgbuild --root build/pkg-root --component-plist build/component.plist \
+            --install-location /Applications --scripts build/pkg-scripts \
             --identifier io.github.bacoj913.networkmapper --version "$VERSION" "out/$NAME.pkg"
           pkgutil --payload-files "out/$NAME.pkg" | grep -q "Network Mapper.app/Contents/MacOS"
           # The disk image: drag the app to Applications.
