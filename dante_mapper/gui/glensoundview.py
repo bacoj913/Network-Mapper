@@ -240,6 +240,24 @@ def _cut(y, height, hot, pitch, style):
     return max(0, bottom - max(0, lit) * pitch)
 
 
+def _gr_colors(style, c, key):
+    """A gain reduction bar's (lit, unlit) colors in a meter style: `key` "warning" (the
+    limiter) or "error" (the current clamp)."""
+    if style == "lcd":  # (one ink: the bars' places tell them apart)
+        lit, dark = QColor(LCD["ink"]), QColor(LCD["ink"])
+        lit.setAlphaF(0.88)
+        dark.setAlphaF(0.07)
+        return lit, dark
+    if style == "lcd_color":
+        return COLOR_LCD[key]
+    if style.startswith("plasma"):
+        return (QColor("#ff8a2a") if key == "warning" else QColor("#ff2b14"),
+                QColor("#3a1608"))
+    lit, dark = QColor(c[key]), QColor(c[key])
+    dark.setAlphaF(0.16 if style == "segmented" else 0.14)
+    return lit, dark
+
+
 def _strip(style, kind, width, height, hot, scale):
     """One cached meter travel (Meter._strips): `kind` lit, dark or red."""
     image = QImage(max(1, round(width * scale)), max(1, round(height * scale)),
@@ -635,19 +653,50 @@ class Meter(QWidget):
 
     def _gr(self, p, c, geo):
         """The gain reduction bars: the limiter's (amber) and the current clamp's (red), each
-        from the top down by its reduction, a line before each."""
+        from the top down by its reduction, a line before each; drawn in the meter style."""
         if self.gr is None or "gr" not in geo:
             return
-        line = QColor(c["border"])
-        for rect, db, key in zip(geo["gr"], self.gr, ("warning", "error")):
+        style = STYLE["meters"]
+        line = QColor(LCD["ink"]) if style == "lcd" else PLASMA["border"] \
+            if style.startswith("plasma") else QColor(c["border"])
+        if style == "lcd":
+            line.setAlphaF(0.35)
+        scale = max(1.0, abs(p.deviceTransform().m11()))
+        for n, (rect, db) in enumerate(zip(geo["gr"], self.gr)):
             p.fillRect(QRectF(rect.left() - 1, rect.top(), 1, rect.height()), line)
-            dim = QColor(c[key])
-            dim.setAlphaF(0.14)
-            p.fillRect(rect, dim)
-            if db < 0:
-                depth = round(rect.height() * min(1.0, -db / GR_RANGE))
-                p.fillRect(QRectF(rect.left(), rect.top(), rect.width(), max(1, depth)),
-                           c[key])
+            depth = round(rect.height() * min(1.0, -db / GR_RANGE)) if db < 0 else 0
+            depth = max(1, depth) if db < 0 else 0
+            lit, dark = _gr_colors(style, c, "warning" if n == 0 else "error")
+            pitch = {"segmented": 4 if rect.height() > 80 else 3, "lcd": 3,
+                     "plasma_segmented": 2}.get(style)
+            if pitch:  # (segments from the top, lit down to the reduction, as the meter's)
+                size = pitch - 1
+                y = rect.top()
+                while y + size <= rect.bottom() + 0.5:
+                    on = y + size / 2.0 < rect.top() + depth
+                    p.fillRect(QRectF(rect.left(), y, rect.width(), size), lit if on else dark)
+                    y += pitch
+                continue
+            p.fillRect(rect, dark)
+            if depth:
+                bar = QRectF(rect.left(), rect.top(), rect.width(), depth)
+                if style == "plasma":  # (a pale core, dim edges, as the plasma bar)
+                    glow = QLinearGradient(bar.left(), 0, bar.right(), 0)
+                    edge = QColor(lit).darker(170)
+                    glow.setColorAt(0, edge)
+                    glow.setColorAt(0.5, QColor(lit).lighter(125))
+                    glow.setColorAt(1, edge)
+                    p.fillRect(bar, glow)
+                else:
+                    p.fillRect(bar, lit)
+            if style in ("lcd_color", "plasma"):  # (the screen's fine grid, as the meter's)
+                grid = QColor(0, 0, 0, 34 if style == "lcd_color" else 90)
+                step = LCD_GRID if style == "lcd_color" else PITCH["plasma"] * scale
+                y = step - 1
+                while y < rect.height() * scale:
+                    p.fillRect(QRectF(rect.left(), rect.top() + y / scale, rect.width(),
+                                      1 / scale), grid)
+                    y += step
 
     def _badge(self, p, c, geo):
         """The badge: its text turned along the meter, on a dark band, in its color."""
