@@ -1621,6 +1621,8 @@ class MainWindow(QMainWindow):
         """The scanner is ready: open what Settings → Startup specifies (a saved map, a new
         design) or start the first scan."""
         self.engine = eng
+        from . import tempview
+        tempview.FETCH = getattr(eng, "temp_history", None)  # (Temperature History windows)
         self.mode_label.setText(mode)
         self._show_connection()
         startup = self.prefs["startup"]

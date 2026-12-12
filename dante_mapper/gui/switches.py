@@ -420,6 +420,7 @@ class SwitchesPage(QWidget):
         proxy.setSourceModel(self.health_model)
         self.health_table = table_factory(proxy)
         self.health_table.setSelectionMode(QAbstractItemView.NoSelection)
+        self.health_table.clicked.connect(self._health_clicked)  # (a temperature: history)
         self.optics_model = QStandardItemModel()
         proxy = QSortFilterProxyModel()
         proxy.setSortRole(SORT_ROLE)
@@ -2125,6 +2126,7 @@ class SwitchesPage(QWidget):
         """Fill Health: SYSTEM (CPU, uptime, PoE), SENSORS (each reading and its state, a
         problem in colored text) and SFP MODULES (type, wavelength, latch color); an empty
         state when the switch reports none of them."""
+        self.health_switch = sw
         health = sw.get("health") or {}
         info = sw.get("info") or {}
         poe = sw.get("poe") or {}
@@ -2181,6 +2183,8 @@ class SwitchesPage(QWidget):
             row = [_Item(reading.get("name") or ""),
                    _Item(SENSOR_KIND_TEXT.get(kind, kind.replace("_", " ").capitalize())),
                    _Item(text, value if value is not None else -1), _Item(state)]
+            if kind == "temperature":
+                row[2].setToolTip("Click: temperature history")
             if severity:  # (colored text, no mark: the design's status in a cell)
                 for item in (row[2], row[3]):
                     item.setForeground(QColor(theme.STATUS[severity]))
@@ -2244,6 +2248,14 @@ class SwitchesPage(QWidget):
         window.setAttribute(Qt.WA_DeleteOnClose)
         window.show()
         self.port_window = window  # (kept while open)
+
+    def _health_clicked(self, index):
+        """A temperature sensor's row: the switch's Temperature History."""
+        sw = getattr(self, "health_switch", None)
+        if sw and sw.get("id") and index.siblingAtColumn(1).data() == \
+                SENSOR_KIND_TEXT["temperature"]:
+            from .tempview import open_history
+            open_history(sw["id"], sw.get("name") or "")
 
     def _stats_double_clicked(self, index):
         """Double-click a port in Statistics: its Port Details."""
@@ -3066,7 +3078,7 @@ def device_sections(d, model=None, editor=None, changed=()):
                          lacoustics_.values(amp).items()],
                 "note": "", "edit": [],
                 "view": lambda _, amp=amp, d=d: LAcousticsPage(
-                    channelnames.apply(d, amp), editable=False)})
+                    channelnames.apply(d, amp), editable=False, device_id=d.get("id"))})
         from .lacousticssettings import (CACHE, LAcousticsActionsPage, LAcousticsSettingsPage,
                                          LAcousticsStripsPage)
         ip = amp.get("ip") or (d.get("ips") or [None])[0]
@@ -3097,7 +3109,8 @@ def device_sections(d, model=None, editor=None, changed=()):
                 "changes)", ["Setting", "Value"],
                 [[k, v] for k, v in unica_.values(_powersoft_reading(amp)).items()],
                 view=lambda _, amp=amp, d=d: PowersoftPage(
-                    channelnames.apply(d, _powersoft_reading(amp)), editable=False))
+                    channelnames.apply(d, _powersoft_reading(amp)), editable=False,
+                    device_id=d.get("id")))
         sections.insert(0, sections.pop())  # (first: before SNMP)
     if _preamp_read(d):  # a Yamaha preamp: its meters and input settings first, as strips
         from .glensoundview import PreampPage

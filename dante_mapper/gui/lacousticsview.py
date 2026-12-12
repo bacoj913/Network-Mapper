@@ -276,9 +276,10 @@ class LAcousticsPage(QWidget):
             ("Delay", "Delay", "number", 96000, " smp"), ("Volume", "Volume", "number", 750, "")]
     INFO = ("Preset", "Layout", "Clock", "Temperature", "Redundancy")  # (the Status panel)
 
-    def __init__(self, reading, editable=True):
+    def __init__(self, reading, editable=True, device_id=None):
         super().__init__()
         self.reading = reading
+        self.device_id = device_id  # (its map id: Temperature opens its history)
         self.controls = {}  # {label: widget}
         self.faders = {}  # {label: QSlider}
         self.shown = {}  # {label: the value last read into its control}
@@ -553,6 +554,9 @@ class LAcousticsPage(QWidget):
         for n, name in enumerate(self.INFO):
             self.info.addWidget(QLabel(name), n, 0)
             value = QLabel()
+            if name == "Temperature" and self.device_id is not None:
+                from .tempview import opener
+                opener(value, self.device_id, self.reading.get("name") or "")
             self.info_values[name] = value
             self.info.addWidget(value, n, 1)
         lay.addLayout(self.info)

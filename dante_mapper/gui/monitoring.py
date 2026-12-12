@@ -732,6 +732,8 @@ class AmpTile(Tile):
         row.addStretch(1)
         box.addLayout(row)
         box.addWidget(self.foot)
+        from .tempview import opener
+        opener(self.parts[0], self.id, device["name"])  # (its temperature: the history)
         self.set_reading(None)
 
     def show_meter(self, kind, index):

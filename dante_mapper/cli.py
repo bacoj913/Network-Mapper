@@ -27,7 +27,7 @@ import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from . import (arc, avb, comms, demo, engine, gear, hosts, logins, monitor, netif, routes, snmp,
-               topology, unica, usm)
+               temphistory, topology, unica, usm)
 
 IDENTIFY_SECONDS = 10
 DISCOVER_SECONDS = 5  # seconds between searches for devices that joined since the scan
@@ -103,6 +103,7 @@ class State:
         self.last_seen = time.monotonic()  # when the application window last made a request
         # Monitoring between scans (as in Dante Controller's event log): see monitor.py.
         self.monitor = monitor.Monitor(lambda line: self.say(line))
+        self.temps = temphistory.History()  # (every amplifier's and switch's temperatures)
         self.switch_reads = []  # (IP, read community) of the switches the last scan read
         # Between scans, as in Dante Controller, devices that join are added to the map (see
         # discover). The last scan's raw results, the addresses already tried, and the routing
@@ -297,6 +298,10 @@ class State:
         keep_name_case(model, self.model)
         self.model = model
         self.monitor.tracker.know(model)
+        notes = self.temps.note_model(model)  # (its temperatures kept; a change logged)
+        with self.monitor.lock:
+            for device_id, name, text in notes:
+                self.monitor.tracker._add("info", name, text, device=device_id)
         self.say(why)
 
     def due(self, now):
@@ -728,8 +733,9 @@ class State:
                     info["health"] = health
                     if notes:
                         changed.append(name)
+                line = self.temps.note(ids.get(ip), name, temphistory.powersoft(health))
                 with self.monitor.lock:
-                    for severity, text in notes:
+                    for severity, text in notes + ([("info", line)] if line else []):
                         self.monitor.tracker._add(severity, name, text, device=ids.get(ip))
                 # The source each input is on: an input that goes to a backup (or back).
                 if "sources" in info:
@@ -800,6 +806,10 @@ class State:
                 continue
             name = names.get(ip, ip)
             notes = lacoustics.amp_changes(name, old, new)
+            if temphistory._number(new.get("temperature")):
+                line = self.temps.note(ids.get(ip), name,
+                                       {"Amplifier": float(new["temperature"])})
+                notes = list(notes) + ([("info", line)] if line else [])
             if new != old:
                 raw["lacoustics"][ip] = new
                 if notes:
@@ -1193,7 +1203,7 @@ def make_handler(state, token=None):
 
         def do_GET(self):
             """GET /api/topology: the map, scan state, log, events since `?since=` and traffic
-            rates."""
+            rates; GET /api/temps?id=: a device's temperatures over time."""
             if not self._allowed():
                 return
             state.last_seen = time.monotonic()
@@ -1206,6 +1216,9 @@ def make_handler(state, token=None):
                 self._json({"app": APP_ID, "scanning": state.scanning, "model": state.model,
                             "log": state.log[-200:], "events": state.monitor.events(since),
                             "rates": state.rates()})
+            elif self.path.split("?", 1)[0] == "/api/temps":  # (a device's temperatures)
+                query = urllib.parse.parse_qs(self.path.partition("?")[2])
+                self._json(state.temps.get((query.get("id") or [""])[0]))
             else:
                 self._send(404, b"not found", "text/plain")
 

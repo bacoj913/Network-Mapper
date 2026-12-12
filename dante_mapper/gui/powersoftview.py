@@ -229,6 +229,15 @@ def output_tip(state):
 HISTORY_SPANS = (("1 min", 60), ("5 min", 300), ("30 min", 1800))
 
 
+def time_ago(seconds, span):
+    """A time mark under a graph: "-2:30" (minutes) on a span under an hour, else "-1:30 h"
+    (hours)."""
+    if span < 3600:
+        return "-%d:%02d" % divmod(int(seconds), 60)
+    hours, minutes = divmod(int(round(seconds / 60.0)), 60)
+    return "-%d:%02d h" % (hours, minutes) if minutes else "-%d h" % hours
+
+
 class TimeGraph(QWidget):
     """Values over the last `span` seconds, now at the right edge: lines of (time, dB) steps
     (each value held until the next) between `top` and `bottom` dB. Subclasses give lines()
@@ -321,7 +330,7 @@ class TimeGraph(QWidget):
             for k in range(5):  # (time marks: now at the right)
                 ago = self.span * (4 - k) / 4
                 x = area.left() + area.width() * k / 4
-                text = "Now" if not ago else "-%d:%02d" % divmod(int(ago), 60)
+                text = "Now" if not ago else time_ago(ago, self.span)
                 box = QRectF(x - 30, area.bottom() + 2, 60, self.BOTTOM - 2)
                 if k == 0:  # (the ends inside the graph's width)
                     box.moveLeft(x)
@@ -438,6 +447,8 @@ def close_windows():
 class HistoryWindow(QWidget):
     """A window with a TimeGraph: the span chosen, a readout (readout() of the subclass)."""
 
+    SPANS = HISTORY_SPANS  # ((name, seconds)): the spans it offers
+
     def __init__(self, graph, title, note, parent=None):
         # (a window of its own, not a child of the page: the page is made again on each
         # rescan or amplifier change, which closed its windows; any number stay open)
@@ -450,9 +461,9 @@ class HistoryWindow(QWidget):
         self.destroyed.connect(lambda *_: _forget_windows())
         lay = QVBoxLayout(self)
         top = QHBoxLayout()
-        self.spans = Segmented([(name, "Show the last %s" % name) for name, _ in HISTORY_SPANS],
-                               [s for _, s in HISTORY_SPANS].index(graph.span)
-                               if graph.span in [s for _, s in HISTORY_SPANS] else 1,
+        spans = [s for _, s in self.SPANS]
+        self.spans = Segmented([(name, "Show the last %s" % name) for name, _ in self.SPANS],
+                               spans.index(graph.span) if graph.span in spans else 1,
                                equal=True)
         self.spans.changed.connect(self._span)
         top.addWidget(self.spans)
@@ -479,7 +490,7 @@ class HistoryWindow(QWidget):
         self.resize(640, 320)
 
     def _span(self, index):
-        self.graph.span = HISTORY_SPANS[index][1]
+        self.graph.span = self.SPANS[index][1]
         self._tick()
 
     def readout_text(self, points):
@@ -836,11 +847,11 @@ class PowersoftPage(LAcousticsPage):
     INFO = ("Temperature", "Mains", "Fan", "DSP Load", "Standby Control", "Meter Updates")
     unit_volts = False  # (the last unit chosen: a page made again opens in it)
 
-    def __init__(self, reading, editable=True):
+    def __init__(self, reading, editable=True, device_id=None):
         self.volts = PowersoftPage.unit_volts  # (the scales in dB, or volts: dB | V)
         self.ROWS = [row if row[0] != "Delay" else row[:3] + (int(unica.MAX_DELAY_MS),) +
                      row[4:] for row in PowersoftPage.ROWS]  # (the delay's range: the block's)
-        super().__init__(reading, editable)
+        super().__init__(reading, editable, device_id)
         for kind, label in (("inputs", "in"), ("outputs", "out")):  # (click: its timeline)
             for n, meter in enumerate(self.meters[kind]):
                 meter.set_timeline(True)

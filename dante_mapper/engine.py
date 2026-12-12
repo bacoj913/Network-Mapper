@@ -21,6 +21,7 @@ import sys
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 
 DEFAULTS = {
@@ -173,6 +174,10 @@ class LocalEngine:
         """Read one device again now (after a change to it). Returns what changed."""
         return self.state.reread(device_id)
 
+    def temp_history(self, device_id):
+        """A device's temperatures over time (temphistory.History.get)."""
+        return self.state.temps.get(device_id)
+
     def close(self):
         """Nothing to stop: the scanner ends with this process."""
         pass
@@ -257,6 +262,10 @@ class HelperEngine:
     def reread(self, device_id):
         """Ask the helper to read one device again now. Returns what changed."""
         return self._call("reread", {"device": device_id}, timeout=10).get("changed") or []
+
+    def temp_history(self, device_id):
+        """A device's temperatures over time, from the helper (temphistory.History.get)."""
+        return self._call("temps?id=" + urllib.parse.quote(str(device_id)), timeout=5)
 
     def close(self):
         """Tell the helper to quit (harmless if it has already stopped)."""
