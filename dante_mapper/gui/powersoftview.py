@@ -41,6 +41,30 @@ def volts_db(volts):
 
 
 LINE_MARKS = (0, -6, -12, -20, -30, -40, -50)  # (a line output's scale: dB under clip)
+LINE_DBU = (24, 18, 12, 6, 0, -6, -12, -20, -30, -40)  # (or in dBu)
+LINE_METER = {"unit": "dBu"}
+
+
+def set_line_meter(unit):
+    """A line output's marks: "dBu" or "clip" (dB under clip) (Settings → Line Outputs)."""
+    LINE_METER["unit"] = unit if unit in ("dBu", "clip") else "dBu"
+
+
+def line_marks(line):
+    """A line output's scale marks [(dB under clip, label)], `line` its clip voltage (peak):
+    in dBu (LINE_DBU, within 50 dB under clip) or in dB under clip."""
+    if LINE_METER["unit"] == "clip":
+        return [(float(d), "%d" % d) for d in LINE_MARKS]
+    clip = 20 * math.log10(line / unica.DBU_PEAK_V)  # (the clip point in dBu)
+    return [(d - clip, "%+d" % d if d else "0") for d in LINE_DBU if -50 <= d - clip <= 0]
+
+
+def line_tip(line):
+    """A line output scale's tooltip."""
+    clip = 20 * math.log10(line / unica.DBU_PEAK_V)
+    if LINE_METER["unit"] == "clip":
+        return "Line output: dB under clip (%+.1f dBu)" % clip
+    return "Line output in dBu, clip at %+.1f dBu" % clip
 
 
 def output_level(state, line=None):
@@ -1148,7 +1172,7 @@ class PowersoftPage(LAcousticsPage):
                 (lambda db: volts_text(full * 10 ** (db / 20.0))) if self.volts else None)
             self.scales["inputs"].unit_tip = "Levels in volts" if self.volts else ""
         line = getattr(self, "line", None)
-        marks = [(float(d), "%d" % d) for d in LINE_MARKS] if line else \
+        marks = line_marks(line) if line else \
             [(volts_db(v), "%g" % v) for v in VOLT_MARKS] if self.volts else \
             [(volts_db(unica.DBU_PEAK_V * 10 ** (d / 20.0)), "%+d" % d if d else "0")
              for d in DBU_MARKS]  # (dBu of a sine, against the output's peak voltage)
@@ -1156,7 +1180,7 @@ class PowersoftPage(LAcousticsPage):
                 self.scales["outputs"], self.meters["outputs"], self.readouts)):
             state = states[n] if n < len(states) else {}
             scale.set_marks(marks)
-            scale.unit_tip = ("Line output: dB under clip (%.1f V peak)" % line) if line else \
+            scale.unit_tip = line_tip(line) if line else \
                 "Output in volts" if self.volts else "Output in dBu"
             meter.set_marks([db for db, _ in marks])
             readout.setVisible(self.volts)

@@ -37,7 +37,7 @@ from . import console, tablefit, switches
 from .widgets import finish_editing, number_box
 from .. import company, engine, logins as logins_module, netif, topology, usm
 
-PAGES = ("General", "Appearance", "Workspace", "Map", "PA View", "Scan", "Switches",
+PAGES = ("General", "Appearance", "Meters", "Workspace", "Map", "PA View", "Scan", "Switches",
          "Device Logins", "Errors & Log", "Beta", "Trunk Mode")
 BETA_PAGES = {"Trunk Mode": "trunk"}  # (listed only while Beta and that checkbox are on)
 
@@ -46,7 +46,8 @@ PREFS = {
     "startup": "scan", "start_default": False, "auto_rescan": 0, "text_size": "default",
     "units": "metric", "ui_style": "flat", "meter_style": "solid", "meter_unit": "dBFS",
     "meter_reference": "ebu", "meter_fall": False,
-    "meter_input": "ppm", "meter_limiter": True, "meter_clamp": True,
+    "meter_input": "ppm", "meter_limiter": True, "meter_clamp": True, "line_meter": "dBu",
+    "peak_hold": False,
     "blink": True, "debug_tools": False,
     "tooltip_delay": "normal", "link_labels": False, "audio_only": False, "show_internet": False,
     "round_corners": True, "port_tags": True,
@@ -85,6 +86,7 @@ METER_STYLES = (("solid", "Solid"), ("segmented", "Segmented"), ("lcd", "LCD"),
 METER_UNITS = (("dBFS", "dBFS"), ("dBu", "dBu"))
 METER_REFERENCES = (("ebu", "EBU (+18 dBu)"), ("smpte", "SMPTE (+24 dBu)"))
 METER_INPUTS = (("ppm", "PPM"), ("rms", "RMS"))
+LINE_METERS = (("dBu", "dBu"), ("clip", "dB Under Clip"))
 TOOLTIP_DELAYS = (("quick", "Short (0.5 s)", 500), ("normal", "Normal (1.5 s)", 1500),
                   ("off", "Never", -1))
 NETWORKS = (("primary", "Primary"), ("secondary", "Secondary"), ("both", "Both"))
@@ -163,6 +165,7 @@ class SettingsDialog(QDialog):
         self.stack = QStackedWidget()
         self.pages = {}
         builders = {"General": self._general, "Appearance": self._appearance,
+                    "Meters": self._meters,
                     "Workspace": self._workspace, "Map": self._map, "PA View": self._pa_mode,
                     "Scan": self._scan, "Switches": self._switches,
                     "Device Logins": self._logins, "Errors & Log": self._errors,
@@ -689,6 +692,42 @@ class SettingsDialog(QDialog):
                 out[-1]["priv_password"] = self.logins.cellWidget(row, 4).text()
         return out
 
+    def _meters(self, form):
+        """The Meters page: input and output meters, their unit and reference."""
+        self.meter_input = _combo(METER_INPUTS, self.prefs.get("meter_input") or "ppm")
+        self.meter_input.setToolTip("Amplifier input meters. PPM: the peak level. RMS: the "
+                                    "average level of the last 300 ms, from the amplifier's "
+                                    "peak readings")
+        form.addRow("Input Meters", self.meter_input)
+        self.meter_limiter = QCheckBox("Limiter gain reduction")
+        self.meter_limiter.setToolTip("Powersoft amplifier outputs: an amber bar beside each "
+                                      "output meter, the limiters' gain reduction (0 to -24 dB)")
+        self.meter_limiter.setChecked(bool(self.prefs.get("meter_limiter", True)))
+        self.meter_clamp = QCheckBox("Current clamp gain reduction")
+        self.meter_clamp.setToolTip("Powersoft amplifier outputs: a red bar beside each output "
+                                    "meter, the current clamp's gain reduction (0 to -24 dB)")
+        self.meter_clamp.setChecked(bool(self.prefs.get("meter_clamp", True)))
+        form.addRow("Output Meters", self.meter_limiter)
+        form.addRow("", self.meter_clamp)
+        self.meter_unit = _combo(METER_UNITS, self.prefs.get("meter_unit") or "dBFS")
+        self.meter_unit.setToolTip("The meters' marks. Amplifier outputs are always in dBu or "
+                                   "volts")
+        form.addRow("Meter Unit", self.meter_unit)
+        self.meter_reference = _combo(METER_REFERENCES,
+                                      self.prefs.get("meter_reference") or "ebu")
+        self.meter_reference.setToolTip(
+            "The dBu at 0 dBFS on a Dante input. EBU R68: +18 dBu (0 dBu at -18 dBFS, as most "
+            "consoles). SMPTE RP155: +24 dBu (+4 dBu at -20 dBFS)")
+        form.addRow("Meter Reference", self.meter_reference)
+        self.line_meter = _combo(LINE_METERS, self.prefs.get("line_meter") or "dBu")
+        self.line_meter.setToolTip("Amplifier outputs at line level (an OP-88): marks in dBu, "
+                                   "or in dB under clip")
+        form.addRow("Line Outputs", self.line_meter)
+        self.peak_hold = QCheckBox("Peak hold")
+        self.peak_hold.setToolTip("Monitoring: each meter keeps its highest peak")
+        self.peak_hold.setChecked(bool(self.prefs.get("peak_hold", False)))
+        form.addRow("Monitoring", self.peak_hold)
+
     def _appearance(self, form):
         """The Appearance page: theme, colors, text size, flashing lights and tooltips."""
         self.dark = QCheckBox("Dark theme")
@@ -721,31 +760,6 @@ class SettingsDialog(QDialog):
                                     "backlight. Color LCD: green, amber and red segments on "
                                     "a dark panel. Plasma: a glowing orange bar")
         form.addRow("Meter Style", self.meter_style)
-        self.meter_input = _combo(METER_INPUTS, self.prefs.get("meter_input") or "ppm")
-        self.meter_input.setToolTip("Amplifier input meters. PPM: the peak level. RMS: the "
-                                    "average level of the last 300 ms, from the amplifier's "
-                                    "peak readings")
-        form.addRow("Input Meters", self.meter_input)
-        self.meter_limiter = QCheckBox("Limiter gain reduction")
-        self.meter_limiter.setToolTip("Powersoft amplifier outputs: an amber bar beside each "
-                                      "output meter, the limiters' gain reduction (0 to -24 dB)")
-        self.meter_limiter.setChecked(bool(self.prefs.get("meter_limiter", True)))
-        self.meter_clamp = QCheckBox("Current clamp gain reduction")
-        self.meter_clamp.setToolTip("Powersoft amplifier outputs: a red bar beside each output "
-                                    "meter, the current clamp's gain reduction (0 to -24 dB)")
-        self.meter_clamp.setChecked(bool(self.prefs.get("meter_clamp", True)))
-        form.addRow("Output Meters", self.meter_limiter)
-        form.addRow("", self.meter_clamp)
-        self.meter_unit = _combo(METER_UNITS, self.prefs.get("meter_unit") or "dBFS")
-        self.meter_unit.setToolTip("The meters' marks. Amplifier outputs are always in dBu or "
-                                   "volts")
-        form.addRow("Meter Unit", self.meter_unit)
-        self.meter_reference = _combo(METER_REFERENCES,
-                                      self.prefs.get("meter_reference") or "ebu")
-        self.meter_reference.setToolTip(
-            "The dBu at 0 dBFS on a Dante input. EBU R68: +18 dBu (0 dBu at -18 dBFS, as most "
-            "consoles). SMPTE RP155: +24 dBu (+4 dBu at -20 dBFS)")
-        form.addRow("Meter Reference", self.meter_reference)
         self.blink = QCheckBox("Flash error and warning lights")
         self.blink.setChecked(bool(self.prefs["blink"]))
         form.addRow("Lights", self.blink)
@@ -1217,17 +1231,18 @@ class SettingsDialog(QDialog):
             self.ccm_user.setText(d.get("ccm_user", ""))
             self.ccm_password.setText(d.get("ccm_password", ""))
         elif page == "Appearance":
-            for box in ("dark", "vibrant", "colorblind", "blink", "meter_limiter",
-                        "meter_clamp"):
+            for box in ("dark", "vibrant", "colorblind", "blink"):
                 getattr(self, box).setChecked(d[box])
             set_combo(self.text_size, d["text_size"])
             set_combo(self.units, d["units"])
             set_combo(self.ui_style, d["ui_style"])
             set_combo(self.meter_style, d["meter_style"])
-            set_combo(self.meter_input, d["meter_input"])
-            set_combo(self.meter_unit, d["meter_unit"])
-            set_combo(self.meter_reference, d["meter_reference"])
             set_combo(self.tooltip_delay, d["tooltip_delay"])
+        elif page == "Meters":
+            for box in ("meter_limiter", "meter_clamp", "peak_hold"):
+                getattr(self, box).setChecked(d[box])
+            for combo in ("meter_input", "meter_unit", "meter_reference", "line_meter"):
+                set_combo(getattr(self, combo), d[combo])
         elif page == "Map":
             self.link_labels.setChecked(d["link_labels"])
             self.audio_only.setChecked(d["audio_only"])
@@ -1314,6 +1329,8 @@ class SettingsDialog(QDialog):
             "meter_clamp": self.meter_clamp.isChecked(),
             "meter_unit": self.meter_unit.currentData(),
             "meter_reference": self.meter_reference.currentData(),
+            "line_meter": self.line_meter.currentData(),
+            "peak_hold": self.peak_hold.isChecked(),
             "tooltip_delay": self.tooltip_delay.currentData(),
             "link_labels": self.link_labels.isChecked(),
             "audio_only": self.audio_only.isChecked(),

@@ -38,9 +38,9 @@ from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QFrame, QGraphicsIt
 
 from .. import colorcode, comms, lacoustics, layout as L, unica, units, wireless, yamaharcp
 from . import channelnames, console, glensoundview, powersoftview, switches, tablefit, theme
-from .glensoundview import LIGHT_H, Meter
-from .widgets import (EmptyState, NewDevices, PageBar, Segmented, accept_pinch, empty_model,
-                      pinch)
+from .glensoundview import LIGHT_H, Meter, clear_clips
+from .widgets import (Blinker, EmptyState, NewDevices, PageBar, Segmented, accept_pinch,
+                      empty_model, pinch)
 from .wirelessview import RF_FLOOR, RF_TOP, RfMeter
 
 TABS = ("Amplifiers", "Wireless", "Intercom", "Dante", "Switches", "RTA")
@@ -378,6 +378,10 @@ class NameTag(QWidget):
                    Qt.AlignRight | Qt.AlignVCenter, text)
 
 
+TOGGLE_STYLE = ("QPushButton:checked { background: palette(highlight); "
+                "border-color: palette(highlight); color: #ffffff; }")  # (the toolbar toggles)
+
+
 def _outputs(meters, model=None, key=None):
     """An amplifier's output levels for its meters: (levels, heats, gain reductions). A
     Powersoft amplifier's from each output's peak voltage (on the Config page's volts scale),
@@ -606,9 +610,14 @@ class Tile(QWidget):
         """The fill of its body, in order: the tile's color, then the tint while it flashes
         (just found)."""
         c = theme.shared_colors()  # (not _colors(): called for each meter drawn)
+        flash = self.flash(c)
+        return [c["node_body"], flash] if flash is not None else [c["node_body"]]
+
+    def flash(self, c):
+        """The tint over the tile while it flashes, or None: just found (NewDevices)."""
         if NewDevices.shared().has(self.device["id"]):
-            return [c["node_body"], NewDevices.tint(c["info"])]
-        return [c["node_body"]]
+            return NewDevices.tint(c["info"])
+        return None
 
     def paintEvent(self, event):
         self._paint_flat(event)
@@ -627,7 +636,7 @@ class Tile(QWidget):
         """The tile itself (paintEvent adds the Console style's gloss and edges)."""
         c = _colors()
         with QPainter(self) as p:
-            flash = NewDevices.shared().has(self.device["id"])  # just found: the tile flashes
+            flash = self.flash(c)  # just found, or another reason: the tile flashes
             if self.rect().adjusted(6, self.head_height() + 1, -6, -6).contains(event.rect()):
                 # (only inside the body: its fill, not the title bar)
                 for color in self.body_colors():
@@ -638,8 +647,8 @@ class Tile(QWidget):
             path = QPainterPath()
             path.addRoundedRect(r, 6, 6)
             p.fillPath(path, c["node_body"])
-            if flash:
-                p.fillPath(path, NewDevices.tint(c["info"]))
+            if flash is not None:
+                p.fillPath(path, flash)
             head_rect = QRectF(r.x(), r.y(), r.width(), self.head_height())
             head = QPainterPath()
             head.addRoundedRect(head_rect, 6, 6)
@@ -689,7 +698,7 @@ class Tile(QWidget):
             font.setBold(True)
             width = head_rect.right() - x - 6
             badge = self.badge()
-            if badge:  # (top right: a rounded label, amber for a backup)
+            if badge:  # (top right: a rounded label, red for a backup)
                 font.setPixelSize(11)
                 p.setFont(font)
                 w = p.fontMetrics().horizontalAdvance(badge[0]) + 10
@@ -742,11 +751,11 @@ class AmpTile(Tile):
     `resized`: its meters or height changed with a reading."""
 
     resized = Signal()
-    show_priority = False  # (Monitoring's Priority button: the priority in use shown)
 
     def __init__(self, device, code, style, issues=()):
         super().__init__(device, code, style, issues)
         self.priority = None  # ("P2", severity, tooltip) of the inputs routed, or None
+        Blinker.shared().tick.connect(self._blink)
         self.heard = {}  # {input: {slot}}: the source slots that have had signal (unica.hear)
         self.setFixedSize(TILE_W, TILE_H)  # (taller when it has names: set_reading)
         box = self.box
@@ -777,7 +786,21 @@ class AmpTile(Tile):
         powersoftview.MeterHistory(ip, kind, index, title.strip(), self.window()).show()
 
     def badge(self):
-        return self.priority[:2] if self.show_priority and self.priority else None
+        return self.priority[:2] if self.priority else None
+
+    def backup(self):
+        """Whether an input went down to a backup priority (the badge red)."""
+        return bool(self.priority and self.priority[1])
+
+    def flash(self, c):
+        """The tile flashes red while an input is on a backup priority."""
+        if self.backup():
+            return NewDevices.tint(c["error"])
+        return super().flash(c)
+
+    def _blink(self, *_):
+        if self.backup():
+            self.update()
 
     def event(self, event):
         if event.type() == QEvent.ToolTip and self.badge() and \
@@ -788,7 +811,7 @@ class AmpTile(Tile):
 
     def _priority(self, meters):
         """The priority in use of the inputs routed to an output: the lowest of them (P1 when
-        all are on their first source), amber for a backup; each input's in its tooltip."""
+        all are on their first source), red for a backup; each input's in its tooltip."""
         kept = getattr(self, "kept", {})
         sources = unica.input_sources({"inputs": kept.get("inputs"),
                                        "outputs": kept.get("outputs"), "meters": meters},
@@ -802,11 +825,10 @@ class AmpTile(Tile):
                                               " · " + s["source"] if s.get("source") else "")
                             for s in ranked)
             priority = ("P%d" % worst["rank"],
-                        "warning" if any(s["backup"] for s in ranked) else None, tip)
+                        "error" if any(s["backup"] for s in ranked) else None, tip)
         if priority != self.priority:
             self.priority = priority
-            if self.show_priority:
-                self.update()
+            self.update()
 
     def set_reading(self, reading):
         """Show a reading: Powersoft (unica) or L-Acoustics (lacoustics.amp_reading). A
@@ -2103,30 +2125,19 @@ class MonitoringPage(QWidget):
         self.show_box.addItem("Problems Only", True)
         self.show_box.currentIndexChanged.connect(lambda _=None: self.refresh())
         left.addWidget(self.show_box)
-        self.hold = QPushButton("Peak")
-        self.hold.setCheckable(True)
-        self.hold.setToolTip("Keep the highest peak on every meter until turned off")
-        self.hold.toggled.connect(self._peak_hold)
-        self.hold.setStyleSheet("QPushButton:checked { background: palette(highlight); "
-                                "border-color: palette(highlight); color: #ffffff; }")
-        left.addWidget(self.hold)
         self.hide_names = QPushButton("Hide Names")
         self.hide_names.setCheckable(True)
         self.hide_names.setToolTip("Channel numbers only under the meters, the meters taller; "
                                    "each name stays in its tooltip")
         self.hide_names.toggled.connect(self._hide_names)
-        self.hide_names.setStyleSheet(self.hold.styleSheet())
-        for button in (self.hold, self.hide_names):  # (no focus ring: toggles, as the tabs)
-            button.setFocusPolicy(Qt.NoFocus)
+        self.hide_names.setStyleSheet(TOGGLE_STYLE)
+        self.hide_names.setFocusPolicy(Qt.NoFocus)  # (no focus ring: toggles, as the tabs)
         left.addWidget(self.hide_names)
-        self.show_priority = QPushButton("Priority")
-        self.show_priority.setCheckable(True)
-        self.show_priority.setToolTip("Each amp's priority in use, top right; a backup in "
-                                      "amber")
-        self.show_priority.toggled.connect(self._show_priority)
-        self.show_priority.setStyleSheet(self.hold.styleSheet())
-        self.show_priority.setFocusPolicy(Qt.NoFocus)
-        left.addWidget(self.show_priority)
+        clips = QPushButton("Clear Clips")
+        clips.setToolTip("Clear every clip light")
+        clips.setFocusPolicy(Qt.NoFocus)
+        clips.clicked.connect(clear_clips)
+        left.addWidget(clips)
         top.addWidget(self.show_side)
         self.tabs_pad = QSpacerItem(0, 0, QSizePolicy.Fixed, QSizePolicy.Minimum)
         top.addItem(self.tabs_pad)
@@ -2561,14 +2572,6 @@ class MonitoringPage(QWidget):
         self.pending[device_id] = merged
         if not self.frame.isActive():
             self.frame.start()
-
-    def _peak_hold(self, on):
-        Meter.hold = on
-
-    def _show_priority(self, on):
-        AmpTile.show_priority = on
-        for tile in self.amps.tiles.values():
-            tile.update()
 
     def _hide_names(self, on):
         NameTag.hidden = on

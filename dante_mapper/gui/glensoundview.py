@@ -8,6 +8,7 @@ changed(label, value), the label as in glensound.settings_for."""
 
 import math
 import time
+import weakref
 
 from PySide6.QtCore import QLineF, QPointF, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import (QBrush, QColor, QFont, QImage, QLinearGradient, QPainter,
@@ -371,12 +372,27 @@ def _plasma_strip(p, image, kind, width, height, hot, scale):
     p.drawImage(0, 0, blur)
 
 
+METERS = weakref.WeakSet()  # (every meter: clear_clips)
+
+
+def clear_clips():
+    """Clear every latched clip light (Monitoring → Clear Clips)."""
+    for meter in list(METERS):
+        try:
+            if meter.latched:
+                meter.latched = False
+                meter.setToolTip("")
+                meter.update()
+        except RuntimeError:  # (deleted)
+            pass
+
+
 class Meter(QWidget):
     """A vertical peak meter in dBFS (None: no signal read), with a clip light at the top: red
     from the first clip until clicked. `clipped(bool)`: the channel reached CLIP, or HOLD
     seconds after it last did, it no longer has."""
 
-    hold = False  # Peak (Monitoring): its meters keep their highest peak until turned off
+    hold = False  # Peak hold (Meter Settings): Monitoring's meters keep their highest peak
     follows_hold = False  # (a Monitoring meter: Meter.hold applies; Config's do not)
     fall = False  # Smooth Fall: set_meter_fall (no setting now: off)
     rms = False  # input meters as RMS (Settings → Input Meters): set_meter_input
@@ -398,6 +414,7 @@ class Meter(QWidget):
         self.clip_at = None  # (when it last clipped)
         self.clipping = False
         self.latched = False  # (the clip light: on from a clip until clicked)
+        METERS.add(self)
         self.timeline = False  # (a click opens its timeline: set_timeline)
         self.light_room = 0  # (px added above the travel for the clip light, where the inset
         # has no room for it: set with the meter's height)

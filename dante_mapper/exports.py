@@ -191,15 +191,31 @@ def errors(model, issues=None):
 CONNECTCAD_HEADERS = ["Name", "Make", "Model", "Quantity", "Category", "IP Address",
                       "MAC Address", "VLAN", "Switch", "Switch Port", "Secondary IP Address",
                       "Secondary MAC Address", "Secondary VLAN", "Secondary Switch",
-                      "Secondary Switch Port", "Location"]
+                      "Secondary Switch Port", "Location", "Receives", "Sends To"]
+
+
+def _connectcad_routing(model):
+    """{device name: (receives, sends to)}: each routed receive channel as "In 1 ← FOH L"
+    on the receiver, and each receiver it feeds on the transmitter, from the Routing table."""
+    receives, sends = {}, {}
+    for rx, rx_ch, tx, tx_ch, *_ in routing(model)[1]:
+        if not tx:
+            continue
+        receives.setdefault(rx, []).append("%s ← %s %s" % (rx_ch, tx, tx_ch))
+        if rx not in sends.setdefault(tx, []):
+            sends[tx].append(rx)
+    return {name: ("; ".join(receives.get(name, [])), ", ".join(sends.get(name, [])))
+            for name in set(receives) | set(sends)}
 
 
 def connectcad_devices(model):
     """Every device and switch, for ConnectCAD > Update > Create Devices from Worksheet: Name,
     Make, Model and Quantity (1), then its network details, which ConnectCAD keeps in the
-    record "Imported Device Data" on each device. ConnectCAD skips a row with no make or model:
+    record "Imported Device Data" on each device, and its audio routing (Receives, Sends To).
+    ConnectCAD skips a row with no make or model:
     those not known are "Generic" and the device type."""
     names = _names(model)
+    routes = _connectcad_routing(model)
     rows = []
     for d in sorted(model["devices"], key=lambda d: _natural(d["name"])):
         if d.get("kind") == "self":
@@ -217,13 +233,14 @@ def connectcad_devices(model):
                 names.get(a.get("switch"), ""), a.get("port") or ""])
         kind = d.get("role") or d.get("kind") or "Network Device"
         rows.append([d["name"], d.get("manufacturer") or "Generic", d.get("model") or kind, 1,
-                     kind] + sides[0] + sides[1] + [""])
+                     kind] + sides[0] + sides[1] + [""] +
+                    list(routes.get(d["name"], ("", ""))))
     for s in sorted(model["switches"], key=lambda s: _natural(s["name"])):
         info = s.get("info") or {}
         rows.append([s["name"], info.get("vendor") or "Generic", info.get("model") or
                      "Network Switch", 1,
                      "Network Switch", s.get("ip") or "", s.get("mac") or "", "", "", ""] +
-                    [""] * 5 + [info.get("location") or ""])
+                    [""] * 5 + [info.get("location") or "", "", ""])
     return CONNECTCAD_HEADERS, rows
 
 

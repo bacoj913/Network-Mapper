@@ -354,6 +354,28 @@ class AmpOutputsTest(unittest.TestCase):
         other = monitoring.AmpTile(dict(d, id="a3", unica=None), None, "split")
         self.assertFalse(any(b.meter.timeline for b in other.outputs.bars))
 
+    def test_clear_clips(self):
+        from dante_mapper.gui import glensoundview as G
+        meters = [G.Meter(80), G.Meter(80)]
+        for meter in meters:
+            meter.latched = True
+        G.clear_clips()
+        self.assertFalse(any(m.latched for m in meters))
+
+    def test_priority_badge(self):
+        """The priority in use always shown; a backup in red, the tile flashing."""
+        d = {"id": "a4", "name": "AMP-4", "kind": "amplifier", "ips": ["192.0.2.12"],
+             "unica": {"model": "X4L", "health": {}}}
+        tile = monitoring.AmpTile(d, None, "split")
+        self.assertIsNone(tile.badge())
+        tile.priority = ("P1", None, "In 1: P1")
+        self.assertEqual(tile.badge(), ("P1", None))
+        self.assertFalse(tile.backup())
+        self.assertIsNone(tile.flash(monitoring._colors()))
+        tile.priority = ("P2", "error", "In 1: P2")
+        self.assertTrue(tile.backup())
+        self.assertIsNotNone(tile.flash(monitoring._colors()))
+
     def test_alarms(self):
         d = {"id": "a1", "name": "AMP-1", "kind": "amplifier", "ips": ["192.0.2.10"],
              "unica": {"model": "X4L", "health": {}}}

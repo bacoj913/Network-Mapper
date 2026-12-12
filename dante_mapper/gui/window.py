@@ -969,6 +969,7 @@ class MainWindow(QMainWindow):
         self.act_sidebar.setShortcut(QKeySequence("Meta+Ctrl+S" if sys.platform == "darwin"
                                                   else "Ctrl+Alt+S"))
         self.act_settings = a("Settings…", lambda: self.edit_settings(), "Ctrl+,")
+        self.act_meter_settings = a("Meter Settings…", lambda: self.edit_settings("Meters"))
         self.act_open = a("Open Map…", self.open_map, QKeySequence.Open)
         self.act_save = a("Save Map…", self.save_map, QKeySequence.Save)
         self.act_export = a("Picture of the Map…", self.export_picture, "Ctrl+E")
@@ -1228,6 +1229,7 @@ class MainWindow(QMainWindow):
         m.addSeparator()
         # (On a Mac, Settings goes to the application menu by its role.)
         m.addAction(self.act_settings)
+        m.addAction(self.act_meter_settings)
         m.addSeparator()
         m.addAction(self.act_quit)
         # Edit
@@ -5390,7 +5392,8 @@ class MainWindow(QMainWindow):
                     "beta_preamp", "beta_bridge", "confirm_changes", "round_corners",
                     "vlan_labels", "port_tags", "join_stations", "earlier_names", "monitor_tape",
                     "ui_style", "meter_style", "meter_unit", "meter_reference", "meter_fall",
-                    "meter_input", "meter_limiter", "meter_clamp", "debug_tools",
+                    "meter_input", "meter_limiter", "meter_clamp", "line_meter", "peak_hold",
+                    "debug_tools",
                     "switch_blink", "trunk", "trunk_interfaces",
                     "trunk_addresses"):
             self.settings.setValue("pref_" + key, p[key])
@@ -5417,8 +5420,11 @@ class MainWindow(QMainWindow):
         set_meter_input(p["meter_input"])
         set_meter_gr(p["meter_limiter"], p["meter_clamp"])
         set_meter_unit(p["meter_unit"], p.get("meter_reference") or "ebu")
+        from .glensoundview import Meter
+        Meter.hold = bool(p.get("peak_hold"))  # (Monitoring's meters)
         from . import powersoftview
         powersoftview.set_debug_tools(p["debug_tools"])  # (Record Meters)
+        powersoftview.set_line_meter(p.get("line_meter") or "dBu")
         from .. import unica
         unica.set_channel_controls(bool(p["beta"] and p["beta_ps_channel"]))
         switches.set_preamp_control(self.beta_on("preamp"))

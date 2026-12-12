@@ -2117,6 +2117,11 @@ class ExportsTest(unittest.TestCase):
                          ("172.31.10.31", "SW-STAGE-B"))
         switch = dict(zip(headers, next(r for r in rows if r[0] == "SW-STAGE")))
         self.assertEqual((switch["Make"], switch["Category"]), ("Netgear", "Network Switch"))
+        self.assertTrue(all(len(r) == len(headers) for r in rows))
+        fill = dict(zip(headers, next(r for r in rows if r[0] == "AMP-FILL")))
+        self.assertIn("In 1 ← FOH-CONSOLE FILL", fill["Receives"])
+        console = dict(zip(headers, next(r for r in rows if r[0] == "FOH-CONSOLE")))
+        self.assertIn("AMP-FILL", console["Sends To"])
 
     def test_routing_table(self):
         """The routing table lists every receive channel, routed or not, in name and number

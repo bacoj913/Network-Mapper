@@ -1220,6 +1220,21 @@ class LineOutputTest(unittest.TestCase):
         self.assertAlmostEqual(self.unica.line_clip("192.0.2.31", [states[1]]), 2.75,
                                delta=0.05)
 
+    def test_line_marks(self):
+        from dante_mapper.gui import powersoftview as pv
+        clip = self.unica.DBU_PEAK_V * 10 ** (7 / 20.0)  # (clip at +7 dBu)
+        try:
+            pv.set_line_meter("dBu")  # (the default)
+            marks = dict((label, db) for db, label in pv.line_marks(clip))
+            self.assertAlmostEqual(marks["+6"], -1.0)
+            self.assertAlmostEqual(marks["0"], -7.0)
+            self.assertNotIn("+12", marks)
+            self.assertIn("+7.0 dBu", pv.line_tip(clip))
+            pv.set_line_meter("clip")
+            self.assertEqual(pv.line_marks(clip)[0], (0.0, "0"))
+        finally:
+            pv.set_line_meter("dBu")
+
     def test_speaker_outputs(self):
         states = [{"volts": 40.0, "headroom": 12.0}]
         self.assertIsNone(self.unica.line_clip("192.0.2.32", states))
