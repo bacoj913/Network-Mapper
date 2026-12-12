@@ -378,7 +378,7 @@ class NameTag(QWidget):
                    Qt.AlignRight | Qt.AlignVCenter, text)
 
 
-def _outputs(meters, model=None):
+def _outputs(meters, model=None, key=None):
     """An amplifier's output levels for its meters: (levels, heats, gain reductions). A
     Powersoft amplifier's from each output's peak voltage (on the Config page's volts scale),
     colored by the voltage against its model's maximum (powersoftview.output_heat), with its
@@ -388,9 +388,16 @@ def _outputs(meters, model=None):
     levels = meters.get("outputs") or []
     if not any(isinstance(s.get("volts"), (int, float)) for s in states):
         return levels, (), ()
-    return ([powersoftview.volts_db(s.get("volts")) for s in states],
-            [powersoftview.output_heat(s.get("volts"), model) for s in states],
+    line = unica.line_clip(key, states) if key else None  # (line outputs: dB under clip)
+    return ([powersoftview.output_level(s, line) for s in states],
+            [powersoftview.output_heat(s.get("volts"), model, s, line) for s in states],
             [(s.get("limiter"), s.get("clamp")) for s in states])
+
+
+def _amp_key(device):
+    """The key of an amplifier's line output estimate (unica.line_clip): its address, as the
+    Config page reads it."""
+    return (device.get("unica") or {}).get("ip") or (device.get("ips") or [None])[0]
 
 
 def _alarms(health):
@@ -547,6 +554,11 @@ class Tile(QWidget):
         """The title bar's height: one row with Hide Names."""
         return HEAD_ONE if NameTag.hidden else HEAD
 
+    def badge(self):
+        """Text for the title bar's top right corner and its severity (None: plain), or
+        None (AmpTile: the priority in use)."""
+        return None
+
     def subtitle(self):
         """The title bar's second line: its address, then its cable tape label (the address
         first, on the tape's first color; the model is in the Details panel)."""
@@ -676,6 +688,24 @@ class Tile(QWidget):
             font.setPixelSize(12)
             font.setBold(True)
             width = head_rect.right() - x - 6
+            badge = self.badge()
+            if badge:  # (top right: a rounded label, amber for a backup)
+                font.setPixelSize(11)
+                p.setFont(font)
+                w = p.fontMetrics().horizontalAdvance(badge[0]) + 10
+                box = QRectF(head_rect.right() - w - 5, head_rect.y() + 3, w, 15)
+                if badge[1]:
+                    p.setPen(Qt.NoPen)
+                    p.setBrush(c[badge[1]])
+                    p.drawRoundedRect(box, 4, 4)
+                    p.setPen(c["accent_text"])
+                else:
+                    p.setPen(QPen(ink, 1))
+                    p.setBrush(Qt.NoBrush)
+                    p.drawRoundedRect(box, 4, 4)
+                p.drawText(box, Qt.AlignCenter, badge[0])
+                p.setBrush(Qt.NoBrush)
+                width -= w + 6
             # The text in the ink that reads on the color under it: across a split tape, the part
             # over the second color in that color's ink.
             later = QPainterPath()
@@ -712,9 +742,11 @@ class AmpTile(Tile):
     `resized`: its meters or height changed with a reading."""
 
     resized = Signal()
+    show_priority = False  # (Monitoring's Priority button: the priority in use shown)
 
     def __init__(self, device, code, style, issues=()):
         super().__init__(device, code, style, issues)
+        self.priority = None  # ("P2", severity, tooltip) of the inputs routed, or None
         self.heard = {}  # {input: {slot}}: the source slots that have had signal (unica.hear)
         self.setFixedSize(TILE_W, TILE_H)  # (taller when it has names: set_reading)
         box = self.box
@@ -744,6 +776,38 @@ class AmpTile(Tile):
                                     index + 1)
         powersoftview.MeterHistory(ip, kind, index, title.strip(), self.window()).show()
 
+    def badge(self):
+        return self.priority[:2] if self.show_priority and self.priority else None
+
+    def event(self, event):
+        if event.type() == QEvent.ToolTip and self.badge() and \
+                event.pos().y() < HEAD_ONE and event.pos().x() > self.width() - 50:
+            QToolTip.showText(event.globalPos(), self.priority[2], self)
+            return True
+        return super().event(event)
+
+    def _priority(self, meters):
+        """The priority in use of the inputs routed to an output: the lowest of them (P1 when
+        all are on their first source), amber for a backup; each input's in its tooltip."""
+        kept = getattr(self, "kept", {})
+        sources = unica.input_sources({"inputs": kept.get("inputs"),
+                                       "outputs": kept.get("outputs"), "meters": meters},
+                                      self.heard)
+        ranked = [s for s in sources if s.get("rank")]
+        if not ranked:
+            priority = None
+        else:
+            worst = max(ranked, key=lambda s: s["rank"])
+            tip = "\n".join("In %d: P%d%s" % (s["index"], s["rank"],
+                                              " · " + s["source"] if s.get("source") else "")
+                            for s in ranked)
+            priority = ("P%d" % worst["rank"],
+                        "warning" if any(s["backup"] for s in ranked) else None, tip)
+        if priority != self.priority:
+            self.priority = priority
+            if self.show_priority:
+                self.update()
+
     def set_reading(self, reading):
         """Show a reading: Powersoft (unica) or L-Acoustics (lacoustics.amp_reading). A
         reading carries only what changed (meters several times a second, health every few
@@ -758,6 +822,7 @@ class AmpTile(Tile):
             if d.get("unica") is not None and reading.get("meters"):
                 # (the slots that have had signal: a later drop from one is a backup)
                 unica.hear(self.heard, reading["meters"])
+                self._priority(reading["meters"])
             if self._meters_only(reading):
                 return
         if reading is None:  # (what the scan found)
@@ -784,7 +849,8 @@ class AmpTile(Tile):
         if meters:
             self.inputs.set_levels(meters.get("inputs") or [], _clips(meters, "inputs"),
                                    rms=meters.get("input_rms") or ())
-            levels, heats, grs = _outputs(meters, (self.device.get("unica") or {}).get("model"))
+            levels, heats, grs = _outputs(
+                meters, (self.device.get("unica") or {}).get("model"), _amp_key(self.device))
             self.outputs.set_levels(levels, _clips(meters, "outputs"), heats, grs or None)
         # The names: edited in Config, else the amplifier's (its outputs' as just read).
         shown = channelnames.names(d)
@@ -861,7 +927,8 @@ class AmpTile(Tile):
         self.kept_meters = meters
         self.inputs.set_levels(meters["inputs"], _clips(meters, "inputs"),
                                rms=meters.get("input_rms") or ())
-        levels, heats, grs = _outputs(meters, (self.device.get("unica") or {}).get("model"))
+        levels, heats, grs = _outputs(
+                meters, (self.device.get("unica") or {}).get("model"), _amp_key(self.device))
         self.outputs.set_levels(levels, _clips(meters, "outputs"), heats, grs or None)
         return True
 
@@ -2052,6 +2119,14 @@ class MonitoringPage(QWidget):
         for button in (self.hold, self.hide_names):  # (no focus ring: toggles, as the tabs)
             button.setFocusPolicy(Qt.NoFocus)
         left.addWidget(self.hide_names)
+        self.show_priority = QPushButton("Priority")
+        self.show_priority.setCheckable(True)
+        self.show_priority.setToolTip("Each amp's priority in use, top right; a backup in "
+                                      "amber")
+        self.show_priority.toggled.connect(self._show_priority)
+        self.show_priority.setStyleSheet(self.hold.styleSheet())
+        self.show_priority.setFocusPolicy(Qt.NoFocus)
+        left.addWidget(self.show_priority)
         top.addWidget(self.show_side)
         self.tabs_pad = QSpacerItem(0, 0, QSizePolicy.Fixed, QSizePolicy.Minimum)
         top.addItem(self.tabs_pad)
@@ -2489,6 +2564,11 @@ class MonitoringPage(QWidget):
 
     def _peak_hold(self, on):
         Meter.hold = on
+
+    def _show_priority(self, on):
+        AmpTile.show_priority = on
+        for tile in self.amps.tiles.values():
+            tile.update()
 
     def _hide_names(self, on):
         NameTag.hidden = on

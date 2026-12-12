@@ -297,6 +297,32 @@ def rated_volts(model):
     return None
 
 
+# Line outputs (an OP-88 fitted to an X series or Unica amplifier): the outputs clip at line
+# level, a few volts, not at the model's speaker voltage. Seen from the meters: the voltage
+# times the headroom (how far under clip, as a ratio) is the clip voltage. Under LINE_MAX_V:
+# metered as dB under clip, as Armonia does, not on the volts scale.
+LINE_MAX_V = 30.0  # V peak: speaker outputs clip at 100 V and more
+CLIP_SAMPLES = 40  # the estimates kept for each amplifier
+CLIP_ESTIMATES = {}  # amplifier (its address) -> deque of clip voltages seen
+
+
+def line_clip(key, states=()):
+    """An amplifier's clip voltage when its outputs are line outputs (else None), from the
+    output states of its meters (parse_meters "output"), added to those seen before. Only
+    outputs with signal count (at least 0.05 V, under 40 dB from clip)."""
+    seen = CLIP_ESTIMATES.get(key)
+    for s in states or ():
+        v, room = s.get("volts"), s.get("headroom")
+        if isinstance(v, (int, float)) and v >= 0.05 and room is not None and room < 40:
+            if seen is None:
+                seen = CLIP_ESTIMATES[key] = collections.deque(maxlen=CLIP_SAMPLES)
+            seen.append(v * 10 ** (room / 20.0))
+    if not seen:
+        return None
+    clip = sorted(seen)[len(seen) // 2]
+    return clip if clip < LINE_MAX_V else None
+
+
 def parse_slows(slows):
     """A slow meter's health: {"psu_temp", "temps": [°C of each amplifier module's side A and
     B, module by module: 4 modules on every model, not one per output], "moderate",
@@ -593,6 +619,7 @@ def parse_meters(meters):
                        "limit": reduction is not None and reduction < -0.1,
                        "reduction": round(reduction or 0.0, 1),
                        "limiter": _reduction(total), "clamp": _reduction(clamp),
+                       "headroom": room,
                        "signal": bool(ch.get("signal_presence"))})
     load = (meters.get("dsp_tskmgr") or {}).get("dsp_load_avg")
     return {"inputs": inputs, "input_rms": rms, "outputs": outputs, "input_clip": clips,

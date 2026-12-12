@@ -20,7 +20,7 @@ from PySide6.QtWidgets import (QHBoxLayout, QInputDialog, QLabel, QMenu, QPushBu
 from .. import statehistory, unica
 from . import console, statusview, theme
 from .glensoundview import Panel
-from .lacousticsview import PANEL_MARGINS, LAcousticsPage
+from .lacousticsview import PANEL_MARGINS, LAcousticsPage, PowerButton
 from .settingsdialog import _heading
 from .widgets import Segmented
 
@@ -40,9 +40,23 @@ def volts_db(volts):
     return 20 * math.log10(volts / TOP_VOLTS) if volts > 0 else -200.0
 
 
-def output_heat(volts, model):
+LINE_MARKS = (0, -6, -12, -20, -30, -40, -50)  # (a line output's scale: dB under clip)
+
+
+def output_level(state, line=None):
+    """An output's meter level: on the volts scale; a line output (`line`, its clip voltage,
+    unica.line_clip) as dB under clip, clip at the top. None for none read."""
+    if line:
+        room = state.get("headroom")
+        return None if room is None else -room
+    return volts_db(state.get("volts"))
+
+
+def output_heat(volts, model, state=None, line=None):
     """An output's color level: dB under its model's maximum unclipped voltage
     (unica.rated_volts; TOP_VOLTS when not known). None for none read."""
+    if line and state is not None:
+        return output_level(state, line)
     if volts is None:
         return None
     top = unica.rated_volts(model) or TOP_VOLTS
@@ -919,11 +933,7 @@ class PowersoftPage(LAcousticsPage):
         self.reduction_key.setToolTip("Alarms, inputs, gain reduction and events")
         self.reduction_key.clicked.connect(self.show_reduction)
         self.amp_grid.addWidget(self.reduction_key, 1, 1, Qt.AlignLeft)  # (under Power)
-        keys = [k for k in (self.controls.get("Identify"), self.reduction_key,
-                            self.record_key) if k is not None]
-        width = max(k.sizeHint().width() for k in keys)
-        for key in keys:  # (one column of buttons, the same width, the same style)
-            key.setMinimumWidth(width)
+        self.reduction_key.setFixedWidth(PowerButton().width())  # (the size of Power above)
         self.record_note = QLabel("")
         self.record_note.setObjectName("emptyDetail")
         self.record_note.setWordWrap(True)
@@ -1078,7 +1088,8 @@ class PowersoftPage(LAcousticsPage):
             outputs.append(o)
         # (the output meters from the voltage only: the shared refresh sets them from
         # "outputs" too, and a headroom level there would be held as the peak)
-        volts = [volts_db(st.get("volts")) for st in states] if any(
+        self.line = unica.line_clip(reading.get("ip"), states)  # (line outputs: an OP-88)
+        volts = [output_level(st, self.line) for st in states] if any(
             isinstance(st.get("volts"), (int, float)) for st in states) else \
             meters.get("outputs")
         super().refresh(dict(reading, outputs=outputs, meters=dict(meters, outputs=volts)))
@@ -1136,18 +1147,22 @@ class PowersoftPage(LAcousticsPage):
             self.scales["inputs"].set_text(
                 (lambda db: volts_text(full * 10 ** (db / 20.0))) if self.volts else None)
             self.scales["inputs"].unit_tip = "Levels in volts" if self.volts else ""
-        marks = [(volts_db(v), "%g" % v) for v in VOLT_MARKS] if self.volts else \
+        line = getattr(self, "line", None)
+        marks = [(float(d), "%d" % d) for d in LINE_MARKS] if line else \
+            [(volts_db(v), "%g" % v) for v in VOLT_MARKS] if self.volts else \
             [(volts_db(unica.DBU_PEAK_V * 10 ** (d / 20.0)), "%+d" % d if d else "0")
              for d in DBU_MARKS]  # (dBu of a sine, against the output's peak voltage)
         for n, (scale, meter, readout) in enumerate(zip(
                 self.scales["outputs"], self.meters["outputs"], self.readouts)):
             state = states[n] if n < len(states) else {}
             scale.set_marks(marks)
-            scale.unit_tip = "Output in volts" if self.volts else "Output in dBu"
+            scale.unit_tip = ("Line output: dB under clip (%.1f V peak)" % line) if line else \
+                "Output in volts" if self.volts else "Output in dBu"
             meter.set_marks([db for db, _ in marks])
             readout.setVisible(self.volts)
             v, a = state.get("volts"), state.get("amps")
-            meter.set_level(volts_db(v), heat=output_heat(v, self.model),
+            meter.set_level(output_level(state, line), heat=output_heat(v, self.model, state,
+                                                                        line),
                             clip=state.get("clip"))
             meter.set_gr((state.get("limiter"), state.get("clamp")))  # (gain reduction bars)
             meter.setToolTip(output_tip(state) if not meter.latched else meter.toolTip())
