@@ -7,6 +7,8 @@ file.
     VLANs           every VLAN on every switch: its ports, tagged and untagged, IGMP
     Clocks          every device's clock: Dante's PTP, AVB's gPTP, media clock lock
     Errors          every current problem
+    ConnectCAD Devices  every device and switch, for Vectorworks ConnectCAD (Create Devices
+                    from Worksheet), with its addresses, VLAN and switch port
 
 Each is a table: (headers, rows). The tables are written as CSV (one table) or as an Excel
 workbook (.xlsx, one sheet per table, written here without any extra package).
@@ -186,8 +188,48 @@ def errors(model, issues=None):
     return headers, rows
 
 
+CONNECTCAD_HEADERS = ["Name", "Make", "Model", "Quantity", "Category", "IP Address",
+                      "MAC Address", "VLAN", "Switch", "Switch Port", "Secondary IP Address",
+                      "Secondary MAC Address", "Secondary VLAN", "Secondary Switch",
+                      "Secondary Switch Port", "Location"]
+
+
+def connectcad_devices(model):
+    """Every device and switch, for ConnectCAD > Update > Create Devices from Worksheet: Name,
+    Make, Model and Quantity (1), then its network details, which ConnectCAD keeps in the
+    record "Imported Device Data" on each device. ConnectCAD skips a row with no make or model:
+    those not known are "Generic" and the device type."""
+    names = _names(model)
+    rows = []
+    for d in sorted(model["devices"], key=lambda d: _natural(d["name"])):
+        if d.get("kind") == "self":
+            continue
+        ips, nets = list(d.get("ips") or []), list(d.get("networks") or [])
+        by_net = dict(zip(nets, ips)) if len(nets) == len(ips) else {}
+        sides = []
+        for net in ("primary", "secondary"):
+            a = next((a for a in d.get("attachments") or [] if a.get("network") == net),
+                     None) or (topology.primary_attachment(d) or {} if net == "primary" else {})
+            ip = by_net.get(net) or (ips[0] if net == "primary" and ips else "")
+            sides.append([ip, a.get("mac") or (
+                (d.get("macs") or [""])[0] if net == "primary" else ""),
+                a.get("vlan") if a.get("vlan") is not None else "",
+                names.get(a.get("switch"), ""), a.get("port") or ""])
+        kind = d.get("role") or d.get("kind") or "Network Device"
+        rows.append([d["name"], d.get("manufacturer") or "Generic", d.get("model") or kind, 1,
+                     kind] + sides[0] + sides[1] + [""])
+    for s in sorted(model["switches"], key=lambda s: _natural(s["name"])):
+        info = s.get("info") or {}
+        rows.append([s["name"], info.get("vendor") or "Generic", info.get("model") or
+                     "Network Switch", 1,
+                     "Network Switch", s.get("ip") or "", s.get("mac") or "", "", "", ""] +
+                    [""] * 5 + [info.get("location") or ""])
+    return CONNECTCAD_HEADERS, rows
+
+
 BUILDERS = {"Routing": routing, "Devices": devices, "Switch Ports": switch_ports,
-            "VLANs": vlans, "Clocks": clocks, "Errors": errors}
+            "VLANs": vlans, "Clocks": clocks, "Errors": errors,
+            "ConnectCAD Devices": connectcad_devices}
 
 
 def table(model, name):

@@ -2104,6 +2104,20 @@ class ExportsTest(unittest.TestCase):
         self.exports = exports
         self.model = topology.build(demo.raw())
 
+    def test_connectcad_devices(self):
+        """ConnectCAD: Name, Make, Model and Quantity first; every row with a make and model
+        (ConnectCAD skips a row without); both networks' addresses and ports; the switches."""
+        headers, rows = self.exports.connectcad_devices(self.model)
+        self.assertEqual(headers[:4], ["Name", "Make", "Model", "Quantity"])
+        self.assertTrue(all(r[1] and r[2] for r in rows))
+        amp = dict(zip(headers, next(r for r in rows if r[0] == "AMP-MAIN-L")))
+        self.assertEqual((amp["IP Address"], amp["Switch"], amp["Switch Port"], amp["VLAN"]),
+                         ("192.168.10.31", "SW-STAGE", "Port 3", 10))
+        self.assertEqual((amp["Secondary IP Address"], amp["Secondary Switch"]),
+                         ("172.31.10.31", "SW-STAGE-B"))
+        switch = dict(zip(headers, next(r for r in rows if r[0] == "SW-STAGE")))
+        self.assertEqual((switch["Make"], switch["Category"]), ("Netgear", "Network Switch"))
+
     def test_routing_table(self):
         """The routing table lists every receive channel, routed or not, in name and number
         order."""

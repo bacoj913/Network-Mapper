@@ -260,7 +260,7 @@ SORT_ROLE = Qt.UserRole + 5  # a table cell's sort key (natural order: 10.0.0.9 
 # File → Export: each table's menu item.
 EXPORT_TITLES = {"Routing": "Routing Table…", "Devices": "Devices…",
                  "Switch Ports": "Switch Ports…", "VLANs": "VLANs…", "Clocks": "Clocks…",
-                 "Errors": "Errors…"}
+                 "Errors": "Errors…", "ConnectCAD Devices": "ConnectCAD Devices…"}
 # The Devices table's columns: the most important at the left (Name and Status remain the
 # first two), the network details after them.
 DEVICE_COLUMNS = ["Name", "Status", "Type", "IP", "Switch", "Model", "Rate", "Clock",
@@ -976,7 +976,9 @@ class MainWindow(QMainWindow):
                                 "Ctrl+Shift+X")
         self.act_export_report = a("Network Report (PDF)…", self.export_report)
         self.export_actions = {name: a(EXPORT_TITLES[name], lambda _=False, n=name:
-                                       self.export_table(n)) for name in exports.TABLES}
+                                       self.export_table(n)) for name in EXPORT_TITLES}
+        self.export_actions["ConnectCAD Devices"].setToolTip(
+            "For Vectorworks ConnectCAD: Create Devices from Worksheet")
 
         # -- offline designs and routing files --
         self.act_offline = a("Work Offline", self.set_offline, "Ctrl+Shift+O", checkable=True)
@@ -1216,6 +1218,7 @@ class MainWindow(QMainWindow):
         export = m.addMenu("Export")
         for name in exports.TABLES:
             export.addAction(self.export_actions[name])
+        export.addAction(self.export_actions["ConnectCAD Devices"])
         export.addSeparator()
         export.addAction(self.act_export_report)
         export.addAction(self.act_export_all)
