@@ -38,8 +38,8 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QButtonGroup, QC
                                QPushButton, QSizePolicy, QStyle, QTabWidget, QTableView,
                                QTextBrowser, QToolBar, QToolButton, QVBoxLayout, QWidget)
 
-from .. import (__version__, bugreport, colorcode, comms, company, engine, eventlog, exports,
-                intercomedit,
+from .. import (__version__, bugreport, colorcode, comms, company, engine, errorcounts,
+                eventlog, exports, intercomedit,
                 layout as L, logins, netif, nettools, offline, pinger, profilelock, report, roles,
                 resolve, routes, topology, trunk, units, wan)
 from . import (bridgewindow, clockpage, connections, console, errorswindow, gcguard, icons,
@@ -541,13 +541,18 @@ class MainWindow(QMainWindow):
         self.live_reported = {}  # device id -> "offline" / "online": the scan need not log it
         # Offline mode: changes apply to the map on screen (a design), not to the network.
         # Clear Log: each counter's value at that time (a switch port's input errors, its
-        # discards); its error is shown again only if the count increases. Problems that still
-        # apply remain.
+        # discards); its error is shown again only if the count increases, with the times it
+        # came back (errorcounts). Problems that still apply remain.
+        self.counter_state = errorcounts.new_state()
         try:
-            self.counter_baseline = json.loads(self.settings.value("counter_baseline", "{}")
-                                               or "{}")
-        except ValueError:
-            self.counter_baseline = {}
+            saved = json.loads(self.settings.value("counter_state", "") or "{}")
+            if not saved:  # (an earlier version: the values at Clear Log only)
+                saved = {"baseline": json.loads(
+                    self.settings.value("counter_baseline", "{}") or "{}")}
+            for part in self.counter_state:
+                self.counter_state[part].update(saved.get(part) or {})
+        except (ValueError, AttributeError):
+            pass
         self.offline_mode = False
         self.design_dirty = False  # changed since going offline
         self.pending_design = None  # when going back online: the design, to compare with the scan
@@ -2316,6 +2321,7 @@ class MainWindow(QMainWindow):
         live = [i for device, i in self.live_issues.items() if device in ids]
         if live:  # heard since the scan: a device that is now offline
             self.model = dict(self.model, issues=live + list(self.model["issues"]))
+        self._record_states()
         self._fill_monitoring()
         if self.wireless_window is not None:
             self.wireless_window.page.set_receivers(self.receivers())
@@ -3630,6 +3636,18 @@ class MainWindow(QMainWindow):
         if self.model:
             self._fill_issues()
 
+    def _record_states(self):
+        """Every amplifier's alarms, for the Status window's history timelines
+        (statehistory)."""
+        from .. import statehistory, unica
+        from .statusview import powersoft_alarms
+        for d in (self.model or {}).get("devices", []):
+            amp = d.get("unica") or {}
+            if amp.get("health"):
+                statehistory.record(amp.get("ip") or (d.get("ips") or [None])[0], "alarms",
+                                    *powersoft_alarms(amp["health"],
+                                                      unica.model_outputs(amp.get("model"))))
+
     def _log_cleared(self):
         """Clear Log also clears the errors that record events: devices that went offline, and
         the counts so far (a port's input errors, its discards: switch counters only ever
@@ -3643,25 +3661,18 @@ class MainWindow(QMainWindow):
             self.live_issues.clear()
             if self.raw_model:
                 self.set_model(self.raw_model)
-        for issue in (self.model or {}).get("issues", []):
-            if issue.get("counter"):
-                self.counter_baseline[issue["counter"]["key"]] = issue["counter"]["value"]
-        self.settings.setValue("counter_baseline", json.dumps(self.counter_baseline))
+        errorcounts.cleared((self.model or {}).get("issues", []), self.counter_state)
+        self.settings.setValue("counter_state", json.dumps(self.counter_state))
         if self.model:
             self._fill_issues()
-
-    def _counted_again(self, issue):
-        """False for a counter's error that was cleared with the Log and has not increased
-        since."""
-        counter = issue.get("counter")
-        if not counter:
-            return True
-        return counter["value"] > self.counter_baseline.get(counter["key"], -1)
 
     def _with_offline(self, model):
         """The map, its issues preceded by the devices that went offline (without the counts
         cleared with the Log that have not increased since); a suppressed issue marked so."""
-        issues = self.offline_issues() + [i for i in model["issues"] if self._counted_again(i)]
+        before = json.dumps(self.counter_state)
+        issues = self.offline_issues() + errorcounts.follow(model["issues"], self.counter_state)
+        if json.dumps(self.counter_state) != before:  # (an error came back: its count kept)
+            self.settings.setValue("counter_state", json.dumps(self.counter_state))
         if not self.prefs.get("show_notes", True):  # Settings → Errors & Log
             issues = [i for i in issues if i["severity"] in ("error", "warning")]
         issues = [dict(i, suppressed=True) if self._suppressed(i) else i for i in issues]

@@ -15,7 +15,7 @@ from PySide6.QtTest import QTest
 from PySide6.QtGui import QColor, QFontDatabase, QMouseEvent
 from PySide6.QtWidgets import QDialog, QLabel
 
-from .. import demo, engine, eventlog, layout, resolve, routes, topology
+from .. import demo, engine, errorcounts, eventlog, layout, resolve, routes, topology
 from .widgets import Blinker
 from . import (logpage, mapview, offlinedialogs, resolvewindow, routing, settingsdialog, theme,
                window as W)
@@ -1010,10 +1010,10 @@ def _try_clear_log_clears_errors(app, win, report):
     discards, devices that went offline); the ones the scan still finds stay; a count that
     goes up again shows again."""
     problems = []
-    win.counter_baseline = {}  # (an earlier check cleared the Log)
+    win.counter_state = errorcounts.new_state()  # (an earlier check cleared the Log)
     win._fill_issues()
     before = win.sidebar.problem_texts()
-    counted = [t for t in before if "input errors" in t or "discards" in t]
+    counted = [t for t in before if "input errors" in t or "drops outbound" in t]
     if not counted:
         return ["Errors: no counter errors listed before clearing (%s)" % before[:4]]
     win.offline["dev-gone"] = {"name": "OLD-AMP", "about": "", "since": 0}
@@ -1033,10 +1033,11 @@ def _try_clear_log_clears_errors(app, win, report):
     issue = next(i for i in win.model["issues"] if "input errors" in i["text"])
     issue["counter"] = dict(issue["counter"], value=issue["counter"]["value"] + 5)
     win._fill_issues()
-    if not any("input errors" in t for t in win.sidebar.problem_texts()):
-        problems.append("a cleared count that went up again does not show")
+    if not any("input errors" in t and t.endswith("returned 1 time")
+               for t in win.sidebar.problem_texts()):
+        problems.append("a cleared count that went up again does not show as returned once")
     issue["counter"] = dict(issue["counter"], value=issue["counter"]["value"] - 5)
-    win.counter_baseline = {}
+    win.counter_state = errorcounts.new_state()
     win._fill_issues()
     return problems
 

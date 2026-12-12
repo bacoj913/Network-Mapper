@@ -4,7 +4,7 @@ amplifiers use them first (powersoftview: the Status window, with gain reduction
 
 import time
 
-from PySide6.QtCore import QRectF, QSize, Qt
+from PySide6.QtCore import QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QFont, QPainter
 from PySide6.QtWidgets import (QAbstractItemView, QFrame, QHBoxLayout, QLabel, QScrollArea,
                                QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
@@ -72,14 +72,37 @@ def powersoft_inputs(reading, count):
 
 class StatusGrid(QWidget):
     """A row for each check, a column for each channel: "OK" in gray, a problem filled in its
-    severity's color, "·" when not read."""
+    severity's color, "·" when not read. Click a cell: opened(row key, column index), for
+    its history."""
 
     CELL_W, CELL_H, LABEL_W, HEAD_H = 52, 20, 120, 20
+    opened = Signal(str, int)
 
     def __init__(self):
         super().__init__()
         self.setProperty("screen", True)  # (Console, CRT, Plasma: the glass over its grid)
+        self.setMouseTracking(True)
         self.rows, self.columns, self.cells = [], [], {}
+
+    def cell_at(self, x, y):
+        """(row key, column index) under a point, or None."""
+        r, k = int((y - self.HEAD_H) // self.CELL_H), int((x - self.LABEL_W) // self.CELL_W)
+        if y < self.HEAD_H or x < self.LABEL_W or not (0 <= r < len(self.rows)) or \
+                not (0 <= k < len(self.columns)):
+            return None
+        return self.rows[r][0], k
+
+    def mouseMoveEvent(self, event):
+        hit = self.cell_at(event.position().x(), event.position().y())
+        self.setCursor(Qt.PointingHandCursor if hit else Qt.ArrowCursor)
+
+    def mousePressEvent(self, event):
+        hit = self.cell_at(event.position().x(), event.position().y())
+        if hit and event.button() == Qt.LeftButton:
+            self.opened.emit(*hit)
+            event.accept()
+            return
+        super().mousePressEvent(event)
 
     def set_cells(self, rows, columns, cells):
         """`rows`: [(key, name)]; `columns`: [name]; `cells`: {(key, column index): (text,

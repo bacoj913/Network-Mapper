@@ -17,7 +17,7 @@ from PySide6.QtGui import QFont, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import (QHBoxLayout, QInputDialog, QLabel, QMenu, QPushButton,
                                QToolTip, QVBoxLayout, QWidget)
 
-from .. import unica
+from .. import statehistory, unica
 from . import console, statusview, theme
 from .glensoundview import Panel
 from .lacousticsview import PANEL_MARGINS, LAcousticsPage
@@ -965,11 +965,14 @@ class PowersoftPage(LAcousticsPage):
         group = self.reduction_window = QWidget(self, Qt.Window)
         group.setWindowTitle("Status")
         self.alarms = statusview.StatusGrid()
-        self.alarms.setToolTip("Read about every 30 s; changes go to the Log")
+        self.alarms.setToolTip("Read about every 30 s; click a value for its history")
+        self.alarms.opened.connect(lambda key, k: self._state_history("alarms", key, k))
         self.alarms_note = QLabel("Not read")
         self.alarms_note.setObjectName("emptyDetail")
         self.input_state = statusview.StatusGrid()
-        self.input_state.setToolTip("Read every 2 s; a backup priority in amber")
+        self.input_state.setToolTip("A backup priority in amber; click a value for its "
+                                    "history")
+        self.input_state.opened.connect(lambda key, k: self._state_history("inputs", key, k))
         self.input_state_note = QLabel("Not read")
         self.input_state_note.setObjectName("emptyDetail")
         self.reduction = ReductionGrid()
@@ -1029,6 +1032,20 @@ class PowersoftPage(LAcousticsPage):
             index + 1, " (%s)" % name if name else "", unica.LIMITER_NAMES.get(key, key))
         window = ReductionHistory(ip, key, index, title, self.reduction_window)
         window.show()
+
+    def _state_history(self, grid, key, index):
+        """A window with one Status row over time, a band for each channel
+        (statehistoryview)."""
+        from .statehistoryview import StateHistory
+        widget = self.alarms if grid == "alarms" else self.input_state
+        rows = dict(widget.rows)
+        name = self.amp_name or self.reading.get("ip") or ""
+        note = ("Read about every 30 s, kept while the app runs" if grid == "alarms" else
+                "Read every 2 s while this amplifier's Config page is open, kept while the app "
+                "runs")
+        StateHistory(self.reading.get("ip"), grid, key, widget.columns, index,
+                     "%s %s History" % (name, rows.get(key, key)), note,
+                     self.reduction_window).show()
 
     def set_recording(self, on, note=""):
         """Record Meters: "Recording…" while it records; then `note` under the key."""
@@ -1096,10 +1113,14 @@ class PowersoftPage(LAcousticsPage):
         self.reduction.set_states(states[:count] if count else states)
         self.reduction.setVisible(bool(self.reduction.rows))
         self.reduction_note.setVisible(not self.reduction.rows)
-        self.alarms.set_cells(*statusview.powersoft_alarms(reading.get("health"), count))
+        alarms = statusview.powersoft_alarms(reading.get("health"), count)
+        statehistory.record(reading.get("ip"), "alarms", *alarms)
+        self.alarms.set_cells(*alarms)
         self.alarms.setVisible(bool(self.alarms.columns))
         self.alarms_note.setVisible(not self.alarms.columns)
-        self.input_state.set_cells(*statusview.powersoft_inputs(reading, count))
+        inputs = statusview.powersoft_inputs(reading, count)
+        statehistory.record(reading.get("ip"), "inputs", *inputs)
+        self.input_state.set_cells(*inputs)
         self.input_state.setVisible(bool(self.input_state.columns))
         self.input_state_note.setVisible(not self.input_state.columns)
         if self.reduction_window.isVisible():

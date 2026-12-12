@@ -937,7 +937,7 @@ class PortErrorsTest(unittest.TestCase):
             item = next(
                 win.sidebar.sections["problems"].child(i)
                 for i in range(win.sidebar.sections["problems"].childCount())
-                if "1342 input errors" in win.sidebar.sections["problems"].child(i).text(0))
+                if "Port 6: input errors" in win.sidebar.sections["problems"].child(i).text(0))
             win.sidebar._double_clicked(item)
             for _ in range(10):
                 app.processEvents()

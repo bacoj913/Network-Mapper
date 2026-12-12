@@ -1114,7 +1114,7 @@ class TopologyTest(unittest.TestCase):
         """The demo's planted problems are found, errors first."""
         text = " | ".join(i["text"] for i in self.model["issues"])
         self.assertIn("RECORD-PC is on a 100 Mb/s port", text)
-        self.assertIn("1342 input errors", text)
+        self.assertIn("Port 6: input errors (cable fault?)", text)
         self.assertIn("44100 Hz", text)
         self.assertEqual(self.model["issues"][0]["severity"], "error")
 

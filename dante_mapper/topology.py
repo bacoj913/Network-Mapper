@@ -2388,8 +2388,8 @@ def build(raw):
                        % (device["name"], info["speed"], sw["name"], info.get("name") or port),
                        device=device["id"])
             if info.get("in_errors"):
-                _issue(issues, "warning", "%s %s: %d input errors (cable fault?)"
-                       % (sw["name"], info.get("name") or port, info["in_errors"]),
+                _issue(issues, "warning", "%s %s: input errors (cable fault?)"
+                       % (sw["name"], info.get("name") or port),
                        device=device["id"], counter={
                            "key": "%s:%s:in_errors" % (sw["id"], port),
                            "value": info["in_errors"]})
@@ -3867,9 +3867,8 @@ def _check_switch_config(switches, links, uplinks, devices, issues):
                 if att["vlan"] not in on:
                     on.append(att["vlan"])
             if port.get("out_discards"):
-                _issue(issues, "warning", "%s drops outbound frames to %s (%d discards: QoS or "
-                                          "overload)"
-                       % (where(sw, port), device["name"], port["out_discards"]),
+                _issue(issues, "warning", "%s drops outbound frames to %s (QoS or overload?)"
+                       % (where(sw, port), device["name"]),
                        device=device["id"], counter={
                            "key": "%s:%s:out_discards" % (sw["id"], port.get("name")),
                            "value": port["out_discards"]})
