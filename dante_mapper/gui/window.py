@@ -5370,7 +5370,7 @@ class MainWindow(QMainWindow):
                     "beta_preamp", "beta_bridge", "confirm_changes", "round_corners",
                     "vlan_labels", "port_tags", "join_stations", "earlier_names", "monitor_tape",
                     "ui_style", "meter_style", "meter_unit", "meter_reference", "meter_fall",
-                    "meter_input",
+                    "meter_input", "meter_limiter", "meter_clamp",
                     "switch_blink", "trunk", "trunk_interfaces",
                     "trunk_addresses"):
             self.settings.setValue("pref_" + key, p[key])
@@ -5385,8 +5385,8 @@ class MainWindow(QMainWindow):
             p["text_size"]))
         app.setFont(font)
         units.set_system(p["units"])
-        from .glensoundview import (set_meter_fall, set_meter_input, set_meter_style,
-                                    set_meter_unit)
+        from .glensoundview import (set_meter_fall, set_meter_gr, set_meter_input,
+                                    set_meter_style, set_meter_unit)
         set_meter_style(p["meter_style"])
         if theme.MODE.get("style") != (p.get("ui_style") or "flat"):  # Flat or Console
             theme.MODE["style"] = p.get("ui_style") or "flat"
@@ -5395,6 +5395,7 @@ class MainWindow(QMainWindow):
                 self._redraw()  # (the map cards: raised in Console, their outline larger)
         set_meter_fall(False)  # (Smooth Fall: no longer offered, off if saved on before)
         set_meter_input(p["meter_input"])
+        set_meter_gr(p["meter_limiter"], p["meter_clamp"])
         set_meter_unit(p["meter_unit"], p.get("meter_reference") or "ebu")
         from .. import unica
         unica.set_channel_controls(bool(p["beta"] and p["beta_ps_channel"]))

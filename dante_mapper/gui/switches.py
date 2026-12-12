@@ -343,7 +343,6 @@ class SwitchesPage(QWidget):
         top.addSpacing(10)
         self.sections = Segmented(SECTIONS)
         self.sections.set_overflow()  # (those that do not fit: in its » menu)
-        self.sections.set_ring()
         self.sections.changed.connect(self.show_section)
         top.addWidget(self.sections)
         # Another device's sections (built for each kind of device), and Device Settings….

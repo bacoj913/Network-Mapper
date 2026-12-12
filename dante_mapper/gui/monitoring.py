@@ -2455,7 +2455,12 @@ class MonitoringPage(QWidget):
         device_id, reading = item
         if not self.lives or not reading:
             return
-        self.pending[device_id] = dict(self.pending.get(device_id) or {}, **reading)
+        before = self.pending.get(device_id) or {}
+        merged = dict(before, **reading)
+        if before.get("meters") and reading.get("meters") and \
+                "output" in reading["meters"]:  # (Powersoft: two in one frame, their peaks)
+            merged["meters"] = unica.hold_peaks(before["meters"], reading["meters"])
+        self.pending[device_id] = merged
         if not self.frame.isActive():
             self.frame.start()
 

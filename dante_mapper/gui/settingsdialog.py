@@ -46,7 +46,7 @@ PREFS = {
     "startup": "scan", "start_default": False, "auto_rescan": 0, "text_size": "default",
     "units": "metric", "ui_style": "flat", "meter_style": "solid", "meter_unit": "dBFS",
     "meter_reference": "ebu", "meter_fall": False,
-    "meter_input": "ppm",
+    "meter_input": "ppm", "meter_limiter": True, "meter_clamp": True,
     "blink": True,
     "tooltip_delay": "normal", "link_labels": False, "audio_only": False, "show_internet": False,
     "round_corners": True, "port_tags": True,
@@ -721,6 +721,16 @@ class SettingsDialog(QDialog):
                                     "average level of the last 300 ms, from the amplifier's "
                                     "peak readings")
         form.addRow("Input Meters", self.meter_input)
+        self.meter_limiter = QCheckBox("Limiter gain reduction")
+        self.meter_limiter.setToolTip("Powersoft amplifier outputs: an amber bar beside each "
+                                      "output meter, the limiters' gain reduction (0 to -24 dB)")
+        self.meter_limiter.setChecked(bool(self.prefs.get("meter_limiter", True)))
+        self.meter_clamp = QCheckBox("Current clamp gain reduction")
+        self.meter_clamp.setToolTip("Powersoft amplifier outputs: a red bar beside each output "
+                                    "meter, the current clamp's gain reduction (0 to -24 dB)")
+        self.meter_clamp.setChecked(bool(self.prefs.get("meter_clamp", True)))
+        form.addRow("Output Meters", self.meter_limiter)
+        form.addRow("", self.meter_clamp)
         self.meter_unit = _combo(METER_UNITS, self.prefs.get("meter_unit") or "dBFS")
         self.meter_unit.setToolTip("The meters' marks. Amplifier outputs are always in dBu or "
                                    "volts")
@@ -1201,7 +1211,8 @@ class SettingsDialog(QDialog):
             self.ccm_user.setText(d.get("ccm_user", ""))
             self.ccm_password.setText(d.get("ccm_password", ""))
         elif page == "Appearance":
-            for box in ("dark", "vibrant", "colorblind", "blink"):
+            for box in ("dark", "vibrant", "colorblind", "blink", "meter_limiter",
+                        "meter_clamp"):
                 getattr(self, box).setChecked(d[box])
             set_combo(self.text_size, d["text_size"])
             set_combo(self.units, d["units"])
@@ -1292,6 +1303,8 @@ class SettingsDialog(QDialog):
             "meter_style": self.meter_style.currentData(),
             "meter_fall": False,  # (Smooth Fall: no longer offered)
             "meter_input": self.meter_input.currentData(),
+            "meter_limiter": self.meter_limiter.isChecked(),
+            "meter_clamp": self.meter_clamp.isChecked(),
             "meter_unit": self.meter_unit.currentData(),
             "meter_reference": self.meter_reference.currentData(),
             "tooltip_delay": self.tooltip_delay.currentData(),

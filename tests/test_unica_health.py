@@ -121,6 +121,24 @@ class MetersTest(unittest.TestCase):
                          (True, -6.0))
         self.assertEqual(meters["dsp_load"], 40)
 
+    def test_hold_peaks(self):
+        """Updates between readings: each level at its highest, a clip kept, the most gain
+        reduction, so a transient between readings still shows."""
+        def meters(peak, volts, clip, gain):
+            return unica.parse_meters({
+                "source_selection": [{"selected_backup": 0, "meter_peak_0": peak,
+                                      "signal_clipping_active": clip}],
+                "output_process": [{"meter_v_post_peak": volts, "meter_headroom": 10.0,
+                                    "signal_clipping": clip,
+                                    "user_gain_reduction_total": gain}]})
+        loud, quiet = meters(2.0, 80.0, True, 0.5), meters(0.1, 5.0, False, 1.0)
+        held = unica.hold_peaks(unica.hold_peaks(None, loud), quiet)
+        self.assertEqual(held["inputs"], loud["inputs"])
+        self.assertEqual(held["input_clip"], [True])
+        state = held["output"][0]
+        self.assertEqual((state["volts"], state["clip"], state["limiter"]), (80.0, True, -6.0))
+        self.assertEqual(unica.hold_peaks(None, quiet), quiet)
+
     def test_limiter_and_clamp(self):
         """The limiters' gain reduction and the current clamp's, each in dB; the larger one
         is "reduction"."""
@@ -403,9 +421,10 @@ class VoltsScaleTest(unittest.TestCase):
         outputs = [{"index": 1, "name": "", "gain": 0.0, "mute": False, "invert": False,
                     "delay": 0}]
 
-        def reading(volts, headroom):
+        def reading(volts, headroom, clip=False):
             return {"outputs": outputs, "meters": unica.parse_meters({"output_process": [
-                {"meter_v_post_peak": volts, "meter_headroom": headroom}]})}
+                {"meter_v_post_peak": volts, "meter_headroom": headroom,
+                 "signal_clipping": clip}]})}
         page = P.PowersoftPage(reading(0.004, 21000.0), editable=False)
         page._unit(1)
         scale, meter = page.scales["outputs"][0], page.meters["outputs"][0]
@@ -416,7 +435,10 @@ class VoltsScaleTest(unittest.TestCase):
             page.refresh(reading(volts, headroom))
             self.assertEqual(scale.marks, marks)  # (never moves)
         self.assertAlmostEqual(meter.level, P.volts_db(90.0))
-        self.assertAlmostEqual(meter.heat, 0.0)  # (at clip: its color is red)
+        self.assertAlmostEqual(meter.heat, 0.0)
+        self.assertEqual(meter.heat_key, "warning")  # (red only when the amp says it clips)
+        page.refresh(reading(90.0, 1.0, clip=True))
+        self.assertEqual(meter.heat_key, "error")
         page._unit(0)  # back to dB: outputs in dBu, from the same voltage
         self.assertEqual([t for _, t in scale.marks], ["+40", "+30", "+20", "+10", "0", "-12"])
         self.assertAlmostEqual(dict((t, db) for db, t in scale.marks)["+10"],

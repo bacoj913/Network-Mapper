@@ -251,6 +251,44 @@ def _db(ratio):
     return 20 * math.log10(ratio) if isinstance(ratio, (int, float)) and ratio > 0 else None
 
 
+def hold_peaks(held, meters):
+    """Two meter readings (parse_meters) as one: each level, voltage and current at its
+    highest, each clip or limit flag on if either had it, each gain reduction at its most;
+    the rest as in the newer (`meters`). `held` None: `meters`."""
+    if not held:
+        return meters
+
+    def most(a, b, pick=max):
+        return [x if y is None else y if x is None else pick(x, y)
+                for x, y in zip(a, b)] + list(b[len(a):])
+    out = dict(meters)
+    for key in ("inputs", "outputs", "input_volts"):
+        out[key] = most(held.get(key) or [], meters.get(key) or [])
+    out["input_clip"] = [bool(x) or bool(y) for x, y in zip(
+        held.get("input_clip") or [], meters.get("input_clip") or [])] + \
+        list((meters.get("input_clip") or [])[len(held.get("input_clip") or []):])
+    out["slot_volts"] = [most(a, b) for a, b in zip(held.get("slot_volts") or [],
+                                                    meters.get("slot_volts") or [])] + \
+        list((meters.get("slot_volts") or [])[len(held.get("slot_volts") or []):])
+    states = []
+    for n, new in enumerate(meters.get("output") or []):
+        old = (held.get("output") or [])[n:n + 1]
+        if not old:
+            states.append(new)
+            continue
+        old = old[0]
+        state = dict(new)
+        for key in ("volts", "amps"):
+            state[key] = most([old.get(key)], [new.get(key)])[0]
+        for key in ("reduction", "limiter", "clamp"):
+            state[key] = most([old.get(key)], [new.get(key)], min)[0]
+        for key in ("clip", "limit", "signal"):
+            state[key] = bool(old.get(key)) or bool(new.get(key))
+        states.append(state)
+    out["output"] = states
+    return out
+
+
 def _reduction(gain):
     """A gain reduction as a linear gain (1.0: none), in dB (0 or less)."""
     db = _db(gain) if isinstance(gain, (int, float)) and not isinstance(gain, bool) else None
@@ -734,6 +772,7 @@ class Live:
                 self.stop_event.wait(2.0)
                 continue
             self._failed("meters", None)
+            held = None  # (the meters since the last reading: their peaks)
             try:
                 while not self.stop_event.is_set():
                     ws.settimeout(3.0)
@@ -743,12 +782,11 @@ class Live:
                     elif message == "2":
                         ws.send("3")
                     elif message.startswith("42"):
-                        # (meters well before the next reading is due: not parsed. With many
-                        # amplifiers read at once, parsing every update takes the time the
-                        # window needs to draw.)
-                        if time.monotonic() - self.last < 0.8 * self.every and \
-                                '"slows"' not in message:
-                            continue
+                        # (every update read: one before the next reading is due is kept in
+                        # `held`, its peaks with the others', so a transient between readings
+                        # still shows)
+                        early = time.monotonic() - self.last < 0.8 * self.every and \
+                            '"slows"' not in message
                         try:
                             kind, body = json.loads(message[2:])
                         except ValueError:
@@ -758,7 +796,10 @@ class Live:
                             continue
                         parts = {}
                         if isinstance(readings.get("meters"), dict):
-                            parts["meters"] = parse_meters(readings["meters"])
+                            held = hold_peaks(held, parse_meters(readings["meters"]))
+                            if early:
+                                continue
+                            parts["meters"], held = held, None
                         if isinstance(readings.get("slows"), dict):
                             parts["health"] = parse_slows(readings["slows"])
                         if parts:

@@ -87,6 +87,21 @@ def set_meter_input(mode):
     Meter.rms = mode == "rms"
 
 
+GR_SHOWN = {"limiter": True, "clamp": True}  # (Settings → Output Meters)
+
+
+def set_meter_gr(limiter, clamp):
+    """The output meters' gain reduction bars shown: the limiter's, the current clamp's
+    (Settings → Output Meters)."""
+    shown = {"limiter": bool(limiter), "clamp": bool(clamp)}
+    if shown != GR_SHOWN:
+        GR_SHOWN.update(shown)
+        from PySide6.QtWidgets import QApplication
+        for widget in QApplication.allWidgets():
+            if isinstance(widget, Meter) and widget.gr is not None:
+                widget.update()
+
+
 _FALLING = {}  # meter -> the level it falls to
 _GLIDING = set()  # RMS input meters moving toward their last reading, a step each frame
 _FALL = {"timer": None, "last": 0.0, "ms": 16}  # (16 ms: about 60 frames a second)
@@ -302,12 +317,13 @@ def _color_lcd_strip(p, image, kind, width, height, zones, scale):
             bar.setColorAt(at(y), COLOR_LCD[zone][shade])
         bar.setColorAt(0, COLOR_LCD["ok"][shade])
         bar.setColorAt(1, COLOR_LCD["error"][shade])
-    p.fillRect(QRectF(1, 0, width - 2, height), bar)
+    p.fillRect(QRectF(0, 0, width, height), bar)  # (the whole width: meters side by side
+    # only the 1 px line between them apart)
     if kind != "dark":  # (the lit pixels' light: a soft glow at the bar's sides)
         glow = QLinearGradient(0, 0, width, 0)
         for x, alpha in ((0, 60), (0.5, 0), (1, 60)):
             glow.setColorAt(x, QColor(0, 0, 0, alpha))
-        p.fillRect(QRectF(1, 0, width - 2, height), glow)
+        p.fillRect(QRectF(0, 0, width, height), glow)
     grid = QColor(0, 0, 0, 34 if kind != "dark" else 18)  # (faint: a texture, not segments)
     for y in range(LCD_GRID - 1, int(height * scale), LCD_GRID):  # (in screen pixels)
         p.fillRect(QRectF(0, y / scale, width, 1 / scale), grid)
@@ -382,6 +398,7 @@ class Meter(QWidget):
         self.light_room = 0  # (px added above the travel for the clip light, where the inset
         # has no room for it: set with the meter's height)
         self.heat = None  # (dB under clip that sets the color, when the height is another unit)
+        self.heat_key = None  # (its color from the heat: "error" only while it clips)
         self.marks = SCALE  # (the dB levels marked on it)
         self.inset = INSET  # (px above and below its travel: 1 where no scale is beside it)
         self.joined = (False, False)  # (left, right): joined to its neighbors, as one block
@@ -428,8 +445,12 @@ class Meter(QWidget):
             peak = None
         elif peak is None or db >= peak[0] or (not Meter.hold and now - peak[1] > HOLD):
             peak = (db, now)  # (the highest level of the last HOLD seconds, and when)
-        if clip if clip is not None else \
-                db is not None and (db if heat is None else heat) >= CLIP:  # (volts: heat)
+        clips = bool(clip if clip is not None else
+                     db is not None and (db if heat is None else heat) >= CLIP)  # (volts: heat)
+        # (a meter colored by its heat: red only while it clips, amber near clip, else green)
+        key = None if heat is None else "error" if clips else "warning" if heat > LINEUP \
+            else "ok"
+        if clips:
             self.clip_at = now
             if not self.latched:
                 self.latched = True
@@ -448,9 +469,10 @@ class Meter(QWidget):
             _fall_to(self, db)
         elif self in _FALLING:
             del _FALLING[self]
-        if (shown, heat, peak) != (self.level, self.heat, self.peak):
-            self.level, self.heat, self.peak = shown, heat, peak
+        if (shown, key, peak) != (self.level, self.heat_key, self.peak):
+            self.level, self.heat_key, self.peak = shown, key, peak
             self.update()
+        self.heat = heat
 
     def move_to(self, db):
         """The level now `db`, drawn again only where that shows: falling or gliding, most
@@ -533,8 +555,10 @@ class Meter(QWidget):
         the level's sides, the clip light's rectangle and line, and where each level of the
         scale is (worked out once: meters are drawn many times a second)."""
         ext, room, h = self._light(), self.light_room, self.height() - self.light_room
+        bars = [n for n, kind in enumerate(("limiter", "clamp")) if GR_SHOWN[kind]] \
+            if self.gr is not None else []  # (the gain reduction bars shown: 0 limiter, 1 clamp)
         key = (self.width(), self.height(), self.inset, room, ext, self.joined, self.marks,
-               self.gr is not None)
+               tuple(bars))
         if getattr(self, "geo", (None,))[0] == key:
             return self.geo[1]
         left, right = self.joined
@@ -566,13 +590,12 @@ class Meter(QWidget):
                "marks": [QLineF(1, y, self.width() - 1, y) for y in
                          (round(_y(db, h, self.inset)) + 0.5 for db in self.marks)
                          if self.inset < y < h - self.inset]}
-        if self.gr is not None:  # (the level narrower: two bars at its right, a line before
-            # each)
+        if bars:  # (the level narrower: the bars at its right, a line before each)
             gw = max(2, round(self.width() * GR_PART))
             top, bottom = round(_y(0.0, h, self.inset)), round(_y(FLOOR, h, self.inset))
-            geo["x1"] = x1 - 2 * (gw + 1)
-            geo["gr"] = [QRectF(geo["x1"] + 1 + n * (gw + 1), top, gw, bottom - top)
-                         for n in range(2)]
+            geo["x1"] = x1 - len(bars) * (gw + 1)
+            geo["gr"] = [(QRectF(geo["x1"] + 1 + n * (gw + 1), top, gw, bottom - top), bar)
+                         for n, bar in enumerate(bars)]
             geo["marks"] = [QLineF(line.x1(), line.y1(), geo["x1"], line.y2())
                             for line in geo["marks"]]
         self.geo = (key, geo)
@@ -627,8 +650,8 @@ class Meter(QWidget):
         level = self.level
         if level is not None:
             top = round(_y(level, h, self.inset))  # (on whole pixels: crisp edges)
-            if self.heat is not None:  # (one color, from the heat)
-                key = "error" if self.heat > HOT else "warning" if self.heat > LINEUP else "ok"
+            if self.heat_key is not None:  # (one color, from the heat)
+                key = self.heat_key
                 p.fillRect(QRectF(x0, top, x1 - x0, geo["floor"] - top), c[key])
             else:
                 for low, high, y_low, y_high, key in geo["zones"]:
@@ -662,7 +685,8 @@ class Meter(QWidget):
         if style == "lcd":
             line.setAlphaF(0.35)
         scale = max(1.0, abs(p.deviceTransform().m11()))
-        for n, (rect, db) in enumerate(zip(geo["gr"], self.gr)):
+        for rect, n in geo["gr"]:
+            db = self.gr[n]
             p.fillRect(QRectF(rect.left() - 1, rect.top(), 1, rect.height()), line)
             depth = round(rect.height() * min(1.0, -db / GR_RANGE)) if db < 0 else 0
             depth = max(1, depth) if db < 0 else 0
@@ -752,7 +776,7 @@ class Meter(QWidget):
         scale = round(max(1.0, abs(p.deviceTransform().m11())) * 4) / 4.0
         width, height = x1 - x0, bottom - top
         strips = self._strips(style, width, height, zones, scale)
-        lit = strips["red" if self.heat is not None and self.heat > HOT else "lit"]
+        lit = strips["red" if self.heat_key == "error" else "lit"]
         p.drawImage(QRectF(x0, top, width, height), strips["dark"],
                     QRectF(0, 0, width * scale, height * scale))
 
@@ -797,9 +821,8 @@ class Meter(QWidget):
             lit = level is not None and mid >= level
             held = peak is not None and y - pitch < peak <= y  # (its band, gap included:
             # one segment for the peak, never two; in its section's color)
-            if self.heat is not None and lit:
-                zone = "error" if self.heat > HOT else "warning" if self.heat > LINEUP \
-                    else "ok"
+            if self.heat_key is not None and lit:
+                zone = self.heat_key
             color = QColor(c[zone])
             if not lit and not held:
                 color.setAlphaF(0.16)

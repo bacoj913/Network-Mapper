@@ -40,9 +40,8 @@ def volts_db(volts):
 
 
 def volts_text(volts):
-    """A voltage for a scale mark or readout: 0.05, 2.2, 35."""
-    return "%.2f" % volts if volts < 1 else "%.1f" % volts if volts < 10 else \
-        "%d" % round(volts)
+    """A voltage for a scale mark or readout, to a tenth under 10 V: 0.3, 2.2, 35."""
+    return "%.1f" % volts if volts < 10 else "%d" % round(volts)
 
 
 HEARD = {}  # {amplifier ip or serial: unica.hear's slots}, kept while the app runs

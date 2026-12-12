@@ -356,6 +356,22 @@ class AmpOutputsTest(unittest.TestCase):
         bars[2].meter.resize(20, 80)
         self.assertFalse(bars[2].meter.grab().isNull())
 
+    def test_bars_shown(self):
+        """Settings → Output Meters: each gain reduction bar on or off."""
+        from dante_mapper.gui import glensoundview as G
+        meter = G.Meter(80)
+        meter.resize(22, 80)
+        meter.set_gr((-6.0, -3.0))
+        try:
+            self.assertEqual([n for _r, n in meter._geometry()["gr"]], [0, 1])
+            G.set_meter_gr(False, True)
+            self.assertEqual([n for _r, n in meter._geometry()["gr"]], [1])
+            G.set_meter_gr(False, False)
+            self.assertNotIn("gr", meter._geometry())
+            self.assertFalse(meter.grab().isNull())
+        finally:
+            G.set_meter_gr(True, True)
+
 
 class NameLabelTest(unittest.TestCase):
     """Names under the meters: a subscribed input without its device, initials when too long;
