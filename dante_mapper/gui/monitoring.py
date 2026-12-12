@@ -804,7 +804,8 @@ class AmpTile(Tile):
         mains = None
         if d.get("unica") is not None or "health" in kept:
             health = kept.get("health") or {}
-            problems = unica.problems(name, health) if health else []
+            problems = unica.problems(name, health, unica.model_outputs(
+                (d.get("unica") or {}).get("model"))) if health else []
             if getattr(self, "read_error", None):
                 problems = [("error" if not kept else "warning",
                              "Powersoft API: " + self.read_error)] + list(problems)

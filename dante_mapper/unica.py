@@ -182,6 +182,15 @@ def _context():  # system's certificates, unused here, 20 ms each time)
 FANS = {1: "fan control short-circuited", 2: "fan stuck", 3: "fan broken"}
 
 
+def retry_state(info):
+    """Whether an amplifier whose standby was not read at the scan is asked again: its API
+    did not answer that once (busy, a timeout); not one locked by Dante Domain Manager (HTTP
+    409) or not found by discovery."""
+    error = info.get("state_error") or ""
+    return bool(error) and "409" not in error and not info.get("dmd") and \
+        not error.startswith("Not answering")
+
+
 def fan_text(code):
     """A fan fault as the amplifier reports it: "Fault code 3: fan broken" ("" for none; a
     code not in the API's list: "fan fault")."""
@@ -204,10 +213,23 @@ def mains_state(code):
 
 # The status fields read (ext_state, and each of its output_channels): any other one not 0
 # is reported with its name and value, so that no code the amplifier sends is lost.
+# (all the fields UNICA API 1.0.0.8 lists: any other is reserved by Powersoft)
 EXT_KNOWN = {"moderate_over_temperature", "high_over_temperature", "fan", "mains",
-             "power_supply", "generic_hw_fault", "output_channels"}
+             "power_supply", "standby", "generic_hw_fault", "input_channels", "output_channels"}
 OUTPUT_KNOWN = {"protection", "protection_thermal_limiting", "protection_unrecoverable",
-                "generic_load_alarm"}
+                "generic_load_alarm", "pilot_tone_voltage", "load_monitor", "load_detect"}
+INPUT_KNOWN = {"pilot_tone_detect"}
+# An output's checks that are false when out of range (true: in range, disabled or not
+# available), each with its text: ext_state output_channels, then the slow output_process
+# (those only while the amplifier marks the reading valid).
+OUTPUT_RANGE = (("pilot_tone_voltage", "pilot tone voltage out of range"),
+                ("load_monitor", "load monitor out of range"),
+                ("load_detect", "load detect out of range"))
+PROCESS_RANGE = (("pilot_tone_detected", "pilot_tone_validity", "pilot tone not detected"),
+                 ("pilot_tone_detected_impedence", "pilot_tone_impedance_validity",
+                  "pilot tone impedance not detected"),
+                 ("detected_nominal_impedence", "nominal_impedance_validity",
+                  "nominal impedance out of threshold"))
 
 
 def _unread(ext):
@@ -215,10 +237,20 @@ def _unread(ext):
     def flagged(value):
         return isinstance(value, (bool, int, float)) and value
     out = [(key, ext[key]) for key in sorted(ext) if key not in EXT_KNOWN and flagged(ext[key])]
-    for n, o in enumerate(ext.get("output_channels") or [], 1):
-        if isinstance(o, dict):
-            out += [("Out %d %s" % (n, key), o[key]) for key in sorted(o)
-                    if key not in OUTPUT_KNOWN and flagged(o[key])]
+    for label, known, rows in (("Out", OUTPUT_KNOWN, ext.get("output_channels")),
+                               ("In", INPUT_KNOWN, ext.get("input_channels"))):
+        for n, o in enumerate(rows or [], 1):
+            if isinstance(o, dict):
+                out += [("%s %d %s" % (label, n, key), o[key]) for key in sorted(o)
+                        if key not in known and flagged(o[key])]
+    return out
+
+
+def _out_of_range(o, process):
+    """[text]: an output's checks out of range (OUTPUT_RANGE, PROCESS_RANGE)."""
+    out = [text for key, text in OUTPUT_RANGE if o.get(key) is False]
+    out += [text for key, valid, text in PROCESS_RANGE
+            if process.get(valid) is True and process.get(key) is False]
     return out
 
 
@@ -276,9 +308,12 @@ def parse_slows(slows):
     """A slow meter's health: {"psu_temp", "temps": [°C of each amplifier module's side A and
     B, module by module: 4 modules on every model, not one per output], "moderate",
     "high", "fan", "mains", "psu" (its code: 1 the thermal limiter), "psu_limiter", "hw_fault",
-    "unread": [(field, value)] (other status fields not 0), "outputs": [{"protection",
-    "thermal", "unrecoverable", "load_alarm"}]}."""
+    "unread": [(field, value)] (status fields the API does not list, not 0), "outputs":
+    [{"protection", "thermal", "unrecoverable", "load_alarm", "range": [its checks out of
+    range]}], "inputs": [{"pilot_tone": False when out of range}]} (every output and input
+    sent: 8 whatever the model; problems counts the model's)."""
     ext = slows.get("ext_state") or {}
+    process = slows.get("output_process") or []
     temps = []
     for module in slows.get("ampli") or []:
         for key in ("temp_ch_a_peak", "temp_ch_b_peak"):
@@ -296,8 +331,13 @@ def parse_slows(slows):
             "outputs": [{"protection": bool(o.get("protection")),
                          "thermal": bool(o.get("protection_thermal_limiting")),
                          "unrecoverable": bool(o.get("protection_unrecoverable")),
-                         "load_alarm": bool(o.get("generic_load_alarm"))}
-                        for o in ext.get("output_channels") or [] if isinstance(o, dict)]}
+                         "load_alarm": bool(o.get("generic_load_alarm")),
+                         "range": _out_of_range(o, process[n] if n < len(process) and
+                                                isinstance(process[n], dict) else {})}
+                        for n, o in enumerate(ext.get("output_channels") or [])
+                        if isinstance(o, dict)],
+            "inputs": [{"pilot_tone": o.get("pilot_tone_detect") is not False}
+                       for o in ext.get("input_channels") or [] if isinstance(o, dict)]}
 
 
 # dBu at 0 dBFS on a Dante input, the top of an input meter (Settings → Meter Reference):
@@ -1164,8 +1204,9 @@ def source_problems(name, sources):
         for s in sources or [] if s.get("backup") and s.get("rank")]
 
 
-def problems(name, health):
-    """[(severity, text)] about an amplifier's health."""
+def problems(name, health, channels=None):
+    """[(severity, text)] about an amplifier's health; `channels`: its outputs and inputs
+    (the amplifier sends 8 of each whatever the model; None: health's "channels", else all)."""
     out = []
     if not health:
         return out
@@ -1186,7 +1227,8 @@ def problems(name, health):
     if health.get("hw_fault"):
         out.append(("error", "%s: hardware fault, outputs muted (power cycle to recover)"
                     % name))
-    for n, o in enumerate(health.get("outputs") or [], 1):
+    channels = channels or health.get("channels")
+    for n, o in enumerate((health.get("outputs") or [])[:channels], 1):
         if o.get("unrecoverable"):
             out.append(("error", "%s: Out %d critical fault (power cycle to recover)"
                         % (name, n)))
@@ -1196,6 +1238,11 @@ def problems(name, health):
             out.append(("warning", "%s: Out %d thermal limiter on" % (name, n)))
         if o.get("load_alarm"):
             out.append(("warning", "%s: Out %d load alarm" % (name, n)))
+        for text in o.get("range") or []:
+            out.append(("warning", "%s: Out %d %s" % (name, n, text)))
+    for n, i in enumerate((health.get("inputs") or [])[:channels], 1):
+        if not i.get("pilot_tone", True):
+            out.append(("warning", "%s: In %d pilot tone out of range" % (name, n)))
     for field, value in health.get("unread") or []:  # (fields not in the API's list)
         out.append(("warning", "%s: status %s = %s" % (name, field, value)))
     return out

@@ -407,6 +407,38 @@ class AmpPowerTest(unittest.TestCase):
         self.assertIn("Powersoft API answering again",
                       [e["text"] for e in state.monitor.tracker.events[-2:]])
 
+    def test_scan_miss_retried(self):
+        """An amplifier whose API missed the scan's standby read (a timeout) is read again
+        between scans, and its Config page kept; one locked by DDM (409) is not asked."""
+        from dante_mapper import unica
+        from dante_mapper.gui import switches
+        state = cli.State(engine.args_from({}))
+        state.raw = demo.raw()
+        info = state.raw["unica"]["192.168.10.31"]
+        info.pop("standby", None)
+        info.pop("health", None)
+        info["state_error"] = "timed out"
+        state.model = topology.build(state.raw)
+        state._publish = lambda why: None
+        device = next(d for d in state.model["devices"] if d.get("unica") is info or
+                      (d.get("unica") or {}).get("ip") == "192.168.10.31")
+        self.assertTrue(switches._powersoft_read(device))  # (the page kept)
+        self.assertTrue(unica.retry_state(info))
+        self.assertFalse(unica.retry_state({"state_error": "HTTP Error 409: Conflict"}))
+        self.assertFalse(unica.retry_state({"state_error": "Not answering Powersoft "
+                                                           "discovery"}))
+        asked = []
+
+        def read(ip, user, password):  # (the others as they were: no change)
+            asked.append(ip)
+            return state.raw["unica"][ip].get("standby") or False
+        self.assertEqual(state.read_amps(read), ["AMP-MAIN-L"])
+        self.assertIn("192.168.10.31", asked)
+        self.assertFalse(info["standby"])
+        self.assertNotIn("state_error", info)
+        self.assertIn("health", info)  # (read from now on, as after a scan)
+        self.assertNotIn("On", [e["text"] for e in state.monitor.tracker.events])
+
     def test_source_swap_logged(self):
         """An input that goes to a backup source (Dante lost, on Analog) is logged, and again
         when it is back on its first priority."""

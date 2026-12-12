@@ -3149,8 +3149,13 @@ def device_sections(d, model=None, editor=None, changed=()):
             state = ("Critical fault", "bad") if o.get("unrecoverable") else \
                 ("Protection", "bad") if o.get("protection") else \
                 ("Thermal limiter on", "warn") if o.get("thermal") else \
-                ("Load alarm", "warn") if o.get("load_alarm") else "OK"
+                ("Load alarm", "warn") if o.get("load_alarm") else \
+                ("; ".join(o["range"]).capitalize(), "warn") if o.get("range") else "OK"
             rows.append(["Out %d" % n, "", state])
+        inputs = health.get("inputs") or []
+        for n, i in enumerate(inputs[:count] if count else inputs, 1):
+            if not i.get("pilot_tone", True):  # (only an input out of range: a row each)
+                rows.append(["In %d" % n, "", ("Pilot tone out of range", "warn")])
         rows.append(["Fan", "", (unica_.fan_text(health["fan"]), "bad")
                      if health.get("fan") else "OK"])
         mains = unica_.mains_state(health.get("mains"))
@@ -3203,9 +3208,12 @@ def _sent_at_once(d):
 
 
 def _powersoft_read(d):
-    """Whether a device is a Powersoft amplifier that answered its HTTPS API (its standby was
-    read): its Controls page can be shown and its values changed."""
-    return ((d or {}).get("unica") or {}).get("standby") is not None
+    """Whether a device is a Powersoft amplifier with a Controls page: its HTTPS API answered
+    (its standby was read), or missed the scan's read once (busy, a timeout: unica.retry_state;
+    the page kept, its error in the changes row, read again live)."""
+    from .. import unica
+    amp = (d or {}).get("unica") or {}
+    return amp.get("standby") is not None or unica.retry_state(amp)
 
 
 def _powersoft_reading(amp):

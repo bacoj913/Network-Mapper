@@ -678,8 +678,8 @@ class State:
         powersoft = {} if getattr(self.args, "no_unica_state", False) else \
             (raw.get("unica") or {})
         for ip, info in list(powersoft.items()):
-            if info.get("standby") is None:
-                continue  # never read (refused, or controlled by ArmoniaPlus): not asked
+            if info.get("standby") is None and not unica.retry_state(info):
+                continue  # never read (locked by DDM, not found): not asked
             user, password = logins.credentials(
                 getattr(self.args, "logins", None), "powersoft", ip,
                 self.args.unica_user, self.args.unica_password)
@@ -701,12 +701,18 @@ class State:
                                               "Powersoft API answering again",
                                               device=ids.get(ip))
             if standby != info.get("standby"):
+                first = info.get("standby") is None  # (its API missed the scan's read)
                 info["standby"] = standby
                 name = names.get(ip, ip)
                 changed.append(name)
-                with self.monitor.lock:
-                    self.monitor.tracker._add("info", name, "In standby" if standby else "On",
-                                              device=ids.get(ip))
+                if first:  # (its health read from now on too, as after a scan)
+                    if "health_error" not in info:
+                        info.setdefault("health", None)
+                else:
+                    with self.monitor.lock:
+                        self.monitor.tracker._add("info", name,
+                                                  "In standby" if standby else "On",
+                                                  device=ids.get(ip))
             # Its health every HEALTH_EVERY reads (about 30 s): each problem that starts or
             # clears is logged.
             if "health" in info and self._amp_reads % HEALTH_EVERY == 0:
@@ -715,7 +721,9 @@ class State:
                 except Exception:  # (busy: read again next time)
                     continue
                 name = names.get(ip, ip)
-                notes = unica.changes(name, info.get("health"), health)
+                channels = unica.model_outputs(info.get("model"))
+                notes = unica.changes(name, info.get("health"), health,
+                                      lambda n, h: unica.problems(n, h, channels))
                 if health != info.get("health"):
                     info["health"] = health
                     if notes:

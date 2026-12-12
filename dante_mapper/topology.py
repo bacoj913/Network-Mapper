@@ -2725,7 +2725,8 @@ def build(raw):
     # Powersoft amplifiers' health: temperatures, fans, mains, protection (unica.py).
     for d in devices:
         info = d.get("unica") or {}
-        for severity, text in unica.problems(d["name"], info.get("health")) + \
+        for severity, text in unica.problems(d["name"], info.get("health"),
+                                             unica.model_outputs(info.get("model"))) + \
                 unica.source_problems(d["name"], info.get("sources")):
             _issue(issues, severity, text, device=d["id"])
         if info.get("state_error") and not info.get("dmd"):  # (not read: Monitoring and
