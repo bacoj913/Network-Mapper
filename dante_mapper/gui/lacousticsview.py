@@ -8,7 +8,7 @@ changed(label, value): "Output 2 Gain" -> "-3 dB", "Output 2 Mute" -> "On", "Sta
 "On", "Identify" -> "On"."""
 
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt, Signal
-from PySide6.QtGui import QFont, QPainter, QPen
+from PySide6.QtGui import QFont, QFontMetrics, QPainter, QPen
 from PySide6.QtWidgets import (QCheckBox, QFrame, QGridLayout, QHBoxLayout, QLabel,
                                QPushButton, QSlider, QSpinBox, QVBoxLayout,
                                QWidget)
@@ -60,6 +60,10 @@ def on_button(tip="Output on when lit (off: muted)"):
     return button
 
 
+# The Amplifier panel's keys: less padding than the app's buttons (theme: 4px 14px).
+COMPACT_KEY = "QPushButton { padding: 2px 8px; min-height: 16px; }"
+
+
 class PowerButton(QPushButton):
     """The amplifier's power: checked in standby. Shows "On" (green) or "Standby" (amber);
     a click changes it."""
@@ -67,7 +71,9 @@ class PowerButton(QPushButton):
     def __init__(self):
         super().__init__("On")
         self.setCheckable(True)
-        self.setFixedSize(88, 24)
+        bold = QFont(self.font())
+        bold.setWeight(QFont.DemiBold)
+        self.setFixedSize(QFontMetrics(bold).horizontalAdvance("Standby") + 18, 22)
         self.toggled.connect(self._show)
         self._show(False)
 
@@ -540,6 +546,7 @@ class LAcousticsPage(QWidget):
         grid.addWidget(QLabel("Power"), 0, 0)
         grid.addWidget(self._check("Standby", box=PowerButton()), 0, 1, Qt.AlignLeft)
         identify = QPushButton("Identify")
+        identify.setStyleSheet(COMPACT_KEY)
         identify.setToolTip("Flash the amplifier's front panel")
         identify.clicked.connect(lambda: self.changed.emit("Identify", "On"))
         self.controls["Identify"] = identify

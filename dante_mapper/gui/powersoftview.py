@@ -20,7 +20,7 @@ from PySide6.QtWidgets import (QHBoxLayout, QInputDialog, QLabel, QMenu, QPushBu
 from .. import statehistory, unica
 from . import console, statusview, theme
 from .glensoundview import Panel
-from .lacousticsview import PANEL_MARGINS, LAcousticsPage, PowerButton
+from .lacousticsview import COMPACT_KEY, PANEL_MARGINS, LAcousticsPage, PowerButton
 from .settingsdialog import _heading
 from .widgets import Segmented
 
@@ -951,6 +951,7 @@ class PowersoftPage(LAcousticsPage):
         """The Amplifier and Status panels, then Sources and the matrix."""
         super()._panel(box)
         self.record_key = QPushButton("Record Meters")
+        self.record_key.setStyleSheet(COMPACT_KEY)
         self.record_key.setAutoDefault(False)
         self.record_key.setToolTip("Save %d s of the meter updates the amplifier sends to a "
                                    "file, from the connection already open (nothing more is "
@@ -961,11 +962,12 @@ class PowersoftPage(LAcousticsPage):
         import shiboken6
         _PAGES[:] = [page for page in _PAGES if shiboken6.isValid(page)] + [self]
         self.reduction_key = QPushButton("Status")
+        self.reduction_key.setStyleSheet(COMPACT_KEY)
         self.reduction_key.setAutoDefault(False)
         self.reduction_key.setToolTip("Alarms, inputs, gain reduction and events")
         self.reduction_key.clicked.connect(self.show_reduction)
         self.amp_grid.addWidget(self.reduction_key, 1, 1, Qt.AlignLeft)  # (under Power)
-        self.reduction_key.setFixedWidth(PowerButton().width())  # (the size of Power above)
+        self.reduction_key.setFixedSize(PowerButton().size())  # (the size of Power above)
         self.record_note = QLabel("")
         self.record_note.setObjectName("emptyDetail")
         self.record_note.setWordWrap(True)
