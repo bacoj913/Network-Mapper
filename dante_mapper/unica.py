@@ -312,6 +312,89 @@ def reduction_history(ip, key, n, since=0.0):
     return points[max(0, first - 1):]
 
 
+# Each meter's level over time, while the app runs: {(ip, "in" or "out", index from 0):
+# LevelRing}. A point each LEVEL_STEP seconds: that time's highest peak and RMS (inputs in
+# dBFS, outputs in dBu from the voltage).
+LEVEL_HISTORY = {}
+LEVEL_STEP = 0.5
+LEVEL_KEEP = 3600  # points (30 min)
+
+
+class LevelRing:
+    """A meter's points, oldest dropped first, in compact arrays (every amplifier's channels
+    are kept while Monitoring is open)."""
+
+    def __init__(self, size=LEVEL_KEEP):
+        import array
+        self.size, self.count, self.next = size, 0, 0
+        self.times = array.array("d", bytes(8 * size))
+        self.peaks = array.array("d", bytes(8 * size))
+        self.rmss = array.array("d", bytes(8 * size))
+        self.bucket = None  # [start, peak, rms]: the point being gathered
+
+    def add(self, now, peak, rms):
+        if self.bucket is not None and now - self.bucket[0] < LEVEL_STEP:
+            self.bucket[1] = _most(self.bucket[1], peak)
+            self.bucket[2] = _most(self.bucket[2], rms)
+            return
+        if self.bucket is not None:
+            self._keep(*self.bucket)
+        self.bucket = [now, peak, rms]
+
+    def _keep(self, t, peak, rms):
+        nan = float("nan")
+        self.times[self.next] = t
+        self.peaks[self.next] = nan if peak is None else peak
+        self.rmss[self.next] = nan if rms is None else rms
+        self.next = (self.next + 1) % self.size
+        self.count = min(self.size, self.count + 1)
+
+    def points(self, since=0.0):
+        """[(time, peak, rms)] from `since`, oldest first (None: not read); with the point
+        being gathered."""
+        def value(x):
+            return None if x != x else x
+        out = []
+        for k in range(self.count):
+            i = (self.next - self.count + k) % self.size
+            if self.times[i] >= since:
+                out.append((self.times[i], value(self.peaks[i]), value(self.rmss[i])))
+        if self.bucket is not None:
+            out.append(tuple(self.bucket))
+        return out
+
+
+def _most(a, b):
+    return b if a is None else a if b is None else max(a, b)
+
+
+def _dbu(volts, ref):
+    return _db(volts / ref) if isinstance(volts, (int, float)) and volts > 0 else None
+
+
+def note_levels(ip, meters, now=None):
+    """Add a reading's levels (parse_meters) to LEVEL_HISTORY."""
+    now = time.time() if now is None else now
+    rms = meters.get("input_rms") or []
+    points = [("in", n, peak, rms[n] if n < len(rms) else None)
+              for n, peak in enumerate(meters.get("inputs") or [])]
+    points += [("out", n, _dbu(s.get("volts"), DBU_PEAK_V), _dbu(s.get("volts_rms"), 0.7746))
+               for n, s in enumerate(meters.get("output") or [])]
+    with _GR_LOCK:
+        for kind, n, peak, level in points:
+            ring = LEVEL_HISTORY.get((ip, kind, n))
+            if ring is None:
+                ring = LEVEL_HISTORY[(ip, kind, n)] = LevelRing()
+            ring.add(now, peak, level)
+
+
+def level_history(ip, kind, n, since=0.0):
+    """[(time, peak, rms)] of one meter from `since` (LEVEL_HISTORY), oldest first."""
+    with _GR_LOCK:
+        ring = LEVEL_HISTORY.get((ip, kind, n))
+        return ring.points(since) if ring is not None else []
+
+
 def active_limiter(limiters):
     """The name of the limiter reducing the most gain (not the totals), None for none."""
     db, key = min(((db, key) for key, db in (limiters or {}).items()
@@ -953,6 +1036,7 @@ class Live:
                                 parts["meter_rate"] = rate
                             parsed = parse_meters(readings["meters"])
                             note_reductions(self.ip, parsed)
+                            note_levels(self.ip, parsed)
                             held = hold_peaks(held, parsed)
                             if early:
                                 if parts:  # (the rate: with the next reading)

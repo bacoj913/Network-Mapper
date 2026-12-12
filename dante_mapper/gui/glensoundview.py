@@ -388,6 +388,7 @@ class Meter(QWidget):
     badge = None  # (text, color key): a label across the meter ("TH", "PROT")
 
     clipped = Signal(bool)
+    opened = Signal()  # (a click on the meter, away from its clip light: with `timeline` on)
 
     def __init__(self, height=150):
         super().__init__()
@@ -397,6 +398,7 @@ class Meter(QWidget):
         self.clip_at = None  # (when it last clipped)
         self.clipping = False
         self.latched = False  # (the clip light: on from a clip until clicked)
+        self.timeline = False  # (a click opens its timeline: set_timeline)
         self.light_room = 0  # (px added above the travel for the clip light, where the inset
         # has no room for it: set with the meter's height)
         self.heat = None  # (dB under clip that sets the color, when the height is another unit)
@@ -537,7 +539,16 @@ class Meter(QWidget):
         if self.press_at(event.position().y()):
             event.accept()
             return
+        if self.timeline and event.button() == Qt.LeftButton:  # (its level over time)
+            self.opened.emit()
+            event.accept()
+            return
         event.ignore()  # (elsewhere: the page's or tile's click)
+
+    def set_timeline(self, on):
+        """A click on the meter emits opened() (its timeline), the cursor a pointing hand."""
+        self.timeline = on
+        self.setCursor(Qt.PointingHandCursor if on else Qt.ArrowCursor)
 
     def set_marks(self, marks):
         """The dB levels marked on the meter (None: the dB scale's)."""

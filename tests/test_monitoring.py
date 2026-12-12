@@ -340,6 +340,20 @@ class AmpOutputsTest(unittest.TestCase):
         self.assertEqual(grs, [(-6.0, 0.0)])
         self.assertEqual(monitoring._outputs({"outputs": [-12.0]}), ([-12.0], (), ()))
 
+    def test_meter_timeline(self):
+        """A Powersoft amplifier's meters open their timeline on a click; others' do not."""
+        d = {"id": "a2", "name": "AMP-2", "kind": "amplifier", "ips": ["192.0.2.11"],
+             "unica": {"model": "X4L", "health": {}}}
+        tile = monitoring.AmpTile(d, None, "split")
+        tile.set_reading({"meters": {"inputs": [-20.0] * 4, "outputs": [-20.0] * 4}})
+        self.assertTrue(tile.outputs.bars and all(b.meter.timeline for b in tile.outputs.bars))
+        opened = []
+        tile.show_meter = lambda kind, n: opened.append((kind, n))
+        tile.outputs.bars[1].meter.opened.emit()
+        self.assertEqual(opened, [("out", 1)])
+        other = monitoring.AmpTile(dict(d, id="a3", unica=None), None, "split")
+        self.assertFalse(any(b.meter.timeline for b in other.outputs.bars))
+
     def test_alarms(self):
         d = {"id": "a1", "name": "AMP-1", "kind": "amplifier", "ips": ["192.0.2.10"],
              "unica": {"model": "X4L", "health": {}}}

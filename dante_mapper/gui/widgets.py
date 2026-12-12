@@ -106,8 +106,9 @@ class Segmented(QWidget):
 
     changed = Signal(int)
 
-    def __init__(self, choices, current=0):
-        """A button per (text, tooltip) in choices, with the one at `current` selected."""
+    def __init__(self, choices, current=0, equal=False):
+        """A button per (text, tooltip) in choices, with the one at `current` selected;
+        `equal`: every button the same width."""
         super().__init__()
         # Never wider than its buttons: a layout that gave it more width spread the spare
         # width between them as gaps.
@@ -137,6 +138,10 @@ class Segmented(QWidget):
             row.addWidget(button)
             self.buttons.append(button)
         self.group.idClicked.connect(self.changed)
+        if equal:  # (each button as wide as the widest: dB and V the same size)
+            width = max(b.sizeHint().width() for b in self.buttons)
+            for b in self.buttons:
+                b.setMinimumWidth(width)
         # » : the buttons that do not fit (overflow=True), as a menu, like a Mac toolbar's.
         self.more = QToolButton()
         self.more.setText("»")

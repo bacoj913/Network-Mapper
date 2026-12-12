@@ -418,9 +418,10 @@ def _clips(meters, kind):
 class MeterGroup(QWidget):
     """An amplifier's inputs or outputs: a caption ("In", "Out") over a meter for each."""
 
-    def __init__(self, caption, kind):
+    def __init__(self, caption, kind, on_meter=None):
+        """`on_meter(index from 0)`: a click on a meter (its timeline); None: no click."""
         super().__init__()
-        self.kind, self.bars = kind, []
+        self.kind, self.bars, self.on_meter = kind, [], on_meter
         box = QVBoxLayout(self)
         box.setContentsMargins(0, 0, 0, 0)
         box.setSpacing(1)
@@ -437,6 +438,9 @@ class MeterGroup(QWidget):
         while len(self.bars) < count:
             bar = MeterBar(self.kind, len(self.bars) + 1, self.row)
             bar.meter.input = self.kind == "In"  # (RMS with Settings → Input Meters)
+            if self.on_meter is not None:  # (a click: its timeline)
+                bar.meter.set_timeline(True)
+                bar.meter.opened.connect(lambda n=len(self.bars): self.on_meter(n))
             self.bars.append(bar)
         for n, bar in enumerate(self.bars):
             bar.meter.joined = (n > 0, n < len(self.bars) - 1)
@@ -716,8 +720,11 @@ class AmpTile(Tile):
         box = self.box
         row = QHBoxLayout()
         row.setSpacing(0)
-        self.inputs = MeterGroup("In", "In")
-        self.outputs = MeterGroup("Out", "Out")
+        unica_amp = device.get("unica") is not None  # (Powersoft: a meter's timeline)
+        self.inputs = MeterGroup("In", "In", (lambda n: self.show_meter("in", n))
+                                 if unica_amp else None)
+        self.outputs = MeterGroup("Out", "Out", (lambda n: self.show_meter("out", n))
+                                  if unica_amp else None)
         row.addStretch(1)  # (centered: what the meters do not fill, the same on each side)
         row.addWidget(self.inputs)
         row.addSpacing(GROUP_GAP)
@@ -726,6 +733,14 @@ class AmpTile(Tile):
         box.addLayout(row)
         box.addWidget(self.foot)
         self.set_reading(None)
+
+    def show_meter(self, kind, index):
+        """A window with one of a Powersoft amplifier's meters over time (MeterHistory)."""
+        d = self.device
+        ip = (d.get("unica") or {}).get("ip") or (d.get("ips") or [None])[0]
+        title = "%s %s %d Level" % (d.get("name") or "", "Out" if kind == "out" else "In",
+                                    index + 1)
+        powersoftview.MeterHistory(ip, kind, index, title.strip(), self.window()).show()
 
     def set_reading(self, reading):
         """Show a reading: Powersoft (unica) or L-Acoustics (lacoustics.amp_reading). A

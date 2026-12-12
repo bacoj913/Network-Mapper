@@ -84,6 +84,7 @@ class HubItem(QGraphicsItem):
         self.tags = []  # a router's VLAN on its switch port, and CTL: (text, color, filled)
         self.show_vlan = True  # (Map → Map Overlays → VLANs)
         self.health = None  # Map Overlays → Health: (state, text) of a read switch
+        self.temp = ""  # Map Overlays → Health: its hottest temperature ("51 °C")
         # PA View: its color code {"tape": [colors], "side", "side_color", "text"}.
         self.pa = None
         self.setToolTip(self._tooltip(data))
@@ -270,17 +271,26 @@ class HubItem(QGraphicsItem):
         p.setPen(ink if kind else c["muted"])  # on a colored bar, full strength
         subtitle = self.subtitle
         if self.health and self.health[0]:
-            # Health: a light in its state's color at the right of the subtitle line, and
-            # its state in a few words before the subtitle (first: a long subtitle is cut
-            # off, its temperature never)
-            subtitle = self.health[1] + ("  ·  " + subtitle if subtitle else "")
-            p.save()
-            p.setRenderHint(QPainter.Antialiasing)
-            p.setPen(QPen(QColor(255, 255, 255, 200), 1.2))
-            p.setBrush(c[self.health[0]])
-            p.drawEllipse(QPointF(hr.right() - 14, top + h1 + h2 / 2), 4.5, 4.5)
-            p.restore()
-            width -= 16
+            # Health: its temperature at the right of the subtitle line in its state's color
+            # (a light when no temperature is read); a problem in a few words before the
+            # subtitle (first: a long subtitle is cut off, the problem never)
+            if self.health[1] != self.temp and self.health[1] != "OK":
+                subtitle = self.health[1] + ("  ·  " + subtitle if subtitle else "")
+            if self.temp:
+                tw = QFontMetrics(f2).horizontalAdvance(self.temp)
+                p.setPen(c[self.health[0]] if self.health[0] != "ok" else ink)
+                p.drawText(QRectF(hr.right() - 8 - tw, top + h1, tw, h2),
+                           Qt.AlignRight | Qt.AlignVCenter, self.temp)
+                p.setPen(ink if kind else c["muted"])
+                width -= tw + 10
+            else:
+                p.save()
+                p.setRenderHint(QPainter.Antialiasing)
+                p.setPen(QPen(QColor(255, 255, 255, 200), 1.2))
+                p.setBrush(c[self.health[0]])
+                p.drawEllipse(QPointF(hr.right() - 14, top + h1 + h2 / 2), 4.5, 4.5)
+                p.restore()
+                width -= 16
         sub = QFontMetrics(f2).elidedText(subtitle, Qt.ElideRight, int(width))
         p.drawText(QRectF(x, top + h1, width, h2), Qt.AlignLeft | Qt.AlignVCenter, sub)
 
@@ -1144,6 +1154,7 @@ class MapScene(QGraphicsScene):
             sw = getattr(self, "switch_data", {}).get(hub_id)
             hub.health = health.switch(sw, self.switch_issues.get(hub_id, ())) \
                 if health_on and sw else None
+            hub.temp = health.switch_temp(sw) if hub.health else ""
             hub.update()
         for row in list(self.rows.values()) + list(getattr(self, "copies", {}).values()):
             row.show_port = ports

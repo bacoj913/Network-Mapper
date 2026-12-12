@@ -229,16 +229,103 @@ def output_tip(state):
 HISTORY_SPANS = (("1 min", 60), ("5 min", 300), ("30 min", 1800))
 
 
-class ReductionGraph(QWidget):
-    """One output's limiter over the last `span` seconds (unica.reduction_history): gain
-    reduction in dB down from 0 at the top, now at the right edge."""
+class TimeGraph(QWidget):
+    """Values over the last `span` seconds, now at the right edge: lines of (time, dB) steps
+    (each value held until the next) between `top` and `bottom` dB. Subclasses give lines()
+    -> [(points, color key, fill to "top", "bottom" or None)] and the scale."""
 
     LEFT, BOTTOM, TOP = 40, 20, 8
+    top, bottom, step = 0.0, -12.0, 3.0  # (dB; the dB lines every `step`)
+
+    def __init__(self, span=300):
+        super().__init__()
+        self.span = span
+        self.setMinimumSize(480, 200)
+
+    def lines(self, now):
+        return []
+
+    def paintEvent(self, _):
+        c = theme.colors(theme.is_dark())
+        now = time.time()
+        lines = self.lines(now)
+        top, bottom = self.top, self.bottom
+        area = QRectF(self.LEFT, self.TOP, self.width() - self.LEFT - 8,
+                      self.height() - self.TOP - self.BOTTOM)
+        with QPainter(self) as p:
+            p.setRenderHint(QPainter.Antialiasing)
+            font = QFont(self.font())
+            font.setPixelSize(10)
+            p.setFont(font)
+            p.fillRect(area, c["base"])
+
+            def x_of(t):
+                return area.left() + area.width() * (1 - (now - t) / float(self.span))
+
+            def y_of(db):
+                return area.top() + area.height() * min(1.0, max(0.0, (top - db) /
+                                                                 (top - bottom)))
+            db = top
+            while db >= bottom - 1e-6:  # (dB lines)
+                y = y_of(db)
+                p.setPen(QPen(c["faint"], 1, Qt.DotLine))
+                p.drawLine(QPointF(area.left(), y), QPointF(area.right(), y))
+                p.setPen(c["muted"])
+                p.drawText(QRectF(0, y - 7, self.LEFT - 4, 14), Qt.AlignRight | Qt.AlignVCenter,
+                           "%g" % db if abs(db) > 1e-6 else "0")
+                db -= self.step
+            for k in range(5):  # (time marks: now at the right)
+                ago = self.span * (4 - k) / 4
+                x = area.left() + area.width() * k / 4
+                text = "Now" if not ago else "-%d:%02d" % divmod(int(ago), 60)
+                box = QRectF(x - 30, area.bottom() + 2, 60, self.BOTTOM - 2)
+                if k == 0:  # (the ends inside the graph's width)
+                    box.moveLeft(x)
+                elif k == 4:
+                    box.moveRight(x)
+                p.drawText(box, Qt.AlignVCenter | (Qt.AlignLeft if k == 0 else Qt.AlignRight
+                                                   if k == 4 else Qt.AlignHCenter), text)
+            if not any(points for points, _, _ in lines):
+                p.drawText(area, Qt.AlignCenter, "No readings yet")
+                return
+            p.setClipRect(area)
+            for points, key, fill in lines:
+                runs, run = [], []  # (a line for each run of read values)
+                for (t, db), (t2, _) in zip(points, points[1:] + [(now, None)]):
+                    if db is None:
+                        if run:
+                            runs.append(run)
+                        run = []
+                        continue
+                    run.append((max(area.left(), x_of(t)), x_of(t2), y_of(db)))
+                if run:
+                    runs.append(run)
+                color = c[key]
+                for run in runs:
+                    line = QPainterPath(QPointF(run[0][0], run[0][2]))
+                    for x, x2, y in run:
+                        line.lineTo(QPointF(x, y))
+                        line.lineTo(QPointF(x2, y))
+                    if fill:
+                        edge = area.top() if fill == "top" else area.bottom()
+                        shape = QPainterPath(line)
+                        shape.lineTo(QPointF(run[-1][1], edge))
+                        shape.lineTo(QPointF(run[0][0], edge))
+                        shape.closeSubpath()
+                        shade = color.__class__(color)
+                        shade.setAlpha(70)
+                        p.fillPath(shape, shade)
+                    p.setPen(QPen(color, 1.5))
+                    p.drawPath(line)
+
+
+class ReductionGraph(TimeGraph):
+    """One output's limiter (unica.reduction_history): gain reduction down from 0 at the top,
+    as deep as needed (12, 24, 48 dB)."""
 
     def __init__(self, ip, key, index, span=300):
-        super().__init__()
-        self.ip, self.key, self.index, self.span = ip, key, index, span
-        self.setMinimumSize(480, 200)
+        super().__init__(span)
+        self.ip, self.key, self.index = ip, key, index
 
     def points(self, now=None):
         now = time.time() if now is None else now
@@ -253,88 +340,60 @@ class ReductionGraph(QWidget):
             depth *= 2
         return depth
 
-    def paintEvent(self, _):
-        c = theme.colors(theme.is_dark())
-        now = time.time()
+    def lines(self, now):
         points = self.points(now)
         depth = self.depth(points)
-        area = QRectF(self.LEFT, self.TOP, self.width() - self.LEFT - 8,
-                      self.height() - self.TOP - self.BOTTOM)
-        with QPainter(self) as p:
-            p.setRenderHint(QPainter.Antialiasing)
-            font = QFont(self.font())
-            font.setPixelSize(10)
-            p.setFont(font)
-            p.fillRect(area, c["base"])
-
-            def x_of(t):
-                return area.left() + area.width() * (1 - (now - t) / float(self.span))
-
-            def y_of(db):
-                return area.top() + area.height() * min(1.0, -db / depth)
-            p.setPen(QPen(c["faint"], 1, Qt.DotLine))
-            for k in range(5):  # (dB lines: 0 at the top)
-                db = -depth * k / 4
-                y = y_of(db)
-                p.drawLine(QPointF(area.left(), y), QPointF(area.right(), y))
-                p.setPen(c["muted"])
-                p.drawText(QRectF(0, y - 7, self.LEFT - 4, 14), Qt.AlignRight | Qt.AlignVCenter,
-                           "%g" % db if db else "0")
-                p.setPen(QPen(c["faint"], 1, Qt.DotLine))
-            p.setPen(c["muted"])
-            for k in range(5):  # (time marks: now at the right)
-                ago = self.span * (4 - k) / 4
-                x = area.left() + area.width() * k / 4
-                text = "Now" if not ago else "-%d:%02d" % divmod(int(ago), 60)
-                box = QRectF(x - 30, area.bottom() + 2, 60, self.BOTTOM - 2)
-                if k == 0:  # (the ends inside the graph's width)
-                    box.moveLeft(x)
-                elif k == 4:
-                    box.moveRight(x)
-                p.drawText(box, Qt.AlignVCenter | (Qt.AlignLeft if k == 0 else Qt.AlignRight
-                                                   if k == 4 else Qt.AlignHCenter), text)
-            if not points:
-                p.drawText(area, Qt.AlignCenter, "No readings yet")
-                return
-            p.setClipRect(area)
-            line = QPainterPath(QPointF(max(area.left(), x_of(points[0][0])),
-                                        y_of(points[0][1])))
-            for (t, db), (t2, _) in zip(points, points[1:] + [(now, None)]):
-                line.lineTo(QPointF(max(area.left(), x_of(t)), y_of(db)))  # (steps: each
-                line.lineTo(QPointF(x_of(t2), y_of(db)))  # value held until the next)
-            fill = QPainterPath(line)
-            fill.lineTo(QPointF(area.right(), area.top()))
-            fill.lineTo(QPointF(max(area.left(), x_of(points[0][0])), area.top()))
-            fill.closeSubpath()
-            amber = c["warning"]
-            shade = amber.__class__(amber)
-            shade.setAlpha(70)
-            p.fillPath(fill, shade)
-            p.setPen(QPen(amber, 1.5))
-            p.drawPath(line)
+        self.bottom, self.step = -depth, depth / 4
+        return [(points, "warning", "top")]
 
 
-class ReductionHistory(QWidget):
-    """A window: one output's limiter over time, the span chosen, now and the most shown."""
+class MeterGraph(TimeGraph):
+    """One meter's level (unica.level_history): its peak and, under it, its RMS; inputs in
+    dBFS, outputs in dBu."""
 
-    def __init__(self, ip, key, index, title, parent=None):
+    def __init__(self, ip, kind, index, span=300):
+        super().__init__(span)
+        self.ip, self.kind, self.index = ip, kind, index
+        self.top, self.bottom, self.step = (0.0, -60.0, 12.0) if kind == "in" else \
+            (40.0, -20.0, 10.0)
+
+    def points(self, now=None):
+        now = time.time() if now is None else now
+        return unica.level_history(self.ip, self.kind, self.index, now - self.span)
+
+    def lines(self, now):
+        points = self.points(now)
+        return [([(t, peak) for t, peak, _ in points], "ok", "bottom"),
+                ([(t, rms) for t, _, rms in points], "accent", None)]
+
+
+class HistoryWindow(QWidget):
+    """A window with a TimeGraph: the span chosen, a readout (readout() of the subclass)."""
+
+    def __init__(self, graph, title, note, parent=None):
         super().__init__(parent, Qt.Window)
         self.setWindowTitle(title)
         self.setAttribute(Qt.WA_DeleteOnClose)
         lay = QVBoxLayout(self)
         top = QHBoxLayout()
         self.spans = Segmented([(name, "Show the last %s" % name) for name, _ in HISTORY_SPANS],
-                               1)
+                               [s for _, s in HISTORY_SPANS].index(graph.span)
+                               if graph.span in [s for _, s in HISTORY_SPANS] else 1,
+                               equal=True)
         self.spans.changed.connect(self._span)
         top.addWidget(self.spans)
         top.addStretch(1)
         self.readout = QLabel("")
         top.addWidget(self.readout)
+        export = QPushButton("Export CSV")
+        export.setAutoDefault(False)
+        export.setToolTip("Save everything kept for this value to a CSV file")
+        export.clicked.connect(self.export_csv)
+        top.addWidget(export)
         lay.addLayout(top)
-        self.graph = ReductionGraph(ip, key, index, HISTORY_SPANS[1][1])
-        lay.addWidget(self.graph, 1)
-        note = QLabel("Kept while the app runs and the amplifier's meters are open (Config "
-                      "or Monitoring)")
+        self.graph = graph
+        lay.addWidget(graph, 1)
+        note = QLabel(note)
         note.setObjectName("emptyDetail")
         lay.addWidget(note)
         self.timer = QTimer(self)
@@ -347,14 +406,85 @@ class ReductionHistory(QWidget):
         self.graph.span = HISTORY_SPANS[index][1]
         self._tick()
 
+    def readout_text(self, points):
+        return ""
+
+    def csv_rows(self):
+        """The CSV's header and rows: everything kept (subclasses)."""
+        return [], []
+
+    def write_csv(self, path):
+        """Write csv_rows() to `path`: a row per point, its local time first."""
+        import csv
+        header, rows = self.csv_rows()
+        with open(path, "w", newline="", encoding="utf-8") as f:
+            out = csv.writer(f)
+            out.writerow(["Time"] + header)
+            for t, *values in rows:
+                out.writerow([time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(t)) +
+                              ".%d" % int((t % 1) * 10)] +
+                             ["" if v is None else "%.1f" % v for v in values])
+        return len(rows)
+
+    def export_csv(self):
+        import os
+        from PySide6.QtWidgets import QFileDialog
+        name = "".join(ch if ch.isalnum() or ch in " -_" else "-" for ch in
+                       self.windowTitle()).strip() or "history"
+        path, _ = QFileDialog.getSaveFileName(
+            self, "Export CSV", os.path.join(os.path.expanduser("~/Desktop"), name + ".csv"),
+            "CSV files (*.csv)")
+        if path:
+            self.write_csv(path)
+
     def _tick(self):
-        points = self.graph.points()
-        if points:
-            self.readout.setText("Now %.1f dB · Most %.1f dB" % (
-                points[-1][1], min(db for _, db in points)))
-        else:
-            self.readout.setText("")
+        self.readout.setText(self.readout_text(self.graph.points()))
         self.graph.update()
+
+
+KEPT_NOTE = ("Kept while the app runs and the amplifier's meters are open (Config or "
+             "Monitoring)")
+
+
+class ReductionHistory(HistoryWindow):
+    """A window: one output's limiter over time, now and the most shown."""
+
+    def __init__(self, ip, key, index, title, parent=None):
+        super().__init__(ReductionGraph(ip, key, index, HISTORY_SPANS[1][1]), title,
+                         KEPT_NOTE, parent)
+
+    def readout_text(self, points):
+        return "Now %.1f dB · Most %.1f dB" % (points[-1][1], min(
+            db for _, db in points)) if points else ""
+
+    def csv_rows(self):
+        g = self.graph
+        return ["Gain Reduction (dB)"], unica.reduction_history(g.ip, g.key, g.index)
+
+
+class MeterHistory(HistoryWindow):
+    """A window: one meter's level over time (peak and RMS), now and the highest peak."""
+
+    def __init__(self, ip, kind, index, title, parent=None):
+        super().__init__(MeterGraph(ip, kind, index, HISTORY_SPANS[1][1]), title,
+                         KEPT_NOTE + ". Peak in green, RMS in blue; a point each %g s." %
+                         unica.LEVEL_STEP, parent)
+
+    def csv_rows(self):
+        g = self.graph
+        unit = "dBFS" if g.kind == "in" else "dBu"
+        return (["Peak (%s)" % unit, "RMS (%s)" % unit],
+                unica.level_history(g.ip, g.kind, g.index))
+
+    def readout_text(self, points):
+        unit = "dBFS" if self.graph.kind == "in" else "dBu"
+        peaks = [peak for _, peak, _ in points if peak is not None]
+        if not peaks:
+            return ""
+        now = points[-1]
+        return "Now %s · RMS %s · Highest %.1f %s" % (
+            "—" if now[1] is None else "%.1f %s" % (now[1], unit),
+            "—" if now[2] is None else "%.1f %s" % (now[2], unit), max(peaks), unit)
 
 
 class ReductionGrid(QWidget):
@@ -610,6 +740,20 @@ class PowersoftPage(LAcousticsPage):
         self.ROWS = [row if row[0] != "Delay" else row[:3] + (int(unica.MAX_DELAY_MS),) +
                      row[4:] for row in PowersoftPage.ROWS]  # (the delay's range: the block's)
         super().__init__(reading, editable)
+        for kind, label in (("inputs", "in"), ("outputs", "out")):  # (click: its timeline)
+            for n, meter in enumerate(self.meters[kind]):
+                meter.set_timeline(True)
+                meter.opened.connect(lambda kind=label, n=n: self.show_meter(kind, n))
+
+    def show_meter(self, kind, index):
+        """A window with one meter's level over time (MeterHistory)."""
+        names = [o.get("name") or "" for o in self.reading.get("outputs") or []] \
+            if kind == "out" else list(self.reading.get("input_names") or [])
+        name = names[index] if index < len(names) and isinstance(names[index], str) else ""
+        amp = self.reading.get("name") or ""
+        title = "%s%s %d%s Level" % (amp + " " if amp else "", "Out" if kind == "out" else "In",
+                                     index + 1, " (%s)" % name if name else "")
+        MeterHistory(self.reading.get("ip"), kind, index, title, self).show()
 
     def _output_meter(self, meter):
         """Wider: room for its gain reduction bars (limiter, current clamp) beside the level."""
@@ -623,7 +767,7 @@ class PowersoftPage(LAcousticsPage):
         switch = Segmented([("dB", "Levels in dB: inputs in the meter unit (Settings → "
                                    "Appearance), outputs in dBu"),
                             ("V", "Levels in volts: input and output voltage, output "
-                                  "current")], 1 if self.volts else 0)
+                                  "current")], 1 if self.volts else 0, equal=True)
         switch.changed.connect(self._unit)
         row.addWidget(switch)
         self.unit_switch = switch
@@ -638,18 +782,29 @@ class PowersoftPage(LAcousticsPage):
                                    "file, from the connection already open (nothing more is "
                                    "sent to the amplifier)" % RECORD_S)
         self.record_key.clicked.connect(self.recordMeters)
-        self.amp_grid.addWidget(self.record_key, 2, 1, Qt.AlignLeft)
+        self.amp_grid.addWidget(self.record_key, 3, 1, Qt.AlignLeft)
+        self.reduction_key = QPushButton("Gain Reduction")
+        self.reduction_key.setAutoDefault(False)
+        self.reduction_key.setToolTip("Each limiter's gain reduction for each output, in a "
+                                      "window")
+        self.reduction_key.clicked.connect(self.show_reduction)
+        self.amp_grid.addWidget(self.reduction_key, 2, 1, Qt.AlignLeft)
+        keys = [k for k in (self.controls.get("Identify"), self.reduction_key,
+                            self.record_key) if k is not None]
+        width = max(k.sizeHint().width() for k in keys)
+        for key in keys:  # (one column of buttons, the same width, the same style)
+            key.setMinimumWidth(width)
         self.record_note = QLabel("")
         self.record_note.setObjectName("emptyDetail")
         self.record_note.setWordWrap(True)
         self.record_note.setVisible(False)
-        self.amp_grid.addWidget(self.record_note, 3, 0, 1, 2)
+        self.amp_grid.addWidget(self.record_note, 4, 0, 1, 2)
         row = box.itemAt(box.count() - 1).layout()
         # Each input's sources by priority, the one in use filled (unica.input_sources).
         group = Panel()
         lay = QVBoxLayout(group)
         lay.setContentsMargins(12, 8, 12, 8)
-        lay.setSpacing(6)
+        lay.setSpacing(0)  # (the grid's own header row under the heading)
         lay.addWidget(_heading("Sources"))
         self.sources = SourceGrid()
         self.sources.changed.connect(self.changed)
@@ -663,7 +818,7 @@ class PowersoftPage(LAcousticsPage):
         group = Panel()
         lay = QVBoxLayout(group)
         lay.setContentsMargins(12, 8, 12, 12)
-        lay.setSpacing(6)
+        lay.setSpacing(0)
         lay.addWidget(_heading("Matrix"))
         self.matrix = MatrixGrid()
         self.matrix.changed.connect(self.changed)
@@ -674,11 +829,13 @@ class PowersoftPage(LAcousticsPage):
         lay.addWidget(self.matrix_note)
         lay.addStretch(1)
         row.insertWidget(row.count() - 1, group)  # (before the row's stretch)
-        group = Panel()
+        # Gain Reduction: a window (the Amplifier panel's Gain Reduction button), kept up to
+        # date while hidden so it opens on the latest values
+        group = self.reduction_window = QWidget(self, Qt.Window)
+        group.setWindowTitle("Gain Reduction")
         lay = QVBoxLayout(group)
         lay.setContentsMargins(12, 8, 12, 12)
         lay.setSpacing(6)
-        lay.addWidget(_heading("Gain Reduction"))
         self.reduction = ReductionGrid()
         self.reduction.setToolTip("Each limiter's gain reduction in dB, as the amplifier "
                                   "reports it. Click a value for its history.")
@@ -688,7 +845,15 @@ class PowersoftPage(LAcousticsPage):
         self.reduction_note.setObjectName("emptyDetail")
         lay.addWidget(self.reduction_note)
         lay.addStretch(1)
-        row.insertWidget(row.count() - 1, group)
+
+    def show_reduction(self):
+        """The Gain Reduction window, titled with the amplifier, in front."""
+        name = self.reading.get("name") or self.reading.get("ip") or ""
+        self.reduction_window.setWindowTitle("%sGain Reduction" % (name + " " if name else ""))
+        self.reduction_window.adjustSize()
+        self.reduction_window.show()
+        self.reduction_window.raise_()
+        self.reduction_window.activateWindow()
 
     def _history(self, key, index):
         """A window with one output's limiter over time (ReductionHistory)."""
@@ -697,7 +862,7 @@ class PowersoftPage(LAcousticsPage):
         name = (name[0].get("name") if name else "") or ""
         title = "Out %d%s %s Gain Reduction" % (
             index + 1, " (%s)" % name if name else "", unica.LIMITER_NAMES.get(key, key))
-        window = ReductionHistory(ip, key, index, title, self)
+        window = ReductionHistory(ip, key, index, title, self.reduction_window)
         window.show()
 
     def set_recording(self, on, note=""):
@@ -729,7 +894,12 @@ class PowersoftPage(LAcousticsPage):
             elif out and out[0].get("thermal"):
                 o["temperature_state"] = "high"
             outputs.append(o)
-        super().refresh(dict(reading, outputs=outputs))
+        # (the output meters from the voltage only: the shared refresh sets them from
+        # "outputs" too, and a headroom level there would be held as the peak)
+        volts = [volts_db(st.get("volts")) for st in states] if any(
+            isinstance(st.get("volts"), (int, float)) for st in states) else \
+            meters.get("outputs")
+        super().refresh(dict(reading, outputs=outputs, meters=dict(meters, outputs=volts)))
         self.reading = reading
         # The matrix stays on the page while it is read (another amplifier chosen): the last
         # one read from this amplifier, else an empty grid of its size, "Reading…" under it.

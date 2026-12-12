@@ -71,16 +71,21 @@ def _read(d):
                 d.get("avb") or d.get("rcp") or d.get("directout"))
 
 
+def switch_temp(sw):
+    """A switch's hottest temperature sensor as text ("51 °C"), "" with none read."""
+    temps = [s["value"] for s in ((sw or {}).get("health") or {}).get("sensors") or []
+             if s.get("kind") == "temperature" and isinstance(s.get("value"), (int, float))]
+    return units.temp(max(temps)) if temps else ""
+
+
 def switch(sw, issues):
     """(state, text) for a switch: its worst problem, else its hottest sensor or "OK"."""
     worst = _worst(issues)
     if worst:
         return worst["severity"], short(worst["text"], sw.get("name") or "")
     health = sw.get("health") or {}
-    temps = [s["value"] for s in health.get("sensors") or []
-             if s.get("kind") == "temperature" and isinstance(s.get("value"), (int, float))]
-    if temps:
-        return "ok", units.temp(max(temps))
+    if switch_temp(sw):
+        return "ok", switch_temp(sw)
     if health:
         return "ok", "OK"
     return None, ""

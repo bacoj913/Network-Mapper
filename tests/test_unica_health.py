@@ -566,6 +566,9 @@ class VoltsScaleTest(unittest.TestCase):
              "meter_v_post_rms": 2.0, "meter_i_post_rms": 0.5},
             {"user_gain_reduction_thermal_limiter": 1.0}]})})
         grid = page.reduction
+        self.assertTrue(page.reduction_window.isHidden())  # (until its button is pressed)
+        page.reduction_key.click()
+        self.assertTrue(page.reduction_window.isVisible())
         self.assertEqual(grid.rows, [("power", "Power"), ("thermal", "Thermal")])
         self.assertEqual(grid.columns, ["Out 1", "Out 2"])
         self.assertEqual((grid.cells[("thermal", 0)], grid.cells[("power", 1)]), (-6.0, None))
@@ -573,6 +576,20 @@ class VoltsScaleTest(unittest.TestCase):
         self.assertIn("Thermal limiter reducing", page.meters["outputs"][0].toolTip())
         self.assertIn("RMS 2.0 V", page.meters["outputs"][0].toolTip())
         self.assertIn("Thermal Limit", page.marks[1].toolTip())
+        page.reduction_window.close()
+        page.deleteLater()
+
+    def test_peak_from_volts_only(self):
+        """The output meter's peak hold follows the voltage, never the headroom level."""
+        from dante_mapper.gui import powersoftview as P
+        outputs = [{"index": 1, "name": "", "gain": 0.0, "mute": False, "invert": False,
+                    "delay": 0}]
+        reading = {"outputs": outputs, "meters": unica.parse_meters({"output_process": [
+            {"meter_v_post_peak": 0.5, "meter_headroom": 7.0}]})}
+        page = P.PowersoftPage(reading, editable=False)
+        page.refresh(reading)
+        meter = page.meters["outputs"][0]
+        self.assertAlmostEqual(meter.peak[0], P.volts_db(0.5))
         page.deleteLater()
 
     def test_reduction_history(self):
@@ -610,6 +627,52 @@ class VoltsScaleTest(unittest.TestCase):
         window = page.findChild(P.ReductionHistory)
         self.assertIsNotNone(window)
         self.assertEqual(window.windowTitle(), "Out 1 Thermal Gain Reduction")
+        window.close()
+        page.deleteLater()
+
+    def test_level_history(self):
+        """Each meter's level kept: a point each LEVEL_STEP with its highest peak and RMS;
+        a click on a meter opens its timeline; the history exports as CSV."""
+        import tempfile
+        from PySide6.QtCore import QPointF, Qt
+        from PySide6.QtTest import QTest
+        from dante_mapper.gui import powersoftview as P
+        ip = "192.0.2.78"
+
+        def meters(peak, volts):
+            return unica.parse_meters({
+                "source_selection": [{"selected_backup": 0, "meter_peak_0": peak,
+                                      "meter_rms_0": peak / 2}],
+                "output_process": [{"meter_v_post_peak": volts}]})
+        for t, peak, volts in ((10.0, 1.0, 2.0), (10.2, 2.0, 1.0), (10.6, 0.5, 0.5),
+                               (11.2, 0.5, 0.5)):
+            unica.note_levels(ip, meters(peak, volts), now=t)
+        points = unica.level_history(ip, "in", 0)
+        self.assertEqual([t for t, _, _ in points], [10.0, 10.6, 11.2])
+        self.assertAlmostEqual(points[0][1], meters(2.0, 1.0)["inputs"][0])  # (the highest)
+        out = unica.level_history(ip, "out", 0)
+        self.assertAlmostEqual(out[0][1], 20 * math.log10(2.0 / unica.DBU_PEAK_V))
+        self.assertIsNone(out[0][2])  # (no RMS voltage read)
+        self.assertEqual(unica.level_history(ip, "in", 0, since=10.5)[0][0], 10.6)
+        ring = unica.LevelRing(size=3)
+        for t in range(6):
+            ring.add(t, float(t), None)
+        self.assertEqual([t for t, _, _ in ring.points()], [2, 3, 4, 5])  # (oldest dropped)
+        outputs = [{"index": 1, "name": "", "gain": 0.0, "mute": False, "invert": False,
+                    "delay": 0}]
+        reading = {"outputs": outputs, "meters": meters(1.0, 2.0), "ip": ip}
+        page = P.PowersoftPage(reading, editable=False)
+        meter = page.meters["outputs"][0]
+        QTest.mouseClick(meter, Qt.LeftButton, pos=QPointF(5, meter.height() - 20).toPoint())
+        window = page.findChild(P.MeterHistory)
+        self.assertIsNotNone(window)
+        self.assertEqual(window.windowTitle(), "Out 1 Level")
+        path = os.path.join(tempfile.mkdtemp(), "out.csv")
+        self.assertEqual(window.write_csv(path), len(out))
+        with open(path, encoding="utf-8") as f:
+            lines = f.read().splitlines()
+        self.assertEqual(lines[0], "Time,Peak (dBu),RMS (dBu)")
+        self.assertTrue(lines[1].endswith(",%.1f," % out[0][1]))
         window.close()
         page.deleteLater()
 

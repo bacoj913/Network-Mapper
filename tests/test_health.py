@@ -53,6 +53,8 @@ class HealthTest(unittest.TestCase):
                                              "text": "SW-1's CPU is at 95%"}]),
                          ("warning", "CPU is at 95%"))
         self.assertEqual(health.switch({"name": "SW-2"}, []), (None, ""))
+        self.assertEqual(health.switch_temp(sw), "51 °C")
+        self.assertEqual(health.switch_temp({"name": "SW-2"}), "")
 
 
 if __name__ == "__main__":
