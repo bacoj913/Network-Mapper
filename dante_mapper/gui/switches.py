@@ -34,6 +34,8 @@ from .. import ccm as ccm_, colorcode, comms, intercomedit, layout as L, topolog
 from . import ccmview, channelnames, tablefit, theme
 from .widgets import EmptyState, PageBar, Segmented, empty_model
 
+RTA_PANEL_W, RTA_PANEL_MIN_W = 280, 220  # px: the RTA panel beside an amp's channel strips
+
 PORT_COLUMNS = ["Port", "Connected To", "Link", "Mode", "Native", "Tagged", "LAG", "PoE",
                 "Cable", "Flow Control", "EEE", "QoS Trust", "Errors", "Drops"]
 # Columns: a detail that does not merit a column of its own is shown only when it is unusual
@@ -1345,19 +1347,30 @@ class SwitchesPage(QWidget):
         return ((d or {}).get("unica") or {}).get("ip") or ((d or {}).get("ips") or [None])[0]
 
     def _add_rta(self, view, device):
-        """An amplifier's page: the RTA under it, of the channels Dante Virtual Soundcard
-        receives from the amp's sources (the same transmit channels)."""
+        """An amplifier's page: the RTA in a panel to the right of its channel strips, of
+        the channels Dante Virtual Soundcard receives from
+        the amp's sources (the same transmit channels)."""
         from .. import rta
         from .rtaview import RtaPanel
-        heading = QLabel("RTA")
-        heading.setStyleSheet("font-weight: 600; margin-top: 10px;")
+        from .glensoundview import Panel
+        from .settingsdialog import _heading
         panel = RtaPanel(compact=True)
         panel.set_model(self.model)
         panel.set_only(rta.channels_for(self.model, device))
-        panel.setMinimumHeight(260)
-        box = view.layout()
-        box.insertWidget(box.count() - 1, heading)
-        box.insertWidget(box.count() - 1, panel)
+        group = Panel()  # (a narrow panel beside the strips, as tall as they are)
+        lay = QVBoxLayout(group)
+        lay.setContentsMargins(12, 8, 12, 12)
+        lay.setSpacing(6)
+        lay.addWidget(_heading("RTA"))
+        lay.addWidget(panel, 1)
+        group.setMinimumWidth(RTA_PANEL_MIN_W)  # (narrower in a narrow window)
+        group.setMaximumWidth(RTA_PANEL_W)
+        row = getattr(view, "strip_row", None)
+        if row is not None:
+            row.addWidget(group)
+        else:
+            box = view.layout()
+            box.insertWidget(box.count() - 1, group)
         view.rta = panel
 
     def _ps_start(self, view, wire=True):

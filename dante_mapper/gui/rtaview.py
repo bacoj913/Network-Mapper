@@ -70,6 +70,12 @@ class Graph(QWidget):
         self.title = ""
         self.compact = compact
         self.setMinimumSize(220 if compact else 320, 120 if compact else 180)
+        self.setProperty("screen", True)  # (Console and Plasma: the glass over its plot)
+
+    def screen_rect(self):
+        """The plot: the graph inside its dB and frequency labels."""
+        top = ABOVE + (14 if self.title else 0)
+        return QRectF(LEFT, top, self.width() - LEFT - RIGHT, self.height() - top - BELOW)
 
     def set_levels(self, levels):
         self.levels = levels
@@ -79,9 +85,7 @@ class Graph(QWidget):
         c = theme.shared_colors()
         with QPainter(self) as p:
             p.setRenderHint(QPainter.Antialiasing)
-            area = QRectF(LEFT, ABOVE + (14 if self.title else 0),
-                          self.width() - LEFT - RIGHT,
-                          self.height() - ABOVE - BELOW - (14 if self.title else 0))
+            area = self.screen_rect()
             p.fillRect(area, panel_color(c))
             font = QFont(self.font())
             font.setPixelSize(10)
@@ -201,7 +205,19 @@ class RtaPanel(QWidget):
         self.layout_box.setToolTip("Several channels on one graph, or a graph for each")
         self.layout_box.currentIndexChanged.connect(self._arrange)
         row.addWidget(self.layout_box)
-        box.addLayout(row)
+        if compact:  # (a narrow panel: the keys, then the input, then the display, on rows)
+            self.input_label.hide()
+            grid = QGridLayout()
+            grid.setSpacing(6)
+            for n, (widget, at, span) in enumerate((
+                    (self.start_key, (0, 0), 1), (self.channel_key, (0, 1), 1),
+                    (self.input_box, (1, 0), 2), (self.display_box, (2, 0), 1),
+                    (self.layout_box, (2, 1), 1))):
+                row.removeWidget(widget)
+                grid.addWidget(widget, at[0], at[1], 1, span)
+            box.addLayout(grid)
+        else:
+            box.addLayout(row)
         self.note = QLabel("")
         self.note.setWordWrap(True)
         self.note.setVisible(False)

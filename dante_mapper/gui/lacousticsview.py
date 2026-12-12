@@ -476,7 +476,12 @@ class LAcousticsPage(QWidget):
                 grid.addWidget(widget, r_, col, Qt.AlignHCenter)
             col += 1
         grid.setColumnStretch(col, 1)
-        box.addWidget(frame)
+        row = QHBoxLayout()  # (the strips, then what the Config page adds: the RTA)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(12)
+        row.addWidget(frame, 1)
+        self.strip_row = row
+        box.addLayout(row)
 
     def _edit_name(self, kind, number):
         """Change an input's or output's name (kept on this computer: nameChanged); an empty
