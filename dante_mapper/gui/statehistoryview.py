@@ -1,5 +1,6 @@
-"""A Status grid row over time (statehistory): a band for each channel, each state in its
-color, now at the right. Opened by clicking a cell in the Status window."""
+"""A Status grid row over time (statehistory): a step graph for each channel, a problem or
+a backup high and filled in its color, now at the right. Opened by clicking a cell in the
+Status window."""
 
 import csv
 import time
@@ -15,10 +16,11 @@ SPANS = (("5 min", 300), ("30 min", 1800), ("2 h", 7200), ("24 h", 86400))
 
 
 class StateGraph(TimeGraph):
-    """A band for each column of one Status row: a problem filled in its color, OK in gray,
-    nothing where it was not read; the chosen column's name in bold."""
+    """A step graph for each column of one Status row: OK on the floor, a problem at the top
+    (a priority by its number), filled in its color; a break where it was not read; the
+    chosen column's name in bold."""
 
-    LEFT, BAND_H, BAND_GAP = 56, 22, 4
+    LEFT, BAND_H, BAND_GAP = 56, 30, 6
 
     def __init__(self, device, grid, key, columns, chosen, span=1800):
         super().__init__(span)
@@ -26,6 +28,13 @@ class StateGraph(TimeGraph):
         self.columns, self.chosen = list(columns), chosen
         self.setMinimumSize(480, self.TOP + self.BOTTOM + 8 +
                             len(self.columns) * (self.BAND_H + self.BAND_GAP))
+
+    def height_of(self, text):
+        """A state's height in its lane, 0 to 1: OK at the floor, a problem at the top; a
+        priority by its number (P1 at the floor, P4 at the top)."""
+        if text and text[0] == "P" and text[1:].isdigit():
+            return min(1.0, (int(text[1:]) - 1) / 3.0)
+        return 0.0 if text in ("OK", "Off", "0") else 1.0
 
     def bands(self, now):
         since = now - self.span
@@ -77,10 +86,9 @@ class StateGraph(TimeGraph):
             if not any(bands):
                 p.drawText(area, Qt.AlignCenter, "No readings yet")
                 return
-            gray = c["muted"].__class__(c["muted"])
-            gray.setAlpha(60)
             for n, (column, points) in enumerate(zip(self.columns, bands)):
                 y = area.top() + 4 + n * (self.BAND_H + self.BAND_GAP)
+                lane = QRectF(area.left(), y, area.width(), self.BAND_H)
                 label = QFont(font)
                 label.setBold(n == self.chosen)
                 p.setFont(label)
@@ -88,19 +96,31 @@ class StateGraph(TimeGraph):
                 p.drawText(QRectF(0, y, self.LEFT - 6, self.BAND_H),
                            Qt.AlignRight | Qt.AlignVCenter, column)
                 p.setFont(font)
+                p.setPen(QPen(c["faint"], 1, Qt.DotLine))  # (the lane's floor: OK, P1)
+                p.drawLine(QPointF(lane.left(), lane.bottom()),
+                           QPointF(lane.right(), lane.bottom()))
                 p.save()
                 p.setClipRect(area)
+                line, last = None, None
                 for (t, text, severity), nxt in zip(points, points[1:] + [(now, None, None)]):
-                    if text is None:
+                    if text is None:  # (not read: a break in the line)
+                        line, last = None, None
                         continue
                     x, x2 = max(area.left(), x_of(t)), x_of(nxt[0])
-                    if x2 - x < 0.5:
-                        x2 = x + 0.5
-                    box = QRectF(x, y, x2 - x, self.BAND_H)
-                    p.fillRect(box.adjusted(0, 1, 0, -1), c[severity] if severity else gray)
-                    if p.fontMetrics().horizontalAdvance(text) + 8 < box.width():
-                        p.setPen(c["accent_text"] if severity else c["muted"])
-                        p.drawText(box, Qt.AlignCenter, text)
+                    yv = lane.bottom() - 2 - self.height_of(text) * (lane.height() - 4)
+                    if severity:  # (a problem or a backup: filled under in its color)
+                        fill = c[severity].__class__(c[severity])
+                        fill.setAlpha(90)
+                        p.fillRect(QRectF(x, yv, max(0.5, x2 - x), lane.bottom() - yv), fill)
+                    p.setPen(QPen(c[severity] if severity else c["ok"], 1.5))
+                    if line is not None and last is not None:
+                        p.drawLine(QPointF(x, last), QPointF(x, yv))  # (the step)
+                    p.drawLine(QPointF(x, yv), QPointF(x2, yv))
+                    if severity and p.fontMetrics().horizontalAdvance(text) + 8 < x2 - x:
+                        p.setPen(c["text"])
+                        p.drawText(QRectF(x, lane.top(), x2 - x, yv - lane.top() + 12),
+                                   Qt.AlignCenter, text)
+                    line, last = True, yv
                 p.restore()
             if self.hover is not None:
                 p.setPen(QPen(c["text"], 1, Qt.DashLine))
