@@ -5,10 +5,10 @@ Settings → General → Check for updates is on. A release is newer when its ve
 "1.2.0") is higher than this app's. With Include beta releases on, a beta (a pre-release) is
 newer when it was published after this app was built, from another commit.
 
-Each release has two files per platform (see .github/workflows/build.yml):
-    Windows  NetworkMapper-Windows-Setup.exe (installer), NetworkMapper-Windows.exe (one file)
-    macOS    NetworkMapper-macOS-AppleSilicon / -Intel: .pkg (installer), .dmg
-    Linux    NetworkMapper-Linux-x86_64: .deb, .AppImage
+Each release has one installer per platform (see .github/workflows/build.yml):
+    Windows  NetworkMapper-Windows-Setup.exe
+    macOS    NetworkMapper-macOS-AppleSilicon.pkg, NetworkMapper-macOS-Intel.pkg
+    Linux    NetworkMapper-Linux-x86_64.deb
 and a beta's names end in -Beta-PR<number>."""
 
 import hashlib
@@ -122,9 +122,15 @@ def kind():
     return "deb"
 
 
+def installer(how):
+    """The installer that updates an app installed `how`: releases have installers only, so a
+    one-file copy (a Quick Build: Windows .exe, AppImage) updates through the installer."""
+    return {"windows-file": "windows-installer", "appimage": "deb"}.get(how, how)
+
+
 def asset_name(how=None, machine=None):
     """The start and end of this computer's file in a release: (prefix, extension)."""
-    how = how or kind()
+    how = installer(how or kind())
     machine = (machine or platform.machine()).lower()
     if how in ("windows-installer", "windows-file"):
         return ("NetworkMapper-Windows", "-Setup.exe" if how == "windows-installer" else ".exe")
@@ -187,27 +193,11 @@ def download(file, folder, progress=None, opener=None, cancelled=None):
 def install_command(path, how=None):
     """The command that installs a downloaded file, and whether the app should quit for it:
     (argv, quit). The Windows installer reopens the app (/LAUNCH=1, windows_installer.iss)."""
-    how = how or kind()
+    how = installer(how or kind())
     if how == "windows-installer":
         return [path, "/SILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/LAUNCH=1"], True
     if how == "mac":
         return ["open", path], True  # (Installer asks for the password and installs)
     if how == "deb":
         return ["xdg-open", path], False  # (the software installer)
-    return None, False  # (a single file: replaced by replace_file)
-
-
-def replace_file(new, current):
-    """The one-file app (Windows .exe, AppImage) replaced by the downloaded one: the old file
-    is kept as .old until the next start. Returns the path to start."""
-    if sys.platform != "win32":
-        os.chmod(new, 0o755)
-    old = current + ".old"
-    try:
-        if os.path.exists(old):
-            os.remove(old)
-    except OSError:
-        pass
-    os.replace(current, old)  # (allowed while it runs, on Windows too)
-    os.replace(new, current)
-    return current
+    return None, False

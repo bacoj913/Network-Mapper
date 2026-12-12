@@ -104,10 +104,9 @@ jobs:
         target: ${{ fromJSON(needs.plan.outputs.targets) }}
     env:
       # The packaged files' name, without extension: e.g. NetworkMapper-Windows,
-      # NetworkMapper-Windows-Beta-PR12. Each platform makes two (see Package):
-      #   Windows  NAME-Setup.exe (installer) and NAME.exe (one file, nothing to install)
-      #   macOS    NAME.pkg (installer) and NAME.dmg (drag to Applications)
-      #   Linux    NAME.deb (Debian, Ubuntu) and NAME.AppImage (most distributions)
+      # NetworkMapper-Windows-Beta-PR12. Each platform makes one installer (see Package):
+      #   Windows  NAME-Setup.exe    macOS  NAME.pkg    Linux  NAME.deb (Debian, Ubuntu)
+      # Installers only: they add what the app needs (Npcap, Milan / AVB access) and log.
       NAME: ${{ matrix.platform.file }}${{ matrix.target.suffix }}
     steps:
       - uses: actions/checkout@v5
@@ -236,7 +235,7 @@ jobs:
         if: runner.os == 'macOS'
         run: |
           set -e
-          mkdir -p out dmg
+          mkdir -p out
           VERSION=$(python -c "from dante_mapper import __version__; print(__version__)")
           # The installer: puts Network Mapper in Applications, and sets up Milan / AVB access
           # (packaging/mac_scripts.py), as Wireshark's installer does.
@@ -251,16 +250,6 @@ jobs:
             --install-location /Applications --scripts build/pkg-scripts \
             --identifier io.github.bacoj913.networkmapper --version "$VERSION" "out/$NAME.pkg"
           pkgutil --payload-files "out/$NAME.pkg" | grep -q "Network Mapper.app/Contents/MacOS"
-          # The disk image: drag the app to Applications.
-          cp -R "dist/Network Mapper.app" dmg/
-          ln -s /Applications dmg/Applications
-          # hdiutil sometimes fails with "Resource busy" on the hosted Macs: try again.
-          for attempt in 1 2 3 4; do
-            hdiutil create -volname "Network Mapper" -srcfolder dmg -ov -format UDZO \
-              "out/$NAME.dmg" && break
-            [ "$attempt" = 4 ] && exit 1
-            sleep $((attempt * 5))
-          done
       - name: Package (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
@@ -276,8 +265,6 @@ jobs:
           & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /Qp "/DAppVersion=$version" "/DOutputName=$env:NAME-Setup" packaging\windows_installer.iss
           if ($LASTEXITCODE -ne 0) { throw "the installer was not built" }
           Copy-Item "dist\$env:NAME-Setup.exe" "out\$env:NAME-Setup.exe"
-          # The one-file app: runs without installing.
-          Copy-Item dist\NetworkMapper.exe "out\$env:NAME.exe"
           # The installer installs a working app (silently), and the uninstaller removes it.
           $p = Start-Process -FilePath "out\$env:NAME-Setup.exe" -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART" -Wait -PassThru
           if ($p.ExitCode -ne 0) { throw "the installer failed: $($p.ExitCode)" }
@@ -300,15 +287,6 @@ jobs:
           network-mapper --check-deps deps2.txt || { cat deps2.txt; exit 1; }
           network-mapper --demo --quit-after 5
           sudo apt-get remove -y -q network-mapper
-          # The AppImage: one file that runs on most distributions.
-          python packaging/linux_package.py appdir build/linux
-          curl -sSL -o appimagetool \
-            https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
-          chmod +x appimagetool
-          ARCH=x86_64 ./appimagetool --appimage-extract-and-run build/linux/NetworkMapper.AppDir \
-            "out/$NAME.AppImage"
-          "out/$NAME.AppImage" --appimage-extract-and-run --check-deps deps3.txt \
-            || { cat deps3.txt; exit 1; }
 
       - uses: actions/upload-artifact@v6
         with:
@@ -317,7 +295,7 @@ jobs:
           if-no-files-found: error
 
   release:
-    # (Not held back by a failed beta build: it checks that all eight files it needs are here.)
+    # (Not held back by a failed beta build: it checks that all four files it needs are here.)
     if: ${{ !cancelled() && inputs.release != '' && needs.plan.outputs.main == 'true' }}
     needs: [plan, build]
     runs-on: ubuntu-24.04
@@ -333,8 +311,8 @@ jobs:
         run: |
           rm -f out/*-Beta-PR*
           ls out
-          # Two files for each of the four platforms (see the build's NAME).
-          test "$(ls out | wc -l)" -eq 8 || { echo "::error::A build failed: no release"; exit 1; }
+          # One installer for each of the four platforms (see the build's NAME).
+          test "$(ls out | wc -l)" -eq 4 || { echo "::error::A build failed: no release"; exit 1; }
       - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -371,7 +349,7 @@ jobs:
         run: |
           TAG="beta-pr-$PR"
           ls out
-          test "$(ls out | wc -l)" -eq 8 || { echo "::error::A beta build failed: no beta"; exit 1; }
+          test "$(ls out | wc -l)" -eq 4 || { echo "::error::A beta build failed: no beta"; exit 1; }
           # A new build of the pull request replaces the previous beta (and its tag moves).
           gh release delete "$TAG" --repo "$GITHUB_REPOSITORY" --cleanup-tag --yes 2>/dev/null || true
           gh release create "$TAG" out/* --repo "$GITHUB_REPOSITORY" --prerelease \

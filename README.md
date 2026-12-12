@@ -44,12 +44,15 @@ plan for the Dante ↔ Milan bridge is described in [docs/bridge.md](docs/bridge
 Download the application from the [Releases](../../releases) page, or from the latest run under
 **Actions → Build apps**:
 
-| Computer | Installer | Without installing |
-|---|---|---|
-| Mac with Apple Silicon (M1 and later), macOS 14 or later | `NetworkMapper-macOS-AppleSilicon.pkg` | `NetworkMapper-macOS-AppleSilicon.dmg` (drag to Applications) |
-| Mac with an Intel processor, macOS 14 or later | `NetworkMapper-macOS-Intel.pkg` | `NetworkMapper-macOS-Intel.dmg` (drag to Applications) |
-| Windows 10 or 11 (Windows 11 on ARM runs it through x64 emulation) | `NetworkMapper-Windows-Setup.exe` | `NetworkMapper-Windows.exe` |
-| Linux, 64-bit (Ubuntu, Debian) | `NetworkMapper-Linux-x86_64.deb` | `NetworkMapper-Linux-x86_64.AppImage` (most distributions) |
+| Computer | Installer |
+|---|---|
+| Mac with Apple Silicon (M1 and later), macOS 14 or later | `NetworkMapper-macOS-AppleSilicon.pkg` |
+| Mac with an Intel processor, macOS 14 or later | `NetworkMapper-macOS-Intel.pkg` |
+| Windows 10 or 11 (Windows 11 on ARM runs it through x64 emulation) | `NetworkMapper-Windows-Setup.exe` |
+| Linux, 64-bit (Ubuntu, Debian) | `NetworkMapper-Linux-x86_64.deb` |
+
+Each installer logs what it did: Windows → `%TEMP%\Setup Log <date> #<n>.txt`; Mac →
+`/var/log/install.log`; Linux → `/var/log/dpkg.log`.
 
 The installers put Network Mapper with the other applications (Applications on a Mac, Program
 Files on Windows, `/opt/network-mapper` on Linux), add it to the Start menu or applications
@@ -77,13 +80,12 @@ Silicon.
 
 ### On a Mac
 
-1. Open the `.dmg` and drag **Network Mapper** to **Applications**.
+1. Open the `.pkg` and follow the installer. It puts **Network Mapper** in **Applications**.
 2. Open the application. The first time, macOS reports that it cannot check the application for
    malicious software, because the application is not signed with a paid Apple developer
    certificate. Click **Done**, then go to **System Settings → Privacy & Security**, scroll
    down, and click **Open Anyway** next to "Network Mapper". This step is required only once.
-3. On first launch, the application offers to set up **Milan / AVB access** (see below). The
-   `.pkg` installer has already set it up.
+3. The installer sets up **Milan / AVB access** (see below).
 4. If macOS asks whether to allow Network Mapper to find devices on your local network, click
    **Allow**.
 
@@ -110,15 +112,12 @@ and stops when the application quits.
 ### On Windows
 
 1. For AVB and Milan devices, Npcap is needed. The installer offers to download it from
-   npcap.com and starts its own setup (its license does not allow including it); with the
-   one-file app, install [Npcap](https://npcap.com/#download) yourself. It is free, and the
+   npcap.com and starts its own setup (its license does not allow including it). It is free, and the
    default options are correct. Without Npcap, all other functions still work.
-2. Run `NetworkMapper-Windows.exe`. Because the application is not signed, Windows SmartScreen
+2. Run `NetworkMapper-Windows-Setup.exe`. Because the application is not signed, Windows SmartScreen
    reports that it "protected your PC". Click **More info → Run anyway**.
-3. The installer adds a Windows Firewall rule for the app (all network types). With the
-   one-file app, if Windows Firewall prompts you, allow the application on **private networks**. It must be
-   able to receive the devices' announcements. If the prompt was closed, or the scan finds
-   nothing: **Windows Security → Firewall & network protection → Allow an app through
+3. The installer adds a Windows Firewall rule for the app (all network types). The app must be
+   able to receive the devices' announcements. If the scan finds nothing: **Windows Security → Firewall & network protection → Allow an app through
    firewall → Change settings**, and tick **Private** for Network Mapper (or remove its entry
    and run the app again to get the prompt back). The network must also be set to **Private**
    in Windows' network settings, not Public.
@@ -1463,8 +1462,8 @@ AVB / Milan devices (raw Ethernet).
 
 GitHub Actions builds the applications (`.github/workflows/build.yml`) on Windows, an Apple
 Silicon Mac, an Intel Mac and Linux, each with its installer: `-Setup.exe` (Inno Setup,
-`packaging/windows_installer.iss`), `.pkg`, and `.deb` (`packaging/linux_package.py`), beside the
-`.exe`, `.dmg` and AppImage that need no installing. On each platform, the workflow:
+`packaging/windows_installer.iss`), `.pkg`, and `.deb` (`packaging/linux_package.py`). A release
+has these installers only. Quick Build makes the app alone, for testing. On each platform, the workflow:
 
 - checks the code from the source (see [docs/developing.md](docs/developing.md));
 - builds the application, which excludes the tests, and verifies that it opens;

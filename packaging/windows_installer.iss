@@ -49,6 +49,8 @@ RestartApplications=no
 ChangesAssociations=yes
 VersionInfoVersion={#AppVersion}
 VersionInfoProductName=Network Mapper
+; A log of each install: %TEMP%\Setup Log <date> #<n>.txt
+SetupLogging=yes
 
 [Tasks]
 Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription: "Shortcuts:"

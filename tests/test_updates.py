@@ -20,10 +20,8 @@ except ImportError:
 
 
 def files(suffix=""):
-    names = ["NetworkMapper-Windows%s-Setup.exe", "NetworkMapper-Windows%s.exe",
-             "NetworkMapper-macOS-AppleSilicon%s.pkg", "NetworkMapper-macOS-AppleSilicon%s.dmg",
-             "NetworkMapper-macOS-Intel%s.pkg", "NetworkMapper-macOS-Intel%s.dmg",
-             "NetworkMapper-Linux-x86_64%s.deb", "NetworkMapper-Linux-x86_64%s.AppImage"]
+    names = ["NetworkMapper-Windows%s-Setup.exe", "NetworkMapper-macOS-AppleSilicon%s.pkg",
+             "NetworkMapper-macOS-Intel%s.pkg", "NetworkMapper-Linux-x86_64%s.deb"]
     return [{"name": n % suffix, "browser_download_url": "https://example.invalid/" + n % suffix,
              "size": 10} for n in names]
 
@@ -78,13 +76,15 @@ class NewerTest(unittest.TestCase):
         rel = RELEASES[1]
         self.assertEqual(updates.asset(rel, "windows-installer")["name"],
                          "NetworkMapper-Windows-Setup.exe")
-        self.assertEqual(updates.asset(rel, "windows-file")["name"], "NetworkMapper-Windows.exe")
+        # (a one-file copy, as a Quick Build, updates through the installer)
+        self.assertEqual(updates.asset(rel, "windows-file")["name"],
+                         "NetworkMapper-Windows-Setup.exe")
         self.assertEqual(updates.asset(rel, "mac", "arm64")["name"],
                          "NetworkMapper-macOS-AppleSilicon.pkg")
         self.assertEqual(updates.asset(rel, "mac", "x86_64")["name"],
                          "NetworkMapper-macOS-Intel.pkg")
         self.assertEqual(updates.asset(rel, "appimage")["name"],
-                         "NetworkMapper-Linux-x86_64.AppImage")
+                         "NetworkMapper-Linux-x86_64.deb")
         self.assertEqual(updates.asset(RELEASES[0], "deb")["name"],
                          "NetworkMapper-Linux-x86_64-Beta-PR12.deb")
         self.assertEqual(updates.kind(), "source")  # (these tests run from the source)
@@ -95,6 +95,8 @@ class NewerTest(unittest.TestCase):
         self.assertTrue(quit_app)
         self.assertEqual(updates.install_command("/tmp/x.pkg", "mac"),
                          (["open", "/tmp/x.pkg"], True))
+        self.assertIn("/LAUNCH=1", updates.install_command("/tmp/x-Setup.exe",
+                                                           "windows-file")[0])
 
 
 class FakeAnswer(io.BytesIO):
@@ -123,18 +125,6 @@ class DownloadTest(unittest.TestCase):
             with self.assertRaises(updates.UpdateError):
                 updates.download(bad, folder, opener=lambda req, timeout: FakeAnswer(data))
             self.assertFalse(os.path.exists(os.path.join(folder, "x.exe")))
-
-    def test_replace_file(self):
-        with tempfile.TemporaryDirectory() as folder:
-            current, new = os.path.join(folder, "app"), os.path.join(folder, "app.new")
-            for path, text in ((current, "old"), (new, "new")):
-                with open(path, "w") as f:
-                    f.write(text)
-            updates.replace_file(new, current)
-            with open(current) as f:
-                self.assertEqual(f.read(), "new")
-            with open(current + ".old") as f:
-                self.assertEqual(f.read(), "old")
 
 
 @unittest.skipUnless(HAVE_QT, "PySide6 not installed")

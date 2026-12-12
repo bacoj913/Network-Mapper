@@ -2,9 +2,7 @@
 New window after an update, and the checks behind them (updates.py), run off the window's
 thread."""
 
-import os
 import subprocess
-import sys
 import tempfile
 import threading
 
@@ -157,9 +155,7 @@ class UpdateWindow(QDialog):
         self.bar.show()
         self.bar.setRange(0, 0)
         self.status.setText("Downloading %s…" % self.file["name"])
-        # A one-file app is replaced in place: downloaded next to it.
-        single = self.how in ("windows-file", "appimage")
-        folder = os.path.dirname(self._current()) if single else tempfile.mkdtemp()
+        folder = tempfile.mkdtemp()
 
         def work():
             try:
@@ -184,23 +180,9 @@ class UpdateWindow(QDialog):
         self.skip.setEnabled(True)
         self.status.setText("Not installed: %s" % text)
 
-    @staticmethod
-    def _current():
-        return os.environ.get("APPIMAGE") or sys.executable
-
     def _install(self, path):
         """Install the downloaded file, and quit when the installer needs the app closed."""
         self.bar.hide()
-        if self.how in ("windows-file", "appimage"):
-            try:
-                start = updates.replace_file(path, self._current())
-            except OSError as err:
-                self._failed(str(err))
-                return
-            subprocess.Popen([start], close_fds=True, **netif.hidden(gui=True))
-            self.status.setText("Installed. Network Mapper starts again.")
-            QTimer.singleShot(300, self._quit)
-            return
         argv, quit_app = updates.install_command(path, self.how)
         try:
             subprocess.Popen(argv, close_fds=True, **netif.hidden(gui=True))
