@@ -151,6 +151,7 @@ class MeterBar:
         self.x = 0  # (where it is in its row)
         self.tip = ""
         self.meter = Meter(METER_H)
+        self.meter.follows_hold = True  # (Peak: Monitoring's meters only)
         self.meter.setParent(row)
         self.meter.hide()  # (drawn by the row: Meter.host)
         self.meter.host = row

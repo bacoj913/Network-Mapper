@@ -356,6 +356,23 @@ class AmpOutputsTest(unittest.TestCase):
         bars[2].meter.resize(20, 80)
         self.assertFalse(bars[2].meter.grab().isNull())
 
+    def test_peak_hold_monitoring_only(self):
+        """Peak (Monitoring) holds Monitoring's meters only, not Config's."""
+        import time
+        from dante_mapper.gui import glensoundview as G
+        config, tile = G.Meter(80), G.Meter(80)
+        tile.follows_hold = True
+        G.Meter.hold = True
+        try:
+            for meter in (config, tile):
+                meter.set_level(-3.0)
+                meter.peak = (-3.0, time.monotonic() - 10)  # (long ago)
+                meter.set_level(-30.0)
+            self.assertEqual(config.peak[0], -30.0)
+            self.assertEqual(tile.peak[0], -3.0)
+        finally:
+            G.Meter.hold = False
+
     def test_bars_shown(self):
         """Settings → Output Meters: each gain reduction bar on or off."""
         from dante_mapper.gui import glensoundview as G

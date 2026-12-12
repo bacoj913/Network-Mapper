@@ -375,7 +375,8 @@ class Meter(QWidget):
     from the first clip until clicked. `clipped(bool)`: the channel reached CLIP, or HOLD
     seconds after it last did, it no longer has."""
 
-    hold = False  # Peak (Monitoring): every meter keeps its highest peak until turned off
+    hold = False  # Peak (Monitoring): its meters keep their highest peak until turned off
+    follows_hold = False  # (a Monitoring meter: Meter.hold applies; Config's do not)
     fall = False  # Smooth Fall: set_meter_fall (no setting now: off)
     rms = False  # input meters as RMS (Settings → Input Meters): set_meter_input
     input = False  # an input's meter: RMS when Meter.rms
@@ -443,7 +444,8 @@ class Meter(QWidget):
         peak = self.peak
         if db is None:
             peak = None
-        elif peak is None or db >= peak[0] or (not Meter.hold and now - peak[1] > HOLD):
+        elif peak is None or db >= peak[0] or \
+                (not (Meter.hold and self.follows_hold) and now - peak[1] > HOLD):
             peak = (db, now)  # (the highest level of the last HOLD seconds, and when)
         clips = bool(clip if clip is not None else
                      db is not None and (db if heat is None else heat) >= CLIP)  # (volts: heat)

@@ -409,6 +409,7 @@ class PeakHold(unittest.TestCase):
         from dante_mapper.gui import glensoundview as G
         QApplication.instance() or QApplication([])
         meter = G.Meter(100)
+        meter.follows_hold = True  # (a Monitoring meter)
         with mock.patch.object(G.time, "monotonic", side_effect=[0.0, 10.0, 20.0]):
             meter.set_level(-6.0)
             G.Meter.hold = True
