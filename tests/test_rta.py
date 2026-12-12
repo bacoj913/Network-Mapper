@@ -72,6 +72,52 @@ class BandsTest(unittest.TestCase):
         self.assertEqual(rta.label(2500), "2.5k")
 
 
+class AnalysisTest(unittest.TestCase):
+    def test_transfer(self):
+        """The measurement at half the reference's level, 10 ms late: -6 dB, coherence near
+        1, the delay found; unrelated noise: low coherence."""
+        rng = np.random.default_rng(3)
+        n = RATE * 6
+        ref = rng.standard_normal(n) * 0.2
+        late = 480  # (10 ms)
+        meas = np.concatenate([np.zeros(late), ref[:-late]]) * 0.5
+        other = rng.standard_normal(n) * 0.2
+        a = rta.Analyzer(RATE, 3)
+        a.set_pair(0, 1)
+        _feed(a, np.stack([ref, meas, other], 1))
+        self.assertAlmostEqual(a.delay_ms(), 10.0, delta=0.05)
+        magnitude, coherence = a.transfer("third")
+        mid = [i for i, f in enumerate(rta.centers("third")) if 100 < f < 10000]
+        for i in mid:
+            self.assertAlmostEqual(magnitude[i], -6.0, delta=0.5)
+            self.assertGreater(coherence[i], 0.9)
+        a.set_pair(0, 2)
+        _feed(a, np.stack([ref, meas, other], 1))
+        _magnitude, coherence = a.transfer("third")
+        self.assertLess(sum(coherence[i] for i in mid) / len(mid), 0.3)
+
+    def test_resolutions(self):
+        """1/1 to 1/24 octave: 11 to about 240 bands, 1 kHz among them."""
+        counts = [len(rta.centers(key)) for key in ("octave", "third", "sixth", "twelfth",
+                                                    "24th")]
+        self.assertEqual(counts[0], 11)
+        self.assertEqual(counts, sorted(counts))
+        for key in ("octave", "twelfth", "24th"):
+            self.assertIn(1000.0, rta.centers(key))
+
+    def test_level_and_spectra_history(self):
+        """The level timeline: a full-scale sine at 0 dBFS; the spectrograph: a row of the FFT
+        line for each channel at each spectrum."""
+        t = np.arange(RATE) / RATE
+        a = rta.Analyzer(RATE, 2)
+        _feed(a, np.stack([np.sin(2 * np.pi * 1000 * t), np.zeros(RATE)], 1))
+        _when, levels = a.level_history[-1]
+        self.assertAlmostEqual(levels[0], 0.0, delta=0.1)
+        self.assertEqual(levels[1], rta.FLOOR)
+        _when, rows = a.spectra[-1]
+        self.assertEqual(rows.shape, (2, rta.LINE_POINTS))
+
+
 class ChannelsTest(unittest.TestCase):
     def test_names(self):
         """Each channel: its number, DVS's channel name and what it receives."""
@@ -98,6 +144,44 @@ class PanelTest(unittest.TestCase):
         graph.resize(400, 200)
         graph.set_levels({1: [-40.0] * 31})
         self.assertFalse(graph.grab().isNull())
+
+    def test_views(self):
+        """Each view draws from a running analyzer; Magnitude and Coherence shows the pair's
+        controls and one graph, the delay found."""
+        from PySide6.QtWidgets import QApplication
+        from dante_mapper.gui import audioin, rtaview
+        QApplication.instance() or QApplication([])
+        rng = np.random.default_rng(5)
+        ref = rng.standard_normal(RATE * 2) * 0.2
+        meas = np.concatenate([np.zeros(240), ref[:-240]])
+        analyzer = rta.Analyzer(RATE, 2)
+        analyzer.set_pair(0, 1)
+        capture = audioin.capture()
+        saved = capture.analyzer, capture.running
+        capture.analyzer, capture.running = analyzer, lambda: True
+        try:
+            _feed(analyzer, np.stack([ref, meas], 1))
+            panel = rtaview.RtaPanel()
+            panel.set_model(MODEL)
+            panel._choose(1, True)
+            panel.resize(800, 400)
+            for n, (key, _text) in enumerate(rtaview.VIEWS):
+                panel.view_box.setCurrentIndex(n)
+                panel._redraw()
+                if key == "transfer":  # (measured from when the view is chosen)
+                    _feed(analyzer, np.stack([ref, meas], 1))
+                    panel._redraw()
+                self.assertEqual(panel.delay_key.isHidden(), key != "transfer")
+                for graph in panel.graphs:
+                    graph.resize(400, 200)
+                    self.assertTrue(graph.has_data(), key)
+                    self.assertFalse(graph.grab().isNull())
+            self.assertEqual(len(panel.graphs), 1)
+            self.assertEqual(panel.delay_label.text(), "Delay: 5.00 ms")
+            panel.view_box.setCurrentIndex(1)  # (Spectrograph: a graph for each channel)
+            self.assertEqual(len(panel.graphs), 2)
+        finally:
+            capture.analyzer, capture.running = saved
 
 
 if __name__ == "__main__":
