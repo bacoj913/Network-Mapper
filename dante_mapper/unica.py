@@ -631,6 +631,16 @@ PRIORITY = "/Device/Audio/Presets/Live/SourceSelection/BackupStrategy/BackupStra
     "Priority-{k}/Value"
 BACKUP_ON = "/Device/Audio/Presets/Live/SourceSelection/BackupStrategy/BackupStrategy-{n}/" \
     "Enable/Value"
+# Manual source selection and the priority it starts on (what the values mean is not in the
+# API: shown as read, in the Status window, to find out).
+MANUAL = "/Device/Audio/Presets/Live/SourceSelection/BackupStrategy/BackupStrategy-{n}/" \
+    "Manual/Value"
+SECONDARY_MANUAL = "/Device/Audio/Presets/Live/SourceSelection/BackupStrategy/" \
+    "BackupStrategy-{n}/SecondaryManual/Value"
+DEFAULT_PRIORITY = "/Device/Audio/Presets/Live/SourceSelection/BackupStrategy/" \
+    "BackupStrategy-{n}/DefaultPriority/Value"
+SWITCH_KEYS = (("manual", MANUAL), ("secondary_manual", SECONDARY_MANUAL),
+               ("default_priority", DEFAULT_PRIORITY))
 SOURCES = {-1: None}  # (Source Routing's values: 0 Analog 1, 1 AES3 1, 2 Dante 1, 3 Dante 9..)
 for _i in range(8):
     SOURCES.update({4 * _i: "Analog %d" % (_i + 1), 4 * _i + 1: "AES3 %d" % (_i + 1),
@@ -704,6 +714,7 @@ def control_keys(outputs):
         [key.format(n=n, k=k) for n in range(outputs) for k in range(4)
          for key in (SRC, PRIORITY)] + \
         [BACKUP_ON.format(n=n) for n in range(outputs)] + \
+        [key.format(n=n) for n in range(outputs) for _, key in SWITCH_KEYS] + \
         [key.format(n=n, k=k) for n in range(outputs) for k in range(outputs)
          for key in (MATRIX_GAIN, MATRIX_MUTE)] + \
         [MATRIX_IN_MUTE.format(k=k) for k in range(outputs)] + [STANDBY_ID, GPI_STANDBY] + \
@@ -795,7 +806,8 @@ def parse_controls(values, outputs):
     "gain" (the channel gain, dB), "speaker_gain" (dB), "mute", "invert", "delay" (ms),
     "sources" (the inputs the matrix sends to it, from 1; None: the matrix not read)}],
     "inputs": [{"index", "sources" (the names of its four sources, None: none), "priority"
-    (the sources' places, first priority first), "backup" (the backup strategy on)}],
+    (the sources' places, first priority first), "backup" (the backup strategy on),
+    "manual", "secondary_manual", "default_priority" (as read: SWITCH_KEYS)}],
     "standby", "standby_gpi", "gpio": parse_gpio}."""
     out = []
     for n in range(outputs):
@@ -820,7 +832,8 @@ def parse_controls(values, outputs):
                        "sources": [SOURCES.get(v) if isinstance(v, int) else None
                                    for v in sources],
                        "priority": [v if v in (0, 1, 2, 3) else None for v in order],
-                       "backup": values.get(BACKUP_ON.format(n=n))})
+                       "backup": values.get(BACKUP_ON.format(n=n)),
+                       **{name: values.get(key.format(n=n)) for name, key in SWITCH_KEYS}})
     standby, gpi = values.get(STANDBY_ID), values.get(GPI_STANDBY)
     return {"outputs": out, "inputs": inputs, "matrix": parse_matrix(values, outputs),
             "gpio": parse_gpio(values),

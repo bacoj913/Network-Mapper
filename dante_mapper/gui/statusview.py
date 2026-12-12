@@ -40,6 +40,35 @@ def powersoft_alarms(health, count=None):
     return rows, ["Out %d" % (n + 1) for n in range(len(outputs))], cells
 
 
+INPUT_ROWS = (("rank", "Priority In Use"), ("source", "Source In Use"), ("slot", "Slot In Use"),
+              ("backup", "Backup Strategy"), ("default_priority", "Default Priority"),
+              ("manual", "Manual"), ("secondary_manual", "Secondary Manual"))
+
+
+def powersoft_inputs(reading, count):
+    """(rows, columns, cells) for a StatusGrid: each input's priority and source in use now
+    (a backup in amber), then its switching settings as the amplifier sends them (Manual,
+    Secondary Manual and Default Priority: their meaning is not in the API)."""
+    inputs = [i for i in (reading or {}).get("inputs") or [] if i["index"] <= count]
+    used = {s["index"]: s for s in unica.input_sources(reading or {}, {}, routed_only=False)}
+    selected = ((reading or {}).get("meters") or {}).get("selected") or []
+    cells = {}
+    for k, i in enumerate(inputs):
+        now = used.get(i["index"]) or {}
+        rank = now.get("rank")
+        cells[("rank", k)] = ("P%d" % rank, "warning" if rank > 1 else None) if rank else None
+        cells[("source", k)] = (now["source"], None) if now.get("source") else None
+        slot = selected[i["index"] - 1] if i["index"] - 1 < len(selected) else None
+        cells[("slot", k)] = ("Src %d" % (slot + 1), None) if isinstance(slot, int) else None
+        backup = i.get("backup")
+        cells[("backup", k)] = None if backup is None else ("On" if backup else "Off", None)
+        for key in ("default_priority", "manual", "secondary_manual"):
+            value = i.get(key)
+            cells[(key, k)] = None if value is None else ("%s" % value, None)
+    return (list(INPUT_ROWS), ["In %d" % i["index"] for i in inputs],
+            {key: cell for key, cell in cells.items() if cell is not None})
+
+
 class StatusGrid(QWidget):
     """A row for each check, a column for each channel: "OK" in gray, a problem filled in its
     severity's color, "·" when not read."""

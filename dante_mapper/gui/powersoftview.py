@@ -958,6 +958,16 @@ class PowersoftPage(LAcousticsPage):
         self.alarms_note = QLabel("Not read")
         self.alarms_note.setObjectName("emptyDetail")
         lay.addWidget(self.alarms_note)
+        lay.addWidget(_heading("Inputs"))
+        self.input_state = statusview.StatusGrid()
+        self.input_state.setToolTip(
+            "Each input's priority and source in use now (a backup in amber), and its source "
+            "switching settings as the amplifier sends them (read every 2 s). What Manual, "
+            "Secondary Manual and Default Priority do is not in the Powersoft API.")
+        lay.addWidget(self.input_state)
+        self.input_state_note = QLabel("Not read")
+        self.input_state_note.setObjectName("emptyDetail")
+        lay.addWidget(self.input_state_note)
         lay.addWidget(_heading("Gain Reduction"))
         self.reduction = ReductionGrid()
         self.reduction.setToolTip("Each limiter's gain reduction in dB, as the amplifier "
@@ -1060,6 +1070,9 @@ class PowersoftPage(LAcousticsPage):
         self.alarms.set_cells(*statusview.powersoft_alarms(reading.get("health"), count))
         self.alarms.setVisible(bool(self.alarms.columns))
         self.alarms_note.setVisible(not self.alarms.columns)
+        self.input_state.set_cells(*statusview.powersoft_inputs(reading, count))
+        self.input_state.setVisible(bool(self.input_state.columns))
+        self.input_state_note.setVisible(not self.input_state.columns)
         if self.reduction_window.isVisible():
             self.events.show_events(self.device_id, reading.get("name") or "")
         self._scales(states)

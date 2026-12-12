@@ -195,6 +195,28 @@ class HealthTest(unittest.TestCase):
                                                               statusview.POWERSOFT_ALARMS],
                                                              [], {}))
 
+    def test_status_inputs(self):
+        """The Status window's Inputs grid: the priority and source in use, and the switching
+        settings as read."""
+        from dante_mapper.gui import statusview
+        sources = {unica.SRC.format(n=0, k=k): v for k, v in enumerate((2, 0, -1, -1))}
+        order = {unica.PRIORITY.format(n=0, k=k): k for k in range(4)}
+        values = dict(sources, **order)
+        values.update({unica.BACKUP_ON.format(n=0): True, unica.MANUAL.format(n=0): -1,
+                       unica.DEFAULT_PRIORITY.format(n=0): 0})
+        reading = unica.parse_controls(values, 1)
+        self.assertEqual(reading["inputs"][0]["manual"], -1)
+        reading["meters"] = {"selected": [1], "present": [[True, True, False, False]]}
+        rows, columns, cells = statusview.powersoft_inputs(reading, 1)
+        self.assertEqual(columns, ["In 1"])
+        self.assertEqual(cells[("rank", 0)], ("P2", "warning"))
+        self.assertEqual(cells[("source", 0)], ("Analog 1", None))
+        self.assertEqual(cells[("slot", 0)], ("Src 2", None))
+        self.assertEqual(cells[("backup", 0)], ("On", None))
+        self.assertEqual(cells[("manual", 0)], ("-1", None))
+        self.assertEqual(cells[("default_priority", 0)], ("0", None))
+        self.assertNotIn(("secondary_manual", 0), cells)
+
     def test_gpio(self):
         """GPIO: read, shown, written, a pin set both ways found, a sent change kept."""
         values = {unica.GPI_STANDBY: 1, unica.GPI_VCA.format(n=0): 2,
@@ -403,7 +425,7 @@ class ControlsTest(unittest.TestCase):
             unica._post = original
         self.assertEqual(sent[0]["action"]["type"], "READ")
         self.assertEqual(len(sent[0]["action"]["values"]),
-                         14 + 2 * 9 + 2 * 4 + 2 + 2 * 6 + 2 * 7)  # (+ matrix, GPIO)
+                         14 + 2 * 9 + 3 * 2 + 2 * 4 + 2 + 2 * 6 + 2 * 7)  # (+ matrix, GPIO)
         first, second = reading["outputs"]
         self.assertEqual((first["index"], first["name"], first["gain"], first["mute"],
                           first["invert"], first["delay"]), (1, "Low", -6.0, True, False, 4))
@@ -424,7 +446,9 @@ class ControlsTest(unittest.TestCase):
         reading = unica.parse_controls(values, 2)
         self.assertEqual(reading["inputs"], [{"index": 1,
                                               "sources": ["Dante 1", "Analog 1", None, None],
-                                              "priority": [0, 1, 2, 3], "backup": True}])
+                                              "priority": [0, 1, 2, 3], "backup": True,
+                                              "manual": None, "secondary_manual": None,
+                                              "default_priority": None}])
         meters = unica.parse_meters({"source_selection": [{"selected_backup": 1}]})
         self.assertEqual(meters["selected"], [1])
         self.assertEqual(unica.input_sources(dict(reading, meters=meters), {1: {0}}), [
