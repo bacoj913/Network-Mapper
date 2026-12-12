@@ -77,6 +77,31 @@ def to_log(text):
         pass
 
 
+class LogStream:
+    """sys.stderr in the built app, which has no console (PyInstaller sets it to None): what is
+    written goes to the log file, line by line, so that no write to it can stop the app."""
+
+    def __init__(self):
+        self.part = ""
+
+    def write(self, text):
+        try:
+            lines = (self.part + str(text)).split("\n")
+            self.part = lines.pop()
+            for line in lines:
+                if line.strip():
+                    to_log(line)
+        except Exception:  # (never raises)
+            pass
+        return len(text or "")
+
+    def flush(self):
+        pass
+
+    def isatty(self):
+        return False
+
+
 def out(line):
     """print(), but safe in a windowed application, where there may be no console: there, the
     line goes to the log file (log_path)."""

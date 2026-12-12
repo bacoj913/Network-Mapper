@@ -12,6 +12,8 @@ from . import cli
 
 def main():
     """Run the application with its command line (see cli.main) and return the exit code."""
+    if sys.stderr is None:  # (no console: errors to the log file; sys.stdout stays None,
+        sys.stderr = cli.LogStream()  # which tells the app it has no console)
     # Some macOS versions add -psn_... when an application is opened from the Finder.
     return cli.main([a for a in sys.argv[1:] if not a.startswith("-psn_")])
 

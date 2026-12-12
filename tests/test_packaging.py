@@ -228,3 +228,14 @@ class NoConsoleTest(unittest.TestCase):
                 mock.patch("dante_mapper.cli.to_log") as to_log:
             gui.show("a note")
         to_log.assert_called_once_with("Qt: a note")
+
+    def test_stderr_to_log(self):
+        from unittest import mock
+        from dante_mapper import cli
+        stream = cli.LogStream()
+        with mock.patch.object(cli, "to_log") as to_log:
+            stream.write("first line\nsecond")
+            stream.write(" part\n")
+            stream.flush()
+        self.assertEqual([c.args[0] for c in to_log.call_args_list],
+                         ["first line", "second part"])
