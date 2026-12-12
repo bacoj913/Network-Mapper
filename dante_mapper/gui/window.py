@@ -1496,7 +1496,7 @@ class MainWindow(QMainWindow):
         """Apply the current theme (dark or light, color-blind, vibrant) to everything: the
         app's palette and style, the icons, the toolbar, the map, and each page's colors."""
         app = QApplication.instance()
-        theme.set_mode(self.dark, self.colorblind, self.vibrant, theme.MODE.get("style"))
+        theme.set_mode(self.dark, self.colorblind, self.vibrant, theme.style_name())
         app.setPalette(theme.palette(theme.is_dark()))
         self.colors = theme.colors(theme.is_dark())
         self.view.setBackgroundBrush(self.colors["map_bg"])
@@ -5388,8 +5388,8 @@ class MainWindow(QMainWindow):
         from .glensoundview import (set_meter_fall, set_meter_gr, set_meter_input,
                                     set_meter_style, set_meter_unit)
         set_meter_style(p["meter_style"])
-        if theme.MODE.get("style") != (p.get("ui_style") or "flat"):  # Flat or Console
-            theme.MODE["style"] = p.get("ui_style") or "flat"
+        if theme.style_name() != (p.get("ui_style") or "flat"):  # Flat, Console, CRT..
+            theme.set_style(p.get("ui_style") or "flat")
             self.apply_theme()
             if self.model and not initial:
                 self._redraw()  # (the map cards: raised in Console, their outline larger)

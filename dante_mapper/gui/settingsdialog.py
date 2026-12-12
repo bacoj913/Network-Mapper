@@ -77,7 +77,7 @@ AUTO_RESCAN = ((0, "Never"), (30, "Every 30 seconds"), (60, "Every minute"),
 TEXT_SIZES = (("small", "Small", 0.9), ("default", "Standard", 1.0), ("large", "Large", 1.15),
               ("larger", "Larger", 1.3))
 UNITS = (("metric", "Metric (°C, m)"), ("imperial", "Imperial (°F, ft)"))
-UI_STYLES = (("flat", "Flat"), ("console", "Console"), ("plasma", "Plasma"),
+UI_STYLES = (("flat", "Flat"), ("console", "Console"), ("crt", "CRT"), ("plasma", "Plasma"),
              ("classic", "Classic"))
 METER_STYLES = (("solid", "Solid"), ("segmented", "Segmented"), ("lcd", "LCD"),
                 ("lcd_color", "Color LCD"), ("plasma_segmented", "Plasma Segmented"),
@@ -697,7 +697,8 @@ class SettingsDialog(QDialog):
         self.colorblind.setChecked(bool(self.prefs["colorblind"]))
         self.ui_style = _combo(UI_STYLES, self.prefs.get("ui_style") or "flat")
         self.ui_style.setToolTip("Flat: plain and rounded. Console: a mixing console's chassis, "
-                                 "raised keys lit orange, blue LCD screens. Plasma: the "
+                                 "raised keys lit orange, blue LCD screens. CRT: Console with "
+                                 "curved tube screens. Plasma: the "
                                  "console in black, its screens lit orange. Classic: gray "
                                  "3D keys, white screens, navy selection")
         form.addRow("Style", self.ui_style)

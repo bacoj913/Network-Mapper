@@ -140,6 +140,21 @@ class PlasmaTest(unittest.TestCase):
         self.assertIsNone(console.key_ink())
         self.assertEqual(theme.PLASMA_DARK["base"], theme.PLASMA_LIGHT["base"])  # (black)
 
+    def test_crt_overlay(self):
+        """CRT: the Console style (every Console check true) with curved glass over it."""
+        theme.set_mode(True, False, True, "crt")
+        self.assertEqual(theme.MODE["style"], "console")
+        self.assertEqual(theme.style_name(), "crt")
+        self.assertTrue(console.on() and console.tube())
+        tube = console._glass(200, 120, True)
+        theme.set_mode(True, False, True, "console")
+        self.assertFalse(console.tube())
+        self.assertEqual(theme.style_name(), "console")
+        flat = console._glass(200, 120, True)
+        self.assertNotEqual(tube, flat)  # (the curved reflection: CRT only)
+        theme.set_mode(True, False, True, theme.style_name())
+        self.assertFalse(console.tube())
+
     def test_plasma_glass_not_the_crt(self):
         theme.set_mode(True, style="console")
         crt = console._glass(60, 40, True)

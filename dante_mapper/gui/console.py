@@ -104,6 +104,12 @@ def on():
     return theme.MODE.get("style") in ("console", "plasma", "classic")
 
 
+def tube():
+    """Whether the CRT style is in use: the Console style with curved tube screens over it
+    (theme.OVERLAYS)."""
+    return theme.MODE.get("overlay") == "crt"
+
+
 def classic():
     """Whether the Classic style is in use."""
     return theme.MODE.get("style") == "classic"
@@ -450,7 +456,7 @@ CORNER_SOFT = 2  # px: the soft edge where a screen's rounded corner meets the b
 def _glass(width, height, dark, ratio=1.0):
     """A screen's glass, as a CRT's: faint scan lines, the edges and corners darker as the
     glass curves away, its corners rounded, a soft reflection across the top."""
-    key = (width, height, dark, ratio, plasma())
+    key = (width, height, dark, ratio, plasma(), tube())
     if key in _GLASS:
         return _GLASS[key]
     if plasma():
@@ -466,9 +472,10 @@ def _glass(width, height, dark, ratio=1.0):
     p = QPainter(image)
     # Scan lines: a faint dark line every 3 screen pixels (fine on a Retina screen, as a
     # CRT's are, whatever the zoom).
-    # (as dark per screen pixel as the 1 px lines were: thinner lines on a Retina screen
-    # shown stronger, so the screen reads the same)
-    line = _alpha("#000000", min(.35, (.10 if dark else .05) * max(1.0, ratio) * 1.3))
+    # (CRT: as dark per screen pixel as 1 px lines, the thinner lines on a Retina screen
+    # drawn stronger)
+    line = _alpha("#000000", min(.35, (.10 if dark else .05) * max(1.0, ratio) * 1.3)
+                  if tube() else .10 if dark else .05)
     for y in range(0, int(height * ratio), 3):
         p.fillRect(QRectF(0, y / ratio, width, 1 / ratio), line)
     p.setRenderHint(QPainter.Antialiasing)
@@ -485,19 +492,38 @@ def _glass(width, height, dark, ratio=1.0):
         edge.setColorAt(0, _alpha("#000000", .30 if dark else .14))
         edge.setColorAt(1, _alpha("#000000", 0))
         p.fillRect(rect, edge)
-    # A reflection across the top, curved with the glass: the bulge of the tube. An
-    # ellipse wider than the screen, brightest at the top, its lower curve visible but
-    # feathered (layers a little larger, each fainter), not a hard line.
-    shine = QRectF(-width * .15, -height * .55, width * 1.3, height * .95)
-    top = .085 if dark else .12  # (between the faint glow and the full bulge)
-    for k, part in ((3, .25), (2, .45), (1, .7), (0, 1.0)):
-        grow = k * max(1.5, min(width, height) * .012)
+    # A reflection across the top, curved with the glass.
+    # (a gradient that fades out on every side: an edge to the shine showed as a hard curve
+    # across the screen and its top corners)
+    if not tube():
+        p.save()
+        p.translate(width / 2, -height * .1)
+        p.scale(width * .7, height * .5)
+        glow = QRadialGradient(QPointF(0, 0), 1)
+        glow.setColorAt(0, _alpha("#ffffff", .10 if dark else .16))
+        glow.setColorAt(1, _alpha("#ffffff", 0))
+        p.fillRect(QRectF(-1, -1, 2, 2), glow)
+        p.restore()
+    else:
+        # A reflection across the top, curved with the glass: the bulge of the tube. Its curved
+        # rim a faint feathered line (the 3D cue), the glass inside it lit only at the very top,
+        # so the content under it is not washed out.
+        shine = QRectF(-width * .15, -height * .55, width * 1.3, height * .95)
         path = QPainterPath()
-        path.addEllipse(shine.adjusted(-grow, -grow, grow, grow))
-        glow = QLinearGradient(rect.topLeft(), QPointF(0, height * .4 + grow))
-        glow.setColorAt(0, _alpha("#ffffff", top * part * (.4 if k else 1.0)))
-        glow.setColorAt(1, _alpha("#ffffff", top * part * .15))
+        path.addEllipse(shine)
+        glow = QLinearGradient(rect.topLeft(), QPointF(0, height * .22))
+        glow.setColorAt(0, _alpha("#ffffff", .06 if dark else .09))
+        glow.setColorAt(1, _alpha("#ffffff", 0))
         p.fillPath(path, glow)
+        rim = .045 if dark else .07
+        feather = max(1.0, min(width, height) * .008)
+        p.save()
+        p.setClipRect(QRectF(0, height * .05, width, height))  # (the rim's lower curve only)
+        for k, part in ((3, .2), (2, .4), (1, .7), (0, 1.0)):
+            p.setPen(QPen(_alpha("#ffffff", rim * part), feather * (1 + 2 * k)))
+            p.setBrush(Qt.NoBrush)
+            p.drawEllipse(shine)
+        p.restore()
     # The corners rounded: the bezel's color outside the curve, its edge soft (the glass
     # curving into the bezel), not a hard cut.
     radius = min(CORNER_R, min(width, height) / 8)

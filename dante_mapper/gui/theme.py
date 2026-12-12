@@ -159,11 +159,28 @@ def fitted(dark, colorblind):
             for k, v in source.items()}
 
 
+OVERLAYS = {"crt": "console"}  # a style that is another style with an overlay on top
+
+
+def set_style(name):
+    """Use the style `name`. CRT is the Console style with curved tube screens over it
+    (console.tube): MODE["style"] "console", MODE["overlay"] "crt", so every Console change
+    applies to it."""
+    MODE["overlay"] = name if name in OVERLAYS else None
+    name = OVERLAYS.get(name, name)
+    MODE["style"] = name if name in STYLES else "flat"
+
+
+def style_name():
+    """The style chosen, as Settings names it ("crt" for Console with the CRT overlay)."""
+    return MODE.get("overlay") or MODE.get("style") or "flat"
+
+
 def set_mode(dark, colorblind=None, vibrant=None, style=None):
     """Fit the status colors to a theme (and to color-blind mode, vibrant bars and the style,
     "flat", "console" or "plasma", if given; Plasma's screens are always dark)."""
     if style is not None:
-        MODE["style"] = style if style in STYLES else "flat"
+        set_style(style)
     # (Plasma: the screens always dark; the Dark theme setting picks the chassis)
     MODE["slate"] = MODE["style"] == "plasma" and not dark
     dark = (dark or MODE["style"] == "plasma") and MODE["style"] != "classic"  # (light only)
