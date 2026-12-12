@@ -6,6 +6,7 @@ import json
 import math
 import os
 import sys
+import time
 import unittest
 import urllib.error
 
@@ -624,7 +625,7 @@ class VoltsScaleTest(unittest.TestCase):
         QTest.mouseClick(grid, Qt.LeftButton, pos=QPointF(
             grid.LABEL_W + 5, grid.HEAD_H + 5).toPoint())
         self.assertEqual(opened, [("thermal", 0)])
-        window = page.findChild(P.ReductionHistory)
+        window = next(w for w in P.OPEN_WINDOWS if isinstance(w, P.ReductionHistory))
         self.assertIsNotNone(window)
         self.assertEqual(window.windowTitle(), "Out 1 Thermal Gain Reduction")
         window.close()
@@ -664,8 +665,16 @@ class VoltsScaleTest(unittest.TestCase):
         page = P.PowersoftPage(reading, editable=False)
         meter = page.meters["outputs"][0]
         QTest.mouseClick(meter, Qt.LeftButton, pos=QPointF(5, meter.height() - 20).toPoint())
-        window = page.findChild(P.MeterHistory)
-        self.assertIsNotNone(window)
+        window = next(w for w in P.OPEN_WINDOWS if isinstance(w, P.MeterHistory))
+        QTest.mouseClick(page.meters["outputs"][0], Qt.LeftButton,
+                         pos=QPointF(5, meter.height() - 20).toPoint())
+        self.assertEqual(sum(isinstance(w, P.MeterHistory) for w in P.OPEN_WINDOWS), 2)
+        page.deleteLater()  # (the page made again: its windows stay open)
+        from PySide6.QtWidgets import QApplication
+        QApplication.processEvents()
+        from PySide6.QtCore import QCoreApplication, QEvent
+        QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+        self.assertTrue(window.isVisible())
         self.assertEqual(window.windowTitle(), "Out 1 Level")
         path = os.path.join(tempfile.mkdtemp(), "out.csv")
         self.assertEqual(window.write_csv(path), len(out))
@@ -673,8 +682,21 @@ class VoltsScaleTest(unittest.TestCase):
             lines = f.read().splitlines()
         self.assertEqual(lines[0], "Time,Peak (dBu),RMS (dBu)")
         self.assertTrue(lines[1].endswith(",%.1f," % out[0][1]))
-        window.close()
-        page.deleteLater()
+        graph = window.graph  # (the cursor over the graph: the time and values there)
+        graph.resize(600, 240)
+        now = time.time()
+        graph.span = 60
+        unica.note_levels(ip, meters(1.0, 2.0), now=now - 30)
+        unica.note_levels(ip, meters(1.0, 2.0), now=now - 29)
+        area = graph.area()
+        graph.hover = area.left() + area.width() * .6  # (24 s ago)
+        self.assertAlmostEqual(graph.hover_time(now), now - 24, places=1)
+        peak, _ = graph.values_at(now - 24, now)
+        self.assertAlmostEqual(peak, 20 * math.log10(2.0 / unica.DBU_PEAK_V), places=1)
+        graph._hovered()
+        self.assertIn("Peak", window.readout.text())
+        self.assertTrue(graph.property("screen"))
+        P.close_windows()
 
     def test_meter_updates_shown(self):
         from dante_mapper.gui import powersoftview as P

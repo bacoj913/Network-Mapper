@@ -241,17 +241,61 @@ class TimeGraph(QWidget):
         super().__init__()
         self.span = span
         self.setMinimumSize(480, 200)
+        self.setProperty("screen", True)  # (Console, CRT, Plasma: a screen with its glass)
+        self.setMouseTracking(True)
+        self.hover = None  # (x of the cursor over the graph: its time and values shown)
+        self.on_hover = None  # (a function given the time and the values there, or None)
 
     def lines(self, now):
         return []
+
+    def area(self):
+        return QRectF(self.LEFT, self.TOP, self.width() - self.LEFT - 8,
+                      self.height() - self.TOP - self.BOTTOM)
+
+    screen_rect = area  # (the glass over the plot only)
+
+    def values_at(self, t, now):
+        """Each line's value at time `t`: the point in force then (None: none read)."""
+        out = []
+        for points, _, _ in self.lines(now):
+            value = None
+            for when, v in points:
+                if when > t:
+                    break
+                value = v
+            out.append(value)
+        return out
+
+    def mouseMoveEvent(self, event):
+        x = event.position().x()
+        area = self.area()
+        self.hover = x if area.left() <= x <= area.right() else None
+        self._hovered()
+        self.update()
+
+    def leaveEvent(self, _):
+        self.hover = None
+        self._hovered()
+        self.update()
+
+    def hover_time(self, now):
+        area = self.area()
+        return None if self.hover is None else \
+            now - self.span * (1 - (self.hover - area.left()) / area.width())
+
+    def _hovered(self):
+        if self.on_hover is not None:
+            now = time.time()
+            t = self.hover_time(now)
+            self.on_hover(t, self.values_at(t, now) if t is not None else None)
 
     def paintEvent(self, _):
         c = theme.colors(theme.is_dark())
         now = time.time()
         lines = self.lines(now)
         top, bottom = self.top, self.bottom
-        area = QRectF(self.LEFT, self.TOP, self.width() - self.LEFT - 8,
-                      self.height() - self.TOP - self.BOTTOM)
+        area = self.area()
         with QPainter(self) as p:
             p.setRenderHint(QPainter.Antialiasing)
             font = QFont(self.font())
@@ -317,6 +361,9 @@ class TimeGraph(QWidget):
                         p.fillPath(shape, shade)
                     p.setPen(QPen(color, 1.5))
                     p.drawPath(line)
+            if self.hover is not None:  # (the cursor's time: a line across the graph)
+                p.setPen(QPen(c["text"], 1, Qt.DashLine))
+                p.drawLine(QPointF(self.hover, area.top()), QPointF(self.hover, area.bottom()))
 
 
 class ReductionGraph(TimeGraph):
@@ -364,16 +411,43 @@ class MeterGraph(TimeGraph):
     def lines(self, now):
         points = self.points(now)
         return [([(t, peak) for t, peak, _ in points], "ok", "bottom"),
-                ([(t, rms) for t, _, rms in points], "accent", None)]
+                ([(t, rms) for t, _, rms in points], "info", None)]  # (blue in every style)
+
+
+OPEN_WINDOWS = []  # the history windows open
+
+
+def _forget_windows():
+    """Drop the history windows that are gone."""
+    for window in list(OPEN_WINDOWS):
+        try:
+            window.isVisible()
+        except RuntimeError:
+            OPEN_WINDOWS.remove(window)
+
+
+def close_windows():
+    """Close every history window (the main window closing)."""
+    for window in list(OPEN_WINDOWS):
+        try:
+            window.close()
+        except RuntimeError:
+            pass
 
 
 class HistoryWindow(QWidget):
     """A window with a TimeGraph: the span chosen, a readout (readout() of the subclass)."""
 
     def __init__(self, graph, title, note, parent=None):
-        super().__init__(parent, Qt.Window)
+        # (a window of its own, not a child of the page: the page is made again on each
+        # rescan or amplifier change, which closed its windows; any number stay open)
+        super().__init__(None, Qt.Window)
+        del parent
         self.setWindowTitle(title)
         self.setAttribute(Qt.WA_DeleteOnClose)
+        self.setAttribute(Qt.WA_QuitOnClose, False)  # (the app still quits with its window)
+        OPEN_WINDOWS.append(self)
+        self.destroyed.connect(lambda *_: _forget_windows())
         lay = QVBoxLayout(self)
         top = QHBoxLayout()
         self.spans = Segmented([(name, "Show the last %s" % name) for name, _ in HISTORY_SPANS],
@@ -392,6 +466,8 @@ class HistoryWindow(QWidget):
         top.addWidget(export)
         lay.addLayout(top)
         self.graph = graph
+        graph.on_hover = self._hover
+        self.hovering = False
         lay.addWidget(graph, 1)
         note = QLabel(note)
         note.setObjectName("emptyDetail")
@@ -408,6 +484,19 @@ class HistoryWindow(QWidget):
 
     def readout_text(self, points):
         return ""
+
+    def hover_text(self, values):
+        """The values at the cursor (subclasses)."""
+        return ""
+
+    def _hover(self, t, values):
+        """The cursor over the graph: its time and the values then, in place of now's."""
+        self.hovering = t is not None
+        if self.hovering:
+            self.readout.setText("%s · %s" % (time.strftime("%H:%M:%S", time.localtime(t)),
+                                              self.hover_text(values)))
+        else:
+            self._tick()
 
     def csv_rows(self):
         """The CSV's header and rows: everything kept (subclasses)."""
@@ -438,7 +527,10 @@ class HistoryWindow(QWidget):
             self.write_csv(path)
 
     def _tick(self):
-        self.readout.setText(self.readout_text(self.graph.points()))
+        if self.hovering:  # (the values at the cursor, as the graph moves on)
+            self.graph._hovered()
+        else:
+            self.readout.setText(self.readout_text(self.graph.points()))
         self.graph.update()
 
 
@@ -461,6 +553,9 @@ class ReductionHistory(HistoryWindow):
         g = self.graph
         return ["Gain Reduction (dB)"], unica.reduction_history(g.ip, g.key, g.index)
 
+    def hover_text(self, values):
+        return "—" if not values or values[0] is None else "%.1f dB" % values[0]
+
 
 class MeterHistory(HistoryWindow):
     """A window: one meter's level over time (peak and RMS), now and the highest peak."""
@@ -475,6 +570,12 @@ class MeterHistory(HistoryWindow):
         unit = "dBFS" if g.kind == "in" else "dBu"
         return (["Peak (%s)" % unit, "RMS (%s)" % unit],
                 unica.level_history(g.ip, g.kind, g.index))
+
+    def hover_text(self, values):
+        unit = "dBFS" if self.graph.kind == "in" else "dBu"
+        peak, rms = (list(values or []) + [None, None])[:2]
+        return "Peak %s · RMS %s" % ("—" if peak is None else "%.1f %s" % (peak, unit),
+                                     "—" if rms is None else "%.1f %s" % (rms, unit))
 
     def readout_text(self, points):
         unit = "dBFS" if self.graph.kind == "in" else "dBu"

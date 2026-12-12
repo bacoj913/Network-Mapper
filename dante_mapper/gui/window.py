@@ -6481,6 +6481,8 @@ class MainWindow(QMainWindow):
     def closeEvent(self, event):
         """Stop the background monitors, remember the window's layout, and close the
         scanner."""
+        from .powersoftview import close_windows
+        close_windows()  # (the meter and gain reduction history windows)
         self.pinger.stop()
         self.wan.stop()
         if not self.trunk.clear_now():  # (Trunk Mode's addresses go with the app)
