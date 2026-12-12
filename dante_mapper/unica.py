@@ -203,6 +203,36 @@ def model_outputs(model):
     return int(found.group(1)) if found else None
 
 
+# Each model's maximum unclipped output voltage (V peak, from Powersoft's data sheets): the
+# top of its output meter's color scale. Unica: by channels and size ("8L-4K", "Unica 4K8").
+UNICA_8CH_VOLTS = 160.0  # (2K8, 4K8, 8K8)
+UNICA_4CH_VOLTS = {5: 140.0, 9: 170.0, 12: 195.0, 16: 220.0}
+QUATTRO_VOLTS = {"1204": 70.0, "2404": 100.0, "4804": 139.0, "8804": 175.0}
+OTTO_VOLTS = {4: 65.0, 8: 90.0, 12: 116.6}
+
+
+def rated_volts(model):
+    """A Powersoft model's maximum unclipped output voltage (V peak); None when not known."""
+    name = str(model or "").strip().lower()
+    found = re.match(r"^([248])x?l-(\d+)k", name) or \
+        re.search(r"\bunica\s*(\d+)k([248])\b", name)
+    if found:
+        a, b = int(found.group(1)), int(found.group(2))
+        channels, size = (a, b) if name[0].isdigit() else (b, a)
+        return UNICA_8CH_VOLTS if channels == 8 else UNICA_4CH_VOLTS.get(size)
+    if re.search(r"\bx4l\b", name):
+        return 300.0
+    if re.search(r"\bx8\b", name):
+        return 175.0
+    found = re.search(r"quattrocanali\s*(\d{4})", name)
+    if found:
+        return QUATTRO_VOLTS.get(found.group(1))
+    found = re.search(r"ottocanali\s*(\d+)k4", name)
+    if found:
+        return OTTO_VOLTS.get(int(found.group(1)))
+    return None
+
+
 def parse_slows(slows):
     """A slow meter's health: {"psu_temp", "temps": [°C of each amplifier module's side A and
     B, module by module: 4 modules on every model, not one per output], "moderate",

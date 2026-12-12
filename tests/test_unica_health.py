@@ -3,6 +3,7 @@ socket.io WebSocket (against a stand-in), its issues and Log entries, and Config
 
 import importlib.util
 import json
+import math
 import os
 import sys
 import unittest
@@ -221,6 +222,13 @@ class MetersTest(unittest.TestCase):
                          (-6.0, -12.0, -12.0))
         self.assertEqual((second["limiter"], second["clamp"], second["limit"]), (0.0, 0.0, False))
         self.assertEqual((third["limiter"], third["clamp"]), (0.0, 0.0))
+
+    def test_rated_volts(self):
+        """Each model's maximum unclipped output voltage, from its data sheet."""
+        for model, volts in (("8L-4K", 160.0), ("4XL-12K", 195.0), ("Unica 16K4", 220.0),
+                             ("X8", 175.0), ("X4L", 300.0), ("Quattrocanali 4804", 139.0),
+                             ("Ottocanali 8K4", 90.0), ("X4", None), ("", None)):
+            self.assertEqual(unica.rated_volts(model), volts, model)
 
     def test_each_limiter(self):
         """Each limiter the amp sends, in dB; the one reducing the most is named; the RMS
@@ -526,8 +534,14 @@ class VoltsScaleTest(unittest.TestCase):
             page.refresh(reading(volts, headroom))
             self.assertEqual(scale.marks, marks)  # (never moves)
         self.assertAlmostEqual(meter.level, P.volts_db(90.0))
-        self.assertAlmostEqual(meter.heat, 0.0)
+        self.assertAlmostEqual(meter.heat, P.volts_db(90.0))  # (model not known: 200 V)
+        self.assertEqual(meter.heat_key, "ok")
+        page.model = "X8"  # (175 V: amber from half of it)
+        page.refresh(reading(90.0, 1.0))
+        self.assertAlmostEqual(meter.heat, 20 * math.log10(90.0 / 175.0))
         self.assertEqual(meter.heat_key, "warning")  # (red only when the amp says it clips)
+        page.refresh(reading(40.0, 1.0))
+        self.assertEqual(meter.heat_key, "ok")
         page.refresh(reading(90.0, 1.0, clip=True))
         self.assertEqual(meter.heat_key, "error")
         page._unit(0)  # back to dB: outputs in dBu, from the same voltage

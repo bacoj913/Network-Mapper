@@ -323,8 +323,9 @@ class AmpTileTest(unittest.TestCase):
 
 class AmpOutputsTest(unittest.TestCase):
     """A Powersoft amplifier's outputs on its tile: the level from the peak voltage (the
-    Config page's volts scale), colored by headroom, gain reduction bars, and each output's
-    thermal limiter and protection on its meter and number."""
+    Config page's volts scale), colored by the voltage against the model's maximum, gain
+    reduction bars, and each output's thermal limiter and protection on its meter and
+    number."""
 
     def test_levels_from_volts(self):
         from dante_mapper import unica
@@ -332,9 +333,10 @@ class AmpOutputsTest(unittest.TestCase):
         meters = unica.parse_meters({"output_process": [
             {"meter_v_post_peak": 20.0, "meter_headroom": 2.0,
              "user_gain_reduction_total": 0.5, "soa_gain_reduction_current_clamp_limiter": 1.0}]})
-        levels, heats, grs = monitoring._outputs(meters)
+        levels, heats, grs = monitoring._outputs(meters, "X8")
         self.assertAlmostEqual(levels[0], powersoftview.volts_db(20.0))
-        self.assertAlmostEqual(heats[0], -6.02, places=2)
+        self.assertAlmostEqual(heats[0], -18.84, places=2)  # (20 V against the X8's 175 V)
+        self.assertAlmostEqual(monitoring._outputs(meters)[1][0], -20.0)  # (model not known)
         self.assertEqual(grs, [(-6.0, 0.0)])
         self.assertEqual(monitoring._outputs({"outputs": [-12.0]}), ([-12.0], (), ()))
 

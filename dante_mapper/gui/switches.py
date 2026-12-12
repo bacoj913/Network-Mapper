@@ -3216,7 +3216,7 @@ def _powersoft_reading(amp):
     outputs = (controls.get("outputs") or [{"index": n} for n in range(1, count + 1)])[:count]
     return {"meters": {"inputs": [None] * count, "outputs": [None] * count},
             "outputs": outputs, "health": health, "ip": amp.get("ip"),
-            "matrix": controls.get("matrix"),
+            "model": amp.get("model"), "matrix": controls.get("matrix"),
             "standby": controls.get("standby", amp.get("standby")),
             "standby_gpi": controls.get("standby_gpi")}
 

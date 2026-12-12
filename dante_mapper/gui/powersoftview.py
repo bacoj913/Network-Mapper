@@ -39,6 +39,15 @@ def volts_db(volts):
     return 20 * math.log10(volts / TOP_VOLTS) if volts > 0 else -200.0
 
 
+def output_heat(volts, model):
+    """An output's color level: dB under its model's maximum unclipped voltage
+    (unica.rated_volts; TOP_VOLTS when not known). None for none read."""
+    if volts is None:
+        return None
+    top = unica.rated_volts(model) or TOP_VOLTS
+    return 20 * math.log10(volts / top) if volts > 0 else -200.0
+
+
 def volts_text(volts):
     """A voltage for a scale mark or readout, to a tenth under 10 V: 0.3, 2.2, 35."""
     return "%.1f" % volts if volts < 10 else "%d" % round(volts)
@@ -541,6 +550,7 @@ class PowersoftPage(LAcousticsPage):
         self.refresh(self.reading)
 
     def refresh(self, reading):
+        self.model = reading.get("model") or getattr(self, "model", None)
         meters = reading.get("meters") or {}
         states = meters.get("output") or []
         outputs = []
@@ -603,7 +613,6 @@ class PowersoftPage(LAcousticsPage):
         marks = [(volts_db(v), "%g" % v) for v in VOLT_MARKS] if self.volts else \
             [(volts_db(unica.DBU_PEAK_V * 10 ** (d / 20.0)), "%+d" % d if d else "0")
              for d in DBU_MARKS]  # (dBu of a sine, against the output's peak voltage)
-        levels = (self.reading.get("meters") or {}).get("outputs") or []
         for n, (scale, meter, readout) in enumerate(zip(
                 self.scales["outputs"], self.meters["outputs"], self.readouts)):
             state = states[n] if n < len(states) else {}
@@ -612,7 +621,7 @@ class PowersoftPage(LAcousticsPage):
             meter.set_marks([db for db, _ in marks])
             readout.setVisible(self.volts)
             v, a = state.get("volts"), state.get("amps")
-            meter.set_level(volts_db(v), heat=levels[n] if n < len(levels) else None,
+            meter.set_level(volts_db(v), heat=output_heat(v, self.model),
                             clip=state.get("clip"))
             meter.set_gr((state.get("limiter"), state.get("clamp")))  # (gain reduction bars)
             meter.setToolTip(output_tip(state) if not meter.latched else meter.toolTip())

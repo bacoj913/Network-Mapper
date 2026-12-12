@@ -23,6 +23,7 @@ FLOOR = -60.0  # dBFS at the bottom of a meter
 SCALE = (0, -6, -12, -18, -24, -36, -48)
 HOT, LINEUP = -3.0, -18.0  # red from -3 dBFS, amber from the lineup level
 HOLD = 2.0  # s a peak (and a clip) is held before it drops to the level
+HEAT_AMBER = -6.0  # dB under clip: a meter colored by its heat (an amp output) amber from here
 CLIP = -1.0  # dBFS: a channel at or over it clips (its name red for HOLD seconds)
 GR_RANGE = 24.0  # dB: a gain reduction bar's travel (full at GR_RANGE dB or more)
 GR_PART = 0.16  # of a meter's width: each gain reduction bar (2 px at least)
@@ -449,8 +450,9 @@ class Meter(QWidget):
             peak = (db, now)  # (the highest level of the last HOLD seconds, and when)
         clips = bool(clip if clip is not None else
                      db is not None and (db if heat is None else heat) >= CLIP)  # (volts: heat)
-        # (a meter colored by its heat: red only while it clips, amber near clip, else green)
-        key = None if heat is None else "error" if clips else "warning" if heat > LINEUP \
+        # (a meter colored by its heat: red only while it clips, amber from HEAT_AMBER under
+        # clip, else green)
+        key = None if heat is None else "error" if clips else "warning" if heat > HEAT_AMBER \
             else "ok"
         if clips:
             self.clip_at = now

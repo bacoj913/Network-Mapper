@@ -378,16 +378,18 @@ class NameTag(QWidget):
                    Qt.AlignRight | Qt.AlignVCenter, text)
 
 
-def _outputs(meters):
+def _outputs(meters, model=None):
     """An amplifier's output levels for its meters: (levels, heats, gain reductions). A
     Powersoft amplifier's from each output's peak voltage (on the Config page's volts scale),
-    colored by its headroom, with its limiter and current clamp gain reduction; others' as
-    read (dB under clip), no heats or gain reductions."""
+    colored by the voltage against its model's maximum (powersoftview.output_heat), with its
+    limiter and current clamp gain reduction; others' as read (dB under clip), no heats or
+    gain reductions."""
     states = meters.get("output") or []
     levels = meters.get("outputs") or []
     if not any(isinstance(s.get("volts"), (int, float)) for s in states):
         return levels, (), ()
-    return ([powersoftview.volts_db(s.get("volts")) for s in states], levels,
+    return ([powersoftview.volts_db(s.get("volts")) for s in states],
+            [powersoftview.output_heat(s.get("volts"), model) for s in states],
             [(s.get("limiter"), s.get("clamp")) for s in states])
 
 
@@ -765,7 +767,7 @@ class AmpTile(Tile):
         if meters:
             self.inputs.set_levels(meters.get("inputs") or [], _clips(meters, "inputs"),
                                    rms=meters.get("input_rms") or ())
-            levels, heats, grs = _outputs(meters)
+            levels, heats, grs = _outputs(meters, (self.device.get("unica") or {}).get("model"))
             self.outputs.set_levels(levels, _clips(meters, "outputs"), heats, grs or None)
         # The names: edited in Config, else the amplifier's (its outputs' as just read).
         shown = channelnames.names(d)
@@ -841,7 +843,7 @@ class AmpTile(Tile):
         self.kept_meters = meters
         self.inputs.set_levels(meters["inputs"], _clips(meters, "inputs"),
                                rms=meters.get("input_rms") or ())
-        levels, heats, grs = _outputs(meters)
+        levels, heats, grs = _outputs(meters, (self.device.get("unica") or {}).get("model"))
         self.outputs.set_levels(levels, _clips(meters, "outputs"), heats, grs or None)
         return True
 
