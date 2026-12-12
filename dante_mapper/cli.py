@@ -690,8 +690,9 @@ class State:
                     changed.append(names.get(ip, ip))
                     with self.monitor.lock:
                         self.monitor.tracker._add(
-                            "warning", names.get(ip, ip), "Powersoft API not answering (%s)"
-                            % info["state_error"], device=ids.get(ip))
+                            "warning", names.get(ip, ip), "Powersoft API not answering (%s)%s"
+                            % (info["state_error"], unica.last_temp(info.get("health"))),
+                            device=ids.get(ip))
                 continue
             if self._api_missed(ip, info, None):  # (answering again)
                 changed.append(names.get(ip, ip))

@@ -880,6 +880,15 @@ def changes(name, old, new, check=None):
     return out
 
 
+def last_temp(health):
+    """"; last read at 60.0 °C": the hottest temperature last read (its modules and power
+    supply), for the Log entry when the amplifier stops answering; "" if none was read."""
+    temps = [t for t in (health or {}).get("temps") or [] if isinstance(t, (int, float))]
+    psu = (health or {}).get("psu_temp")
+    temps += [psu] if isinstance(psu, (int, float)) else []
+    return "; last read at %s" % units.temp(max(temps)) if temps else ""
+
+
 def _problem_key(text):
     """A problem's text without the temperature in brackets at its end ("(72.5 °C)")."""
     return re.sub(r" \(-?[\d.]+ ?°[CF]\)$", "", text)

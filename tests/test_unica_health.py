@@ -72,6 +72,8 @@ class HealthTest(unittest.TestCase):
         # The temperature changing while the flag stays on: nothing new for the Log.
         warmer = dict(health, temps=[70.0, 74.0])
         self.assertEqual(unica.changes("AMP-1", health, warmer), [])
+        self.assertEqual(unica.last_temp(health), "; last read at 72.5 °C")
+        self.assertEqual(unica.last_temp(None), "")
         bad = dict(cool, fan=2, mains=6, hw_fault=True)
         self.assertEqual([s for s, _ in unica.problems("AMP-1", bad)],
                          ["error", "error", "error"])
