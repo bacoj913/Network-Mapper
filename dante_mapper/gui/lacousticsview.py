@@ -570,9 +570,12 @@ class LAcousticsPage(QWidget):
         meters = reading.get("meters") or {}
         clips = {"inputs": meters.get("input_clip") or [],  # (the amplifier's own flags)
                  "outputs": [s.get("clip") for s in meters.get("output") or []]}
+        measured = meters.get("input_rms") or []  # (a Powersoft amplifier's own RMS)
         for kind in ("inputs", "outputs"):
             for n, (meter, level) in enumerate(zip(self.meters[kind], meters.get(kind) or [])):
-                meter.set_level(level, clip=clips[kind][n] if n < len(clips[kind]) else None)
+                meter.set_level(level, clip=clips[kind][n] if n < len(clips[kind]) else None,
+                                rms=measured[n] if kind == "inputs" and n < len(measured)
+                                else None)
         c = theme.colors(theme.is_dark())
         for o in reading.get("outputs") or []:
             n = o["index"]

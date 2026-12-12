@@ -185,8 +185,8 @@ class MeterBar:
             self.label.setFixedWidth(width)
             self.row.relayout()
 
-    def set_level(self, db, clip=None, heat=None):
-        self.meter.set_level(db, heat=heat, clip=clip)
+    def set_level(self, db, clip=None, heat=None, rms=None):
+        self.meter.set_level(db, heat=heat, clip=clip, rms=rms)
 
     def set_name(self, name):
         self.setToolTip("%s %d%s" % (self.kind, self.number, " (%s)" % name if name else ""))
@@ -451,7 +451,7 @@ class MeterGroup(QWidget):
         for bar, width in zip(self.bars, widths):
             bar.set_bar_width(width)
 
-    def set_levels(self, levels, clips=(), heats=(), grs=None):
+    def set_levels(self, levels, clips=(), heats=(), grs=None, rms=()):
         """Levels in dB; `clips`: the device's own clip flags (a Powersoft amplifier's), in
         place of the meter's clip level; `heats`: dB under clip that set each meter's color
         (a level on the volts scale); `grs`: each output's (limiter, current clamp) gain
@@ -459,7 +459,8 @@ class MeterGroup(QWidget):
         for n, bar in enumerate(self.bars):
             bar.set_level(levels[n] if n < len(levels) else None,
                           clips[n] if n < len(clips) else None,
-                          heats[n] if n < len(heats) else None)
+                          heats[n] if n < len(heats) else None,
+                          rms[n] if n < len(rms) else None)
             if grs is not None:
                 bar.meter.set_gr(grs[n] if n < len(grs) else (0.0, 0.0))
 
@@ -762,7 +763,8 @@ class AmpTile(Tile):
             if self.width() != TILE_W:  # (widened: the meters share the room again)
                 self.set_tile_width(self.width())
         if meters:
-            self.inputs.set_levels(meters.get("inputs") or [], _clips(meters, "inputs"))
+            self.inputs.set_levels(meters.get("inputs") or [], _clips(meters, "inputs"),
+                                   rms=meters.get("input_rms") or ())
             levels, heats, grs = _outputs(meters)
             self.outputs.set_levels(levels, _clips(meters, "outputs"), heats, grs or None)
         # The names: edited in Config, else the amplifier's (its outputs' as just read).
@@ -837,7 +839,8 @@ class AmpTile(Tile):
             self.rest = rest
             return False
         self.kept_meters = meters
-        self.inputs.set_levels(meters["inputs"], _clips(meters, "inputs"))
+        self.inputs.set_levels(meters["inputs"], _clips(meters, "inputs"),
+                               rms=meters.get("input_rms") or ())
         levels, heats, grs = _outputs(meters)
         self.outputs.set_levels(levels, _clips(meters, "outputs"), heats, grs or None)
         return True

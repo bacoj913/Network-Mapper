@@ -198,6 +198,17 @@ class MetersTest(unittest.TestCase):
             live._update(meters={"n": n})
         self.assertEqual(len(got), 5)
 
+    def test_input_rms(self):
+        """The amp's own RMS of each input's source in use: a full-scale sine (RMS 0.7746 V
+        at the reference) reads 0 dBFS."""
+        full = 0.7746 * 10 ** (unica.INPUT_FULL_DBU / 20.0)
+        meters = unica.parse_meters({"source_selection": [
+            {"selected_backup": 1, "meter_rms_1": full, "meter_rms_0": 0.0},
+            {"selected_backup": 0, "meter_rms_0": full / 10}, {"selected_backup": 0}]})
+        self.assertAlmostEqual(meters["input_rms"][0], 0.0, places=3)
+        self.assertAlmostEqual(meters["input_rms"][1], -20.0, places=3)
+        self.assertIsNone(meters["input_rms"][2])
+
     def test_limiter_and_clamp(self):
         """The limiters' gain reduction and the current clamp's, each in dB; the larger one
         is "reduction"."""

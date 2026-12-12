@@ -271,8 +271,9 @@ class HubItem(QGraphicsItem):
         subtitle = self.subtitle
         if self.health and self.health[0]:
             # Health: a light in its state's color at the right of the subtitle line, and
-            # its state in a few words after the subtitle.
-            subtitle += "  ·  " + self.health[1]
+            # its state in a few words before the subtitle (first: a long subtitle is cut
+            # off, its temperature never)
+            subtitle = self.health[1] + ("  ·  " + subtitle if subtitle else "")
             p.save()
             p.setRenderHint(QPainter.Antialiasing)
             p.setPen(QPen(QColor(255, 255, 255, 200), 1.2))

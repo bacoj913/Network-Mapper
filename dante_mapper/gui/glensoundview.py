@@ -436,7 +436,7 @@ class Meter(QWidget):
         _glide(self)
         return level
 
-    def set_level(self, db, heat=None, clip=None):
+    def set_level(self, db, heat=None, clip=None, rms=None):
         """The level shown; `heat`: dB under clip that sets its color instead (a meter in
         volts: its height is the voltage, its color how close the output is to clip); `clip`:
         the device's own clip flag, in place of CLIP (None: the device sends none)."""
@@ -462,8 +462,12 @@ class Meter(QWidget):
         if clipping != self.clipping:
             self.clipping = clipping
             self.clipped.emit(clipping)
+        measured = rms  # (the device's own RMS: shown as read, in place of the average)
         rms = Meter.rms and self.input
-        shown = db = self._rms(db, now) if rms else db
+        if rms and measured is not None:
+            shown = db = measured
+        else:
+            shown = db = self._rms(db, now) if rms else db
         if rms:
             pass  # (moves smoothly toward the reading: no Smooth Fall on top)
         elif Meter.fall and db is not None and self.level is not None and db < self.level:

@@ -403,6 +403,22 @@ class LiveTest(unittest.TestCase):
 
 
 class PeakHold(unittest.TestCase):
+    def test_measured_rms(self):
+        """RMS input meters: the device's own RMS shown as read, when it sends one."""
+        from PySide6.QtWidgets import QApplication
+        from dante_mapper.gui import glensoundview as G
+        QApplication.instance() or QApplication([])
+        meter = G.Meter(100)
+        meter.input = True
+        G.Meter.rms = True
+        try:
+            meter.set_level(-6.0, rms=-20.0)
+            self.assertEqual(meter.level, -20.0)
+        finally:
+            G.Meter.rms = False
+        meter.set_level(-6.0, rms=-20.0)  # (PPM: the peak)
+        self.assertEqual(meter.level, -6.0)
+
     def test_hold_keeps_the_highest_peak(self):
         from unittest import mock
         from PySide6.QtWidgets import QApplication

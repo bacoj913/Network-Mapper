@@ -262,7 +262,7 @@ def hold_peaks(held, meters):
         return [x if y is None else y if x is None else pick(x, y)
                 for x, y in zip(a, b)] + list(b[len(a):])
     out = dict(meters)
-    for key in ("inputs", "outputs", "input_volts"):
+    for key in ("inputs", "input_rms", "outputs", "input_volts"):
         out[key] = most(held.get(key) or [], meters.get(key) or [])
     out["input_clip"] = [bool(x) or bool(y) for x, y in zip(
         held.get("input_clip") or [], meters.get("input_clip") or [])] + \
@@ -305,6 +305,7 @@ def parse_meters(meters):
     of the input has signal (None: not read)], "slot_volts": [[peak V of each slot, 0-3]],
     "dsp_load": %}."""
     inputs, clips, volts, selected, present, slots = [], [], [], [], [], []
+    rms = []
     for ch in meters.get("source_selection") or []:
         if not isinstance(ch, dict):
             continue
@@ -315,6 +316,12 @@ def parse_meters(meters):
         volts.append(float(peak) if isinstance(peak, (int, float)) else None)
         dbu = _db((peak or 0) / DBU_PEAK_V)
         inputs.append(None if dbu is None else dbu - INPUT_FULL_DBU)
+        # (the amp's own RMS of the source: 0 dBu = 0.7746 V RMS; a full-scale sine reads
+        # 0 dBFS, as its peak does)
+        level = ch.get("meter_rms_%d" % slot)
+        level = _db(level / 0.7746) if isinstance(level, (int, float)) and \
+            not isinstance(level, bool) else None
+        rms.append(None if level is None else level - INPUT_FULL_DBU)
         clips.append(bool(ch.get("signal_clipping_active")))
         on = ch.get("signal_presence_active")
         present.append(bool(on) if isinstance(on, (bool, int, float)) else None)
@@ -338,7 +345,8 @@ def parse_meters(meters):
                        "limiter": _reduction(total), "clamp": _reduction(clamp),
                        "signal": bool(ch.get("signal_presence"))})
     load = (meters.get("dsp_tskmgr") or {}).get("dsp_load_avg")
-    return {"inputs": inputs, "outputs": outputs, "input_clip": clips, "output": states,
+    return {"inputs": inputs, "input_rms": rms, "outputs": outputs, "input_clip": clips,
+            "output": states,
             "input_volts": volts, "selected": selected, "present": present,
             "slot_volts": slots,
             "dsp_load": round(float(load)) if isinstance(load, (int, float)) else None}
