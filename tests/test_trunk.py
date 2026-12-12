@@ -397,12 +397,13 @@ class Script(unittest.TestCase):
         up = [trunk.Step("one", "echo hello")]
         results, overall = trunk.parse_results(self.run_script(up), up)
         self.assertEqual(overall, "done")
-        for _n in range(40):
-            if os.path.exists(self.undone):
+        down = os.path.join(self.state, "down.sh")
+        for _n in range(100):  # (the cleanup runs in the background: up to 10 s under load)
+            if os.path.exists(self.undone) and not os.path.exists(down):
                 break
             time.sleep(0.1)
         self.assertTrue(os.path.exists(self.undone))
-        self.assertFalse(os.path.exists(os.path.join(self.state, "down.sh")))
+        self.assertFalse(os.path.exists(down))
 
     def test_cleanup_task_under_launchd(self):
         """macOS: the cleanup task is a launchd job (it outlives the app however it ends);
