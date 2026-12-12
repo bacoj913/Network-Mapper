@@ -2032,7 +2032,6 @@ class MonitoringPage(QWidget):
         self.tabs_pad = QSpacerItem(0, 0, QSizePolicy.Fixed, QSizePolicy.Minimum)
         top.addItem(self.tabs_pad)
         self.tabs = Segmented([(t, "") for t in TABS], 0)
-        self.tabs.set_ring()
         self.tabs.changed.connect(self._tab)
         top.addWidget(self.tabs)
         top.addStretch(1)
