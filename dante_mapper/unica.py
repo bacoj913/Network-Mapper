@@ -24,6 +24,7 @@ import base64
 import functools
 import http.client
 import json
+import math
 import collections
 import re
 import socket
@@ -308,6 +309,7 @@ CLIP_SAMPLES = 40  # the estimates kept for each amplifier
 CLIP_ESTIMATES = {}  # amplifier (its address) -> deque of clip voltages seen
 LINE_ROOM = 60.0  # dB: an estimate only from an output within this of clip
 LINE_SAVED = {}  # amplifier -> its line outputs' clip voltage, kept between runs
+LINE_HOLD_DB = 1.5  # dB: the clip found is kept until an estimate is further from it
 LINE_HOOK = []  # [function(LINE_SAVED)]: called when LINE_SAVED changes (the app saves it)
 
 
@@ -331,10 +333,11 @@ def line_clip(key, states=()):
     saved = LINE_SAVED.get(key)
     if clip is None and saved is not None and len(seen) >= CLIP_SAMPLES // 2:
         del LINE_SAVED[key]  # (speaker outputs now: the amp or its card changed)
-    elif clip is not None and (saved is None or abs(clip - saved) > 0.05 * saved):
-        LINE_SAVED[key] = round(clip, 2)
+    elif clip is not None and (saved is None or abs(20 * math.log10(clip / saved)) >
+                               LINE_HOLD_DB):
+        LINE_SAVED[key] = clip = round(clip, 2)
     else:
-        return clip
+        return saved if clip is not None else None  # (held: the scale does not move)
     for hook in LINE_HOOK:
         hook(LINE_SAVED)
     return clip

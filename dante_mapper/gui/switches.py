@@ -3566,7 +3566,7 @@ class TapeChip(QWidget):
                 return
             # As a Monitoring tile's title bar (split tape): the first color, then the later ones
             # on the same diagonal; the text in the ink that reads on the color under it.
-            from .monitoring import HEAD, SPLIT, SPLIT_END, TILE_W, _ink, _outside, _split_side
+            from .monitoring import HEAD, SPLIT, SPLIT_END, TILE_W, _ink, _split_side
             path = QPainterPath()
             path.addRoundedRect(rect, 6, 6)
             tape = [QColor(x) for x in self.colors]
@@ -3586,15 +3586,24 @@ class TapeChip(QWidget):
                 parts.append((part, _ink(color)))
             grad.setColorAt(1, tape[-1])
             p.fillPath(path, QBrush(grad))
-            later = QPainterPath()
-            for part, _ in parts:
-                later = later.united(part)
-            for clip, pen in parts + [(_outside(later, rect), _ink(tape[0]))]:
-                p.save()
-                p.setClipPath(clip)
+            # Each word in one ink: the one for the color under its middle (no letter split
+            # between two inks); a separator in its word's ink.
+            import re
+            metrics = QFontMetrics(font)
+            x, y = rect.left() + 10, rect.center().y()
+            pen = _ink(tape[0])
+            for piece in re.split(r"(\W+)", self.text):
+                if not piece:
+                    continue
+                width = metrics.horizontalAdvance(piece)
+                if re.match(r"\w", piece):
+                    mid = QPointF(x + width / 2.0, y)
+                    pen = next((ink for part, ink in parts if part.contains(mid)),
+                               _ink(tape[0]))
                 p.setPen(pen)
-                p.drawText(rect.adjusted(10, 0, -10, 0), Qt.AlignVCenter | Qt.AlignLeft, self.text)
-                p.restore()
+                p.drawText(QRectF(x, rect.top(), width + 1, rect.height()),
+                           Qt.AlignVCenter | Qt.AlignLeft, piece)
+                x += width
 
 
 class _ShrinkingComboBox(QComboBox):
