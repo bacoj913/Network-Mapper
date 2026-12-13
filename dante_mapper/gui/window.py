@@ -746,6 +746,11 @@ class MainWindow(QMainWindow):
         except ValueError:
             saved = []
         self.log_page.set_entries(saved if isinstance(saved, list) else [])
+        try:  # the Status windows' timelines, from the last session too
+            from .. import statehistory
+            statehistory.load(json.loads(self.settings.value("state_history", "{}") or "{}"))
+        except (ValueError, TypeError):
+            pass
         self.log_last = None  # the map that the Log last compared with
         self.scanner_seen = set()  # the scanner's warnings logged this session
         self.log_rescan = False
@@ -3774,6 +3779,8 @@ class MainWindow(QMainWindow):
     def _save_event_log(self):
         """Remember the Log (for the next session)."""
         self.settings.setValue("event_log", json.dumps(eventlog.keep(self.log_page.entries)))
+        from .. import statehistory
+        self.settings.setValue("state_history", json.dumps(statehistory.dump()))
 
     def _save_log_csv(self, entries):
         """Export the Log (the entries it shows) to Excel or CSV."""
@@ -6565,7 +6572,8 @@ class MainWindow(QMainWindow):
         from .. import cli
         settings = {}
         for key in self.settings.allKeys():
-            if key in ("geometry", "windowState", "event_log") or key.startswith("bug_"):
+            if key in ("geometry", "windowState", "event_log", "state_history") or \
+                    key.startswith("bug_"):
                 continue
             value = self.settings.value(key)
             if isinstance(value, (str, int, float, bool, list, dict)) or value is None:

@@ -58,3 +58,29 @@ class StateHistoryTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RestartTest(unittest.TestCase):
+    """The timelines are kept through an app restart: saved, then loaded before the new
+    session's readings, not read while the app was closed."""
+
+    def setUp(self):
+        sh.HISTORY.clear()
+        sh.SEEN.clear()
+
+    def test_dump_load(self):
+        rows, cols = [("protection", "Protection")], ["Out 1"]
+        sh.record("192.0.2.31", "alarms", rows, cols, {("protection", 0): ("OK", None)},
+                  now=1000.0)
+        sh.record("192.0.2.31", "alarms", rows, cols, {("protection", 0): ("On", "error")},
+                  now=1100.0)
+        import json
+        saved = json.loads(json.dumps(sh.dump(now=1200.0)))
+        sh.HISTORY.clear()
+        sh.SEEN.clear()
+        sh.load(saved, now=5000.0)
+        points = sh.history("192.0.2.31", "alarms", "protection", "Out 1")
+        self.assertEqual([p[1] for p in points], ["OK", "On", None])  # (closed: not read)
+        self.assertEqual(points[-1][0], 1101.0)
+        sh.load({"cells": [[["x", "y", "z", "w"], [[1.0, "OK", None]]]]}, now=1e9)
+        self.assertNotIn(("x", "y", "z", "w"), sh.HISTORY)  # (older than KEEP_S)

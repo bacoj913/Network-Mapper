@@ -1,5 +1,6 @@
 """States over time: each Status grid cell's value (an output's alarm, an input's priority in
-use), kept while the app runs, for the Status window's history timelines.
+use), for the Status window's history timelines: kept through an app restart (dump, load),
+for KEEP_S.
 
 A point is kept only when a cell changes. A cell not read for GAP_S is shown as not read
 from its last reading until the next one."""
@@ -70,3 +71,37 @@ def changes(device, grid, key, columns):
             values[c] = value
         out.append((t, values))
     return out
+
+
+def dump(now=None):
+    """The history as JSON-ready data (the last KEEP_S), for the next session."""
+    now = time.time() if now is None else now
+    return {"seen": [[list(k), t] for k, t in SEEN.items()],
+            "cells": [[list(key), [list(p) for p in points if p[0] >= now - KEEP_S]]
+                      for key, points in HISTORY.items()]}
+
+
+def load(data, now=None):
+    """Add a saved history (dump) back, before this session's readings: the changes of the
+    last KEEP_S, marked not read from the last reading to now (the app was closed)."""
+    now = time.time() if now is None else now
+    if not isinstance(data, dict):
+        return
+    seen = {}
+    for key, t in data.get("seen") or []:
+        if isinstance(key, list) and len(key) == 2 and isinstance(t, (int, float)):
+            seen[tuple(key)] = t
+    for key, points in data.get("cells") or []:
+        if not (isinstance(key, list) and len(key) == 4 and isinstance(points, list)):
+            continue
+        kept = [tuple(p) for p in points if isinstance(p, list) and len(p) == 3 and
+                isinstance(p[0], (int, float)) and now - KEEP_S <= p[0] <= now]
+        if not kept:
+            continue
+        last = seen.get(tuple(key[:2]))
+        if last is not None and kept[-1][1] is not None and last < now:
+            kept.append((last + 1.0, None, None))  # (closed: not read until now)
+        cell = HISTORY.setdefault(tuple(key), collections.deque(maxlen=MAX_POINTS))
+        mine = list(cell)
+        cell.clear()
+        cell.extend(sorted(kept + mine, key=lambda p: p[0])[-MAX_POINTS:])
