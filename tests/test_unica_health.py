@@ -1382,3 +1382,15 @@ class BackupTriggerTest(unittest.TestCase):
         health = unica.parse_slows({"source_selection": [
             {"pilot_tone_detected_actual_0": True, "pilot_tone_detected_actual_1": False}]})
         self.assertEqual(health["slot_pilot"], [[True, False, None, None]])
+
+
+class DspLoadTest(unittest.TestCase):
+    """The Status window's Amplifier grid: DSP load and peak."""
+
+    def test_dsp_rows(self):
+        from dante_mapper.gui import statusview
+        meters = unica.parse_meters({"dsp_tskmgr": {"dsp_load_avg": 40.0,
+                                                    "dsp_load_peak": 65.0}})
+        rows, _, cells = statusview.with_power(([], ["Amp"], {}), {"meters": meters})
+        self.assertEqual([r[1] for r in rows], ["DSP Load", "DSP Peak"])
+        self.assertEqual(cells[("extra_1", 0)][0], "65 %")

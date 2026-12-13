@@ -658,7 +658,7 @@ def parse_meters(meters):
     key: dB}, "active": the name of the limiter reducing the most}], "input_volts": [peak V],
     "selected": [the source in use of each input, 0-3: its slot (Src-n) in the input's source
     list (None: not read)], "present": [a source of the input has signal (None: not read)],
-    "slot_volts": [[peak V of each slot, 0-3]], "dsp_load": %}."""
+    "slot_volts": [[peak V of each slot, 0-3]], "dsp_load": %, "dsp_peak": %}."""
     inputs, clips, volts, selected, present, slots = [], [], [], [], [], []
     heard_now = []
     rms = []
@@ -712,11 +712,13 @@ def parse_meters(meters):
                        "headroom": room, "ohms": _ohms(ch),
                        "signal": bool(ch.get("signal_presence"))})
     load = (meters.get("dsp_tskmgr") or {}).get("dsp_load_avg")
+    peak = _num((meters.get("dsp_tskmgr") or {}).get("dsp_load_peak"))
     return {"inputs": inputs, "input_rms": rms, "outputs": outputs, "input_clip": clips,
             "output": states,
             "input_volts": volts, "selected": selected, "present": present,
             "slot_volts": slots, "slot_signal": heard_now,
-            "dsp_load": round(float(load)) if isinstance(load, (int, float)) else None}
+            "dsp_load": round(float(load)) if isinstance(load, (int, float)) else None,
+            "dsp_peak": None if peak is None else round(peak)}
 
 
 # The settings on the Controls page (UNICA API, Amplifier settings): {n} is the output.

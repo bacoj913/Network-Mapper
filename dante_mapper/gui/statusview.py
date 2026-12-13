@@ -76,6 +76,10 @@ def with_power(device, reading):
                                      ("watts_peak", "Peak Power", "W", 0)):
         if power.get(key) is not None:
             extra.append((label, "%g %s" % (round(power[key], digits), unit)))
+    meters = (reading or {}).get("meters") or {}
+    for key, label in (("dsp_load", "DSP Load"), ("dsp_peak", "DSP Peak")):
+        if meters.get(key) is not None:
+            extra.append((label, "%d %%" % meters[key]))
     system = health.get("system") or {}
     for key, label in (("cpu", "CPU"), ("memory", "Memory"), ("disk", "Disk")):
         if system.get(key) is not None:
