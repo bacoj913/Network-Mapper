@@ -430,6 +430,26 @@ class AmpPowerTest(unittest.TestCase):
         self.assertNotIn("192.168.10.31", state.health_now)
         self.assertTrue(info["health_read"])
 
+    def test_health_miss_retried(self):
+        """An amplifier whose health the scan could not read (a timeout) is read again at the
+        next health read, and its fault reaches the map's issues."""
+        state = cli.State(engine.args_from({}))
+        state.raw = demo.raw()
+        info = state.raw["unica"]["192.168.10.31"]
+        health = dict(info.pop("health"), fan=3)
+        info["health_error"] = "timed out"
+        state.model = topology.build(state.raw)
+        state._publish = lambda why: None
+        amp = next(d for d in state.model["devices"] if "192.168.10.31" in d.get("ips", []))
+        state.read_amps(read=lambda ip, user, password: info.get("standby"),
+                        read_health=lambda ip, user, password: health,
+                        read_sources=lambda ip, n, user, password, heard: info.get("sources"))
+        self.assertNotIn("health_error", info)
+        self.assertEqual(info["health"]["fan"], 3)
+        issues = topology.build(state.raw)["issues"]
+        self.assertTrue(any("fan broken" in i["text"] and i.get("device") == amp["id"]
+                            for i in issues))
+
     def test_scan_miss_retried(self):
         """An amplifier whose API missed the scan's standby read (a timeout) is read again
         between scans, and its Config page kept; one locked by DDM (409) is not asked."""

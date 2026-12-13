@@ -740,8 +740,7 @@ class State:
                 name = names.get(ip, ip)
                 changed.append(name)
                 if first:  # (its health read from now on too, as after a scan)
-                    if "health_error" not in info:
-                        info.setdefault("health", None)
+                    info.setdefault("health", None)
                 else:
                     with self.monitor.lock:
                         self.monitor.tracker._add("info", name,
@@ -750,11 +749,17 @@ class State:
             # Its health every HEALTH_EVERY reads (about 30 s): each problem that starts or
             # clears is logged.
             now = ip in getattr(self, "health_now", ())  # (asked for: Errors → Clear)
-            if "health" in info and (now or self._amp_reads % HEALTH_EVERY == 0):
+            # (an amplifier whose health the scan could not read is tried again: one timeout
+            # during the scan must not hide its faults from Errors until the next scan)
+            if ("health" in info or "health_error" in info) and \
+                    (now or self._amp_reads % HEALTH_EVERY == 0):
                 try:
                     health = (read_health or unica.read_health)(ip, user, password)
                 except Exception:  # (busy: read again next time)
                     continue
+                if info.pop("health_error", None) is not None:
+                    info.setdefault("health", None)
+                    changed.append(names.get(ip, ip))
                 if now:
                     self.health_now.discard(ip)
                 info["health_read"] = time.time()  # (an issue cleared before it comes back)
