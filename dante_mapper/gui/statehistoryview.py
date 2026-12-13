@@ -8,7 +8,7 @@ import time
 from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QFont, QPainter, QPen
 
-from .. import statehistory
+from .. import statehistory, units
 from . import theme
 from .powersoftview import HistoryWindow, TimeGraph, time_ago
 
@@ -187,6 +187,99 @@ class StateHistory(HistoryWindow):
         with open(path, "w", newline="", encoding="utf-8") as f:
             out = csv.writer(f)
             out.writerow(["Time"] + g.columns)
+            for t, values in rows:
+                out.writerow([time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(t))] +
+                             ["" if values[c] is None else values[c] for c in g.columns])
+        return len(rows)
+
+
+class TempGraph(TimeGraph):
+    """Every temperature sensor over time (statehistory grid "temps"): the hottest in the
+    amp's state color (green, amber near its maximum, red in protection), the others thin
+    and gray; in the user's units."""
+
+    def __init__(self, device, columns, span=1800):
+        super().__init__(span)
+        self.device, self.columns = device, list(columns)
+        self.setMinimumSize(480, 260)
+
+    def unit(self):
+        return "°F" if units.SYSTEM == "imperial" else "°C"
+
+    @staticmethod
+    def shown(celsius):
+        return celsius * 9 / 5 + 32 if units.SYSTEM == "imperial" else celsius
+
+    def series(self, now):
+        """Each column's [(time, value in the user's units, severity)] in the span."""
+        out = []
+        for c in self.columns:
+            out.append([(t, None if text is None else self.shown(float(text)), severity)
+                        for t, text, severity in statehistory.history(
+                            self.device, "temps", "temps", c, now - self.span)])
+        return out
+
+    def points(self, now=None):
+        """The hottest's points (the window's readout)."""
+        now = time.time() if now is None else now
+        return [(t, v) for t, v, _ in self.series(now)[0]]
+
+    def lines(self, now):
+        series = self.series(now)
+        values = [v for points in series for _, v, _ in points if v is not None]
+        step = 10.0
+        self.bottom = step * (min(values) // step - 1) if values else 0.0
+        self.top = step * (max(values) // step + 2) if values else 100.0
+        self.step = step if (self.top - self.bottom) / step <= 8 else 2 * step
+        out = [([(t, v) for t, v, _ in points], "faint", None) for points in series[1:]]
+        for key, severity in (("ok", None), ("warning", "warning"), ("error", "error")):
+            # (the hottest in its state's color: a break where it is in another state)
+            out.append(([(t, v if s == severity else None) for t, v, s in series[0]] if
+                        series else [], key, None))
+        return out
+
+    def values_at(self, t, now):
+        out = []
+        for points in self.series(now):
+            value = None
+            for when, v, _ in points:
+                if when > t:
+                    break
+                value = v
+            out.append(value)
+        return out
+
+
+class TempHistory(HistoryWindow):
+    """A window: every temperature sensor of an amplifier over time."""
+
+    SPANS = SPANS
+
+    def __init__(self, device, columns, title, note, parent=None):
+        super().__init__(TempGraph(device, columns, SPANS[1][1]), title, note, parent)
+        self.resize(640, 360)
+
+    def _text(self, value):
+        return "—" if value is None else "%g %s" % (round(value), self.graph.unit())
+
+    def readout_text(self, points):
+        values = [v for _, v in points if v is not None]
+        if not values:
+            return ""
+        return "Hottest now %s · Highest %s" % (self._text(points[-1][1]), self._text(
+            max(values)))
+
+    def hover_text(self, values):
+        return " · ".join("%s %s" % (c, self._text(v))
+                          for c, v in zip(self.graph.columns, values or []))
+
+    def write_csv(self, path):
+        """Every change kept: a row each, every sensor's °C then."""
+        g = self.graph
+        rows = statehistory.changes(g.device, "temps", "temps", g.columns)
+        with open(path, "w", newline="", encoding="utf-8") as f:
+            out = csv.writer(f)
+            out.writerow(["Time"] + ["%s (°C)" % c for c in g.columns])
             for t, values in rows:
                 out.writerow([time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(t))] +
                              ["" if values[c] is None else values[c] for c in g.columns])

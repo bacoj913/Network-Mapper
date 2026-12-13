@@ -112,14 +112,6 @@ def powersoft_device(health):
     cells[("temperature", 0)] = (units.temp(max(temps)) if temps else
                                  {"error": "High", "warning": "Warm"}.get(severity, "OK"),
                                  severity)
-    # Each sensor under it (recorded in the timeline too): the amp modules' sides A and B,
-    # then the power supply.
-    sensors = [("Module %d %s" % (n // 2 + 1, "AB"[n % 2]), t)
-               for n, t in enumerate(health.get("temps") or [])]
-    if isinstance(health.get("psu_temp"), (int, float)):
-        sensors.append(("Power Supply Temp", health["psu_temp"]))
-    for n, (label, value) in enumerate(sensors):
-        cells[("sensor_%d" % n, 0)] = (units.temp(value), None)
     fan = health.get("fan") or 0
     cells[("fan", 0)] = (unica.FANS_SHORT.get(fan, "Fault"), "error") if fan else ("OK", None)
     mains = health.get("mains") or 0
@@ -133,14 +125,32 @@ def powersoft_device(health):
     standby = health.get("standby")
     if standby is not None:
         cells[("standby", 0)] = ("On" if standby else "Off", None)
-    rows = list(DEVICE_ROWS[:1]) + [("sensor_%d" % n, label)
-                                    for n, (label, _) in enumerate(sensors)] + \
-        list(DEVICE_ROWS[1:])
+    rows = list(DEVICE_ROWS)
     for n, (field, value) in enumerate(health.get("unread") or []):
         key = "unread_%d" % n
         rows.append((key, field.replace("_", " ").capitalize()))
         cells[(key, 0)] = ("%s" % value, "warning")
     return rows, ["Amp"], cells
+
+
+def powersoft_temps(health):
+    """(rows, columns, cells) of every temperature sensor, for the Temperature row's timeline
+    (one row, "temps"; a column each): the hottest, in the amp's warning color, then the amp
+    modules' sides A and B and the power supply."""
+    if not health:
+        return [("temps", "Temperature")], [], {}
+    sensors = [("Module %d %s" % (n // 2 + 1, "AB"[n % 2]), t)
+               for n, t in enumerate(health.get("temps") or [])]
+    if isinstance(health.get("psu_temp"), (int, float)):
+        sensors.append(("Power Supply", health["psu_temp"]))
+    if not sensors:
+        return [("temps", "Temperature")], [], {}
+    # (°C as numbers, for the graph: shown in the user's units there)
+    severity = powersoft_device(health)[2][("temperature", 0)][1]
+    cells = {("temps", 0): ("%g" % max(t for _, t in sensors), severity)}
+    for n, (_, value) in enumerate(sensors, 1):
+        cells[("temps", n)] = ("%g" % value, None)
+    return [("temps", "Temperature")], ["Hottest"] + [name for name, _ in sensors], cells
 
 
 INPUT_ROWS = (("rank", "Priority In Use"), ("source", "Source In Use"), ("slot", "Slot In Use"),

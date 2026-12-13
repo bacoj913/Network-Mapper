@@ -1155,6 +1155,13 @@ class PowersoftPage(LAcousticsPage):
         note = ("Read about every 30 s, kept while the app runs" if grid != "inputs" else
                 "Read every 2 s while this amplifier's Config page is open, kept while the app "
                 "runs")
+        if grid == "device" and key == "temperature" and getattr(self, "temp_columns", None):
+            # (every sensor: the hottest, then each amp module side and the power supply)
+            from .statehistoryview import TempHistory
+            TempHistory(self.reading.get("ip"), self.temp_columns,
+                        "%s Temperature History" % name, note + ". The hottest in its state's "
+                        "color; the others in gray.", self.reduction_window).show()
+            return
         StateHistory(self.reading.get("ip"), grid, key, widget.columns, index,
                      "%s %s History" % (name, rows.get(key, key)), note,
                      self.reduction_window).show()
@@ -1235,6 +1242,9 @@ class PowersoftPage(LAcousticsPage):
         self.alarms_note.setVisible(not self.alarms.columns)
         device = statusview.powersoft_device(reading.get("health"))
         statehistory.record(reading.get("ip"), "device", *device)
+        temps = statusview.powersoft_temps(reading.get("health"))
+        statehistory.record(reading.get("ip"), "temps", *temps)
+        self.temp_columns = temps[1]
         self.device_state.set_cells(*statusview.with_power(device, reading))
         self.device_state.setVisible(bool(self.device_state.columns))
         self.device_state_note.setVisible(not self.device_state.columns)
