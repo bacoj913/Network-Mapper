@@ -299,30 +299,45 @@ def rated_volts(model):
     return None
 
 
-# Line outputs (an OP-88 fitted to an X series or Unica amplifier): the outputs clip at line
-# level, a few volts, not at the model's speaker voltage. Seen from the meters: the voltage
-# times the headroom (how far under clip, as a ratio) is the clip voltage. Under LINE_MAX_V:
-# metered as dB under clip, as Armonia does, not on the volts scale.
+# Line level detection (a line output card on an X series or Unica amplifier): the outputs
+# clip at line level, a few volts, not at the model's speaker voltage. Seen from the meters:
+# the voltage times the headroom (how far under clip, as a ratio) is the clip voltage. Under
+# LINE_MAX_V: metered as dB under clip, as Armonia does, not on the volts scale.
 LINE_MAX_V = 30.0  # V peak: speaker outputs clip at 100 V and more
 CLIP_SAMPLES = 40  # the estimates kept for each amplifier
 CLIP_ESTIMATES = {}  # amplifier (its address) -> deque of clip voltages seen
+LINE_ROOM = 60.0  # dB: an estimate only from an output within this of clip
+LINE_SAVED = {}  # amplifier -> its line outputs' clip voltage, kept between runs
+LINE_HOOK = []  # [function(LINE_SAVED)]: called when LINE_SAVED changes (the app saves it)
 
 
 def line_clip(key, states=()):
     """An amplifier's clip voltage when its outputs are line outputs (else None), from the
     output states of its meters (parse_meters "output"), added to those seen before. Only
-    outputs with signal count (at least 0.05 V, under 40 dB from clip)."""
+    outputs with signal count (at least 0.05 V, within LINE_ROOM of clip). Before any
+    estimate: the one saved from an earlier run (LINE_SAVED)."""
     seen = CLIP_ESTIMATES.get(key)
     for s in states or ():
         v, room = s.get("volts"), s.get("headroom")
-        if isinstance(v, (int, float)) and v >= 0.05 and room is not None and room < 40:
+        if isinstance(v, (int, float)) and v >= 0.05 and room is not None and \
+                room < LINE_ROOM:
             if seen is None:
                 seen = CLIP_ESTIMATES[key] = collections.deque(maxlen=CLIP_SAMPLES)
             seen.append(v * 10 ** (room / 20.0))
     if not seen:
-        return None
+        return LINE_SAVED.get(key)
     clip = sorted(seen)[len(seen) // 2]
-    return clip if clip < LINE_MAX_V else None
+    clip = clip if clip < LINE_MAX_V else None
+    saved = LINE_SAVED.get(key)
+    if clip is None and saved is not None and len(seen) >= CLIP_SAMPLES // 2:
+        del LINE_SAVED[key]  # (speaker outputs now: the amp or its card changed)
+    elif clip is not None and (saved is None or abs(clip - saved) > 0.05 * saved):
+        LINE_SAVED[key] = round(clip, 2)
+    else:
+        return clip
+    for hook in LINE_HOOK:
+        hook(LINE_SAVED)
+    return clip
 
 
 def parse_slows(slows):

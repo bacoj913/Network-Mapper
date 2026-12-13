@@ -50,6 +50,26 @@ def set_line_meter(unit):
     LINE_METER["unit"] = unit if unit in ("dBu", "clip") else "dBu"
 
 
+LINE_KEY = "line_outputs"  # QSettings: {amp address: clip voltage} (unica.LINE_SAVED)
+
+
+def load_line_outputs(settings=None):
+    """The amps found with line outputs in earlier runs, and saving them when that changes
+    (once)."""
+    import json
+    from PySide6.QtCore import QSettings
+    settings = settings or QSettings()
+    if unica.LINE_HOOK:
+        return
+    try:
+        saved = json.loads(settings.value(LINE_KEY, "") or "{}")
+    except ValueError:
+        saved = {}
+    unica.LINE_SAVED.update({k: float(v) for k, v in saved.items()
+                             if isinstance(v, (int, float))})
+    unica.LINE_HOOK.append(lambda now: settings.setValue(LINE_KEY, json.dumps(now)))
+
+
 LINE_VOLTS = (20, 10, 5, 2, 1, 0.5, 0.2, 0.1, 0.05, 0.02, 0.01)  # (or in volts)
 
 
@@ -991,7 +1011,7 @@ class PowersoftPage(LAcousticsPage):
                                    "file, from the connection already open (nothing more is "
                                    "sent to the amplifier)" % RECORD_S)
         self.record_key.clicked.connect(self.recordMeters)
-        self.amp_grid.addWidget(self.record_key, 1, 2, Qt.AlignLeft)
+        self.amp_grid.addWidget(self.record_key, 2, 1, Qt.AlignLeft)  # (under Status)
         self.record_key.setVisible(DEBUG_TOOLS[0])  # (a debug tool: Settings)
         import shiboken6
         _PAGES[:] = [page for page in _PAGES if shiboken6.isValid(page)] + [self]
@@ -1006,7 +1026,7 @@ class PowersoftPage(LAcousticsPage):
         self.record_note.setObjectName("emptyDetail")
         self.record_note.setWordWrap(True)
         self.record_note.setVisible(False)
-        self.amp_grid.addWidget(self.record_note, 2, 0, 1, 3)
+        self.amp_grid.addWidget(self.record_note, 3, 0, 1, 2)
         row = box.itemAt(box.count() - 1).layout()
         # Each input's sources by priority, the one in use filled (unica.input_sources).
         group = Panel()
@@ -1164,7 +1184,7 @@ class PowersoftPage(LAcousticsPage):
             outputs.append(o)
         # (the output meters from the voltage only: the shared refresh sets them from
         # "outputs" too, and a headroom level there would be held as the peak)
-        self.line = unica.line_clip(reading.get("ip"), states)  # (line outputs: an OP-88)
+        self.line = unica.line_clip(reading.get("ip"), states)  # (line level detection)
         volts = [output_level(st, self.line) for st in states] if any(
             isinstance(st.get("volts"), (int, float)) for st in states) else \
             meters.get("outputs")

@@ -1234,13 +1234,14 @@ class FewerOutputsTest(unittest.TestCase):
 
 
 class LineOutputTest(unittest.TestCase):
-    """An OP-88 (line outputs): clip at a few volts, seen from the voltage and headroom;
+    """Line level detection: clip at a few volts, seen from the voltage and headroom;
     metered as dB under clip. Speaker outputs stay on the volts scale."""
 
     def setUp(self):
         from dante_mapper import unica
         self.unica = unica
         unica.CLIP_ESTIMATES.clear()
+        unica.LINE_SAVED.clear()
 
     def test_line_outputs(self):
         # (as recorded: 0.37 V peak, 17.4 dB under clip; a silent output says nothing)
@@ -1253,6 +1254,11 @@ class LineOutputTest(unittest.TestCase):
         # (silence later: still line outputs)
         self.assertAlmostEqual(self.unica.line_clip("192.0.2.31", [states[1]]), 2.75,
                                delta=0.05)
+        # (after a restart: the clip saved; a quiet output, 50 dB under clip, counts)
+        self.unica.CLIP_ESTIMATES.clear()
+        self.assertAlmostEqual(self.unica.line_clip("192.0.2.31", []), 2.75, delta=0.05)
+        quiet = [{"volts": 0.1, "headroom": 49.0}]
+        self.assertAlmostEqual(self.unica.line_clip("192.0.2.34", quiet), 28.2, delta=0.1)
 
     def test_line_marks(self):
         from dante_mapper.gui import powersoftview as pv

@@ -137,6 +137,7 @@ def _heading(text):
                             " padding: 2px 6px; margin-top: 10px;" % console.CLASSIC_TITLE)
     else:
         label.setStyleSheet("font-weight: 600; margin-top: 10px;")
+        label.setIndent(0)  # (a style sheet margin adds an indent: in line with the text)
     return label
 
 
@@ -725,8 +726,8 @@ class SettingsDialog(QDialog):
             "consoles). SMPTE RP155: +24 dBu (+4 dBu at -20 dBFS)")
         form.addRow("Meter Reference", self.meter_reference)
         self.line_meter = _combo(LINE_METERS, self.prefs.get("line_meter") or "dBu")
-        self.line_meter.setToolTip("Amplifier outputs at line level (an OP-88): marks in dBu, "
-                                   "or in dB under clip")
+        self.line_meter.setToolTip("Amplifier outputs found by line level detection: marks in "
+                                   "dBu, or in dB under clip")
         form.addRow("Line Outputs", self.line_meter)
         self.peak_hold = QCheckBox("Peak hold")
         self.peak_hold.setToolTip("Monitoring: each meter keeps its highest peak")

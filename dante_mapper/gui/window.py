@@ -5428,6 +5428,7 @@ class MainWindow(QMainWindow):
         from . import powersoftview
         powersoftview.set_debug_tools(p["debug_tools"])  # (Record Meters)
         powersoftview.set_line_meter(p.get("line_meter") or "dBu")
+        powersoftview.load_line_outputs()
         from .. import unica
         unica.set_channel_controls(bool(p["beta"] and p["beta_ps_channel"]))
         switches.set_preamp_control(self.beta_on("preamp"))
