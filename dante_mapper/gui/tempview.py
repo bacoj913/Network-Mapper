@@ -129,9 +129,9 @@ def _text(celsius):
 class _Opener(QObject):
     """A click on a label: its device's Temperature History."""
 
-    def __init__(self, label, source, name):
+    def __init__(self, label, source, name, open_it=None):
         super().__init__(label)
-        self.source, self.name = source, name
+        self.source, self.name, self.open_it = source, name, open_it
         label.setCursor(Qt.PointingHandCursor)
         label.setToolTip("Click: temperature history")
         label.installEventFilter(self)
@@ -143,14 +143,18 @@ class _Opener(QObject):
                 event.button() == Qt.LeftButton:
             return True
         if event.type() == QEvent.MouseButtonRelease and event.button() == Qt.LeftButton:
-            open_history(self.source, self.name)
+            if self.open_it is not None:  # (a Powersoft amp: every sensor, statehistoryview)
+                self.open_it()
+            else:
+                open_history(self.source, self.name)
             return True
         return False
 
 
-def opener(label, source, name):
-    """Make `label` open the Temperature History of the device with map id `source`."""
-    return _Opener(label, source, name)
+def opener(label, source, name, open_it=None):
+    """Make `label` open the Temperature History of the device with map id `source` (or call
+    `open_it` to open another window)."""
+    return _Opener(label, source, name, open_it)
 
 
 def open_history(source, name):

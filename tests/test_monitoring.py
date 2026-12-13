@@ -270,6 +270,45 @@ class PageTest(unittest.TestCase):
         self.assertEqual(self.page.stack.currentIndex(), 1)
 
 
+class AmpTempsTest(unittest.TestCase):
+    """A Powersoft amp tile's temperature opens Temperature History with every sensor, from
+    the engine's readings when the tile has none of its own."""
+
+    def test_tile_opens_every_sensor(self):
+        from dante_mapper.gui import statehistoryview, tempview
+        page = monitoring.MonitoringPage()
+        page.set_model(model(), PROFILE, {})
+        tile = page.amps.tiles["id-A.L1.1-2"]
+        sensors = {"Module 1 A": [(1000.0, 60.0)], "Module 1 B": [(1000.0, 64.0)],
+                   "Power Supply": [(1000.0, 50.0)]}
+        before = tempview.FETCH
+        tempview.FETCH = lambda source: {"sensors": sensors} if source == tile.id else {}
+        try:
+            import time
+            sensors = {k: [(time.time() - 60, c) for _, c in v] for k, v in sensors.items()}
+            window = None
+            opened = []
+            real = statehistoryview.open_amp_temps
+            statehistoryview.open_amp_temps = lambda *a, **k: opened.append(real(*a, **k))
+            try:
+                tile._amp_temps()
+            finally:
+                statehistoryview.open_amp_temps = real
+            window = opened[0]
+            graph = window.graph
+            self.assertEqual(graph.columns, ["Hottest", "Module 1 A", "Module 1 B",
+                                             "Power Supply"])
+            now = time.time()
+            values = graph.values_at(now, now)
+            self.assertEqual(values[0], graph.shown(64.0))
+            self.assertEqual(graph.hottest_at(values), "Module 1 B")
+            window.close()
+        finally:
+            tempview.FETCH = before
+            page._stop()
+            page.deleteLater()
+
+
 class SettingsTest(unittest.TestCase):
 
     def test_default_tape_is_split(self):

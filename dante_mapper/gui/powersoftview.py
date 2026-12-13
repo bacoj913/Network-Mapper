@@ -1160,12 +1160,11 @@ class PowersoftPage(LAcousticsPage):
         note = ("Read about every 30 s, kept while the app runs" if grid != "inputs" else
                 "Read every 2 s while this amplifier's Config page is open, kept while the app "
                 "runs")
-        if grid == "device" and key == "temperature" and getattr(self, "temp_columns", None):
+        if grid == "device" and key == "temperature":
             # (every sensor: the hottest, then each amp module side and the power supply)
-            from .statehistoryview import TempHistory
-            TempHistory(self.reading.get("ip"), self.temp_columns,
-                        "%s Temperature History" % name, note + ". The hottest in its state's "
-                        "color.", self.reduction_window).show()
+            from .statehistoryview import open_amp_temps
+            open_amp_temps(self.reading.get("ip"), self.device_id, name,
+                           getattr(self, "temp_columns", None) or [], self.reduction_window)
             return
         StateHistory(self.reading.get("ip"), grid, key, widget.columns, index,
                      "%s %s History" % (name, rows.get(key, key)), note,

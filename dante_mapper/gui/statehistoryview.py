@@ -201,10 +201,33 @@ class TempGraph(TimeGraph):
     amp's state color (green, amber near its maximum, red in protection), the others thin
     and gray; in the user's units."""
 
-    def __init__(self, device, columns, span=1800):
+    def __init__(self, device, columns, span=1800, source=None):
         super().__init__(span)
-        self.device, self.columns = device, list(columns)
+        self.device, self.source = device, source
+        self.history, self.fetched = {}, 0.0
+        self.columns = list(columns) or self.engine_columns()
         self.setMinimumSize(480, 260)
+
+    def fetch(self):
+        """The engine's temperatures of the amp (every sensor, at each scan and every 30 s
+        between scans; tempview.FETCH), again when tempview.FETCH_S has passed."""
+        from . import tempview
+        now = time.monotonic()
+        if self.source and tempview.FETCH is not None and \
+                now - self.fetched >= tempview.FETCH_S:
+            self.fetched = now
+            try:
+                self.history = tempview.FETCH(self.source) or {}
+            except Exception:  # (the helper busy or gone: the last one kept)
+                pass
+        return self.history
+
+    def engine_columns(self):
+        """The columns from the engine's sensors (no reading here yet): the hottest, the
+        modules in order, then the power supply."""
+        names = sorted((self.fetch() or {}).get("sensors") or {},
+                       key=lambda n: (n == "Power Supply", n))
+        return ["Hottest"] + names if names else []
 
     def unit(self):
         return "°F" if units.SYSTEM == "imperial" else "°C"
@@ -215,11 +238,24 @@ class TempGraph(TimeGraph):
 
     def series(self, now):
         """Each column's [(time, value in the user's units, severity)] in the span."""
+        since = now - self.span
+        sensors = (self.fetch() or {}).get("sensors") or {}
+        hottest = {}  # (by the second: one reading of every sensor)
+        for points in sensors.values():
+            for t, c in points:
+                second = round(t)
+                hottest[second] = max(c, hottest.get(second, c))
         out = []
-        for c in self.columns:
-            out.append([(t, None if text is None else self.shown(float(text)), severity)
-                        for t, text, severity in statehistory.history(
-                            self.device, "temps", "temps", c, now - self.span)])
+        for n, c in enumerate(self.columns):
+            points = [(t, None if text is None else self.shown(float(text)), severity)
+                      for t, text, severity in statehistory.history(
+                          self.device, "temps", "temps", c, since)]
+            # (the engine's readings too, where this window has none of its own)
+            engine = sorted(hottest.items()) if n == 0 else list(sensors.get(c) or [])
+            mine = {round(t) for t, _, _ in points}
+            points += [(t, self.shown(c), None) for t, c in engine
+                       if t >= since and round(t) not in mine]
+            out.append(sorted(points, key=lambda point: point[0]))
         return out
 
     def hottest_at(self, values):
@@ -380,8 +416,8 @@ class TempHistory(HistoryWindow):
 
     SPANS = SPANS
 
-    def __init__(self, device, columns, title, note, parent=None):
-        super().__init__(TempGraph(device, columns, SPANS[1][1]), title, note, parent)
+    def __init__(self, device, columns, title, note, parent=None, source=None):
+        super().__init__(TempGraph(device, columns, SPANS[1][1], source), title, note, parent)
         self.colors = QCheckBox("Color each sensor")
         self.colors.setToolTip("A color for each amp module (side A solid, side B dashed), "
                                "the power supply in gray-blue; off: every sensor in gray")
@@ -447,13 +483,35 @@ class TempHistory(HistoryWindow):
                          for c, v in zip(self.graph.columns[1:], values[1:]))
 
     def write_csv(self, path):
-        """Every change kept: a row each, every sensor's °C then."""
+        """Every reading kept: a row each, every sensor's value then."""
         g = self.graph
-        rows = statehistory.changes(g.device, "temps", "temps", g.columns)
+        span, g.span = g.span, 10 ** 9  # (everything kept, not only the span shown)
+        try:
+            now = time.time()
+            series = g.series(now)
+            times = sorted({t for points in series for t, _, _ in points})
+            rows = [(t, g.values_at(t, now)) for t in times]
+        finally:
+            g.span = span
         with open(path, "w", newline="", encoding="utf-8") as f:
             out = csv.writer(f)
-            out.writerow(["Time"] + ["%s (°C)" % c for c in g.columns])
+            out.writerow(["Time"] + ["%s (%s)" % (c, g.unit()) for c in g.columns])
             for t, values in rows:
                 out.writerow([time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(t))] +
-                             ["" if values[c] is None else values[c] for c in g.columns])
+                             ["" if v is None else "%.1f" % v for v in values])
         return len(rows)
+
+
+AMP_NOTE = ("Read at each scan and about every 30 s, every second while the amp's Monitoring "
+            "tile or Status window is open; kept while the app runs. The hottest in its "
+            "state's color.")
+
+
+def open_amp_temps(ip, source, name, columns, parent=None):
+    """A Powersoft amp's Temperature History: every sensor, from its readings here and the
+    engine's (the map id `source`)."""
+    window = TempHistory(ip, columns, "%s Temperature History" % name, AMP_NOTE, parent,
+                         source)
+    window.show()
+    window.raise_()
+    return window

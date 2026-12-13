@@ -36,8 +36,10 @@ from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QFrame, QGraphicsIt
                                QSpacerItem, QStackedWidget, QTableView, QToolButton,
                                QToolTip, QVBoxLayout, QWidget)
 
-from .. import colorcode, comms, lacoustics, layout as L, unica, units, wireless, yamaharcp
+from .. import (colorcode, comms, lacoustics, layout as L, statehistory, unica, units,
+                wireless, yamaharcp)
 from . import channelnames, console, glensoundview, powersoftview, switches, tablefit, theme
+from . import statusview
 from .glensoundview import LIGHT_H, Meter
 from .widgets import (Blinker, EmptyState, NewDevices, PageBar, Segmented, accept_pinch,
                       empty_model, pinch)
@@ -811,7 +813,8 @@ class AmpTile(Tile):
         box.addLayout(row)
         box.addWidget(self.foot)
         from .tempview import opener
-        opener(self.parts[0], self.id, device["name"])  # (its temperature: the history)
+        opener(self.parts[0], self.id, device["name"],  # (its temperature: the history)
+               self._amp_temps if device.get("unica") is not None else None)
         self.set_reading(None)
 
     def show_meter(self, kind, index):
@@ -972,6 +975,14 @@ class AmpTile(Tile):
             if getattr(self, "shape", None) is not None:
                 self.resized.emit()  # (the page fitted again, once the readings settle)
             self.shape = (ins, outs, self.height())
+
+    def _amp_temps(self):
+        """A Powersoft amp's Temperature History: every sensor, as from its Status window."""
+        from .statehistoryview import open_amp_temps
+        d = self.device
+        open_amp_temps(d["unica"].get("ip") or (d.get("ips") or [None])[0], self.id,
+                       d["name"], statusview.powersoft_temps(
+                           getattr(self, "kept", {}).get("health"))[1])
 
     def _meters_only(self, reading):
         """A reading that changes only the levels (its health, settings, channel counts and
@@ -2640,6 +2651,9 @@ class MonitoringPage(QWidget):
                 tile.set_reading(reading)
                 if reading.get("health") and tile.device.get("unica") is not None:
                     d = tile.device
+                    statehistory.record(  # (its Temperature History, every second)
+                        d["unica"].get("ip") or (d.get("ips") or [None])[0], "temps",
+                        *statusview.powersoft_temps(tile.kept.get("health")))
                     self.healthProblems.emit(device_id, unica.problems(
                         d["name"], tile.kept.get("health"),
                         unica.model_outputs(d["unica"].get("model"))))
