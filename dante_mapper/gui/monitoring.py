@@ -728,8 +728,8 @@ class Tile(QWidget):
                 w = p.fontMetrics().horizontalAdvance(badge[0]) + 10
                 box = QRectF(head_rect.right() - w - 5, head_rect.y() + 3, w, 15)
                 code = badge_color(badge[0])
-                if code is not None:  # (a priority: its resistor color, an edge in the bar's ink)
-                    p.setPen(QPen(ink, 1))
+                if code is not None:  # (a priority: filled in its resistor color, no edge)
+                    p.setPen(Qt.NoPen)
                     p.setBrush(code)
                     p.drawRoundedRect(box, 4, 4)
                     p.setPen(_ink(code))
