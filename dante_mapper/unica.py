@@ -1407,6 +1407,10 @@ def problems(name, health, channels=None, logged=False):
             out.append(("warning", "%s: Out %d thermal limiter on" % (name, n)))
         if o.get("load_alarm"):
             out.append(("warning", "%s: Out %d load alarm" % (name, n)))
+        both = {"load monitor out of range", "load detect out of range"}
+        if both <= set(o.get("range") or []):  # (both: a blown driver or an open line)
+            out.append(("error", "%s: Out %d load monitor and load detect out of range "
+                                 "(blown driver?)" % (name, n)))
         for text in (o.get("range") or []) if logged else []:
             out.append(("warning", "%s: Out %d %s" % (name, n, text)))
     for field, value in health.get("unread") or []:  # (fields not in the API's list)
