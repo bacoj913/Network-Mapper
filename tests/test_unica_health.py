@@ -886,7 +886,7 @@ class VoltsScaleTest(unittest.TestCase):
         from dante_mapper.gui import powersoftview as P
         page = P.PowersoftPage({"outputs": [], "meters": {}}, editable=False)
         self.assertEqual(page.info_text({"meter_rate": 24.5})["Meter Updates"],
-                         "24.5 a second")
+                         "24.5/s")
         self.assertEqual(page.info_text({})["Meter Updates"], "")
         page.deleteLater()
 
