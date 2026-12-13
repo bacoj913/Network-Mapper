@@ -244,9 +244,55 @@ def connectcad_devices(model):
     return CONNECTCAD_HEADERS, rows
 
 
+# ConnectCAD's circuit list (a circuit report turned into a list: Compare Cable List and
+# Drawing): three header rows, then one row a cable.
+CONNECTCAD_CABLE_GROUPS = ["Cable"] + [""] * 4 + ["Source"] + [""] * 7 + ["Destination"] + \
+    [""] * 8
+_END = ["Room", "Rack", "U", "Slot", "Device Name", "Socket_Name", "Adapter", "Connector"]
+CONNECTCAD_CABLE_LABELS = ["Number", "Cable", "Signal", "Circuits", "Est. Length"] + _END + \
+    _END + ["Route"]
+_FIELDS = ["Room", "Rack", "RackU", "Slot", "Dev_Name", "Skt_Name", "Adapter", "Skt_Conn"]
+CONNECTCAD_CABLE_FIELDS = ["Number", "Cable", "Signal", "Circuits", "Est. Length"] + \
+    ["Src_" + f for f in _FIELDS] + ["Dst_" + f for f in _FIELDS] + ["Route"]
+
+
+def connectcad_cables(model):
+    """Every network cable found, for ConnectCAD > Compare > Compare Cable List and Drawing:
+    a device's network port (Primary or Secondary, by the Dante network it is on) to its
+    switch port, and each link between switches. Signal DANTE for a Dante device, else LAN;
+    RJ45 at both ends."""
+    names = _names(model)
+    ports = {s["id"]: s.get("ports") or {} for s in model["switches"]}
+
+    def port_name(sw, index, fallback=None):
+        return (ports.get(sw, {}).get(str(index)) or {}).get("name") or fallback or \
+            ("Port %s" % index if index is not None else "")
+
+    def row(signal, src, src_socket, dst, dst_socket):
+        return ["", "", signal, 1, "---", "", "", "", "", src, src_socket, "", "RJ45",
+                "", "", "", "", dst, dst_socket, "", "RJ45", "N/A"]
+
+    rows = []
+    for d in sorted(model["devices"], key=lambda d: _natural(d["name"])):
+        if d.get("kind") in ("self", "group"):
+            continue
+        for a in d.get("attachments") or []:
+            if a.get("if") is None or a.get("switch") not in names:
+                continue  # (its port not known)
+            rows.append(row("DANTE" if d.get("dante") else "LAN", d["name"],
+                            "Secondary" if a.get("network") == "secondary" else "Primary",
+                            names[a["switch"]], port_name(a["switch"], a["if"], a.get("port"))))
+    for link in model.get("links") or []:
+        a, b = link.get("a") or {}, link.get("b") or {}
+        if a.get("switch") in names and b.get("switch") in names:
+            rows.append(row("LAN", names[a["switch"]], port_name(a["switch"], a.get("if")),
+                            names[b["switch"]], port_name(b["switch"], b.get("if"))))
+    return CONNECTCAD_CABLE_GROUPS, [CONNECTCAD_CABLE_LABELS, CONNECTCAD_CABLE_FIELDS] + rows
+
+
 BUILDERS = {"Routing": routing, "Devices": devices, "Switch Ports": switch_ports,
             "VLANs": vlans, "Clocks": clocks, "Errors": errors,
-            "ConnectCAD Devices": connectcad_devices}
+            "ConnectCAD Devices": connectcad_devices, "ConnectCAD Cables": connectcad_cables}
 
 
 def table(model, name):

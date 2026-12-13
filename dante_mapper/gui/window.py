@@ -260,7 +260,8 @@ SORT_ROLE = Qt.UserRole + 5  # a table cell's sort key (natural order: 10.0.0.9 
 # File → Export: each table's menu item.
 EXPORT_TITLES = {"Routing": "Routing Table…", "Devices": "Devices…",
                  "Switch Ports": "Switch Ports…", "VLANs": "VLANs…", "Clocks": "Clocks…",
-                 "Errors": "Errors…", "ConnectCAD Devices": "ConnectCAD Devices…"}
+                 "Errors": "Errors…", "ConnectCAD Devices": "ConnectCAD Devices…",
+                 "ConnectCAD Cables": "ConnectCAD Cables…"}
 # The Devices table's columns: the most important at the left (Name and Status remain the
 # first two), the network details after them.
 DEVICE_COLUMNS = ["Name", "Status", "Type", "IP", "Switch", "Model", "Rate", "Clock",
@@ -979,6 +980,8 @@ class MainWindow(QMainWindow):
                                        self.export_table(n)) for name in EXPORT_TITLES}
         self.export_actions["ConnectCAD Devices"].setToolTip(
             "For Vectorworks ConnectCAD: Create Devices from Worksheet")
+        self.export_actions["ConnectCAD Cables"].setToolTip(
+            "For Vectorworks ConnectCAD: Compare Cable List and Drawing")
 
         # -- offline designs and routing files --
         self.act_offline = a("Work Offline", self.set_offline, "Ctrl+Shift+O", checkable=True)
@@ -1219,6 +1222,7 @@ class MainWindow(QMainWindow):
         for name in exports.TABLES:
             export.addAction(self.export_actions[name])
         export.addAction(self.export_actions["ConnectCAD Devices"])
+        export.addAction(self.export_actions["ConnectCAD Cables"])
         export.addSeparator()
         export.addAction(self.act_export_report)
         export.addAction(self.act_export_all)
@@ -6298,7 +6302,9 @@ class MainWindow(QMainWindow):
             path = os.path.splitext(path)[0] + ".xlsx"
         try:
             if as_csv:
-                with open(path, "w", newline="", encoding="utf-8-sig") as f:  # Excel-friendly
+                # (Excel-friendly with a BOM; ConnectCAD reads its headers without one)
+                bom = not (name or "").startswith("ConnectCAD")
+                with open(path, "w", newline="", encoding="utf-8-sig" if bom else "utf-8") as f:
                     f.write(exports.to_csv(*sheets[0][1]))
             else:
                 with open(path, "wb") as f:

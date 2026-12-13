@@ -2104,6 +2104,20 @@ class ExportsTest(unittest.TestCase):
         self.exports = exports
         self.model = topology.build(demo.raw())
 
+    def test_connectcad_cables(self):
+        """ConnectCAD's circuit list: three header rows of 22 columns, then a device's
+        Primary / Secondary port to its switch port, and the links between switches."""
+        groups, rows = self.exports.connectcad_cables(self.model)
+        self.assertEqual(len(groups), 22)
+        self.assertEqual(rows[1][9:11], ["Src_Dev_Name", "Src_Skt_Name"])
+        cables = rows[2:]
+        self.assertTrue(cables and all(len(r) == 22 and r[12] == r[20] == "RJ45"
+                                       for r in cables))
+        self.assertIn("Secondary", {r[10] for r in cables})
+        switches = {s["name"] for s in self.model["switches"]}
+        self.assertTrue(any(r[9] in switches and r[17] in switches for r in cables))
+        self.assertTrue(all(r[17] in switches for r in cables))
+
     def test_connectcad_devices(self):
         """ConnectCAD: Name, Make, Model and Quantity first; every row with a make and model
         (ConnectCAD skips a row without); both networks' addresses and ports; the switches."""
