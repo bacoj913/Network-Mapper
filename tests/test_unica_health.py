@@ -307,6 +307,15 @@ class HealthTest(unittest.TestCase):
                          ["Out %d" % n for n in range(1, unica.model_outputs(
                              amp["unica"]["model"]) + 1)])
 
+    def test_gpio_tab_before_read(self):
+        """A Powersoft amp's GPIO tab is shown before its GPIO settings are read."""
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from dante_mapper.gui import switches
+        d = {"id": "a9", "name": "AMP-9", "kind": "amplifier", "ips": ["192.0.2.19"],
+             "unica": {"model": "X4L", "standby": False, "controls": {}}}
+        names = [s["name"] for s in switches.device_sections(d, {"devices": [d]})]
+        self.assertEqual(names[:2], ["Controls", "GPIO"])
+
 
 class MetersTest(unittest.TestCase):
     def test_parse_meters(self):

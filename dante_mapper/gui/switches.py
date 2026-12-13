@@ -1414,8 +1414,9 @@ class SwitchesPage(QWidget):
                 del self.gs_note[d["id"]]
             self._update_edit_bar(d)
         amp = d.setdefault("unica", {})
-        amp["controls"] = {k: reading[k] for k in ("outputs", "standby", "standby_gpi",
-                                                   "matrix") if k in reading}
+        kept = {k: reading[k] for k in ("outputs", "inputs", "standby", "standby_gpi",
+                                        "matrix", "gpio") if reading.get(k) is not None}
+        amp["controls"] = dict(amp.get("controls") or {}, **kept)  # (GPIO kept: its page)
         if reading.get("health"):
             amp["health"] = reading["health"]
         if reading.get("standby") is not None:
@@ -3131,6 +3132,10 @@ def device_sections(d, model=None, editor=None, changed=()):
                 ["Setting", "Value"],
                 [[k, v] for k, v in unica_.gpio_values(
                     (amp.get("controls") or {}).get("gpio")).items()],
+                # (shown before it is read: the page fills in once the Controls page has
+                # read the amplifier)
+                note="" if (amp.get("controls") or {}).get("gpio") else
+                "Read when the Controls page is open",
                 view=lambda _, amp=amp: GpioPage(_powersoft_reading(amp)))
         sections.insert(1, sections.pop())  # (after Controls)
     if _preamp_read(d):  # a Yamaha preamp: its meters and input settings first, as strips
