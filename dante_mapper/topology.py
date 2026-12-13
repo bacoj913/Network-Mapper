@@ -3777,6 +3777,12 @@ def _dante_status(devices, raw, issues):
 CROWDED_PORT = 3  # devices on one switch port, none of them a switch or access point
 
 
+def _random_mac(mac):
+    """A locally administered (random) MAC: a phone or computer on Wi-Fi."""
+    digits = str(mac).replace(":", "").replace("-", "")
+    return len(digits) == 12 and bool(int(digits[1], 16) & 0x2)
+
+
 def _crowded_ports(switches, devices, issues):
     """A switch port with several devices on it and no switch, access point or router among
     them: the same devices on another read switch's port (a switch link not seen as one), on
@@ -3791,8 +3797,13 @@ def _crowded_ports(switches, devices, issues):
             if att.get("if") is not None and att["switch"] in by_id:
                 on_port.setdefault((att["switch"], att["if"]), []).append(device)
     for (sw_id, index), here in sorted(on_port.items(), key=lambda kv: str(kv[0])):
-        if len(here) < CROWDED_PORT or any(
-                d["kind"] == "network" or d.get("gear_role") == "Switch" for d in here):
+        hosts_ = len([d for d in here if d["kind"] != "self"]) + any(
+            d["kind"] == "self" for d in here)  # (this computer's cards and VLANs: one host)
+        wireless = [d for d in here if not d.get("protocols") and not d.get("dante") and
+                    any(_random_mac(m) for m in d.get("macs") or [])]
+        if hosts_ < CROWDED_PORT or any(
+                d["kind"] == "network" or d.get("gear_role") == "Switch" for d in here) or \
+                2 * len(wireless) >= len(here):  # (Wi-Fi clients: an access point)
             continue
         sw = by_id[sw_id]
         port = sw["ports"].get(str(index), {})

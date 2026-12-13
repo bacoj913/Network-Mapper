@@ -2395,7 +2395,7 @@ class CrowdedPortTest(unittest.TestCase):
             mac = "02:00:00:00:00:%02x" % n
             atts = [{"switch": sw, "if": port}] + [{"switch": s, "if": p} for s, p in more]
             return {"id": "d%d" % n, "name": "DEV-%d" % n, "kind": kind, "macs": [mac],
-                    "attachments": atts}
+                    "attachments": atts, "protocols": ["Dante"] if kind == "dante" else []}
 
         def switches(vlans=None, mode="access"):
             fdb_vlan = {"02:00:00:00:00:%02x" % n: v for n, v in (vlans or {}).items()}
@@ -2411,6 +2411,10 @@ class CrowdedPortTest(unittest.TestCase):
         three = [dev(n) for n in (1, 2, 3)]
         self.assertEqual(check(three[:2], switches()), [])  # (two: not crowded)
         self.assertEqual(check(three + [dev(9, kind="network")], switches()), [])  # (an AP)
+        phones = [dict(dev(n, kind="host"), macs=["06:11:22:33:44:%02x" % n]) for n in (4, 5)]
+        self.assertEqual(check(three[:1] + phones, switches({1: 10, 4: 20})), [])  # (Wi-Fi)
+        me = [dict(dev(n), kind="self") for n in (6, 7, 8)]
+        self.assertEqual(check(three[:1] + me, switches(mode="trunk")), [])  # (one computer)
         found = check(three, switches())
         self.assertEqual(found[0][0], "info")
         self.assertIn("unmanaged switch", found[0][1])
