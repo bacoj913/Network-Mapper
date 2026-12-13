@@ -2396,6 +2396,7 @@ def build(raw):
     _attach_lacoustics(raw, devices, by_ip, by_mac)
     _networks(nets, switches, links, devices, issues)
     _check_switch_config(switches, links, uplinks, devices, issues)
+    _crowded_ports(switches, devices, issues)
     _dante_status(devices, raw, issues)
     for link in links.values():
         if link["speed"] and link["speed"] < GIGABIT:
@@ -3770,6 +3771,52 @@ def _dante_status(devices, raw, issues):
             d["ddm_locked"] = True
             add("info", "locked by Dante Domain Manager: changes from this application are "
                 "refused")
+
+
+CROWDED_PORT = 3  # devices on one switch port, none of them a switch or access point
+
+
+def _crowded_ports(switches, devices, issues):
+    """A switch port with several devices on it and no switch, access point or router among
+    them: the same devices on another read switch's port (a switch link not seen as one), on
+    more than one VLAN or a trunk port (a VLAN-aware switch not read), else an unmanaged
+    switch or a trunk to a switch not read."""
+    by_id = {sw["id"]: sw for sw in switches}
+    on_port = {}  # (switch id, port index) -> devices on it
+    for device in devices:
+        if device["kind"] == "group":
+            continue
+        for att in device["attachments"]:
+            if att.get("if") is not None and att["switch"] in by_id:
+                on_port.setdefault((att["switch"], att["if"]), []).append(device)
+    for (sw_id, index), here in sorted(on_port.items(), key=lambda kv: str(kv[0])):
+        if len(here) < CROWDED_PORT or any(
+                d["kind"] == "network" or d.get("gear_role") == "Switch" for d in here):
+            continue
+        sw = by_id[sw_id]
+        port = sw["ports"].get(str(index), {})
+        where = "%s %s" % (sw["name"], port.get("name") or index)
+        names = few(sorted(d["name"] for d in here), 3)
+        elsewhere = sorted({by_id[a["switch"]]["name"] for d in here for a in d["attachments"]
+                            if a["switch"] != sw_id and a["switch"] in by_id and
+                            a.get("if") is not None})
+        learned = (sw["_raw"].get("fdb_vlan") or {}) if sw.get("_raw") else {}
+        vlans = sorted({str(learned[m]) for d in here for m in d["macs"] if learned.get(m)},
+                       key=lambda v: (len(v), v))
+        if elsewhere:
+            _issue(issues, "warning", "%s: %d devices on one port (%s) are also on %s. The "
+                   "link between the switches is not seen as a switch link: check the trunk and "
+                   "LLDP on both ports" % (where, len(here), names, few(elsewhere, 2)),
+                   switch=sw_id)
+        elif len(vlans) > 1 or port.get("mode") == "trunk":
+            _issue(issues, "warning", "%s: %d devices on one port (%s)%s, no switch found. A "
+                   "VLAN-aware switch not read is behind it: add it, or check the trunk"
+                   % (where, len(here), names, " on VLAN %s" % ", ".join(vlans)
+                      if len(vlans) > 1 else ", a trunk port"), switch=sw_id)
+        else:
+            _issue(issues, "info", "%s: %d devices on one port (%s), no switch or access point "
+                   "found. An unmanaged switch, or a trunk to a switch not read"
+                   % (where, len(here), names), switch=sw_id)
 
 
 def _check_switch_config(switches, links, uplinks, devices, issues):

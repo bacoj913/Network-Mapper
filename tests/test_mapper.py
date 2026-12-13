@@ -2369,3 +2369,40 @@ class SwappedNameTest(unittest.TestCase):
                    "swapped?)"),
             ("d2", "AMP-C1: host name ampb1.local matches the Dante name AMP-B1 (Dante names "
                    "swapped?)")])
+
+
+class CrowdedPortTest(unittest.TestCase):
+    """Several devices on one switch port, no switch or access point among them."""
+
+    def test_crowded_ports(self):
+        from dante_mapper import topology
+
+        def dev(n, sw="sw1", port=4, kind="dante", more=()):
+            mac = "02:00:00:00:00:%02x" % n
+            atts = [{"switch": sw, "if": port}] + [{"switch": s, "if": p} for s, p in more]
+            return {"id": "d%d" % n, "name": "DEV-%d" % n, "kind": kind, "macs": [mac],
+                    "attachments": atts}
+
+        def switches(vlans=None, mode="access"):
+            fdb_vlan = {"02:00:00:00:00:%02x" % n: v for n, v in (vlans or {}).items()}
+            return [{"id": "sw1", "name": "SW-A", "ports": {"4": {"name": "Port 4", "mode": mode}},
+                     "_raw": {"fdb_vlan": fdb_vlan}},
+                    {"id": "sw2", "name": "SW-B", "ports": {}, "_raw": {}}]
+
+        def check(devices, sws):
+            issues = []
+            topology._crowded_ports(sws, devices, issues)
+            return [(i["severity"], i["text"]) for i in issues]
+
+        three = [dev(n) for n in (1, 2, 3)]
+        self.assertEqual(check(three[:2], switches()), [])  # (two: not crowded)
+        self.assertEqual(check(three + [dev(9, kind="network")], switches()), [])  # (an AP)
+        found = check(three, switches())
+        self.assertEqual(found[0][0], "info")
+        self.assertIn("unmanaged switch", found[0][1])
+        found = check(three, switches({1: 10, 2: 20}))
+        self.assertEqual(found[0][0], "warning")
+        self.assertIn("VLAN 10, 20", found[0][1])
+        self.assertIn("trunk port", check(three, switches(mode="trunk"))[0][1])
+        found = check(three[:2] + [dev(3, more=[("sw2", 7)])], switches())
+        self.assertIn("also on SW-B", found[0][1])
