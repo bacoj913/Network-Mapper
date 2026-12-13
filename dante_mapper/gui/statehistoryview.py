@@ -3,14 +3,17 @@ a backup high and filled in its color, now at the right. Opened by clicking a ce
 Status window."""
 
 import csv
+import math
 import time
 
-from PySide6.QtCore import QPointF, QRectF, Qt
+from PySide6.QtCore import QPointF, QRectF, QSettings, Qt
 from PySide6.QtGui import QFont, QPainter, QPen
+from PySide6.QtWidgets import QCheckBox, QLabel
 
 from .. import statehistory, units
 from . import theme
 from .powersoftview import HistoryWindow, TimeGraph, time_ago
+from .widgets import Segmented
 
 SPANS = (("5 min", 300), ("30 min", 1800), ("2 h", 7200), ("24 h", 86400))
 
@@ -231,12 +234,121 @@ class TempGraph(TimeGraph):
         self.bottom = step * (min(values) // step - 1) if values else 0.0
         self.top = step * (max(values) // step + 2) if values else 100.0
         self.step = step if (self.top - self.bottom) / step <= 8 else 2 * step
-        out = [([(t, v) for t, v, _ in points], "faint", None) for points in series[1:]]
+        out = [([(t, v) for t, v, _ in points],) + self.look(name)
+               for name, points in zip(self.columns[1:], series[1:])]
         for key, severity in (("ok", None), ("warning", "warning"), ("error", "error")):
             # (the hottest in its state's color: a break where it is in another state)
             out.append(([(t, v if s == severity else None) for t, v, s in series[0]] if
-                        series else [], key, None))
+                        series else [], key, None, {"width": 2.5}))
         return out
+
+    banded = False  # (Bands: a band for each sensor, each on its own scale; else one graph)
+    BAND_H, BAND_GAP, NAME_W = 40, 8, 84
+
+    def set_banded(self, on):
+        self.banded = bool(on)
+        self.LEFT = 124 if on else TimeGraph.LEFT
+        self.setMinimumHeight(self.TOP + self.BOTTOM + 8 + len(self.columns) *
+                              (self.BAND_H + self.BAND_GAP) if on else 260)
+        self.update()
+
+    def paintEvent(self, event):
+        if not self.banded:
+            return super().paintEvent(event)
+        c = theme.colors(theme.is_dark())
+        now = time.time()
+        lines = self.lines(now)
+        hottest = lines[-3:]  # (the hottest: a line per state)
+        by_column = [[line] for line in lines[:-3]]
+        by_column.insert(0, hottest)
+        area = self.area()
+        with QPainter(self) as p:
+            p.setRenderHint(QPainter.Antialiasing)
+            font = QFont(self.font())
+            font.setPixelSize(10)
+            p.setFont(font)
+            p.fillRect(area, c["base"])
+
+            def x_of(t):
+                return area.left() + area.width() * (1 - (now - t) / float(self.span))
+            p.setPen(c["muted"])
+            for k in range(5):  # (time marks: now at the right)
+                ago = self.span * (4 - k) / 4
+                x = area.left() + area.width() * k / 4
+                box = QRectF(x - 30, area.bottom() + 2, 60, self.BOTTOM - 2)
+                if k == 0:
+                    box.moveLeft(x)
+                elif k == 4:
+                    box.moveRight(x)
+                p.drawText(box, Qt.AlignVCenter | (Qt.AlignLeft if k == 0 else Qt.AlignRight
+                                                   if k == 4 else Qt.AlignHCenter),
+                           "Now" if not ago else time_ago(ago, self.span))
+            if not any(line[0] for line in lines):
+                p.drawText(area, Qt.AlignCenter, "No readings yet")
+                return
+            unit = self.unit()
+            for n, (column, group) in enumerate(zip(self.columns, by_column)):
+                y = area.top() + 4 + n * (self.BAND_H + self.BAND_GAP)
+                lane = QRectF(area.left(), y, area.width(), self.BAND_H)
+                label = QFont(font)
+                label.setBold(n == 0)
+                p.setFont(label)
+                p.setPen(c["muted"])
+                p.drawText(QRectF(0, y, self.NAME_W - 4, self.BAND_H),
+                           Qt.AlignRight | Qt.AlignVCenter, column)
+                p.setFont(font)
+                p.drawLine(QPointF(lane.left(), lane.top()), QPointF(lane.left(), lane.bottom()))
+                # (its own scale: its readings in the span, a degree or more above and below)
+                seen = [v for points, *_ in group for t, v in points
+                        if v is not None and t >= now - self.span]
+                low = math.floor(min(seen) - 1) if seen else 0.0
+                high = math.ceil(max(seen) + 1) if seen else 1.0
+                for value in (high, low):  # (its top and bottom, inside the band)
+                    yl = lane.top() if value == high else lane.bottom()
+                    p.setPen(c["muted"])
+                    p.drawText(QRectF(self.NAME_W, lane.top() if value == high else
+                                      lane.bottom() - 12, self.LEFT - self.NAME_W - 8, 12),
+                               Qt.AlignRight | (Qt.AlignTop if value == high else
+                                                Qt.AlignBottom), "%g %s" % (value, unit))
+                    p.setPen(QPen(c["faint"], 1, Qt.DotLine))
+                    p.drawLine(QPointF(lane.left(), yl), QPointF(lane.right(), yl))
+                p.save()
+                p.setClipRect(lane.adjusted(0, -2, 0, 2))
+                for points, key, _fill, *style in group:
+                    style = style[0] if style else {}
+                    pen = QPen(c[key], min(2.0, style.get("width", 1.5)) if n else 2.0)
+                    if style.get("dashed"):
+                        pen.setStyle(Qt.DashLine)
+                    p.setPen(pen)
+                    last = None
+                    for (t, v), (t2, _) in zip(points, points[1:] + [(now, None)]):
+                        if v is None:
+                            last = None
+                            continue
+                        x, x2 = max(area.left(), x_of(t)), x_of(t2)
+                        yv = lane.bottom() - (v - low) / max(1e-6, high - low) * lane.height()
+                        if last is not None:
+                            p.drawLine(QPointF(x, last), QPointF(x, yv))
+                        p.drawLine(QPointF(x, yv), QPointF(x2, yv))
+                        last = yv
+                p.restore()
+            if self.hover is not None:
+                p.setPen(QPen(c["text"], 1, Qt.DashLine))
+                p.drawLine(QPointF(self.hover, area.top()), QPointF(self.hover, area.bottom()))
+
+    colored = False  # (Color each sensor: a color per module, side B dashed; else gray)
+    MODULE_COLORS = ("info", "multicast", "avb", "switch")  # (Module 1 to 4)
+
+    def look(self, name):
+        """A sensor's (color key, fill, style): gray and thin, or its module's color (side B
+        dashed; the power supply in slate) with Color each sensor."""
+        if not self.colored:
+            return ("muted" if self.banded else "faint"), None, {"width": 1.0}
+        parts = name.split()
+        if parts[0] == "Module" and parts[1].isdigit():
+            key = self.MODULE_COLORS[(int(parts[1]) - 1) % len(self.MODULE_COLORS)]
+            return key, None, {"dashed": parts[-1] == "B"}
+        return "other", None, {}
 
     def values_at(self, t, now):
         out = []
@@ -257,7 +369,47 @@ class TempHistory(HistoryWindow):
 
     def __init__(self, device, columns, title, note, parent=None):
         super().__init__(TempGraph(device, columns, SPANS[1][1]), title, note, parent)
-        self.resize(640, 360)
+        self.colors = QCheckBox("Color each sensor")
+        self.colors.setToolTip("A color for each amp module (side A solid, side B dashed), "
+                               "the power supply in gray-blue; off: every sensor in gray")
+        self.layout().itemAt(0).layout().insertWidget(1, self.colors)
+        self.key = QLabel()  # (the colors' key, under the graph)
+        self.key.setWordWrap(True)
+        self.layout().insertWidget(2, self.key)
+        banded = 1 if QSettings().value("temp_bands", False, type=bool) else 0
+        self.view = Segmented([("One Graph", "Every sensor on one graph"),
+                               ("Bands", "A band for each sensor, each on its own scale")],
+                              banded)
+        self.view.changed.connect(self._banded)
+        self.layout().itemAt(0).layout().insertWidget(1, self.view)
+        self.colors.toggled.connect(self._colored)
+        self.colors.setChecked(QSettings().value("temp_colors", False, type=bool))
+        self._banded(banded)
+        self._colored(self.colors.isChecked())
+
+    def _banded(self, index):
+        QSettings().setValue("temp_bands", index == 1)
+        self.graph.set_banded(index == 1)
+        self._colored(self.colors.isChecked())
+        self.resize(self.width() if self.isVisible() else 720,
+                    max(380, self.graph.minimumHeight() + 110) if index == 1 else 380)
+
+    def _colored(self, on):
+        QSettings().setValue("temp_colors", bool(on))
+        g = self.graph
+        g.colored = bool(on)
+        c = theme.colors(theme.is_dark())
+        parts = []
+        for name in g.columns[1:]:
+            if name.endswith(" B"):
+                continue  # (shown with its side A: one key per module)
+            key = g.look(name)[0]
+            label = name[:-2] if name.endswith(" A") else name
+            parts.append('<span style="color:%s">━━</span> %s' % (c[key].name(), label) +
+                         (" (A solid, B dashed)" if name.endswith(" A") and not parts else ""))
+        self.key.setText("&nbsp;&nbsp;&nbsp;".join(parts))
+        self.key.setVisible(bool(on))
+        g.update()
 
     def _text(self, value):
         return "—" if value is None else "%g %s" % (round(value), self.graph.unit())

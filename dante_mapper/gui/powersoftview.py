@@ -307,7 +307,8 @@ def time_ago(seconds, span):
 class TimeGraph(QWidget):
     """Values over the last `span` seconds, now at the right edge: lines of (time, dB) steps
     (each value held until the next) between `top` and `bottom` dB. Subclasses give lines()
-    -> [(points, color key, fill to "top", "bottom" or None)] and the scale."""
+    -> [(points, color key, fill to "top", "bottom" or None[, {"width", "dashed"}])] and the
+    scale."""
 
     LEFT, BOTTOM, TOP = 52, 20, 8
     top, bottom, step = 0.0, -12.0, 3.0  # (dB; the dB lines every `step`)
@@ -338,7 +339,7 @@ class TimeGraph(QWidget):
     def values_at(self, t, now):
         """Each line's value at time `t`: the point in force then (None: none read)."""
         out = []
-        for points, _, _ in self.lines(now):
+        for points, *_ in self.lines(now):
             value = None
             for when, v in points:
                 if when > t:
@@ -422,11 +423,12 @@ class TimeGraph(QWidget):
                     box.moveRight(x)
                 p.drawText(box, Qt.AlignVCenter | (Qt.AlignLeft if k == 0 else Qt.AlignRight
                                                    if k == 4 else Qt.AlignHCenter), text)
-            if not any(points for points, _, _ in lines):
+            if not any(line[0] for line in lines):
                 p.drawText(area, Qt.AlignCenter, "No readings yet")
                 return
             p.setClipRect(area)
-            for points, key, fill in lines:
+            for points, key, fill, *style in lines:
+                style = style[0] if style else {}
                 runs, run = [], []  # (a line for each run of read values)
                 for (t, db), (t2, _) in zip(points, points[1:] + [(now, None)]):
                     if db is None:
@@ -452,7 +454,10 @@ class TimeGraph(QWidget):
                         shade = color.__class__(color)
                         shade.setAlpha(70)
                         p.fillPath(shape, shade)
-                    p.setPen(QPen(color, 1.5))
+                    pen = QPen(color, style.get("width", 1.5))
+                    if style.get("dashed"):
+                        pen.setStyle(Qt.DashLine)
+                    p.setPen(pen)
                     p.drawPath(line)
             if self.hover is not None:  # (the cursor's time: a line across the graph)
                 p.setPen(QPen(c["text"], 1, Qt.DashLine))
@@ -1160,7 +1165,7 @@ class PowersoftPage(LAcousticsPage):
             from .statehistoryview import TempHistory
             TempHistory(self.reading.get("ip"), self.temp_columns,
                         "%s Temperature History" % name, note + ". The hottest in its state's "
-                        "color; the others in gray.", self.reduction_window).show()
+                        "color.", self.reduction_window).show()
             return
         StateHistory(self.reading.get("ip"), grid, key, widget.columns, index,
                      "%s %s History" % (name, rows.get(key, key)), note,
