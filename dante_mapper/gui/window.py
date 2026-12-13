@@ -539,6 +539,9 @@ class MainWindow(QMainWindow):
         # live errors they cause: a device offline, until it is heard again.
         self.event_seq = 0
         self.live_issues = {}  # device id -> issue
+        # Powersoft amps' problems from their Monitoring tiles' live health (fresher than the
+        # 30-second health reads): device id -> {"problems": [(severity, text)], "read": time}
+        self.amp_health = {}
         self.live_reported = {}  # device id -> "offline" / "online": the scan need not log it
         # Offline mode: changes apply to the map on screen (a design), not to the network.
         # Clear Log: each counter's value at that time (a switch port's input errors, its
@@ -731,6 +734,7 @@ class MainWindow(QMainWindow):
         self.monitoring_page.deviceActivated.connect(self._monitoring_activated)
         self.monitoring_page.portSelected.connect(self.show_port)
         self.monitoring_page.portCleared.connect(self._port_cleared)
+        self.monitoring_page.healthProblems.connect(self._amp_health)
 
         # Log: errors and events, scan to scan.
         self.log_page = logpage.LogPage(self._save_log_csv)
@@ -2338,6 +2342,7 @@ class MainWindow(QMainWindow):
         live = [i for device, i in self.live_issues.items() if device in ids]
         if live:  # heard since the scan: a device that is now offline
             self.model = dict(self.model, issues=live + list(self.model["issues"]))
+        self.model = self._with_amp_health(self.model)
         self._record_states()
         self._fill_monitoring()
         if self.wireless_window is not None:
@@ -3698,6 +3703,54 @@ class MainWindow(QMainWindow):
         issues = [dict(i, suppressed=True) if self._suppressed(i) else i for i in issues]
         return dict(model, issues=self._not_cleared(model, issues))
 
+    def _amp_health(self, device, problems):
+        """A Powersoft amp's problems from its tile's live health (None: no longer read): they
+        replace the issues from its last health read. A cleared issue is judged again at each
+        reading."""
+        before = self.amp_health.get(device)
+        cleared = any(d == device for _, d in self.cleared)
+        if problems is None:
+            if before is None:
+                return
+            self.amp_health.pop(device)
+        elif before and before["problems"] == problems and not cleared:
+            return
+        else:
+            self.amp_health[device] = {"problems": problems, "read": time.time()}
+        if not self.model:
+            return
+        self.model = self._with_amp_health(self.model)
+        self._redraw()
+        self._fill_devices()
+        self._fill_issues()
+
+    def _with_amp_health(self, model):
+        """The map with each live-read amp's health issues in place of its last health
+        read's (those kept aside in "health_read_issues", back when its live reading stops)."""
+        if not model:
+            return model
+        ids = {d["id"] for d in model["devices"]}
+        aside = {k: list(v) for k, v in (model.get("health_read_issues") or {}).items()}
+        issues = []
+        for i in model["issues"]:
+            if i.get("live_health"):
+                continue
+            if i.get("from") == "health" and i.get("device") in self.amp_health:
+                aside.setdefault(i["device"], []).append(i)
+            else:
+                issues.append(i)
+        for device in [d for d in aside if d not in self.amp_health]:
+            issues += aside.pop(device)
+        live = [{"severity": severity, "text": text, "device": device, "from": "health",
+                 "live_health": True, "read": entry["read"]}
+                for device, entry in self.amp_health.items() if device in ids
+                for severity, text in entry["problems"]]
+        if not live and not aside and not model.get("health_read_issues"):
+            return model
+        order = {"error": 0, "warning": 1, "info": 2}
+        return dict(model, health_read_issues=aside, issues=sorted(
+            live + issues, key=lambda i: order.get(i["severity"], 3)))
+
     def _suppressed(self, issue):
         return (issue.get("text"), issue.get("device")) in self.suppressed
 
@@ -3726,7 +3779,8 @@ class MainWindow(QMainWindow):
         for key, at in list(self.cleared.items()):
             issue = now.get(key)
             if issue is None:
-                if model.get("generated") != self.cleared_map:  # (a new map, without it)
+                if model.get("generated") != self.cleared_map or \
+                        key[1] in self.amp_health:  # (a new map or live reading, without it)
                     gone.append(key)
             elif self._read_at(model, issue) != at:
                 back.append(key)

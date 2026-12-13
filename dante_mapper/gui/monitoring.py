@@ -2110,6 +2110,9 @@ class MonitoringPage(QWidget):
     deviceActivated = Signal(str)  # a device or switch id: its Controls page in Config
     portSelected = Signal(str, str)  # a switch id and port (ifIndex): the Details panel
     portCleared = Signal()  # a click off the ports: the port no longer shown
+    # (a Powersoft amp's problems from its live health reading: device id, [(severity, text)];
+    # None when its reading stops)
+    healthProblems = Signal(str, object)
 
     def __init__(self):
         super().__init__()
@@ -2366,18 +2369,26 @@ class MonitoringPage(QWidget):
         for button, name, n in zip(self.tabs.buttons, TABS, counts):
             button.setText("%s (%d)" % (name, n) if n else name)
         self._place_tabs()
+        self._issues_now = issues
+        self._count(force=True)
+        if laid_out:  # (the same devices: their live readings go on)
+            self._tab(self._current)
+
+    def _count(self, force=False):
+        """The page's problem count (top right): the tiles with a problem (their live
+        readings' too) and the map's other issues."""
+        issues = getattr(self, "_issues_now", {})
         tiles = list(self.amps.tiles.values()) + list(self.receivers.tiles.values()) + \
             list(self.switches.tiles.values()) + list(self.preamps.tiles.values())
         tile_ids = {t.id for t in tiles}
         bad = sum(1 for tile in tiles if tile.key or getattr(tile, "problem", None))
         bad += sum(1 for k, i in issues.items()
                    if k not in tile_ids and _worst(i)[0] in ("error", "warning"))
-        self.count.setText("%d problem%s" % (bad, "" if bad == 1 else "s") if bad else
-                           "No problems")
-        self.count.setStyleSheet("color: %s;" % _colors()["warning" if bad else
-                                                          "muted"].name())
-        if laid_out:  # (the same devices: their live readings go on)
-            self._tab(self._current)
+        text = "%d problem%s" % (bad, "" if bad == 1 else "s") if bad else "No problems"
+        if force or text != self.count.text():
+            self.count.setText(text)
+            self.count.setStyleSheet("color: %s;" % _colors()["warning" if bad else
+                                                              "muted"].name())
 
     def _intercom(self, problems_only):
         rows, total = [], 0
@@ -2589,6 +2600,10 @@ class MonitoringPage(QWidget):
     def _stop(self):
         for live in self.lives:
             live.stop()
+        if self.lives:  # (their live health no longer read: Errors goes back to the scan's)
+            for device_id, tile in self.amps.tiles.items():
+                if tile.device.get("unica") is not None:
+                    self.healthProblems.emit(device_id, None)
         self.lives = []
         self.pending = {}
 
@@ -2623,6 +2638,13 @@ class MonitoringPage(QWidget):
                 self.preamps.tiles.get(device_id)
             if tile is not None:
                 tile.set_reading(reading)
+                if reading.get("health") and tile.device.get("unica") is not None:
+                    d = tile.device
+                    self.healthProblems.emit(device_id, unica.problems(
+                        d["name"], tile.kept.get("health"),
+                        unica.model_outputs(d["unica"].get("model"))))
+        if pending:
+            self._count()
         # The next frame no sooner than the page takes to draw: drawing takes at most half
         # the time, so the window keeps up (many amplifiers on a slower computer: fewer frames).
         view = self.stack.currentWidget()

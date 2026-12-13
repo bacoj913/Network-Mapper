@@ -2736,11 +2736,13 @@ def build(raw):
     # Powersoft amplifiers' health: temperatures, fans, mains, protection (unica.py).
     for d in devices:
         info = d.get("unica") or {}
+        read = {"read": info["health_read"]} if info.get("health_read") else {}
         for severity, text in unica.problems(d["name"], info.get("health"),
-                                             unica.model_outputs(info.get("model"))) + \
-                unica.source_problems(d["name"], info.get("sources")):
-            _issue(issues, severity, text, device=d["id"],
-                   **({"read": info["health_read"]} if info.get("health_read") else {}))
+                                             unica.model_outputs(info.get("model"))):
+            # (from = "health": replaced by the Monitoring tile's live reading while it is open)
+            _issue(issues, severity, text, device=d["id"], **{"from": "health"}, **read)
+        for severity, text in unica.source_problems(d["name"], info.get("sources")):
+            _issue(issues, severity, text, device=d["id"], **read)
         if info.get("state_error") and not info.get("dmd"):  # (not read: Monitoring and
             # Config show nothing from it)
             _issue(issues, "error", "%s: Powersoft API not answering (%s)"

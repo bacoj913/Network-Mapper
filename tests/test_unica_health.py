@@ -246,7 +246,15 @@ class HealthTest(unittest.TestCase):
             "new_flag": 3}})
         rows, columns, cells = statusview.powersoft_device(health)
         self.assertEqual(columns, ["Amp"])
-        self.assertEqual(cells[("temperature", 0)], ("Warm", "warning"))
+        self.assertEqual(cells[("temperature", 0)], ("Warm", "warning"))  # (no sensor read)
+        health["temps"], health["psu_temp"] = [50.0, 61.0], 55.0
+        from dante_mapper import units
+        self.assertEqual(statusview.powersoft_device(health)[2][("temperature", 0)],
+                         (units.temp(61.0), "warning"))  # (the hottest, in its warning)
+        rows, _, cells = statusview.powersoft_device(health)  # (recorded: in the timeline)
+        names = [name for _, name in rows]
+        self.assertEqual(names[1:4], ["Module 1 A", "Module 1 B", "Power Supply Temp"])
+        self.assertEqual(cells[("sensor_1", 0)], (units.temp(61.0), None))
         self.assertEqual(cells[("fan", 0)], ("Stuck", "error"))
         self.assertEqual(cells[("mains", 0)], ("Near Over", "warning"))
         self.assertEqual(cells[("psu", 0)], ("Limiter", "warning"))

@@ -1739,3 +1739,40 @@ class RoundedCornersTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+@unittest.skipUnless(HAVE_QT, "PySide6 not installed")
+class AmpLiveHealthTest(unittest.TestCase):
+    """A Powersoft amp's live health (its Monitoring tile) replaces its last health read's
+    issues in Errors, and the scan's come back when the live reading stops."""
+
+    def test_live_health_issues(self):
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PySide6.QtCore import QSettings
+        from PySide6.QtWidgets import QApplication
+        from dante_mapper.gui import window
+        app = QApplication.instance() or QApplication([])
+        QSettings.setDefaultFormat(QSettings.IniFormat)
+        with tempfile.TemporaryDirectory() as tmp:
+            QSettings.setPath(QSettings.IniFormat, QSettings.UserScope, tmp)
+            win = window.MainWindow({"demo": True})
+            raw = demo.raw()
+            amp_ip = next(ip for ip in raw["unica"])
+            raw["unica"][amp_ip]["health"] = dict(raw["unica"][amp_ip]["health"], fan=2)
+            win.set_model(topology.build(raw))
+            amp = next(d for d in win.model["devices"] if amp_ip in d.get("ips", []))
+
+            def texts():
+                return [i["text"] for i in win.model["issues"] if i.get("device") == amp["id"]]
+            self.assertTrue(any("fan stuck" in t for t in texts()))
+            fault = [("error", "%s: fan fan broken" % amp["name"])]
+            win.monitoring_page.healthProblems.emit(amp["id"], fault)
+            self.assertIn(fault[0][1], texts())
+            self.assertFalse(any("fan stuck" in t for t in texts()))  # (stale: replaced)
+            win.set_model(topology.build(raw))  # (a new map: the live reading kept)
+            self.assertIn(fault[0][1], texts())
+            win.monitoring_page.healthProblems.emit(amp["id"], None)
+            self.assertNotIn(fault[0][1], texts())
+            self.assertTrue(any("fan stuck" in t for t in texts()))
+            win.close()
+            app.processEvents()

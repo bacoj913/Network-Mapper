@@ -9,7 +9,7 @@ from PySide6.QtGui import QFont, QPainter
 from PySide6.QtWidgets import (QAbstractItemView, QFrame, QHBoxLayout, QLabel, QScrollArea,
                                QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 
-from .. import unica
+from .. import unica, units
 from . import console, theme
 
 EVENTS = None  # (device id) -> its Log entries, oldest first: set by the window
@@ -104,8 +104,22 @@ def powersoft_device(health):
     if not health:
         return list(DEVICE_ROWS), [], {}
     cells = {}
-    cells[("temperature", 0)] = ("High", "error") if health.get("high") else \
-        ("Warm", "warning") if health.get("moderate") else ("OK", None)
+    # (the hottest sensor, as on the Monitoring tile, in the amp's warning color; its state
+    # word when no sensor is read)
+    temps = [t for t in (health.get("temps") or []) + [health.get("psu_temp")]
+             if isinstance(t, (int, float))]
+    severity = "error" if health.get("high") else "warning" if health.get("moderate") else None
+    cells[("temperature", 0)] = (units.temp(max(temps)) if temps else
+                                 {"error": "High", "warning": "Warm"}.get(severity, "OK"),
+                                 severity)
+    # Each sensor under it (recorded in the timeline too): the amp modules' sides A and B,
+    # then the power supply.
+    sensors = [("Module %d %s" % (n // 2 + 1, "AB"[n % 2]), t)
+               for n, t in enumerate(health.get("temps") or [])]
+    if isinstance(health.get("psu_temp"), (int, float)):
+        sensors.append(("Power Supply Temp", health["psu_temp"]))
+    for n, (label, value) in enumerate(sensors):
+        cells[("sensor_%d" % n, 0)] = (units.temp(value), None)
     fan = health.get("fan") or 0
     cells[("fan", 0)] = (unica.FANS_SHORT.get(fan, "Fault"), "error") if fan else ("OK", None)
     mains = health.get("mains") or 0
@@ -119,7 +133,9 @@ def powersoft_device(health):
     standby = health.get("standby")
     if standby is not None:
         cells[("standby", 0)] = ("On" if standby else "Off", None)
-    rows = list(DEVICE_ROWS)
+    rows = list(DEVICE_ROWS[:1]) + [("sensor_%d" % n, label)
+                                    for n, (label, _) in enumerate(sensors)] + \
+        list(DEVICE_ROWS[1:])
     for n, (field, value) in enumerate(health.get("unread") or []):
         key = "unread_%d" % n
         rows.append((key, field.replace("_", " ").capitalize()))
