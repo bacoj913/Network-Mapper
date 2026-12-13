@@ -104,14 +104,16 @@ def powersoft_device(health):
     if not health:
         return list(DEVICE_ROWS), [], {}
     cells = {}
-    # (the hottest sensor, as on the Monitoring tile, in the amp's warning color; its state
-    # word when no sensor is read)
-    temps = [t for t in (health.get("temps") or []) + [health.get("psu_temp")]
-             if isinstance(t, (int, float))]
+    # (the hottest sensor, as on the Monitoring tile, and which it is, in the amp's warning
+    # color; its state word when no sensor is read)
+    sensors = temp_sensors(health)
     severity = "error" if health.get("high") else "warning" if health.get("moderate") else None
-    cells[("temperature", 0)] = (units.temp(max(temps)) if temps else
-                                 {"error": "High", "warning": "Warm"}.get(severity, "OK"),
-                                 severity)
+    if sensors:
+        name, hottest = max(sensors, key=lambda sensor: sensor[1])
+        text = "%s · %s" % (units.temp(hottest), name)
+    else:
+        text = {"error": "High", "warning": "Warm"}.get(severity, "OK")
+    cells[("temperature", 0)] = (text, severity)
     fan = health.get("fan") or 0
     cells[("fan", 0)] = (unica.FANS_SHORT.get(fan, "Fault"), "error") if fan else ("OK", None)
     mains = health.get("mains") or 0
@@ -133,16 +135,24 @@ def powersoft_device(health):
     return rows, ["Amp"], cells
 
 
+def temp_sensors(health):
+    """[(name, °C)] of each temperature sensor read: the amp modules' sides A and B, then the
+    power supply."""
+    sensors = [("Module %d %s" % (n // 2 + 1, "AB"[n % 2]), t)
+               for n, t in enumerate((health or {}).get("temps") or [])
+               if isinstance(t, (int, float))]
+    if isinstance((health or {}).get("psu_temp"), (int, float)):
+        sensors.append(("Power Supply", health["psu_temp"]))
+    return sensors
+
+
 def powersoft_temps(health):
     """(rows, columns, cells) of every temperature sensor, for the Temperature row's timeline
     (one row, "temps"; a column each): the hottest, in the amp's warning color, then the amp
     modules' sides A and B and the power supply."""
     if not health:
         return [("temps", "Temperature")], [], {}
-    sensors = [("Module %d %s" % (n // 2 + 1, "AB"[n % 2]), t)
-               for n, t in enumerate(health.get("temps") or [])]
-    if isinstance(health.get("psu_temp"), (int, float)):
-        sensors.append(("Power Supply", health["psu_temp"]))
+    sensors = temp_sensors(health)
     if not sensors:
         return [("temps", "Temperature")], [], {}
     # (°C as numbers, for the graph: shown in the user's units there)

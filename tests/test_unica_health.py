@@ -250,7 +250,7 @@ class HealthTest(unittest.TestCase):
         health["temps"], health["psu_temp"] = [50.0, 61.0], 55.0
         from dante_mapper import units
         self.assertEqual(statusview.powersoft_device(health)[2][("temperature", 0)],
-                         (units.temp(61.0), "warning"))  # (the hottest, in its warning)
+                         (units.temp(61.0) + " · Module 1 B", "warning"))  # (the hottest)
         _, sensors, temps = statusview.powersoft_temps(health)  # (its timeline)
         self.assertEqual(sensors, ["Hottest", "Module 1 A", "Module 1 B", "Power Supply"])
         self.assertEqual(temps[("temps", 0)], ("61", "warning"))  # (°C: the graph's)

@@ -222,6 +222,11 @@ class TempGraph(TimeGraph):
                             self.device, "temps", "temps", c, now - self.span)])
         return out
 
+    def hottest_at(self, values):
+        """Which sensor is the hottest, given every column's value at one time."""
+        sensors = [(v, c) for c, v in zip(self.columns[1:], values[1:]) if v is not None]
+        return max(sensors)[1] if sensors else ""
+
     def points(self, now=None):
         """The hottest's points (the window's readout)."""
         now = time.time() if now is None else now
@@ -294,8 +299,16 @@ class TempGraph(TimeGraph):
                 label.setBold(n == 0)
                 p.setFont(label)
                 p.setPen(c["muted"])
-                p.drawText(QRectF(0, y, self.NAME_W - 4, self.BAND_H),
-                           Qt.AlignRight | Qt.AlignVCenter, column)
+                if n == 0:  # (the hottest: which sensor it is now, under its name)
+                    p.drawText(QRectF(0, y, self.NAME_W - 4, self.BAND_H / 2),
+                               Qt.AlignRight | Qt.AlignBottom, column)
+                    p.setFont(font)
+                    p.drawText(QRectF(0, y + self.BAND_H / 2, self.NAME_W - 4, self.BAND_H / 2),
+                               Qt.AlignRight | Qt.AlignTop,
+                               self.hottest_at(self.values_at(now, now)))
+                else:
+                    p.drawText(QRectF(0, y, self.NAME_W - 4, self.BAND_H),
+                               Qt.AlignRight | Qt.AlignVCenter, column)
                 p.setFont(font)
                 p.drawLine(QPointF(lane.left(), lane.top()), QPointF(lane.left(), lane.bottom()))
                 # (its own scale: its readings in the span, a degree or more above and below)
@@ -418,12 +431,20 @@ class TempHistory(HistoryWindow):
         values = [v for _, v in points if v is not None]
         if not values:
             return ""
-        return "Hottest now %s · Highest %s" % (self._text(points[-1][1]), self._text(
-            max(values)))
+        g = self.graph
+        now = time.time()
+        highest = max((v, t) for t, v in points if v is not None)
+        return "Hottest now %s (%s) · Highest %s (%s)" % (
+            self._text(points[-1][1]), g.hottest_at(g.values_at(now, now)),
+            self._text(highest[0]), g.hottest_at(g.values_at(highest[1], now)))
 
     def hover_text(self, values):
-        return " · ".join("%s %s" % (c, self._text(v))
-                          for c, v in zip(self.graph.columns, values or []))
+        values = list(values or [])
+        if not values:
+            return ""
+        return "Hottest %s (%s) · " % (self._text(values[0]), self.graph.hottest_at(values)) \
+            + " · ".join("%s %s" % (c, self._text(v))
+                         for c, v in zip(self.graph.columns[1:], values[1:]))
 
     def write_csv(self, path):
         """Every change kept: a row each, every sensor's °C then."""
