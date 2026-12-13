@@ -932,8 +932,7 @@ class AmpTile(Tile):
             problems = unica.problems(name, health, unica.model_outputs(
                 (d.get("unica") or {}).get("model"))) if health else []
             if getattr(self, "read_error", None):
-                problems = [("error" if not kept else "warning",
-                             "Powersoft API: " + self.read_error)] + list(problems)
+                problems = [("error", "Powersoft API: " + self.read_error)] + list(problems)
             backup = {}
             for src in unica.input_sources({"inputs": kept.get("inputs"),  # (routed only)
                                             "outputs": kept.get("outputs"),
