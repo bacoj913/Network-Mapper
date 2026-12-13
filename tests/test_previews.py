@@ -1,6 +1,8 @@
 """Live preview (dante_mapper/gui/preview.py): every window in the list opens on its own with
 the demo network, and VS Code's Live Preview task lists the same windows."""
 
+import contextlib
+import io
 import json
 import os
 import re
@@ -41,7 +43,9 @@ class PreviewTest(unittest.TestCase):
 
     def test_launcher(self):
         self.assertEqual(preview.main(["--list"]), 0)
-        self.assertEqual(preview.main(["No Such Window"]), 2)
+        with contextlib.redirect_stdout(io.StringIO()) as out:  # (its message, not shown)
+            self.assertEqual(preview.main(["No Such Window"]), 2)
+        self.assertIn("No window 'No Such Window'", out.getvalue())
 
 
 if __name__ == "__main__":

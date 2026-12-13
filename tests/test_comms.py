@@ -1314,6 +1314,18 @@ class StateTest(unittest.TestCase):
 # --- the Config tab -------------------------------------------------------------------------
 
 class ConfigSectionsTest(unittest.TestCase):
+    def test_dante_tabs_before_snmp(self):
+        """On a Dante device the Dante tabs take SNMP's place; SNMP goes last."""
+        from dante_mapper.gui import switches
+        other = [{"name": n, "tip": ""} for n in ("Controls", "SNMP", "Health")]
+        pages = switches.dante_pages(["Controls", "SNMP", "Health"])
+        order = switches.section_order(other, pages)
+        self.assertEqual([e[2] for e in order], ["Controls", "Dante", "Dante Channels",
+                                                 "Dante Network", "Health", "SNMP"])
+        self.assertEqual(order[-1][:2], ("other", 1))  # (SNMP: still its own section)
+        self.assertEqual([e[2] for e in switches.section_order(other, [])],
+                         ["Controls", "SNMP", "Health"])
+
     def test_sections(self):
         from dante_mapper.gui import switches
         model = topology.build(demo.raw_for("comms"))

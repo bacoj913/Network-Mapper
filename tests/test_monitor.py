@@ -395,7 +395,7 @@ class AmpPowerTest(unittest.TestCase):
         info = state.raw["unica"]["192.168.10.32"]
         self.assertIn("no answer", info["state_error"])
         event = state.monitor.tracker.events[-1]
-        self.assertEqual(event["severity"], "warning")
+        self.assertEqual(event["severity"], "error")  # (a real fault, not a warning)
         self.assertTrue(event["text"].startswith("Powersoft API not answering"))
         state.model = topology.build(state.raw)
         self.assertTrue(any("AMP-MAIN-R: Powersoft API not answering" in i["text"]

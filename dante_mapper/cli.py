@@ -720,7 +720,7 @@ class State:
                     changed.append(names.get(ip, ip))
                     with self.monitor.lock:
                         self.monitor.tracker._add(
-                            "warning", names.get(ip, ip), "Powersoft API not answering (%s)%s"
+                            "error", names.get(ip, ip), "Powersoft API not answering (%s)%s"
                             % (info["state_error"], unica.last_temp(info.get("health"))),
                             device=ids.get(ip))
                 continue
@@ -796,7 +796,7 @@ class State:
     def _api_missed(self, ip, info, error):
         """An amplifier's API read: `error` (why it failed) or None (it answered). True when
         that changes what is reported: not answering API_MISSES times in a row (its
-        "state_error", a warning in Errors), or answering again after that."""
+        "state_error", an error in Errors), or answering again after that."""
         misses = self.__dict__.setdefault("api_misses", {})
         if error is None:
             misses.pop(ip, None)

@@ -2731,7 +2731,7 @@ def build(raw):
             _issue(issues, severity, text, device=d["id"])
         if info.get("state_error") and not info.get("dmd"):  # (not read: Monitoring and
             # Config show nothing from it)
-            _issue(issues, "warning", "%s: Powersoft API not answering (%s)"
+            _issue(issues, "error", "%s: Powersoft API not answering (%s)"
                    % (d["name"], info["state_error"]), device=d["id"])
     swapped_name_issues(devices, issues)
     # Intercom systems: their readings on their devices, and their problems (comms.py).

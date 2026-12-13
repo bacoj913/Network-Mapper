@@ -87,10 +87,24 @@ def dante_pages(other_sections):
             for name, tip in DANTE_PAGES]
 
 
+def section_order(other, pages):
+    """Config's section buttons in order: [(kind "other" or "dante", its index, name, tip)].
+    `other`: the device's own sections; `pages`: its Dante pages (dante_pages). On a Dante
+    device the Dante pages take SNMP's place and SNMP goes last."""
+    entries = [("other", i, x["name"], x["tip"]) for i, x in enumerate(other)]
+    dante = [("dante", j, name, tip) for j, (name, tip) in enumerate(pages)]
+    at = next((k for k, e in enumerate(entries) if e[2] == "SNMP"), None)
+    if at is None or not dante:
+        return entries + dante
+    snmp = entries.pop(at)
+    return entries[:at] + dante + entries[at:] + [snmp]
+
+
 def config_section_names(d, model=None):
     """Every section button Config shows for a device that is not a switch."""
-    other = [x["name"] for x in device_sections(d, model)]
-    return other + ([n for n, _ in dante_pages(other)] if d.get("dante") else [])
+    other = device_sections(d, model)
+    pages = dante_pages([x["name"] for x in other]) if d.get("dante") else []
+    return [e[2] for e in section_order(other, pages)]
 
 
 SENSOR_KIND_TEXT = {"temperature": "Temperature", "fan": "Fan", "optic_rx": "SFP received",
@@ -350,6 +364,7 @@ class SwitchesPage(QWidget):
         self.other_sections = None
         self.section_controls = {}  # (section names) -> its segmented control
         self.other_names = []
+        self.tab_entries = []  # (section_order: what each section button shows)
         self.other_section = None
         self.sections_end = QWidget()  # (the other devices' sections go before it)
         self.sections_end.setFixedWidth(0)
@@ -826,8 +841,9 @@ class SwitchesPage(QWidget):
             self._drop_panel()
         self.shown_device = d
         pages = dante_pages(self.other) if dante else []
-        names = [x["name"] for x in self.other] + [n for n, _ in pages]
-        tips = [x["tip"] for x in self.other] + [t for _, t in pages]
+        self.tab_entries = section_order(self.other, pages)
+        names = [e[2] for e in self.tab_entries]
+        tips = [e[3] for e in self.tab_entries]
         if names != self.other_names:  # another kind of device: its own sections
             if self.other_sections is not None:
                 self.other_sections.hide()
@@ -1786,7 +1802,7 @@ class SwitchesPage(QWidget):
                                                                 "TimelinePage"):
             self._wl_start(self.view, wire=False)
         if self.shown_device is not None and self.panel is None and \
-                self.other_section in self.other_names[len(self.other):]:
+                self.other_section in [e[2] for e in self.tab_entries if e[0] == "dante"]:
             self._show_device(self.shown_device)
 
     def _other_section(self, index):
@@ -1798,12 +1814,13 @@ class SwitchesPage(QWidget):
         self.other_section = names[index]
         if self.other_sections is not None:
             self.other_sections.buttons[index].setChecked(True)
+        kind, k = self.tab_entries[index][:2]
         # An intercom section is never squeezed (it scrolls); a Dante settings page fits the
         # window as it is (its word-wrapped notes would make the page too tall).
         self.device_page.layout().setSizeConstraint(
-            QVBoxLayout.SetDefaultConstraint if index >= len(self.other) else
+            QVBoxLayout.SetDefaultConstraint if kind == "dante" else
             QVBoxLayout.SetMinimumSize)
-        if index >= len(self.other):  # a Dante settings page
+        if kind == "dante":  # a Dante settings page
             self._drop_view()
             self.device_note.hide()
             self.device_table.hide()
@@ -1814,11 +1831,11 @@ class SwitchesPage(QWidget):
                 self.device_page.layout().insertWidget(2, self.panel, 1)
             if self.panel is not None:
                 self.panel.show()
-                self.panel.show_page(index - len(self.other))
+                self.panel.show_page(k)
             return
         if self.panel is not None:
             self.panel.hide()
-        section = self.other[index]
+        section = self.other[k]
         self._drop_view()
         if section.get("view"):  # (Clear-Com: a list and the selected one, not a table)
             self.device_table.hide()

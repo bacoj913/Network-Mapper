@@ -1128,7 +1128,7 @@ class CardTest(unittest.TestCase):
 
 class DiscoveryMissTest(unittest.TestCase):
     """A Powersoft amplifier in the Dante records that missed the discovery broadcast: asked
-    at its own address; still silent, it is kept as not answering, with its warning."""
+    at its own address; still silent, it is kept as not answering, with its error."""
 
     DEVICES = {
         "amp-a": {"ips": ["192.0.2.31"], "services": {"arc": {"txt": {"mf": "Powersoft"}}}},
@@ -1185,7 +1185,8 @@ class DiscoveryMissTest(unittest.TestCase):
         model = topology.build(raw)
         amp = next(d for d in model["devices"] if ip in d["ips"])
         self.assertEqual(amp["kind"], "amplifier")
-        self.assertTrue(any("Powersoft API not answering (timed out)" in i["text"]
+        self.assertTrue(any("Powersoft API not answering (timed out)" in i["text"] and
+                            i["severity"] == "error"
                             for i in model["issues"] if i.get("device") == amp["id"]))
 
 
