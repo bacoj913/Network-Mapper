@@ -473,7 +473,8 @@ class ControlsTest(unittest.TestCase):
             unica._post = original
         self.assertEqual(sent[0]["action"]["type"], "READ")
         self.assertEqual(len(sent[0]["action"]["values"]),
-                         14 + 2 * 9 + 3 * 2 + 2 * 4 + 2 + 2 * 6 + 2 * 7)  # (+ matrix, GPIO)
+                         14 + 2 * 9 + 3 * 2 + 2 * 4 + 2 + 2 * 6 + 2 * 7 +  # (+ matrix, GPIO)
+                         2 * (5 + 4))  # (+ backup triggers: threshold, pilot tone)
         first, second = reading["outputs"]
         self.assertEqual((first["index"], first["name"], first["gain"], first["mute"],
                           first["invert"], first["delay"]), (1, "Low", -6.0, True, False, 4))
@@ -495,8 +496,11 @@ class ControlsTest(unittest.TestCase):
         self.assertEqual(reading["inputs"], [{"index": 1,
                                               "sources": ["Dante 1", "Analog 1", None, None],
                                               "priority": [0, 1, 2, 3], "backup": True,
+                                              "thresholds": [None] * 4,
                                               "manual": None, "secondary_manual": None,
-                                              "default_priority": None}])
+                                              "default_priority": None, "threshold_on": None,
+                                              "pilot_on": None, "pilot_low": None,
+                                              "pilot_high": None, "pilot_freq": None}])
         meters = unica.parse_meters({"source_selection": [{"selected_backup": 1}]})
         self.assertEqual(meters["selected"], [1])
         self.assertEqual(unica.input_sources(dict(reading, meters=meters), {1: {0}}), [
@@ -1349,3 +1353,32 @@ class SpeakerAndLoadTest(unittest.TestCase):
         self.assertEqual(curve["points"][1], (100.0, 6.5, -5.0, 0.0))
         with self.assertRaises(ValueError):
             unica.parse_live_impedance({"payload": {}})
+
+
+class BackupTriggerTest(unittest.TestCase):
+    """What sends an input to its next priority, and its signal and pilot tone on each
+    source slot, as the amp reports them."""
+
+    def test_triggers(self):
+        values = {unica.THRESHOLD_ON.format(n=0): True,
+                  unica.THRESHOLD.format(n=0, k=0): 0.7746 * 10 ** (-40 / 20.0),
+                  unica.PILOT_KEYS[0][1].format(n=0): True,
+                  unica.PILOT_KEYS[3][1].format(n=0): 20000.0,
+                  unica.SRC.format(n=0, k=0): 2}
+        i = unica.parse_controls(values, 1)["inputs"][0]
+        self.assertEqual(i["thresholds"][0], -40.0)
+        self.assertTrue(i["threshold_on"] and i["pilot_on"])
+        from dante_mapper.gui import statusview
+        _, _, cells = statusview.powersoft_inputs({"inputs": [i], "health": {
+            "slot_pilot": [[True, False, None, None]]}}, 1)
+        self.assertEqual(cells[("trigger", 0)][0], "Threshold -40 dBu, pilot tone 20000 Hz")
+        self.assertEqual(cells[("slot_pilot", 0)][0], "●○")
+
+    def test_amp_signal_flags(self):
+        meters = unica.parse_meters({"source_selection": [
+            {"selected_backup": 0, "meter_peak_0": 0.0, "meter_peak_1": 0.5,
+             "signal_presence_0": 1.0, "signal_presence_1": 0.0}]})
+        self.assertEqual(unica.hear({}, meters), {1: {0}})  # (the amp's flags, not levels)
+        health = unica.parse_slows({"source_selection": [
+            {"pilot_tone_detected_actual_0": True, "pilot_tone_detected_actual_1": False}]})
+        self.assertEqual(health["slot_pilot"], [[True, False, None, None]])

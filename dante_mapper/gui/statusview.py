@@ -126,13 +126,15 @@ def powersoft_device(health):
 INPUT_ROWS = (("rank", "Priority In Use"), ("source", "Source In Use"), ("slot", "Slot In Use"),
               ("backup", "Backup Strategy"), ("default_priority", "Default Priority"),
               ("manual", "Manual"), ("secondary_manual", "Secondary Manual"),
-              ("pilot_tone", "Pilot Tone"))
+              ("trigger", "Backup On"), ("pilot_tone", "Pilot Tone"),
+              ("slot_pilot", "Pilot Tone by Source"))
 
 
 def powersoft_inputs(reading, count):
     """(rows, columns, cells) for a StatusGrid: each input's priority and source in use now
     (a backup in amber), then its switching settings as the amplifier sends them (Manual,
-    Secondary Manual and Default Priority: their meaning is not in the API)."""
+    Secondary Manual and Default Priority: the API gives only their ranges), what sends it to
+    a backup (Backup On), and its pilot tone on each source (● detected, ○ not)."""
     inputs = [i for i in (reading or {}).get("inputs") or [] if i["index"] <= count]
     used = {s["index"]: s for s in unica.input_sources(reading or {}, {}, routed_only=False)}
     selected = ((reading or {}).get("meters") or {}).get("selected") or []
@@ -149,8 +151,25 @@ def powersoft_inputs(reading, count):
         for key in ("default_priority", "manual", "secondary_manual"):
             value = i.get(key)
             cells[(key, k)] = None if value is None else ("%s" % value, None)
+        # What sends it to its next priority: no signal (under -60 dBu, or under its custom
+        # threshold for each source), or its pilot tone out of its limits.
+        thresholds = [t for t in i.get("thresholds") or [] if t is not None]
+        trigger = "Threshold %s dBu" % "/".join("%g" % t for t in i["thresholds"]
+                                                if t is not None) \
+            if i.get("threshold_on") and thresholds else \
+            "Signal under −60 dBu" if i.get("threshold_on") is not None else None
+        if i.get("pilot_on"):
+            trigger = "%s, pilot tone%s" % (trigger or "Signal", " %g Hz" % i["pilot_freq"]
+                                            if isinstance(i.get("pilot_freq"), (int, float))
+                                            else "")
+        cells[("trigger", k)] = (trigger, None) if trigger else None
         tones = ((reading or {}).get("health") or {}).get("inputs") or []
         n = i["index"] - 1
+        by_slot = ((reading or {}).get("health") or {}).get("slot_pilot") or []
+        flags = by_slot[n] if n < len(by_slot) else []
+        cells[("slot_pilot", k)] = ("".join("●" if f else "○" for f in flags if f is not None),
+                                    None) \
+            if any(f is not None for f in flags) else None
         cells[("pilot_tone", k)] = (("Detected" if tones[n]["pilot_tone"] else "None", None)
                                     if n < len(tones) else None)
     return (list(INPUT_ROWS), ["In %d" % i["index"] for i in inputs],

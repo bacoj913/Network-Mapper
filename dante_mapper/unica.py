@@ -377,6 +377,12 @@ def parse_slows(slows):
                         if isinstance(o, dict)],
             "inputs": [{"pilot_tone": o.get("pilot_tone_detect") is not False}
                        for o in ext.get("input_channels") or [] if isinstance(o, dict)],
+            # (each input's pilot tone on each source slot, whatever its priority: firmware
+            # 1.12.0.531 and later; None: not sent)
+            "slot_pilot": [[o.get("pilot_tone_detected_actual_%d" % k)
+                            if isinstance(o.get("pilot_tone_detected_actual_%d" % k), bool)
+                            else None for k in range(4)]
+                           for o in slows.get("source_selection") or [] if isinstance(o, dict)],
             "power": _power(slows.get("ali") or {}),
             "system": {key: _num(arm.get(field)) for key, field in SYSTEM_FIELDS
                        if _num(arm.get(field)) is not None},
@@ -654,6 +660,7 @@ def parse_meters(meters):
     list (None: not read)], "present": [a source of the input has signal (None: not read)],
     "slot_volts": [[peak V of each slot, 0-3]], "dsp_load": %}."""
     inputs, clips, volts, selected, present, slots = [], [], [], [], [], []
+    heard_now = []
     rms = []
     for ch in meters.get("source_selection") or []:
         if not isinstance(ch, dict):
@@ -676,6 +683,10 @@ def parse_meters(meters):
         present.append(bool(on) if isinstance(on, (bool, int, float)) else None)
         slots.append([float(v) if isinstance(v, (int, float)) and not isinstance(v, bool)
                       else None for v in (ch.get("meter_peak_%d" % k) for k in range(4))])
+        # (the amp's own signal presence of each slot: over -60 dBu; None: not sent)
+        heard_now.append([None if not isinstance(ch.get("signal_presence_%d" % k),
+                                                 (int, float, bool))
+                          else bool(ch["signal_presence_%d" % k]) for k in range(4)])
     outputs, states = [], []
     for ch in meters.get("output_process") or []:
         if not isinstance(ch, dict):
@@ -704,7 +715,7 @@ def parse_meters(meters):
     return {"inputs": inputs, "input_rms": rms, "outputs": outputs, "input_clip": clips,
             "output": states,
             "input_volts": volts, "selected": selected, "present": present,
-            "slot_volts": slots,
+            "slot_volts": slots, "slot_signal": heard_now,
             "dsp_load": round(float(load)) if isinstance(load, (int, float)) else None}
 
 
@@ -745,8 +756,19 @@ SECONDARY_MANUAL = "/Device/Audio/Presets/Live/SourceSelection/BackupStrategy/" 
     "BackupStrategy-{n}/SecondaryManual/Value"
 DEFAULT_PRIORITY = "/Device/Audio/Presets/Live/SourceSelection/BackupStrategy/" \
     "BackupStrategy-{n}/DefaultPriority/Value"
+# What makes an input go to its next priority: signal under -60 dBu, or under a custom
+# threshold for each slot (linear: 0.7746 is 0 dBu), or the input's pilot tone out of its
+# limits (linear) at its frequency.
+STRATEGY = "/Device/Audio/Presets/Live/SourceSelection/BackupStrategy/BackupStrategy-{n}/"
+THRESHOLD_ON = STRATEGY + "CustomThresholdSignalDetect/Enable/Value"
+THRESHOLD = STRATEGY + "CustomThresholdSignalDetect/Src-{k}/Value"
+PILOT_KEYS = (("pilot_on", STRATEGY + "PilotTone/Enable/Value"),
+              ("pilot_low", STRATEGY + "PilotTone/Low/Value"),
+              ("pilot_high", STRATEGY + "PilotTone/High/Value"),
+              ("pilot_freq", STRATEGY + "PilotTone/Freq/Value"))
 SWITCH_KEYS = (("manual", MANUAL), ("secondary_manual", SECONDARY_MANUAL),
-               ("default_priority", DEFAULT_PRIORITY))
+               ("default_priority", DEFAULT_PRIORITY), ("threshold_on", THRESHOLD_ON)) + \
+    PILOT_KEYS
 SOURCES = {-1: None}  # (Source Routing's values: 0 Analog 1, 1 AES3 1, 2 Dante 1, 3 Dante 9..)
 for _i in range(8):
     SOURCES.update({4 * _i: "Analog %d" % (_i + 1), 4 * _i + 1: "AES3 %d" % (_i + 1),
@@ -821,6 +843,7 @@ def control_keys(outputs):
          for key in (SRC, PRIORITY)] + \
         [BACKUP_ON.format(n=n) for n in range(outputs)] + \
         [key.format(n=n) for n in range(outputs) for _, key in SWITCH_KEYS] + \
+        [THRESHOLD.format(n=n, k=k) for n in range(outputs) for k in range(4)] + \
         [key.format(n=n, k=k) for n in range(outputs) for k in range(outputs)
          for key in (MATRIX_GAIN, MATRIX_MUTE)] + \
         [MATRIX_IN_MUTE.format(k=k) for k in range(outputs)] + [STANDBY_ID, GPI_STANDBY] + \
@@ -907,6 +930,13 @@ def gpio_values(gpio):
     return out
 
 
+def _level_dbu(value):
+    """A linear level (0.7746 is 0 dBu) in dBu, or None."""
+    if not isinstance(value, (int, float)) or isinstance(value, bool) or value <= 0:
+        return None
+    return round(20 * math.log10(value / 0.7746), 1)
+
+
 def parse_controls(values, outputs):
     """The Controls page's values from read_values: {"outputs": [{"index" (from 1), "name",
     "gain" (the channel gain, dB), "speaker_gain" (dB), "mute", "invert", "delay" (ms),
@@ -939,6 +969,8 @@ def parse_controls(values, outputs):
                                    for v in sources],
                        "priority": [v if v in (0, 1, 2, 3) else None for v in order],
                        "backup": values.get(BACKUP_ON.format(n=n)),
+                       "thresholds": [_level_dbu(values.get(THRESHOLD.format(n=n, k=k)))
+                                      for k in range(4)],
                        **{name: values.get(key.format(n=n)) for name, key in SWITCH_KEYS}})
     standby, gpi = values.get(STANDBY_ID), values.get(GPI_STANDBY)
     return {"outputs": out, "inputs": inputs, "matrix": parse_matrix(values, outputs),
@@ -988,10 +1020,13 @@ SIGNAL_V = DBU_PEAK_V * 10 ** (-60 / 20.0)  # (a slot over -60 dBu has signal)
 
 def hear(heard, meters):
     """Add to `heard` ({input from 1: {slot}}) each slot that has signal in `meters`
-    (parse_meters). Returns `heard`."""
+    (parse_meters): the amp's own signal presence (signal_presence_k: over -60 dBu), else its
+    peak level over SIGNAL_V. Returns `heard`."""
+    flags = (meters or {}).get("slot_signal") or []
     for n, levels in enumerate((meters or {}).get("slot_volts") or []):
         for slot, volts in enumerate(levels or []):
-            if volts is not None and volts > SIGNAL_V:
+            flag = flags[n][slot] if n < len(flags) and slot < len(flags[n] or []) else None
+            if flag or (flag is None and volts is not None and volts > SIGNAL_V):
                 heard.setdefault(n + 1, set()).add(slot)
     return heard
 

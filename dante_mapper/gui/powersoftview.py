@@ -1308,4 +1308,4 @@ class PowersoftPage(LAcousticsPage):
                 "Standby Control": "" if gpi is None else "Network" if gpi < 0 else
                 "GPI %d" % (gpi + 1),
                 "Meter Updates": "" if reading.get("meter_rate") is None else
-                "%g a second" % reading["meter_rate"]}
+                "%g/s" % reading["meter_rate"]}
