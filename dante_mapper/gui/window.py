@@ -783,6 +783,11 @@ class MainWindow(QMainWindow):
         # quits ({(text, device id)}).
         self.suppressed = set()
         self.sidebar.suppress.connect(self.suppress_issue)
+        # Issues cleared from the Errors list's menu: hidden until their device is read again
+        # ({(text, device id): the time of the read they came from}).
+        self.cleared = {}
+        self.cleared_map = None  # (the map's time at the last Clear)
+        self.sidebar.clear.connect(self.clear_issues)
         self.sidebar.portErrors.connect(self._port_errors)
         self.errors_window = None
         # Windows of their own (Settings, Device Settings, Errors, Network Tools, …): not
@@ -3686,7 +3691,7 @@ class MainWindow(QMainWindow):
         if not self.prefs.get("show_notes", True):  # Settings → Errors & Log
             issues = [i for i in issues if i["severity"] in ("error", "warning")]
         issues = [dict(i, suppressed=True) if self._suppressed(i) else i for i in issues]
-        return dict(model, issues=issues)
+        return dict(model, issues=self._not_cleared(model, issues))
 
     def _suppressed(self, issue):
         return (issue.get("text"), issue.get("device")) in self.suppressed
@@ -3694,9 +3699,61 @@ class MainWindow(QMainWindow):
     def _unsuppressed(self, model):
         """The map without its suppressed issues (for the map's lights and the Devices
         table)."""
-        if not self.suppressed:
+        if not self.suppressed and not self.cleared:
             return model
-        return dict(model, issues=[i for i in model["issues"] if not self._suppressed(i)])
+        return dict(model, issues=self._not_cleared(model, [
+            i for i in model["issues"] if not self._suppressed(i)], judge=False))
+
+    @staticmethod
+    def _read_at(model, issue):
+        """The read an issue comes from: its amp's health read, else the map's."""
+        return issue.get("read") or model.get("generated")
+
+    def _not_cleared(self, model, issues, judge=True):
+        """`issues` without those cleared (Errors → Clear) and not read again since. With
+        `judge` (the Errors list's issues), a cleared issue read again is shown again and
+        logged ("Still reported"); one gone after a new read is logged ("Not reported
+        again")."""
+        if not self.cleared or not judge:
+            return [i for i in issues if (i.get("text"), i.get("device")) not in self.cleared]
+        back, gone = [], []
+        now = {(i.get("text"), i.get("device")): i for i in issues}
+        for key, at in list(self.cleared.items()):
+            issue = now.get(key)
+            if issue is None:
+                if model.get("generated") != self.cleared_map:  # (a new map, without it)
+                    gone.append(key)
+            elif self._read_at(model, issue) != at:
+                back.append(key)
+        for key in back + gone:
+            del self.cleared[key]
+        shown = [i for i in issues if (i.get("text"), i.get("device")) not in self.cleared]
+        if back or gone:
+            self.log_page.add([eventlog.entry("warning" if key in back else "info", "Errors",
+                                              "%s: %s" % ("Still reported" if key in back
+                                                          else "Not reported again", key[0]),
+                                              device=key[1]) for key in back + gone])
+            self.monitoring_page.set_suppressed(self.suppressed | set(self.cleared))
+        return shown
+
+    def clear_issues(self, keys):
+        """Errors → Clear (or Clear All): hide these issues until their device is read again
+        (an amp's health is read again now), to see if they come back."""
+        if not self.model:
+            return
+        issues = {(i.get("text"), i.get("device")): i for i in self.model["issues"]}
+        self.cleared_map = self.model.get("generated")
+        for key in keys:
+            if key in issues:
+                self.cleared[key] = self._read_at(self.model, issues[key])
+        self.log_page.add([eventlog.entry("info", "Errors", "Cleared: %s" % text, device=device)
+                           for text, device in keys])
+        self.monitoring_page.set_suppressed(self.suppressed | set(self.cleared))
+        for device in {d for _, d in keys if d}:
+            self.reread_device(device)
+        self._redraw()
+        self._fill_devices()
+        self._fill_issues()
 
     def suppress_issue(self, text, device, on):
         """Errors → Suppress (or Stop Suppressing): one issue, for this session. A suppressed
@@ -3708,7 +3765,7 @@ class MainWindow(QMainWindow):
             self.suppressed.discard(key)
         self.log_page.add([eventlog.entry("info", "Errors", "%s: %s" % (
             "Suppressed" if on else "No longer suppressed", text))])
-        self.monitoring_page.set_suppressed(self.suppressed)
+        self.monitoring_page.set_suppressed(self.suppressed | set(self.cleared))
         if self.model:
             self._redraw()
             self._fill_devices()

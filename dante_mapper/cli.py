@@ -435,6 +435,10 @@ class State:
                 wanted |= {("dante", ip) for ip in (device.get("ips") or [])[:1]}
             if (device.get("avb") or {}).get("entity_id"):
                 wanted.add(("avb", device["avb"]["entity_id"]))
+            for ip in device.get("ips") or []:  # (a Powersoft amp: its health at the next
+                # power read, a few seconds away, not at the next 30 s health read)
+                if "health" in ((self.raw or {}).get("unica") or {}).get(ip, {}):
+                    self.__dict__.setdefault("health_now", set()).add(ip)
         for key in wanted:  # (now, whenever it was last read)
             self.refreshed.pop(key, None)
         return self.refresh(wanted) if wanted else []
@@ -745,12 +749,18 @@ class State:
                                                   device=ids.get(ip))
             # Its health every HEALTH_EVERY reads (about 30 s): each problem that starts or
             # clears is logged.
-            if "health" in info and self._amp_reads % HEALTH_EVERY == 0:
+            now = ip in getattr(self, "health_now", ())  # (asked for: Errors → Clear)
+            if "health" in info and (now or self._amp_reads % HEALTH_EVERY == 0):
                 try:
                     health = (read_health or unica.read_health)(ip, user, password)
                 except Exception:  # (busy: read again next time)
                     continue
+                if now:
+                    self.health_now.discard(ip)
+                info["health_read"] = time.time()  # (an issue cleared before it comes back)
                 name = names.get(ip, ip)
+                if now:  # (published again: a cleared issue shown if still reported)
+                    changed.append(name)
                 channels = unica.model_outputs(info.get("model"))
                 notes = unica.changes(name, info.get("health"), health,
                                       lambda n, h: unica.problems(n, h, channels, logged=True))

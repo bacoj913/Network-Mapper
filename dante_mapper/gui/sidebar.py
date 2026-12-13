@@ -44,6 +44,7 @@ class Sidebar(QTreeWidget):
     portErrors = Signal(str, str)  # a port's errors: switch id, ifIndex
     errorsInLog = Signal()
     dismissOffline = Signal(object)  # a device that went offline (None: all of them)
+    clear = Signal(object)  # [(an issue's text, device id)]: hidden until read again
     suppress = Signal(str, object, bool)  # an issue's text, device id; suppress or stop
     deviceActivated = Signal(str)
     switchActivated = Signal(str)
@@ -308,6 +309,20 @@ class Sidebar(QTreeWidget):
                 menu.addAction("Clear All Offline Devices",
                                lambda: self.dismissOffline.emit(None))
             menu.addSeparator()
+            shown = [section.child(i) for section in [self.sections["problems"]]
+                     for i in range(section.childCount())]
+            shown = [(c.text(0), c.data(0, ID_ROLE)) for c in shown
+                     if not c.data(0, OFFLINE_ROLE) and not c.data(0, SUPPRESSED_ROLE)
+                     and c.data(0, KIND_ROLE) == "issue" and c.text(0) != "No errors"]
+            if kind == "issue" and (item.text(0), item.data(0, ID_ROLE)) in shown:
+                menu.addAction("Clear", lambda: self.clear.emit(
+                    [(item.text(0), item.data(0, ID_ROLE))])).setToolTip(
+                    "Hide this issue until the device is read again: shown again if still "
+                    "reported")
+            if shown:
+                menu.addAction("Clear All", lambda: self.clear.emit(shown)).setToolTip(
+                    "Hide every issue until its device is read again: shown again if still "
+                    "reported")
             if kind == "issue":
                 menu.addAction("Copy", lambda: self._copy(item.text(0)))
                 if item.data(0, SUPPRESSED_ROLE):

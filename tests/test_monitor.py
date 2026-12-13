@@ -407,6 +407,29 @@ class AmpPowerTest(unittest.TestCase):
         self.assertIn("Powersoft API answering again",
                       [e["text"] for e in state.monitor.tracker.events[-2:]])
 
+    def test_health_now(self):
+        """Errors → Clear: the amp's health is read at the next power read (not the next 30 s
+        health read), the map published again, and its issues carry that read's time."""
+        state = cli.State(engine.args_from({}))
+        state.raw = demo.raw()
+        state.model = topology.build(state.raw)
+        state._publish = lambda why: None
+        info = state.raw["unica"]["192.168.10.31"]
+        reads = []
+        kw = dict(read=lambda ip, user, password: info.get("standby"),
+                  read_health=lambda ip, user, password: reads.append(ip) or info["health"],
+                  read_sources=lambda ip, n, user, password, heard: info.get("sources"))
+        state.read_amps(**kw)  # (the health read: the first of every 10)
+        state.read_amps(**kw)
+        self.assertEqual(reads.count("192.168.10.31"), 1)
+        amp = next(d for d in state.model["devices"] if "192.168.10.31" in d.get("ips", []))
+        state.refresh = lambda wanted: []
+        state.reread(amp["id"])
+        self.assertIn(amp["name"], state.read_amps(**kw))
+        self.assertEqual(reads.count("192.168.10.31"), 2)
+        self.assertNotIn("192.168.10.31", state.health_now)
+        self.assertTrue(info["health_read"])
+
     def test_scan_miss_retried(self):
         """An amplifier whose API missed the scan's standby read (a timeout) is read again
         between scans, and its Config page kept; one locked by DDM (409) is not asked."""
