@@ -411,7 +411,25 @@ def raw():
             "moderate": hot, "high": False, "fan": 0, "mains": 0, "psu_limiter": False,
             "hw_fault": False,
             "outputs": [{"protection": False, "thermal": hot and n == 2, "unrecoverable": False,
-                         "load_alarm": False} for n in range(8)]}
+                         "load_alarm": False} for n in range(8)],
+            "power": {"phases": 1.0, "volts": 229.8, "amps": 4.6 if hot else 2.1,
+                      "watts_peak": 1890.0 if hot else 720.0},
+            "system": {"cpu": 38.0, "memory": 24.0, "disk": 6.0, "disk_free_mb": 3946.7},
+            "loads": [{"ohms": 3.9 if n < 4 else 7.8, "in_range": True, "pilot_volts": None,
+                       "pilot_ohms": None, "pilot": False} for n in range(8)]}
+        # Its speakers: four line array boxes (two ways each) on Out 1-4, two subs on 5-8.
+        unica[ip]["speakers"] = {
+            "connections": "0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15",
+            "speakers": [{"index": n, "name": name, "brand": "Example", "family": family,
+                          "model": model, "application": "", "type": kind, "description": "",
+                          "note": ""} for n, name, family, model, kind in (
+                (0, "Main Hang", "EX", "EX-12", "Line Array"),
+                (1, "Sub", "EX", "EX-218", "Double Sub"))],
+            "checks": [{"nominal": {"on": True, "low": 2.0 if n < 4 else 4.0,
+                                    "high": 8.0 if n < 4 else 16.0, "freq": None},
+                        "load_monitor": {"on": False, "low": None, "high": None, "freq": None},
+                        "pilot": {"on": False, "low": None, "high": None, "freq": None}}
+                       for n in range(8)]}
     # The source each input is on: AMP-MAIN-R's In 1 lost Dante, on its Analog backup.
     unica["192.168.10.31"]["sources"] = [
         {"index": n, "source": "Dante %d" % n, "rank": 1, "backup": False} for n in (1, 2)]

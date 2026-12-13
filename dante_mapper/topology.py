@@ -816,6 +816,16 @@ def scan(interface_ip=None, switches=(), duration=4.0, unica_user="powersoft",
                     raw["unica"][ip]["sources"] = future.result()
                 except Exception as err:  # (not read: no source shown)
                     raw["unica"][ip]["sources_error"] = str(err)
+            # Their speakers (names, type) and each output's load checks.
+            f_speakers = {ip: pool.submit(unica.read_speakers, ip, unica.model_outputs(
+                info.get("model")) or 8, *logins.credentials(
+                    device_logins, "powersoft", ip, unica_user, unica_password))
+                for ip, info in raw["unica"].items() if "health" in info}
+            for ip, future in f_speakers.items():
+                try:
+                    raw["unica"][ip]["speakers"] = future.result()
+                except Exception as err:  # (not read: no speakers shown)
+                    raw["unica"][ip]["speakers_error"] = str(err)
 
         stages.mark("Dante and Unica devices")
         raw["avb"] = {"entities": [], "errors": []}

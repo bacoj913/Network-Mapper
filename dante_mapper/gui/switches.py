@@ -3207,7 +3207,7 @@ def device_sections(d, model=None, editor=None, changed=()):
                 ("Thermal limiter on", "warn") if o.get("thermal") else \
                 ("Load alarm", "warn") if o.get("load_alarm") else \
                 ("; ".join(o["range"]).capitalize(), "warn") if o.get("range") else "OK"
-            rows.append(["Out %d" % n, "", state])
+            rows.append(["Out %d" % n, unica_.load_text(d.get("unica") or {}, n - 1), state])
         rows.append(["Fan", "", (unica_.fan_text(health["fan"]), "bad")
                      if health.get("fan") else "OK"])
         mains = unica_.mains_state(health.get("mains"))
@@ -3219,6 +3219,12 @@ def device_sections(d, model=None, editor=None, changed=()):
             rows.append(["Status", "", ("%s = %s" % (field, value), "warn")])
         section("Health", "Temperatures, fan, mains and each output, as the amplifier reports "
                 "them", ["Sensor", "Reading", "State"], rows)
+        info = d.get("unica") or {}
+        extra = unica_.status_rows(info, count, loads=False)
+        if extra:
+            section("Speakers and Loads", "The speakers loaded, each output's load and load "
+                    "checks, mains and the amplifier's processor", ["Setting", "Value"],
+                    [[label, text] for label, text in extra])
     # Only the sections this kind of device is expected to have (an LQ has no beltpacks: no
     # Beltpacks), even when empty now; a section with something in it always. A station of
     # unknown model: the sections it has something in. At least one, to say why there is
@@ -3281,7 +3287,8 @@ def _powersoft_reading(amp):
             "outputs": outputs, "health": health, "ip": amp.get("ip"),
             "model": amp.get("model"), "matrix": controls.get("matrix"),
             "standby": controls.get("standby", amp.get("standby")),
-            "standby_gpi": controls.get("standby_gpi"), "gpio": controls.get("gpio")}
+            "standby_gpi": controls.get("standby_gpi"), "gpio": controls.get("gpio"),
+            "speakers": amp.get("speakers")}
 
 
 def _switch_port(d, model):

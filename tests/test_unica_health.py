@@ -1290,3 +1290,62 @@ class LineOutputTest(unittest.TestCase):
         self.assertIsNone(self.unica.line_clip("192.0.2.33", []))
         from dante_mapper.gui import powersoftview as pv
         self.assertEqual(pv.output_level(states[0]), pv.volts_db(40.0))
+
+
+class SpeakerAndLoadTest(unittest.TestCase):
+    """Speakers, load checks, live impedance, and the slow meter's mains, processor and
+    load fields (UNICA API: Amplifier settings → Speakers; Special commands → Live
+    impedance; Unsolicited events → Slow meters)."""
+
+    def test_slows_extra(self):
+        health = unica.parse_slows({
+            "ali": {"mains_n_phases": 1.0, "v_mains_rms": 229.5, "i_mains_rms": 3.2,
+                    "active_power_peak": 640.0},
+            "arm_info_slow": {"cpu_usage": 44, "memory_usage": 25, "disk_free_mb": 3946.7},
+            "output_process": [
+                {"detection_nominal_impedence_rms": 7.6, "nominal_impedance_validity": True,
+                 "detected_nominal_impedence": True},
+                {"detection_nominal_impedence_rms": 0.0, "nominal_impedance_validity": False,
+                 "detected_nominal_impedence": False}]})
+        self.assertEqual(health["power"], {"phases": 1.0, "volts": 229.5, "amps": 3.2,
+                                           "watts_peak": 640.0})
+        self.assertEqual(health["system"], {"cpu": 44.0, "memory": 25.0,
+                                            "disk_free_mb": 3946.7})
+        self.assertEqual(health["loads"][0]["ohms"], 7.6)
+        self.assertTrue(health["loads"][0]["in_range"])
+        self.assertIsNone(health["loads"][1]["ohms"])  # (not valid)
+        self.assertFalse(health["loads"][1]["in_range"])
+
+    def test_fast_meter_ohms(self):
+        out = unica.parse_meters({"output_process": [
+            {"nominal_impedence": 8.1}, {"meter_v_post_rms": 20.0, "meter_i_post_rms": 2.5},
+            {"meter_v_post_rms": 0.01, "meter_i_post_rms": 0.001}]})["output"]
+        self.assertEqual([o["ohms"] for o in out], [8.1, 8.0, None])
+
+    def test_speakers(self):
+        L, out = unica.LAYOUT, unica.OUT.format(n=0)
+        values = {L + "Connections": "0 1 2 3", L + "SpeakerName-0/Name": "Main L",
+                  L + "Speaker-0/BrandName": "Example", L + "Speaker-0/ModelName": "LA-12",
+                  L + "Speaker-0/Type": 0, L + "Speaker-1/BrandName": "Speaker Brand",
+                  L + "Speaker-1/Type": 3, out + "NominalImpedance/Enable/Value": True,
+                  out + "NominalImpedance/Low/Value": 2.0,
+                  out + "NominalImpedance/High/Value": 16.0}
+        parsed = unica.parse_speakers(values, 2)
+        self.assertEqual(len(parsed["speakers"]), 1)  # (speaker 2: the API's defaults)
+        self.assertEqual(parsed["speakers"][0]["type"], "Line Array")
+        self.assertEqual(parsed["speakers"][0]["model"], "LA-12")
+        self.assertEqual(parsed["checks"][0]["nominal"], {"on": True, "low": 2.0, "high": 16.0,
+                                                          "freq": None})
+        self.assertIsNone(parsed["checks"][1]["nominal"]["on"])
+        self.assertEqual(len(unica.speaker_keys(2)), 1 + 2 * (9 + 12))
+
+    def test_live_impedance(self):
+        reply = {"payload": {"type": 200, "specialAction": {
+            "type": 400, "getLiveImpedanceResponse": {
+                "frequency": [20, 100, 1000], "magnitude": [12.0, 6.5, 8.0],
+                "phase": [30.0, -5.0, 10.0], "variance": [0.1, 0.0, 0.2], "channel": 1}}}}
+        curve = unica.parse_live_impedance(reply)
+        self.assertEqual(curve["channel"], 1)
+        self.assertEqual(curve["points"][1], (100.0, 6.5, -5.0, 0.0))
+        with self.assertRaises(ValueError):
+            unica.parse_live_impedance({"payload": {}})

@@ -41,6 +41,54 @@ def powersoft_alarms(health, count=None):
     return rows, ["Out %d" % (n + 1) for n in range(len(outputs))], cells
 
 
+def with_loads(alarms, reading, count=None):
+    """The alarms grid (powersoft_alarms) with each output's load under it: the nominal
+    impedance read (amber when out of its limits) and the limits set. Not recorded in the
+    history (a reading, not a state)."""
+    rows, columns, cells = alarms
+    info = reading or {}
+    loads = ((info.get("health") or {}).get("loads") or [])[:len(columns)]
+    checks = ((info.get("speakers") or {}).get("checks") or [])[:len(columns)]
+    if not any(x.get("ohms") is not None for x in loads) and \
+            not any((c.get("nominal") or {}).get("on") for c in checks):
+        return alarms
+    cells = dict(cells)
+    for n, load in enumerate(loads):
+        if load.get("ohms") is not None:
+            cells[("load", n)] = ("%g Ω" % round(load["ohms"], 1),
+                                  None if load.get("in_range", True) else "warning")
+    for n, check in enumerate(checks):
+        c = check.get("nominal") or {}
+        if c.get("on") and c.get("low") is not None and c.get("high") is not None:
+            cells[("load_limits", n)] = ("%g–%g Ω" % (c["low"], c["high"]), None)
+    return rows + [("load", "Load"), ("load_limits", "Load Limits")], columns, cells
+
+
+def with_power(device, reading):
+    """The amp's grid (powersoft_device) with its mains readings and processor under it (not
+    recorded in the history: readings)."""
+    rows, columns, cells = device
+    health = (reading or {}).get("health") or {}
+    extra = []
+    power = health.get("power") or {}
+    for key, label, unit, digits in (("volts", "Mains Voltage", "V", 1),
+                                     ("amps", "Mains Current", "A", 2),
+                                     ("watts_peak", "Peak Power", "W", 0)):
+        if power.get(key) is not None:
+            extra.append((label, "%g %s" % (round(power[key], digits), unit)))
+    system = health.get("system") or {}
+    for key, label in (("cpu", "CPU"), ("memory", "Memory"), ("disk", "Disk")):
+        if system.get(key) is not None:
+            extra.append((label, "%d %%" % system[key]))
+    if not extra or not columns:
+        return device
+    cells = dict(cells)
+    for n, (label, text) in enumerate(extra):
+        cells[("extra_%d" % n, 0)] = (text, None)
+    return rows + [("extra_%d" % n, label) for n, (label, _) in enumerate(extra)], columns, \
+        cells
+
+
 DEVICE_ROWS = (("temperature", "Temperature"), ("fan", "Fan"), ("mains", "Mains"),
                ("psu", "Power Supply"), ("hw_fault", "Hardware Fault"), ("standby", "Standby"))
 

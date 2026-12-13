@@ -5186,6 +5186,9 @@ class MainWindow(QMainWindow):
         if u:
             if u.get("state_error"):
                 rows.append(("Powersoft API", esc(u["state_error"])))
+            from .. import unica
+            rows += [(label, esc(text)) for label, text in unica.status_rows(
+                u, unica.model_outputs(u.get("model")))]
         # An amplifier whose name follows none of the company's amp name formats: why it has
         # no cable colors in PA View, with examples of the formats for its zone.
         profile = self.naming_profile if self.act_use_profile.isChecked() else None

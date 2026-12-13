@@ -1079,6 +1079,11 @@ class PowersoftPage(LAcousticsPage):
         self.input_state.opened.connect(lambda key, k: self._state_history("inputs", key, k))
         self.input_state_note = QLabel("Not read")
         self.input_state_note.setObjectName("emptyDetail")
+        # (each speaker loaded: its name, brand, family, model and type, one a line)
+        self.speakers = QLabel()
+        self.speakers.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        self.speakers_note = QLabel("Not read")
+        self.speakers_note.setObjectName("emptyDetail")
         self.reduction = ReductionGrid()
         self.reduction.setToolTip("Click a value for its history")
         self.reduction.opened.connect(self._history)
@@ -1099,6 +1104,7 @@ class PowersoftPage(LAcousticsPage):
         self.status_flow = statusview.SectionFlow(
             [statusview.section("Amplifier", self.device_state, self.device_state_note),
              statusview.section("Alarms", self.alarms, self.alarms_note),
+             statusview.section("Speakers", self.speakers, self.speakers_note),
              statusview.section("Inputs", self.input_state, self.input_state_note),
              statusview.section("Gain Reduction", self.reduction, self.reduction_note)],
             fill=events)
@@ -1224,14 +1230,19 @@ class PowersoftPage(LAcousticsPage):
         self.reduction_note.setVisible(not self.reduction.rows)
         alarms = statusview.powersoft_alarms(reading.get("health"), count)
         statehistory.record(reading.get("ip"), "alarms", *alarms)
-        self.alarms.set_cells(*alarms)
+        self.alarms.set_cells(*statusview.with_loads(alarms, reading, count))
         self.alarms.setVisible(bool(self.alarms.columns))
         self.alarms_note.setVisible(not self.alarms.columns)
         device = statusview.powersoft_device(reading.get("health"))
         statehistory.record(reading.get("ip"), "device", *device)
-        self.device_state.set_cells(*device)
+        self.device_state.set_cells(*statusview.with_power(device, reading))
         self.device_state.setVisible(bool(self.device_state.columns))
         self.device_state_note.setVisible(not self.device_state.columns)
+        speakers = [(label, text) for label, text in unica.status_rows(reading, loads=False)
+                    if label.startswith("Speaker")]
+        self.speakers.setText("\n".join("%s: %s" % row for row in speakers))
+        self.speakers.setVisible(bool(speakers))
+        self.speakers_note.setVisible(not speakers)
         inputs = statusview.powersoft_inputs(reading, count)
         statehistory.record(reading.get("ip"), "inputs", *inputs)
         self.input_state.set_cells(*inputs)

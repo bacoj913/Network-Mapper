@@ -358,6 +358,7 @@ def parse_slows(slows):
             if isinstance(module.get(key), (int, float)):
                 temps.append(round(float(module[key]), 1))
     psu = (slows.get("ali") or {}).get("temp_trasf_pfc_peak")
+    arm = slows.get("arm_info_slow") or {}
     return {"psu_temp": round(float(psu), 1) if isinstance(psu, (int, float)) else None,
             "temps": temps, "moderate": bool(ext.get("moderate_over_temperature")),
             "high": bool(ext.get("high_over_temperature")), "fan": int(ext.get("fan") or 0),
@@ -375,7 +376,51 @@ def parse_slows(slows):
                         for n, o in enumerate(ext.get("output_channels") or [])
                         if isinstance(o, dict)],
             "inputs": [{"pilot_tone": o.get("pilot_tone_detect") is not False}
-                       for o in ext.get("input_channels") or [] if isinstance(o, dict)]}
+                       for o in ext.get("input_channels") or [] if isinstance(o, dict)],
+            "power": _power(slows.get("ali") or {}),
+            "system": {key: _num(arm.get(field)) for key, field in SYSTEM_FIELDS
+                       if _num(arm.get(field)) is not None},
+            "loads": [_load(o) for o in slows.get("output_process") or []
+                      if isinstance(o, dict)]}
+
+
+# The amplifier's processor: (key in health["system"], its arm_info_slow field).
+SYSTEM_FIELDS = (("cpu", "cpu_usage"), ("memory", "memory_usage"),
+                 ("memory_free_mb", "memory_free_mb"), ("disk", "disk_usage"),
+                 ("disk_free_mb", "disk_free_mb"))
+
+
+def _num(value):
+    return round(float(value), 3) if isinstance(value, (int, float)) and \
+        not isinstance(value, bool) else None
+
+
+def _power(ali):
+    """Mains from the slow meter's "ali": {"phases", "volts", "volts_peak", "amps",
+    "amps_peak", "watts_peak"} (the current's field is I_mains_… in the API's table and
+    i_mains_… in its example: either)."""
+    get = (lambda *names: next((_num(ali[n]) for n in names if _num(ali.get(n)) is not None),
+                               None))
+    out = {"phases": get("mains_n_phases"), "volts": get("v_mains_rms"),
+           "volts_peak": get("v_mains_peak"), "amps": get("I_mains_rms", "i_mains_rms"),
+           "amps_peak": get("I_mains_peak", "i_mains_peak"),
+           "watts_peak": get("active_power_peak")}
+    return {k: v for k, v in out.items() if v is not None}
+
+
+def _load(o):
+    """An output's load from the slow meter's output_process: {"ohms" (nominal impedance,
+    None when the amp cannot read it), "in_range" (False: out of the nominal impedance
+    limits), "pilot_volts", "pilot_ohms" (None when not valid), "pilot" (the pilot tone
+    detected)}."""
+    return {"ohms": _num(o.get("detection_nominal_impedence_rms"))
+            if o.get("nominal_impedance_validity") else None,
+            "in_range": o.get("detected_nominal_impedence") is not False,
+            "pilot_volts": _num(o.get("pilot_tone_detection_rms"))
+            if o.get("pilot_tone_validity") else None,
+            "pilot_ohms": _num(o.get("pilot_tone_detection_impedence_rms"))
+            if o.get("pilot_tone_impedance_validity") else None,
+            "pilot": bool(o.get("pilot_tone_detected"))}
 
 
 # dBu at 0 dBFS on a Dante input, the top of an input meter (Settings → Meter Reference):
@@ -585,13 +630,26 @@ def _reduction(gain):
     return round(min(0.0, db), 1) if db is not None else 0.0
 
 
+OHMS_MIN_A = 0.05  # A RMS: under it, volts / amps is noise (no signal into the load)
+
+
+def _ohms(ch):
+    """An output's load impedance now (Ω): the amp's mean real impedance ("nominal_impedence",
+    deprecated in the API), else RMS volts / RMS amps; None without enough current."""
+    z = _num(ch.get("nominal_impedence"))
+    if z:
+        return round(z, 2)
+    v, a = _num(ch.get("meter_v_post_rms")), _num(ch.get("meter_i_post_rms"))
+    return round(v / a, 2) if v is not None and a and a >= OHMS_MIN_A else None
+
+
 def parse_meters(meters):
     """A fast meter's levels (UNICA API, readings "meters"): {"inputs": [dB under full scale,
     the selected source of each input], "outputs": [dB under clip, from its headroom],
     "input_clip": [bool], "output": [{"clip", "limit", "reduction" (dB: the larger),
     "limiter" (dB: the limiters' gain reduction), "clamp" (dB: the current clamp's), "signal",
-    "volts", "amps" (peak), "volts_rms", "amps_rms", "limiters": {LIMITERS key: dB},
-    "active": the name of the limiter reducing the most}], "input_volts": [peak V],
+    "volts", "amps" (peak), "volts_rms", "amps_rms", "ohms" (load, Ω), "limiters": {LIMITERS
+    key: dB}, "active": the name of the limiter reducing the most}], "input_volts": [peak V],
     "selected": [the source in use of each input, 0-3: its slot (Src-n) in the input's source
     list (None: not read)], "present": [a source of the input has signal (None: not read)],
     "slot_volts": [[peak V of each slot, 0-3]], "dsp_load": %}."""
@@ -640,7 +698,7 @@ def parse_meters(meters):
                        "limit": reduction is not None and reduction < -0.1,
                        "reduction": round(reduction or 0.0, 1),
                        "limiter": _reduction(total), "clamp": _reduction(clamp),
-                       "headroom": room,
+                       "headroom": room, "ohms": _ohms(ch),
                        "signal": bool(ch.get("signal_presence"))})
     load = (meters.get("dsp_tskmgr") or {}).get("dsp_load_avg")
     return {"inputs": inputs, "input_rms": rms, "outputs": outputs, "input_clip": clips,
@@ -1523,6 +1581,192 @@ def set_standby(ip, standby, user="powersoft", password="powersoft", timeout=3.0
     _action(ip, {"type": "WRITE", "values": [
         {"id": STANDBY_ID, "data": {"type": "BOOL", "boolValue": bool(standby)}}]},
         user, password, timeout)
+
+
+# Speakers (Amplifier settings → Speakers): each speaker's names and type, and each output's
+# load checks (Way Processing: nominal impedance, load monitor, pilot tone).
+LAYOUT = "/Device/Audio/Presets/Live/SpeakerLayout/"
+SPEAKER_FIELDS = (("name", "SpeakerName-{n}/Name"), ("brand", "Speaker-{n}/BrandName"),
+                  ("family", "Speaker-{n}/FamilyName"), ("model", "Speaker-{n}/ModelName"),
+                  ("application", "Speaker-{n}/Application"), ("type", "Speaker-{n}/Type"),
+                  ("description", "Speaker-{n}/Description"), ("note", "Speaker-{n}/Note"),
+                  ("preset_type", "Speaker-{n}/PresetType"))
+# (the API's defaults: a speaker with no preset loaded)
+SPEAKER_DEFAULTS = {"Speaker Brand", "Speaker Family", "Speaker Model", "Speaker Application",
+                    "Preset notes", "-1", ""}
+SPEAKER_TYPES = ("Line Array", "Single Sub", "Double Sub", "Point Source", "Wedge",
+                 "Medium Sub", "Cardio Stack", "Column", "Ceiling", "Mover")
+LOAD_CHECKS = (("nominal", "NominalImpedance/"), ("load_monitor", "LoadMonitor/"),
+               ("pilot", "PilotTone/"))
+
+
+def speaker_keys(outputs):
+    """The keys read for the speakers and the outputs' load checks."""
+    keys = [LAYOUT + "Connections"]
+    for n in range(outputs):
+        keys += [LAYOUT + field.format(n=n) for _, field in SPEAKER_FIELDS]
+        for _, block in LOAD_CHECKS:
+            keys += [OUT.format(n=n) + block + part + "/Value"
+                     for part in ("Enable", "Low", "High", "Freq")]
+    return keys
+
+
+def parse_speakers(values, outputs):
+    """{"connections": the layout's Connections (as the amp gives it), "speakers": [{"index"
+    (0-based), "name", "brand", "family", "model", "application", "type" (SPEAKER_TYPES text),
+    "description", "note"}: the speakers with a preset or a name], "checks": [{"nominal",
+    "load_monitor", "pilot": {"on", "low", "high", "freq"}} of each output]}."""
+    def text(key):
+        value = values.get(key)
+        value = "" if value is None else str(value).strip()
+        return "" if value in SPEAKER_DEFAULTS else value
+    speakers = []
+    for n in range(outputs):
+        one = {"index": n}
+        for name, field in SPEAKER_FIELDS:
+            key = LAYOUT + field.format(n=n)
+            if name == "type":
+                kind = values.get(key)
+                one[name] = SPEAKER_TYPES[int(kind)] if isinstance(kind, (int, float)) and \
+                    not isinstance(kind, bool) and 0 <= int(kind) < len(SPEAKER_TYPES) else ""
+            elif name != "preset_type":
+                one[name] = text(key)
+        if any(one[k] for k in ("name", "brand", "family", "model")):
+            speakers.append(one)
+    checks = []
+    for n in range(outputs):
+        check = {}
+        for name, block in LOAD_CHECKS:
+            base = OUT.format(n=n) + block
+            on = values.get(base + "Enable/Value")
+            check[name] = {"on": bool(on) if on is not None else None,
+                           "low": _num(values.get(base + "Low/Value")),
+                           "high": _num(values.get(base + "High/Value")),
+                           "freq": _num(values.get(base + "Freq/Value"))}
+        checks.append(check)
+    return {"connections": values.get(LAYOUT + "Connections"), "speakers": speakers,
+            "checks": checks}
+
+
+def speaker_text(speaker):
+    """"Main L · Example LA-12 (Line Array)": a speaker's name, then its brand, family and
+    model, then its type."""
+    model = " ".join(x for x in (speaker.get("brand"), speaker.get("family"),
+                                 speaker.get("model")) if x)
+    text = " · ".join(x for x in (speaker.get("name"), model) if x)
+    return "%s (%s)" % (text, speaker["type"]) if speaker.get("type") and text else \
+        text or speaker.get("type") or ""
+
+
+def _ohms_text(value):
+    return "%g Ω" % round(value, 1)
+
+
+def load_text(info, n):
+    """An output's load (n 0-based): "3.9 Ω (limits 2–8 Ω)", from the slow meter and its
+    nominal impedance check; "" when not read."""
+    loads = (info.get("health") or {}).get("loads") or []
+    checks = (info.get("speakers") or {}).get("checks") or []
+    ohms = loads[n].get("ohms") if n < len(loads) else None
+    check = (checks[n].get("nominal") or {}) if n < len(checks) else {}
+    limits = "limits %g–%g Ω" % (check["low"], check["high"]) if check.get("on") and \
+        check.get("low") is not None and check.get("high") is not None else ""
+    if ohms is None:
+        return "(%s)" % limits if limits else ""
+    return _ohms_text(ohms) + (" (%s)" % limits if limits else "")
+
+
+def status_rows(info, outputs=None, loads=True):
+    """[(label, text)] for the Status window and the Details panel: the speakers, the loads
+    (each output's nominal impedance; not with `loads` False: Status shows them in each
+    output's row), the load checks that are on, mains and the amp's processor. Only what was
+    read."""
+    health = info.get("health") or {}
+    layout = info.get("speakers") or {}
+    rows = []
+    for one in layout.get("speakers") or []:
+        rows.append(("Speaker %d" % (one["index"] + 1), speaker_text(one)))
+    if not loads:
+        health = dict(health, loads=[])
+    loads = (health.get("loads") or [])[:outputs] if outputs else health.get("loads") or []
+    if any(x.get("ohms") is not None or not x.get("in_range", True) for x in loads):
+        rows.append(("Load", " · ".join(
+            "Out %d %s" % (n, _ohms_text(x["ohms"]) if x.get("ohms") is not None else "—") +
+            ("" if x.get("in_range", True) else " out of range")
+            for n, x in enumerate(loads, 1))))
+    names = {"nominal": "Nominal Impedance", "load_monitor": "Load Monitor",
+             "pilot": "Pilot Tone"}
+    checks = (layout.get("checks") or [])[:outputs] if outputs else layout.get("checks") or []
+    for key, label in names.items():
+        if key == "nominal" and not loads:
+            continue
+        on = [(n, c[key]) for n, c in enumerate(checks, 1) if (c.get(key) or {}).get("on")]
+        if on:
+            rows.append((label, " · ".join(
+                "Out %d %s" % (n, " ".join(x for x in (
+                    "%g–%g %s" % (c["low"], c["high"], "Ω" if key != "pilot" else "V")
+                    if c.get("low") is not None and c.get("high") is not None else "",
+                    "at %g Hz" % c["freq"] if c.get("freq") is not None else "") if x))
+                for n, c in on)))
+    power = health.get("power") or {}
+    if power.get("volts") is not None:
+        rows.append(("Mains", " · ".join(x for x in (
+            "%g V" % round(power["volts"], 1),
+            "%g A" % round(power["amps"], 2) if power.get("amps") is not None else "",
+            "%g W peak" % round(power["watts_peak"]) if power.get("watts_peak") is not None
+            else "") if x)))
+    system = health.get("system") or {}
+    if system:
+        rows.append(("Processor", " · ".join(x for x in (
+            "CPU %d %%" % system["cpu"] if system.get("cpu") is not None else "",
+            "memory %d %%" % system["memory"] if system.get("memory") is not None else "",
+            "disk %d %%" % system["disk"] if system.get("disk") is not None else "",
+            "%d MB free" % system["disk_free_mb"] if system.get("disk_free_mb") is not None
+            else "") if x)))
+    return rows
+
+
+def read_speakers(ip, outputs, user="powersoft", password="powersoft", timeout=5.0):
+    """The amp's speakers and load checks (parse_speakers)."""
+    return parse_speakers(read_values(ip, speaker_keys(outputs), user, password, timeout),
+                          outputs)
+
+
+def read_live_impedance(ip, channel, user="powersoft", password="powersoft", timeout=5.0):
+    """An output's live impedance curve (channel 0-based): {"channel", "points": [(Hz, Ω,
+    phase °, variance)]}. Raises ValueError on an unexpected reply."""
+    reply = _post(ip, {"type": "SPECIALACTION", "specialAction": {
+        "type": "GET_LIVE_IMPEDANCE", "getLiveImpedance": {"channel": int(channel)}}},
+        user, password, timeout)
+    return parse_live_impedance(reply, channel)
+
+
+def parse_live_impedance(reply, channel=None):
+    """The reply to GET_LIVE_IMPEDANCE as {"channel", "points": [(Hz, Ω, phase, variance)]}
+    (the points with a frequency and a magnitude)."""
+    try:
+        data = reply["payload"]["specialAction"]["getLiveImpedanceResponse"]
+    except (KeyError, TypeError):
+        raise ValueError("unexpected live impedance reply") from None
+    columns = [data.get(k) or [] for k in ("frequency", "magnitude", "phase", "variance")]
+    points = []
+    for n, hz in enumerate(columns[0]):
+        row = [_num(c[n]) if n < len(c) else None for c in columns]
+        if row[0] and row[1] is not None:
+            points.append(tuple(row))
+    return {"channel": data.get("channel", channel), "points": points}
+
+
+def reset_live_impedance(ip, channel, user="powersoft", password="powersoft", timeout=5.0):
+    """Start an output's live impedance reading again (RESET_LIVE_IMPEDANCE). Raises
+    ValueError when the amp reports a failure."""
+    reply = _post(ip, {"type": "SPECIALACTION", "specialAction": {
+        "type": "RESET_LIVE_IMPEDANCE", "resetLiveImpedance": {"channel": int(channel)}}},
+        user, password, timeout)
+    result = ((reply.get("payload") or {}).get("specialAction") or {}).get(
+        "resetLiveImpedanceResponse", {}).get("result")
+    if result not in (None, RESULT_SUCCESS):
+        raise ValueError("%s: live impedance reset refused (result %r)" % (ip, result))
 
 
 def blink(ip, on=True, user="powersoft", password="powersoft", timeout=3.0):
