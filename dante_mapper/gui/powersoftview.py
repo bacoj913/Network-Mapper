@@ -1229,7 +1229,11 @@ class PowersoftPage(LAcousticsPage):
                 (lambda db: volts_text(full * 10 ** (db / 20.0))) if self.volts else None)
             self.scales["inputs"].unit_tip = "Levels in volts" if self.volts else ""
         line = getattr(self, "line", None)
-        marks = line_marks(line, self.volts) if line else \
+        room_only = not line and not any(isinstance(st.get("volts"), (int, float))
+                                         for st in states) and \
+            any(st.get("headroom") is not None for st in states)  # (no voltage read)
+        marks = [(float(d), "%d" % d) for d in LINE_MARKS] if room_only else \
+            line_marks(line, self.volts) if line else \
             [(volts_db(v), "%g" % v) for v in VOLT_MARKS] if self.volts else \
             [(volts_db(unica.DBU_PEAK_V * 10 ** (d / 20.0)), "%+d" % d if d else "0")
              for d in DBU_MARKS]  # (dBu of a sine, against the output's peak voltage)
@@ -1237,14 +1241,20 @@ class PowersoftPage(LAcousticsPage):
                 self.scales["outputs"], self.meters["outputs"], self.readouts)):
             state = states[n] if n < len(states) else {}
             scale.set_marks(marks)
-            scale.unit_tip = line_tip(line, self.volts) if line else \
+            scale.unit_tip = "Output: dB under clip (voltage not read)" if room_only else \
+                line_tip(line, self.volts) if line else \
                 "Output in volts" if self.volts else "Output in dBu"
             meter.set_marks([db for db, _ in marks])
             readout.setVisible(self.volts)
             v, a = state.get("volts"), state.get("amps")
-            meter.set_level(output_level(state, line), heat=output_heat(v, self.model, state,
-                                                                        line),
-                            clip=state.get("clip"))
+            if room_only:  # (headroom: dB under clip)
+                room = state.get("headroom")
+                level = None if room is None else -room
+                meter.set_level(level, heat=level, clip=state.get("clip"))
+            else:
+                meter.set_level(output_level(state, line),
+                                heat=output_heat(v, self.model, state, line),
+                                clip=state.get("clip"))
             meter.set_gr((state.get("limiter"), state.get("clamp")))  # (gain reduction bars)
             meter.setToolTip(output_tip(state) if not meter.latched else meter.toolTip())
             if self.volts:
