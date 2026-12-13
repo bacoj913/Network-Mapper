@@ -22,7 +22,7 @@ SEVERITY_TEXT = {"error": "Error", "warning": "Warning", "info": "Note"}
 
 # The columns that fit on a page (the exports include every column).
 COLUMNS = {"Devices": ["Name", "Type", "Protocols", "Maker", "Model", "IP Addresses", "Switch",
-                       "Port", "Sample Rate", "Clock", "Errors", "Warnings"],
+                       "Port", "VLAN", "Sample Rate", "Clock", "Errors", "Warnings"],
            "Routing": ["Receiver", "Receive Channel", "Transmitter", "Transmit Channel",
                        "Protocol", "Status"],
            "VLANs": None}
@@ -36,17 +36,29 @@ def _columns(headers, rows, wanted):
     return [headers[i] for i in keep], [[row[i] for i in keep] for row in rows]
 
 
-def _table(headers, rows, colors=None, limit=None):
+# Columns whose text may wrap (the others stay on one line: "Port 16", "Follower").
+WRAP = {"Problem", "Name", "Protocols", "Model", "IP Addresses", "Receiver", "Transmitter",
+        "Receive Channel", "Transmit Channel", "Status", "Untagged Ports", "Tagged Ports",
+        "Label", "Value"}
+
+
+def _table(headers, rows, colors=None, limit=None, width="100%"):
     """An HTML table (without a header row if `headers` is None); `colors` maps a row index to
-    the color of that row's text."""
+    the color of that row's text. The header row repeats on each page."""
     shown = rows if limit is None else rows[:limit]
-    out = ["<table class='t' cellspacing='0' cellpadding='3' width='100%'>"]
+    wraps = [h in WRAP for h in headers] if headers else [True] * max(
+        [len(r) for r in rows] or [0])
+    out = ["<table class='t' cellspacing='0' cellpadding='4' width='%s'>" % width]
     if headers:
-        out.append("<tr>%s</tr>" % "".join("<th>%s</th>" % escape(str(h)) for h in headers))
+        out.append("<thead><tr>%s</tr></thead>" % "".join(
+            "<th%s>%s</th>" % ("" if w else " nowrap", escape(str(h)))
+            for h, w in zip(headers, wraps)))
     for i, row in enumerate(shown):
         style = " style='color:%s'" % colors[i] if colors and colors.get(i) else ""
         out.append("<tr%s>%s</tr>" % (" class='odd'" if i % 2 else "", "".join(
-            "<td%s>%s</td>" % (style, escape("" if v is None else str(v))) for v in row)))
+            "<td%s%s>%s</td>" % (style, "" if n < len(wraps) and wraps[n] else " nowrap",
+                                 escape("" if v is None else str(v)))
+            for n, v in enumerate(row))))
     out.append("</table>")
     if limit is not None and len(rows) > limit:
         out.append("<p class='muted'>… and %d more (File → Export → Everything includes all "
@@ -121,9 +133,10 @@ def html(model, title="Network Report", image="map.png", issues=None):
     colors = {"error": "#c62828", "warning": "#b26b00"}
     # Qt's HTML printing understands only simple CSS: plain tables and colors.
     parts = ["""<html><head><style>
-        body { font-family: Helvetica, Arial, sans-serif; font-size: 9pt; color: #1b1f24; }
-        h1 { font-size: 18pt; margin: 0; }
-        h2 { font-size: 12pt; margin-top: 14pt; margin-bottom: 4pt; color: #1d4ed8; }
+        body { font-family: Helvetica, Arial, sans-serif; font-size: 10pt; color: #1b1f24; }
+        h1 { font-size: 20pt; margin: 0; }
+        h2 { font-size: 14pt; margin-top: 0; margin-bottom: 6pt; color: #1d4ed8;
+             page-break-before: always; }
         .muted { color: #6b7280; }
         table.t { border-collapse: collapse; }
         table.t th { background: #e5e7eb; text-align: left; font-weight: bold; }
@@ -131,7 +144,8 @@ def html(model, title="Network Report", image="map.png", issues=None):
         </style></head><body>"""]
     parts.append("<h1>%s</h1><p class='muted'>%s · Network Mapper</p>" % (
         escape(title), escape(when)))
-    parts.append(_table(None, summary_rows(model)))
+    parts.append(_table(["", "Value"], summary_rows(model), width="60%").replace(
+        "<thead><tr><th nowrap></th><th>Value</th></tr></thead>", ""))  # (no header row)
     if image:
         parts.append("<p><img src='%s' width='%d'></p>" % (image, 1000))
     parts.append("<h2>Problems (%d)</h2>" % len([i for i in issues
@@ -147,7 +161,7 @@ def html(model, title="Network Report", image="map.png", issues=None):
         headers, rows, row_colors = _switch_rows(model)
         parts.append("<h2>Switches (%d)</h2>" % len(rows))
         parts.append(_table(headers, rows, row_colors))
-    for name, limit in (("Devices", 400), ("Routing", 600), ("VLANs", 200)):
+    for name, limit in (("Devices", None), ("Routing", None), ("VLANs", None)):
         headers, rows = _columns(*exports.table(model, name), COLUMNS.get(name))
         if not rows:
             continue

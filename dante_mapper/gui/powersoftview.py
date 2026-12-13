@@ -1177,7 +1177,9 @@ class PowersoftPage(LAcousticsPage):
             o["limit_name"] = state.get("active")
             health = reading.get("health") or {}
             out = (health.get("outputs") or [])[o["index"] - 1:o["index"]]
-            if out and (out[0].get("protection") or out[0].get("unrecoverable")):
+            if health.get("hw_fault"):  # (the amp mutes every output itself)
+                o["errors"] = ["Hardware Fault: Muted"]
+            elif out and (out[0].get("protection") or out[0].get("unrecoverable")):
                 o["errors"] = ["Protection"]
             elif out and out[0].get("thermal"):
                 o["temperature_state"] = "high"

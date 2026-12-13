@@ -137,14 +137,30 @@ def switch_ports(model):
     return headers, rows
 
 
+def _port_vlans(switch):
+    """A switch's VLANs from its ports' settings, when its VLAN table was not read:
+    {vid: {"untagged": [port names], "tagged": [port names]}}."""
+    out = {}
+    for index, port in sorted((switch.get("ports") or {}).items(),
+                              key=lambda kv: _natural(str(kv[0]))):
+        name = port.get("name") or str(index)
+        native = topology.native_vlan(port) if "tagged" in port else None
+        if native:
+            out.setdefault(str(native), {"untagged": [], "tagged": []})["untagged"].append(name)
+        for vid in port.get("tagged") or []:
+            out.setdefault(str(vid), {"untagged": [], "tagged": []})["tagged"].append(name)
+    return out
+
+
 def vlans(model):
     """Every VLAN on every switch: its ports (untagged and tagged) and IGMP."""
     headers = ["Switch", "VLAN", "Label", "Name", "Untagged Ports", "Tagged Ports",
                "IGMP Snooping", "IGMP Querier"]
     rows = []
     for s in sorted(model["switches"], key=lambda s: _natural(s["name"])):
-        for vid in sorted(s.get("vlans") or {}, key=lambda v: int(v)):
-            v = s["vlans"][vid]
+        vlans = s.get("vlans") or _port_vlans(s)  # (no VLAN table read: from its ports)
+        for vid in sorted(vlans, key=lambda v: int(v)):
+            v = vlans[vid]
             igmp = v.get("igmp") or {}
             rows.append([s["name"], int(vid), v.get("label") or "", v.get("name") or "",
                          ", ".join(str(p) for p in v.get("untagged") or []),

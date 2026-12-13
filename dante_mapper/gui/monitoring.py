@@ -586,8 +586,13 @@ class Tile(QWidget):
         severity, text = _worst(problems + self.issues)
         self.key = severity if severity in ("error", "warning") else None
         state = without_name(text, self.device["name"]) or ("OK" if read else "Not read")
+        # (every problem in the tooltip, worst first; the count of the others on the tile)
+        listed = sorted({p for p in problems + self.issues if p[1]},
+                        key=lambda p: -SEVERITY.get(p[0], 0))
+        if len(listed) > 1:
+            state += "  +%d more" % (len(listed) - 1)
         self.info.setText(state)
-        self.info.setToolTip(text)
+        self.info.setToolTip("\n".join(t for _, t in listed) or text)
         c = _colors()
         size = 11
         self.info.setStyleSheet("color: %s; font-size: %dpx;" % (

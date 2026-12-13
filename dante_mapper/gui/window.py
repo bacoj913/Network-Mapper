@@ -3504,11 +3504,14 @@ class MainWindow(QMainWindow):
         self.select("flow", index.data(Qt.UserRole))
 
     def _issue_clicked(self, device_id, switch_id):
-        """A problem clicked (in the sidebar or the Errors window): show its device on the
-        map, or its switch's ports."""
+        """A problem clicked (in the sidebar or the Errors window): its device selected where
+        it is shown (Monitoring stays; Config shows its page), else on the map; or its switch's
+        ports."""
         if device_id and self._device(device_id):
-            self.tabs.setCurrentWidget(self.view)
-            self.select("device", device_id, center=True)
+            if self.tabs.currentWidget() is self.monitoring_page:
+                self.select("device", device_id)  # (the Details panel: the page stays)
+                return
+            self._sidebar_device(device_id)
         elif switch_id:
             self.show_switch(switch_id)
 
