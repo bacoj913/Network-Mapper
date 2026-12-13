@@ -395,7 +395,7 @@ class Meter(QWidget):
     from the first clip until clicked. `clipped(bool)`: the channel reached CLIP, or HOLD
     seconds after it last did, it no longer has."""
 
-    hold = False  # Peak hold (Meter Settings): Monitoring's meters keep their highest peak
+    hold = False  # Peak hold (Settings → Meters): Monitoring's meters keep their highest peak
     follows_hold = False  # (a Monitoring meter: Meter.hold applies; Config's do not)
     fall = False  # Smooth Fall: set_meter_fall (no setting now: off)
     rms = False  # input meters as RMS (Settings → Input Meters): set_meter_input

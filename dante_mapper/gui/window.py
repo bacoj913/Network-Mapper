@@ -969,7 +969,6 @@ class MainWindow(QMainWindow):
         self.act_sidebar.setShortcut(QKeySequence("Meta+Ctrl+S" if sys.platform == "darwin"
                                                   else "Ctrl+Alt+S"))
         self.act_settings = a("Settings…", lambda: self.edit_settings(), "Ctrl+,")
-        self.act_meter_settings = a("Meter Settings…", lambda: self.edit_settings("Meters"))
         self.act_open = a("Open Map…", self.open_map, QKeySequence.Open)
         self.act_save = a("Save Map…", self.save_map, QKeySequence.Save)
         self.act_export = a("Picture of the Map…", self.export_picture, "Ctrl+E")
@@ -1229,7 +1228,6 @@ class MainWindow(QMainWindow):
         m.addSeparator()
         # (On a Mac, Settings goes to the application menu by its role.)
         m.addAction(self.act_settings)
-        m.addAction(self.act_meter_settings)
         m.addSeparator()
         m.addAction(self.act_quit)
         # Edit
