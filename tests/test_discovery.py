@@ -370,6 +370,7 @@ class NetifTest(unittest.TestCase):
         self.assertEqual(found[0].name, "\\Device\\NPF_{1234ABCD-0000-0000-0000-000000000000}")
         self.assertEqual(found[0].mac, "a4:83:e7:00:00:99")
         self.assertEqual(found[0].network.prefixlen, 24)
+        self.assertEqual(found[0].shown, "Ethernet")
 
 
 class MacTest(unittest.TestCase):
@@ -459,6 +460,9 @@ class WindowsPowershellTest(unittest.TestCase):
         self.assertEqual(found[0].name, "\\Device\\NPF_{1234ABCD-0000-0000-0000-000000000000}")
         self.assertEqual((found[0].ip, found[0].netmask, found[0].mac),
                          ("169.254.20.30", "255.255.0.0", "a4:83:e7:00:00:99"))
+        # Shown by its adapter name, not its NPF device.
+        self.assertEqual(found[0].shown, "Ethernet 2")
+        self.assertTrue(netif.card_label(found[0]).startswith("Ethernet 2  ·  169.254.20.30"))
 
     def test_single_items_and_garbage(self):
         """A lone card (an object, not a list) still reads; text that is not JSON gives nothing."""

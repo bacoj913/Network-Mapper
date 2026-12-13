@@ -140,6 +140,11 @@ def _heading(text):
     return label
 
 
+def _clear_clips():
+    from .glensoundview import clear_clips
+    clear_clips()
+
+
 class SettingsDialog(QDialog):
     """The Settings window: the pages listed on the left, the selected page on the right.
 
@@ -727,6 +732,10 @@ class SettingsDialog(QDialog):
         self.peak_hold.setToolTip("Monitoring: each meter keeps its highest peak")
         self.peak_hold.setChecked(bool(self.prefs.get("peak_hold", False)))
         form.addRow("Monitoring", self.peak_hold)
+        clips = QPushButton("Clear Clips")
+        clips.setToolTip("Clear every latched clip light")
+        clips.clicked.connect(_clear_clips)
+        form.addRow("", clips)
 
     def _appearance(self, form):
         """The Appearance page: theme, colors, text size, flashing lights and tooltips."""

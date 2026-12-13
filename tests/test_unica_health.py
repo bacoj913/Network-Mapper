@@ -226,6 +226,30 @@ class HealthTest(unittest.TestCase):
         self.assertEqual(cells[("manual", 0)], ("-1", None))
         self.assertEqual(cells[("default_priority", 0)], ("0", None))
         self.assertNotIn(("secondary_manual", 0), cells)
+        self.assertNotIn(("pilot_tone", 0), cells)  # (no health read yet)
+        reading["health"] = {"inputs": [{"pilot_tone": False}]}
+        cells = statusview.powersoft_inputs(reading, 1)[2]
+        self.assertEqual(cells[("pilot_tone", 0)], ("None", None))
+
+    def test_status_device(self):
+        """The Status window's Amplifier grid: every device-wide status field the API sends,
+        and any field it does not list."""
+        from dante_mapper.gui import statusview
+        health = unica.parse_slows({"ext_state": {
+            "moderate_over_temperature": True, "high_over_temperature": False, "fan": 2,
+            "mains": 1, "power_supply": 1, "standby": False, "generic_hw_fault": False,
+            "new_flag": 3}})
+        rows, columns, cells = statusview.powersoft_device(health)
+        self.assertEqual(columns, ["Amp"])
+        self.assertEqual(cells[("temperature", 0)], ("Warm", "warning"))
+        self.assertEqual(cells[("fan", 0)], ("Stuck", "error"))
+        self.assertEqual(cells[("mains", 0)], ("Near Over", "warning"))
+        self.assertEqual(cells[("psu", 0)], ("Limiter", "warning"))
+        self.assertEqual(cells[("hw_fault", 0)], ("OK", None))
+        self.assertEqual(cells[("standby", 0)], ("Off", None))
+        self.assertIn(("unread_0", "New flag"), rows)
+        self.assertEqual(cells[("unread_0", 0)], ("3", "warning"))
+        self.assertEqual(statusview.powersoft_device(None)[1], [])
 
     def test_gpio(self):
         """GPIO: read, shown, written, a pin set both ways found, a sent change kept."""

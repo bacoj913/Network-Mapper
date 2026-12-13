@@ -20,14 +20,31 @@ class StateGraph(TimeGraph):
     (a priority by its number), filled in its color; a break where it was not read; the
     chosen column's name in bold."""
 
-    LEFT, BAND_H, BAND_GAP = 56, 30, 6
+    LEFT, BAND_H, BAND_GAP = 124, 30, 16
+    NAME_W = 56  # px: the column's name, left of its lane's value labels
+    PRIORITY_H = 56  # px: a priority lane (P1 to P4 marked)
 
     def __init__(self, device, grid, key, columns, chosen, span=1800):
         super().__init__(span)
         self.device, self.grid, self.key = device, grid, key
         self.columns, self.chosen = list(columns), chosen
+        self.band_h = self.PRIORITY_H if key == "rank" else self.BAND_H
         self.setMinimumSize(480, self.TOP + self.BOTTOM + 8 +
-                            len(self.columns) * (self.BAND_H + self.BAND_GAP))
+                            len(self.columns) * (self.band_h + self.BAND_GAP))
+
+    def levels(self, points):
+        """The lane's y axis: [(height 0 to 1, label)]. A priority: P1 to P4; otherwise the
+        floor's state (OK) and the states seen at the top ("On", "Alarm")."""
+        if self.key == "rank":
+            return [(k / 3.0, "P%d" % (k + 1)) for k in range(4)]
+        floor, top = [], []
+        for _, text, _ in points:
+            if text is None:
+                continue
+            seen = floor if self.height_of(text) == 0 else top
+            if text not in seen:
+                seen.append(text)
+        return [(0.0, "/".join(floor) or "OK"), (1.0, "/".join(top) or "Problem")]
 
     def height_of(self, text):
         """A state's height in its lane, 0 to 1: OK at the floor, a problem at the top; a
@@ -87,15 +104,28 @@ class StateGraph(TimeGraph):
                 p.drawText(area, Qt.AlignCenter, "No readings yet")
                 return
             for n, (column, points) in enumerate(zip(self.columns, bands)):
-                y = area.top() + 4 + n * (self.BAND_H + self.BAND_GAP)
-                lane = QRectF(area.left(), y, area.width(), self.BAND_H)
+                y = area.top() + 4 + n * (self.band_h + self.BAND_GAP)
+                lane = QRectF(area.left(), y, area.width(), self.band_h)
                 label = QFont(font)
                 label.setBold(n == self.chosen)
                 p.setFont(label)
                 p.setPen(c["muted"])
-                p.drawText(QRectF(0, y, self.LEFT - 6, self.BAND_H),
+                p.drawText(QRectF(0, y, self.NAME_W - 4, self.band_h),
                            Qt.AlignRight | Qt.AlignVCenter, column)
                 p.setFont(font)
+                # The y axis: each level's label, a tick and a faint line across the lane.
+                p.drawLine(QPointF(lane.left(), lane.top()), QPointF(lane.left(), lane.bottom()))
+                width = self.LEFT - self.NAME_W - 8
+                for height, text in self.levels(points):
+                    yl = lane.bottom() - 2 - height * (lane.height() - 4)
+                    p.setPen(c["muted"])
+                    p.drawText(QRectF(self.NAME_W, yl - 7, width, 14),
+                               Qt.AlignRight | Qt.AlignVCenter,
+                               p.fontMetrics().elidedText(text, Qt.ElideRight, int(width)))
+                    p.drawLine(QPointF(lane.left() - 3, yl), QPointF(lane.left(), yl))
+                    if height:
+                        p.setPen(QPen(c["faint"], 1, Qt.DotLine))
+                        p.drawLine(QPointF(lane.left(), yl), QPointF(lane.right(), yl))
                 p.setPen(QPen(c["faint"], 1, Qt.DotLine))  # (the lane's floor: OK, P1)
                 p.drawLine(QPointF(lane.left(), lane.bottom()),
                            QPointF(lane.right(), lane.bottom()))

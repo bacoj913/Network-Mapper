@@ -35,6 +35,12 @@ class Interface:
         self.wifi = wifi  # a Wi-Fi card (see wifi_names)
         self.virtual = False  # a bridge, tunnel or VM card: not a wired network card
         self.description = ""  # Windows: the adapter's description ("Npcap Loopback Adapter")
+        self.title = ""  # Windows: the adapter's name ("Ethernet 2"); `name` is its NPF device
+
+    @property
+    def shown(self):
+        """The card's name as shown: Windows' adapter name, not its NPF device."""
+        return self.title or self.name
 
     @property
     def network(self):
@@ -144,7 +150,9 @@ def parse_windows(getmac_csv, ipconfig_text):
             ip = value
         elif ip and value.startswith("255."):
             info = adapters.get(current, {})
-            found.append(Interface(info.get("device", current), ip, value, info.get("mac")))
+            card = Interface(info.get("device", current), ip, value, info.get("mac"))
+            card.title = current if card.name != current else ""
+            found.append(card)
             ip = None
     return found
 
@@ -196,6 +204,7 @@ def parse_powershell(text):
             _wifi_name(adapter.get("Name"))
         card = Interface(name, ip, mask, mac, wifi)
         card.description = adapter.get("InterfaceDescription") or ""
+        card.title = adapter.get("Name") or ""
         found.append(card)
     return found
 
@@ -310,8 +319,9 @@ TRUNK_PREFIX = "NM-VLAN"  # (trunk.PREFIX: Trunk Mode's Windows VLAN cards, on a
 def card_label(card):
     """A card as the Network card menu lists it: "en16  ·  192.0.2.10", with "(Wi-Fi)" or
     "(virtual)" (#92: a bridge, VPN tunnel or virtual machine's card) after it."""
-    return "%s  ·  %s%s" % (card.name, card.ip, "  (Wi-Fi)" if card.wifi else
-                            "  (virtual)" if getattr(card, "virtual", False) else "")
+    kind = ("  (Wi-Fi)" if card.wifi else
+            "  (virtual)" if getattr(card, "virtual", False) else "")
+    return "%s  ·  %s%s" % (getattr(card, "shown", card.name), card.ip, kind)
 
 
 def _interfaces():

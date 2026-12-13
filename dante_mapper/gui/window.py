@@ -4976,10 +4976,13 @@ class MainWindow(QMainWindow):
         return "<span style='color:%s'>■</span>&nbsp;%s&nbsp;&nbsp;" % (color, esc(text))
 
     def _card_text(self, card):
-        """One of this computer's cards as shown: "en1 (192.168.10.5)"."""
-        ip = next((i.ip for i in getattr(self, "interfaces", None) or [] if i.name == card),
-                  None)
-        return "%s (%s)" % (card, ip) if ip else card
+        """One of this computer's cards as shown: "en1 (192.168.10.5)"; on Windows its
+        adapter name ("Ethernet 2"), not its NPF device."""
+        found = next((i for i in getattr(self, "interfaces", None) or [] if i.name == card),
+                     None)
+        if found is None:
+            return card
+        return "%s (%s)" % (getattr(found, "shown", card), found.ip)
 
     def _issues_html(self, d):
         """A device's issues, at the bottom of the Details panel: worst first, each in its

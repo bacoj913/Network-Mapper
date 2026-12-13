@@ -41,9 +41,44 @@ def powersoft_alarms(health, count=None):
     return rows, ["Out %d" % (n + 1) for n in range(len(outputs))], cells
 
 
+DEVICE_ROWS = (("temperature", "Temperature"), ("fan", "Fan"), ("mains", "Mains"),
+               ("psu", "Power Supply"), ("hw_fault", "Hardware Fault"), ("standby", "Standby"))
+
+
+def powersoft_device(health):
+    """(rows, columns, cells) for a StatusGrid: the amplifier's own status (ext_state):
+    temperature, fan, mains, power supply, hardware fault and standby, then any status field
+    the API sends that is not listed (unica.parse_slows "unread"), each in one column."""
+    if not health:
+        return list(DEVICE_ROWS), [], {}
+    cells = {}
+    cells[("temperature", 0)] = ("High", "error") if health.get("high") else \
+        ("Warm", "warning") if health.get("moderate") else ("OK", None)
+    fan = health.get("fan") or 0
+    cells[("fan", 0)] = (unica.FANS_SHORT.get(fan, "Fault"), "error") if fan else ("OK", None)
+    mains = health.get("mains") or 0
+    state = unica.mains_state(mains)
+    cells[("mains", 0)] = (unica.MAINS_SHORT.get(mains, "Fault"), state[0]) if state else \
+        ("OK", None)
+    psu = health.get("psu") or 0
+    cells[("psu", 0)] = ("Limiter", "warning") if psu == 1 else \
+        ("Fault %d" % psu, "error") if psu else ("OK", None)
+    cells[("hw_fault", 0)] = ("Fault", "error") if health.get("hw_fault") else ("OK", None)
+    standby = health.get("standby")
+    if standby is not None:
+        cells[("standby", 0)] = ("On" if standby else "Off", None)
+    rows = list(DEVICE_ROWS)
+    for n, (field, value) in enumerate(health.get("unread") or []):
+        key = "unread_%d" % n
+        rows.append((key, field.replace("_", " ").capitalize()))
+        cells[(key, 0)] = ("%s" % value, "warning")
+    return rows, ["Amp"], cells
+
+
 INPUT_ROWS = (("rank", "Priority In Use"), ("source", "Source In Use"), ("slot", "Slot In Use"),
               ("backup", "Backup Strategy"), ("default_priority", "Default Priority"),
-              ("manual", "Manual"), ("secondary_manual", "Secondary Manual"))
+              ("manual", "Manual"), ("secondary_manual", "Secondary Manual"),
+              ("pilot_tone", "Pilot Tone"))
 
 
 def powersoft_inputs(reading, count):
@@ -66,6 +101,10 @@ def powersoft_inputs(reading, count):
         for key in ("default_priority", "manual", "secondary_manual"):
             value = i.get(key)
             cells[(key, k)] = None if value is None else ("%s" % value, None)
+        tones = ((reading or {}).get("health") or {}).get("inputs") or []
+        n = i["index"] - 1
+        cells[("pilot_tone", k)] = (("Detected" if tones[n]["pilot_tone"] else "None", None)
+                                    if n < len(tones) else None)
     return (list(INPUT_ROWS), ["In %d" % i["index"] for i in inputs],
             {key: cell for key, cell in cells.items() if cell is not None})
 

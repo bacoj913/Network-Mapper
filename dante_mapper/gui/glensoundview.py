@@ -48,7 +48,7 @@ COLOR_LCD = {"panel": QColor("#161b1f"), "ok": (QColor("#3ad45a"), QColor(58, 21
 LCD_BLEND = 6  # px: where one color of the Color LCD's bar fades into the next
 LCD_GRID = 3  # screen pixels: the pitch of the Color LCD's pixel grid
 # px a segment + its gap (plasma: the red cells above HOT; under it the bar is whole)
-PITCH = {"lcd": 3, "lcd_color": 1, "plasma_segmented": 2, "plasma": 4}
+PITCH = {"lcd": 3, "lcd_color": 1, "plasma_segmented": 3, "plasma": 4}
 _STRIPS = {}  # (style, size, scale, ...) -> {"lit", "dark", "red"}: a meter's travel drawn
 # whole, lit and unlit, once per size (a paint copies the part it needs)
 
@@ -291,11 +291,14 @@ def _strip(style, kind, width, height, hot, scale):
             _color_lcd_strip(p, image, kind, width, height, hot, scale)
         elif style == "plasma_segmented":
             image.fill(PLASMA["panel"])
-            for y in range(height, 0, -2):  # (1 px lines)
-                red = kind == "red" or y - 1 < hot
+            for y in range(height, 0, -3):  # (2 px cells, a 1 px gap the cell's glow fills)
+                red = kind == "red" or y - 2 < hot
                 color = QColor("#3a1608") if kind == "dark" else \
                     QColor("#ff2b14") if red else QColor("#ff8a2a")
-                p.fillRect(QRectF(0, y - 1, width, 1), color)
+                gap = QColor(color)
+                gap.setAlphaF(0.55 if kind == "dark" else 0.4)
+                p.fillRect(QRectF(0, y - 2, width, 2), color)
+                p.fillRect(QRectF(0, y - 3, width, 1), gap)
         else:
             _plasma_strip(p, image, kind, width, height, hot, scale)
     return image
@@ -728,7 +731,7 @@ class Meter(QWidget):
             depth = max(1, depth) if db < 0 else 0
             lit, dark = _gr_colors(style, c, "warning" if n == 0 else "error")
             pitch = {"segmented": 4 if rect.height() > 80 else 3, "lcd": 3,
-                     "plasma_segmented": 2}.get(style)
+                     "plasma_segmented": 3}.get(style)
             if pitch:  # (segments from the top, lit down to the reduction, as the meter's)
                 size = pitch - 1
                 y = rect.top()

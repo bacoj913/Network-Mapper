@@ -14,7 +14,7 @@ import time
 
 from PySide6.QtCore import QEvent, QPointF, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QFont, QPainter, QPainterPath, QPen
-from PySide6.QtWidgets import (QHBoxLayout, QInputDialog, QLabel, QMenu, QPushButton,
+from PySide6.QtWidgets import (QApplication, QHBoxLayout, QInputDialog, QLabel, QMenu, QPushButton,
                                QToolTip, QVBoxLayout, QWidget)
 
 from .. import statehistory, unica
@@ -289,8 +289,13 @@ class TimeGraph(QWidget):
     (each value held until the next) between `top` and `bottom` dB. Subclasses give lines()
     -> [(points, color key, fill to "top", "bottom" or None)] and the scale."""
 
-    LEFT, BOTTOM, TOP = 40, 20, 8
+    LEFT, BOTTOM, TOP = 52, 20, 8
     top, bottom, step = 0.0, -12.0, 3.0  # (dB; the dB lines every `step`)
+    LABEL_GAP = 14  # px: the least room between two of the y axis's labels
+
+    def unit(self):
+        """The y axis's title: its unit."""
+        return "dB"
 
     def __init__(self, span=300):
         super().__init__()
@@ -364,15 +369,28 @@ class TimeGraph(QWidget):
             def y_of(db):
                 return area.top() + area.height() * min(1.0, max(0.0, (top - db) /
                                                                  (top - bottom)))
-            db = top
-            while db >= bottom - 1e-6:  # (dB lines)
+            # The y axis: a line every step, a label on each (every second or more when they
+            # would touch), its unit along the left edge.
+            lines_n = int(round((top - bottom) / self.step))
+            room = area.height() / max(1, lines_n)
+            every = max(1, int(math.ceil(self.LABEL_GAP / max(1.0, room))))
+            for n in range(lines_n + 1):
+                db = top - n * self.step
                 y = y_of(db)
                 p.setPen(QPen(c["faint"], 1, Qt.DotLine))
                 p.drawLine(QPointF(area.left(), y), QPointF(area.right(), y))
-                p.setPen(c["muted"])
-                p.drawText(QRectF(0, y - 7, self.LEFT - 4, 14), Qt.AlignRight | Qt.AlignVCenter,
-                           "%g" % db if abs(db) > 1e-6 else "0")
-                db -= self.step
+                if n % every == 0:
+                    p.setPen(c["muted"])
+                    p.drawText(QRectF(14, y - 7, self.LEFT - 18, 14),
+                               Qt.AlignRight | Qt.AlignVCenter,
+                               "%g" % db if abs(db) > 1e-6 else "0")
+            p.save()
+            p.setPen(c["muted"])
+            p.translate(1, area.center().y())
+            p.rotate(-90)
+            p.drawText(QRectF(-area.height() / 2, 0, area.height(), 12), Qt.AlignCenter,
+                       self.unit())
+            p.restore()
             for k in range(5):  # (time marks: now at the right)
                 ago = self.span * (4 - k) / 4
                 x = area.left() + area.width() * k / 4
@@ -456,8 +474,11 @@ class MeterGraph(TimeGraph):
     def __init__(self, ip, kind, index, span=300):
         super().__init__(span)
         self.ip, self.kind, self.index = ip, kind, index
-        self.top, self.bottom, self.step = (0.0, -60.0, 12.0) if kind == "in" else \
-            (40.0, -20.0, 10.0)
+        self.top, self.bottom, self.step = (0.0, -60.0, 6.0) if kind == "in" else \
+            (40.0, -20.0, 5.0)
+
+    def unit(self):
+        return "dBFS" if self.kind == "in" else "dBu"
 
     def points(self, now=None):
         now = time.time() if now is None else now
@@ -499,7 +520,10 @@ class HistoryWindow(QWidget):
         # (a window of its own, not a child of the page: the page is made again on each
         # rescan or amplifier change, which closed its windows; any number stay open)
         super().__init__(None, Qt.Window)
-        del parent
+        # (the window it was opened from, Status or another: back in front when it closes,
+        # not the main window)
+        came_from = parent.window() if parent is not None else QApplication.activeWindow()
+        self.came_from = came_from
         self.setWindowTitle(title)
         self.setAttribute(Qt.WA_DeleteOnClose)
         self.setAttribute(Qt.WA_QuitOnClose, False)  # (the app still quits with its window)
@@ -534,6 +558,16 @@ class HistoryWindow(QWidget):
         self.timer.start(250)
         self._tick()
         self.resize(640, 320)
+
+    def closeEvent(self, event):
+        super().closeEvent(event)
+        back = self.came_from
+        try:
+            if back is not None and back.isVisible():
+                back.raise_()
+                back.activateWindow()
+        except RuntimeError:  # (that window was closed and deleted)
+            pass
 
     def _span(self, index):
         self.graph.span = self.SPANS[index][1]
@@ -1013,6 +1047,12 @@ class PowersoftPage(LAcousticsPage):
         self.alarms.opened.connect(lambda key, k: self._state_history("alarms", key, k))
         self.alarms_note = QLabel("Not read")
         self.alarms_note.setObjectName("emptyDetail")
+        self.device_state = statusview.StatusGrid()
+        self.device_state.setToolTip("Read about every 30 s; click a value for its history")
+        self.device_state.opened.connect(
+            lambda key, k: self._state_history("device", key, k))
+        self.device_state_note = QLabel("Not read")
+        self.device_state_note.setObjectName("emptyDetail")
         self.input_state = statusview.StatusGrid()
         self.input_state.setToolTip("A backup priority in amber; click a value for its "
                                     "history")
@@ -1037,7 +1077,8 @@ class PowersoftPage(LAcousticsPage):
         # (side by side while the window is wide enough; Events under them, the rest of the
         # height: drag the window wider or narrower to rearrange)
         self.status_flow = statusview.SectionFlow(
-            [statusview.section("Alarms", self.alarms, self.alarms_note),
+            [statusview.section("Amplifier", self.device_state, self.device_state_note),
+             statusview.section("Alarms", self.alarms, self.alarms_note),
              statusview.section("Inputs", self.input_state, self.input_state_note),
              statusview.section("Gain Reduction", self.reduction, self.reduction_note)],
             fill=events)
@@ -1081,10 +1122,11 @@ class PowersoftPage(LAcousticsPage):
         """A window with one Status row over time, a band for each channel
         (statehistoryview)."""
         from .statehistoryview import StateHistory
-        widget = self.alarms if grid == "alarms" else self.input_state
+        grids = {"alarms": self.alarms, "device": self.device_state}
+        widget = grids.get(grid, self.input_state)
         rows = dict(widget.rows)
         name = self.amp_name or self.reading.get("ip") or ""
-        note = ("Read about every 30 s, kept while the app runs" if grid == "alarms" else
+        note = ("Read about every 30 s, kept while the app runs" if grid != "inputs" else
                 "Read every 2 s while this amplifier's Config page is open, kept while the app "
                 "runs")
         StateHistory(self.reading.get("ip"), grid, key, widget.columns, index,
@@ -1163,6 +1205,11 @@ class PowersoftPage(LAcousticsPage):
         self.alarms.set_cells(*alarms)
         self.alarms.setVisible(bool(self.alarms.columns))
         self.alarms_note.setVisible(not self.alarms.columns)
+        device = statusview.powersoft_device(reading.get("health"))
+        statehistory.record(reading.get("ip"), "device", *device)
+        self.device_state.set_cells(*device)
+        self.device_state.setVisible(bool(self.device_state.columns))
+        self.device_state_note.setVisible(not self.device_state.columns)
         inputs = statusview.powersoft_inputs(reading, count)
         statehistory.record(reading.get("ip"), "inputs", *inputs)
         self.input_state.set_cells(*inputs)

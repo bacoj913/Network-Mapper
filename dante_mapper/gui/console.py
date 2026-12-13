@@ -535,9 +535,10 @@ TEXTURE_LIT = .035  # dark: how much the lit scan lines and the phosphor mask li
 
 def _texture(width, height, dark, ratio=1.0):
     """The tube's phosphor mask (fine RGB stripes) and scan lines (every 3 screen pixels, 2
-    lit, 1 dark), for Console and CRT. Dark: light, drawn in Screen mode (crt), so they show
-    on the dark background and hardly at all on light text; light: dark lines over the
-    light background, which mark dark text as little."""
+    lit, 1 dark; on a standard screen, scan lines only, every 2), for Console and CRT. Dark:
+    light, drawn in Screen mode (crt), so they show on the dark background and hardly at
+    all on light text; light: dark lines over the light background, which mark dark text as
+    little."""
     key = (width, height, dark, ratio)
     if key in _TEXTURE:
         return _TEXTURE[key]
@@ -548,16 +549,21 @@ def _texture(width, height, dark, ratio=1.0):
     image.setDevicePixelRatio(ratio)
     image.fill(Qt.transparent)
     p = QPainter(image)
-    stripes = ("#ff2020", "#20ff40", "#3040ff")
-    for x in range(0, int(width * ratio)):
-        p.fillRect(QRectF(x / ratio, 0, 1 / ratio, height),
-                   _alpha(stripes[x % 3], TEXTURE_LIT if dark else .02))
+    fine = ratio >= 2  # (a standard screen, 1x to 1.75x: no phosphor mask, which crosshatches
+    # there, and fainter scan lines every 2 screen pixels, which a fractional scale does not
+    # turn into uneven, thick bands)
+    if fine:
+        stripes = ("#ff2020", "#20ff40", "#3040ff")
+        for x in range(0, int(width * ratio)):
+            p.fillRect(QRectF(x / ratio, 0, 1 / ratio, height),
+                       _alpha(stripes[x % 3], TEXTURE_LIT if dark else .02))
+    pitch = 3 if fine else 2
     if dark:  # (the lit lines)
-        line = _alpha("#ffffff", TEXTURE_LIT)
-        rows = (y for y in range(int(height * ratio)) if y % 3 != 2)
+        line = _alpha("#ffffff", TEXTURE_LIT if fine else TEXTURE_LIT * 1.6)
+        rows = (y for y in range(int(height * ratio)) if y % pitch != pitch - 1)
     else:  # (the dark gaps between them)
-        line = _alpha("#000000", .10)
-        rows = range(2, int(height * ratio), 3)
+        line = _alpha("#000000", .10 if fine else .09)
+        rows = range(pitch - 1, int(height * ratio), pitch)
     for y in rows:
         p.fillRect(QRectF(0, y / ratio, width, 1 / ratio), line)
     p.end()
@@ -583,7 +589,7 @@ def _tube_face(p, width, height, dark, ratio):
     p.translate(width * .26, height * .16)
     p.scale(width * .22, height * .12)
     spot = QRadialGradient(QPointF(0, 0), 1)
-    spot.setColorAt(0, _alpha("#ffffff", .07 if dark else .10))
+    spot.setColorAt(0, _alpha("#ffffff", (.07 if ratio >= 2 else .11) if dark else .10))
     spot.setColorAt(1, _alpha("#ffffff", 0))
     p.fillRect(QRectF(-1, -1, 2, 2), spot)
     p.restore()

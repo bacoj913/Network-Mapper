@@ -48,7 +48,10 @@ def series(history):
 class TempGraph(TimeGraph):
     """A device's temperatures (series), in °C or °F, the scale fitted to them."""
 
-    LEFT = 44
+    LEFT = 56
+
+    def unit(self):
+        return unit()
 
     def __init__(self, source, span=SPANS[1][1]):
         super().__init__(span)
@@ -77,7 +80,7 @@ class TempGraph(TimeGraph):
                  for _, points, key in self.series()]
         seen = [v for points, _, _ in lines for t, v in points if t >= now - self.span]
         low, high = (min(seen), max(seen)) if seen else (shown(20.0), shown(60.0))
-        step = 10.0 if high - low < 60 else 20.0
+        step = 5.0 if high - low < 30 else 10.0 if high - low < 60 else 20.0
         self.bottom = math.floor((low - 5) / step) * step
         self.top = math.ceil((high + 5) / step) * step
         self.step = step

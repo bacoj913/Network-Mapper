@@ -28,7 +28,7 @@ import time
 from PySide6.QtCore import (QEvent, QObject, QPointF, QRect, QRectF, QSize, QSizeF, Qt,
                             QTimer, Signal)
 from PySide6.QtGui import (QBrush, QColor, QFont, QFontMetrics, QLinearGradient, QPainter,
-                           QPainterPath, QPen, QPixmap, QPolygonF, QStandardItem,
+                           QPainterPath, QPen, QPixmap, QPolygonF, QRegion, QStandardItem,
                            QStandardItemModel)
 from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QFrame, QGraphicsItem,
                                QGraphicsProxyWidget, QGraphicsScene, QGraphicsView,
@@ -38,7 +38,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QFrame, QGraphicsIt
 
 from .. import colorcode, comms, lacoustics, layout as L, unica, units, wireless, yamaharcp
 from . import channelnames, console, glensoundview, powersoftview, switches, tablefit, theme
-from .glensoundview import LIGHT_H, Meter, clear_clips
+from .glensoundview import LIGHT_H, Meter
 from .widgets import (Blinker, EmptyState, NewDevices, PageBar, Segmented, accept_pinch,
                       empty_model, pinch)
 from .wirelessview import RF_FLOOR, RF_TOP, RfMeter
@@ -96,6 +96,16 @@ def _ink(color):
     """White or near-black text, whichever reads better on `color`."""
     white, black = QColor("#ffffff"), QColor("#111111")
     return white if theme.contrast(white, color) >= theme.contrast(black, color) else black
+
+
+# The resistor color code: the priority badge's color for P0 to P9.
+RESISTOR = ("#000000", "#7a4a1e", "#d42020", "#f07800", "#f2d200", "#1f9a3a", "#1f5fd0",
+            "#8a3fc0", "#8a8a8a", "#ffffff")
+
+
+def badge_color(text):
+    """The resistor color for a priority badge ("P2": red), or None (no digit at its end)."""
+    return QColor(RESISTOR[int(text[-1])]) if text and text[-1].isdigit() else None
 
 
 def _split_side(start, end, at):
@@ -619,6 +629,11 @@ class Tile(QWidget):
             return NewDevices.tint(c["info"])
         return None
 
+    def head_flash(self, c):
+        """The tint over the title bar and the edge while it flashes, or None (AmpTile: an
+        input on a backup priority)."""
+        return None
+
     def paintEvent(self, event):
         self._paint_flat(event)
         if not console.on() or \
@@ -687,7 +702,16 @@ class Tile(QWidget):
                     p.fillRect(QRectF(head_rect.x(), head_rect.y() + i * band, 14, band), color)
                 p.restore()
                 x += 12
+            alarm = self.head_flash(c)
+            if alarm is not None:  # (the title bar tinted, the edge in the alarm's color)
+                p.fillPath(head, alarm)
+                p.fillRect(QRectF(head_rect.x(), head_rect.bottom() - 8, head_rect.width(), 8),
+                           alarm)
             p.setPen(QPen(c["node_border"], 1))  # (plain: a problem is in the bottom line's color)
+            if alarm is not None:
+                edge = QColor(alarm)
+                edge.setAlpha(255 if Blinker.shared().on else 110)
+                p.setPen(QPen(edge, 2))
             p.setBrush(Qt.NoBrush)
             p.drawPath(path)
             p.setPen(QPen(c["node_border"], 1))
@@ -698,12 +722,18 @@ class Tile(QWidget):
             font.setBold(True)
             width = head_rect.right() - x - 6
             badge = self.badge()
-            if badge:  # (top right: a rounded label, red for a backup)
+            if badge:  # (top right: a rounded label, in the priority's resistor color)
                 font.setPixelSize(11)
                 p.setFont(font)
                 w = p.fontMetrics().horizontalAdvance(badge[0]) + 10
                 box = QRectF(head_rect.right() - w - 5, head_rect.y() + 3, w, 15)
-                if badge[1]:
+                code = badge_color(badge[0])
+                if code is not None:  # (a priority: its resistor color, an edge in the bar's ink)
+                    p.setPen(QPen(ink, 1))
+                    p.setBrush(code)
+                    p.drawRoundedRect(box, 4, 4)
+                    p.setPen(_ink(code))
+                elif badge[1]:
                     p.setPen(Qt.NoPen)
                     p.setBrush(c[badge[1]])
                     p.drawRoundedRect(box, 4, 4)
@@ -792,15 +822,18 @@ class AmpTile(Tile):
         """Whether an input went down to a backup priority (the badge red)."""
         return bool(self.priority and self.priority[1])
 
-    def flash(self, c):
-        """The tile flashes red while an input is on a backup priority."""
-        if self.backup():
-            return NewDevices.tint(c["error"])
-        return super().flash(c)
+    def head_flash(self, c):
+        """The title bar and edge flash red while an input is on a backup priority (not the
+        body: a repaint there redraws every meter)."""
+        return NewDevices.tint(c["error"]) if self.backup() else None
 
     def _blink(self, *_):
-        if self.backup():
-            self.update()
+        if self.backup():  # (the title bar and the edge only, not the meters under them)
+            w, h, top = self.width(), self.height(), self.head_height() + 1
+            area = QRegion(0, 0, w, top)
+            for strip in ((0, top, 3, h - top), (w - 3, top, 3, h - top), (0, h - 3, w, 3)):
+                area = area.united(QRegion(*strip))
+            self.update(area)
 
     def event(self, event):
         if event.type() == QEvent.ToolTip and self.badge() and \
@@ -2133,11 +2166,6 @@ class MonitoringPage(QWidget):
         self.hide_names.setStyleSheet(TOGGLE_STYLE)
         self.hide_names.setFocusPolicy(Qt.NoFocus)  # (no focus ring: toggles, as the tabs)
         left.addWidget(self.hide_names)
-        clips = QPushButton("Clear Clips")
-        clips.setToolTip("Clear every clip light")
-        clips.setFocusPolicy(Qt.NoFocus)
-        clips.clicked.connect(clear_clips)
-        left.addWidget(clips)
         top.addWidget(self.show_side)
         self.tabs_pad = QSpacerItem(0, 0, QSizePolicy.Fixed, QSizePolicy.Minimum)
         top.addItem(self.tabs_pad)

@@ -363,7 +363,7 @@ class AmpOutputsTest(unittest.TestCase):
         self.assertFalse(any(m.latched for m in meters))
 
     def test_priority_badge(self):
-        """The priority in use always shown; a backup in red, the tile flashing."""
+        """The priority in use always shown; a backup flashes the title bar red."""
         d = {"id": "a4", "name": "AMP-4", "kind": "amplifier", "ips": ["192.0.2.12"],
              "unica": {"model": "X4L", "health": {}}}
         tile = monitoring.AmpTile(d, None, "split")
@@ -371,10 +371,17 @@ class AmpOutputsTest(unittest.TestCase):
         tile.priority = ("P1", None, "In 1: P1")
         self.assertEqual(tile.badge(), ("P1", None))
         self.assertFalse(tile.backup())
-        self.assertIsNone(tile.flash(monitoring._colors()))
+        self.assertIsNone(tile.head_flash(monitoring._colors()))
         tile.priority = ("P2", "error", "In 1: P2")
         self.assertTrue(tile.backup())
-        self.assertIsNotNone(tile.flash(monitoring._colors()))
+        # The title bar and edge flash, not the body (a body repaint redraws every meter).
+        self.assertIsNotNone(tile.head_flash(monitoring._colors()))
+        self.assertIsNone(tile.flash(monitoring._colors()))
+        # Its background in the resistor color code: P1 brown, P2 red, P4 yellow.
+        self.assertEqual(monitoring.badge_color("P1").name(), "#7a4a1e")
+        self.assertEqual(monitoring.badge_color("P2").name(), "#d42020")
+        self.assertEqual(monitoring.badge_color("P4").name(), "#f2d200")
+        self.assertIsNone(monitoring.badge_color("PROT"))
 
     def test_alarms(self):
         d = {"id": "a1", "name": "AMP-1", "kind": "amplifier", "ips": ["192.0.2.10"],

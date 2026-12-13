@@ -180,6 +180,8 @@ def _context():  # system's certificates, unused here, 20 ms each time)
 
 
 FANS = {1: "fan control short-circuited", 2: "fan stuck", 3: "fan broken"}
+FANS_SHORT = {1: "Short", 2: "Stuck", 3: "Broken"}  # (Status: a cell's text)
+MAINS_SHORT = {1: "Near Over", 2: "Under", 3: "Over", 4: "Fuse", 5: "Fault", 6: "None"}
 
 
 def retry_state(info):
@@ -346,6 +348,7 @@ def parse_slows(slows):
             "psu_limiter": int(ext.get("power_supply") or 0) == 1,
             "unread": _unread(ext),
             "hw_fault": bool(ext.get("generic_hw_fault")),
+            "standby": bool(ext.get("standby")) if "standby" in ext else None,
             "outputs": [{"protection": bool(o.get("protection")),
                          "thermal": bool(o.get("protection_thermal_limiting")),
                          "unrecoverable": bool(o.get("protection_unrecoverable")),
