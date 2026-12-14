@@ -181,15 +181,11 @@ def _default():
 
 
 def _key(dark):
-    if switcher():
-        return SWITCHER_KEY
     return CLASSIC_KEY if classic() else SLATE_KEY if slate() else PLASMA_KEY if plasma() \
         else KEY[dark]
 
 
 def _hover(dark):
-    if switcher():
-        return SWITCHER_HOVER
     return CLASSIC_HOVER if classic() else SLATE_HOVER if slate() else PLASMA_HOVER \
         if plasma() else HOVER[dark]
 
