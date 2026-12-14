@@ -578,6 +578,22 @@ class ClockLeadersTest(unittest.TestCase):
         issues = [i for i in topology.build(raw)["issues"] if "clock leaders in" in i["text"]]
         self.assertEqual(issues, [])
 
+    def test_leader_by_its_address(self):
+        """A leader whose clock identity's MAC is another device's (a sibling port on another
+        VLAN) is the device at its address, on that device's VLAN."""
+        raw = demo.raw()
+        first = raw["clock"]["leaders"][0]
+        model = topology.build(raw)
+        talkback = next(d for d in model["devices"] if "192.168.10.60" in d["ips"])
+        sibling = next(d for d in model["devices"] if d["macs"] and d["ips"] and
+                       d["id"] != talkback["id"] and d["kind"] == "dante" and
+                       first["mac"] not in d["macs"])
+        raw["clock"]["leaders"] = [first, dict(
+            first, mac=sibling["macs"][0], ip="192.168.10.60",
+            grandmaster="00:1d:c1:60:00:60", grandmaster_identity=None, boundary=False)]
+        issues = [i for i in topology.build(raw)["issues"] if "clock leaders in" in i["text"]]
+        self.assertEqual(issues, [])
+
     def test_relay_is_a_follower(self):
         """A device that passes on another clock's time is not marked leader."""
         raw = demo.raw()

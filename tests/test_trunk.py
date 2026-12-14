@@ -96,6 +96,12 @@ class Checks(unittest.TestCase):
         self.assertIn("MTU is 1280 to 9000", text)
         self.assertIn("only one DHCP address per VLAN", text)
 
+    def test_two_linklocal_vlans(self):
+        rows = [row(vlan=101, configure="manual", ip="169.254.10.1", mask="255.255.0.0"),
+                row(vlan=102, configure="manual", ip="169.254.10.2", mask="255.255.0.0")]
+        warnings = " | ".join(t for s, _i, t in self.problems(rows) if s == "warning")
+        self.assertIn("Link-local (169.254) addresses on VLANs 101, 102", warnings)
+
     def test_warnings(self):
         rows = [row(vlan=101, configure="dhcp"), row(vlan=102, configure="dhcp"),
                 row(vlan=20, configure="manual", ip="203.0.113.9", mask="255.255.255.0",
@@ -104,7 +110,7 @@ class Checks(unittest.TestCase):
         found = self.problems(rows, known={"203.0.113.9": ("AMP-1", "02:00:00:00:00:07")},
                               cards=[card])
         warnings = " | ".join(t for s, _i, t in found if s == "warning")
-        self.assertIn("Self-assigned (169.254) addresses can be on VLANs 101, 102", warnings)
+        self.assertNotIn("169.254", warnings)  # (DHCP rows: only once they self-assign)
         self.assertIn("router 198.51.100.1 is outside", warnings)
         self.assertIn("in use by AMP-1 (02:00:00:00:00:07)", warnings)
         self.assertIn("also on en0", warnings)

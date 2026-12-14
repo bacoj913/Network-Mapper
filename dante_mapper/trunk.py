@@ -220,9 +220,7 @@ def check(rows, interfaces, known=None, cards=None, platform=None, subnets=None)
             key = (r.get("interface"), vlan)
             if key in dhcp_on:
                 add("error", i, "%s: only one DHCP address per VLAN" % label)
-            dhcp_on[key] = i
-            if r["configure"] == "dhcp":
-                linklocal_vlans.add(vlan)
+            dhcp_on[key] = i  # (a DHCP row that self-assigns shows it in its Status)
         if r["configure"] == "dhcp_manual" and platform == "win32":
             add("warning", i, "%s: Windows has no DHCP with a manual address: it is added "
                               "Manually" % label)
@@ -283,7 +281,7 @@ def check(rows, interfaces, known=None, cards=None, platform=None, subnets=None)
     linklocal_vlans.discard(None)
     if len(linklocal_vlans) > 1:
         vlans = ", ".join(str(v) for v in sorted(linklocal_vlans))
-        add("warning", None, "Self-assigned (169.254) addresses can be on VLANs %s. A computer "
+        add("warning", None, "Link-local (169.254) addresses on VLANs %s. A computer "
                              "reaches 169.254 devices on one interface only: give the others "
                              "a manual address" % vlans)
     return out

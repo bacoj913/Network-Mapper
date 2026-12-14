@@ -2024,7 +2024,9 @@ def build(raw):
     clock = raw.get("clock", {}) or {}
     leaders = clock.get("leaders", [])
     for leader in leaders:
-        device = by_mac.get(leader.get("mac")) or by_ip.get(leader.get("ip"))
+        # (by the address the packet came from first: a PTPv2 clock identity's MAC can be a
+        # sibling port's, on another VLAN, as on an intercom station's AES67 port)
+        device = by_ip.get(leader.get("ip")) or by_mac.get(leader.get("mac"))
         mac = normalize_mac(leader.get("mac") or "")
         if device is None and mac and not same_switch_mac(mac, read_macs):
             # A clock leader heard and known from nothing else (on a cable through no switch
