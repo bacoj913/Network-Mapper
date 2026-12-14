@@ -195,6 +195,7 @@ class OpenFileTest(unittest.TestCase):
             win._show_connection()
             self.assertEqual(win.windowTitle(), "Network Mapper — Offline: venue.nmdesign")
             self.assertTrue(win.monitoring_page.offline)  # (no amplifier read live)
+            self.assertTrue(win.monitoring_page.note.isHidden())  # (no offline note)
             self.assertTrue(win.engine.paused)  # (nothing sent to the network offline)
             win.open_path(os.path.join(tmp, "old.json"))
             self.assertEqual(win.saved_path, os.path.join(tmp, "old.json"))

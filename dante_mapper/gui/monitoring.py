@@ -53,7 +53,6 @@ NOTES = {  # the hint under each tab (hidden a few seconds after the page is sho
     "Dante": "Double-click a device to open its page in Config",
     "Switches": "Click a port to show it in Details. Double-click a title bar to open Config",
     "RTA": "The spectrum of the channels Dante Virtual Soundcard receives on this computer"}
-OFFLINE_NOTE = "Working offline: no live readings"
 TAPE_STYLES = (("split", "Split (Diagonal)"), ("edge", "Edge"))
 HEAD = 34  # an amplifier tile's title bar
 HEAD_ONE = 20  # (with Condense: one row, the name then its address and tape)
@@ -2495,14 +2494,15 @@ class MonitoringPage(QWidget):
             self.stack.setCurrentIndex(2 if self.receivers.tiles else 3)
         else:
             self.stack.setCurrentIndex(4 + TABS.index(name) - 2)
-        self.note.setText(OFFLINE_NOTE if self.offline else
-                          NOTES.get(name, NOTES["Amplifiers"]))
+        self.note.setText(NOTES.get(name, NOTES["Amplifiers"]))
+        if self.offline:  # (offline: no note; the window's title says it)
+            self.note.hide()
         self._place_buttons()
         self._start()
 
     def set_offline(self, on):
-        """Work Offline: no device is read live (the tiles show the map's last readings, the
-        note says why); back online, the shown tab is read live again."""
+        """Work Offline: no device is read live (the tiles show the map's last readings);
+        back online, the shown tab is read live again."""
         on = bool(on)
         if on == self.offline:
             return
@@ -2511,13 +2511,9 @@ class MonitoringPage(QWidget):
         for tile in self.amps.tiles.values():
             tile.read_error = None
             tile.set_reading(None)
-        self.note.setText(OFFLINE_NOTE if on else NOTES.get(TABS[self._current],
-                                                            NOTES["Amplifiers"]))
-        if on:
-            self.note_timer.stop()
-            self.note.show()
-        else:
-            self.note.hide()
+        self.note.setText(NOTES.get(TABS[self._current], NOTES["Amplifiers"]))
+        self.note_timer.stop()
+        self.note.hide()
         self._place_buttons()
         self._start()
 
