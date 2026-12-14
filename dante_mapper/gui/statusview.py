@@ -5,7 +5,7 @@ amplifiers use them first (powersoftview: the Status window, with gain reduction
 import time
 
 from PySide6.QtCore import QRectF, QSize, Qt, Signal
-from PySide6.QtGui import QFont, QPainter
+from PySide6.QtGui import QFont, QFontMetrics, QPainter
 from PySide6.QtWidgets import (QAbstractItemView, QFrame, QHBoxLayout, QLabel, QScrollArea,
                                QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 
@@ -49,14 +49,14 @@ def with_loads(alarms, reading, count=None):
     info = reading or {}
     loads = ((info.get("health") or {}).get("loads") or [])[:len(columns)]
     checks = ((info.get("speakers") or {}).get("checks") or [])[:len(columns)]
-    if not any(x.get("ohms") is not None for x in loads) and \
-            not any((c.get("nominal") or {}).get("on") for c in checks):
+    if not loads and not any((c.get("nominal") or {}).get("on") for c in checks):
         return alarms
     cells = dict(cells)
-    for n, load in enumerate(loads):
-        if load.get("ohms") is not None:
-            cells[("load", n)] = ("%g Ω" % round(load["ohms"], 1),
-                                  None if load.get("in_range", True) else "warning")
+    for n, load in enumerate(loads):  # (the rows stay when no output's impedance is valid:
+        # "—", the amp sends no reading, as with nothing connected)
+        cells[("load", n)] = ("—", None) if load.get("ohms") is None else (
+            "%g Ω" % round(load["ohms"], 1),
+            None if load.get("in_range", True) else "warning")
     for n, check in enumerate(checks):
         c = check.get("nominal") or {}
         if c.get("on") and c.get("low") is not None and c.get("high") is not None:
@@ -258,6 +258,17 @@ class StatusGrid(QWidget):
                 self.rows, self.columns = list(rows), list(columns)
                 self.updateGeometry()
             self.cells = dict(cells)
+            # (the columns as wide as the widest text, "164 °F · Module 2 A"; never narrower
+            # again, so the grid does not jump as the values change)
+            font = QFont(self.font())
+            font.setPixelSize(11)
+            metrics = QFontMetrics(font)
+            widest = max([metrics.horizontalAdvance(text or "") for text, _ in
+                          self.cells.values()] +
+                         [metrics.horizontalAdvance(name) for name in self.columns] + [0])
+            if widest + 12 > self.CELL_W:
+                self.CELL_W = widest + 12
+                self.updateGeometry()
             self.update()
 
     def sizeHint(self):

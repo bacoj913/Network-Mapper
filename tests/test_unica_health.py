@@ -1305,6 +1305,18 @@ class LineOutputTest(unittest.TestCase):
         self.assertEqual(pv.output_level(states[0]), pv.volts_db(40.0))
 
 
+class LoadRowsTest(unittest.TestCase):
+    """Status: the Load rows stay when no output's impedance is valid (load detect out)."""
+
+    def test_rows_kept(self):
+        from dante_mapper.gui import statusview
+        alarms = statusview.powersoft_alarms({"outputs": [{}] * 4}, 4)
+        reading = {"health": {"loads": [{"ohms": None, "in_range": True}] * 4}}
+        rows, _, cells = statusview.with_loads(alarms, reading, 4)
+        self.assertIn(("load", "Load"), rows)
+        self.assertEqual(cells[("load", 0)], ("—", None))
+
+
 class SpeakerAndLoadTest(unittest.TestCase):
     """Speakers, load checks, live impedance, and the slow meter's mains, processor and
     load fields (UNICA API: Amplifier settings → Speakers; Special commands → Live

@@ -15,7 +15,7 @@ import time
 from PySide6.QtCore import QEvent, QPointF, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QFont, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import (QApplication, QHBoxLayout, QInputDialog, QLabel, QMenu, QPushButton,
-                               QToolTip, QVBoxLayout, QWidget)
+                               QSizePolicy, QToolTip, QVBoxLayout, QWidget)
 
 from .. import statehistory, unica
 from . import console, statusview, theme
@@ -562,9 +562,13 @@ class HistoryWindow(QWidget):
                                equal=True)
         self.spans.changed.connect(self._span)
         top.addWidget(self.spans)
-        top.addStretch(1)
         self.readout = QLabel("")
-        top.addWidget(self.readout)
+        # (a long readout, every sensor at the cursor, is cut at the window's width: the
+        # window does not widen to fit it)
+        self.readout.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        self.readout.setMinimumWidth(80)
+        self.readout.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        top.addWidget(self.readout, 1)
         export = QPushButton("Export CSV")
         export.setAutoDefault(False)
         export.setToolTip("Save everything kept for this value to a CSV file")
@@ -609,10 +613,16 @@ class HistoryWindow(QWidget):
         """The cursor over the graph: its time and the values then, in place of now's."""
         self.hovering = t is not None
         if self.hovering:
-            self.readout.setText("%s · %s" % (time.strftime("%H:%M:%S", time.localtime(t)),
-                                              self.hover_text(values)))
+            self._readout("%s · %s" % (time.strftime("%H:%M:%S", time.localtime(t)),
+                                       self.hover_text(values)))
         else:
             self._tick()
+
+    def _readout(self, text):
+        """The readout, cut with … to the room it has (all of it in its tooltip)."""
+        self.readout.setToolTip(text)
+        self.readout.setText(self.readout.fontMetrics().elidedText(
+            text, Qt.ElideRight, max(40, self.readout.width())))
 
     def csv_rows(self):
         """The CSV's header and rows: everything kept (subclasses)."""
@@ -646,7 +656,7 @@ class HistoryWindow(QWidget):
         if self.hovering:  # (the values at the cursor, as the graph moves on)
             self.graph._hovered()
         else:
-            self.readout.setText(self.readout_text(self.graph.points()))
+            self._readout(self.readout_text(self.graph.points()))
         self.graph.update()
 
 
@@ -1109,9 +1119,9 @@ class PowersoftPage(LAcousticsPage):
         self.status_flow = statusview.SectionFlow(
             [statusview.section("Amplifier", self.device_state, self.device_state_note),
              statusview.section("Alarms", self.alarms, self.alarms_note),
-             statusview.section("Speakers", self.speakers, self.speakers_note),
              statusview.section("Inputs", self.input_state, self.input_state_note),
-             statusview.section("Gain Reduction", self.reduction, self.reduction_note)],
+             statusview.section("Gain Reduction", self.reduction, self.reduction_note),
+             statusview.section("Speakers", self.speakers, self.speakers_note)],
             fill=events)
         lay = QVBoxLayout(group)
         lay.setContentsMargins(0, 0, 0, 0)
