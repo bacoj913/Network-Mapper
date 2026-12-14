@@ -200,6 +200,9 @@ class DetailsPanel(QWidget):
     def __init__(self):
         """Lay out the title, the Flash button, the note line and the body."""
         super().__init__()
+        # (its own background: else, on a Mac in Dark appearance, the dock's dark shows
+        # behind the title in a light style)
+        self.setAutoFillBackground(True)
         box = QVBoxLayout(self)
         box.setContentsMargins(10, 10, 10, 10)
         self.title = QLabel("No Selection")
