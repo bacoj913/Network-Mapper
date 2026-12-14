@@ -521,6 +521,27 @@ class FitTest(unittest.TestCase):
         view.fit()
         self.assertEqual(page.size(), size)
 
+    def test_scroll_bar_does_not_refit(self):
+        """A scroll bar shown or hidden by the fit does not fit the page again: else the fit
+        and the scroll bar take turns and the tiles jump back and forth."""
+        from PySide6.QtCore import QSize
+        from PySide6.QtGui import QResizeEvent
+        from PySide6.QtWidgets import QLabel, QVBoxLayout, QWidget
+        page = QWidget()
+        QVBoxLayout(page).addWidget(QLabel("AMP-MAIN-L"))
+        view = monitoring.FitView(page)
+        view.resize(400, 200)
+        view.fit()
+        bar = view.verticalScrollBar().sizeHint().width()
+        fitted = view.viewport().size()
+        view.viewport().resize(fitted.width() - bar, fitted.height())  # (a bar shown)
+        view.timer.stop()
+        view.resizeEvent(QResizeEvent(QSize(400 - bar, 200), QSize(400, 200)))
+        self.assertFalse(view.timer.isActive())
+        view.viewport().resize(fitted.width() - 100, fitted.height())  # (the window resized)
+        view.resizeEvent(QResizeEvent(QSize(300, 200), QSize(400, 200)))
+        self.assertTrue(view.timer.isActive())
+
 
 class PinchTest(unittest.TestCase):
     def test_touch_screen_pinch_zooms(self):

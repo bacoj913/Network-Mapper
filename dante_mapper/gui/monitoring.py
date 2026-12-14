@@ -1547,8 +1547,18 @@ class FitView(QGraphicsView):
     def resizeEvent(self, event):
         super().resizeEvent(event)
         # (shown again at the size it was fitted for: as it is, not fitted and drawn again)
-        if self.viewport().size() != getattr(self, "fitted_for", None):
-            self.changed()
+        was, now = getattr(self, "fitted_for", None), self.viewport().size()
+        if now == was:
+            return
+        # (a scroll bar shown or hidden by the fit itself: not fitted again, or the fit and
+        # the scroll bar take turns and the tiles jump back and forth)
+        bars = {self.verticalScrollBar().sizeHint().width(),
+                self.horizontalScrollBar().sizeHint().height()}
+        if was is not None and (
+                (now.height() == was.height() and abs(now.width() - was.width()) in bars) or
+                (now.width() == was.width() and abs(now.height() - was.height()) in bars)):
+            return
+        self.changed()
 
 
 def amp_groups(amps, profile):
