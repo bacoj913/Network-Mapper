@@ -63,7 +63,7 @@ class StateGraph(TimeGraph):
 
     def points(self, now=None):
         """The chosen column's changes in the span (the window's readout)."""
-        now = time.time() if now is None else now
+        now = statehistory.now() if now is None else now
         return statehistory.history(self.device, self.grid, self.key,
                                     self.columns[self.chosen], now - self.span)
 
@@ -80,7 +80,7 @@ class StateGraph(TimeGraph):
 
     def paintEvent(self, _):
         c = theme.colors(theme.is_dark())
-        now = time.time()
+        now = statehistory.now()
         area = self.area()
         with QPainter(self) as p:
             font = QFont(self.font())
@@ -265,7 +265,7 @@ class TempGraph(TimeGraph):
 
     def points(self, now=None):
         """The hottest's points (the window's readout)."""
-        now = time.time() if now is None else now
+        now = statehistory.now() if now is None else now
         return [(t, v) for t, v, _ in self.series(now)[0]]
 
     def lines(self, now):
@@ -297,7 +297,7 @@ class TempGraph(TimeGraph):
         if not self.banded:
             return super().paintEvent(event)
         c = theme.colors(theme.is_dark())
-        now = time.time()
+        now = statehistory.now()
         lines = self.lines(now)
         hottest = lines[-3:]  # (the hottest: a line per state)
         by_column = [[line] for line in lines[:-3]]
@@ -473,7 +473,7 @@ class TempHistory(HistoryWindow):
         if not values:
             return ""
         g = self.graph
-        now = time.time()
+        now = statehistory.now()
         highest = max((v, t) for t, v in points if v is not None)
         return "Hottest now %s (%s) · Highest %s (%s)" % (
             self._text(points[-1][1]), g.hottest_at(g.values_at(now, now)),
@@ -492,7 +492,7 @@ class TempHistory(HistoryWindow):
         g = self.graph
         span, g.span = g.span, 10 ** 9  # (everything kept, not only the span shown)
         try:
-            now = time.time()
+            now = statehistory.now()
             series = g.series(now)
             times = sorted({t for points in series for t, _, _ in points})
             rows = [(t, g.values_at(t, now)) for t in times]
@@ -520,3 +520,131 @@ def open_amp_temps(ip, source, name, columns, parent=None):
     window.show()
     window.raise_()
     return window
+
+
+READING_NOTE = ("Mains and processor read about every 30 s, meters every 5 s while open. "
+                "Saved with the map.")
+READING_COLORS = ("ok", "info", "warning", "multicast", "avb", "switch", "other")
+
+
+def nice_step(span):
+    """A round step for a scale `span` wide: 1, 2 or 5 times a power of ten, about 4 lines."""
+    raw = max(span, 1e-9) / 4.0
+    power = 10 ** math.floor(math.log10(raw))
+    for k in (1, 2, 5, 10):
+        if raw <= k * power:
+            return k * power
+    return 10 * power
+
+
+class ReadingGraph(TimeGraph):
+    """Readings over time (statehistory, numbers): a line for each of `lines` [(grid, row key,
+    column, name)], the first in green, the next in blue; the scale fitted to them."""
+
+    def __init__(self, device, unit, lines, span=1800):
+        super().__init__(span)
+        self.device, self.unit_text, self.series_keys = device, unit, list(lines)
+        self.setMinimumSize(480, 240)
+
+    def unit(self):
+        return self.unit_text
+
+    def series(self, now):
+        since = now - self.span
+        out = []
+        for grid, key, column, _ in self.series_keys:
+            points = []
+            for t, text, _ in statehistory.history(self.device, grid, key, column, since):
+                try:
+                    points.append((t, None if text is None else float(text)))
+                except ValueError:
+                    points.append((t, None))
+            out.append(points)
+        return out
+
+    def points(self, now=None):
+        now = statehistory.now() if now is None else now
+        return self.series(now)[0] if self.series_keys else []
+
+    def lines(self, now):
+        series = self.series(now)
+        values = [v for points in series for t, v in points
+                  if v is not None and t >= now - self.span]
+        low, high = (min(values), max(values)) if values else (0.0, 1.0)
+        if self.unit_text == "%":
+            low, high = 0.0, max(100.0, high)
+        step = nice_step(high - low if high > low else max(abs(high), 1.0))
+        self.step = step
+        self.bottom = step * math.floor(low / step - (0 if high > low else 1))
+        self.top = step * math.ceil(high / step + (0 if high > low else 1))
+        if self.top <= self.bottom:
+            self.top = self.bottom + step
+        return [(points, READING_COLORS[n % len(READING_COLORS)], None,
+                 {"width": 2.0 if n == 0 else 1.5})
+                for n, points in enumerate(series)]
+
+
+class ReadingHistory(HistoryWindow):
+    """A window: one reading over time (mains, an output's voltage, a source's level..),
+    now and the highest shown."""
+
+    SPANS = SPANS
+
+    def __init__(self, device, title, unit, lines, parent=None, note=READING_NOTE):
+        super().__init__(ReadingGraph(device, unit, lines, SPANS[1][1]), title, note, parent)
+        c = theme.colors(theme.is_dark())
+        if len(lines) > 1:  # (the lines' key, under the graph)
+            key = QLabel("&nbsp;&nbsp;&nbsp;".join(
+                '<span style="color:%s">━━</span> %s' % (
+                    c[READING_COLORS[n % len(READING_COLORS)]].name(), name)
+                for n, (_, _, _, name) in enumerate(lines)))
+            self.layout().insertWidget(2, key)
+        self.resize(640, 360)
+
+    def _text(self, value):
+        if value is None:
+            return "—"
+        digits = 1 if abs(value) >= 10 else 2
+        return "%.*f %s" % (digits, value, self.graph.unit())
+
+    def readout_text(self, points):
+        values = [v for _, v in points if v is not None]
+        if not values:
+            return ""
+        return "Now %s · Highest %s · Lowest %s" % (
+            self._text(points[-1][1]), self._text(max(values)), self._text(min(values)))
+
+    def hover_text(self, values):
+        names = [name for _, _, _, name in self.graph.series_keys]
+        return " · ".join("%s %s" % (n, self._text(v))
+                          for n, v in zip(names, values or [None] * len(names)))
+
+    def write_csv(self, path):
+        """Every reading kept: a row each, every line's value then."""
+        g = self.graph
+        span, g.span = g.span, 10 ** 9  # (everything kept, not only the span shown)
+        try:
+            now = statehistory.now()
+            series = g.series(now)
+            times = sorted({t for points in series for t, _ in points})
+            rows = []
+            for t in times:
+                row = []
+                for points in series:
+                    value = None
+                    for when, v in points:
+                        if when > t:
+                            break
+                        value = v
+                    row.append(value)
+                rows.append((t, row))
+        finally:
+            g.span = span
+        with open(path, "w", newline="", encoding="utf-8") as f:
+            out = csv.writer(f)
+            out.writerow(["Time"] + ["%s (%s)" % (name, g.unit())
+                                     for _, _, _, name in g.series_keys])
+            for t, values in rows:
+                out.writerow([time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(t))] +
+                             ["" if v is None else "%g" % v for v in values])
+        return len(rows)

@@ -41,7 +41,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QButtonGroup, QC
 from .. import (__version__, bugreport, colorcode, comms, company, engine, errorcounts,
                 eventlog, exports, intercomedit,
                 layout as L, logins, netif, nettools, offline, pinger, profilelock, report, roles,
-                resolve, routes, topology, trunk, units, wan)
+                resolve, routes, statehistory, topology, trunk, unica, units, wan)
 from . import (bridgewindow, clockpage, connections, console, errorswindow, gcguard, icons,
                logpage, mapview, keydialog, impedanceview, offlinedialogs, resolvewindow, routing,
                settingsdialog, sidebar, switches, theme, tablefit, toolswindow, trunkwindow)
@@ -187,6 +187,40 @@ class ElidedLabel(QLabel):
         shown = self.fontMetrics().elidedText(self.full, self.elide, max(room, 0))
         QLabel.setText(self, shown)
         self.setToolTip(self.full if shown != self.full else "")
+
+
+def _map_addresses(model):
+    """Every device address on a map (its histories are kept by address)."""
+    out = set()
+    for d in (model or {}).get("devices") or []:
+        out.update(ip for ip in d.get("ips") or [] if ip)
+        for key in ("ip",):
+            if d.get(key):
+                out.add(d[key])
+        for extra in ("unica", "lacoustics"):
+            if isinstance(d.get(extra), dict) and d[extra].get("ip"):
+                out.add(d[extra]["ip"])
+    return out
+
+
+def saved_histories(model):
+    """The map's devices' histories (Status, temperature, gain reduction, levels and
+    readings), saved with it to show offline; "saved": the time they end."""
+    devices = _map_addresses(model)
+    at = statehistory.now()
+    return {"saved": at, "state": statehistory.dump(at, devices),
+            "meters": unica.save_histories(devices)}
+
+
+def load_histories(histories):
+    """A saved map's histories (saved_histories) back; the graphs end when it was saved."""
+    if not isinstance(histories, dict) or \
+            not isinstance(histories.get("saved"), (int, float)):
+        statehistory.CLOCK[0] = None
+        return
+    statehistory.load(histories.get("state"), now=histories["saved"])
+    unica.load_histories(histories.get("meters"))
+    statehistory.CLOCK[0] = histories["saved"]
 
 
 class DetailsPanel(QWidget):
@@ -3095,6 +3129,7 @@ class MainWindow(QMainWindow):
             self.pending_path = self.saved_path
             self.offline_mode = False
             self.source = None
+            statehistory.CLOCK[0] = None  # (the graphs end now again)
             self._sync_offline()
             self.log_page.add([eventlog.entry("info", "Offline", "Back online: scanning")])
             self.rescan()
@@ -6026,6 +6061,7 @@ class MainWindow(QMainWindow):
                 QMessageBox.warning(self, APP_NAME, "%s is not a network map or offline "
                                     "design.%s" % (os.path.basename(path), _other_file(model)))
                 return
+            histories = model.pop("histories", None)
             if kind == "scan":
                 model = topology.build(model)
             if kind != "design":  # (every saved map opens as a design: Go Online compares)
@@ -6036,6 +6072,7 @@ class MainWindow(QMainWindow):
         self.source = path
         self.saved_path = path
         self._go_offline_quietly()  # a saved map is changed offline
+        load_histories(histories)
         self._add_recent(path)
         self.first_fit = True
         self.log_last = None  # a saved map: the next scan's Log comparison starts afresh
@@ -6059,6 +6096,7 @@ class MainWindow(QMainWindow):
                                                   name + offline.MAP_EXTENSION,
                                                   "Network maps (*.nmmap)")
         if path:
+            model = dict(model, histories=saved_histories(model))
             with open(path, "w") as f:
                 json.dump(model, f, indent=1)
             self.saved_path = path

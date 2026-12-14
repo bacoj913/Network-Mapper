@@ -564,6 +564,75 @@ def level_history(ip, kind, n, since=0.0):
         return ring.points(since) if ring is not None else []
 
 
+SAVE_STEP = 2.0  # s: a saved map's gain reduction and levels, a point each (the most then)
+
+
+def save_histories(devices=None, step=SAVE_STEP):
+    """The gain reduction and level histories as JSON-ready data for a saved map (`devices`:
+    their addresses only), a point each `step` seconds: the most reduction, the highest peak
+    and RMS then."""
+    def keep(ip):
+        return devices is None or ip in devices
+    out = {"reduction": [], "levels": []}
+    with _GR_LOCK:
+        for (ip, key, n), points in GR_HISTORY.items():
+            if not keep(ip):
+                continue
+            kept, bucket = [], None
+            for t, db in points:
+                if bucket is not None and t - bucket[0] < step:
+                    bucket[1] = db if bucket[1] is None else bucket[1] if db is None else \
+                        min(bucket[1], db)
+                    continue
+                if bucket is not None:
+                    kept.append(bucket)
+                bucket = [t, db]
+            if bucket is not None:
+                kept.append(bucket)
+            out["reduction"].append([[ip, key, n], kept])
+        for (ip, kind, n), ring in LEVEL_HISTORY.items():
+            if not keep(ip):
+                continue
+            kept, bucket = [], None
+            for t, peak, rms in ring.points():
+                if bucket is not None and t - bucket[0] < step:
+                    bucket[1], bucket[2] = _most(bucket[1], peak), _most(bucket[2], rms)
+                    continue
+                if bucket is not None:
+                    kept.append(bucket)
+                bucket = [t, peak, rms]
+            if bucket is not None:
+                kept.append(bucket)
+            out["levels"].append([[ip, kind, n], kept])
+    return out
+
+
+def load_histories(data):
+    """Add a saved map's gain reduction and level histories (save_histories) back, before the
+    points already kept."""
+    if not isinstance(data, dict):
+        return
+    with _GR_LOCK:
+        for key, points in data.get("reduction") or []:
+            if not (isinstance(key, list) and len(key) == 3 and isinstance(points, list)):
+                continue
+            key = tuple(key)
+            kept = [(p[0], p[1]) for p in points if isinstance(p, list) and len(p) == 2]
+            mine = list(GR_HISTORY.get(key) or ())
+            GR_HISTORY[key] = collections.deque(sorted(kept + mine, key=lambda p: p[0]),
+                                                maxlen=GR_KEEP)
+        for key, points in data.get("levels") or []:
+            if not (isinstance(key, list) and len(key) == 3 and isinstance(points, list)):
+                continue
+            key = tuple(key)
+            old = LEVEL_HISTORY.get(key)
+            mine = old.points() if old is not None else []
+            ring = LEVEL_HISTORY[key] = LevelRing()
+            kept = [tuple(p) for p in points if isinstance(p, list) and len(p) == 3]
+            for t, peak, rms in sorted(kept + mine, key=lambda p: p[0])[-LEVEL_KEEP:]:
+                ring._keep(t, peak, rms)
+
+
 def active_limiter(limiters):
     """The name of the limiter reducing the most gain (not the totals), None for none."""
     db, key = min(((db, key) for key, db in (limiters or {}).items()

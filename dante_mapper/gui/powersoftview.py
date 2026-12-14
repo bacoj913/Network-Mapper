@@ -367,13 +367,13 @@ class TimeGraph(QWidget):
 
     def _hovered(self):
         if self.on_hover is not None:
-            now = time.time()
+            now = statehistory.now()
             t = self.hover_time(now)
             self.on_hover(t, self.values_at(t, now) if t is not None else None)
 
     def paintEvent(self, _):
         c = theme.colors(theme.is_dark())
-        now = time.time()
+        now = statehistory.now()
         lines = self.lines(now)
         top, bottom = self.top, self.bottom
         area = self.area()
@@ -473,7 +473,7 @@ class ReductionGraph(TimeGraph):
         self.ip, self.key, self.index = ip, key, index
 
     def points(self, now=None):
-        now = time.time() if now is None else now
+        now = statehistory.now() if now is None else now
         return unica.reduction_history(self.ip, self.key, self.index, now - self.span)
 
     @staticmethod
@@ -506,7 +506,7 @@ class MeterGraph(TimeGraph):
         return "dBFS" if self.kind == "in" else "dBu"
 
     def points(self, now=None):
-        now = time.time() if now is None else now
+        now = statehistory.now() if now is None else now
         return unica.level_history(self.ip, self.kind, self.index, now - self.span)
 
     def lines(self, now):
@@ -673,6 +673,8 @@ def set_debug_tools(on):
         except RuntimeError:  # (the page is gone)
             _PAGES.remove(page)
 
+
+READ_EVERY = 5.0  # s: the readings kept for the Status charts, one each
 
 KEPT_NOTE = ("Kept while the app runs and the amplifier's meters are open (Config or "
              "Monitoring)")
@@ -1178,6 +1180,17 @@ class PowersoftPage(LAcousticsPage):
                      {n: load["ohms"] for n, load in enumerate(loads) if load.get("ohms")},
                      self.reduction_window)
             return
+        chart = statusview.AMP_CHARTS.get(key) if grid == "device" else \
+            statusview.output_chart(key, index) if grid == "alarms" and \
+            key in statusview.OUTPUT_ROWS else \
+            statusview.source_chart(self.reading, int(widget.columns[index].split()[-1]) - 1) \
+            if grid == "inputs" and key == "source_volts" else None
+        if chart:  # (a reading: its values over time)
+            from .statehistoryview import ReadingHistory
+            title, unit, lines = chart
+            ReadingHistory(self.reading.get("ip"), "%s %s History" % (name, title), unit,
+                           lines, self.reduction_window).show()
+            return
         if grid == "device" and key == "temperature":
             # (every sensor: the hottest, then each amp module side and the power supply)
             from .statehistoryview import open_amp_temps
@@ -1259,7 +1272,10 @@ class PowersoftPage(LAcousticsPage):
         self.reduction_note.setVisible(not self.reduction.rows)
         alarms = statusview.powersoft_alarms(reading.get("health"), count)
         statehistory.record(reading.get("ip"), "alarms", *alarms)
-        self.alarms.set_cells(*statusview.with_loads(alarms, reading, count))
+        self.alarms.set_cells(*statusview.with_levels(
+            statusview.with_loads(alarms, reading, count), reading, count))
+        for grid, *table in statusview.readings_record(reading, count):  # (for the charts)
+            statehistory.record(reading.get("ip"), grid, *table, every=READ_EVERY)
         self.alarms.setVisible(bool(self.alarms.columns))
         self.alarms_note.setVisible(not self.alarms.columns)
         device = statusview.powersoft_device(reading.get("health"))
@@ -1277,7 +1293,7 @@ class PowersoftPage(LAcousticsPage):
         self.speakers_note.setVisible(not speakers)
         inputs = statusview.powersoft_inputs(reading, count)
         statehistory.record(reading.get("ip"), "inputs", *inputs)
-        self.input_state.set_cells(*inputs)
+        self.input_state.set_cells(*statusview.with_sources(inputs, reading))
         self.input_state.setVisible(bool(self.input_state.columns))
         self.input_state_note.setVisible(not self.input_state.columns)
         if self.reduction_window.isVisible():

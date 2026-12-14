@@ -1414,4 +1414,4 @@ class DspLoadTest(unittest.TestCase):
                                                     "dsp_load_peak": 65.0}})
         rows, _, cells = statusview.with_power(([], ["Amp"], {}), {"meters": meters})
         self.assertEqual([r[1] for r in rows], ["DSP Load", "DSP Peak"])
-        self.assertEqual(cells[("extra_1", 0)][0], "65 %")
+        self.assertEqual(cells[("dsp_peak", 0)][0], "65 %")

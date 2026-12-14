@@ -14,15 +14,24 @@ MAX_POINTS = 5000  # changes kept for each cell
 
 HISTORY = {}  # (device, grid, row key, column name) -> deque of (time, text, severity)
 SEEN = {}  # (device, grid) -> the time of its last reading
+CLOCK = [None]  # a saved map open offline: the time it was saved (the graphs end there)
 
 
-def record(device, grid, rows, columns, cells, now=None):
+def now():
+    """The graphs' "now": the time a map open offline was saved, else the time now."""
+    return CLOCK[0] if CLOCK[0] is not None else time.time()
+
+
+def record(device, grid, rows, columns, cells, now=None, every=0.0):
     """Add a Status grid's reading: `rows` [(key, name)], `columns` [name], `cells`
-    {(row key, column index): (text, severity or None)}; a missing cell is not read."""
+    {(row key, column index): (text, severity or None)}; a missing cell is not read.
+    `every`: seconds; a reading sooner after the last one is not kept (meter readings)."""
     if not device:
         return
     now = time.time() if now is None else now
     last = SEEN.get((device, grid))
+    if every and last is not None and 0 <= now - last < every:
+        return
     gap = last is not None and now - last > GAP_S
     SEEN[(device, grid)] = now
     for key, _ in rows:
@@ -73,17 +82,21 @@ def changes(device, grid, key, columns):
     return out
 
 
-def dump(now=None):
-    """The history as JSON-ready data (the last KEEP_S), for the next session."""
+def dump(now=None, devices=None):
+    """The history as JSON-ready data (the last KEEP_S), for the next session or a saved map
+    (`devices`: only theirs)."""
     now = time.time() if now is None else now
-    return {"seen": [[list(k), t] for k, t in SEEN.items()],
+    return {"seen": [[list(k), t] for k, t in SEEN.items()
+                     if devices is None or k[0] in devices],
             "cells": [[list(key), [list(p) for p in points if p[0] >= now - KEEP_S]]
-                      for key, points in HISTORY.items()]}
+                      for key, points in HISTORY.items()
+                      if devices is None or key[0] in devices]}
 
 
 def load(data, now=None):
     """Add a saved history (dump) back, before this session's readings: the changes of the
-    last KEEP_S, marked not read from the last reading to now (the app was closed)."""
+    last KEEP_S before `now`, marked not read from the last reading to `now` (the app was
+    closed). A saved map: `now` the time it was saved."""
     now = time.time() if now is None else now
     if not isinstance(data, dict):
         return

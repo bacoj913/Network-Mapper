@@ -64,33 +64,182 @@ def with_loads(alarms, reading, count=None):
     return rows + [("load", "Load"), ("load_limits", "Load Limits")], columns, cells
 
 
-def with_power(device, reading):
-    """The amp's grid (powersoft_device) with its mains readings and processor under it (not
-    recorded in the history: readings)."""
-    rows, columns, cells = device
+# The amp's readings under its grid (with_power), each a row that opens its chart: (row key,
+# name, unit, digits). Recorded in the history grid "readings", the value in column "Value",
+# the mains' peak in "Peak".
+AMP_READINGS = (("mains_volts", "Mains Voltage", "V", 1), ("mains_amps", "Mains Current", "A", 2),
+                ("mains_watts", "Peak Power", "W", 0), ("dsp_load", "DSP Load", "%", 0),
+                ("dsp_peak", "DSP Peak", "%", 0), ("cpu", "CPU", "%", 0),
+                ("memory", "Memory", "%", 0), ("disk", "Disk", "%", 0))
+READING_COLUMNS = ["Value", "Peak"]
+# Each reading's chart: (title, unit, [(grid, row key, column, line name)]); the outputs' and
+# inputs' charts are made for the channel clicked (output_chart, source_chart).
+AMP_CHARTS = {
+    "mains_volts": ("Mains Voltage", "V", [("readings", "mains_volts", "Value", "RMS"),
+                                           ("readings", "mains_volts", "Peak", "Peak")]),
+    "mains_amps": ("Mains Current", "A", [("readings", "mains_amps", "Value", "RMS"),
+                                          ("readings", "mains_amps", "Peak", "Peak")]),
+    "mains_watts": ("Peak Power", "W", [("readings", "mains_watts", "Value", "Peak")]),
+    "dsp_load": ("DSP Load", "%", [("readings", "dsp_load", "Value", "Load"),
+                                   ("readings", "dsp_peak", "Value", "Peak")]),
+    "cpu": ("CPU", "%", [("readings", "cpu", "Value", "CPU")]),
+    "memory": ("Memory", "%", [("readings", "memory", "Value", "Memory")]),
+    "disk": ("Disk", "%", [("readings", "disk", "Value", "Disk")])}
+AMP_CHARTS["dsp_peak"] = AMP_CHARTS["dsp_load"]
+
+
+def amp_readings(reading):
+    """{row key: (value, peak or None)} of the amp's readings: mains, DSP and processor."""
     health = (reading or {}).get("health") or {}
-    extra = []
     power = health.get("power") or {}
-    for key, label, unit, digits in (("volts", "Mains Voltage", "V", 1),
-                                     ("amps", "Mains Current", "A", 2),
-                                     ("watts_peak", "Peak Power", "W", 0)):
-        if power.get(key) is not None:
-            extra.append((label, "%g %s" % (round(power[key], digits), unit)))
     meters = (reading or {}).get("meters") or {}
-    for key, label in (("dsp_load", "DSP Load"), ("dsp_peak", "DSP Peak")):
-        if meters.get(key) is not None:
-            extra.append((label, "%d %%" % meters[key]))
     system = health.get("system") or {}
-    for key, label in (("cpu", "CPU"), ("memory", "Memory"), ("disk", "Disk")):
-        if system.get(key) is not None:
-            extra.append((label, "%d %%" % system[key]))
+    values = {"mains_volts": (power.get("volts"), power.get("volts_peak")),
+              "mains_amps": (power.get("amps"), power.get("amps_peak")),
+              "mains_watts": (power.get("watts_peak"), None),
+              "dsp_load": (meters.get("dsp_load"), None),
+              "dsp_peak": (meters.get("dsp_peak"), None)}
+    for key in ("cpu", "memory", "disk"):
+        values[key] = (system.get(key), None)
+    return {key: v for key, v in values.items() if v[0] is not None}
+
+
+def _number(value):
+    return "%g" % round(value, 3)
+
+
+def readings_record(reading, count=None):
+    """The readings to keep for the charts: [(grid, rows, columns, cells)] for
+    statehistory.record: the amp's (grid "readings"), each output's voltage and current
+    (grid "outputs": "Out 1" RMS, "Out 1 Peak") and each input's sources' level (grid
+    "sources": "In 1 Src 1")."""
+    out = []
+    values = amp_readings(reading)
+    cells = {}
+    for key, (value, peak) in values.items():
+        cells[(key, 0)] = (_number(value), None)
+        if peak is not None:
+            cells[(key, 1)] = (_number(peak), None)
+    out.append(("readings", [(k, k) for k, *_ in AMP_READINGS], READING_COLUMNS, cells))
+    states = ((reading or {}).get("meters") or {}).get("output") or []
+    states = states[:count] if count else states
+    loads = ((reading or {}).get("health") or {}).get("loads") or []
+    outputs = max(len(states), len(loads[:count] if count else loads))
+    columns, cells = [], {}
+    for n in range(outputs):
+        columns += ["Out %d" % (n + 1), "Out %d Peak" % (n + 1)]
+        state = states[n] if n < len(states) else {}
+        load = loads[n] if n < len(loads) else {}
+        for key, source, field, k in OUTPUT_FIELDS:
+            value = (state if source == "meters" else load).get(field)
+            if isinstance(value, (int, float)) and not isinstance(value, bool):
+                cells[(key, 2 * n + k)] = (_number(value), None)
+    out.append(("outputs", [(key, name) for key, name, *_ in OUTPUT_READINGS] +
+                [("out_load", "Nominal Load")], columns, cells))
+    slots = ((reading or {}).get("meters") or {}).get("slot_volts") or []
+    slots = slots[:count] if count else slots
+    columns, cells = [], {}
+    for n, levels in enumerate(slots):
+        for k, volts in enumerate(levels or []):
+            columns.append("In %d Src %d" % (n + 1, k + 1))
+            if isinstance(volts, (int, float)):
+                cells[("source_volts", len(columns) - 1)] = (_number(volts), None)
+    out.append(("sources", [("source_volts", "Source Level")], columns, cells))
+    return out
+
+
+# Each output's readings: (row key, name, unit, digits); the Alarms grid shows each one read.
+OUTPUT_READINGS = (("out_volts", "Voltage", "V", 1), ("out_amps", "Current", "A", 1),
+                   ("out_ohms", "Impedance", "Ω", 1), ("headroom", "Headroom", "dB", 1),
+                   ("pilot_volts", "Pilot Tone Level", "V", 2),
+                   ("pilot_ohms", "Pilot Tone Load", "Ω", 1))
+# Where each comes from: (row key, "meters" or "loads", field, 0 the value or 1 the peak);
+# "out_load": the nominal load read about every 30 s (drawn with the impedance).
+OUTPUT_FIELDS = (("out_volts", "meters", "volts_rms", 0), ("out_volts", "meters", "volts", 1),
+                 ("out_amps", "meters", "amps_rms", 0), ("out_amps", "meters", "amps", 1),
+                 ("out_ohms", "meters", "ohms", 0), ("headroom", "meters", "headroom", 0),
+                 ("out_load", "loads", "ohms", 0), ("pilot_volts", "loads", "pilot_volts", 0),
+                 ("pilot_ohms", "loads", "pilot_ohms", 0))
+OUTPUT_ROWS = {key for key, *_ in OUTPUT_READINGS}
+
+
+def output_chart(key, n):
+    """An output's chart (an Alarms grid reading clicked)."""
+    _, name, unit, _ = next(r for r in OUTPUT_READINGS if r[0] == key)
+    column = "Out %d" % (n + 1)
+    lines = {"out_volts": [("outputs", key, column, "RMS"),
+                           ("outputs", key, column + " Peak", "Peak")],
+             "out_amps": [("outputs", key, column, "RMS"),
+                          ("outputs", key, column + " Peak", "Peak")],
+             "out_ohms": [("outputs", key, column, "Impedance"),
+                          ("outputs", "out_load", column, "Nominal")]}.get(
+        key, [("outputs", key, column, name)])
+    return ("%s %s" % (column, name), unit, lines)
+
+
+def source_chart(reading, n):
+    """An input's chart (the Inputs grid's Source Level clicked): each source's level."""
+    slots = ((reading or {}).get("meters") or {}).get("slot_volts") or []
+    count = len(slots[n]) if n < len(slots) and slots[n] else 4
+    return ("In %d Source Level" % (n + 1), "V",
+            [("sources", "source_volts", "In %d Src %d" % (n + 1, k + 1), "Src %d" % (k + 1))
+             for k in range(count)])
+
+
+def with_power(device, reading):
+    """The amp's grid (powersoft_device) with its mains readings and processor under it,
+    each a row that opens its chart (AMP_CHARTS)."""
+    rows, columns, cells = device
+    values = amp_readings(reading)
+    extra = [(key, label, "%g %s" % (round(values[key][0], digits), unit) if unit != "%" else
+              "%d %%" % values[key][0]) for key, label, unit, digits in AMP_READINGS
+             if key in values]
     if not extra or not columns:
         return device
     cells = dict(cells)
-    for n, (label, text) in enumerate(extra):
-        cells[("extra_%d" % n, 0)] = (text, None)
-    return rows + [("extra_%d" % n, label) for n, (label, _) in enumerate(extra)], columns, \
-        cells
+    for key, _, text in extra:
+        cells[(key, 0)] = (text, None)
+    return rows + [(key, label) for key, label, _ in extra], columns, cells
+
+
+def with_levels(alarms, reading, count=None):
+    """The alarms grid with each output's readings under it (OUTPUT_READINGS: those read);
+    each opens its chart (output_chart)."""
+    rows, columns, cells = alarms
+    states = (((reading or {}).get("meters") or {}).get("output") or [])[:len(columns)]
+    loads = (((reading or {}).get("health") or {}).get("loads") or [])[:len(columns)]
+    sources = {"meters": states, "loads": loads}
+    fields = {key: (source, field) for key, source, field, k in OUTPUT_FIELDS if k == 0}
+    cells, extra = dict(cells), []
+    for key, name, unit, digits in OUTPUT_READINGS:
+        source, field = fields[key]
+        values = [x.get(field) for x in sources[source]]
+        if not any(isinstance(v, (int, float)) and not isinstance(v, bool) for v in values):
+            continue
+        extra.append((key, name))
+        for n, value in enumerate(values):
+            cells[(key, n)] = ("%.*f %s" % (digits, value, unit), None) \
+                if isinstance(value, (int, float)) else ("—", None)
+    return (rows + extra, columns, cells) if extra else alarms
+
+
+def with_sources(inputs, reading):
+    """The inputs grid with the level of each input's source in use (peak volts) under it,
+    when the meters are read; it opens every source's chart (source_chart)."""
+    rows, columns, cells = inputs
+    meters = (reading or {}).get("meters") or {}
+    slots, selected = meters.get("slot_volts") or [], meters.get("selected") or []
+    if not slots or not columns:
+        return inputs
+    cells = dict(cells)
+    for k, column in enumerate(columns):
+        n = int(column.split()[-1]) - 1
+        levels = slots[n] if n < len(slots) else []
+        slot = selected[n] if n < len(selected) else None
+        value = levels[slot] if isinstance(slot, int) and slot < len(levels or []) else None
+        cells[("source_volts", k)] = ("%.2f V" % value, None) \
+            if isinstance(value, (int, float)) else ("—", None)
+    return rows + [("source_volts", "Source Level")], columns, cells
 
 
 DEVICE_ROWS = (("temperature", "Temperature"), ("fan", "Fan"), ("mains", "Mains"),
