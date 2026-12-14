@@ -480,6 +480,7 @@ class Monitor:
         # rates, and hold this lock while reading or changing them.
         self.lock = threading.Lock()
         self.running = False
+        self.paused = False  # (the window offline: nothing sent to the network; listening only)
         self.threads = []
         self.log = log or (lambda line: None)
         self.interface_ips = None
@@ -498,7 +499,7 @@ class Monitor:
         device on the map is asked for its status once (after each scan)."""
         dante_ips = [d["ips"][0] for d in (model or {}).get("devices", [])
                      if d.get("dante") and d.get("ips") and not d.get("virtual")]
-        if dante_ips:
+        if dante_ips and not self.paused:
             threading.Thread(target=self._ask_status, args=(dante_ips,), daemon=True).start()
         with self.lock:
             self.tracker.know(model)
@@ -579,6 +580,9 @@ class Monitor:
         from . import snmp
         while self.running:
             started = time.monotonic()
+            if self.paused:  # (offline: the switches are not read)
+                time.sleep(1.0)
+                continue
             for ip, community in list(self.switches):
                 try:
                     octets, bits = snmp.read_octets(snmp.SnmpClient(ip, community, timeout=1.0))
@@ -596,6 +600,9 @@ class Monitor:
         try:
             while self.running:
                 started = time.monotonic()
+                if self.paused:  # (offline: no device is pinged)
+                    time.sleep(1.0)
+                    continue
                 try:
                     with self.lock:
                         targets = self.tracker.presence_targets(round_number)

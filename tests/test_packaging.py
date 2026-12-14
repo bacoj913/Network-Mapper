@@ -174,6 +174,16 @@ class OpenFileTest(unittest.TestCase):
         QApplication.instance() or QApplication([])
         model = topology.build(demo.raw_for("comms"))
         win = window.MainWindow({"demo": True})
+
+        class Engine:  # (the scanner: paused while offline)
+            paused = None
+
+            def pause(self, on):
+                self.paused = on
+
+            def close(self):
+                pass
+        win.engine = Engine()
         with tempfile.TemporaryDirectory() as tmp:
             files = {"venue.nmdesign": offline.as_design(model), "old.json": model,
                      "dump.json": {"/api/1/roles": []}, "venue.json": company.template()}
@@ -185,6 +195,7 @@ class OpenFileTest(unittest.TestCase):
             win._show_connection()
             self.assertEqual(win.windowTitle(), "Network Mapper — Offline: venue.nmdesign")
             self.assertTrue(win.monitoring_page.offline)  # (no amplifier read live)
+            self.assertTrue(win.engine.paused)  # (nothing sent to the network offline)
             win.open_path(os.path.join(tmp, "old.json"))
             self.assertEqual(win.saved_path, os.path.join(tmp, "old.json"))
             self.assertTrue(win.model.get("offline"))  # (a map opens as a design)

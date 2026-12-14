@@ -666,6 +666,8 @@ class State:
         tick = 0
         while self.monitor.running:
             time.sleep(1.0)
+            if self.monitor.paused:  # (the window offline: no device is read or searched for)
+                continue
             tick += 1
             try:
                 self.refresh(self.due(time.monotonic()))
@@ -1292,6 +1294,9 @@ def make_handler(state, token=None):
                     state.apply(request["options"])
                 threading.Thread(target=state.scan, daemon=True).start()
                 self._json({"started": True}, 202)
+            elif self.path == "/api/pause":
+                state.monitor.paused = bool(request.get("paused"))
+                self._json({"ok": True})
             elif self.path == "/api/quit":
                 self._json({"ok": True})
                 state.quit()

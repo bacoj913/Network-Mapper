@@ -178,6 +178,11 @@ class LocalEngine:
         """A device's temperatures over time (temphistory.History.get)."""
         return self.state.temps.get(device_id)
 
+    def pause(self, paused):
+        """Offline: nothing is sent to the network between scans (no device read, pinged or
+        searched for, no switch read); listening goes on. False: back to normal."""
+        self.state.monitor.paused = bool(paused)
+
     def close(self):
         """Nothing to stop: the scanner ends with this process."""
         pass
@@ -266,6 +271,10 @@ class HelperEngine:
     def temp_history(self, device_id):
         """A device's temperatures over time, from the helper (temphistory.History.get)."""
         return self._call("temps?id=" + urllib.parse.quote(str(device_id)), timeout=5)
+
+    def pause(self, paused):
+        """As LocalEngine.pause, in the helper."""
+        self._call("pause", {"paused": bool(paused)}, timeout=2)
 
     def close(self):
         """Tell the helper to quit (harmless if it has already stopped)."""

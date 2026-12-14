@@ -548,6 +548,31 @@ class DiscoverTest(unittest.TestCase):
         self.assertEqual(read, ["192.168.10.200"])
 
 
+class PauseTest(unittest.TestCase):
+    """Offline: the scanner sends nothing to the network between scans."""
+
+    def test_paused_does_nothing(self):
+        from unittest import mock
+        state = cli.State(engine.args_from({}))
+        state.monitor.running = True
+        eng = engine.LocalEngine()
+        eng.state = state
+        eng.pause(True)
+        calls, rounds = [], []
+
+        def sleep(_):
+            rounds.append(1)
+            if len(rounds) > 12:
+                state.monitor.running = False
+        with mock.patch.object(state, "refresh", lambda *a: calls.append("refresh")), \
+                mock.patch.object(state, "discover", lambda *a: calls.append("discover")), \
+                mock.patch.object(cli.time, "sleep", sleep):
+            state._discovering()
+        self.assertEqual(calls, [])
+        eng.pause(False)
+        self.assertFalse(state.monitor.paused)
+
+
 class RefreshTest(unittest.TestCase):
     """Between scans: a device that says it changed is read again, and the map shows the
     change, without a rescan (as Dante Controller, Milan Manager and Hive do)."""

@@ -1674,6 +1674,7 @@ class MainWindow(QMainWindow):
         """The scanner is ready: open what Settings → Startup specifies (a saved map, a new
         design) or start the first scan."""
         self.engine = eng
+        self._pause_engine()
         from . import tempview
         tempview.FETCH = getattr(eng, "temp_history", None)  # (Temperature History windows)
         from . import statusview  # (Status windows: a device's events from the Log)
@@ -3141,6 +3142,18 @@ class MainWindow(QMainWindow):
         self.busy.hide()
         self._sync_offline()
 
+    def _pause_engine(self):
+        """Offline: the scanner sends nothing to the network (no device read, pinged or
+        searched for, no switch read) until back online."""
+        pause = getattr(self.engine, "pause", None)
+        if pause is None:
+            return
+        try:
+            pause(self.offline_mode)
+        except (OSError, ValueError) as err:  # (a helper from an older version: it scans on)
+            self.log_page.add([eventlog.entry("warning", "Offline", "Could not pause the "
+                                              "scanner: %s" % err)])
+
     def _check_offline(self):
         """Offline, every 10 s: the design compared with the scanner's latest map of the
         network (the status bar shows the conflicts and changes; clicking it goes online)."""
@@ -3172,6 +3185,8 @@ class MainWindow(QMainWindow):
             else "Go Offline: change the map as a design, not the network")
         if hasattr(self, "monitoring_page"):  # (offline: no amplifier is read live)
             self.monitoring_page.set_offline(self.offline_mode)
+        if getattr(self, "engine", None) is not None:
+            self._pause_engine()
         if all(hasattr(self, a) for a in ("engine_error", "interfaces", "scanning")):
             self._show_connection()
 
