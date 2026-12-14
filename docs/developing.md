@@ -230,7 +230,7 @@ Each address is tried once per scan (`State.tried`). The Log records "Joined the
 
 ## The model
 
-`topology.build()` returns plain JSON, which is also what **File → Save Map** writes and
+`topology.build()` returns plain JSON, which is also what **File → Save** writes (marked as a design) and
 `--json` prints:
 
 | Key | Contents |
@@ -291,7 +291,7 @@ The self-test opens the real window, operates it, and saves images next to the s
 - that the demo network is drawn with no layout problems, and that text actually renders;
 - find, zooming around a point, panning, and search filtering of Devices;
 - rename and undo; workspaces; the sidebar and groups; the menus;
-- the routing grid, clicking a crosspoint, Connections, Save / Load Routing;
+- the routing grid, clicking a crosspoint, Connections, Save As routing and Open;
 - the Log, live events, Errors and the Errors window, and Clear Log clearing count-only errors;
 - Settings, Beta, offline mode, the bridge window, exports and the Network Report;
 - Map Overlays, card width, Network Tools, the Internet node, Audio Devices Only;

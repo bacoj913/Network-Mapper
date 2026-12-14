@@ -53,6 +53,7 @@ NOTES = {  # the hint under each tab (hidden a few seconds after the page is sho
     "Dante": "Double-click a device to open its page in Config",
     "Switches": "Click a port to show it in Details. Double-click a title bar to open Config",
     "RTA": "The spectrum of the channels Dante Virtual Soundcard receives on this computer"}
+OFFLINE_NOTE = "Working offline: no live readings"
 TAPE_STYLES = (("split", "Split (Diagonal)"), ("edge", "Edge"))
 HEAD = 34  # an amplifier tile's title bar
 HEAD_ONE = 20  # (with Hide Names: one row, the name then its address and tape)
@@ -2285,6 +2286,7 @@ class MonitoringPage(QWidget):
         self.note_timer = QTimer(self)
         self.note_timer.setSingleShot(True)
         self.note_timer.timeout.connect(self.note.hide)
+        self.offline = False  # (Work Offline: no device is read live)
         self._tab(0)
 
     # --- the model -------------------------------------------------------------------------
@@ -2462,7 +2464,29 @@ class MonitoringPage(QWidget):
             self.stack.setCurrentIndex(2 if self.receivers.tiles else 3)
         else:
             self.stack.setCurrentIndex(4 + TABS.index(name) - 2)
-        self.note.setText(NOTES.get(name, NOTES["Amplifiers"]))
+        self.note.setText(OFFLINE_NOTE if self.offline else
+                          NOTES.get(name, NOTES["Amplifiers"]))
+        self._place_buttons()
+        self._start()
+
+    def set_offline(self, on):
+        """Work Offline: no device is read live (the tiles show the map's last readings, the
+        note says why); back online, the shown tab is read live again."""
+        on = bool(on)
+        if on == self.offline:
+            return
+        self.offline = on
+        self._stop()
+        for tile in self.amps.tiles.values():
+            tile.read_error = None
+            tile.set_reading(None)
+        self.note.setText(OFFLINE_NOTE if on else NOTES.get(TABS[self._current],
+                                                            NOTES["Amplifiers"]))
+        if on:
+            self.note_timer.stop()
+            self.note.show()
+        else:
+            self.note.hide()
         self._place_buttons()
         self._start()
 
@@ -2555,7 +2579,7 @@ class MonitoringPage(QWidget):
     def showEvent(self, event):
         super().showEvent(event)
         QTimer.singleShot(0, self, self._place_tabs)  # (resized while hidden: placed again)
-        if not self.note.isHidden() and not self.note_timer.isActive():
+        if not self.offline and not self.note.isHidden() and not self.note_timer.isActive():
             self.note_timer.start(NOTE_SECONDS * 1000)
         self._start()
 
@@ -2568,7 +2592,7 @@ class MonitoringPage(QWidget):
         the Wireless tab is, the preamps while the Dante tab is."""
         self._stop()
         live_tabs = ("Amplifiers", "Wireless", "Dante")
-        if not self.isVisible() or TABS[self._current] not in live_tabs:
+        if self.offline or not self.isVisible() or TABS[self._current] not in live_tabs:
             return
         if TABS[self._current] == "Dante":
             for device_id, tile in self.preamps.tiles.items():

@@ -984,8 +984,8 @@ class MainWindow(QMainWindow):
         self.act_sidebar.setShortcut(QKeySequence("Meta+Ctrl+S" if sys.platform == "darwin"
                                                   else "Ctrl+Alt+S"))
         self.act_settings = a("Settings…", lambda: self.edit_settings(), "Ctrl+,")
-        self.act_open = a("Open Map…", self.open_map, QKeySequence.Open)
-        self.act_save = a("Save Map…", self.save_map, QKeySequence.Save)
+        self.act_open = a("Open…", self.open_map, QKeySequence.Open)
+        self.act_save = a("Save", self.save_map, QKeySequence.Save)
         self.act_export = a("Picture of the Map…", self.export_picture, "Ctrl+E")
         self.act_export_all = a("Everything (Excel Workbook)…", lambda: self.export_table(None),
                                 "Ctrl+Shift+X")
@@ -1000,13 +1000,8 @@ class MainWindow(QMainWindow):
         # -- offline designs and routing files --
         self.act_offline = a("Work Offline", self.set_offline, "Ctrl+Shift+O", checkable=True)
         self.act_new_design = a("New Offline Design", self.new_design, "Ctrl+Shift+N")
-        self.act_open_design = a("Open Offline Design…", lambda: self.open_map(design=True))
-        self.act_open_design.setToolTip("Open a saved design and change it with no network; "
-                                        "Go Online compares it with the network")
         self.act_add_virtual = a("Add Virtual Device…", lambda: self.add_virtual(),
                                  "Ctrl+Shift+D")
-        self.act_save_routing = a("Save Routing…", self.save_routing, "Ctrl+Shift+R")
-        self.act_load_routing = a("Load Routing…", self.load_routing, "Ctrl+Shift+L")
         self.act_quit = a("Quit", self.close, QKeySequence.Quit)
         self.act_quit.setMenuRole(QAction.QuitRole)
 
@@ -1168,13 +1163,9 @@ class MainWindow(QMainWindow):
         self.act_settings.setMenuRole(QAction.PreferencesRole)
         self.act_rescan.setShortcuts([QKeySequence.Refresh, QKeySequence("Ctrl+R")])
         self.act_close = a("Close Window", self.close, QKeySequence.Close)
-        self.act_save.setText("Save Map")
-        self.act_save_as = a("Save Map As…", lambda: self.save_map(ask=True),
-                             QKeySequence.SaveAs)
-        # (A lambda: an action passes its checked state, which save_design took as its path.)
-        self.act_save_design = a("Save as Offline Design…", lambda: self.save_design())
-        self.act_save_design.setToolTip("Save the network as it is now as an offline design: "
-                                        "open it later to change it with no network")
+        self.act_save.setText("Save")
+        self.act_save_as = a("Save As…", lambda: self.save_as(), QKeySequence.SaveAs)
+        self.act_save_as.setToolTip("Save the map or only the routing")
         self.act_find_next = a("Find Next", lambda: self._find_again(1), QKeySequence.FindNext)
         self.act_find_prev = a("Find Previous", lambda: self._find_again(-1),
                                QKeySequence.FindPrevious)
@@ -1214,7 +1205,6 @@ class MainWindow(QMainWindow):
         # File
         m = bar.addMenu("&File")
         m.addAction(self.act_new_design)
-        m.addAction(self.act_open_design)
         m.addAction(self.act_open)
         self.recent_menu = m.addMenu("Open Recent")  # filled as it opens
         self.recent_menu.aboutToShow.connect(self._fill_recent)
@@ -1222,10 +1212,6 @@ class MainWindow(QMainWindow):
         m.addAction(self.act_close)
         m.addAction(self.act_save)
         m.addAction(self.act_save_as)
-        m.addAction(self.act_save_design)
-        m.addSeparator()
-        m.addAction(self.act_save_routing)
-        m.addAction(self.act_load_routing)
         m.addSeparator()
         m.addAction(self.act_import_profile)
         m.addAction(self.act_remove_profile)
@@ -1609,6 +1595,8 @@ class MainWindow(QMainWindow):
             self.switches_page.show_model(self.model, self.colors)
             self.clock_page.show_model(self.model, self.colors)
             self._fill_issues()
+        if hasattr(self, "monitoring_page"):
+            self.monitoring_page.set_offline(self.offline_mode)
         if all(hasattr(self, a) for a in ("engine_error", "interfaces", "scanning")):
             self._show_connection()
 
@@ -3095,8 +3083,7 @@ class MainWindow(QMainWindow):
                                     "network")
             self.log_page.add([eventlog.entry("info", "Offline", "Working offline")])
         else:
-            changed = self.design_dirty or any(d.get("virtual") for d in
-                                               (self.raw_model or {}).get("devices", []))
+            changed = "base" in (self.raw_model or {})  # (a design: always compared)
             self.pending_design = copy.deepcopy(self.raw_model) if changed else None
             self.pending_name = os.path.basename(self.saved_path) if self.saved_path else \
                 "The design"
@@ -3453,6 +3440,8 @@ class MainWindow(QMainWindow):
         """Apply a saved routing to the network (or to a saved map, offline): connect what
         differs, and clear the subscriptions that the file's receivers should not have."""
         if not self.model:
+            QMessageBox.information(self, APP_NAME, "No map yet. Wait for the scan, or open a "
+                                    "map or design, then open the routing file.")
             return
         if not path:
             path, _ = QFileDialog.getOpenFileName(self, "Load Routing", "",
@@ -5985,13 +5974,11 @@ class MainWindow(QMainWindow):
 
     # --- opening and saving maps ----------------------------------------------------------
 
-    def open_map(self, design=False):
-        """File → Open Map (or Open Offline Design: `design`): choose a saved map and show
-        it, offline."""
-        title = "Open Offline Design" if design else "Open Map"
-        kinds = ("Offline designs (*.nmdesign *.nmmap *.json)" if design else
-                 "Network maps and designs (*.nmmap *.nmdesign *.json)")
-        path, _ = QFileDialog.getOpenFileName(self, title, "", kinds)
+    def open_map(self):
+        """File → Open: choose a saved map (shown offline, to change) or a routing file
+        (applied to the map shown)."""
+        path, _ = QFileDialog.getOpenFileName(self, "Open", "",
+                                              "Maps and routing (*.nmmap *.nmdesign *.json)")
         if path:
             self.show_file(path)
 
@@ -6020,12 +6007,17 @@ class MainWindow(QMainWindow):
             with open(path, encoding="utf-8") as f:
                 model = json.load(f)
             kind = offline.file_kind(model)
+            if kind == "routing":  # (only the connections: applied to the map shown)
+                self.load_routing(path)
+                return
             if kind is None:
                 QMessageBox.warning(self, APP_NAME, "%s is not a network map or offline "
                                     "design.%s" % (os.path.basename(path), _other_file(model)))
                 return
             if kind == "scan":
                 model = topology.build(model)
+            if kind != "design":  # (every saved map opens as a design: Go Online compares)
+                model = offline.as_design(model, now=model.get("generated"))
         except (OSError, ValueError, KeyError) as err:
             QMessageBox.warning(self, APP_NAME, "Could not open %s:\n%s" % (path, err))
             return
@@ -6041,47 +6033,36 @@ class MainWindow(QMainWindow):
 
     def save_map(self, ask=False):
         """Save the map: to the file it came from or was last saved to (Save), or a new one
-        (Save As, or the first time)."""
+        (Save As, or the first time). Always saved as a design: opened again, it is changed
+        offline, and Go Online compares it with the network."""
         if not self.model:
             return
+        model = self.model if self.model.get("offline") else offline.as_design(self.model)
         path = self.saved_path if not ask else None
         if not path:
-            extension = offline.DESIGN_EXTENSION if self.model.get("offline") else \
-                offline.MAP_EXTENSION
-            name = os.path.splitext(self.saved_path)[0] + extension if self.saved_path else \
-                "network-%s-%s%s" % ("design" if self.model.get("offline") else "map",
-                                     time.strftime("%Y-%m-%d-%H%M", time.localtime(
-                                         self.model.get("generated") or time.time())),
-                                     extension)
-            path, _ = QFileDialog.getSaveFileName(
-                self, "Save Map As" if ask else "Save Map", name,
-                "Offline designs (*.nmdesign)" if self.model.get("offline") else
-                "Network maps (*.nmmap)")
+            name = os.path.splitext(self.saved_path)[0] if self.saved_path else \
+                "network-map-%s" % time.strftime("%Y-%m-%d-%H%M", time.localtime(
+                    self.model.get("generated") or time.time()))
+            path, _ = QFileDialog.getSaveFileName(self, "Save As" if ask else "Save",
+                                                  name + offline.MAP_EXTENSION,
+                                                  "Network maps (*.nmmap)")
         if path:
             with open(path, "w") as f:
-                json.dump(self.model, f, indent=1)
+                json.dump(model, f, indent=1)
             self.saved_path = path
             self._add_recent(path)
 
-    def save_design(self, path=None):
-        """File → Save as Offline Design: the network as it is now, saved as a design (opened
-        later, it is edited offline). Returns the path saved to, or None."""
+    def save_as(self):
+        """File → Save As: what to save (the map or only the routing), then where."""
         if not self.model:
-            return None
-        if path is None:
-            name = "network-design-%s%s" % (time.strftime(
-                "%Y-%m-%d-%H%M", time.localtime(self.model.get("generated") or time.time())),
-                offline.DESIGN_EXTENSION)
-            path, _ = QFileDialog.getSaveFileName(self, "Save as Offline Design", name,
-                                                  "Offline designs (*.nmdesign)")
-        if not path:
-            return None
-        with open(path, "w") as f:
-            json.dump(offline.as_design(self.model), f, indent=1)
-        self._add_recent(path)
-        self.log_page.add([eventlog.entry("info", "Offline", "Saved as an offline design: %s"
-                                          % os.path.basename(path))])
-        return path
+            return
+        dialog = offlinedialogs.SaveAsDialog("map", self)
+        if dialog.exec() != QDialog.Accepted:
+            return
+        if dialog.kind() == "routing":
+            self.save_routing()
+        else:
+            self.save_map(ask=True)
 
     # --- workspaces (the Workspace menu) -----------------------------------------------------
 

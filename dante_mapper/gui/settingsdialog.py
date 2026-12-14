@@ -97,7 +97,7 @@ CARD_WIDTHS = (("standard", "Standard"),
 ROUTING_CHANGES = (
     "Flows: click to subscribe or clear a Dante channel, or connect a Milan / AVB stream",
     "Connections: drag to connect, right-click to disconnect",
-    "File → Load Routing…",
+    "File → Open… a routing file",
     "Going online: Apply Design Routing",
 )
 

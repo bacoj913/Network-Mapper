@@ -22,10 +22,12 @@ DESIGN_EXTENSION = ".nmdesign"  # an offline design (File → Save as Offline De
 
 def file_kind(data):
     """What a file's JSON is: "design" (an offline design), "map" (a saved map), "scan" (a
-    scan's raw results, built into a map when opened), or None (something else: a company
-    profile, a station dump)."""
+    scan's raw results, built into a map when opened), "routing" (a routing file: only the
+    connections), or None (something else: a company profile, a station dump)."""
     if not isinstance(data, dict):
         return None
+    if data.get("app") == "network-mapper-routing":
+        return "routing"
     if isinstance(data.get("devices"), list) and "issues" in data:
         return "design" if data.get("offline") else "map"
     if isinstance(data.get("devices"), dict) and "interfaces" in data:

@@ -186,6 +186,15 @@ class OpenFileTest(unittest.TestCase):
             self.assertEqual(win.windowTitle(), "Network Mapper — Offline: venue.nmdesign")
             win.open_path(os.path.join(tmp, "old.json"))
             self.assertEqual(win.saved_path, os.path.join(tmp, "old.json"))
+            self.assertTrue(win.model.get("offline"))  # (a map opens as a design)
+            self.assertIn("base", win.model)
+            # A routing file opened: applied to the map shown (asked first).
+            from dante_mapper import routes
+            with open(os.path.join(tmp, "r.json"), "w") as f:
+                json.dump(routes.snapshot(win.model), f)
+            with mock.patch.object(win, "load_routing") as loaded:
+                win.open_path(os.path.join(tmp, "r.json"))
+            loaded.assert_called_once_with(os.path.join(tmp, "r.json"))
             with mock.patch.object(QMessageBox, "warning") as warned:
                 win.show_file(os.path.join(tmp, "dump.json"))
             self.assertIn("station dump", warned.call_args[0][2])

@@ -4,8 +4,9 @@ with the network when going online."""
 import html
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import (QComboBox, QDialog, QDialogButtonBox, QFormLayout, QLabel,
-                               QLineEdit, QPushButton, QSpinBox, QTextBrowser, QVBoxLayout)
+from PySide6.QtWidgets import (QButtonGroup, QComboBox, QDialog, QDialogButtonBox, QFormLayout,
+                               QLabel, QLineEdit, QPushButton, QRadioButton, QSpinBox,
+                               QTextBrowser, QVBoxLayout)
 
 from .. import offline
 from ..layout import natural_key
@@ -35,6 +36,47 @@ MAKERS = sorted({p[1] for p in PRESETS} | {
     "Allen & Heath", "DiGiCo", "Midas", "Avid", "Sennheiser", "Powersoft", "Lab.gruppen",
     "QSC", "Biamp", "Riedel", "Clear-Com", "PreSonus", "RME", "Adamson", "Audio-Technica"},
     key=str.lower)
+
+
+# File → Save As: what the file holds. (key, label, note under it)
+SAVE_KINDS = (
+    ("map", "Network Map", "Every device, link and connection. Opens offline to change; Go "
+                           "Online compares it with the network and offers to send its "
+                           "routing."),
+    ("routing", "Routing Only", "Only the connections. Open it on a network or map to "
+                                "connect the same channels."),
+)
+
+
+class SaveAsDialog(QDialog):
+    """File → Save As: what to save (the map or only the routing), before the file dialog."""
+
+    def __init__(self, default="map", parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Save As")
+        self.setMinimumWidth(400)
+        box = QVBoxLayout(self)
+        self.group = QButtonGroup(self)
+        for n, (key, label, note) in enumerate(SAVE_KINDS):
+            button = QRadioButton(label)
+            button.setChecked(key == default)
+            self.group.addButton(button, n)
+            box.addWidget(button)
+            text = QLabel(note)
+            text.setObjectName("emptyDetail")
+            text.setWordWrap(True)
+            text.setContentsMargins(22, 0, 0, 6)
+            box.addWidget(text)
+        buttons = QDialogButtonBox(QDialogButtonBox.Cancel)
+        save = buttons.addButton("Save…", QDialogButtonBox.AcceptRole)
+        save.setDefault(True)
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        box.addWidget(buttons)
+
+    def kind(self):
+        """The chosen kind: "map", "design" or "routing"."""
+        return SAVE_KINDS[max(0, self.group.checkedId())][0]
 
 
 class AddDeviceDialog(QDialog):

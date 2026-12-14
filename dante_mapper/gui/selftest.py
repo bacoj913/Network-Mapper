@@ -1779,8 +1779,8 @@ def _try_menus(win, report):
     if list(bar) != ["File", "Edit", "Scan", "Network Tools", "View", "Map", "Workspace",
                      "Window", "Help"]:
         problems.append("menu bar: %s" % list(bar))
-    for menu, want in (("File", ["Open Map…", "Open Recent", "Close Window", "Save Map",
-                                 "Save Map As…"]),
+    for menu, want in (("File", ["Open…", "Open Recent", "Close Window", "Save",
+                                 "Save As…"]),
                        ("Edit", ["Undo", "Copy", "Paste", "Select All", "Find"]),
                        ("Window", ["Minimize", "Zoom", "Bring All to Front"]),
                        ("Help", ["Network Mapper Help", "Keyboard Shortcuts"])):

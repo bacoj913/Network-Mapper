@@ -1,6 +1,7 @@
 """Tests for the map's layout and the app window. From the project folder (network-mapper):
 python -m unittest discover -s tests"""
 
+import json
 import os
 import sys
 import tempfile
@@ -1039,17 +1040,21 @@ class OpenFromMapTest(unittest.TestCase):
             if fill.get("via"):  # (the card it is reached through)
                 self.assertIn("Reached From", html)
             self.assertGreater(html.index("<h4>Issues</h4>"), html.index("Rename"))
-            # File → Save as Offline Design… asks where (the menu's checked state is not a
-            # path), and saves; File → Open Offline Design… is in the menu.
+            # File → Save As: the choice (map or routing), then where; a map is saved as a
+            # design (opened again, Go Online compares it with the network).
             from unittest import mock
-            from PySide6.QtWidgets import QFileDialog
-            path = os.path.join(tmp, "design.json")
-            with mock.patch.object(QFileDialog, "getSaveFileName",
-                                   return_value=(path, "")) as asked:
-                win.act_save_design.trigger()
+            from PySide6.QtWidgets import QDialog, QFileDialog
+            from dante_mapper.gui import offlinedialogs
+            path = os.path.join(tmp, "show.nmmap")
+            with mock.patch.object(offlinedialogs.SaveAsDialog, "exec",
+                                   return_value=QDialog.Accepted), \
+                    mock.patch.object(QFileDialog, "getSaveFileName",
+                                      return_value=(path, "")) as asked:
+                win.act_save_as.trigger()
             self.assertTrue(asked.called)
-            self.assertTrue(os.path.exists(path))
-            self.assertEqual(win.act_open_design.text(), "Open Offline Design…")
+            with open(path) as f:
+                self.assertTrue(json.load(f).get("offline"))
+            self.assertEqual(win.act_save_as.text(), "Save As…")
             win.close()
 
 

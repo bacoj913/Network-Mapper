@@ -245,7 +245,7 @@ application idle until a card is chosen in the status bar.
 
 ### Menus
 
-- **File**: new offline design, open and save maps, Save / Load Routing, Import / Remove
+- **File**: new offline design, Open, Save, Save As (map or routing only), Import / Remove
   Company Profile, Company Profile Manager, Export.
 - **Edit**: undo, copy, Find, Rename Device, Add Virtual Device, Clear Log.
 - **Scan**: Rescan, Work Offline, Settings, Flash Front Panel, Scan Log (the scanner's own
@@ -314,8 +314,8 @@ application idle until a card is chosen in the status bar.
 
 #### Save and load routing
 
-**File → Save Routing** and **Load Routing** store every connection in a file, similar to
-Milan Manager's network state.
+**File → Save As → Routing Only** stores every connection in a file, similar to Milan
+Manager's network state. **File → Open** a routing file to load it.
 
 - You can load the file on another day, or after someone has changed the routing. The
   application makes the connections that differ and clears the channels that the file's
@@ -439,7 +439,7 @@ To change routing:
 - The application sends a Dante subscription (ARC, to the receiver) or an AVB / Milan stream
   connection (ACMP `CONNECT_RX` / `DISCONNECT_RX`, to the listener).
 - Each change is recorded in the Log.
-- On a saved map, changes edit the map (offline editing); **Save Map** stores them.
+- On a saved map, changes edit the map (offline editing); **Save** stores them.
 
 ### Connections
 
@@ -897,7 +897,7 @@ you want. Each feature can be enabled individually:
 - **Change routing on the network**. This enables:
   - Flows: click to subscribe or clear a Dante channel, or to connect an AVB / Milan stream.
   - Connections: drag to connect, right-click to disconnect.
-  - **File → Load Routing** onto the network.
+  - **File → Open** a routing file onto the network.
   - When going back online: Apply Design Routing.
   - **Ask before each change** adds a confirmation to every change.
 - **Change device settings**: right-click a Dante device → **Device Settings…** (see
@@ -1029,7 +1029,7 @@ work on a system with no devices connected, or change a live system without affe
 - **Scan → Work Offline** (⇧⌘O (macOS) / Ctrl+Shift+O (Windows)) converts the map on screen into
   a design. Routing changes (Flows, Connections) are applied to the design, not to the devices.
   Nothing is sent, and the network is not scanned.
-- An opened saved map is always offline.
+- A saved map always opens offline, as a design. Going back online compares it with the network.
 - **File → New Offline Design** (⇧⌘N (macOS) / Ctrl+Shift+N (Windows)) starts an empty design.
 - **Edit → Add Virtual Device…** (⇧⌘D (macOS) / Ctrl+Shift+D (Windows), or right-click a switch
   and choose **Add Virtual Device Here…**) adds a device that is not yet on the network.
@@ -1038,7 +1038,7 @@ work on a system with no devices connected, or change a live system without affe
     port it connects to.
   - The device is marked **NEW** on the map and is routed like any other device.
   - To remove a device, right-click it and choose **Remove from Design**.
-- **File → Save Map** saves the design so that you can open it again later.
+- **File → Save** saves the design so that you can open it again later.
 - **Going back online** (choosing Work Offline again, or Rescan) scans the network and then
   compares the design with it: missing devices, extra devices, devices of a different model,
   and routing that differs.
@@ -1110,8 +1110,7 @@ for handover or to keep with a show file:
 | Work Offline | ⇧⌘O | Ctrl+Shift+O |
 | New Offline Design | ⇧⌘N | Ctrl+Shift+N |
 | Add Virtual Device | ⇧⌘D | Ctrl+Shift+D |
-| Save Routing / Load Routing | ⇧⌘R / ⇧⌘L | Ctrl+Shift+R / Ctrl+Shift+L |
-| Open / Save / Save As map | ⌘O / ⌘S / ⇧⌘S | Ctrl+O / Ctrl+S / Ctrl+Shift+S |
+| Open / Save / Save As | ⌘O / ⌘S / ⇧⌘S | Ctrl+O / Ctrl+S / Ctrl+Shift+S |
 | Export everything (workbook) | ⇧⌘X | Ctrl+Shift+X |
 | Picture of the map | ⌘E | Ctrl+E |
 | Settings | ⌘, | Ctrl+, |
