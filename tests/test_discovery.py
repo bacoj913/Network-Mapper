@@ -726,3 +726,14 @@ class TopologyAvbTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class MdnsAddressGoneTest(unittest.TestCase):
+    def test_browse_skips_an_address_that_cannot_be_used(self):
+        """An interface address that went away (Errno 49) is logged and skipped."""
+        lines = []
+        with mock.patch.object(mdns, "_socket",
+                               side_effect=OSError(49, "Can't assign requested address")):
+            cache = mdns.browse_cache(0.1, "192.0.2.7", [], log=lines.append)
+        self.assertEqual(cache.devices(), {})
+        self.assertIn("192.0.2.7", lines[0])

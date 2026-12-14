@@ -336,13 +336,17 @@ def _socket(interface_ip=None):
     """A UDP socket on a random port for sending queries (and receiving legacy unicast
     answers), on `interface_ip`'s interface if given."""
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_UDP)
-    sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_TTL, 255)
-    if interface_ip:
-        sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_IF,
-                        socket.inet_aton(interface_ip))
-        sock.bind((interface_ip, 0))
-    else:
-        sock.bind(("", 0))
+    try:
+        sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_TTL, 255)
+        if interface_ip:
+            sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_IF,
+                            socket.inet_aton(interface_ip))
+            sock.bind((interface_ip, 0))
+        else:
+            sock.bind(("", 0))
+    except OSError:
+        sock.close()
+        raise
     return sock
 
 
@@ -374,7 +378,12 @@ def browse_cache(duration=3.0, interface_ip=None, services=DANTE_SERVICES, log=N
     cache = cache or RecordCache()
     services = list(services)
     reverse = [reverse_name(ip) for ip in reverse_ips]
-    sock = _socket(interface_ip)
+    try:
+        sock = _socket(interface_ip)
+    except OSError as e:  # (the address went away or is not up yet: a VLAN interface down)
+        if log:
+            log("  mDNS: cannot send from %s: %s" % (interface_ip, e.strerror or e))
+        return cache
     listener = _listener(interface_ip)
     socks = [s for s in (sock, listener) if s]
     try:
