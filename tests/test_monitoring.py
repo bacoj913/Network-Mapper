@@ -340,18 +340,21 @@ class PortBlinkTest(unittest.TestCase):
 class AmpTileTest(unittest.TestCase):
     """An amplifier tile: a reading that changes only the meters moves only the meters."""
 
-    def test_height_not_from_width(self):
-        """A tile's height does not follow its width: a long error that wraps to fewer lines
-        when widened made the page's fit and the tiles' width take turns (the tiles jumped)."""
+    def test_api_error_one_line(self):
+        """An API error: one short line on the tile, as tall as an OK tile (a long error
+        wrapped onto more lines made every tile taller, the page smaller, with scroll bars);
+        the full error in the tooltip."""
+        error = "No answer (timed out); HTTP Error 409: Conflict"
         d = {"id": "a1", "name": "AMP-1", "kind": "amplifier", "ips": ["192.0.2.10"],
-             "unica": {"health": {"temps": [40.0] * 4},
-                       "state_error": "No answer (timed out); HTTP Error 409: Conflict"}}
+             "unica": {"health": {"temps": [40.0] * 4}}}
+        ok = monitoring.AmpTile(d, None, "split")
+        ok.set_reading(None)
+        d = dict(d, unica={"health": {"temps": [40.0] * 4}, "state_error": error})
         tile = monitoring.AmpTile(d, None, "split")
         tile.set_reading(None)
-        narrow = tile.height()
-        tile.set_tile_width(int(monitoring.TILE_W * 2))
-        tile.set_reading(None)
-        self.assertEqual(tile.height(), narrow)
+        self.assertEqual(tile.info.text(), "API Error")
+        self.assertIn(error, tile.info.toolTip())
+        self.assertEqual(tile.height(), ok.height())
 
     def test_meters_only(self):
         d = {"id": "a1", "name": "AMP-1", "kind": "amplifier", "ips": ["192.0.2.10"],
@@ -534,10 +537,9 @@ class FitTest(unittest.TestCase):
         view.fit()
         self.assertEqual(page.size(), size)
 
-    def test_scroll_bar_does_not_refit(self):
-        """A scroll bar shown or hidden (by the fit, or an overlay bar on a Mac) does not fit
-        the page again: else the fit and the scroll bar take turns and the tiles jump back
-        and forth."""
+    def test_no_scroll_bars(self):
+        """No scroll bars, even zoomed past the view (moved with pan and zoom): a bar shown
+        by a page a pixel too large took room, and a second bar came."""
         from PySide6.QtWidgets import QLabel, QVBoxLayout, QWidget
         page = QWidget()
         QVBoxLayout(page).addWidget(QLabel("AMP-MAIN-L"))
@@ -545,16 +547,11 @@ class FitTest(unittest.TestCase):
         view.resize(400, 200)
         view.show()
         view.fit()
-        view.timer.stop()
-        view.zoom_by(3.0)  # (larger than the view: its scroll bars shown)
+        view.zoom_by(3.0)
         QApplication.processEvents()
-        self.assertTrue(view.verticalScrollBar().isVisible())
-        self.assertFalse(view.timer.isActive())
-        view.resize(300, 200)  # (the window resized: fitted again)
-        QApplication.processEvents()
-        QApplication.processEvents()
-        self.assertEqual(view.fitted_for, view.room())
-        self.assertEqual(view.room().width(), 300)
+        self.assertFalse(view.verticalScrollBar().isVisible())
+        self.assertFalse(view.horizontalScrollBar().isVisible())
+        self.assertEqual(view.room(), view.viewport().size())
         view.close()
 
 

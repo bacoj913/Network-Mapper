@@ -581,13 +581,15 @@ class Tile(QWidget):
         address = (self.device.get("ips") or [""])[0]
         return " · ".join(x for x in (address, self.label) if x)
 
-    def show_state(self, problems, parts, read):
+    def show_state(self, problems, parts, read, brief=None):
         """The bottom line: the worst problem (its own and the scan's, without the device's
-        name) or OK / Not read, in that problem's color, then `parts`."""
+        name) or OK / Not read, in that problem's color, then `parts`. `brief`: a shorter
+        text for a problem, shown on the tile (the full text in the tooltip)."""
         problems = [p for p in problems if (p[1], self.id) not in Tile.suppressed]
         severity, text = _worst(problems + self.issues)
         self.key = severity if severity in ("error", "warning") else None
-        state = without_name(text, self.device["name"]) or ("OK" if read else "Not read")
+        state = (brief or {}).get(text) or without_name(text, self.device["name"]) or (
+            "OK" if read else "Not read")
         # (every problem in the tooltip, worst first; the count of the others on the tile)
         listed = sorted({p for p in problems + self.issues if p[1]},
                         key=lambda p: -SEVERITY.get(p[0], 0))
@@ -957,12 +959,16 @@ class AmpTile(Tile):
         self.inputs.set_room(room)
         self.outputs.set_room(room)
         mains = None
+        brief = None
         if d.get("unica") is not None or "health" in kept:
             health = kept.get("health") or {}
             problems = unica.problems(name, health, unica.model_outputs(
                 (d.get("unica") or {}).get("model"))) if health else []
             if getattr(self, "read_error", None):
                 problems = [("error", "Powersoft API: " + self.read_error)] + list(problems)
+                # (on the tile: one short line, the full error in the tooltip; a long error
+                # wrapped onto more lines made every tile taller, the page smaller)
+                brief = {problems[0][1]: "API Error"}
             backup = {}
             for src in unica.input_sources({"inputs": kept.get("inputs"),  # (routed only)
                                             "outputs": kept.get("outputs"),
@@ -989,7 +995,7 @@ class AmpTile(Tile):
             problems = list(problems) + [("info", "Standby")]  # (shown in place of OK)
         self.show_state(problems, [units.temp(max(temps)) if temps else "",
                                    "" if mains is None else "Mains OK" if mains else
-                                   "Mains fault"], bool(kept))
+                                   "Mains fault"], bool(kept), brief)
         self.box.activate()  # (its height: what it holds, the state line as filled in)
         # (as tall as the narrowest tile needs, whatever its width: a height that followed
         # the width, a wrapped error taking fewer lines when widened, made the page's fit and
@@ -1324,7 +1330,8 @@ class PageProxy(QGraphicsProxyWidget):
 
 class FitView(QGraphicsView):
     """A page scaled to fill the window, as the map is zoomed to fit: larger in a large
-    window (up to MAX_SCALE), smaller in a small one (down to MIN_SCALE, then scrolled).
+    window (up to MAX_SCALE), smaller in a small one (down to MIN_SCALE, then panned;
+    no scroll bars).
     Zoom as on the map: Ctrl / Cmd + scroll or a pinch, around the pointer (View → Zoom In,
     Zoom Out and Zoom to Fit too)."""
 
@@ -1338,6 +1345,10 @@ class FitView(QGraphicsView):
         if max_scale:
             self.MAX_SCALE = max_scale
         self.setFrameShape(QFrame.NoFrame)
+        # (no scroll bars: moved with pan and zoom, or the scroll wheel; a bar shown by a
+        # page a pixel too large took room, and a second bar came)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing)
         self.setAlignment(Qt.AlignHCenter | Qt.AlignTop)
         self.setScene(QGraphicsScene(self))
