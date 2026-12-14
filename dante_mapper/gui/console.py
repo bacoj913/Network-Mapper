@@ -181,6 +181,8 @@ def _default():
 
 
 def _key(dark):
+    if switcher():  # (the earlier key, as tall as a lit switcher key: its thick base)
+        return KEY[dark] + " border-bottom-width: 3px; border-radius: 4px;"
     return CLASSIC_KEY if classic() else SLATE_KEY if slate() else PLASMA_KEY if plasma() \
         else KEY[dark]
 
