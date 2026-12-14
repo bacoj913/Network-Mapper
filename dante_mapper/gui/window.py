@@ -3132,6 +3132,8 @@ class MainWindow(QMainWindow):
         self.act_offline.setToolTip(
             "Go Online: scan, then compare the design with the network" if self.offline_mode
             else "Go Offline: change the map as a design, not the network")
+        if hasattr(self, "monitoring_page"):  # (offline: no amplifier is read live)
+            self.monitoring_page.set_offline(self.offline_mode)
         if all(hasattr(self, a) for a in ("engine_error", "interfaces", "scanning")):
             self._show_connection()
 

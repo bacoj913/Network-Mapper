@@ -913,6 +913,8 @@ class AmpTile(Tile):
                 return
         if reading is None:  # (what the scan found)
             ps = d.get("unica") or {}
+            if ps.get("state_error") and not ps.get("dmd"):  # (as the Errors list says)
+                self.read_error = ps["state_error"]
             reading = {"health": ps.get("health") or {}, "standby": ps.get("standby")} \
                 if ps else d.get("lacoustics") or {}
         self.kept = dict(getattr(self, "kept", {}), **{

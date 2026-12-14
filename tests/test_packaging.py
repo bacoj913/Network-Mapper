@@ -184,6 +184,7 @@ class OpenFileTest(unittest.TestCase):
             self.assertEqual(len(win.model["devices"]), len(model["devices"]))
             win._show_connection()
             self.assertEqual(win.windowTitle(), "Network Mapper — Offline: venue.nmdesign")
+            self.assertTrue(win.monitoring_page.offline)  # (no amplifier read live)
             win.open_path(os.path.join(tmp, "old.json"))
             self.assertEqual(win.saved_path, os.path.join(tmp, "old.json"))
             self.assertTrue(win.model.get("offline"))  # (a map opens as a design)
