@@ -5290,8 +5290,10 @@ class MainWindow(QMainWindow):
                 len(subs), len(d["rx_channels"]))
             for c in subs:
                 color = S.get(c["severity"], S["warning"]) if c["severity"] != "ok" else S["ok"]
+                # (channel@device stays on one line; the status wraps instead)
                 html += ("<tr><td style='padding:1px 10px 1px 0'>%s</td><td style='padding-right:"
-                         "10px'>%s@%s</td><td><span style='color:%s'>●</span> %s</td></tr>" % (
+                         "10px; white-space:nowrap'>%s@%s</td><td><span style='color:%s'>●</span>"
+                         " %s</td></tr>" % (
                              esc(c["name"]), esc(c["tx_channel"]), esc(c["tx_device"]), color,
                              esc(c["status_text"])))
             html += "</table>"
