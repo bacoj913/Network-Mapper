@@ -11,15 +11,14 @@ import ipaddress
 import json
 import threading
 
-from PySide6.QtCore import QObject, QRect, QSize, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QObject, QRect, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import (QColor, QCursor, QIcon, QKeySequence, QPainter, QPixmap,
                            QShortcut)
-from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QDialog, QFileDialog, QFrame,
-                               QHBoxLayout, QHeaderView, QLabel, QLineEdit, QListWidget,
+from PySide6.QtWidgets import (QAbstractItemView, QApplication, QComboBox, QDialog, QFileDialog,
+                               QFrame, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QListWidget,
                                QListWidgetItem, QMenu, QMessageBox, QPushButton, QSpinBox,
-                               QStackedWidget, QStyle, QStyledItemDelegate,
-                               QStyleOptionViewItem, QTableWidget, QTableWidgetItem,
-                               QToolTip, QVBoxLayout, QWidget)
+                               QStackedWidget, QStyle, QStyledItemDelegate, QStyleOptionViewItem,
+                               QTableWidget, QTableWidgetItem, QToolTip, QVBoxLayout, QWidget)
 
 from .. import company, trunk
 from . import tablefit, theme
@@ -53,6 +52,24 @@ def combo_space():
         button.deleteLater()
         _COMBO_SPACE.append(max(34, *widths) + 4)
     return _COMBO_SPACE[0]
+
+
+class _WheelScrolls(QObject):
+    """Sends the wheel over a closed table drop-down to the table, so scrolling the list
+    does not change the drop-down it passes over."""
+
+    def eventFilter(self, obj, event):
+        if event.type() != QEvent.Wheel or obj.view().isVisible():
+            return False
+        w = obj.parentWidget()
+        while w is not None and not isinstance(w, QAbstractItemView):
+            w = w.parentWidget()
+        if w is not None:
+            QApplication.sendEvent(w.viewport(), event)
+        return True
+
+
+WHEEL_SCROLLS = _WheelScrolls()
 
 
 SEVERITY_COLOR = {"error": "error", "warning": "warning", "ok": "text", "info": "muted"}
@@ -152,6 +169,7 @@ class ComboDelegate(QStyledItemDelegate):
         box = QComboBox(parent)
         box.setEditable(self.editable)
         box.setFocusPolicy(Qt.StrongFocus)
+        box.installEventFilter(WHEEL_SCROLLS)
         for text, value, icon in self.choices(index.row()):
             if icon is not None:
                 box.addItem(icon, text, value)
