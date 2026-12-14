@@ -3292,7 +3292,8 @@ def join_devices(model, pairs=(), auto=False, units=False):
         ports = (keep.get("ports") or [port_entry(keep)]) + \
             (other.get("ports") or [port_entry(other)])
         keep["ports"] = sorted(ports, key=lambda p: p["what"] != "Management")
-        if managed(other) and not managed(keep) and other["name"] != keep["name"]:
+        if managed(other) and not managed(keep) and other["name"] != keep["name"] and \
+                not naming.is_id(other["name"]):
             keep["original_name"] = keep.get("original_name") or keep["name"]
             keep["name"] = other["name"]
             renamed[keep["id"]] = keep["name"]

@@ -51,6 +51,10 @@ def is_id(name):
         return True
     if re.fullmatch(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", text):
         return True
+    # A short hex code (a station's default name, from its MAC or serial: "ff0814b9").
+    if re.fullmatch(r"[0-9a-f]{6,11}", text) and re.search(r"\d", text) and \
+            re.search(r"[a-f]", text):
+        return True
     # An IPv4 address or a MAC.
     if (re.fullmatch(r"\d+\.\d+\.\d+\.\d+", text)
             or re.fullmatch(r"([0-9a-f]{2}[:-]){5}[0-9a-f]{2}", text)):

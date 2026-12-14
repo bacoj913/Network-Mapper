@@ -1449,9 +1449,11 @@ class NamesTest(unittest.TestCase):
         """Ids, hashes, addresses and MACs are not taken for names; real names are."""
         from dante_mapper import names
         for text in ("0e6d66388e380bae", "D24f-F1-f97192b0ea96453e5740e3e1c5199116",
-                     "amzn.dmgr:72D381055F22954CDA5", "10.0.0.22", "a4:83:e7:00:00:99"):
+                     "amzn.dmgr:72D381055F22954CDA5", "10.0.0.22", "a4:83:e7:00:00:99",
+                     "ab0123cd"):
             self.assertTrue(names.is_id(text), text)
-        for text in ("Living Room", "MyQ-42C", "shelly1-AC5CF9", "Hue Bridge - 878F9C"):
+        for text in ("Living Room", "MyQ-42C", "shelly1-AC5CF9", "Hue Bridge - 878F9C",
+                     "decade", "CCArcadi-24946a"):
             self.assertFalse(names.is_id(text), text)
 
     def test_best_name(self):
@@ -2266,6 +2268,17 @@ class StationInterfacesTest(unittest.TestCase):
         self.assertEqual(sorted(d["id"] for d in joined["devices"]), ["dn", "lq"])
         self.assertEqual(next(d for d in joined["devices"] if d["id"] == "dn")["name"],
                          "Station")
+
+    def test_station_with_an_id_name_keeps_the_dante_name(self):
+        """A station that calls itself by a hex code keeps its Dante name on the map."""
+        model = {"devices": [
+            {"id": "st", "name": "ab0123cd", "kind": "other", "macs": ["02:00:00:00:00:10"],
+             "comms": {"system": "ccm"}, "attachments": [{"switch": "s1", "if": 7}]},
+            {"id": "dn", "name": "CCArcadi-000001", "kind": "dante", "dante": {"x": 1},
+             "macs": ["02:00:00:00:01:01"], "comms": {"system": "ccm", "error": "timed out"},
+             "attachments": [{"switch": "s1", "if": 7}]}]}
+        joined = topology.join_devices(model, auto=True)
+        self.assertEqual([d["name"] for d in joined["devices"]], ["CCArcadi-000001"])
 
     def test_rts_unit_ports(self):
         """An RTS unit's MAC-only ports on its switch port (an RTS MAC, and its Dante MAC with
