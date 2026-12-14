@@ -527,6 +527,7 @@ class MainWindow(QMainWindow):
             self.offline = {}
         self.colorblind = self.settings.value("colorblind", False, type=bool)
         self.vibrant = self.settings.value("vibrant", True, type=bool)
+        theme.set_accent(str(self.settings.value("pref_accent", "orange")))
         theme.set_mode(self.dark, self.colorblind, self.vibrant,
                        str(self.settings.value("pref_ui_style", "flat")))
         self.engine = None
@@ -5510,7 +5511,8 @@ class MainWindow(QMainWindow):
                     "beta_routing", "beta_device", "beta_intercom", "beta_ps_channel",
                     "beta_preamp", "beta_bridge", "confirm_changes", "round_corners",
                     "vlan_labels", "port_tags", "join_stations", "earlier_names", "monitor_tape",
-                    "ui_style", "meter_style", "meter_unit", "meter_reference", "meter_fall",
+                    "ui_style", "accent", "meter_style", "meter_unit", "meter_reference",
+                    "meter_fall",
                     "meter_input", "meter_limiter", "meter_clamp", "line_meter", "peak_hold",
                     "debug_tools",
                     "switch_blink", "trunk", "trunk_interfaces",
@@ -5530,8 +5532,10 @@ class MainWindow(QMainWindow):
         from .glensoundview import (set_meter_fall, set_meter_gr, set_meter_input,
                                     set_meter_style, set_meter_unit)
         set_meter_style(p["meter_style"])
-        if theme.style_name() != (p.get("ui_style") or "flat"):  # Flat, Console, CRT..
-            theme.set_style(p.get("ui_style") or "flat")
+        if theme.style_name() != (p.get("ui_style") or "flat") or \
+                theme.MODE.get("accent", "orange") != (p.get("accent") or "orange"):
+            theme.set_style(p.get("ui_style") or "flat")  # (Flat, Console, CRT, ...)
+            theme.set_accent(p.get("accent") or "orange")
             self.apply_theme()
             if self.model and not initial:
                 self._redraw()  # (the map cards: raised in Console, their outline larger)

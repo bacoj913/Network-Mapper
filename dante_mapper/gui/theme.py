@@ -43,6 +43,10 @@ CONSOLE_DARK = {
     "row_hover": "#173248", "row_selected": "#24506f", "row_related": "#1a3a52",
     "line": "#8fb3cf", "link": "#b9d4e8", "label": "#d3e4ee",
 }
+# Console's Blue accent (Settings → Appearance → Accent): keys lit blue, as a video
+# switcher's backlit keys; the accent color blue.
+CONSOLE_BLUE = {"accent": "#2f7cf0", "accent_text": "#041a3d"}
+ACCENTS = ("orange", "blue")
 # On the light console's blue screens: the status and kind colors deeper, as printed legends.
 CONSOLE_LIGHT_STATUS = {
     "ok": "#1d7a3a", "warning": "#6c3f00", "error": "#901f18", "info": "#1f4fa0",
@@ -143,7 +147,8 @@ def base_colors(dark):
     if MODE.get("style") == "classic":
         return CLASSIC
     if MODE.get("style") == "console":
-        return CONSOLE_DARK if dark else CONSOLE_LIGHT
+        own = CONSOLE_DARK if dark else CONSOLE_LIGHT
+        return dict(own, **CONSOLE_BLUE) if MODE.get("accent") == "blue" else own
     return DARK if dark else LIGHT
 
 
@@ -169,6 +174,11 @@ def set_style(name):
     MODE["overlay"] = name if name in OVERLAYS else None
     name = OVERLAYS.get(name, name)
     MODE["style"] = name if name in STYLES else "flat"
+
+
+def set_accent(name):
+    """Console's accent: "orange" (the default) or "blue" (video switcher keys)."""
+    MODE["accent"] = name if name in ACCENTS else "orange"
 
 
 def style_name():

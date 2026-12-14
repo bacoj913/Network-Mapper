@@ -30,7 +30,7 @@ def _lit_sheet(color, text):
     and Classic the style's own lit key (raised orange, pressed in glowing, pressed in)."""
     sheet = "QPushButton { padding: 0px; font-weight: 600; } QPushButton:checked { %s }"
     if console.on():
-        return sheet % console.lit()
+        return sheet % console.channel_lit()
     return sheet % ("background: %s; border-color: %s; color: %s;" % (color, color, text))
 
 

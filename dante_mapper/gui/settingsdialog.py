@@ -44,7 +44,8 @@ BETA_PAGES = {"Trunk Mode": "trunk"}  # (listed only while Beta and that checkbo
 # Every setting that is not a scan option, with its default.
 PREFS = {
     "startup": "scan", "start_default": False, "auto_rescan": 0, "text_size": "default",
-    "units": "metric", "ui_style": "flat", "meter_style": "solid", "meter_unit": "dBFS",
+    "units": "metric", "ui_style": "flat", "accent": "orange", "meter_style": "solid",
+    "meter_unit": "dBFS",
     "meter_reference": "ebu", "meter_fall": False,
     "meter_input": "ppm", "meter_limiter": True, "meter_clamp": True, "line_meter": "dBu",
     "peak_hold": False,
@@ -78,6 +79,7 @@ AUTO_RESCAN = ((0, "Never"), (30, "Every 30 seconds"), (60, "Every minute"),
 TEXT_SIZES = (("small", "Small", 0.9), ("default", "Standard", 1.0), ("large", "Large", 1.15),
               ("larger", "Larger", 1.3))
 UNITS = (("metric", "Metric (°C, m)"), ("imperial", "Imperial (°F, ft)"))
+ACCENTS = (("orange", "Orange"), ("blue", "Blue"))
 UI_STYLES = (("flat", "Flat"), ("console", "Console"), ("crt", "CRT"), ("plasma", "Plasma"),
              ("classic", "Classic"))
 METER_STYLES = (("solid", "Solid"), ("segmented", "Segmented"), ("lcd", "LCD"),
@@ -738,6 +740,10 @@ class SettingsDialog(QDialog):
         clips.clicked.connect(_clear_clips)
         form.addRow("", clips)
 
+    def _accent_shown(self, *_):
+        """Accent: for Console and CRT only."""
+        self.accent.setEnabled(self.ui_style.currentData() in ("console", "crt"))
+
     def _appearance(self, form):
         """The Appearance page: theme, colors, text size, flashing lights and tooltips."""
         self.dark = QCheckBox("Dark theme")
@@ -750,11 +756,16 @@ class SettingsDialog(QDialog):
         self.colorblind.setChecked(bool(self.prefs["colorblind"]))
         self.ui_style = _combo(UI_STYLES, self.prefs.get("ui_style") or "flat")
         self.ui_style.setToolTip("Flat: plain and rounded. Console: a mixing console's chassis, "
-                                 "raised keys lit orange, blue LCD screens. CRT: Console with "
-                                 "curved tube screens. Plasma: the "
+                                 "switcher keys lit in the accent, blue LCD screens. CRT: "
+                                 "Console with curved tube screens. Plasma: the "
                                  "console in black, its screens lit orange. Classic: gray "
                                  "3D keys, white screens, navy selection")
         form.addRow("Style", self.ui_style)
+        self.accent = _combo(ACCENTS, self.prefs.get("accent") or "orange")
+        self.accent.setToolTip("The color of lit keys. Channel On keys stay orange")
+        self.ui_style.currentIndexChanged.connect(self._accent_shown)
+        form.addRow("Accent", self.accent)
+        self._accent_shown()
         form.addRow("", _note("Plasma: the screens are always dark; Dark theme off gives a "
                               "slate chassis with cream keys. Classic is always light."))
         form.addRow("Colors", self.dark)
@@ -1246,6 +1257,7 @@ class SettingsDialog(QDialog):
             set_combo(self.text_size, d["text_size"])
             set_combo(self.units, d["units"])
             set_combo(self.ui_style, d["ui_style"])
+            set_combo(self.accent, d["accent"])
             set_combo(self.meter_style, d["meter_style"])
             set_combo(self.tooltip_delay, d["tooltip_delay"])
         elif page == "Meters":
@@ -1332,6 +1344,7 @@ class SettingsDialog(QDialog):
             "text_size": self.text_size.currentData(), "blink": self.blink.isChecked(),
             "units": self.units.currentData(),
             "ui_style": self.ui_style.currentData(),
+            "accent": self.accent.currentData(),
             "meter_style": self.meter_style.currentData(),
             "meter_fall": False,  # (Smooth Fall: no longer offered)
             "meter_input": self.meter_input.currentData(),

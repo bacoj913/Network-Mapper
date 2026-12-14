@@ -58,6 +58,30 @@ CHECKER = {False: ("#e4e7eb", "#b7bcc4"), True: ("#3a3f46", "#24282e")}
 SCROLL = 17  # px: a classic scroll bar's width and the size of its arrow buttons
 
 
+# Console's keys: a video switcher's. Light gray translucent caps with a bright top edge and a
+# tall dark bottom edge (the key's height), on either chassis; lit, the cap glows from
+# inside in the accent (orange or blue). The channel On keys stay the console's orange
+# (channel_lit).
+SWITCHER_KEY = ("background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #ffffff, "
+                "stop:0.14 #f0f2f5, stop:0.55 #dce0e5, stop:0.88 #c3c8cf, stop:1 #a9afb7); "
+                "color: #1c2533; border: 1px solid #5d636c; border-top-color: #ffffff; "
+                "border-left-color: #e6e9ed; border-right-color: #868c95; "
+                "border-bottom: 3px solid #3e434a; border-radius: 4px;")
+SWITCHER_HOVER = "stop:0 #ffffff, stop:0.14 #f6f7f9, stop:0.55 #e6e9ed, stop:0.88 #cfd4da, " \
+    "stop:1 #b6bcc4"
+SWITCHER_LIT = ("background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #f2f8ff, "
+                "stop:0.16 #bcdcff, stop:0.55 #66acff, stop:1 #2d74e6); color: #041a3d; "
+                "border: 1px solid #1d4fa8; border-top-color: #e8f3ff; "
+                "border-left-color: #a9cdfb; border-right-color: #1d4fa8; "
+                "border-bottom: 3px solid #143b80; border-radius: 4px;")
+SWITCHER_LIT_ORANGE = ("background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #fff5ee, "
+                       "stop:0.16 #ffd3b2, stop:0.55 #ff9c5e, stop:1 #e8642a); "
+                       "color: #2a1206; border: 1px solid #9c3f14; "
+                       "border-top-color: #fff0e4; border-left-color: #ffc9a3; "
+                       "border-right-color: #9c3f14; border-bottom: 3px solid #7a2c0a; "
+                       "border-radius: 4px;")
+
+
 # Plasma (always dark): the chassis near black; the screens black, lit orange.
 PLASMA_PICK = "background: #5a2008; color: #ffd6b8;"
 PLASMA_STRIPE = ("#140905", "#24120a", "#040100")
@@ -135,6 +159,21 @@ def lit():
     return _lit()
 
 
+def switcher():
+    """Whether the keys are video switcher keys: Console and CRT, with either accent."""
+    return theme.MODE.get("style") == "console"
+
+
+def blue():
+    """Whether Console (or CRT) has the Blue accent: keys lit blue."""
+    return switcher() and theme.MODE.get("accent") == "blue"
+
+
+def channel_lit():
+    """A channel's On key lit: always the console's orange (the Blue accent keeps it)."""
+    return LIT if switcher() else _lit()
+
+
 def _default():
     """The default button (OK): the lit key, except in Plasma, whose lit key is pressed in;
     there the plain key, so OK does not look stuck down."""
@@ -142,16 +181,22 @@ def _default():
 
 
 def _key(dark):
+    if switcher():
+        return SWITCHER_KEY
     return CLASSIC_KEY if classic() else SLATE_KEY if slate() else PLASMA_KEY if plasma() \
         else KEY[dark]
 
 
 def _hover(dark):
+    if switcher():
+        return SWITCHER_HOVER
     return CLASSIC_HOVER if classic() else SLATE_HOVER if slate() else PLASMA_HOVER \
         if plasma() else HOVER[dark]
 
 
 def _lit():
+    if switcher():
+        return SWITCHER_LIT if blue() else SWITCHER_LIT_ORANGE
     return CLASSIC_LIT if classic() else PLASMA_LIT if plasma() and not slate() else LIT
 
 
@@ -284,7 +329,13 @@ QTabBar::tab:last { border-top-right-radius: %(r)s; border-bottom-right-radius: 
 QTabBar::tab:only-one { border-radius: %(r)s; }
 QTabBar::tab:hover { background: qlineargradient(x1:0, y1:0, x2:0, y2:1, %(hover)s); }
 QTabBar::tab:selected { %(lit)s }
-""" % values + (CLASSIC_EXTRA % values if old else "")
+""" % values + (CLASSIC_EXTRA % values if old else "") + (SWITCHER_EXTRA if switcher() else "")
+
+
+# Switcher keys are larger caps than a console's keys.
+SWITCHER_EXTRA = """
+QPushButton { padding: 5px 14px; min-height: 16px; }
+"""
 
 
 # Classic: the default button outlined in black (not pressed in), list selections navy.
@@ -312,8 +363,9 @@ def segmented(c, dark, padding="4px 8px"):
 
 
 def corner():
-    """Every key's and tab's corner radius: 2 px; square in Classic."""
-    return "0px" if classic() else "2px"
+    """Every key's and tab's corner radius: 2 px; square in Classic; 4 px in Console and CRT
+    (switcher keys)."""
+    return "0px" if classic() else "4px" if switcher() else "2px"
 
 
 def keys(c, dark):
