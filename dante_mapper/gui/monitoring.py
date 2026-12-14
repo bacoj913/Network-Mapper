@@ -56,7 +56,7 @@ NOTES = {  # the hint under each tab (hidden a few seconds after the page is sho
 OFFLINE_NOTE = "Working offline: no live readings"
 TAPE_STYLES = (("split", "Split (Diagonal)"), ("edge", "Edge"))
 HEAD = 34  # an amplifier tile's title bar
-HEAD_ONE = 20  # (with Hide Names: one row, the name then its address and tape)
+HEAD_ONE = 20  # (with Condense: one row, the name then its address and tape)
 TILE_W, TILE_H = 212, 148
 # Split tape: where the first color ends and the last begins, along the slant (0 to 1; about
 # 0.96 is the bar's far corner).
@@ -305,7 +305,7 @@ class NameTag(QWidget):
 
     HEIGHT = 24  # (with names; SHORT: numbers only)
     SHORT = 12
-    hidden = False  # (Hide Names: the numbers only, the meters taller)
+    hidden = False  # (Condense: the numbers only, the meters taller)
     host = None  # (the row that draws it: MeterRow)
 
     def __init__(self, number):
@@ -519,7 +519,7 @@ class MeterGroup(QWidget):
                                                warned[n]))
 
     def set_room(self, height):
-        """The names' room under the meters; with Hide Names, the numbers only and the
+        """The names' room under the meters; with Condense, the numbers only and the
         names' room given to the meters."""
         self.room = height
         extra = NameTag.HEIGHT - NameTag.SHORT if NameTag.hidden else 0
@@ -568,7 +568,7 @@ class Tile(QWidget):
         foot.addWidget(self.parts[1], 0, 2, Qt.AlignRight | Qt.AlignVCenter)
 
     def head_height(self):
-        """The title bar's height: one row with Hide Names."""
+        """The title bar's height: one row with Condense."""
         return HEAD_ONE if NameTag.hidden else HEAD
 
     def badge(self):
@@ -769,7 +769,7 @@ class Tile(QWidget):
                 font.setPixelSize(12)
                 font.setBold(True)
                 p.setFont(font)
-                one = head_rect.height() < HEAD  # (Hide Names: the name, then the rest after it)
+                one = head_rect.height() < HEAD  # (Condense: the name, then the rest after it)
                 name = p.fontMetrics().elidedText(self.device["name"], Qt.ElideRight, int(width))
                 p.drawText(QRectF(x, head_rect.y() + (1 if one else 2), width, 17),
                            Qt.AlignLeft | Qt.AlignVCenter, name)
@@ -1096,7 +1096,7 @@ class PreampTile(Tile):
 
 
 def refit_names(tile):
-    """A tile laid out again after Hide Names is turned on or off: its meters, its names'
+    """A tile laid out again after Condense is turned on or off: its meters, its names'
     room and its height."""
     for group in (getattr(tile, "inputs", None), getattr(tile, "outputs", None)):
         if isinstance(group, MeterGroup) and hasattr(group, "room"):
@@ -2201,7 +2201,7 @@ class MonitoringPage(QWidget):
         self.show_box.addItem("Problems Only", True)
         self.show_box.currentIndexChanged.connect(lambda _=None: self.refresh())
         left.addWidget(self.show_box)
-        self.hide_names = QPushButton("Hide Names")
+        self.hide_names = QPushButton("Condense")
         self.hide_names.setCheckable(True)
         self.hide_names.setToolTip("Channel numbers only under the meters, the meters taller; "
                                    "each name stays in its tooltip")

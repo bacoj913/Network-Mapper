@@ -476,7 +476,7 @@ class AmpOutputsTest(unittest.TestCase):
 
 class NameLabelTest(unittest.TestCase):
     """Names under the meters: a subscribed input without its device, initials when too long;
-    Hide Names leaves the numbers and gives their room to the meters."""
+    Condense leaves the numbers and gives their room to the meters."""
 
     def test_short_names(self):
         from dante_mapper.gui import channelnames
