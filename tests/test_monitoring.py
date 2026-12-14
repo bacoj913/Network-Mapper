@@ -340,6 +340,19 @@ class PortBlinkTest(unittest.TestCase):
 class AmpTileTest(unittest.TestCase):
     """An amplifier tile: a reading that changes only the meters moves only the meters."""
 
+    def test_height_not_from_width(self):
+        """A tile's height does not follow its width: a long error that wraps to fewer lines
+        when widened made the page's fit and the tiles' width take turns (the tiles jumped)."""
+        d = {"id": "a1", "name": "AMP-1", "kind": "amplifier", "ips": ["192.0.2.10"],
+             "unica": {"health": {"temps": [40.0] * 4},
+                       "state_error": "No answer (timed out); HTTP Error 409: Conflict"}}
+        tile = monitoring.AmpTile(d, None, "split")
+        tile.set_reading(None)
+        narrow = tile.height()
+        tile.set_tile_width(int(monitoring.TILE_W * 2))
+        tile.set_reading(None)
+        self.assertEqual(tile.height(), narrow)
+
     def test_meters_only(self):
         d = {"id": "a1", "name": "AMP-1", "kind": "amplifier", "ips": ["192.0.2.10"],
              "unica": {"health": {"temps": [40.0] * 4}}}
@@ -522,25 +535,27 @@ class FitTest(unittest.TestCase):
         self.assertEqual(page.size(), size)
 
     def test_scroll_bar_does_not_refit(self):
-        """A scroll bar shown or hidden by the fit does not fit the page again: else the fit
-        and the scroll bar take turns and the tiles jump back and forth."""
-        from PySide6.QtCore import QSize
-        from PySide6.QtGui import QResizeEvent
+        """A scroll bar shown or hidden (by the fit, or an overlay bar on a Mac) does not fit
+        the page again: else the fit and the scroll bar take turns and the tiles jump back
+        and forth."""
         from PySide6.QtWidgets import QLabel, QVBoxLayout, QWidget
         page = QWidget()
         QVBoxLayout(page).addWidget(QLabel("AMP-MAIN-L"))
         view = monitoring.FitView(page)
         view.resize(400, 200)
+        view.show()
         view.fit()
-        bar = view.verticalScrollBar().sizeHint().width()
-        fitted = view.viewport().size()
-        view.viewport().resize(fitted.width() - bar, fitted.height())  # (a bar shown)
         view.timer.stop()
-        view.resizeEvent(QResizeEvent(QSize(400 - bar, 200), QSize(400, 200)))
+        view.zoom_by(3.0)  # (larger than the view: its scroll bars shown)
+        QApplication.processEvents()
+        self.assertTrue(view.verticalScrollBar().isVisible())
         self.assertFalse(view.timer.isActive())
-        view.viewport().resize(fitted.width() - 100, fitted.height())  # (the window resized)
-        view.resizeEvent(QResizeEvent(QSize(300, 200), QSize(400, 200)))
-        self.assertTrue(view.timer.isActive())
+        view.resize(300, 200)  # (the window resized: fitted again)
+        QApplication.processEvents()
+        QApplication.processEvents()
+        self.assertEqual(view.fitted_for, view.room())
+        self.assertEqual(view.room().width(), 300)
+        view.close()
 
 
 class PinchTest(unittest.TestCase):

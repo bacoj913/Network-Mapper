@@ -992,8 +992,11 @@ class AmpTile(Tile):
                                    "" if mains is None else "Mains OK" if mains else
                                    "Mains fault"], bool(kept))
         self.box.activate()  # (its height: what it holds, the state line as filled in)
+        # (as tall as the narrowest tile needs, whatever its width: a height that followed
+        # the width, a wrapped error taking fewer lines when widened, made the page's fit and
+        # the tiles' width take turns, the tiles jumping back and forth)
         self.setFixedHeight(max(self.box.sizeHint().height(), self.box.heightForWidth(
-            self.width()) if self.box.hasHeightForWidth() else 0))
+            TILE_W) if self.box.hasHeightForWidth() else 0))
         if (ins, outs, self.height()) != getattr(self, "shape", None):
             if getattr(self, "shape", None) is not None:
                 self.resized.emit()  # (the page fitted again, once the readings settle)
@@ -1108,7 +1111,7 @@ def refit_names(tile):
                                 margins.bottom())
     tile.box.activate()
     tile.setFixedHeight(max(tile.box.sizeHint().height(), tile.box.heightForWidth(
-        tile.width()) if tile.box.hasHeightForWidth() else 0))
+        TILE_W) if tile.box.hasHeightForWidth() else 0))  # (as AmpTile: not its width's)
     if hasattr(tile, "resized"):
         tile.resized.emit()  # (the page laid out again: its tiles' places)
 
@@ -1371,7 +1374,7 @@ class FitView(QGraphicsView):
             self.timer.start(delay)
 
     def _scale_for(self, size):
-        room = self.viewport().size()
+        room = self.room()
         if size.width() <= 0 or size.height() <= 0:
             return 1.0
         return min((room.width() + self.covered) / size.width(), room.height() / size.height())
@@ -1395,7 +1398,7 @@ class FitView(QGraphicsView):
         self.widget.layout().activate()
         size = self.widget.layout().sizeHint()
         scale = max(self.MIN_SCALE, min(self.MAX_SCALE, self._scale_for(size)))
-        self.fitted_for = self.viewport().size()
+        self.fitted_for = self.room()
         if (size, scale * self.zoom) == getattr(self, "fitted", None) and \
                 self.widget.size() == size:
             return  # (as it is: the page is not drawn again, its tiles' cache kept)
@@ -1420,7 +1423,7 @@ class FitView(QGraphicsView):
             return self.widget.layout().sizeHint()
         low, high = TILE_W, int(TILE_W * WIDEST)
         size = page(low)
-        room = self.viewport().size()
+        room = self.room()
         scale = max(self.MIN_SCALE, min(  # (the scale fit() will take)
             self.MAX_SCALE, (room.width() + self.covered) / max(1, size.width()),
             room.height() / max(1, size.height())))
@@ -1546,19 +1549,15 @@ class FitView(QGraphicsView):
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
-        # (shown again at the size it was fitted for: as it is, not fitted and drawn again)
-        was, now = getattr(self, "fitted_for", None), self.viewport().size()
-        if now == was:
-            return
-        # (a scroll bar shown or hidden by the fit itself: not fitted again, or the fit and
-        # the scroll bar take turns and the tiles jump back and forth)
-        bars = {self.verticalScrollBar().sizeHint().width(),
-                self.horizontalScrollBar().sizeHint().height()}
-        if was is not None and (
-                (now.height() == was.height() and abs(now.width() - was.width()) in bars) or
-                (now.width() == was.width() and abs(now.height() - was.height()) in bars)):
-            return
-        self.changed()
+        # (shown again at the size it was fitted for: as it is, not fitted and drawn again;
+        # a scroll bar shown or hidden does not change room(): not fitted again, or the fit
+        # and the scroll bar take turns and the tiles jump back and forth)
+        if self.room() != getattr(self, "fitted_for", None):
+            self.changed()
+
+    def room(self):
+        """The room the page is fitted to: the view without its scroll bars."""
+        return self.maximumViewportSize()
 
 
 def amp_groups(amps, profile):
