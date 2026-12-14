@@ -32,7 +32,7 @@ from PySide6.QtGui import (QBrush, QColor, QFont, QFontMetrics, QLinearGradient,
                            QStandardItemModel)
 from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QFrame, QGraphicsItem,
                                QGraphicsProxyWidget, QGraphicsScene, QGraphicsView,
-                               QGridLayout, QHBoxLayout, QLabel, QPushButton, QSizePolicy,
+                               QGridLayout, QHBoxLayout, QLabel, QMenu, QPushButton, QSizePolicy,
                                QSpacerItem, QStackedWidget, QTableView, QToolButton,
                                QToolTip, QVBoxLayout, QWidget)
 
@@ -817,6 +817,26 @@ class AmpTile(Tile):
         opener(self.parts[0], self.id, device["name"],  # (its temperature: the history)
                self._amp_temps if device.get("unica") is not None else None)
         self.set_reading(None)
+
+    def contextMenuEvent(self, event):
+        """Right-click a Powersoft amplifier: its Live Impedance and Temperature History."""
+        d = self.device
+        if d.get("unica") is None:
+            return
+        menu = QMenu(self)
+        menu.addAction("Live Impedance…", self._live_impedance)
+        menu.addAction("Temperature History…", self._amp_temps)
+        menu.exec(event.globalPos())
+
+    def _live_impedance(self):
+        from .impedanceview import open_for
+        d = self.device
+        loads = (self.kept.get("health") or {}).get("loads") or [] if hasattr(
+            self, "kept") else []
+        open_for(d["unica"].get("ip") or (d.get("ips") or [None])[0], d["name"],
+                 len(self.outputs.bars) or 4, 0,
+                 {n: load["ohms"] for n, load in enumerate(loads) if load.get("ohms")},
+                 self)
 
     def show_meter(self, kind, index):
         """A window with one of a Powersoft amplifier's meters over time (MeterHistory)."""

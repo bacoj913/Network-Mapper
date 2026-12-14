@@ -1170,6 +1170,14 @@ class PowersoftPage(LAcousticsPage):
         note = ("Read about every 30 s, kept while the app runs" if grid != "inputs" else
                 "Read every 2 s while this amplifier's Config page is open, kept while the app "
                 "runs")
+        if grid == "alarms" and key in ("load", "load_limits"):
+            # (an output's load: its Live Impedance, measured by the amp)
+            from .impedanceview import open_for
+            loads = (self.reading.get("health") or {}).get("loads") or []
+            open_for(self.reading.get("ip"), name, len(widget.columns), index,
+                     {n: load["ohms"] for n, load in enumerate(loads) if load.get("ohms")},
+                     self.reduction_window)
+            return
         if grid == "device" and key == "temperature":
             # (every sensor: the hottest, then each amp module side and the power supply)
             from .statehistoryview import open_amp_temps

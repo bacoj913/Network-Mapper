@@ -43,7 +43,7 @@ from .. import (__version__, bugreport, colorcode, comms, company, engine, error
                 layout as L, logins, netif, nettools, offline, pinger, profilelock, report, roles,
                 resolve, routes, topology, trunk, units, wan)
 from . import (bridgewindow, clockpage, connections, console, errorswindow, gcguard, icons,
-               logpage, mapview, keydialog, offlinedialogs, resolvewindow, routing,
+               logpage, mapview, keydialog, impedanceview, offlinedialogs, resolvewindow, routing,
                settingsdialog, sidebar, switches, theme, tablefit, toolswindow, trunkwindow)
 from .switches import OWN_COLOR_ROLE, paint_vlan
 from .settingsdialog import SettingsDialog
@@ -730,6 +730,7 @@ class MainWindow(QMainWindow):
         self.monitoring_page = MonitoringPage()
         self.monitoring_page.switches.set_blink(bool(self.prefs.get("switch_blink")))
         self.monitoring_page.ps_login = self._powersoft_login
+        impedanceview.LOGIN[0] = self._powersoft_login
         self.monitoring_page.la_logins = self._lacoustics_logins
         self.monitoring_page.deviceActivated.connect(self._monitoring_activated)
         self.monitoring_page.portSelected.connect(self.show_port)
